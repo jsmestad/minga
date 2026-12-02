@@ -2296,21 +2296,7 @@ defmodule Minga.Buffer.Process do
     {:reply, {:error, :no_file_path}, state}
   end
 
-  def handle_call(:force_save, _from, state) do
-    content = Document.content(state.document)
-
-    case Persistence.write_content(state, state.file_path, content) do
-      :ok ->
-        {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
-        new_state = mark_saved(state, {new_mtime, new_size}, content)
-        broadcast_buffer_saved(new_state, state.file_path)
-
-        {:reply, :ok, new_state}
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
-    end
-  end
+  def handle_call(:force_save, _from, state), do: save_file_reply(state, state.file_path)
 
   def handle_call(:reload, _from, %{file_path: nil} = state) do
     {:reply, {:error, :no_file_path}, state}
@@ -3606,20 +3592,8 @@ defmodule Minga.Buffer.Process do
   end
 
   @spec save_current_intent_reply(state(), SaveIntent.t()) :: {:reply, term(), state()}
-  defp save_current_intent_reply(state, %SaveIntent{overwrite: true, target: target}) do
-    content = Document.content(state.document)
-
-    case Persistence.write_content(state, target, content) do
-      :ok ->
-        {new_mtime, new_size} = Persistence.file_metadata(state, target)
-        new_state = mark_saved(state, {new_mtime, new_size}, content)
-        broadcast_buffer_saved(new_state, target)
-        {:reply, :ok, new_state}
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
-    end
-  end
+  defp save_current_intent_reply(state, %SaveIntent{overwrite: true, target: target}),
+    do: save_file_reply(state, target)
 
   defp save_current_intent_reply(state, %SaveIntent{overwrite: false}) do
     save_current_reply(state)
@@ -3703,19 +3677,22 @@ defmodule Minga.Buffer.Process do
     if Persistence.changed_since_saved?(state, disk_mtime, disk_size) do
       {:reply, {:error, :file_changed}, state}
     else
-      content = Document.content(state.document)
+      save_file_reply(state, state.file_path)
+    end
+  end
 
-      case Persistence.write_content(state, state.file_path, content) do
-        :ok ->
-          {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
-          new_state = mark_saved(state, {new_mtime, new_size}, content)
-          broadcast_buffer_saved(new_state, state.file_path)
+  @spec save_file_reply(state(), String.t()) :: {:reply, :ok | {:error, term()}, state()}
+  defp save_file_reply(state, path) do
+    content = Document.content(state.document)
+    write = fn -> Persistence.write_content(state, path, content) end
 
-          {:reply, :ok, new_state}
+    case write_and_mark_saved(state, path, content, write) do
+      {:ok, new_state} ->
+        broadcast_buffer_saved(new_state, path)
+        {:reply, :ok, new_state}
 
-        {:error, reason} ->
-          {:reply, {:error, reason}, state}
-      end
+      {:error, reason, state} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
@@ -4088,8 +4065,15 @@ defmodule Minga.Buffer.Process do
     do: {:error, :unadopted_swap}
 
   defp write_saved_swap(%{file_path: path, swap: swap}, checkpoint) when is_binary(path) do
+    write_clean_record(path, SwapState.put_saved(swap, checkpoint), nil)
+  end
+
+  # Writes a clean record: the committed checkpoint with its text, and at most one pending checkpoint.
+  @spec write_clean_record(String.t(), SwapState.t(), Swap.checkpoint() | nil) ::
+          :ok | {:error, term()}
+  defp write_clean_record(path, swap, pending) do
     backend = SwapState.backend(swap)
-    review = %{kind: :clean, dirty: nil, saved: checkpoint}
+    review = committed_review(:clean, nil, SwapState.committed(swap), pending)
     opts = swap |> SwapState.backend_options(swap.generation) |> Keyword.put(:review, review)
 
     swap_backend_call(fn ->
@@ -4173,7 +4157,7 @@ defmodule Minga.Buffer.Process do
           hold_unadopted_swap(state, swap_path, "invalid recovery framing")
 
         {:ok, %{path: ^path} = kept, content} ->
-          take_kept_text(state, content, kept)
+          take_kept_record(state, kept, content, opts)
 
         _no_kept_swap ->
           attach_saved_review(state, opts)
@@ -4184,6 +4168,25 @@ defmodule Minga.Buffer.Process do
   end
 
   defp take_kept_swap(state), do: state
+
+  @spec take_kept_record(state(), Swap.metadata(), binary(), keyword()) :: state()
+  defp take_kept_record(state, kept, content, opts) do
+    if pending_written?(state, kept, content),
+      do: attach_saved_review(state, opts),
+      else: take_kept_text(state, content, kept)
+  end
+
+  # A save wrote its pending checkpoint with the unsaved text, then the file, and the run stopped before the promotion.
+  # The file holds exactly that text, so the record is a checkpoint for the file, not unsaved text.
+  @spec pending_written?(state(), Swap.metadata(), binary()) :: boolean()
+  defp pending_written?(
+         state,
+         %{kind: :dirty, review: %{pending: %{saved: {digest, _}}}},
+         content
+       ),
+       do: digest == BufState.file_hash(state) and content == Document.content(state.document)
+
+  defp pending_written?(_state, _kept, _content), do: false
 
   @spec hold_unadopted_swap(state(), String.t(), String.t()) :: state()
   defp hold_unadopted_swap(state, swap_path, reason) do
@@ -4230,11 +4233,36 @@ defmodule Minga.Buffer.Process do
       {:ok, saved, original} ->
         install_saved_review(state, content, saved, original)
 
+      {:rebase, saved, text, original} ->
+        install_rebased_review(state, content, saved, text, original)
+
       {:error, :invalid_review, swap_path} ->
         lost_review_snapshot(state, swap_path)
 
       :none ->
         state
+    end
+  end
+
+  # The file changed outside Minga since its last committed checkpoint.
+  # The checkpoint is restored against the text it describes.
+  # The difference to the bytes on disk is then recorded as untracked changes, so unchanged text keeps its author.
+  @spec install_rebased_review(
+          state(),
+          binary(),
+          UndoHistory.saved_checkpoint(),
+          binary(),
+          Swap.metadata()
+        ) :: state()
+  defp install_rebased_review(state, content, {_, snapshot}, text, original) do
+    with :ok <- require_current_review(original),
+         {:ok, history} <- UndoHistory.restore_snapshot(state.undo_history, snapshot, text) do
+      history = UndoHistory.reload(history, Document.new(text), state.document)
+      state = %{revoke_swap_writes(state) | undo_history: history}
+      {state, saved} = capture_saved_review(state, content)
+      take_over_saved_review(state, saved, original)
+    else
+      {:error, _reason} -> lost_review_snapshot(state, original.swap_path)
     end
   end
 
@@ -4265,8 +4293,11 @@ defmodule Minga.Buffer.Process do
   defp recovered_save_point(state, content, _saved, :dirty),
     do: capture_saved_review(state, content)
 
-  defp recovered_save_point(state, _content, saved, :clean),
-    do: {%{state | swap: SwapState.put_saved(state.swap, saved)}, saved}
+  defp recovered_save_point(state, content, saved, :clean) do
+    unreviewed = UndoHistory.unreviewed?(state.undo_history)
+    text = Swap.review_text(content, unreviewed)
+    {%{state | swap: SwapState.put_checkpoint(state.swap, saved, text, unreviewed)}, saved}
+  end
 
   @spec take_over_saved_review(state(), UndoHistory.saved_checkpoint(), Swap.metadata()) ::
           state()
@@ -4451,14 +4482,21 @@ defmodule Minga.Buffer.Process do
     swap_hash = BufState.file_hash(state)
     review = Map.get(meta, :review)
 
-    saved =
+    swap =
       case review do
-        %{saved: {^swap_hash, snapshot}} -> {swap_hash, snapshot}
-        _other -> state.swap.saved
+        %{saved: {^swap_hash, _snapshot} = saved} = review ->
+          SwapState.put_checkpoint(
+            state.swap,
+            saved,
+            Map.get(review, :text),
+            Map.get(review, :unreviewed, false)
+          )
+
+        _other ->
+          state.swap
       end
 
-    state = revoke_swap_writes(state)
-    state = %{state | swap: SwapState.put_saved(state.swap, saved)}
+    state = revoke_swap_writes(%{state | swap: swap})
     state = %{BufState.mark_dirty(state) | document: document}
 
     history =
@@ -6328,7 +6366,7 @@ defmodule Minga.Buffer.Process do
     history =
       if UndoHistory.review_history?(state.undo_history), do: state.undo_history, else: nil
 
-    {content, history, state.swap.saved, BufState.file_hash(state)}
+    {content, history, SwapState.committed(state.swap), BufState.file_hash(state)}
   end
 
   @spec prepare_swap(module(), String.t(), SwapState.capture(), keyword()) ::
@@ -6336,12 +6374,37 @@ defmodule Minga.Buffer.Process do
   defp prepare_swap(backend, path, {content, nil, nil, _disk_hash}, opts),
     do: backend.prepare(path, content, opts)
 
-  defp prepare_swap(backend, path, {content, history, saved, disk_hash}, opts) do
+  defp prepare_swap(backend, path, {content, history, committed, disk_hash}, opts) do
     dirty = if history, do: UndoHistory.snapshot(history, content), else: nil
-    review = %{kind: :dirty, dirty: dirty, saved: saved}
-    opts = opts |> Keyword.put(:disk_base, disk_hash || :missing) |> Keyword.put(:review, review)
+    review = committed_review(:dirty, dirty, committed, Keyword.get(opts, :pending_checkpoint))
+
+    opts =
+      opts
+      |> Keyword.delete(:pending_checkpoint)
+      |> Keyword.put(:disk_base, disk_hash || :missing)
+      |> Keyword.put(:review, review)
+
     backend.prepare(path, content, opts)
   end
+
+  @spec committed_review(
+          :clean | :dirty,
+          binary() | nil,
+          Swap.checkpoint() | nil,
+          Swap.checkpoint() | nil
+        ) :: Swap.review()
+  defp committed_review(kind, dirty, nil, pending),
+    do: %{kind: kind, dirty: dirty, saved: nil, text: nil, unreviewed: false, pending: pending}
+
+  defp committed_review(kind, dirty, committed, pending),
+    do: %{
+      kind: kind,
+      dirty: dirty,
+      saved: committed.saved,
+      text: committed.text,
+      unreviewed: committed.unreviewed,
+      pending: pending
+    }
 
   @spec start_swap_worker(state(), SwapState.snapshot()) :: state()
   defp start_swap_worker(state, {generation, path, capture} = snapshot) do
@@ -6621,9 +6684,115 @@ defmodule Minga.Buffer.Process do
     state
     |> BufState.mark_saved(metadata, content)
     |> checkpoint_saved(content)
+    |> finish_saved(content)
+  end
+
+  # The save already captured its checkpoint and wrote it as pending before the file write. This promotes it.
+  @spec mark_saved_staged(state(), Minga.Buffer.SaveState.metadata(), String.t()) :: state()
+  defp mark_saved_staged(state, metadata, content) do
+    state
+    |> BufState.mark_saved(metadata, content)
+    |> revoke_swap_writes()
+    |> publish_saved_checkpoint(state.swap.saved)
+    |> finish_saved(content)
+  end
+
+  @spec finish_saved(state(), String.t()) :: state()
+  defp finish_saved(state, content) do
+    state
     |> cancel_auto_save_timer()
     |> bind_kept_without_swap(content)
     |> reconcile_kept()
+  end
+
+  # Writes `content` to `path` through `write` and marks the buffer saved.
+  # For the buffer's own file with unreviewed Minga changes, the checkpoint for `content` is written as pending first.
+  # Then the file is written, then the checkpoint is promoted.
+  # A run that stops between the two writes still finds a checkpoint for whichever bytes the file holds.
+  # A failed file write drops the pending checkpoint and leaves the buffer as it was.
+  # A failed pending write does not stop your save: the committed checkpoint and its text can still be rebased.
+  @spec write_and_mark_saved(state(), String.t(), binary(), (-> :ok | {:error, term()})) ::
+          {:ok, state()} | {:error, term(), state()}
+  defp write_and_mark_saved(state, path, content, write) do
+    case stage_save_checkpoint(state, path, content) do
+      {:staged, next, previous} ->
+        case write.() do
+          :ok -> {:ok, mark_saved_staged(next, Persistence.file_metadata(next, path), content)}
+          {:error, reason} -> {:error, reason, drop_pending_checkpoint(previous)}
+        end
+
+      :unstaged ->
+        case write.() do
+          :ok -> {:ok, mark_saved(state, Persistence.file_metadata(state, path), content)}
+          {:error, reason} -> {:error, reason, state}
+        end
+    end
+  end
+
+  @spec stage_save_checkpoint(state(), String.t(), binary()) ::
+          {:staged, state(), state()} | :unstaged
+  defp stage_save_checkpoint(
+         %{file_path: path, swap: %{held_for_recovery: false}} = state,
+         path,
+         content
+       ) do
+    # Only a buffer whose current or committed checkpoint has unreviewed Minga changes pays for the extra record write.
+    if review_swap?(state) and
+         (UndoHistory.unreviewed?(state.undo_history) or state.swap.saved_unreviewed) do
+      previous = revoke_swap_writes(state)
+      {next, _saved} = capture_saved_review(previous, content)
+
+      case write_pending_record(previous, SwapState.committed(next.swap)) do
+        :ok -> :ok
+        {:error, reason} -> log_swap_failure(previous, {:pending_checkpoint_failed, reason})
+      end
+
+      {:staged, next, previous}
+    else
+      :unstaged
+    end
+  end
+
+  defp stage_save_checkpoint(_state, _path, _content), do: :unstaged
+
+  # Keeps whatever the record already protects (unsaved text, the committed checkpoint) and adds the pending one.
+  @spec write_pending_record(state(), Swap.checkpoint()) :: :ok | {:error, term()}
+  defp write_pending_record(state, pending) do
+    if BufState.dirty?(state),
+      do: write_dirty_pending_record(state, pending),
+      else: write_clean_record(state.file_path, state.swap, pending)
+  end
+
+  @spec write_dirty_pending_record(state(), Swap.checkpoint()) :: :ok | {:error, term()}
+  defp write_dirty_pending_record(state, pending) do
+    opts =
+      state.swap
+      |> SwapState.backend_options(state.swap.generation)
+      |> Keyword.put(:pending_checkpoint, pending)
+
+    backend = SwapState.backend(state.swap)
+    capture = capture_swap(state, Document.content(state.document))
+
+    swap_backend_call(fn ->
+      with {:ok, prepared} <- prepare_swap(backend, state.file_path, capture, opts),
+           do: backend.publish(prepared)
+    end)
+  end
+
+  # The file write failed, so the record goes back to what it held before the pending checkpoint.
+  @spec drop_pending_checkpoint(state()) :: state()
+  defp drop_pending_checkpoint(state) do
+    cond do
+      BufState.dirty?(state) ->
+        schedule_swap_write(state)
+
+      is_tuple(state.swap.saved) ->
+        publish_saved_checkpoint(state, state.swap.saved)
+
+      true ->
+        _result = delete_swap_file(state)
+        state
+    end
   end
 
   @spec review_swap?(state()) :: boolean()
@@ -6637,31 +6806,45 @@ defmodule Minga.Buffer.Process do
     if review_swap?(state) do
       state = revoke_swap_writes(state)
       {state, saved} = capture_saved_review(state, content || Document.content(state.document))
-
-      case write_saved_swap(state, saved) do
-        :ok ->
-          review_swap_published(state)
-
-        {:error, reason} ->
-          log_swap_failure(state, {:review_checkpoint_failed, reason})
-
-          log_to_messages(
-            state,
-            "The file text at #{state.file_path} is on disk, but its review history could not be saved: #{inspect(reason)}",
-            :warning
-          )
-
-          state
-      end
+      publish_saved_checkpoint(state, saved)
     else
       clear_swap(state)
+    end
+  end
+
+  @spec publish_saved_checkpoint(state(), UndoHistory.saved_checkpoint()) :: state()
+  defp publish_saved_checkpoint(state, saved) do
+    case write_saved_swap(state, saved) do
+      :ok ->
+        review_swap_published(state)
+
+      {:error, reason} ->
+        log_swap_failure(state, {:review_checkpoint_failed, reason})
+
+        log_to_messages(
+          state,
+          "The file text at #{state.file_path} is on disk, but its review history could not be saved: #{inspect(reason)}",
+          :warning
+        )
+
+        state
     end
   end
 
   @spec capture_saved_review(state(), binary()) :: {state(), UndoHistory.saved_checkpoint()}
   defp capture_saved_review(state, content) do
     {history, saved} = UndoHistory.checkpoint(state.undo_history, content)
-    {%{state | undo_history: history, swap: SwapState.put_saved(state.swap, saved)}, saved}
+    unreviewed = UndoHistory.unreviewed?(history)
+
+    swap =
+      SwapState.put_checkpoint(
+        state.swap,
+        saved,
+        Swap.review_text(content, unreviewed),
+        unreviewed
+      )
+
+    {%{state | undo_history: history, swap: swap}, saved}
   end
 
   # Schedule a debounced swap file write. Cancels any pending timer
@@ -6741,17 +6924,15 @@ defmodule Minga.Buffer.Process do
   defp write_auto_save_file(state, path) do
     content = Document.content(state.document)
 
-    case Persistence.write_content(state, path, content) do
-      :ok ->
-        {new_mtime, new_size} = Persistence.file_metadata(state, path)
-
-        new_state = mark_saved(state, {new_mtime, new_size}, content)
-
+    case write_and_mark_saved(state, path, content, fn ->
+           Persistence.write_content(state, path, content)
+         end) do
+      {:ok, new_state} ->
         log_to_messages(new_state, "Auto-saved: #{display_path(path)}", :info)
         broadcast_buffer_saved(new_state, path)
         {:noreply, new_state}
 
-      {:error, reason} ->
+      {:error, reason, state} ->
         log_to_messages(
           state,
           "Failed to auto-save #{display_path(path)}: #{inspect(reason)}",

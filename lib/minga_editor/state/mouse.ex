@@ -22,11 +22,6 @@ defmodule MingaEditor.State.Mouse do
   @double_click_ms 400
   # Maximum cell distance between clicks to count as multi-click
   @click_distance 2
-  # Hover debounce before requesting an LSP hover. Matches the VSCode default
-  # (`editor.hover.delay`) so a hovered symbol resolves quickly but transient
-  # pointer motion does not thrash the LSP.
-  @hover_delay_ms 300
-
   defstruct drag: :idle,
             resize: :idle,
             clicks: :idle,
@@ -354,9 +349,6 @@ defmodule MingaEditor.State.Mouse do
 
   @spec double_click_ms() :: pos_integer()
   def double_click_ms, do: @double_click_ms
-
-  @spec hover_delay_ms() :: pos_integer()
-  def hover_delay_ms, do: @hover_delay_ms
 
   # ── Hover tracking ─────────────────────────────────────────────────────────
 

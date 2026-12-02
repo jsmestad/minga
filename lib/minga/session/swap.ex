@@ -54,12 +54,29 @@ defmodule Minga.Session.Swap do
   @typedoc "The review snapshot associated with the exact last saved content."
   @type saved_review :: {<<_::256>>, binary()}
 
-  @typedoc "One swap generation's review history. A clean record has no unsaved text."
+  @typedoc """
+  A review checkpoint that is not the committed one: the checkpoint a save or a Minga write prepared before it writes the file.
+
+  `text` is the text the checkpoint describes, kept while `unreviewed` is true and the text is at most `max_text_bytes/0`.
+  """
+  @type checkpoint :: %{saved: saved_review(), text: binary() | nil, unreviewed: boolean()}
+
+  @typedoc """
+  One swap generation's review history. A clean record has no unsaved text.
+
+  `saved` is the committed checkpoint for the file's last saved bytes. `text` keeps those bytes while `unreviewed` says the checkpoint has Minga changes nobody kept or rejected yet, so marks can be rebased onto a file that changed outside Minga. `pending` is at most one checkpoint written before a file write and promoted after it. Records written before these fields existed read back with `text: nil`, `unreviewed: false` and `pending: nil`.
+  """
   @type review :: %{
-          kind: :dirty | :clean,
-          dirty: binary() | nil,
-          saved: saved_review() | nil
+          required(:kind) => :dirty | :clean,
+          required(:dirty) => binary() | nil,
+          required(:saved) => saved_review() | nil,
+          optional(:text) => binary() | nil,
+          optional(:unreviewed) => boolean(),
+          optional(:pending) => checkpoint() | nil
         }
+
+  # The largest text a review record keeps, the limit staged drafts used.
+  @max_text_bytes 64 * 1024 * 1024
 
   @typedoc "Incarnation, generation and written time in microseconds."
   @type revision :: {pos_integer(), pos_integer(), pos_integer()}
@@ -90,6 +107,15 @@ defmodule Minga.Session.Swap do
         }
 
   @typep identity_revision :: revision() | {:invalid | :legacy, <<_::256>>}
+
+  @doc "The largest file text, in bytes, that a review record keeps. A larger file keeps only the digest."
+  @spec max_text_bytes() :: pos_integer()
+  def max_text_bytes, do: @max_text_bytes
+
+  @doc "The text a review record keeps for `content`: the bytes while they are unreviewed and small enough, otherwise `nil`."
+  @spec review_text(binary(), boolean()) :: binary() | nil
+  def review_text(content, true) when byte_size(content) <= @max_text_bytes, do: content
+  def review_text(_content, _unreviewed), do: nil
 
   @doc "Returns the swap directory path."
   @spec swap_dir(keyword()) :: String.t()
@@ -195,15 +221,23 @@ defmodule Minga.Session.Swap do
     end
   end
 
-  @doc "Prepares a saved-only replacement in the exact dirty record's slot."
+  @doc "Prepares a saved-only replacement in the exact dirty record's slot. The committed checkpoint keeps its text."
   @spec prepare_saved_only(metadata(), saved_review()) :: {:ok, Prepared.t()} | {:error, term()}
   def prepare_saved_only(%{revision: {incarnation, generation, written}} = source, saved) do
+    review = Map.get(source, :review, %{})
+
     opts = [
       os_pid: source.os_pid,
       run_started: source.run_started,
       incarnation: incarnation,
       generation: generation + 1,
-      review: %{kind: :clean, dirty: nil, saved: saved}
+      review: %{
+        kind: :clean,
+        dirty: nil,
+        saved: saved,
+        text: Map.get(review, :text),
+        unreviewed: Map.get(review, :unreviewed, false)
+      }
     ]
 
     opts = if source[:held?], do: Keyword.put(opts, :written, written), else: opts
@@ -241,7 +275,7 @@ defmodule Minga.Session.Swap do
        when is_integer(incarnation) and incarnation > 0 and incarnation < 0x10000000000000000 and
               is_integer(generation) and generation > 0 and generation < 0x10000000000000000 do
     with {:ok, kind} <- review_kind(review, content),
-         {:ok, review_frame} <- encode_review(review) do
+         {:ok, review_frame} <- encode_review(review, content) do
       framing =
         <<@review_magic, byte_size(header)::32, byte_size(content)::64, incarnation::64,
           generation::64, written::signed-64, kind::8>>
@@ -256,25 +290,74 @@ defmodule Minga.Session.Swap do
   @spec review_kind(review(), binary()) :: {:ok, 0 | 1} | {:error, :invalid_review}
   defp review_kind(%{kind: :dirty}, _content), do: {:ok, 1}
   defp review_kind(%{kind: :clean, saved: {_, _}, dirty: nil}, ""), do: {:ok, 0}
+  defp review_kind(%{kind: :clean, pending: %{}, dirty: nil}, ""), do: {:ok, 0}
   defp review_kind(_review, _content), do: {:error, :invalid_review}
 
-  @spec encode_review(review()) :: {:ok, iodata()} | {:error, :invalid_review}
-  defp encode_review(%{dirty: dirty, saved: saved}) when is_binary(dirty) or is_nil(dirty) do
+  # A review frame is the dirty snapshot followed by the checkpoints.
+  # Tag 0 has no checkpoint, and tag 1 only the committed digest and snapshot: the layout earlier builds write and read.
+  # Tag 2 adds the committed text, the unreviewed flag and at most one pending checkpoint.
+  # It is written only when one of those is present.
+  @spec encode_review(review(), binary()) :: {:ok, iodata()} | {:error, :invalid_review}
+  defp encode_review(%{dirty: dirty, saved: saved} = review, content)
+       when is_binary(dirty) or is_nil(dirty) do
     dirty = dirty || ""
+    head = [<<byte_size(dirty)::64>>, dirty]
 
-    case saved do
-      nil ->
-        {:ok, [<<byte_size(dirty)::64>>, dirty, <<0>>]}
+    committed = %{
+      saved: saved,
+      text: Map.get(review, :text),
+      unreviewed: Map.get(review, :unreviewed, false)
+    }
 
-      {<<_::256>> = digest, snapshot} when is_binary(snapshot) and byte_size(snapshot) > 0 ->
-        {:ok, [<<byte_size(dirty)::64>>, dirty, <<1>>, digest, snapshot]}
+    case {committed, Map.get(review, :pending)} do
+      {%{saved: nil}, nil} ->
+        {:ok, [head, <<0>>]}
 
-      _invalid ->
-        {:error, :invalid_review}
+      {%{saved: {<<_::256>> = digest, snapshot}, text: nil, unreviewed: false}, nil}
+      when is_binary(snapshot) and byte_size(snapshot) > 0 ->
+        {:ok, [head, <<1>>, digest, snapshot]}
+
+      {committed, pending} ->
+        with {:ok, committed_frame} <- encode_optional_checkpoint(committed, content),
+             {:ok, pending_frame} <- encode_optional_checkpoint(pending, content) do
+          {:ok, [head, <<2>>, committed_frame, pending_frame]}
+        end
     end
   end
 
-  defp encode_review(_review), do: {:error, :invalid_review}
+  defp encode_review(_review, _content), do: {:error, :invalid_review}
+
+  @spec encode_optional_checkpoint(checkpoint() | %{saved: nil} | nil, binary()) ::
+          {:ok, iodata()} | {:error, :invalid_review}
+  defp encode_optional_checkpoint(nil, _content), do: {:ok, <<0>>}
+  defp encode_optional_checkpoint(%{saved: nil}, _content), do: {:ok, <<0>>}
+
+  defp encode_optional_checkpoint(
+         %{saved: {<<_::256>> = digest, snapshot}, text: text, unreviewed: unreviewed},
+         content
+       )
+       when is_binary(snapshot) and byte_size(snapshot) > 0 and is_boolean(unreviewed) and
+              (is_binary(text) or is_nil(text)) do
+    flag = if unreviewed, do: 1, else: 0
+
+    {:ok,
+     [
+       <<1>>,
+       digest,
+       <<flag, byte_size(snapshot)::64>>,
+       snapshot,
+       encode_checkpoint_text(text, content)
+     ]}
+  end
+
+  defp encode_optional_checkpoint(_invalid, _content), do: {:error, :invalid_review}
+
+  # A pending checkpoint written with unsaved text describes exactly that text.
+  # So it points at the record's content instead of storing the same bytes twice.
+  @spec encode_checkpoint_text(binary() | nil, binary()) :: iodata()
+  defp encode_checkpoint_text(nil, _content), do: <<0>>
+  defp encode_checkpoint_text(text, text) when byte_size(text) > 0, do: <<2>>
+  defp encode_checkpoint_text(text, _content), do: [<<1, byte_size(text)::64>>, text]
 
   @doc "Atomically publishes a fully prepared swap file."
   @impl Minga.Session.Swap.Backend
@@ -529,7 +612,7 @@ defmodule Minga.Session.Swap do
          {:ok, held?} <- validate_review_path(meta, swap_path) do
       {revision, review} =
         if incarnation > 0 and generation > 0 and written > 0 do
-          {{incarnation, generation, written}, parse_review(kind, frame)}
+          {{incarnation, generation, written}, parse_review(kind, frame, content)}
         else
           {{:invalid, :crypto.hash(:sha256, file)}, :invalid}
         end
@@ -572,30 +655,94 @@ defmodule Minga.Session.Swap do
 
   defp validate_review_path(_meta, _swap), do: {:error, :invalid_review_record}
 
-  @spec parse_review(:clean | :dirty, binary()) :: review() | :invalid
-  defp parse_review(kind, frame) when byte_size(frame) >= 32 do
+  @spec parse_review(:clean | :dirty, binary(), binary()) :: review() | :invalid
+  defp parse_review(kind, frame, content) when byte_size(frame) >= 32 do
     payload_size = byte_size(frame) - 32
     <<payload::binary-size(^payload_size), checksum::binary-32>> = frame
 
     if :crypto.hash(:sha256, payload) == checksum,
-      do: parse_review_frame(kind, payload),
+      do: parse_review_frame(kind, payload, content),
       else: :invalid
   end
 
-  defp parse_review(_kind, _frame), do: :invalid
+  defp parse_review(_kind, _frame, _content), do: :invalid
 
-  @spec parse_review_frame(:clean | :dirty, binary()) :: review() | :invalid
-  defp parse_review_frame(:dirty, <<len::64, dirty::binary-size(len), 0>>),
-    do: %{kind: :dirty, dirty: present(dirty), saved: nil}
+  @spec parse_review_frame(:clean | :dirty, binary(), binary()) :: review() | :invalid
+  defp parse_review_frame(:dirty, <<len::64, dirty::binary-size(len), 0>>, _content),
+    do: review(:dirty, dirty, nil, nil)
 
   defp parse_review_frame(
          kind,
-         <<len::64, dirty::binary-size(len), 1, digest::binary-32, saved::binary>>
+         <<len::64, dirty::binary-size(len), 1, digest::binary-32, saved::binary>>,
+         _content
        )
        when byte_size(saved) > 0 and (kind == :dirty or len == 0),
-       do: %{kind: kind, dirty: present(dirty), saved: {digest, saved}}
+       do: review(kind, dirty, %{saved: {digest, saved}, text: nil, unreviewed: false}, nil)
 
-  defp parse_review_frame(_kind, _frame), do: :invalid
+  defp parse_review_frame(kind, <<len::64, dirty::binary-size(len), 2, rest::binary>>, content)
+       when kind == :dirty or len == 0 do
+    with {:ok, committed, rest} <- parse_optional_checkpoint(rest, kind, content),
+         {:ok, pending, ""} <- parse_optional_checkpoint(rest, kind, content) do
+      checkpoints_review(kind, dirty, committed, pending)
+    else
+      _invalid -> :invalid
+    end
+  end
+
+  defp parse_review_frame(_kind, _frame, _content), do: :invalid
+
+  # A clean record exists only for its checkpoints, so one without any is damaged.
+  @spec checkpoints_review(:clean | :dirty, binary(), checkpoint() | nil, checkpoint() | nil) ::
+          review() | :invalid
+  defp checkpoints_review(:clean, _dirty, nil, nil), do: :invalid
+
+  defp checkpoints_review(kind, dirty, committed, pending),
+    do: review(kind, dirty, committed, pending)
+
+  @spec review(:clean | :dirty, binary(), checkpoint() | nil, checkpoint() | nil) :: review()
+  defp review(kind, dirty, committed, pending) do
+    %{
+      kind: kind,
+      dirty: present(dirty),
+      saved: committed && committed.saved,
+      text: committed && committed.text,
+      unreviewed: committed != nil and committed.unreviewed,
+      pending: pending
+    }
+  end
+
+  @spec parse_optional_checkpoint(binary(), :clean | :dirty, binary()) ::
+          {:ok, checkpoint() | nil, binary()} | :invalid
+  defp parse_optional_checkpoint(<<0, rest::binary>>, _kind, _content), do: {:ok, nil, rest}
+
+  defp parse_optional_checkpoint(
+         <<1, digest::binary-32, flag, size::64, snapshot::binary-size(size), rest::binary>>,
+         kind,
+         content
+       )
+       when size > 0 and flag in [0, 1] do
+    with {:ok, text, rest} <- parse_checkpoint_text(rest, kind, content) do
+      {:ok, %{saved: {digest, snapshot}, text: text, unreviewed: flag == 1}, rest}
+    end
+  end
+
+  defp parse_optional_checkpoint(_frame, _kind, _content), do: :invalid
+
+  @spec parse_checkpoint_text(binary(), :clean | :dirty, binary()) ::
+          {:ok, binary() | nil, binary()} | :invalid
+  defp parse_checkpoint_text(<<0, rest::binary>>, _kind, _content), do: {:ok, nil, rest}
+
+  defp parse_checkpoint_text(
+         <<1, size::64, text::binary-size(size), rest::binary>>,
+         _kind,
+         _content
+       ),
+       do: {:ok, text, rest}
+
+  defp parse_checkpoint_text(<<2, rest::binary>>, :dirty, content) when byte_size(content) > 0,
+    do: {:ok, content, rest}
+
+  defp parse_checkpoint_text(_frame, _kind, _content), do: :invalid
 
   @spec present(binary()) :: binary() | nil
   defp present(""), do: nil

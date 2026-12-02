@@ -2,10 +2,12 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
   @moduledoc "Opaque read capability for one renderer-owned interaction-index generation."
 
   alias Minga.Buffer.RendererConsume
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.RenderModel.Window.ResidentStore
   alias MingaEditor.Renderer.TextPresentation
   alias MingaEditor.Renderer.WrapLayout
+  alias MingaEditor.Viewport
 
   @opaque t :: %__MODULE__{table: :ets.table()}
   @enforce_keys [:table]
@@ -24,13 +26,28 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
              | :row_id_mismatch
              | :not_source_backed
              | :unavailable}
-  def resolve(%__MODULE__{table: table}, %TextEvent{} = event) do
+  def resolve(%__MODULE__{} = reader, %TextEvent{} = event),
+    do: resolve_with(reader, event, &TextPresentation.resolve_row/6)
+
+  @doc """
+  Resolves input only when it lands on displayed source text.
+
+  Wrap indentation and the space past a row's text return `{:error, :no_character}` instead of the nearest character.
+  """
+  @spec resolve_character(t(), TextEvent.t()) ::
+          {:ok, TextTarget.t()}
+          | {:error, :inactive | :row_not_found | :row_id_mismatch | :no_character | :unavailable}
+  def resolve_character(%__MODULE__{} = reader, %TextEvent{} = event),
+    do: resolve_with(reader, event, &TextPresentation.resolve_row_character/6)
+
+  @spec resolve_with(t(), TextEvent.t(), function()) :: {:ok, term()} | {:error, atom()}
+  defp resolve_with(%__MODULE__{table: table}, event, resolve_row) do
     with :ok <- active_still_exact(table, event.window_id, event.presentation_id),
          {:ok, {buffer, source_version, rows, _scroll_request, _settled_scroll_seq}} <-
            read(table, {:lease, event.window_id, event.presentation_id}),
          {:ok, row} <- row_at(table, rows, event.row_index),
          {:ok, target} <-
-           TextPresentation.resolve_row(
+           resolve_row.(
              event.window_id,
              buffer,
              source_version,
@@ -148,11 +165,11 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
          line = min(line, lines - 1),
          {first, last} <- ResidentStore.group_ranks(root, line, {size, lines}, header),
          bottom = max(size - fitted, 0),
-         current = min(first + min(offset, last - first - 1), bottom),
-         target = current |> Kernel.+(delta) |> max(0) |> min(bottom),
+         current = first + min(offset, last - first - 1),
+         target = current |> Kernel.+(delta) |> max(0) |> min(Viewport.last_scroll_top(size)),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, header),
          {:ok, {^buffer, ^version, ^basis, ^root, _}} <- read(table, key) do
-      {:ok, anchor, target == bottom}
+      {:ok, anchor, target >= bottom}
     else
       _ -> :error
     end
@@ -188,11 +205,11 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
          {:ok, ^identity} <- read(table, key),
          {:ok, {size, _, _, _, _, _, _, _}} <- read(table, {:node_header, root}),
          bottom = max(size - fitted, 0),
-         target = min(rank, bottom),
+         target = min(rank, Viewport.last_scroll_top(size)),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, &rank_header(table, &1)),
          {:ok, ^identity} <- read(table, key),
          :ok <- active_still_exact(table, window_id, presentation_id) do
-      {:ok, anchor, target == bottom}
+      {:ok, anchor, target >= bottom}
     else
       _ -> :error
     end

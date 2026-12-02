@@ -26,7 +26,7 @@
 {"action": "capture", "name": "bottom"}
 {"action": "assert", "capture": "bottom", "that": "rowsMatchFile"}
 {"action": "assert", "capture": "bottom", "that": "showsLastLine"}
-{"action": "assert", "capture": "bottom", "that": "fillsViewport", "message": "the view stops where the BEAM stops, with the last line on the bottom row"}
+{"action": "assert", "capture": "bottom", "that": "topLine", "op": "==", "value": "$bottom.viewport.totalLines", "plus": -1, "message": "a long scroll carries the last line up to the top row, past the end of the file (#4669)"}
 {"action": "assert", "capture": "bottom", "that": "topLine", "op": "==", "value": "$bottom.committed.anchorTop", "message": "the view shows the BEAM's committed top"}
 {"action": "scroll", "lines": -600}
 {"action": "waitFrame"}

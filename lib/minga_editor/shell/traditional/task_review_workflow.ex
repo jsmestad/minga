@@ -5,6 +5,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   alias Minga.Buffer
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Session.ReviewIndex
   alias MingaAgent.Session.ConnectionTarget
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.EditTimeline
@@ -63,6 +64,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
           review: TaskReview.t(),
           buffers: [Buffer.t()],
           paths: [String.t()],
+          project_root: String.t() | nil,
           file_options: keyword(),
           action: action()
         }
@@ -93,6 +95,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     :buffers,
     :paths,
     :file_options,
+    project_root: nil,
     origin: :manual,
     action: :open
   ]
@@ -246,7 +249,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       %{active_buffer: buffer} when is_pid(buffer) ->
         if BufferRegistry.buffer_tracked?(state, buffer) do
           state =
-            state |> AgentCommands.scope_unfocus_input() |> BufferRegistry.add_buffer(buffer)
+            state
+            |> AgentCommands.scope_unfocus_input()
+            |> BufferRegistry.add_buffer(buffer, stay_in_conversation: true)
 
           {state, anchor(state)}
         else
@@ -519,6 +524,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       review: review,
       buffers: [buffer | state.workspace.buffers.list],
       paths: Enum.map(EditTimeline.file_summaries(timeline), &Path.expand(&1.path, root || ".")),
+      project_root: root,
       file_options: [
         history_attribution: :caller_managed,
         options_server: state.interaction.options_server,
@@ -648,7 +654,62 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         end
       end)
 
-    TaskReview.refresh(review, offers, unavailable)
+    listed = listed_offers(effect, Map.keys(path_buffers) ++ buffers)
+    TaskReview.refresh(review, listed ++ offers, unavailable)
+  end
+
+  # Files the project's review index lists that neither the task's timeline nor an open buffer brought in, such as
+  # files Minga changed before a restart that nobody has opened since. Opening one restores its marks from the
+  # session store. A file with nothing of this task's in it is closed again, since the index covers every task.
+  # The session's start runs the index when the session store is on (`MingaEditor.Session.Recovery`).
+  @spec listed_offers(t(), [Buffer.t()]) :: [TaskReview.file_offer()]
+  defp listed_offers(%__MODULE__{project_root: root} = effect, seen) when is_binary(root) do
+    seen_paths = MapSet.new(Enum.map(seen, &safe_file_path/1))
+
+    root
+    |> ReviewIndex.files()
+    |> Enum.reject(&MapSet.member?(seen_paths, &1))
+    |> Enum.flat_map(&listed_offer(&1, effect))
+  end
+
+  defp listed_offers(_effect, _seen), do: []
+
+  @spec listed_offer(String.t(), t()) :: [TaskReview.file_offer()]
+  defp listed_offer(path, effect) do
+    started? = Buffer.pid_for_file(path) == :not_found
+
+    case find_file_buffer(path, effect.file_options) do
+      {:ok, buffer} ->
+        case observe_buffer(buffer, nil, effect.review) do
+          {:ok, {_, _, {[], nil, {0, 0}}}} ->
+            close_listed(buffer, started?)
+
+          {:ok, offer} ->
+            send(effect.editor, {:task_review_source_opened, effect.tab, buffer})
+            [offer]
+
+          _unavailable ->
+            close_listed(buffer, started?)
+        end
+
+      {:error, _reason} ->
+        []
+    end
+  end
+
+  @spec close_listed(Buffer.t(), boolean()) :: []
+  defp close_listed(buffer, true) do
+    _result = DynamicSupervisor.terminate_child(Minga.Buffer.Supervisor, buffer)
+    []
+  end
+
+  defp close_listed(_buffer, false), do: []
+
+  @spec safe_file_path(Buffer.t()) :: String.t() | nil
+  defp safe_file_path(buffer) do
+    Buffer.file_path(buffer)
+  catch
+    :exit, _reason -> nil
   end
 
   @spec find_file_buffer(String.t(), keyword()) :: {:ok, pid()} | {:error, term()}

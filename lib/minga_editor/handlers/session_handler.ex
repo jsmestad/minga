@@ -12,6 +12,7 @@ defmodule MingaEditor.Handlers.SessionHandler do
   """
 
   alias Minga.Session
+  alias Minga.Session.ReviewIndex
   alias MingaEditor.Session.Capture
   alias MingaEditor.Session.State, as: WorkspaceState
   alias MingaEditor.Session.Recovery
@@ -93,6 +94,38 @@ defmodule MingaEditor.Handlers.SessionHandler do
       SessionState.swap_opts(state.session),
       project_session_opts(state)
     )
+  end
+
+  @doc """
+  Starts the review index of the project at `root` when the session store is on.
+
+  A project opened during the run then lists its files with unreviewed Minga changes at once, not after the next start. The index reads its records in its own process, so this returns at once.
+  """
+  @spec ensure_review_index(EditorState.t(), String.t() | nil) :: EditorState.t()
+  def ensure_review_index(%EditorState{} = state, root) when is_binary(root) do
+    if swap_recovery_enabled?(state), do: start_review_index(state, root)
+    state
+  end
+
+  def ensure_review_index(%EditorState{} = state, nil), do: state
+
+  @spec start_review_index(EditorState.t(), String.t()) :: :ok
+  defp start_review_index(state, root) do
+    opts = [
+      swap_opts: SessionState.swap_opts(state.session),
+      events_registry: state.extension_surfaces.events_registry
+    ]
+
+    case ReviewIndex.ensure_started(root, opts) do
+      {:ok, _index} ->
+        :ok
+
+      {:error, reason} ->
+        Minga.Log.warning(
+          :editor,
+          "Could not list the files with unreviewed changes: #{inspect(reason)}"
+        )
+    end
   end
 
   @doc "True when startup scans swap files: never for a headless editor."

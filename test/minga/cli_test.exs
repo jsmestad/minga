@@ -18,7 +18,7 @@ defmodule Minga.CLITest do
 
   describe "parse_args/1" do
     test "no arguments returns {:open, nil, default_flags}" do
-      assert {:open, nil, %{view_mode: :auto, no_context: false, config_file: nil}} =
+      assert {:open, nil, %{no_context: false, config_file: nil}} =
                CLI.parse_args([])
     end
 
@@ -46,26 +46,26 @@ defmodule Minga.CLITest do
     end
 
     test "single file argument returns {:open, path, flags}" do
-      assert {:open, "README.md", %{view_mode: :auto, no_context: false, config_file: nil}} =
+      assert {:open, "README.md", %{no_context: false, config_file: nil}} =
                CLI.parse_args(["README.md"])
     end
 
     test "remote attach subcommand returns attach action" do
-      assert {:attach, "ssh://devbox/work/app", %{view_mode: :auto}} =
+      assert {:attach, "ssh://devbox/work/app", %{no_context: false}} =
                CLI.parse_args(["attach", "ssh://devbox/work/app"])
     end
 
     test "remote sessions subcommand returns sessions action" do
-      assert {:sessions, "ssh://devbox", %{view_mode: :auto}} =
+      assert {:sessions, "ssh://devbox", %{no_context: false}} =
                CLI.parse_args(["sessions", "ssh://devbox"])
     end
 
     test "remote detach subcommand returns detach action" do
-      assert {:detach, %{view_mode: :auto}} = CLI.parse_args(["detach"])
+      assert {:detach, %{no_context: false}} = CLI.parse_args(["detach"])
     end
 
     test "remote kill-session subcommand returns kill action" do
-      assert {:kill_session, "ssh://devbox/work/app", %{view_mode: :auto}} =
+      assert {:kill_session, "ssh://devbox/work/app", %{no_context: false}} =
                CLI.parse_args(["kill-session", "ssh://devbox/work/app"])
     end
 
@@ -83,7 +83,7 @@ defmodule Minga.CLITest do
     end
 
     test "manual login subcommand returns login action" do
-      assert {:login, %{view_mode: :auto}} = CLI.parse_args(["login", "--manual"])
+      assert {:login, %{no_context: false}} = CLI.parse_args(["login", "--manual"])
     end
 
     test "login without manual flag returns usage error" do
@@ -105,7 +105,7 @@ defmodule Minga.CLITest do
     end
 
     test "file argument with extra non-flag args takes the last file" do
-      assert {:open, "other.txt", %{view_mode: :auto, no_context: false, config_file: nil}} =
+      assert {:open, "other.txt", %{no_context: false, config_file: nil}} =
                CLI.parse_args(["file.txt", "other.txt"])
     end
 
@@ -124,8 +124,7 @@ defmodule Minga.CLITest do
       ]
 
       for {args, file, deprecated} <- cases do
-        assert {:open, ^file,
-                %{view_mode: :auto, no_context: false, deprecated_flags: ^deprecated}} =
+        assert {:open, ^file, %{no_context: false, deprecated_flags: ^deprecated}} =
                  CLI.parse_args(args),
                inspect(args)
       end
@@ -521,14 +520,14 @@ defmodule Minga.CLITest do
     test "returns default flags when no CLI flags were set" do
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.delete_env(:minga, :cli_startup_flags)
-      assert %{view_mode: :auto, no_context: false, config_file: nil} = CLI.startup_flags()
+      assert %{no_context: false, config_file: nil} = CLI.startup_flags()
     end
 
     test "merges sparse stored flags with defaults" do
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{config_file: "/tmp/custom.exs"})
 
-      assert %{view_mode: :auto, no_context: false, config_file: "/tmp/custom.exs"} =
+      assert %{no_context: false, config_file: "/tmp/custom.exs"} =
                CLI.startup_flags()
     after
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
@@ -576,7 +575,6 @@ defmodule Minga.CLITest do
                )
 
       assert %{
-               view_mode: :editor,
                minimal: true,
                safe_mode: true,
                config_file: "/tmp/minga-early.exs"
@@ -676,7 +674,7 @@ defmodule Minga.CLITest do
       root = System.tmp_dir!()
 
       assert :ok = CLI.main([root])
-      assert %{view_mode: :editor, no_context: false, config_file: nil} = CLI.startup_flags()
+      assert %{no_context: false, config_file: nil} = CLI.startup_flags()
       assert CLI.startup_project_root() == Path.expand(root)
     after
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
@@ -693,7 +691,7 @@ defmodule Minga.CLITest do
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.delete_env(:minga, :cli_startup_flags)
       CLI.main(["--editor", "some_file.ex"])
-      assert %{view_mode: :editor, no_context: false, config_file: nil} = CLI.startup_flags()
+      assert %{no_context: false, config_file: nil} = CLI.startup_flags()
     after
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.delete_env(:minga, :cli_startup_flags)
@@ -709,7 +707,7 @@ defmodule Minga.CLITest do
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.delete_env(:minga, :cli_startup_flags)
       CLI.main(["--config", "/tmp/test_config.exs"])
-      assert %{view_mode: :editor, config_file: "/tmp/test_config.exs"} = CLI.startup_flags()
+      assert %{config_file: "/tmp/test_config.exs"} = CLI.startup_flags()
     after
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.delete_env(:minga, :cli_startup_flags)
@@ -744,27 +742,9 @@ defmodule Minga.CLITest do
     end
   end
 
-  describe "apply_flag_implications/2" do
-    test "every start is in the editor: no argument, a file, a missing file, a directory, --minimal" do
-      missing =
-        Path.join(System.tmp_dir!(), "minga_missing_#{System.unique_integer([:positive])}.ex")
-
-      for args <- [
-            [],
-            ["foo.ex"],
-            [missing],
-            [System.tmp_dir!()],
-            ["--minimal", "COMMIT_EDITMSG"],
-            ["--editor"]
-          ] do
-        {:open, file, flags} = CLI.parse_args(args)
-        assert CLI.apply_flag_implications(flags, file).view_mode == :editor, inspect(args)
-      end
-    end
-
-    test "--no-context no longer turns off the file's agent context" do
-      {:open, file, flags} = CLI.parse_args(["--no-context", "foo.ex"])
-      assert %{view_mode: :editor, no_context: false} = CLI.apply_flag_implications(flags, file)
+  describe "--no-context" do
+    test "no longer turns off the file's agent context" do
+      assert {:open, "foo.ex", %{no_context: false}} = CLI.parse_args(["--no-context", "foo.ex"])
     end
   end
 

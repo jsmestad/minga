@@ -562,6 +562,7 @@ defmodule MingaEditor.FileTree.Freshness do
   @spec update_project_root(state(), String.t(), keyword()) :: state()
   def update_project_root(state, root, opts \\ []) when is_binary(root) do
     expanded_root = Path.expand(root)
+    state = MingaEditor.Handlers.SessionHandler.ensure_review_index(state, expanded_root)
     file_tree = file_tree_state(state)
 
     case FileTreeState.tree(file_tree) do

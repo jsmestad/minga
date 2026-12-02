@@ -219,6 +219,14 @@ defmodule Minga.Buffer.EditDeltaTest do
       Enum.take(model, delta.start_byte) ++ inserted ++ Enum.drop(model, delta.old_end_byte)
     end
 
+    # Where the run of model bytes `expected` sits whole in `model`, or nil when an edit removed one or split it.
+    defp intact_position(model, [first_byte | _] = expected) do
+      case Enum.find_index(model, &(&1 == first_byte)) do
+        nil -> nil
+        at -> if Enum.slice(model, at, length(expected)) == expected, do: at
+      end
+    end
+
     # Edits that each change something: a non-empty insertion or a non-empty removal.
     defp byte_edits(initial_size) do
       gen all(
@@ -266,6 +274,17 @@ defmodule Minga.Buffer.EditDeltaTest do
                :touched
     end
 
+    test "a range an edit split stays touched after a later edit removes the inserted byte" do
+      deltas = [
+        byte_delta(2, 0, "a"),
+        byte_delta(6, 3, ""),
+        byte_delta(4, 3, "OM"),
+        byte_delta(2, 1, "")
+      ]
+
+      assert EditDelta.shift_byte_range(deltas, {0, 3}) == :touched
+    end
+
     property "a byte the edits kept maps back to its own byte" do
       check all(
               size <- integer(0..40),
@@ -294,16 +313,18 @@ defmodule Minga.Buffer.EditDeltaTest do
               length <- integer(1..(size - first)),
               deltas <- byte_edits(size)
             ) do
-        model =
-          Enum.reduce(deltas, Enum.map(0..(size - 1), &{:old, &1}), &apply_edit_to_model(&2, &1))
-
         expected = Enum.map(first..(first + length - 1), &{:old, &1})
 
-        intact_at =
-          case Enum.find_index(model, &(&1 == {:old, first})) do
-            nil -> nil
-            at -> if Enum.slice(model, at, length) == expected, do: at
-          end
+        # The range is touched once any one edit splits or changes it, even if a later edit restores the same bytes.
+        {_model, intact_at} =
+          Enum.reduce(deltas, {Enum.map(0..(size - 1), &{:old, &1}), first}, fn
+            _delta, {model, nil} ->
+              {model, nil}
+
+            delta, {model, _at} ->
+              model = apply_edit_to_model(model, delta)
+              {model, intact_position(model, expected)}
+          end)
 
         case EditDelta.shift_byte_range(deltas, {first, first + length}) do
           :touched -> assert intact_at == nil
