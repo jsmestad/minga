@@ -353,9 +353,12 @@ defmodule MingaEditor.Viewport do
   `last_line`, the last line of text, or further down when the rows from it to the end do not fit the pane
   (`last_scroll_top/3`). It measures only `last_line` and the lines after it.
   """
-  @spec last_visual_top(t(), non_neg_integer(), pos_integer(), (non_neg_integer() ->
-                                                                  pos_integer())) ::
-          {non_neg_integer(), non_neg_integer()}
+  @spec last_visual_top(
+          t(),
+          non_neg_integer() | {non_neg_integer(), non_neg_integer()},
+          pos_integer(),
+          (non_neg_integer() -> pos_integer())
+        ) :: {non_neg_integer(), non_neg_integer()}
   def last_visual_top(%__MODULE__{} = vp, last_line, line_count, row_count)
       when is_integer(last_line) and last_line >= 0 and is_integer(line_count) and
              line_count > last_line,
