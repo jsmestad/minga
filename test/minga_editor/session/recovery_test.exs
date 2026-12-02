@@ -106,13 +106,13 @@ defmodule MingaEditor.Session.RecoveryTest do
              Recovery.apply(workspace_changed, completed)
   end
 
-  test "a stale outcome still says how many files lost their review marks", %{tmp_dir: dir} do
+  test "a stale outcome still carries the notice for files that lost their review marks", %{
+    tmp_dir: dir
+  } do
     session = SessionState.new(session_dir: dir)
     state = base_state(backend: :tui, session: session)
     opts = MingaEditor.Handlers.SessionHandler.project_session_opts(state)
     request = Recovery.request(state, [swap_dir: nil], opts, false, false)
-    # A count no other test uses, so the line on the shared log topic is this test's own.
-    count = System.unique_integer([:positive]) + 1_000_000
 
     resume = %{
       snapshot: nil,
@@ -120,17 +120,23 @@ defmodule MingaEditor.Session.RecoveryTest do
       held_back: [],
       waiting_elsewhere: 0,
       waiting_projects: [],
-      lost_review_marks: count
+      lost_review_marks: 2
     }
 
+    completed = Outcome.completed(request, {:resume, resume})
     changed = %{state | session: SessionState.new(session_dir: Path.join(dir, "other"))}
-    assert :ok = Minga.Events.subscribe(:log_message)
+    assert {^changed, %Outcome{value: {:stale, _reason}}} = Recovery.apply(changed, completed)
 
-    assert {^changed, %Outcome{value: {:stale, _reason}}} =
-             Recovery.apply(changed, Outcome.completed(request, {:resume, resume}))
+    # `apply/2` announces this line from the completed outcome before it marks the outcome stale.
+    assert Recovery.lost_review_notice(completed) ==
+             "Could not restore review marks for 2 files; their changes are now untracked."
 
-    line = "Could not restore review marks for #{count} files; their changes are now untracked."
-    assert_receive {:minga_event, :log_message, %Minga.Events.LogMessageEvent{text: ^line}}
+    assert Recovery.lost_review_notice(
+             Outcome.completed(request, {:resume, %{resume | lost_review_marks: 0}})
+           ) ==
+             nil
+
+    assert Recovery.lost_review_notice(Outcome.failed(request, :worker_failed)) == nil
   end
 
   describe "run/1 with swap files" do

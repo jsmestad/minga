@@ -372,12 +372,24 @@ defmodule MingaEditor.Session.Recovery do
 
   # The scan already made those changes untracked and removed their records, so a later start cannot say it again.
   @spec announce_lost_review_marks(Outcome.t()) :: :ok
-  defp announce_lost_review_marks(%Outcome{
-         value: {:completed, {:resume, %{lost_review_marks: count}}}
-       }),
-       do: SessionRestore.announce_lost_review_marks(count)
+  defp announce_lost_review_marks(outcome) do
+    case lost_review_notice(outcome) do
+      nil -> :ok
+      line -> Minga.API.message(line)
+    end
+  end
 
-  defp announce_lost_review_marks(%Outcome{}), do: :ok
+  @doc """
+  The `*Messages*` line an outcome announces even when the rest of it no longer applies, or `nil`.
+
+  The startup scan already made the changes of these files untracked and removed their records, so this is the only time the start can say it.
+  """
+  @spec lost_review_notice(Outcome.t()) :: String.t() | nil
+  def lost_review_notice(%Outcome{value: {:completed, {:resume, %{lost_review_marks: count}}}})
+      when is_integer(count) and count > 0,
+      do: SessionRestore.lost_review_marks_line(count)
+
+  def lost_review_notice(%Outcome{}), do: nil
 
   @spec admission_failed(EditorState.t(), term()) :: EditorState.t()
   defp admission_failed(state, reason) do

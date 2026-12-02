@@ -364,7 +364,10 @@ defmodule MingaEditor.Handlers.SessionRestore do
 
   @doc "The `*Messages*` line, said once per start, for files whose review marks could not come back."
   @spec lost_review_marks_line(pos_integer()) :: String.t()
-  def lost_review_marks_line(count) when is_integer(count) and count > 0,
+  def lost_review_marks_line(1),
+    do: "Could not restore review marks for 1 file; its changes are now untracked."
+
+  def lost_review_marks_line(count) when is_integer(count) and count > 1,
     do: "Could not restore review marks for #{count} files; their changes are now untracked."
 
   @doc """

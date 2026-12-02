@@ -280,6 +280,9 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     end
 
     test "say once how many files lost their review marks" do
+      assert SessionRestore.lost_review_marks_line(1) ==
+               "Could not restore review marks for 1 file; its changes are now untracked."
+
       assert SessionRestore.lost_review_marks_line(3) ==
                "Could not restore review marks for 3 files; their changes are now untracked."
     end
