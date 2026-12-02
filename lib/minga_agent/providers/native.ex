@@ -3158,9 +3158,9 @@ defmodule MingaAgent.Providers.Native do
 
   # The turn holds the leases on the buffers its edits use, so a buffer opened only for Minga stays open between the
   # turn's tool calls and closes when the turn ends (ADR-0012, decision 8).
-  @spec put_lease_holder(map(), pid() | nil) :: map()
-  defp put_lease_holder(metadata, nil), do: metadata
-  defp put_lease_holder(metadata, turn), do: Map.put(metadata, :lease_holder, turn)
+  @spec put_lease_holder(map(), pid()) :: map()
+  defp put_lease_holder(metadata, turn) when is_pid(turn),
+    do: Map.put(metadata, :lease_holder, turn)
 
   @spec put_shell_output_callback(map(), map(), pid(), Request.t()) :: map()
   defp put_shell_output_callback(metadata, %{name: "shell"} = tool_call, provider_pid, request) do
