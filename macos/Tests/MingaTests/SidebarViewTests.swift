@@ -87,6 +87,22 @@ struct SidebarContainerViewTests {
         #expect(SidebarSizing.widthByApplyingPreferred(for: item, currentWidth: 240) == 240)
     }
 
+    @Test("The resize handle is an 8 point drag target centred on the sidebar's trailing edge (#4682)")
+    @MainActor func resizeHandleStraddlesBoundary() throws {
+        let guiState = GUIState()
+        let fileTree = sidebarItem(id: "file_tree", displayName: "File Tree", kind: "file_tree")
+        let sut = SidebarContainer(input: guiState.shellInput, activeSidebar: fileTree, sendAction: nil, sidebarWidth: .constant(240))
+            .environment(\.themeColors, ThemeColors())
+        let handle = try sut.inspect().find(viewWithAccessibilityLabel: "Sidebar resize handle")
+
+        // At least as wide as the 8 point handle it replaces, overlaid on the trailing edge and moved out by half its width.
+        #expect(try handle.fixedWidth() == SidebarSizing.resizeHandleWidth)
+        #expect(SidebarSizing.resizeHandleWidth >= 8)
+        #expect(try handle.offset() == CGSize(width: SidebarSizing.resizeHandleWidth / 2, height: 0))
+        // The drag that resizes the sidebar rides on the same view as the hit target.
+        _ = try handle.gesture(DragGesture.self)
+    }
+
     @Test("Unknown visible sidebar renders generic fallback")
     @MainActor func unknownSidebarFallback() throws {
         let guiState = GUIState()
@@ -884,3 +900,4 @@ private func sidebarFileTreeEntry(
                   name: name, relPath: relPath, path: path ?? relPath,
                   editingType: editingType, editingText: editingText)
 }
+

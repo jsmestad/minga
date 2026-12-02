@@ -9,11 +9,11 @@
       "rows": 45,
       "chrome_grid": {
         "file_tree": {
-          "cols": 149,
+          "cols": 150,
           "rows": 45
         },
         "git_status": {
-          "cols": 149,
+          "cols": 150,
           "rows": 45
         },
         "agent_chat": {

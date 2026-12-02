@@ -17,22 +17,37 @@ final class OperationReadinessTracker {
 
     private let maximumPending = 64
     private let maximumCompleted = 128
-    private let pendingLifetimeNanoseconds: UInt64
+    private let scheduleExpiry: ExpiryScheduler
     private var pending: [UInt64: Pending] = [:]
-    private var expirationTasks: [UInt64: Task<Void, Never>] = [:]
+    private var expirationCancels: [UInt64: @MainActor () -> Void] = [:]
     private var completedOrder: [UInt64] = []
     private var completed: Set<UInt64> = []
     private var visible: Visible?
 
     var onResult: ((NativeOperationResult) -> Void)?
 
-    init(pendingLifetimeNanoseconds: UInt64 = 30_000_000_000) {
-        self.pendingLifetimeNanoseconds = pendingLifetimeNanoseconds
+    /// Arranges for `expire` to run when a pending operation's lifetime ends, and returns a closure that cancels it.
+    typealias ExpiryScheduler = @MainActor (_ expire: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+
+    init(scheduleExpiry: @escaping ExpiryScheduler = OperationReadinessTracker.sleeping(nanoseconds: 30_000_000_000)) {
+        self.scheduleExpiry = scheduleExpiry
+    }
+
+    /// Expires each pending operation after a fixed wall-clock lifetime.
+    nonisolated static func sleeping(nanoseconds: UInt64) -> ExpiryScheduler {
+        { expire in
+            let task = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                guard !Task.isCancelled else { return }
+                expire()
+            }
+            return { task.cancel() }
+        }
     }
 
     func replaceConnection() {
-        for task in expirationTasks.values { task.cancel() }
-        expirationTasks.removeAll(keepingCapacity: true)
+        for cancel in expirationCancels.values { cancel() }
+        expirationCancels.removeAll(keepingCapacity: true)
         pending.removeAll(keepingCapacity: true)
         completedOrder.removeAll(keepingCapacity: true)
         completed.removeAll(keepingCapacity: true)
@@ -190,7 +205,7 @@ final class OperationReadinessTracker {
         evidence: NativePresentationEvidence
     ) {
         pending.removeValue(forKey: operation.operationID)
-        expirationTasks.removeValue(forKey: operation.operationID)?.cancel()
+        expirationCancels.removeValue(forKey: operation.operationID)?()
         rememberCompleted(operation.operationID)
         onResult?(NativeOperationResult(
             operationID: operation.operationID,
@@ -202,17 +217,14 @@ final class OperationReadinessTracker {
     }
 
     private func scheduleExpiration(for operationID: UInt64) {
-        let lifetime = pendingLifetimeNanoseconds
-        expirationTasks[operationID] = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: lifetime)
-            guard !Task.isCancelled else { return }
+        expirationCancels[operationID] = scheduleExpiry { [weak self] in
             self?.expire(operationID)
         }
     }
 
     private func expire(_ operationID: UInt64) {
         guard pending.removeValue(forKey: operationID) != nil else { return }
-        expirationTasks.removeValue(forKey: operationID)
+        expirationCancels.removeValue(forKey: operationID)
         rememberCompleted(operationID)
     }
 
