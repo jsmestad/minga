@@ -930,21 +930,22 @@ defmodule MingaAgent.SessionRecoveryTest do
     end
   end
 
-  defp assert_snapshot_error(session, expected_text, attempts \\ 20)
-
-  defp assert_snapshot_error(session, expected_text, attempts) when attempts > 0 do
-    snapshot = Session.editor_snapshot(session)
-
-    if is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text) do
-      :ok
-    else
-      assert_receive {:agent_event, ^session, _event}, 1_000
-      assert_snapshot_error(session, expected_text, attempts - 1)
-    end
-  end
-
-  defp assert_snapshot_error(session, expected_text, 0) do
+  # The session broadcasts {:error, message} after every provider failure it handles, so the test waits for the
+  # failure that carries the expected text instead of counting unrelated events, then checks the snapshot agrees.
+  defp assert_snapshot_error(session, expected_text) do
+    await_error_event(session, expected_text)
     snapshot = Session.editor_snapshot(session)
     assert is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text)
+  end
+
+  defp await_error_event(session, expected_text) do
+    receive do
+      {:agent_event, ^session, {:error, message}} when is_binary(message) ->
+        if String.contains?(message, expected_text),
+          do: :ok,
+          else: await_error_event(session, expected_text)
+    after
+      1_000 -> flunk("expected an error event containing #{inspect(expected_text)}")
+    end
   end
 end
