@@ -1,6 +1,6 @@
 ---
 name: minga-epic-runner
-description: Run a Minga epic or ticket queue as a software factory. Covers the outcome and state file, parallel tickets in worktrees, briefing workers, sorting findings, Minga's CI limits and the visual look-back. Use minga-ticket-runner for one ticket.
+description: Run a Minga epic or ticket queue as a software factory. Covers the outcome and state file, parallel tickets in worktrees, briefing workers, sorting findings, and the visual look-back. Use minga-ticket-runner for one ticket.
 ---
 
 # Minga Epic Runner
@@ -26,10 +26,6 @@ Create each ticket's worktree with `scripts/create_worktree <branch>`, one at a 
 Tell each worker to hand back its tested candidate before publishing. Start the one fresh reviewer as described in `docs/agents/validation.md` and relay the verdict to the same worker. The worker fixes any blockers and waits for acceptance before opening the PR, then owns its hosted checks. Do not ask the worker to start another reviewer.
 
 Two Minga tickets are not independent when they change the same contract: a protocol message in `docs/protocol_schema.toml`, a shared render model struct, or a keymap scope. Run those in order.
-
-## CI is the limit
-
-Minga's hosted CI is slow and shared, and the macOS runners are the bottleneck. Keep 3 or 4 tickets in flight by default and add more only while PRs merge within about a day. A fix for a failure a PR didn't cause rides along as a separate commit in that PR, not as another PR, per `AGENTS.md`.
 
 ## Visual look-back
 
