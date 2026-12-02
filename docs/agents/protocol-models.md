@@ -11,6 +11,7 @@ A pull request that changes one of these protocols updates its model in the same
 | Protocol | Model | Contract |
 | --- | --- | --- |
 | Frame transactions, acknowledgements, rejections, keyframe recovery and frontend output back-pressure | `specs/frame-protocol/` | `docs/PROTOCOL.md`, "Frame Transactions" |
+| Live agent edits: the buffer call, parked requests, stop, keep and reject, and the checkpoint record | `specs/live-edits/` | `docs/adr/0012-live-edits.md`, decisions 4 to 8 and 12 |
 
 "Changes the protocol" means it changes what a message carries, when a party sends or accepts one, what state a crash or restart resets, or a check that decides whether a status is current. A refactor that keeps all of that the same leaves the model alone. If the code and the model disagree, one of them is wrong, so find out which before you merge.
 
@@ -21,7 +22,7 @@ When you change the model, keep the action table at the top of the `.tla` file p
 `scripts/tlc` needs only Java 11 or newer. It downloads a pinned `tla2tools.jar` once into `${XDG_CACHE_HOME:-$HOME/.cache}/minga/tla/`, checks its SHA-256, and keeps TLC's working files in a temporary directory.
 
 ```bash
-scripts/tlc frame-protocol            # the main config, which must pass
+scripts/tlc frame-protocol            # the main config and every checks/*.cfg, each of which must pass
 scripts/tlc frame-protocol --bugs     # every reintroduced historical bug, each of which must fail as its expect line says
 scripts/tlc frame-protocol --findings # every known problem in today's design, the same way
 scripts/tlc frame-protocol --config specs/frame-protocol/variants/back-pressure-4695.cfg
@@ -31,12 +32,13 @@ scripts/tlc --models frame-protocol   # both, for the named models
 
 `TLC_WORKERS` sets the worker count (the default is one per core) and `TLC_JAVA_OPTS` passes JVM options.
 
-CI runs the "TLA+ models" job on Linux. It checks a model when anything in its `specs/<protocol>/` directory changes or when a file its `sources.txt` lists changes (`scripts/tlc --models <affected>`), and every model when `scripts/tlc` or the workflow changes and every night (`scripts/tlc --all`). The job also fails if a `sources.txt` pattern no longer matches any tracked file, so a rename cannot quietly stop a model from running. The job needs no macOS runner, and a full check must stay under 5 minutes on a Linux runner. If a change makes the model too slow, say which part of the protocol drives the size rather than cutting the bounds until it passes.
+CI runs the "TLA+ models" job on Linux. It checks a model when anything in its `specs/<protocol>/` directory changes or when a file its `sources.txt` lists changes (`scripts/tlc --models <affected>`), and every model when `scripts/tlc` or the workflow changes and every night (`scripts/tlc --all`). The job also fails if a `sources.txt` pattern no longer matches any tracked file, so a rename cannot quietly stop a model from running. The job needs no macOS runner. Each must-pass config, the main `<Name>.cfg` and every `checks/*.cfg`, must finish in under 5 minutes on a Linux runner. If a change makes one too slow, split it into `checks/` slices that together cover the same runs, or say which part of the protocol drives the size, rather than cutting the bounds until it passes.
 
 ## The layout every model follows
 
 - Each model lives in `specs/<protocol>/`, where `<protocol>` is a lowercase, hyphenated name. The main module is `<Name>.tla`, and `<Name>.cfg` next to it describes today's design and must pass.
 - `specs/<protocol>/sources.txt` lists the source files the model describes, one glob per line, relative to the repository root, with `#` comments. The globs follow Python's `fnmatch`, where `*` also matches `/`, so `dir/**` covers everything below `dir`. Keep it in step with the action table in the `.tla` file: every file the table names belongs in the list.
+- `checks/` holds more configs that must pass, for a model too big to check in one config within the time limit. Each `specs/<protocol>/checks/<slice>.cfg` checks one slice of the bounds (for example crashes without review commands), and `scripts/tlc <protocol>` runs every one after the main config. Say in each config's comment which slice it covers and why the slices together cover every run, and keep each under the same 5-minute budget as the main config.
 - `bugs/` holds reintroduced historical bugs, one `specs/<protocol>/bugs/<bug-name>.cfg` each, usually named after its issue (`3274-renderer-restart-reuses-generation.cfg`). It sets the constants that switch the bug back on in the model.
 - `findings/` holds known problems in today's design that the model found and the owner has not fixed yet, one `specs/<protocol>/findings/<name>.cfg` each. They are expected to fail until the problem is fixed.
 - Every config in `bugs/` and `findings/` carries a line `\* expect: <InvariantOrPropertyName>`, naming the one invariant or property it must violate. `scripts/tlc` runs both folders (`--bugs`, `--findings`, and as part of `--models` and `--all`) and fails a config that has no expect line, passes, or fails for any other reason, such as a different property, a parse error or a configuration error. So a bug config cannot quietly start failing for the wrong reason. TLC does not name the temporal property it violated (for example `Progress`), so a config that expects one must list only that property under `PROPERTIES`.
