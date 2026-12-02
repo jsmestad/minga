@@ -22,6 +22,10 @@ defmodule Minga.Buffer.EditSourceTest do
       assert EditSource.formatter() == :formatter
     end
 
+    test "save_transform/0 returns :save_transform" do
+      assert EditSource.save_transform() == :save_transform
+    end
+
     test "unknown/0 returns :unknown" do
       assert EditSource.unknown() == :unknown
     end
@@ -56,8 +60,9 @@ defmodule Minga.Buffer.EditSourceTest do
       assert EditSource.to_undo_source(EditSource.lsp(:elixir_ls)) == :lsp
     end
 
-    test "maps :formatter to :lsp" do
-      assert EditSource.to_undo_source(EditSource.formatter()) == :lsp
+    test "keeps :formatter and :save_transform, so a reject can tell them from your typing" do
+      assert EditSource.to_undo_source(EditSource.formatter()) == :formatter
+      assert EditSource.to_undo_source(EditSource.save_transform()) == :save_transform
     end
 
     test "maps :unknown to :user" do
@@ -85,6 +90,11 @@ defmodule Minga.Buffer.EditSourceTest do
 
     test "maps :lsp to {:lsp, :unknown}" do
       assert EditSource.from_undo_source(:lsp) == EditSource.lsp(:unknown)
+    end
+
+    test "maps :formatter and :save_transform to themselves" do
+      assert EditSource.from_undo_source(:formatter) == EditSource.formatter()
+      assert EditSource.from_undo_source(:save_transform) == EditSource.save_transform()
     end
 
     test "maps :recovery to :unknown" do

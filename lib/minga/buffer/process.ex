@@ -3656,7 +3656,7 @@ defmodule Minga.Buffer.Process do
       cond do
         transformed == content -> {:ok, state}
         state.read_only -> {:error, :read_only}
-        true -> {:ok, replace_content_state(state, transformed, :user)}
+        true -> {:ok, replace_content_state(state, transformed, :save_transform)}
       end
     else
       {:ok, state}
@@ -5467,7 +5467,7 @@ defmodule Minga.Buffer.Process do
 
   @spec push_undo_force_full(state(), Document.t(), BufState.edit_source()) :: state()
   defp push_undo_force_full(state, new_buf, source) do
-    patches = region_patches(state.document, new_buf)
+    patches = replacement_history(state.document, new_buf, source)
     version = BufState.version(state)
 
     install_document(
@@ -5832,6 +5832,21 @@ defmodule Minga.Buffer.Process do
         [origin_scope: scope]
     end
   end
+
+  # A formatter or a save transform keeps the author of every byte it did not change, so a line Minga wrote keeps its
+  # mark when only its whitespace changed (ADR-0012 decision 11). Any other writer records changed regions.
+  @spec replacement_history(Document.t(), Document.t(), BufState.edit_source()) ::
+          nonempty_list(UndoPatch.t())
+  defp replacement_history(old_document, new_document, source)
+       when source in [:formatter, :save_transform] do
+    case UndoPatch.whitespace_changes(old_document, new_document) do
+      [] -> [UndoPatch.from_documents(old_document, new_document)]
+      changes -> changes
+    end
+  end
+
+  defp replacement_history(old_document, new_document, _source),
+    do: region_patches(old_document, new_document)
 
   # A whole-content replacement records one patch per changed region.
   # The lines it left alone keep their authors, and nobody's text between two changes counts as rewritten.

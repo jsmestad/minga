@@ -883,6 +883,162 @@ defmodule Minga.Buffer.Provenance do
       do:
         prov |> set_applied_all(ids, false, document, preserve_cursor?) |> traced_flip(ids, false)
 
+  @doc """
+  Takes out, as an untracked change, the whitespace that a newer `layout` group wrote against the text of the `targets` groups.
+
+  This is how a reject takes a save transform's or a formatter's whitespace out with the Minga change it reformatted (ADR-0012 decision 11), before the targets revert. A run qualifies when it is live, every byte of it is ASCII whitespace (space, tab, line feed, carriage return, vertical tab, form feed), its group is in `layout` and is newer than a target group it touches. A run touches a target group when nothing but deleted text and other qualifying whitespace stands between it and a run that group wrote, live or deleted. So whitespace inside, before or after Minga's text goes out with it, and whitespace with any other live text between it and Minga's stays.
+
+  Returns the document without those runs, its cursor carried across them, and the first offset removed, or `nil` when no run qualified. The removed text is forgotten: an untracked change cannot be taken back, so undoing or redoing a `layout` group afterwards leaves it out.
+  """
+  @spec drop_layout(t(), [group_id()], MapSet.t(group_id()), Document.t()) ::
+          {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
+  def drop_layout(%__MODULE__{} = prov, targets, layout, %Document{} = document)
+      when is_list(targets) do
+    if targets == [] or MapSet.size(layout) == 0 do
+      {:ok, document, nil, prov}
+    else
+      content = Document.content(document)
+      oldest = Enum.min(targets)
+      targets = MapSet.new(targets)
+      classify = &layout_role(&1, &2, {targets, layout, oldest}, content)
+
+      ranges =
+        prov.tree
+        |> RunTree.reduce({:edge, [], []}, fn run, offset, acc ->
+          take_layout(classify.(run, offset), acc)
+        end)
+        |> finish_layout()
+
+      drop_layout_ranges(prov, ranges, content, document)
+    end
+  end
+
+  @spec drop_layout_ranges(t(), [{non_neg_integer(), pos_integer()}], binary(), Document.t()) ::
+          {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
+  defp drop_layout_ranges(prov, [], _content, document), do: {:ok, document, nil, prov}
+
+  defp drop_layout_ranges(prov, ranges, content, document) do
+    changes = for {start, bytes} <- ranges, do: {start, bytes, ""}
+    edits = for {start, bytes} <- ranges, do: {start, binary_part(content, start, bytes), ""}
+
+    with {:ok, new_document} <- apply_changes(changes, content, document) do
+      next = preserve_cursor(new_document, document, changes, true)
+      {:ok, next, first_offset(changes), edit_all(prov, :untracked, edits)}
+    end
+  end
+
+  @typep layout_role ::
+           {:target, group_id()}
+           | {:layout, group_id(), non_neg_integer(), pos_integer()}
+           | :text
+           | :skip
+
+  # What one run is to `drop_layout/4`: text a target group wrote, live or deleted; qualifying whitespace; other live
+  # text, which ends a stretch; or nothing that stands between (deleted text of anyone else, and empty anchors).
+  @spec layout_role(
+          Run.t(),
+          non_neg_integer(),
+          {MapSet.t(group_id()), MapSet.t(group_id()), group_id()},
+          binary()
+        ) :: layout_role()
+  defp layout_role(%Run{bytes: 0}, _offset, _sets, _content), do: :skip
+
+  defp layout_role(%Run{group: group} = run, offset, {targets, layout, oldest}, content) do
+    cond do
+      group != nil and MapSet.member?(targets, group) ->
+        {:target, group}
+
+      not run.live ->
+        :skip
+
+      layout_whitespace?(run, offset, {layout, oldest}, content) ->
+        {:layout, group, offset, run.bytes}
+
+      true ->
+        :text
+    end
+  end
+
+  @spec layout_whitespace?(
+          Run.t(),
+          non_neg_integer(),
+          {MapSet.t(group_id()), group_id()},
+          binary()
+        ) ::
+          boolean()
+  defp layout_whitespace?(%Run{group: group, bytes: bytes}, offset, {layout, oldest}, content) do
+    is_integer(group) and group > oldest and MapSet.member?(layout, group) and
+      ascii_whitespace?(binary_part(content, offset, bytes))
+  end
+
+  @spec ascii_whitespace?(binary()) :: boolean()
+  defp ascii_whitespace?(<<byte, rest::binary>>) when byte in [?\s, ?\t, ?\n, ?\r, ?\v, ?\f],
+    do: ascii_whitespace?(rest)
+
+  defp ascii_whitespace?(<<>>), do: true
+  defp ascii_whitespace?(_other), do: false
+
+  # Collects whitespace runs between two boundaries, then keeps those newer than a target on either side.
+  # The accumulator holds the boundary before the stretch, the stretch's whitespace runs (last first) and the byte
+  # ranges kept so far, newest first.
+  @typep layout_acc ::
+           {:edge | :text | {:target, group_id()},
+            [{group_id(), non_neg_integer(), pos_integer()}],
+            [{non_neg_integer(), pos_integer()}]}
+
+  @spec take_layout(layout_role(), layout_acc()) :: layout_acc()
+  defp take_layout(:skip, acc), do: acc
+
+  defp take_layout({:layout, group, offset, bytes}, {before, stretch, kept}),
+    do: {before, [{group, offset, bytes} | stretch], kept}
+
+  defp take_layout(boundary, {before, stretch, kept}),
+    do: {boundary, [], keep_layout(stretch, before, boundary, kept)}
+
+  @spec finish_layout(layout_acc()) :: [{non_neg_integer(), pos_integer()}]
+  defp finish_layout({before, stretch, kept}) do
+    stretch
+    |> keep_layout(before, :edge, kept)
+    |> Enum.reverse()
+    |> join_layout_ranges()
+  end
+
+  @spec keep_layout(
+          [{group_id(), non_neg_integer(), pos_integer()}],
+          :edge | :text | {:target, group_id()},
+          :edge | :text | {:target, group_id()},
+          [{non_neg_integer(), pos_integer()}]
+        ) :: [{non_neg_integer(), pos_integer()}]
+  defp keep_layout(stretch, before, after_, kept) do
+    stretch
+    |> Enum.reverse()
+    |> Enum.reduce(kept, fn {group, offset, bytes}, kept ->
+      if newer_than_target?(group, before) or newer_than_target?(group, after_),
+        do: [{offset, bytes} | kept],
+        else: kept
+    end)
+  end
+
+  @spec newer_than_target?(group_id(), :edge | :text | {:target, group_id()}) :: boolean()
+  defp newer_than_target?(group, {:target, target}), do: group > target
+  defp newer_than_target?(_group, _boundary), do: false
+
+  # Ranges in document order; touching ranges become one change.
+  @spec join_layout_ranges([{non_neg_integer(), pos_integer()}]) :: [
+          {non_neg_integer(), pos_integer()}
+        ]
+  defp join_layout_ranges(ranges) do
+    ranges
+    |> Enum.reduce([], fn
+      {start, bytes}, [{previous, size} | rest] when previous + size == start ->
+        [{previous, size + bytes} | rest]
+
+      range, acc ->
+        [range | acc]
+    end)
+    |> Enum.reverse()
+  end
+
   @doc "Applies a reverted group again and returns the document with its text. See `revert/3`."
   @spec reapply(t(), group_id(), Document.t()) ::
           {:ok, Document.t(), non_neg_integer() | nil, t()} | {:error, :invalid_utf8}
@@ -1024,31 +1180,73 @@ defmodule Minga.Buffer.Provenance do
     blocked_among(prov, ids, MapSet.new(ids), blocking_author(blocks?))
   end
 
-  @doc "Names the first conflict outside the exact review unit IDs."
-  @spec review_conflict(t(), [group_id()], :reject | :restore) ::
+  @doc """
+  Names the first conflict outside the exact review unit IDs.
+
+  A `layout` group (a formatter or save transform of yours) that deleted only whitespace from the units' text is no conflict either way: rejecting the units takes that text out whoever deleted it, and restoring them leaves it deleted, so both stay exact (ADR-0012 decision 11).
+  """
+  @spec review_conflict(t(), [group_id()], :reject | :restore, MapSet.t(group_id())) ::
           group_key() | :you | nil
-  def review_conflict(%__MODULE__{} = prov, ids, direction) do
+  def review_conflict(%__MODULE__{} = prov, ids, direction, layout \\ MapSet.new()) do
     selected = MapSet.new(ids)
+
+    # Checked only for a group that would otherwise conflict, so a review with no conflict reads no layout group.
+    exempt? = &(MapSet.member?(layout, &1) and whitespace_deleter?(prov, selected, &1))
 
     identify = fn group, value ->
       cond do
         MapSet.member?(selected, group) -> nil
         direction == :reject and value.author == :you -> nil
+        exempt?.(group) -> nil
         true -> overlap_name(value)
       end
     end
 
     case blocked_among(prov, ids, selected, identify) do
-      nil ->
-        case overlaps_among(prov, ids) do
-          [] -> nil
-          [{key, _offset} | _rest] -> key
-        end
-
-      key ->
-        key
+      nil -> first_overlap(prov, ids, exempt?)
+      key -> key
     end
   end
+
+  @spec first_overlap(t(), [group_id()], (term() -> boolean())) :: group_key() | :you | nil
+  defp first_overlap(prov, ids, exempt?) do
+    prov
+    |> overlapping_groups(ids)
+    |> Enum.find_value(fn {overlap, _offset} ->
+      if not exempt?.(overlap), do: overlap_key(prov, overlap)
+    end)
+  end
+
+  @spec overlap_key(t(), group_id() | {:permanent, group_key() | :you}) :: group_key() | :you
+  defp overlap_key(_prov, {:permanent, key}), do: key
+  defp overlap_key(prov, id), do: overlap_name(Map.fetch!(prov.groups, id))
+
+  # Whether every run of the `selected` groups that `group` deleted is ASCII whitespace.
+  @spec whitespace_deleter?(t(), MapSet.t(group_id()), group_id()) :: boolean()
+  defp whitespace_deleter?(%__MODULE__{groups: groups, tree: tree}, selected, group) do
+    case Map.fetch(groups, group) do
+      {:ok, %Group{runs: runs}} ->
+        runs
+        |> :gb_sets.to_list()
+        |> Enum.all?(fn run_id ->
+          {:ok, run, _offset} = RunTree.fetch(tree, run_id)
+          not deleted_from?(run, selected, group) or whitespace_tombstone?(run)
+        end)
+
+      :error ->
+        false
+    end
+  end
+
+  @spec deleted_from?(Run.t(), MapSet.t(group_id()), group_id()) :: boolean()
+  defp deleted_from?(%Run{bytes: 0}, _selected, _group), do: false
+
+  defp deleted_from?(%Run{group: writer, deletions: deletions}, selected, group),
+    do: MapSet.member?(selected, writer) and group in deletions
+
+  @spec whitespace_tombstone?(Run.t()) :: boolean()
+  defp whitespace_tombstone?(%Run{text: text}) when is_binary(text), do: ascii_whitespace?(text)
+  defp whitespace_tombstone?(%Run{}), do: false
 
   @typedoc "Retained bytes and the exact visible input of a parked review unit."
   @type restore_proof :: {non_neg_integer(), <<_::256>>}

@@ -419,6 +419,91 @@ defmodule Minga.Buffer.UndoPatchTest do
   defp join_lines(lines, true), do: Enum.join(lines, "\n") <> "\n"
   defp join_lines(lines, false), do: Enum.join(lines, "\n")
 
+  describe "whitespace_changes/2" do
+    test "a reindent and a trim touch only whitespace, one patch per difference" do
+      old = doc("a\n  foo(x,y)   \nb")
+      new = doc("a\n    foo(x, y)\nb\n")
+
+      assert old |> UndoPatch.whitespace_changes(new) |> Enum.map(&UndoPatch.change/1) == [
+               {4, "", "  "},
+               {10, "", " "},
+               {12, "   ", ""},
+               {17, "", "\n"}
+             ]
+    end
+
+    test "a tab becoming spaces replaces only the tab" do
+      assert doc("\tλ")
+             |> UndoPatch.whitespace_changes(doc("    λ"))
+             |> Enum.map(&UndoPatch.change/1) == [{0, "\t", "    "}]
+    end
+
+    test "identical documents have no changes" do
+      assert UndoPatch.whitespace_changes(doc("a b\n"), doc("a b\n")) == []
+    end
+
+    test "a region that changes other text stays one patch, and whitespace-only regions still split" do
+      old = doc("x = 1\nkeep\n" <> String.duplicate("same\n", 20) <> "f(a,b)\n")
+      new = doc("x = 2\nkeep\n" <> String.duplicate("same\n", 20) <> "f(a, b)\n")
+
+      assert old |> UndoPatch.whitespace_changes(new) |> Enum.map(&UndoPatch.change/1) == [
+               {0, "x = 1\n", "x = 2\n"},
+               {115, "", " "}
+             ]
+    end
+
+    property "rebuild the new content exactly, and touch only whitespace when nothing else changed" do
+      check all(
+              tokens <- list_of(member_of(["a", "é", "λx", "(", ","]), max_length: 12),
+              old_spaces <- list_of(whitespace_gen(), length: 13),
+              new_spaces <- list_of(whitespace_gen(), length: 13),
+              max_runs: 500
+            ) do
+        old_text = interleave(old_spaces, tokens)
+        new_text = interleave(new_spaces, tokens)
+        old = doc(old_text)
+
+        case UndoPatch.whitespace_changes(old, doc(new_text)) do
+          [] ->
+            assert old_text == new_text
+
+          patches ->
+            rebuilt =
+              patches
+              |> Enum.reverse()
+              |> Enum.reduce(old_text, fn patch, text ->
+                {start, removed, inserted} = UndoPatch.change(patch)
+                assert binary_part(text, start, byte_size(removed)) == removed
+                assert String.trim(removed) == "" and String.trim(inserted) == ""
+
+                binary_part(text, 0, start) <>
+                  inserted <>
+                  binary_part(
+                    text,
+                    start + byte_size(removed),
+                    byte_size(text) - start - byte_size(removed)
+                  )
+              end)
+
+            assert rebuilt == new_text
+        end
+      end
+    end
+  end
+
+  defp whitespace_gen, do: member_of(["", " ", "  ", "\t", "\n", "\r\n", " \n "])
+
+  # Puts a stretch of whitespace before every token and one after the last, keeping tokens apart with a space.
+  defp interleave(spaces, tokens) do
+    {text, [last | _]} =
+      Enum.reduce(tokens, {"", spaces}, fn token, {text, [space | rest]} ->
+        space = if space == "" and text != "", do: " ", else: space
+        {text <> space <> token, rest}
+      end)
+
+    text <> last
+  end
+
   describe "apply/2" do
     test "refuses a patch whose replaced bytes the document does not hold" do
       # The patch says "Z" sits at byte 5, but byte 5 of "abZ\ncd" is "d".
