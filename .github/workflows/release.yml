@@ -772,6 +772,65 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: scripts/publish-homebrew-tap push bundle "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/homebrew-tap"
 
+  build-release-docs:
+    name: Build the released site and docs
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    needs: [validate, publish-homebrew]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/site.yml
+    with:
+      release_source: ${{ needs.validate.outputs.source_sha }}
+
+  publish-docs:
+    name: Deploy released site and docs
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    needs: [validate, build-release-docs]
+    runs-on: ubuntu-latest
+    environment: cloudflare-docs
+    concurrency:
+      group: rolling-site-publication
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.source_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-release-docs.outputs.artifact_id }}
+          path: _site
+          merge-multiple: true
+
+      - name: Verify the downloaded site and docs
+        run: |
+          test -s _site/index.html
+          test -s _site/docs/index.html
+
+      - name: Require the current published release before deploying docs
+        env:
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          published=$(curl --fail --silent --show-error https://api.github.com/repos/getminga/homebrew-minga/commits/main | jq -er .commit.message)
+          expected=$(printf 'chore: publish Minga %s\n\nMinga-Source-SHA: %s' "$VERSION" "$SOURCE_SHA")
+          if [[ "$published" != "$expected" ]]; then
+            echo "::error::The selected release is no longer the release recorded at the Homebrew tap tip."
+            exit 1
+          fi
+
+      - name: Upload the released site and docs to Cloudflare
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_DOCS_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.136.3"
+          command: deploy
+
   # The AUR job trusts only the public release: it renders the PKGBUILD from the published asset digests,
   # then builds and installs it from the public URLs before pushing.
   publish-aur:
