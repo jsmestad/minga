@@ -415,8 +415,73 @@ class BaselineLookupTest(unittest.TestCase):
                 renders.paths_between = saved
 
 
+class RecordingSourcesTest(unittest.TestCase):
+    """A merge group's run records the renders of the exact commit main fast-forwards to, so its recording counts as
+    main's. A pull request's or a fork's run never does."""
+
+    QUEUE = "gh-readonly-queue/main/pr-30-0123abcd"
+
+    def setUp(self):
+        self.saved = renders.gh_api
+        self.responses = {}
+        renders.gh_api = lambda path: self.responses[path.split("?")[0]]
+
+    def tearDown(self):
+        renders.gh_api = self.saved
+
+    @staticmethod
+    def artifact(identifier, sha, branch, created="2026-12-01T00:00:00Z", expired=False, fork=False):
+        return {"id": identifier, "expired": expired, "created_at": created,
+                "workflow_run": {"id": identifier, "head_sha": sha, "head_branch": branch, "repository_id": 1,
+                                 "head_repository_id": 2 if fork else 1}}
+
+    @staticmethod
+    def ci_run(identifier, sha, event, branch, status="completed", name="CI", fork=False):
+        return {"id": identifier, "name": name, "head_sha": sha, "event": event, "head_branch": branch,
+                "status": status, "repository": {"id": 1}, "head_repository": {"id": 2 if fork else 1}}
+
+    def test_recordings_from_main_and_the_merge_queue_count_and_others_do_not(self):
+        self.responses["repos/o/r/actions/artifacts"] = {"artifacts": [
+            self.artifact(1, "main-sha", "main"),
+            self.artifact(2, "queued-sha", self.QUEUE),
+            self.artifact(3, "pr-sha", "feature"),
+            self.artifact(4, "fork-sha", self.QUEUE, fork=True),
+            self.artifact(5, "expired-sha", self.QUEUE, expired=True),
+            self.artifact(6, "other-queue-sha", "gh-readonly-queue/release/pr-1-abc"),
+        ]}
+        self.assertEqual(sorted(renders.recorded_baselines("o/r")), ["main-sha", "queued-sha"])
+
+    def test_the_newest_recording_of_a_commit_wins_whichever_run_made_it(self):
+        self.responses["repos/o/r/actions/artifacts"] = {"artifacts": [
+            self.artifact(1, "sha", self.QUEUE, created="2026-12-01T00:00:00Z"),
+            self.artifact(2, "sha", "main", created="2026-12-01T01:00:00Z"),
+        ]}
+        self.assertEqual(renders.recorded_baselines("o/r")["sha"]["id"], 2)
+
+    def test_a_queue_run_still_going_is_waited_for_and_other_runs_are_not(self):
+        self.responses["repos/o/r/actions/runs"] = {"workflow_runs": [
+            self.ci_run(1, "sha", "merge_group", self.QUEUE, status="in_progress"),
+        ]}
+        self.assertTrue(renders.ci_running("o/r", "sha"))
+        self.responses["repos/o/r/actions/runs"] = {"workflow_runs": [
+            self.ci_run(1, "sha", "merge_group", self.QUEUE),
+            self.ci_run(2, "sha", "push", "main"),
+            self.ci_run(3, "sha", "pull_request", "feature", status="in_progress"),
+            self.ci_run(4, "sha", "push", "main", status="in_progress", name="Prepare Release Candidate"),
+            self.ci_run(5, "sha", "merge_group", self.QUEUE, status="in_progress", fork=True),
+            self.ci_run(6, "other", "push", "main", status="in_progress"),
+        ]}
+        self.assertFalse(renders.ci_running("o/r", "sha"))
+        self.assertEqual([run["id"] for run in renders.recording_runs("o/r", "sha")], [1, 2])
+
+    def test_a_recording_beyond_the_newest_artifacts_is_found_through_the_queue_run(self):
+        self.responses["repos/o/r/actions/runs"] = {"workflow_runs": [self.ci_run(7, "sha", "merge_group", self.QUEUE)]}
+        self.responses["repos/o/r/actions/runs/7/artifacts"] = {"artifacts": [{"id": 70, "expired": False}]}
+        self.assertEqual(renders.recorded_for("o/r", "sha")["id"], 70)
+
+
 class MergeGroupDescriptionTest(unittest.TestCase):
-    HEAD_REF = "refs/heads/gh-readonly-queue/main/pr-30-0123abcd"
+    HEAD_REF ="refs/heads/gh-readonly-queue/main/pr-30-0123abcd"
 
     def setUp(self):
         self.saved = (renders.git, renders.gh_api, renders.gh_graphql)
