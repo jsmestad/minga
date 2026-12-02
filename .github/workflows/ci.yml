@@ -347,7 +347,7 @@ jobs:
       - &restore-linux-test-deps
         name: Restore compiled Linux test dependencies
         id: linux-test-deps
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with: &linux-test-deps-cache
           path: |
             deps
@@ -412,7 +412,7 @@ jobs:
       - &save-linux-test-deps
         name: Save compiled Linux test dependencies
         if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with: *linux-test-deps-cache
 
       - name: Reject stale or uncommitted generated sources
@@ -1011,7 +1011,7 @@ jobs:
 
       # Each revision owns its compiled dependencies and app. Only share Hex package downloads.
       - name: Cache Hex package downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.hex/packages
           key: keystroke-hex-${{ hashFiles('mix.lock') }}
@@ -1277,7 +1277,7 @@ jobs:
       # Separate cache from test jobs: dialyzer needs _build/dev, not _build/test.
       # mix.exs also sets the PLT app list; an exact cache hit cannot save a repaired PLT.
       - name: Cache deps & PLT
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -1403,7 +1403,7 @@ jobs:
           java-version: '21'
 
       - name: Cache tla2tools.jar
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/minga/tla
           key: tla2tools-${{ hashFiles('scripts/tlc') }}
@@ -1594,7 +1594,7 @@ jobs:
           version-type: strict
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps

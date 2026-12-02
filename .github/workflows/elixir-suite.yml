@@ -37,7 +37,7 @@ jobs:
           . /etc/os-release
           printf 'image=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
       - name: Restore compiled Linux test dependencies
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             deps

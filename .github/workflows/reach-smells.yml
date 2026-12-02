@@ -29,7 +29,7 @@ jobs:
           version-type: strict
 
       - name: Restore CI deps
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             deps
