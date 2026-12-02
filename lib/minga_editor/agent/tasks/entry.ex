@@ -6,6 +6,8 @@ defmodule MingaEditor.Agent.Tasks.Entry do
 
   `subagents` tracks the foreground children and their handback state through the parent's tool events. A background subagent is a separate entry whose `parent` names the task that started it.
 
+  `save_waits` are the task's file edits that wait for you to save the file (ADR-0012, decision 4), by tool call, the latest first. While one waits, the task needs you, the way an approval does.
+
   `alert` is the last "needs you" alert the editor posted for the task (`MingaEditor.Agent.TaskWorkflow`): posted while it may still be on screen, withdrawn once the task stopped needing you. A withdrawn alert keeps its identity while the task is followed, so a click that arrives late still finds its task; once the task is forgotten, the click opens the drawer on the first task that needs you.
   """
 
@@ -30,6 +32,9 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   @typedoc "The turn a task's session is working on, as its session names it for Stop; nil while no turn is active."
   @type stop_target :: {record_id :: String.t(), request_id :: String.t()}
 
+  @typedoc "A file edit that waits for you to save `path`: its tool call and the file."
+  @type save_wait :: {tool_call_id :: String.t(), path :: String.t()}
+
   @typedoc "The design-token state a task shows, or nil for a task that has not started work."
   @type state :: :needs_you | :working | :waiting | :failed | :done | :stopped
 
@@ -48,6 +53,7 @@ defmodule MingaEditor.Agent.Tasks.Entry do
           activity: Activity.t(),
           failure: String.t() | nil,
           waiting: waiting() | nil,
+          save_waits: [save_wait()],
           stop_target: stop_target() | nil,
           turns: non_neg_integer(),
           worked?: boolean(),
@@ -73,6 +79,7 @@ defmodule MingaEditor.Agent.Tasks.Entry do
     activity: %Activity{},
     failure: nil,
     waiting: nil,
+    save_waits: [],
     stop_target: nil,
     turns: 0,
     worked?: false,
@@ -172,10 +179,17 @@ defmodule MingaEditor.Agent.Tasks.Entry do
     }
   end
 
+  defp apply_event(entry, {:tool_waiting_for_save, tool_call_id, path}, _now)
+       when is_binary(tool_call_id) and is_binary(path) do
+    waits = List.keydelete(entry.save_waits, tool_call_id, 0)
+    %{entry | save_waits: [{tool_call_id, path} | waits]}
+  end
+
   defp apply_event(entry, {:tool_ended, %MingaAgent.Event.ToolEnd{} = ended}, now) do
     %{
       entry
-      | activity: Activity.finish_tool(entry.activity, ended.tool_call_id),
+      | save_waits: List.keydelete(entry.save_waits, ended.tool_call_id, 0),
+        activity: Activity.finish_tool(entry.activity, ended.tool_call_id),
         subagents: Subagent.ended(entry.subagents, ended, now),
         outputs: record_output(entry.outputs, ended)
     }
@@ -184,7 +198,8 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   defp apply_event(entry, {:tool_interrupted, id}, now) do
     %{
       entry
-      | activity: Activity.finish_tool(entry.activity, id),
+      | save_waits: List.keydelete(entry.save_waits, id, 0),
+        activity: Activity.finish_tool(entry.activity, id),
         subagents: Subagent.interrupted(entry.subagents, id, now)
     }
   end
@@ -270,6 +285,7 @@ defmodule MingaEditor.Agent.Tasks.Entry do
         approval: nil,
         question: nil,
         waiting: nil,
+        save_waits: [],
         stop_target: nil,
         activity: Activity.finish_turn(entry.activity),
         subagents: Subagent.stop_running(entry.subagents, now),
@@ -298,7 +314,15 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   @doc "Marks the task stopped: its session ended or the user stopped it."
   @spec stop(t(), integer()) :: t()
   def stop(%__MODULE__{} = entry, now),
-    do: %{entry | status: :stopped, approval: nil, question: nil, waiting: nil, changed_at: now}
+    do: %{
+      entry
+      | status: :stopped,
+        approval: nil,
+        question: nil,
+        waiting: nil,
+        save_waits: [],
+        changed_at: now
+    }
 
   @spec change_status(t(), term()) :: t()
   defp change_status(%__MODULE__{status: old} = entry, :idle) when old in @working do
@@ -307,7 +331,8 @@ defmodule MingaEditor.Agent.Tasks.Entry do
       | status: :idle,
         turns: entry.turns + 1,
         activity: Activity.finish_turn(entry.activity),
-        waiting: nil
+        waiting: nil,
+        save_waits: []
     }
   end
 
@@ -339,7 +364,7 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   # Stopped means a working turn was stopped. A session at rest that reports :stopped (a restored conversation
   # that never ran a turn, for example) stays at rest.
   defp change_status(%__MODULE__{status: old} = entry, :stopped) when old in @working,
-    do: %{entry | status: :stopped}
+    do: %{entry | status: :stopped, save_waits: []}
 
   defp change_status(entry, :stopped), do: entry
 
@@ -364,11 +389,15 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   @doc """
   The state the task shows, derived in one place so the drawer, the modeline and notifications agree.
 
-  An open approval needs you before anything else; a retry or a usage limit is waiting, not failed; a finished turn is done.
+  An open approval needs you before anything else, and so does a question or a file edit that waits for you to save; a retry or a usage limit is waiting, not failed; a finished turn is done.
   """
   @spec state(t()) :: state() | nil
   def state(%__MODULE__{approval: %PendingApproval{}}), do: :needs_you
   def state(%__MODULE__{question: {_target, _question}}), do: :needs_you
+
+  def state(%__MODULE__{status: status, save_waits: [_ | _]}) when status in @working,
+    do: :needs_you
+
   def state(%__MODULE__{status: :stopped}), do: :stopped
   def state(%__MODULE__{waiting: {_kind, _detail}}), do: :waiting
   def state(%__MODULE__{waiting: {_kind, _at, _reason}}), do: :waiting
@@ -395,6 +424,9 @@ defmodule MingaEditor.Agent.Tasks.Entry do
   end
 
   @spec state_words(state() | nil, t(), integer()) :: String.t()
+  defp state_words(:needs_you, %__MODULE__{approval: nil, question: nil} = entry, _now),
+    do: join([word(:needs_you), save_wait_words(entry)])
+
   defp state_words(:needs_you, %__MODULE__{approval: nil}, _now),
     do: join([word(:needs_you), "has a question"])
 
@@ -416,6 +448,13 @@ defmodule MingaEditor.Agent.Tasks.Entry do
 
   # A task with a goal that has not begun its first turn, like a drawer-started task before its prompt lands.
   defp state_words(nil, _entry, _now), do: "Starting"
+
+  @doc "What a task that waits for you to save a file says, naming the latest file: \"Waiting for you to save lib/a.ex\", or nil when it does not wait."
+  @spec save_wait_words(t()) :: String.t() | nil
+  def save_wait_words(%__MODULE__{save_waits: [{_id, path} | _rest]}),
+    do: "Waiting for you to save #{path}"
+
+  def save_wait_words(%__MODULE__{}), do: nil
 
   @spec request_words(PendingApproval.t()) :: String.t()
   defp request_words(%PendingApproval{approval: %PublicApproval{name: name, preview: preview}}),

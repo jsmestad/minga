@@ -4,7 +4,7 @@ defmodule Minga.Test.FakeTaskSession do
 
   `start/2` starts one under the test supervisor and has it tell the editor about itself the way a real session tells a new subscriber, then replays the events that put it in the requested state. Answering its approval replies `:ok` and resolves the approval the way `MingaAgent.Session` does, and the answer is reported to `:observer` as `{:fake_task_answered, pid, decision}`.
 
-  Seeds, as `{title, state}`: `:needs_you`, `:working`, `:waiting`, `:stopped`, `:failed`, `:done`, `{:working, subagents: [titles]}`, or `:opened`, a conversation that was opened and never prompted, so it has no goal and is not a task (its title is unused).
+  Seeds, as `{title, state}`: `:needs_you`, `:waiting_for_save` (an edit that waits for you to save `lib/ledger.ex`), `:working`, `:waiting`, `:stopped`, `:failed`, `:done`, `{:working, subagents: [titles]}`, or `:opened`, a conversation that was opened and never prompted, so it has no goal and is not a task (its title is unused).
   """
 
   use GenServer
@@ -17,6 +17,7 @@ defmodule Minga.Test.FakeTaskSession do
   @typedoc "The state a fake task starts in."
   @type seed ::
           :needs_you
+          | :waiting_for_save
           | :working
           | :waiting
           | :stopped
@@ -69,6 +70,21 @@ defmodule Minga.Test.FakeTaskSession do
       {:title_changed, title},
       {:status_changed, :tool_executing},
       {:approval_pending, approval(pid)}
+    ]
+
+  defp events(_pid, title, :waiting_for_save),
+    do: [
+      {:title_changed, title},
+      {:status_changed, :tool_executing},
+      {:stop_target_changed, {"fake", "request-1"}},
+      {:tool_started,
+       %MingaAgent.Event.ToolStart{
+         tool_call_id: "edit-1",
+         name: "edit_file",
+         args: %{"path" => "lib/ledger.ex"}
+       }},
+      {:tool_update, "edit-1", "edit_file", "Waiting for you to save lib/ledger.ex"},
+      {:tool_waiting_for_save, "edit-1", "lib/ledger.ex"}
     ]
 
   defp events(_pid, title, :working),

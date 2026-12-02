@@ -79,6 +79,26 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
     assert is_binary(TasksDrawerEncoder.encode_command(diff))
   end
 
+  test "a task that waits for you to save a file needs you, says which file, and offers only Open and Stop" do
+    pid = spawn(fn -> :ok end)
+
+    tasks =
+      Tasks.new()
+      |> Tasks.follow(pid, 0, title: "Record refunds")
+      |> Tasks.observe(pid, {:status_changed, :tool_executing}, 1)
+      |> Tasks.observe(pid, {:tool_waiting_for_save, "e1", "lib/ledger.ex"}, 1)
+
+    {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
+    [row_id] = TasksDrawerBuilder.row_ids(tasks)
+    drawer = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true)
+
+    assert [%{state: :needs_you, words: words, detail: [], actions: actions}] = drawer.rows
+    assert words == "Needs you · Waiting for you to save lib/ledger.ex"
+    assert actions == [{"↩", "Open conversation"}, {"x", "Stop"}]
+    assert [{:needs_you, 1}] = drawer.counts
+    assert is_binary(TasksDrawerEncoder.encode_command(drawer))
+  end
+
   test "a provider failure far larger than a view line still builds and encodes" do
     pid = spawn(fn -> :ok end)
     body = String.duplicate("<html>error page</html>", 10_000)

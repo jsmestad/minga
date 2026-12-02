@@ -627,16 +627,25 @@ defmodule Minga.Buffer do
   defdelegate find_and_replace(server, old_text, new_text, source, boundary \\ nil),
     to: BufferProcess
 
-  @doc "Validates the full source revision and commits an entire file mutation as one undo entry attributed to `source`."
+  @doc """
+  Validates the full source revision and commits an entire file mutation as one undo entry attributed to `source`.
+
+  A file buffer with your unsaved edits holds the call until you save it; `on_wait` hears when it starts waiting. See `Minga.Buffer.Process.conditional_mutate/6`.
+  """
   @spec conditional_mutate(
           t(),
           FileMutation.expectation(),
           FileMutation.operation(),
           FileMutation.identity(),
-          Minga.Buffer.State.edit_source()
+          Minga.Buffer.State.edit_source(),
+          [BufferProcess.conditional_mutate_opt()]
         ) :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
-  defdelegate conditional_mutate(server, expected, operation, identity, source),
+  defdelegate conditional_mutate(server, expected, operation, identity, source, opts \\ []),
     to: BufferProcess
+
+  @doc "Drops the Minga edits of task `task_id` that wait for you to save this buffer, and returns their steps."
+  @spec drop_minga_waits(t(), Minga.Buffer.Author.id()) :: [Minga.Buffer.Author.step()]
+  defdelegate drop_minga_waits(server, task_id), to: BufferProcess
 
   @doc "Publishes a fork deletion only while its original parent content is current, retaining the open buffer."
   @spec publish_fork_deletion(

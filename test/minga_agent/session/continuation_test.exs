@@ -111,6 +111,46 @@ defmodule MingaAgent.Session.ContinuationTest do
              )
   end
 
+  test "a call stopped while it waited for the user's save ends not executed, and the model is told so" do
+    {:ok, request, continuation} =
+      Continuation.begin_request(Continuation.new(), "save-wait-request", 1, "edit")
+
+    assistant = Context.assistant("", tool_calls: [ToolCall.new("edit", "edit_file", "{}")])
+
+    {:ok, checkpoint_id, pending} =
+      Continuation.checkpoint_tool_group(
+        continuation,
+        request.request_id,
+        Enum.concat(request.messages, [assistant]),
+        [%{tool_call_id: "edit", name: "edit_file", arguments: %{}}]
+      )
+
+    {:ok, admitted} =
+      Continuation.admit_tool_effect(
+        pending,
+        request.request_id,
+        checkpoint_id,
+        "edit",
+        "edit_file",
+        %{}
+      )
+
+    text = "Stopped while waiting for the user to save lib/a.ex; the edit was not made."
+    assert {:ok, stopped} = Continuation.stop_waiting_tool(admitted, "edit", text)
+
+    [%{status: {:completed, result}}] = stopped.tool_checkpoint.calls
+    assert result.metadata.tool_outcome == :cancelled
+    assert result.metadata.minga_effect_status == :not_executed
+
+    {reconciled, [%{status: :completed}]} = Continuation.reconcile_interrupted(stopped, 1)
+    assert Enum.any?(reconciled.messages, &(&1 == result))
+
+    assert {:error, :unknown_tool_call} = Continuation.stop_waiting_tool(admitted, "other", text)
+
+    assert {:error, :missing_tool_checkpoint} =
+             Continuation.stop_waiting_tool(Continuation.new(), "edit", text)
+  end
+
   test "effect transitions reject stale identities before considering terminal status" do
     request_id = "effect-request"
 

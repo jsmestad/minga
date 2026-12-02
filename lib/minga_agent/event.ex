@@ -20,6 +20,7 @@ defmodule MingaAgent.Event do
           | thinking_delta()
           | tool_start()
           | tool_update()
+          | tool_waiting_for_save()
           | tool_end()
           | tool_approval()
           | tool_file_changed()
@@ -58,6 +59,13 @@ defmodule MingaAgent.Event do
           name: String.t(),
           partial_result: String.t()
         }
+
+  @typedoc """
+  A file edit waits for the user to save `path`, the file's buffer `buffer`, which has their unsaved edits (ADR-0012, decision 4).
+
+  Its tool call's partial result is "Waiting for you to save <path>" until the edit is made or refused.
+  """
+  @type tool_waiting_for_save :: __MODULE__.ToolWaitingForSave.t()
 
   @typedoc "A tool call has completed."
   @type tool_end :: %__MODULE__.ToolEnd{
@@ -181,6 +189,19 @@ defmodule MingaAgent.Event do
             tool_call_id: String.t(),
             name: String.t(),
             partial_result: String.t()
+          }
+  end
+
+  defmodule ToolWaitingForSave do
+    @moduledoc false
+    @enforce_keys [:tool_call_id, :name, :path, :buffer]
+    defstruct [:tool_call_id, :name, :path, :buffer]
+
+    @type t :: %__MODULE__{
+            tool_call_id: String.t(),
+            name: String.t(),
+            path: String.t(),
+            buffer: pid()
           }
   end
 

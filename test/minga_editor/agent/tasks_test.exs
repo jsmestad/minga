@@ -151,6 +151,51 @@ defmodule MingaEditor.Agent.TasksTest do
     end
   end
 
+  describe "a task that waits for you to save a file" do
+    setup do
+      pid = session()
+
+      tasks =
+        Tasks.new()
+        |> Tasks.follow(pid, 0, title: "Record refunds")
+        |> Tasks.observe(pid, {:status_changed, :tool_executing}, 1)
+        |> Tasks.observe(
+          pid,
+          {:tool_started, %ToolStart{tool_call_id: "e1", name: "edit_file"}},
+          1
+        )
+        |> Tasks.observe(pid, {:tool_waiting_for_save, "e1", "lib/ledger.ex"}, 2)
+
+      {:ok, pid: pid, tasks: tasks}
+    end
+
+    test "needs you, and says which file to save", %{pid: pid, tasks: tasks} do
+      assert state(tasks, pid) == :needs_you
+      assert Tasks.needs_you_count(tasks) == 1
+
+      assert Entry.words(entry(tasks, pid), 2) ==
+               "Needs you · Waiting for you to save lib/ledger.ex"
+
+      assert Entry.request(entry(tasks, pid)) == nil
+    end
+
+    test "works again once the edit is made or refused", %{pid: pid, tasks: tasks} do
+      ended = %ToolEnd{tool_call_id: "e1", name: "edit_file", outcome: :complete}
+      assert tasks |> Tasks.observe(pid, {:tool_ended, ended}, 3) |> state(pid) == :working
+      assert tasks |> Tasks.observe(pid, {:tool_interrupted, "e1"}, 3) |> state(pid) == :working
+    end
+
+    test "a stop or a finished turn ends the wait", %{pid: pid, tasks: tasks} do
+      assert tasks |> Tasks.observe(pid, {:status_changed, :stopped}, 3) |> state(pid) == :stopped
+      assert tasks |> Tasks.observe(pid, {:status_changed, :idle}, 3) |> state(pid) == :done
+    end
+
+    test "an approval is asked before the wait is shown", %{pid: pid, tasks: tasks} do
+      asking = Tasks.observe(tasks, pid, {:approval_pending, approval(1)}, 3)
+      assert Entry.words(entry(asking, pid), 3) == "Needs you · wants to change a file"
+    end
+  end
+
   describe "a task's words" do
     setup do
       pid = session()
