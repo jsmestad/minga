@@ -30,8 +30,8 @@ env:
 jobs:
   # A push the merge queue fast-forwarded main to lands only commits whose merge_group run already passed every job here
   # and recorded their storyboard renders, so main's run skips the suite and keeps the docs deploy and the dependency
-  # cache main saves for every branch. Every other push (an admin bypass, a direct push, a .tool-versions or mix.lock
-  # change, or one this job cannot judge) runs it all. Skipped on other events; each root job runs unless this reports
+  # cache main saves for every branch. Every other push (an admin bypass, a direct push, a .tool-versions, mix.exs or
+  # mix.lock change, or one this job cannot judge) runs it all. Skipped on other events; each root job runs unless this reports
   # tested=true, so a failure here is a full run.
   queue-tested:
     name: Detect a merge-queue-tested push
@@ -469,6 +469,8 @@ jobs:
   elixir-partition-1:
     name: Elixir partition 1
     needs: elixir-native-support
+    # Explicit: a job with no if is skipped when any job up its chain was skipped, and queue-tested is skipped off main.
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '1'
@@ -476,6 +478,7 @@ jobs:
   elixir-partition-2:
     name: Elixir partition 2
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '2'
@@ -483,6 +486,7 @@ jobs:
   elixir-partition-3:
     name: Elixir partition 3
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '3'
@@ -490,6 +494,7 @@ jobs:
   elixir-partition-4:
     name: Elixir partition 4
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '4'
@@ -497,6 +502,7 @@ jobs:
   elixir-isolated:
     name: Isolated Elixir checks
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: isolated
@@ -504,6 +510,7 @@ jobs:
   elixir-highlight:
     name: Highlight pipeline benchmark
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: highlight
@@ -558,6 +565,8 @@ jobs:
     name: Storyboard (Elixir)
     runs-on: ubuntu-latest
     needs: [changes]
+    # Explicit: a job with no if is skipped when any job up its chain was skipped, and queue-tested is skipped off main.
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     timeout-minutes: 15
     permissions:
       contents: read

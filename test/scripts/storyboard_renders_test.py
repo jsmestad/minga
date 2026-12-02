@@ -481,7 +481,7 @@ class RecordingSourcesTest(unittest.TestCase):
 
 
 class MergeGroupDescriptionTest(unittest.TestCase):
-    HEAD_REF ="refs/heads/gh-readonly-queue/main/pr-30-0123abcd"
+    HEAD_REF = "refs/heads/gh-readonly-queue/main/pr-30-0123abcd"
 
     def setUp(self):
         self.saved = (renders.git, renders.gh_api, renders.gh_graphql)
