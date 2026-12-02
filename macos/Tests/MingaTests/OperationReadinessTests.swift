@@ -190,6 +190,10 @@ struct OperationReadinessTests {
         }
 
         expiry.expireAll()
+        tracker.observeCommitted(target: target(token: 1, window: 1, revision: 1), generation: 1, frameSeq: 1)
+        tracker.observePresented(target: target(token: 1, window: 1, revision: 1), generation: 1, frameSeq: 1, focusReady: true)
+        #expect(results.isEmpty)
+
         tracker.register(operation(id: 65, token: 65, window: 1, revision: 2))
         tracker.observeCommitted(target: target(token: 65, window: 1, revision: 2), generation: 2, frameSeq: 2)
         tracker.observePresented(target: target(token: 65, window: 1, revision: 2), generation: 2, frameSeq: 2, focusReady: true)
