@@ -5,8 +5,8 @@ The merge queue builds each queued pull request as a commit on a gh-readonly-que
 a merge_group event, and fast-forwards main to those exact commits once their runs pass. Such a push adds nothing CI
 has not seen, and the merge_group run already recorded the commit's storyboard renders. A push is queue-tested only
 when every commit it adds to main's first-parent history has a successful merge_group CI run that recorded those
-renders, and the push changes neither the toolchain (.tool-versions) nor the dependency set (mix.lock), whose Dialyzer
-cache only main's full run saves. Anything else, including a push this
+renders, and the push changes neither the toolchain (.tool-versions) nor the project and dependency set (mix.exs,
+mix.lock), whose Dialyzer cache only main's full run saves. Anything else, including a push this
 script cannot judge (an API error, a rewritten history, a merge group run still finishing after the wait), gets the
 full run.
 
@@ -36,11 +36,11 @@ MAX_COMMITS = 20
 COMPLETION_WAIT_SECONDS = 180
 ZERO_SHA = "0" * 40
 
-# The toolchain and the dependency set. Every branch restores the Dialyzer PLT built from them from main's cache scope,
+# The toolchain, the project (mix.exs sets the PLT app list) and the dependency set. Every branch restores the Dialyzer PLT built from them from main's cache scope,
 # and a merge group's cache is scoped to its temporary branch, so after a change to either main's full run rebuilds and
 # saves it; otherwise each pull request would build a cold or outdated PLT until the nightly run. The compiled Linux
-# test dependencies, keyed on mix.exs and config/ too, are saved by main's linux-test-deps-cache job instead.
-CACHE_INPUTS = (".tool-versions", "mix.lock")
+# test dependencies, keyed on config/ too, are saved by main's linux-test-deps-cache job instead.
+CACHE_INPUTS = (".tool-versions", "mix.exs", "mix.lock")
 
 
 class Undecided(Exception):

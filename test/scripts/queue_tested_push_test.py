@@ -176,13 +176,13 @@ class DecideTest(History):
         self.assertEqual(len(sleeps), 2)
 
     def test_a_change_to_a_cache_input_main_saves_gets_the_full_run(self):
-        for path in ("mix.lock", ".tool-versions"):
+        for path in ("mix.lock", "mix.exs", ".tool-versions"):
             self.before = git(self.repo, "rev-parse", "HEAD")
             head = commit(self.repo, path, path)
             tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}))
             self.assertFalse(tested, path)
             self.assertIn(path, reason)
-        for path in ("mix.exs", "config/test.exs", "go/tui/go.sum"):
+        for path in ("config/test.exs", "go/tui/go.sum"):
             self.before = git(self.repo, "rev-parse", "HEAD")
             head = commit(self.repo, path, path)
             tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}))
