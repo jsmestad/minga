@@ -33,7 +33,6 @@ jobs:
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
-      capture_required: ${{ steps.classify.outputs.capture_required }}
       tla_models: ${{ steps.classify.outputs.tla_models }}
     steps:
       - uses: actions/checkout@v4
@@ -90,27 +89,6 @@ jobs:
               "test/minga_agent/changeset/overlay_clone_test.exs",
           ]
 
-          NATIVE_REPLAY = ALWAYS + [
-              "macos/Sources/**",
-              "macos/Resources/Assets.xcassets/**",
-              "macos/Resources/Fonts/**",
-              "macos/project.yml",
-              "docs/protocol_schema.toml",
-              "docs/design_tokens.toml",
-              "mix/protocol_generator.ex",
-              "mix/tasks/protocol.gen.ex",
-              "scripts/install_xcodegen",
-              ".github/actions/setup-macos-beam/**",
-          ]
-          CHROME = NATIVE_REPLAY + [
-              ".github/actions/chrome-preview-evidence/**",
-              ".github/workflows/chrome-previews.yml",
-              "scripts/preview.sh",
-              "scripts/preview_capture.py",
-              "scripts/chrome_preview_evidence.py",
-              "scripts/chrome_token_migration.json",
-              "test/scripts/*preview*_test.py",
-          ]
           RECOVERY = ALWAYS + [
               "scripts/check_conformance_recovery",
               ".github/actions/swift-correctness/**",
@@ -250,7 +228,6 @@ jobs:
               "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
-              "capture_required": event == "pull_request" and required(CHROME),
           }
 
           # Space-separated model names, "all", or empty when no model is affected.
@@ -516,54 +493,6 @@ jobs:
               sys.exit("Elixir conformance was not verified for this revision")
           PY
 
-  evidence:
-    name: Same-runner before and after captures
-    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
-    # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
-    if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' &&
-        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
-        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success' &&
-        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - &macos-history-checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - &verify-xcode-27
-        name: Verify the active Xcode 27 toolchain
-        id: xcode
-        shell: bash
-        run: |
-          version=$(xcodebuild -version)
-          printf '%s\n' "$version"
-          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
-          build=$(awk '/^Build version / {print $3}' <<< "$version")
-          test -n "$build"
-          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
-      - name: Chrome preview capture
-        uses: ./.github/actions/chrome-preview-evidence
-
-  chrome-preview-gate:
-    name: Chrome preview gate
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    needs: [changes, evidence]
-    steps:
-      - name: Require captures or an explicit no-capture decision
-        env:
-          DETECTOR: ${{ needs.changes.outputs.native_detection }}
-          REQUIRED: ${{ needs.changes.outputs.capture_required }}
-          EVIDENCE: ${{ needs.evidence.result }}
-        run: |
-          printf 'Detector: %s; preview capture required: %s; evidence: %s\n' "$DETECTOR" "$REQUIRED" "$EVIDENCE"
-          [[ "$DETECTOR" == success && ( ( "$REQUIRED" == true && "$EVIDENCE" == success ) ||
-                                        ( "$REQUIRED" == false && "$EVIDENCE" == skipped ) ) ]]
-
   test-extensions:
     name: Test (Extension SDK and GitExtended)
     runs-on: ubuntu-latest
@@ -783,7 +712,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - *verify-xcode-27
+      - &verify-xcode-27
+        name: Verify the active Xcode 27 toolchain
+        id: xcode
+        shell: bash
+        run: |
+          version=$(xcodebuild -version)
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
+          build=$(awk '/^Build version / {print $3}' <<< "$version")
+          test -n "$build"
+          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-macos-beam
       - name: Fetch BEAM dependencies for both checks
         id: beam-deps
@@ -822,7 +761,10 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - *macos-history-checkout
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - *verify-xcode-27
       - name: Swift performance
         uses: ./.github/actions/swift-performance
@@ -1065,7 +1007,6 @@ jobs:
     # Swift aggregates its own lanes; docs deploys only on main.
     needs:
       - changes
-      - chrome-preview-gate
       - lint
       - test
       - test-extensions
@@ -1103,7 +1044,6 @@ jobs:
           no_tla = native_valid and decisions.get("tla_models", "") == ""
           linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
-              "chrome-preview-gate": event != "pull_request",
               "swift-tests": no_swift,
               "swift-integration": no_swift,
               **dict.fromkeys(linux_release_jobs, no_release),
