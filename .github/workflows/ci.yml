@@ -291,12 +291,14 @@ jobs:
           def required(patterns):
               return changed is None or affected(changed, patterns)
 
+          # Re-enable the dedicated Swift benchmarks after the Spine migration (#4027).
+          swift_performance_enabled = False
           recovery = required(RECOVERY)
           decisions = {
               "full_suite": changed is None,
               # Queue-tested pushes get native correctness in their merge group.
               "swift": event == "merge_group" or recovery or required(SWIFT),
-              "swift_performance": required(SWIFT_PERFORMANCE),
+              "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "macos_render": required(STORYBOARD),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
