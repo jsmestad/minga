@@ -649,7 +649,7 @@ These run before format-on-save, so the formatter gets clean input.
 
 ## Syntax highlighting
 
-Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting. It bundles 50 tree-sitter grammars, which cover the languages below out of the box. Highlighting activates automatically when a file's type is detected. No configuration needed.
+Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting. It bundles 49 tree-sitter grammars, which cover the languages below out of the box. Highlighting activates automatically when a file's type is detected. No configuration needed.
 
 ### Supported languages
 
@@ -664,7 +664,6 @@ Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting
 | Dart | `.dart` |
 | Diff | `.diff`, `.patch` |
 | Dockerfile | `Dockerfile` |
-| Elisp | `.el` |
 | Elixir | `.ex`, `.exs` |
 | Erlang | `.erl`, `.hrl` |
 | Fish | `.fish` |

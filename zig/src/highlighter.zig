@@ -3370,7 +3370,6 @@ extern fn tree_sitter_r() ?*const c.TSLanguage;
 extern fn tree_sitter_dart() ?*const c.TSLanguage;
 extern fn tree_sitter_make() ?*const c.TSLanguage;
 extern fn tree_sitter_diff() ?*const c.TSLanguage;
-extern fn tree_sitter_elisp() ?*const c.TSLanguage;
 extern fn tree_sitter_clojure() ?*const c.TSLanguage;
 extern fn tree_sitter_objc() ?*const c.TSLanguage;
 extern fn tree_sitter_sql() ?*const c.TSLanguage;
@@ -3454,7 +3453,6 @@ pub const builtin_grammars = [_]BuiltinGrammar{
     .{ .name = "dart", .func = tree_sitter_dart, .query = ql("dart"), .fold_query = qlFold("dart"), .indent_query = qlIndent("dart"), .textobject_query = qlTextobj("dart") },
     .{ .name = "make", .func = tree_sitter_make, .query = ql("make"), .fold_query = qlFold("make") },
     .{ .name = "diff", .func = tree_sitter_diff, .query = ql("diff"), .fold_query = qlFold("diff") },
-    .{ .name = "elisp", .func = tree_sitter_elisp, .query = ql("elisp"), .tags_query = qlTags("elisp") },
     .{ .name = "clojure", .func = tree_sitter_clojure, .query = ql("clojure") },
     .{ .name = "objc", .func = tree_sitter_objc, .query = ql("objc") },
     .{ .name = "sql", .func = tree_sitter_sql, .query = ql("sql"), .fold_query = qlFold("sql"), .indent_query = qlIndent("sql"), .textobject_query = qlTextobj("sql") },
