@@ -88,6 +88,8 @@ CONSTANTS
                           \* may send it at any time, so its runs include every "multi" run
     AtomFiles,            \* the files edits may be placed in: {"f1"} or {"f1", "f2"}
     UserNearEdits,        \* place your edits only in files that a Minga edit or the outside change also touches
+    M2Files,              \* the files Minga's second edit may start in; a slice that is too big splits its initial states by
+                          \* this, and the slices together cover them all
     \* Reversed orderings (AC 4). FALSE is the ADR's ordering.
     FileBeforePending,    \* write the file before the pending checkpoint
     SaveBeforeDrop,       \* SPC a d's y saves before it drops parked requests
@@ -279,6 +281,7 @@ Placements ==
     {p \in [Atoms -> AtomFiles \X Regions] :
         /\ p["M1"] = <<"f1", "ra">>
         /\ p["M2"] \in {<<"f1", "ra">>, <<"f1", "rb">>, <<"f2", "ra">>}
+        /\ p["M2"][1] \in M2Files
         /\ Order(p["U1"]) <= Order(p["U2"])
         \* Without an outside write, O1 never appears, so where it would go makes no difference.
         /\ MaxOutside = 0 => p["O1"] = <<"f1", "ra">>
