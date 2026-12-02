@@ -365,12 +365,18 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   # Closing is local to the exact mounted pane; it does not act on its task.
-  @spec action_current?(State.t(), TaskReview.t(), ConnectionTarget.t(), ReviewPresentation.action()) ::
+  @spec action_current?(
+          State.t(),
+          TaskReview.t(),
+          ConnectionTarget.t(),
+          ReviewPresentation.action()
+        ) ::
           boolean()
   defp action_current?(_state, _review, _target, {:command, :task_review_close}), do: true
 
   defp action_current?(state, review, target, _action) do
-    target == connection_target(state) and review.task == UIState.task_id(state.workspace.agent_ui)
+    target == connection_target(state) and
+      review.task == UIState.task_id(state.workspace.agent_ui)
   end
 
   @spec activate_action(State.t(), TaskReview.t(), pane(), ReviewPresentation.action()) ::
