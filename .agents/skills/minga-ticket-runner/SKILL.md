@@ -21,7 +21,7 @@ Minga's `AGENTS.md` holds the project rules. Read it, plus the guide for any fro
 
 Make the outcome work end to end on the path a user actually takes. Error handling, recovery, and unusual inputs come after that, and only as far as the outcome or the acceptance criteria need them. If the ticket touches a visible surface, read its board in `design/boards/` and the rules in `docs/design/` before building, and compare your render with the board before you open the PR; that is a check you do while building, not an extra review round. When you hit a design choice the ticket does not settle, make it, explain it in the PR, and keep going. Ask only if the choice changes what the user gets.
 
-Run focused checks as you go: `mix compile --warnings-as-errors`, tests for the changed code and its direct callers, and `mix format`. Hosted CI runs the full suite, so skip it locally.
+Run focused local checks for the change and its direct callers, as described in `docs/agents/validation.md`. Leave the required hosted checks to CI.
 
 If the diff affects a Storyboard scenario or render, run `scripts/check_storyboard` on a Mac before opening the PR. Inspect the affected frames against their boards and include the local result and any visible changes in the PR description. The epic runner uses the separate visual look-back recipe after a major ticket merges.
 
@@ -41,7 +41,7 @@ Do not skip a failing check because your diff did not cause it. Follow `AGENTS.m
 
 ## Deliver
 
-Open one PR that says `Closes #N` and gives the outcome, the changes, the checks, and the dropped findings. Push when the candidate is ready, not after every small fix, because each push restarts slow shared CI.
+Open one PR that says `Closes #N` and gives the outcome, the changes, the checks, and the dropped findings.
 
 Watch CI on the PR head. When a job fails, read its log, fix the cause, and push. Merge only when the request includes merging; green CI alone is not permission.
 
