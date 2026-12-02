@@ -33,7 +33,9 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
     test "SPC f f retracts the space and opens find-file", %{tmp_dir: dir} do
       ctx = cua_tui_editor(dir)
 
-      send_keys_sync(ctx, "<SPC>ff")
+      # Queue all three keys before the editor reads the first: the space opens a 200 ms retract window,
+      # and a key that arrives after it (a slow test process) would find the space already real.
+      send_keys_async(ctx, "<SPC>ff")
 
       assert picker_open?(ctx)
       assert buffer_content(ctx) == "focus"
@@ -61,7 +63,9 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
         ctx = cua_tui_editor(dir)
         :sys.replace_state(ctx.editor, @focus)
 
-        send_keys_sync(ctx, "<SPC>ff")
+        # Queue all three keys before the editor reads the first: the space opens a 200 ms retract window,
+        # and a key that arrives after it (a slow test process) would find the space already real.
+        send_keys_async(ctx, "<SPC>ff")
 
         assert picker_open?(ctx)
         assert buffer_content(ctx) == "focus"
