@@ -64,13 +64,6 @@ public struct AgentPromptView: View {
         return theme.agentCodeBorder.opacity(0.3)
     }
 
-    /// Capsule background opacity shifts with mode.
-    private var capsuleBgOpacity: Double {
-        if isInsertMode { return 0.8 }
-        if state.status.hasActiveTurn { return 0.6 }
-        return 0.4
-    }
-
     /// Vim mode label shown in the prompt border.
     private var modeLabel: String { state.promptMode.displayName }
 
@@ -165,7 +158,9 @@ public struct AgentPromptView: View {
                         path.addRect(aperture.offsetBy(dx: -origin.x, dy: -origin.y))
                     }
                 }
-                .fill(theme.agentInputBg.opacity(capsuleBgOpacity), style: FillStyle(eoFill: true))
+                // One opaque surface inside the border: the editor background the Metal text aperture draws with.
+                // Only the border changes with the mode.
+                .fill(theme.editorBg, style: FillStyle(eoFill: true))
             }
             .allowsHitTesting(false)
         }

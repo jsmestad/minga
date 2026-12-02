@@ -745,6 +745,44 @@ struct AgentPromptPresentationTests {
         #expect(actions == [.abort(target), .abort(target)])
     }
 
+    @Test("The prompt capsule is one opaque editor background in Normal, Insert and while a turn runs",
+          arguments: [(AgentStatus.idle, EditorMode.normal, false), (.idle, .insert, true), (.thinking, .normal, false), (.thinking, .insert, true)])
+    func capsuleFillIsEditorBackground(status: AgentStatus, mode: EditorMode, insert: Bool) throws {
+        let editorBg: (r: Double, g: Double, b: Double) = (0x20 / 255.0, 0x40 / 255.0, 0x60 / 255.0)
+        let theme = ThemeColors()
+        theme.editorBg = Color(.sRGB, red: editorBg.r, green: editorBg.g, blue: editorBg.b)
+        // Distinct colours behind and around the capsule, so a translucent or agent-input fill cannot pass.
+        theme.agentInputBg = Color(.sRGB, red: 0.8, green: 0.2, blue: 0.2)
+        theme.agentPanelBg = Color(.sRGB, red: 0.9, green: 0.9, blue: 0.1)
+        let state = AgentChatState(status: status, promptMode: mode, promptVisibleRows: 1)
+        let view = AgentPromptView(state: state, isInsertMode: insert, sendAction: nil)
+            .frame(width: 400)
+            .background(theme.agentPanelBg)
+            .environment(\.themeColors, theme)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        try #require(drawn)
+        // The capsule starts Spacing.md from the top; the padding just under its border is clear of the mode label at mid-width.
+        let x = width / 2
+        let y = Int(Spacing.md) + 3
+        let offset = (y * width + x) * 4
+        let sample = (r: Double(pixels[offset]) / 255, g: Double(pixels[offset + 1]) / 255, b: Double(pixels[offset + 2]) / 255)
+        #expect(abs(sample.r - editorBg.r) < 0.02 && abs(sample.g - editorBg.g) < 0.02 && abs(sample.b - editorBg.b) < 0.02,
+                "Capsule padding must be the opaque editor background, got \(sample)")
+    }
+
     private func publishStopTarget(_ target: AgentStopTarget?, to state: AgentChatState, status: AgentStatus = .thinking) {
         state.update(visible: true, status: status, model: "", thinkingLevel: "", prompt: state.prompt, promptLineCount: state.promptLineCount, promptCursorLine: state.promptCursorLine, promptCursorCol: state.promptCursorCol, promptMode: state.promptMode, promptVisibleRows: state.promptVisibleRows, promptCompletion: nil, stopTarget: target)
     }
