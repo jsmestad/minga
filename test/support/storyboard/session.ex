@@ -1845,6 +1845,9 @@ defmodule Minga.Test.Storyboard.Session do
   defp start_options([]), do: {[], []}
 
   defp start_options(values) do
+    # A scenario's edits must still be unsaved when it is captured. The default one-second autosave would save them
+    # on a slow machine before the capture, so the tab drops its [+] and themes draw different grids.
+    values = Keyword.put_new(values, :auto_save_delay_ms, 0)
     events = :"minga_storyboard_events_#{System.unique_integer([:positive])}"
     ExUnit.Callbacks.start_supervised!({Minga.Events, name: events}, id: events)
     options_id = {:storyboard_options, events}
