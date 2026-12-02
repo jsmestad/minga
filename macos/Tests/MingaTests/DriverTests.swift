@@ -240,7 +240,12 @@ struct DriverHandlerTests {
         let answer = try reply(await mounted.controller.handle(line: #"{"action":"scroll","lines":7,"id":3}"#))
         #expect(answer["ok"] as? Bool == true && answer["id"] as? Int == 3 && answer["action"] as? String == "scroll")
         #expect(scrolledLines(mounted.spy) == 7)
-        #expect(mounted.editor.interactionSnapshot.scrollWindowId == 1, "the gesture moved the pane's local offset")
+        // A scroll batch leaves only while a trackpad gesture targets a pane. The local offset itself is not checked, because the settle animation that holds it after the gesture ends runs on the wall clock and may already be done.
+        let targets = mounted.spy.actions.compactMap { action -> UInt16? in
+            guard case .scrollBatch(let windowID, _, _) = action else { return nil }
+            return windowID
+        }
+        #expect(!targets.isEmpty && targets.allSatisfy { $0 == 1 }, "the gesture targeted the editor pane")
     }
 
     @Test("a mouse wheel tick reaches the editor's discrete scroll path")
