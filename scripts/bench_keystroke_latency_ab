@@ -7,6 +7,7 @@
 # Each revision is built once in its own detached worktree. Every measurement
 # starts a fresh VM and warms the same benchmark path. Revision order alternates
 # to cancel thermal/cache/order drift, including in any confirmation rounds.
+# When there is no usable base, the same number of HEAD rounds feeds the median absolute-sanity check.
 set -uo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -139,7 +140,8 @@ run_revision() {
     return 2
   fi
 
-  in_revision "$side" mix run --no-compile bench/keystroke_latency_baseline.exs | tee -a "$metrics_file"
+  # The file-tree scenarios run outside ExUnit, so initialize the test Git table in each benchmark VM.
+  in_revision "$side" mix run --no-compile -e 'Minga.Git.Stub.ensure_table(); Code.require_file("bench/keystroke_latency_baseline.exs")' | tee -a "$metrics_file"
   statuses=("${PIPESTATUS[@]}")
   if (( statuses[1] != 0 )); then
     echo "::endgroup::"
@@ -213,7 +215,7 @@ preserve_head_artifact() {
 }
 
 if (( base_available )) && ! prepare_revision base "$base_sha"; then
-  echo "::warning::base latency benchmark could not prepare revision $base_sha; falling back to one HEAD absolute-sanity run."
+  echo "::warning::base latency benchmark could not prepare revision $base_sha; falling back to $rounds HEAD absolute-sanity rounds."
   base_available=0
 fi
 
@@ -227,7 +229,7 @@ if (( base_available )); then
   run_rounds 1 "$rounds" || status=$?
   case $status in
     1)
-      echo "::warning::base benchmark failed; falling back to one HEAD absolute-sanity run."
+      echo "::warning::base benchmark failed; falling back to $rounds HEAD absolute-sanity rounds."
       base_available=0
       base_runs=()
       head_runs=()
@@ -237,10 +239,12 @@ if (( base_available )); then
 fi
 
 if (( ! base_available )); then
-  if ! run_revision "$head_sha" head 1; then
-    echo "HEAD latency benchmark failed" >&2
-    exit 1
-  fi
+  for ((round = 1; round <= rounds; round++)); do
+    if ! run_revision "$head_sha" head "$round"; then
+      echo "HEAD latency benchmark failed in round $round" >&2
+      exit 1
+    fi
+  done
 
   preserve_head_artifact || exit 1
   run_check

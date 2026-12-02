@@ -28,12 +28,12 @@ func outputDrawerFixture() generated.GuiOutputDrawerFields {
 
 func outputDrawerModel(width, height uint16, out chan<- []byte) Model {
 	m := New(width, height, out)
-	m.chrome[generated.OPGuiFileTree] = protocol.ChromePayload{Tree: protocol.FileTree{Visible: true, Width: 24}}
+	const treeWidth = 24
+	m.chrome[generated.OPGuiFileTree] = protocol.ChromePayload{Tree: protocol.FileTree{Visible: true, Width: treeWidth}}
 	m.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 18}}
-	left := m.leftChromeWidth()
 	m.surfacePlacements = []generated.SurfacePlacement{{
 		SurfaceID: surfaceIDOutputDrawer, Z: 175,
-		Rect: generated.Rect{Row: height - 10, Col: uint16(left), Width: width - uint16(left), Height: 7},
+		Rect: generated.Rect{Row: height - 10, Width: width - treeWidth, Height: 7},
 	}}
 	m.output.apply(outputDrawerFixture())
 	m.layout = m.computeLayout()

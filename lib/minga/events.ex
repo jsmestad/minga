@@ -92,9 +92,17 @@ defmodule Minga.Events do
     Minga's source for a write Minga made through the buffer (ADR-0012). Listeners that keep state current with the
     file (the review index, LSP, git) react to both; code meant for your saves (`:after_save` hooks, extension
     save callbacks, `minga --wait`) reacts only to `:you`.
+
+    `save_origin` distinguishes a save made by the idle timer from other writes, independently of `author`.
     """
     @enforce_keys [:buffer, :path]
-    defstruct [:buffer, :path, history_attribution: :active_workspace, author: :you]
+    defstruct [
+      :buffer,
+      :path,
+      history_attribution: :active_workspace,
+      author: :you,
+      save_origin: :manual
+    ]
 
     @type history_attribution :: :active_workspace | :caller_managed
     @type save_origin :: :manual | :auto
@@ -106,7 +114,8 @@ defmodule Minga.Events do
             buffer: pid(),
             path: String.t(),
             history_attribution: history_attribution(),
-            author: author()
+            author: author(),
+            save_origin: save_origin()
           }
   end
 

@@ -27,6 +27,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.UI.Highlight
 
@@ -67,6 +68,18 @@ defmodule MingaEditor.Handlers.FileEventHandler do
         else: state
 
     handle_buffer_saved(state, buf, author)
+  end
+
+  def handle(
+        state,
+        {:minga_event, :buffer_path_changed, %Minga.Events.BufferEvent{buffer: buf, path: path}}
+      ) do
+    if BufferLifecycle.monitored?(state.buffer_lifecycle, buf) do
+      next = BufferFileIdentity.rebind(state, buf, path)
+      if next == state, do: {state, []}, else: {next, [{:render, 16}]}
+    else
+      {state, []}
+    end
   end
 
   def handle(

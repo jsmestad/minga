@@ -42,6 +42,7 @@ defmodule Minga.Log.MessagesBuffer do
 
   alias Minga.Buffer
   alias Minga.Events
+  alias Minga.Events.BufferEvent
   alias Minga.Events.LogMessageEvent
   alias Minga.LoggerHandler
 
@@ -105,6 +106,14 @@ defmodule Minga.Log.MessagesBuffer do
         %{buffer: buffer} = state
       ) do
     append(buffer, text)
+    {:noreply, state}
+  end
+
+  def handle_info(
+        {:minga_event, :buffer_saved, %BufferEvent{save_origin: :auto, path: path}},
+        %{buffer: buffer} = state
+      ) do
+    append(buffer, "Auto-saved: #{Path.relative_to_cwd(path)}")
     {:noreply, state}
   end
 

@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
 	"github.com/getminga/minga/go/tui/internal/generated"
@@ -924,6 +925,14 @@ func TestCommittedPromptSelectionUsesExclusiveDisplayEndpoints(t *testing.T) {
 // has the editor background, in every mode and while a turn runs. Only the border changes with the mode. The test theme
 // gives the agent input a colour of its own, so a cell that still draws it fails.
 func TestAgentComposerHasOneEditorBackgroundInsideItsFrame(t *testing.T) {
+	for _, profile := range []colorprofile.Profile{colorprofile.TrueColor, colorprofile.ANSI256, colorprofile.ANSI} {
+		t.Run(profile.String(), func(t *testing.T) {
+			checkAgentComposerBackground(t, profile)
+		})
+	}
+}
+
+func checkAgentComposerBackground(t *testing.T, profile colorprofile.Profile) {
 	for _, test := range []struct {
 		name    string
 		vimMode byte
@@ -936,6 +945,8 @@ func TestAgentComposerHasOneEditorBackgroundInsideItsFrame(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := New(80, 20, nil)
+			updated, _ := model.Update(tea.ColorProfileMsg{Profile: profile})
+			model = updated.(Model)
 			chat := protocol.AgentChat{Visible: true, Status: test.status, Prompt: "draft", PromptVisibleRows: 2, PromptVimMode: test.vimMode, InputFocused: true}
 			// The BEAM paints the typed text with a span on the editor background (prompt_render_window.ex).
 			const testEditorBG = 0x1E1F2A
@@ -954,22 +965,24 @@ func TestAgentComposerHasOneEditorBackgroundInsideItsFrame(t *testing.T) {
 				t.Fatal("the test theme must give the agent input a background distinct from the editor's")
 			}
 			view := model.View()
-			// A cell the frame leaves unstyled shows the terminal's default background, which the TUI sets to the editor's.
-			if !sameColor(view.BackgroundColor, editor) {
-				t.Fatalf("terminal default background %v is not the editor background %v", view.BackgroundColor, editor)
-			}
 			canvas := lipgloss.NewCanvas(model.width, model.height)
 			canvas.Compose(lipgloss.NewLayer(view.Content))
 			left := model.layout.body.X + p.col - p.prefix
 			for y := model.layout.body.Y + p.row; y <= model.layout.body.Y+p.controlsRow; y++ {
 				for x := left; x < left+p.innerWidth; x++ {
 					cell := canvas.CellAt(x, y)
-					if cell == nil || cell.Width == 0 || cell.Style.Bg == nil {
+					if cell == nil {
+						t.Fatalf("missing composer cell at %d,%d", x, y)
+					}
+					if cell.Width == 0 {
 						continue
 					}
-					if !sameColor(cell.Style.Bg, editor) {
-						r, g, b, _ := cell.Style.Bg.RGBA()
-						t.Fatalf("cell %d,%d %q inside the composer frame has background #%02X%02X%02X, want the editor background", x, y, cell.Content, r>>8, g>>8, b>>8)
+					background := cell.Style.Bg
+					if background == nil {
+						background = view.BackgroundColor
+					}
+					if !sameColor(background, editor) {
+						t.Fatalf("cell %d,%d %q inside the composer frame has background %v, want %v", x, y, cell.Content, background, editor)
 					}
 				}
 			}

@@ -59,6 +59,11 @@ defmodule MingaEditor.MessageLog do
 
   @doc "Projects the tracked buffer's save event into the editor's local history."
   @spec record_save(EditorState.t(), Minga.Events.BufferEvent.t()) :: EditorState.t()
+  def record_save(state, %Minga.Events.BufferEvent{author: :you, save_origin: :auto, path: path}) do
+    path = Path.expand(path)
+    append(state, "Auto-saved: " <> Path.basename(path), :info, :editor, path, nil)
+  end
+
   def record_save(state, %Minga.Events.BufferEvent{author: :you, path: path}) do
     record_file(state, "Saved", path)
   end

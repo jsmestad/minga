@@ -14,7 +14,7 @@ case "$*" in
   deps.get) printf 'prepare %s\n' "$side" >> "$EVENTS" ;;
   codegen) ;;
   compile)
-    if [[ $side == head && $MODE != changed-lock ]]; then
+    if [[ $side == head && $MODE != changed-lock && $MODE != head-only ]]; then
       [[ $(cat _build/test/lib/example/priv/value) == base ]]
       [[ ! -e _build/test/lib/minga ]]
       printf 'head\n' > deps/example/priv/value
@@ -25,10 +25,11 @@ case "$*" in
       ln -s ../../../../deps/example/priv _build/test/lib/example/priv
     fi
     git rev-parse HEAD > .prepared ;;
-  'run --no-compile bench/keystroke_latency_baseline.exs')
+  'run --no-compile -e Minga.Git.Stub.ensure_table(); Code.require_file("bench/keystroke_latency_baseline.exs")')
     [[ $(cat .prepared) == "$(git rev-parse HEAD)" ]]
     [[ $(cat _build/test/lib/example/priv/value) == "$side" ]]
     printf 'sample %s\n' "$side" >> "$EVENTS"
+    if [[ $MODE == failed-base && $side == base ]]; then exit 1; fi
     if [[ $MODE == missing-head && $side == head && ! -e .first-head ]]; then
       touch .first-head
     else
@@ -71,7 +72,8 @@ class KeystrokeLatencyRunnerTest(unittest.TestCase):
             temp.mkdir()
             events = root / "events"
             env = dict(os.environ, PATH=f"{binary}:{os.environ['PATH']}", TMPDIR=str(temp), GITHUB_WORKSPACE=str(root), EVENTS=str(events), MODE=mode, MINGA_LATENCY_AB_ROUNDS="2", MINGA_LATENCY_AB_CONFIRMATION_ROUNDS="2")
-            result = subprocess.run(["bash", str(RUNNER), "HEAD^", "HEAD"], cwd=source, env=env, text=True, capture_output=True, timeout=30)
+            base = "--head-only" if mode == "head-only" else "HEAD^"
+            result = subprocess.run(["bash", str(RUNNER), base, "HEAD"], cwd=source, env=env, text=True, capture_output=True, timeout=30)
             self.assertEqual([], list(temp.iterdir()), result.stdout + result.stderr)
             comparison = root / "keystroke_latency_comparison.json"
             return result, events.read_text().splitlines(), json.loads(comparison.read_text()) if comparison.exists() else None
@@ -98,6 +100,17 @@ class KeystrokeLatencyRunnerTest(unittest.TestCase):
         result, _, comparison = self.run_comparison("changed-lock")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual({"samples": 4}, comparison)
+
+    def test_head_only_and_failed_base_measure_every_head_round(self):
+        for mode, before in (
+            ("head-only", ["prepare head"]),
+            ("failed-base", ["prepare base", "prepare head", "sample base"]),
+        ):
+            with self.subTest(mode=mode):
+                result, events, comparison = self.run_comparison(mode)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual([*before, "sample head", "sample head", "check 2"], events)
+                self.assertEqual({"samples": 2}, comparison)
 
 
 if __name__ == "__main__":
