@@ -38,7 +38,7 @@ extension GUIFrameImpact {
             return .windowOverlay
 
         case .guiTabBar, .guiFileTree, .guiFileTreeSelection, .guiObservatory,
-             .guiBreadcrumb, .guiGitStatus, .guiWorkspaces, .guiAgentContext,
+             .guiGitStatus, .guiWorkspaces,
              .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer,
              .guiMinibuffer, .guiSearchState, .guiSidebars:
             return .shell
@@ -628,8 +628,8 @@ struct PreparedFrameTransactionBuilder {
             // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
-        case .guiTabBar, .guiFileTree, .guiObservatory, .guiBreadcrumb,
-             .guiGitStatus, .guiWorkspaces, .guiAgentContext, .guiNotifications,
+        case .guiTabBar, .guiFileTree, .guiObservatory,
+             .guiGitStatus, .guiWorkspaces, .guiNotifications,
              .guiEditTimeline, .guiTasksDrawer, .guiExtensionPanel, .guiSidebars:
             stageReplacing(
                 command, key: .command(command.preparedUpdateKey),
@@ -1118,7 +1118,6 @@ private extension RenderCommand {
         case .guiObservatory: 15
         case .guiCompletion: 16
         case .guiWhichKey: 17
-        case .guiBreadcrumb: 18
         case .guiStatusBar: 19
         case .guiPicker: 20
         case .guiPickerPreview: 21
@@ -1145,7 +1144,6 @@ private extension RenderCommand {
         case .guiSplitSeparators: 42
         case .guiGitStatus: 43
         case .guiWorkspaces: 44
-        case .guiAgentContext: 45
         case .guiConfigState: 47
         case .guiNotifications: 48
         case .guiEditTimeline: 49

@@ -1,14 +1,11 @@
 defmodule MingaEditor.RenderModel.UI.Builder do
   @moduledoc false
 
-  alias Minga.Buffer
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.RenderModel.UI.AgentChatBuilder
-  alias MingaEditor.RenderModel.UI.AgentContextBuilder
   alias MingaEditor.RenderModel.UI.QueueBuilder
   alias MingaEditor.RenderModel.UI.AgentHelpBuilder
   alias MingaEditor.RenderModel.UI.BottomPanelBuilder
-  alias MingaEditor.RenderModel.UI.BreadcrumbBuilder
   alias MingaEditor.RenderModel.UI.CompletionBuilder
   alias MingaEditor.RenderModel.UI.CursorAnimationBuilder
   alias MingaEditor.RenderModel.UI.LineSpacingBuilder
@@ -36,20 +33,13 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.RenderModel.UI.ThemeBuilder
   alias MingaEditor.RenderModel.UI.WhichKeyBuilder
   alias MingaEditor.RenderModel.UI.WorkspacesBuilder
-  alias MingaEditor.Renderer.RenderWindow
-  alias MingaEditor.State.Windows
-  alias MingaEditor.UI.Popup.Active, as: PopupActive
-  alias MingaEditor.Window
   alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.UI.WhichKey.Counts, as: WhichKeyCounts
-  alias MingaEditor.State.FileTree, as: FileTreeState
   alias Minga.RenderModel
 
   @spec build_ui(Context.t(), StatusBarData.t() | nil, term()) ::
           {RenderModel.UI.t(), Context.t()}
   def build_ui(%Context{} = ctx, status_bar_data \\ nil, minibuffer_data \\ nil) do
-    file_path = active_buffer_path(ctx)
-    root = file_tree_root(ctx)
     sb_data = status_bar_data || ctx.intent.frame.status_bar_data
 
     # Bottom panel has a side effect: encoding may advance the message_store cursor.
@@ -60,13 +50,11 @@ defmodule MingaEditor.RenderModel.UI.Builder do
 
     ui = %RenderModel.UI{
       theme: ThemeBuilder.build(ctx.intent.frame.theme),
-      breadcrumb: BreadcrumbBuilder.build(file_path, root),
       which_key: build_which_key(ctx, sb_data),
       focus_owner: build_focus_owner(ctx),
       notifications: NotificationsBuilder.build(ctx.intent.frame.notifications),
       search_state: SearchStateBuilder.build(ctx.workspace.search),
       git_status: build_git_status(ctx),
-      agent_context: AgentContextBuilder.build(ctx),
       status_bar: build_status_bar(sb_data, ctx),
       observatory: ObservatoryBuilder.build(ctx.intent.frame.shell_state),
       tab_bar: TabBarBuilder.build(ctx),
@@ -156,48 +144,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
 
   @spec build_focus_owner(Context.t()) :: Minga.RenderModel.UI.FocusOwner.t()
   defp build_focus_owner(%Context{intent: %{frame: %{focus_owner: owner}}}), do: owner
-
-  @spec active_buffer_path(Context.t()) :: String.t() | nil
-  defp active_buffer_path(%Context{workspace: %{buffers: %{active: buf}}, windows: windows})
-       when is_pid(buf) do
-    Buffer.file_path(buf) ||
-      popup_origin_path(Windows.active_struct(windows), windows.map, map_size(windows.map))
-  rescue
-    _ -> nil
-  catch
-    :exit, _ -> nil
-  end
-
-  defp active_buffer_path(_ctx), do: nil
-
-  # A generated page does not replace the file breadcrumb. Follow the opener rather than whichever split is first.
-  @spec popup_origin_path(
-          RenderWindow.t() | nil,
-          %{Window.id() => RenderWindow.t()},
-          non_neg_integer()
-        ) ::
-          String.t() | nil
-  defp popup_origin_path(
-         %RenderWindow{popup_meta: %PopupActive{previous_active: id}},
-         windows,
-         hops
-       )
-       when hops > 0 do
-    with %RenderWindow{content: content} = origin <- Map.get(windows, id),
-         buf when is_pid(buf) <- Window.Content.buffer_pid(content) do
-      Buffer.file_path(buf) || popup_origin_path(origin, windows, hops - 1)
-    else
-      _ -> nil
-    end
-  end
-
-  defp popup_origin_path(_window, _windows, _hops), do: nil
-
-  defp file_tree_root(%Context{workspace: %{file_tree: %FileTreeState{} = file_tree}}),
-    do: file_tree |> FileTreeState.tree() |> file_tree_tree_root()
-
-  defp file_tree_tree_root(%{root: root}) when is_binary(root), do: root
-  defp file_tree_tree_root(_tree), do: ""
 
   @spec build_status_bar(StatusBarData.t() | nil, Context.t()) ::
           Minga.RenderModel.UI.StatusBar.t() | nil

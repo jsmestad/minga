@@ -216,10 +216,10 @@ func mouseCol(packet []byte) int16 {
 	return int16(uint16(packet[3])<<8 | uint16(packet[4]))
 }
 
-// tabBarModel mounts the same header chrome that a terminal grid can render.
+// tabBarModel renders tabs alone or below the workspace row.
 func tabBarModel(headerRows int) Model {
-	if headerRows < 1 {
-		panic("tabBarModel: tab bar is always at least one row")
+	if headerRows != 1 && headerRows != 2 {
+		panic("tabBarModel: expected tabs alone or workspaces and tabs")
 	}
 	model := New(120, 24, nil)
 	chrome := map[byte]protocol.ChromePayload{
@@ -227,12 +227,7 @@ func tabBarModel(headerRows int) Model {
 			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Icon: "󰈙", Label: "main.ex", Active: true}}},
 		},
 	}
-	if headerRows >= 2 {
-		chrome[generated.OPGuiBreadcrumb] = protocol.ChromePayload{
-			Breadcrumb: protocol.Breadcrumb{Segments: []string{"lib", "minga", "main.ex"}},
-		}
-	}
-	if headerRows == 3 {
+	if headerRows == 2 {
 		chrome[generated.OPGuiWorkspaces] = protocol.ChromePayload{
 			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
 		}
@@ -258,7 +253,6 @@ func TestMousePacketSubtractsHeaderOffset(t *testing.T) {
 		{name: "no header forwards row unchanged", offset: 0, terminalY: 5, wantRow: 5},
 		{name: "one header row subtracts one", offset: 1, terminalY: 5, wantRow: 4},
 		{name: "two header rows subtract two", offset: 2, terminalY: 5, wantRow: 3},
-		{name: "three header rows subtract three", offset: 3, terminalY: 5, wantRow: 2},
 		{name: "first body row maps to editor row zero", offset: 1, terminalY: 1, wantRow: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,7 +278,7 @@ func TestMousePacketSubtractsHeaderOffset(t *testing.T) {
 
 // Mouse rows must use the physical origin of the rendered primary grid.
 func TestMousePacketOffsetMirrorsRenderedHeader(t *testing.T) {
-	for _, rows := range []int{1, 2, 3} {
+	for _, rows := range []int{1, 2} {
 		model := tabBarModel(rows)
 		if got, want := model.layout.grid.Y, len(model.headerLines()); got != want {
 			t.Fatalf("grid origin = %d, rendered header height = %d; must match", got, want)

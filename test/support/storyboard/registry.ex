@@ -26,14 +26,14 @@ defmodule Minga.Test.Storyboard.Registry do
     Scenarios.Start,
     Scenarios.Code,
     Scenarios.Files,
+    Scenarios.Errors,
     Scenarios.Edit,
     Scenarios.Search,
     Scenarios.Git,
     Scenarios.Minga,
     Scenarios.Terminal,
     Scenarios.Windows,
-    Scenarios.Settings,
-    Scenarios.Errors
+    Scenarios.Settings
   ]
 
   @home "edit.plain"

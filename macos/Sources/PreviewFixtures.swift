@@ -86,8 +86,7 @@ public enum PreviewFixtures {
             GUI_COLOR_POPUP_BORDER: 0x73797E, GUI_COLOR_POPUP_SEL_BG: 0x2257A0,
             GUI_COLOR_POPUP_SEL_FG: 0xDFDFDF, GUI_COLOR_POPUP_KEY_FG: 0x46D9FF,
             GUI_COLOR_POPUP_GROUP_FG: 0x51AFEF, GUI_COLOR_POPUP_DESC_FG: 0xDFDFDF,
-            GUI_COLOR_BREADCRUMB_BG: 0x23272E, GUI_COLOR_BREADCRUMB_FG: 0xBBC2CF,
-            GUI_COLOR_BREADCRUMB_SEPARATOR_FG: 0x5B6268,
+            GUI_COLOR_SURFACE_ALT: 0x23272E,
             GUI_COLOR_MODELINE_BAR_BG: 0x23272E, GUI_COLOR_MODELINE_BAR_FG: 0xBBC2CF,
             GUI_COLOR_MODELINE_INFO_BG: 0x3F444A, GUI_COLOR_MODELINE_INFO_FG: 0xBBC2CF,
             GUI_COLOR_MODE_NORMAL_BG: 0x51AFEF, GUI_COLOR_MODE_NORMAL_FG: 0x000000,
@@ -227,8 +226,8 @@ public enum PreviewFixtures {
     }
 
     /// The Agent workspace shell from the live narrow-window check (#3926):
-    /// an active Agent workspace beside a manual one, no sidebar, the Agent
-    /// activity bar and the All Changes row. Callers populate the chat first.
+    /// an active Agent workspace beside a manual one, no sidebar, and the
+    /// All Changes row. Callers populate the chat first.
     public static func populateAgentWorkspace(_ gui: GUIState) {
         gui.sidebarHostState.update(activeId: "", sidebars: [])
         let snapshot = WorkspacePresentationSnapshot(
@@ -243,12 +242,6 @@ public enum PreviewFixtures {
         )
         gui.workspaceState.install(snapshot)
         gui.tabBarState.install(snapshot)
-        gui.agentContextBarState.update(
-            visible: true, task: "Agent activity", dispatchTimestamp: Date(timeIntervalSince1970: 0),
-            status: .idle, canApprove: false,
-            progress: Wire.AgentProgress(activeAction: "", toolCount: 0, fileCount: 4, reviewHint: ""),
-            todos: []
-        )
         let files: [Wire.TimelineFile] = ["lib/minga/editor.ex", "macos/Sources/Views/NotificationCenterView.swift"].map { path in
             Wire.TimelineFile(path: path, entryCount: 1, linesAdded: 12, linesRemoved: 3, reviewStatus: 0)
         }

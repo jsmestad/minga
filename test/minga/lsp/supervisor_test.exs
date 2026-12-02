@@ -87,6 +87,168 @@ defmodule Minga.LSP.SupervisorTest do
 
       assert {:error, :not_available} = LSPSupervisor.ensure_client(sup, config, "/tmp")
     end
+
+    @tag :tmp_dir
+    test "a real launch failure leaves the healthy peer and its supervisor intact", %{
+      supervisor: sup,
+      tmp_dir: dir
+    } do
+      events = :"lsp_start_failure_events_#{System.unique_integer([:positive])}"
+      start_supervised!(Minga.Events.child_spec(name: events))
+      Minga.Events.subscribe(:lsp_status_changed, events)
+
+      root = Path.join(dir, "missing project")
+      uri = "file://#{root}"
+      config = MockLSPServer.server_config()
+      {:ok, peer} = LSPSupervisor.ensure_client(sup, config, dir)
+      await_ready(peer)
+
+      # Port creation can succeed before the child discovers that the project is gone.
+      {:ok, doomed} = LSPSupervisor.ensure_client(sup, config, root, events_registry: events)
+      doomed_ref = Process.monitor(doomed)
+
+      assert_receive {:minga_event, :lsp_status_changed,
+                      %Minga.Events.LspStatusEvent{
+                        name: :mock_lsp,
+                        uri: ^uri,
+                        status: :crashed,
+                        failure: failure
+                      }}
+
+      assert failure != nil
+      assert_receive {:DOWN, ^doomed_ref, :process, ^doomed, _reason}
+      assert LSPSupervisor.find_client(sup, {:mock_lsp, root}) == :not_found
+      assert Client.status(peer) == :ready
+    end
+  end
+
+  @tag :tmp_dir
+  test "rejected, malformed or stalled initialization retires only the failed root", %{
+    supervisor: sup,
+    tmp_dir: dir
+  } do
+    events = :"lsp_init_failure_#{System.unique_integer([:positive])}"
+    start_supervised!(Minga.Events.child_spec(name: events))
+    Minga.Events.subscribe(:lsp_status_changed, events)
+    config = MockLSPServer.server_config()
+
+    for mode <- [:reject, :malformed, :stall] do
+      root = Path.join(dir, Atom.to_string(mode))
+      File.mkdir_p!(root)
+      uri = "file://#{root}"
+      failing = %{config | args: config.args ++ ["--#{mode}-initialize"]}
+      {:ok, client} = LSPSupervisor.ensure_client(sup, failing, root, events_registry: events)
+
+      if mode == :stall do
+        assert_receive {:minga_event, :lsp_status_changed,
+                        %Minga.Events.LspStatusEvent{uri: ^uri, status: :initializing}}
+
+        send(client, {:request_timeout, 1})
+      end
+
+      assert_receive {:minga_event, :lsp_status_changed,
+                      %Minga.Events.LspStatusEvent{
+                        uri: ^uri,
+                        status: :crashed,
+                        failure: {:initialize_failed, reason}
+                      }},
+                     @ready_timeout
+
+      case mode do
+        :reject -> assert %{"message" => "Initialization rejected"} = reason
+        :malformed -> assert reason == :invalid_response
+        :stall -> assert reason == :timeout
+      end
+
+      assert LSPSupervisor.find_client(sup, {:mock_lsp, root}) == :not_found
+    end
+  end
+
+  @tag :tmp_dir
+  test "retry reopens documents for the named server root, not a peer root", %{
+    supervisor: sup,
+    tmp_dir: dir
+  } do
+    id = System.unique_integer([:positive])
+    events = :"lsp_retry_events_#{id}"
+    buffers = :"lsp_retry_buffers_#{id}"
+    sync = :"lsp_retry_sync_#{id}"
+    table = :"lsp_retry_table_#{id}"
+    start_supervised!(Minga.Events.child_spec(name: events))
+    start_supervised!({Registry, keys: :unique, name: buffers})
+    options = start_supervised!({Minga.Config.Options, name: nil, events_registry: events})
+    assert {:ok, false} = Minga.Config.Options.set(options, :lsp_auto_start, false)
+    Minga.Events.subscribe(:lsp_document_synced, events)
+    Minga.Events.subscribe(:lsp_status_changed, events)
+
+    config = %{MockLSPServer.server_config() | root_markers: ["mix.exs"]}
+
+    start_supervised!(
+      {Minga.LSP.SyncServer,
+       name: sync,
+       table: table,
+       options_server: options,
+       lsp_supervisor: sup,
+       buffer_registry: buffers,
+       events_registry: events,
+       servers_for: fn :elixir -> [config] end}
+    )
+
+    [{root, wanted}, {_peer_root, peer}] =
+      for folder <- ["failed", "peer"] do
+        root = Path.join(dir, folder)
+        File.mkdir_p!(root)
+        File.write!(Path.join(root, "mix.exs"), "")
+        path = Path.join(root, "sample.ex")
+        File.write!(path, "IO.puts(:ok)")
+
+        buffer =
+          start_supervised!(
+            {Minga.Buffer.Process,
+             name: {:via, Registry, {buffers, path}}, file_path: path, events_registry: events},
+            id: {:buffer, folder}
+          )
+
+        {root, buffer}
+      end
+
+    :ok = Minga.LSP.SyncServer.retry_client({:mock_lsp, root}, sync)
+
+    assert_receive {:minga_event, :lsp_document_synced,
+                    %{context: %{buffer: ^wanted, client: client}}},
+                   @ready_timeout
+
+    assert Client.server_key(client) == {:mock_lsp, root}
+    assert Minga.LSP.SyncServer.clients_for_buffer(wanted, table) == [client]
+    assert Minga.LSP.SyncServer.clients_for_buffer(peer, table) == []
+    assert LSPSupervisor.all_clients(sup) == [client]
+
+    # A replacement can be ready while the sync registry has not reattached the buffer yet.
+    true = Minga.LSP.SyncServer.remove_buffer(wanted, table)
+    ref = make_ref()
+    uri = "file://#{root}"
+    :ok = Minga.LSP.SyncServer.reconcile_recovery({:mock_lsp, root}, ref, sync)
+
+    assert_receive {:minga_event, :lsp_status_changed,
+                    %Minga.Events.LspStatusEvent{
+                      uri: ^uri,
+                      status: :ready,
+                      reconciliation_ref: ^ref
+                    }},
+                   @ready_timeout
+
+    assert Minga.LSP.SyncServer.clients_for_buffer(wanted, table) == [client]
+    assert Minga.LSP.SyncServer.clients_for_buffer(peer, table) == []
+
+    key = {:mock_lsp, root}
+    :ok = Minga.LSP.SyncServer.stop_clients([key], events, sync)
+    :sys.get_state(sync)
+    assert LSPSupervisor.find_client(sup, key) == :not_found
+
+    :ok = Minga.LSP.SyncServer.retry_client(key, sync)
+    :ok = Minga.LSP.SyncServer.stop_clients([key], events, sync)
+    :sys.get_state(sync)
+    assert LSPSupervisor.find_client(sup, key) == :not_found
   end
 
   describe "all_clients/1" do

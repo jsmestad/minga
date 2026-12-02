@@ -9,23 +9,41 @@ defmodule MingaEditor.BufferFileIdentity do
 
   alias Minga.Buffer
   alias Minga.Project.FileRef
+  alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.TabBar
 
   @doc "Rebinds matching tab and workspace references after a buffer path changes."
   @spec rebind(EditorState.t(), pid(), String.t() | nil) :: EditorState.t()
   def rebind(%EditorState{} = state, buffer_pid, path)
       when is_pid(buffer_pid) and (is_binary(path) or is_nil(path)) do
+    state = BufferRegistry.refresh_file_identity(state, buffer_pid, path)
+
     case traditional_tab_bar(state.shell_runtime) do
       %TabBar{} = tab_bar ->
-        file_ref = file_ref(buffer_pid, path, state.workspace.file_tree.project_root)
-        install_tab_bar(state, TabBar.rebind_buffer_file(tab_bar, buffer_pid, file_ref))
+        file_ref = rebound_file_ref(state, buffer_pid, path)
+
+        case TabBar.rebind_buffer_file(tab_bar, buffer_pid, file_ref) do
+          ^tab_bar -> state
+          rebound -> install_tab_bar(state, rebound)
+        end
 
       nil ->
         state
+    end
+  end
+
+  @spec rebound_file_ref(EditorState.t(), pid(), String.t() | nil) :: FileRef.t()
+  defp rebound_file_ref(state, buffer_pid, path) do
+    if FileIdentities.remote_path?(state.buffer_lifecycle.file_identities, buffer_pid) do
+      FileRef.from_buffer(buffer_pid)
+    else
+      normalized_path = FileIdentities.path(state.buffer_lifecycle.file_identities, buffer_pid)
+      file_ref(buffer_pid, normalized_path || path, state.workspace.file_tree.project_root)
     end
   end
 

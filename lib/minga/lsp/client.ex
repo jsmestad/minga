@@ -490,7 +490,7 @@ defmodule Minga.LSP.Client do
           started_at: System.monotonic_time(:second)
         }
 
-        broadcast_status_changed(server_config.name, :starting, root_path)
+        broadcast_status_changed(state, :starting)
         send(self(), :send_initialize)
         {:ok, state}
 
@@ -731,8 +731,11 @@ defmodule Minga.LSP.Client do
 
     {id, state} = send_request(state, "initialize", params)
     state = put_pending(state, id, "initialize", nil)
-    broadcast_status_changed(state.server_config.name, :initializing, state.root_path)
+    broadcast_status_changed(state, :initializing)
     {:noreply, %{state | status: :initializing}}
+  rescue
+    error in ArgumentError ->
+      stop_failed_server(state, {:initialize_failed, Exception.message(error)})
   end
 
   def handle_info({port, {:data, data}}, %{port: port} = state) do
@@ -761,8 +764,7 @@ defmodule Minga.LSP.Client do
 
     Minga.Events.broadcast(:log_message, %Minga.Events.LogMessageEvent{text: msg, level: :warning})
 
-    broadcast_status_changed(state.server_config.name, :crashed, state.root_path)
-    {:stop, {:server_exited, code}, %{state | port: nil}}
+    stop_failed_server(%{state | port: nil}, {:server_exited, code})
   end
 
   # Unexpected port crash.
@@ -772,14 +774,22 @@ defmodule Minga.LSP.Client do
 
     Minga.Events.broadcast(:log_message, %Minga.Events.LogMessageEvent{text: msg, level: :warning})
 
-    broadcast_status_changed(state.server_config.name, :crashed, state.root_path)
-    {:stop, {:port_crashed, reason}, %{state | port: nil}}
+    stop_failed_server(%{state | port: nil}, {:port_crashed, reason})
+  end
+
+  def handle_info({:initialize_failed, reason}, %{status: :initializing} = state) do
+    stop_failed_server(state, {:initialize_failed, reason})
   end
 
   def handle_info({:request_timeout, id}, state) do
     case RequestRegistry.pop(state.requests, id) do
       {nil, _requests} ->
         {:noreply, state}
+
+      {%{method: "initialize"} = entry, requests} ->
+        release_pending(entry)
+        Log.warning(:lsp, "LSP #{state.server_config.name} initialization timed out")
+        stop_failed_server(%{state | requests: requests}, {:initialize_failed, :timeout})
 
       {%{from: from, method: method} = entry, requests} ->
         Log.warning(:lsp, "LSP request #{method} (id=#{id}) timed out")
@@ -811,11 +821,19 @@ defmodule Minga.LSP.Client do
   @impl true
   @spec terminate(term(), State.t()) :: :ok
   def terminate(reason, state) do
+    reason =
+      case reason do
+        {:shutdown, {:lsp_failed, failure}} -> failure
+        other -> other
+      end
+
     fail_pending_requests(state, reason)
 
     if reason in [:normal, :shutdown] do
-      broadcast_status_changed(state.server_config.name, :stopped, state.root_path)
+      broadcast_status_changed(state, :stopped)
       shutdown_server(state)
+    else
+      broadcast_status_changed(state, :crashed, reason)
     end
 
     # Ordinary owner exit may leave the Port draining buffered writes to a wedged server.
@@ -824,6 +842,9 @@ defmodule Minga.LSP.Client do
 
     :ok
   end
+
+  @spec stop_failed_server(State.t(), term()) :: {:stop, term(), State.t()}
+  defp stop_failed_server(state, failure), do: {:stop, {:shutdown, {:lsp_failed, failure}}, state}
 
   @spec fail_pending_requests(State.t(), term()) :: :ok
   defp fail_pending_requests(state, reason) do
@@ -949,12 +970,16 @@ defmodule Minga.LSP.Client do
           State.pending_from(),
           State.t()
         ) :: State.t()
-  defp handle_method_response("initialize", {:ok, result}, _from, state) do
-    capabilities = Map.get(result, "capabilities", %{})
-
+  defp handle_method_response(
+         "initialize",
+         {:ok, %{"capabilities" => capabilities}},
+         _from,
+         state
+       )
+       when is_map(capabilities) do
     encoding =
-      result
-      |> get_in(["capabilities", "positionEncoding"])
+      capabilities
+      |> Map.get("positionEncoding")
       |> List.wrap()
       |> PositionEncoding.negotiate()
 
@@ -979,7 +1004,7 @@ defmodule Minga.LSP.Client do
           nil
       end
 
-    broadcast_status_changed(state.server_config.name, :ready, state.root_path)
+    broadcast_status_changed(state, :ready)
 
     state = %{
       state
@@ -992,10 +1017,16 @@ defmodule Minga.LSP.Client do
     flush_queued_document_opens(state)
   end
 
+  defp handle_method_response("initialize", {:ok, _invalid}, _from, state) do
+    send(self(), {:initialize_failed, :invalid_response})
+    state
+  end
+
   defp handle_method_response("initialize", {:error, error}, _from, state) do
     msg = "LSP #{state.server_config.name} initialization failed: #{inspect(error)}"
     Log.error(:lsp, msg)
     Minga.Events.broadcast(:log_message, %Minga.Events.LogMessageEvent{text: msg, level: :error})
+    send(self(), {:initialize_failed, error})
     state
   end
 
@@ -1890,19 +1921,13 @@ defmodule Minga.LSP.Client do
     :ok
   end
 
-  @spec broadcast_status_changed(
-          atom(),
-          :starting | :initializing | :ready | :stopped | :crashed,
-          String.t()
-        ) :: :ok
-  defp broadcast_status_changed(name, status, root_path) do
-    Minga.Events.broadcast(
-      :lsp_status_changed,
-      %Minga.Events.LspStatusEvent{
-        name: name,
-        status: status,
-        uri: "file://#{root_path}"
-      }
+  @spec broadcast_status_changed(State.t(), Minga.Events.LspStatusEvent.status(), term()) :: :ok
+  defp broadcast_status_changed(state, status, failure \\ nil) do
+    Minga.Events.LspStatusEvent.publish(
+      {state.server_config.name, state.root_path},
+      status,
+      state.events_registry,
+      failure
     )
   end
 end

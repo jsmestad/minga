@@ -546,26 +546,6 @@ struct TabBarStateLifecycleTests {
     }
 }
 
-// MARK: - BreadcrumbState
-
-@Suite("BreadcrumbState Lifecycle")
-struct BreadcrumbStateLifecycleTests {
-    @Test("update() sets segments")
-    @MainActor func updateSetsSegments() {
-        let state = BreadcrumbState()
-        state.update(segments: ["lib", "minga", "editor.ex"])
-        #expect(state.segments == ["lib", "minga", "editor.ex"])
-    }
-
-    @Test("hide() clears segments")
-    @MainActor func hideClearsAll() {
-        let state = BreadcrumbState()
-        state.update(segments: ["lib", "minga", "editor.ex"])
-        state.hide()
-        #expect(state.segments.isEmpty)
-    }
-}
-
 // MARK: - AgentChatState
 
 @Suite("AgentChatState Lifecycle")
@@ -587,8 +567,6 @@ struct AgentChatStateLifecycleTests {
         #expect(state.thinkingLevel == "high")
         #expect(state.prompt == "fix bug")
         #expect(state.messages.count == 1)
-        #expect(state.isThinking == true)
-        #expect(state.statusLabel == SpineState.working.word)
     }
 
     @Test("hide() clears all state")
@@ -603,18 +581,6 @@ struct AgentChatStateLifecycleTests {
 
         #expect(state.visible == false)
         #expect(state.messages.isEmpty)
-    }
-
-    @Test("statusLabel maps all status values")
-    @MainActor func statusLabels() {
-        let state = AgentChatState()
-        state.status = .idle; #expect(state.statusLabel == "Idle")
-        state.status = .thinking; #expect(state.statusLabel == SpineState.working.word)
-        state.status = .executingTool; #expect(state.statusLabel == SpineState.working.word)
-        state.status = .planning; #expect(state.statusLabel == "Idle")
-        state.status = .approvalWaiting; #expect(state.statusLabel == SpineState.needsYou.word)
-        state.status = .error; #expect(state.statusLabel == SpineState.failed.word)
-        state.status = .unknown(rawValue: 255); #expect(state.statusLabel == "Idle")
     }
 }
 

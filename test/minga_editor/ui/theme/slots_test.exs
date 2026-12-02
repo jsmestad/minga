@@ -40,6 +40,7 @@ defmodule MingaEditor.UI.Theme.SlotsTest do
       assert pair_map[0x05] == theme.tree.cursor_bg
       assert pair_map[0x06] == theme.tree.dir_fg
       assert pair_map[0x07] == theme.tree.active_fg
+      assert pair_map[0x0A] == theme.tree.separator_fg
     end
 
     test "tab bar slots are nil when tab_bar is nil" do
@@ -91,6 +92,15 @@ defmodule MingaEditor.UI.Theme.SlotsTest do
       assert pair_map[0x22] == theme.popup.border_fg
       assert pair_map[0x23] == theme.popup.sel_bg
       assert pair_map[0x2A] == theme.popup.sel_fg
+    end
+
+    test "the alternate surface keeps the modeline background and retired slots stay unused" do
+      theme = Theme.get!(:doom_one)
+      pair_map = Map.new(Slots.to_color_pairs(theme))
+
+      assert pair_map[0x27] == theme.modeline.bar_bg
+      refute Map.has_key?(pair_map, 0x28)
+      refute Map.has_key?(pair_map, 0x29)
     end
 
     test "accent color maps to popup title color instead of tree active color" do

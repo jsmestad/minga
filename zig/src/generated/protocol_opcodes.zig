@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 68;
+pub const PROTOCOL_VERSION: u16 = 70;
 
 // Input
 
@@ -103,7 +103,6 @@ pub const OP_GUI_TAB_BAR: u8 = 0x71;
 pub const OP_GUI_WHICH_KEY: u8 = 0x72;
 pub const OP_GUI_COMPLETION: u8 = 0x73;
 pub const OP_GUI_THEME: u8 = 0x74;
-pub const OP_GUI_BREADCRUMB: u8 = 0x75;
 pub const OP_GUI_STATUS_BAR: u8 = 0x76;
 pub const OP_GUI_PICKER: u8 = 0x77;
 pub const OP_GUI_AGENT_CHAT: u8 = 0x78;
@@ -132,7 +131,6 @@ pub const OP_GUI_SPLIT_SEPARATORS: u8 = 0x84;
 pub const OP_GUI_GIT_STATUS: u8 = 0x85;
 pub const OP_GUI_AGENT_TRANSCRIPT: u8 = 0x86;
 pub const OP_GUI_REQUEST: u8 = 0x87;
-pub const OP_GUI_AGENT_CONTEXT: u8 = 0x88;
 pub const OP_GUI_HOVER_ACTION: u8 = 0x96;
 pub const OP_GUI_CONFIG_STATE: u8 = 0x97;
 pub const OP_GUI_MENU_BAR: u8 = 0xAD;
@@ -188,9 +186,6 @@ pub const GUI_ACTION_WORKSPACE_CLOSE: u8 = 0x21;
 pub const GUI_ACTION_SPACE_LEADER_CHORD: u8 = 0x22;
 pub const GUI_ACTION_SPACE_LEADER_RETRACT: u8 = 0x23;
 pub const GUI_ACTION_FIND_PASTEBOARD_SEARCH: u8 = 0x24;
-pub const GUI_ACTION_AGENT_APPROVE: u8 = 0x29;
-pub const GUI_ACTION_AGENT_REQUEST_CHANGES: u8 = 0x2A;
-pub const GUI_ACTION_AGENT_DISMISS: u8 = 0x2B;
 pub const GUI_ACTION_FILE_TREE_EDIT_CONFIRM: u8 = 0x2D;
 pub const GUI_ACTION_FILE_TREE_EDIT_CANCEL: u8 = 0x2E;
 pub const GUI_ACTION_SCROLL_TO_LINE: u8 = 0x2F;

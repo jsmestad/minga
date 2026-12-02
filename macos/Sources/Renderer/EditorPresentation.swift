@@ -419,6 +419,17 @@ struct EditorSnapshotMetadata: Sendable {
     static let empty = EditorSnapshotMetadata()
 }
 
+/// Fixed editor chrome whose cell coordinates are independent of document scroll.
+struct PresentedFileLabel {
+    let identity: GUIFileIdentity
+    let cells: GUICellRect
+
+    func rect(cellWidth: CGFloat, rowPitch: CGFloat) -> CGRect {
+        CGRect(x: CGFloat(cells.col) * cellWidth, y: CGFloat(cells.row) * rowPitch,
+               width: CGFloat(cells.width) * cellWidth, height: CGFloat(cells.height) * rowPitch)
+    }
+}
+
 /// One complete editor pane surface captured at transaction publication.
 struct PresentedWindowSurface: Sendable {
     let content: GUIWindowContent
@@ -432,6 +443,16 @@ struct PresentedWindowSurface: Sendable {
     }
 
     var windowId: UInt16 { content.windowId }
+
+    var fileLabel: PresentedFileLabel? { Self.fileLabel(in: content, geometry: paneGeometry) }
+
+    static func fileLabel(in content: GUIWindowContent, geometry: GUIPaneGeometry) -> PresentedFileLabel? {
+        guard let identity = content.fileIdentity, identity.showsLabel,
+              let region = geometry.hitRegions.first(where: {
+                  $0.kind == .fileLabel && $0.windowId == content.windowId && $0.rect.height == 1 && $0.rect.width > 0
+              }) else { return nil }
+        return PresentedFileLabel(identity: identity, cells: region.rect)
+    }
 
     /// Renderer compatibility projection for code that needs a concrete gutter geometry value.
     /// `.none` stays semantic in the snapshot; this value is derived only after freeze accepted explicit zero-width gutter geometry.
@@ -502,10 +523,17 @@ struct CommittedEditorSnapshot {
     var activeSurface: PresentedWindowSurface? {
         if let activeWindowId, let surface = surface(for: activeWindowId) { return surface }
         if let active = surfaces.first(where: { $0.gutter.isActive }) { return active }
+        if let focusedFileSurface { return focusedFileSurface }
         let cursorVisibleSurfaces = surfaces.filter(\.content.cursorVisible)
         if cursorVisibleSurfaces.count == 1 { return cursorVisibleSurfaces[0] }
         return surfaces.first
     }
+
+    private var focusedFileSurface: PresentedWindowSurface? {
+        surfaces.first { $0.content.fileIdentity?.isFocused == true }
+    }
+
+    var focusedFileIdentity: GUIFileIdentity? { focusedFileSurface?.content.fileIdentity }
 
     var windowContents: [UInt16: GUIWindowContent] {
         Dictionary(uniqueKeysWithValues: surfaces.map { ($0.windowId, $0.content) })

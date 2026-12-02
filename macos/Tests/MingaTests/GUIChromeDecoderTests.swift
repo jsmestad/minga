@@ -395,42 +395,6 @@ struct GUIMenuBarDecoderTests {
     }
 }
 
-// MARK: - gui_breadcrumb (0x75)
-
-@Suite("GUI Breadcrumb Decoder")
-struct GUIBreadcrumbDecoderTests {
-    @Test("Decode gui_breadcrumb with path segments")
-    func decodeSegments() throws {
-        var data = Data()
-        data.append(OP_GUI_BREADCRUMB)
-        data.append(3) // segCount
-        appendString16(&data, "lib")
-        appendString16(&data, "minga")
-        appendString16(&data, "editor.ex")
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiBreadcrumb(let segments) = cmd else {
-            Issue.record("Expected .guiBreadcrumb"); return
-        }
-        #expect(segments == ["lib", "minga", "editor.ex"])
-    }
-
-    @Test("Decode gui_breadcrumb with zero segments")
-    func decodeEmpty() throws {
-        let data = Data([OP_GUI_BREADCRUMB, 0])
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == 2)
-
-        guard case .guiBreadcrumb(let segments) = cmd else {
-            Issue.record("Expected .guiBreadcrumb"); return
-        }
-        #expect(segments.isEmpty)
-    }
-}
-
 // MARK: - gui_status_bar (0x76)
 
 @Suite("GUI Status Bar Decoder")

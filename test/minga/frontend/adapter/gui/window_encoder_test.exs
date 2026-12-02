@@ -43,6 +43,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
     %Window{
       window_id: Keyword.get(opts, :window_id, 1),
       content_kind: Keyword.get(opts, :content_kind, :buffer),
+      file_identity: Keyword.get(opts, :file_identity),
       rect: Keyword.get(opts, :rect, {0, 0, 80, 20}),
       rows: Keyword.get(opts, :rows, []),
       cursor_row: Keyword.get(opts, :cursor_row, 0),
@@ -665,6 +666,46 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
         end
 
       assert %{field: :hidden_range_start_row, actual: 0x1_0000_0000} = error
+    end
+  end
+
+  describe "pane file identity" do
+    test "0x80, A1 and A2 use identical fields, including UTF-8 byte lengths" do
+      identity = %{
+        basename: "café.ex",
+        directory: "apps/api/lib",
+        qualifier: "api/lib",
+        focused: true,
+        modified: true,
+        label_visible: true
+      }
+
+      model = window(file_identity: identity)
+      {:ok, no_splices} = RowDelta.new(0, 0, [])
+      {a1, false} = WindowEncoder.encode_viewport_delta(model, %{})
+      {a2, false} = WindowEncoder.encode_rows_delta(model, no_splices, %{})
+
+      for packet <- [WindowEncoder.encode_window_content(model), a1, a2] do
+        assert Map.fetch!(sections(packet), 0x0E) ==
+                 <<7, 8::16, "café.ex", 12::16, "apps/api/lib", 7::16, "api/lib">>
+      end
+
+      assert WindowEncoder.encode_overlay_delta(model) ==
+               WindowEncoder.encode_overlay_delta(%{model | file_identity: nil})
+    end
+
+    test "full omission means no identity, while a delta can retain or clear it" do
+      model = window([])
+      {:ok, no_splices} = RowDelta.new(0, 0, [])
+
+      refute Map.has_key?(sections(WindowEncoder.encode_window_content(model)), 0x0E)
+
+      for {status, expected} <- [retain: nil, replace: <<0, 0::16, 0::16, 0::16>>] do
+        {a1, false} = WindowEncoder.encode_viewport_delta(model, %{}, status)
+        {a2, false} = WindowEncoder.encode_rows_delta(model, no_splices, %{}, status)
+        assert Map.get(sections(a1), 0x0E) == expected
+        assert Map.get(sections(a2), 0x0E) == expected
+      end
     end
   end
 

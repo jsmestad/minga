@@ -277,10 +277,6 @@ type Theme struct {
 	Colors map[byte]uint32
 }
 
-type Breadcrumb struct {
-	Segments []string
-}
-
 type GitStatus struct {
 	PanelID           uint64
 	CommitTargetID    uint64
@@ -481,28 +477,6 @@ type ObservatoryNode struct {
 	Memory          uint32
 	MessageQueueLen uint16
 	Reductions      uint32
-}
-
-type AgentContext struct {
-	Visible    bool
-	Task       string
-	Timestamp  uint64
-	Status     byte
-	CanApprove bool
-	Progress   AgentProgress
-	Todos      []AgentTodo
-}
-
-type AgentProgress struct {
-	ActiveAction string
-	ToolCount    uint16
-	FileCount    uint16
-	ReviewHint   string
-}
-
-type AgentTodo struct {
-	Status      byte
-	Description string
 }
 
 type ReviewFreshness byte
@@ -842,10 +816,9 @@ type VerticalSeparator struct {
 }
 
 type HorizontalSeparator struct {
-	Row      uint16
-	Col      uint16
-	Width    uint16
-	Filename string
+	Row   uint16
+	Col   uint16
+	Width uint16
 }
 
 // EmptyState is the project home, *home* (#4056): a header that says where

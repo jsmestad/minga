@@ -51,11 +51,34 @@ def commit(repo, path, text="x"):
     return git(repo, "rev-parse", "HEAD")
 
 
-def queue_run(identifier, sha, number=1, status="completed", conclusion="success", branch=None, path=None, fork=False):
+def queue_run(identifier, sha, number=1, status="completed", conclusion="success", branch=None, path=None, fork=False, attempt=1):
     return {"id": identifier, "head_sha": sha, "event": "merge_group", "status": status, "conclusion": conclusion,
+            "run_attempt": attempt,
             "head_branch": branch or QUEUE.format(number), "path": path or ".github/workflows/ci.yml",
             "repository": {"id": 1}, "head_repository": {"id": 2 if fork else 1},
             "html_url": f"https://example.com/runs/{identifier}"}
+
+
+def queue_gate(run):
+    return {"name": "CI gate", "run_id": run["id"], "run_attempt": run["run_attempt"],
+            "head_sha": run["head_sha"], "status": "completed", "conclusion": "success",
+            "steps": [{"name": "Attest CI gate for release coverage", "status": "completed", "conclusion": "success"}]}
+
+
+def gate_path(run):
+    return f"repos/o/r/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs"
+
+
+def run_response(runs):
+    return {"total_count": len(runs), "workflow_runs": runs}
+
+
+def job_response(jobs):
+    return {"total_count": len(jobs), "jobs": jobs}
+
+
+def baseline_response(run, expired=False):
+    return {"artifacts": [{"id": run["id"] * 10, "name": "storyboard-baselines", "expired": expired}]}
 
 
 class History(unittest.TestCase):
@@ -75,13 +98,15 @@ class DecideTest(History):
         super().setUp()
         self.saved = (detector.ROOT, detector.gh_api)
         detector.ROOT = self.repo
+        self.requests = []
 
         def gh_api(path):
+            self.requests.append(path)
             route, _, query = path.partition("?")
             response = self.responses.get(route)
             if route == RUNS and response is None:
                 sha = dict(part.split("=", 1) for part in query.split("&"))["head_sha"]
-                response = {"workflow_runs": self.runs.get(sha, [])}
+                response = run_response(self.runs.get(sha, []))
             if isinstance(response, Exception):
                 raise response
             if callable(response):
@@ -95,102 +120,130 @@ class DecideTest(History):
     def tearDown(self):
         detector.ROOT, detector.gh_api = self.saved
 
-    def decide(self, head, runs, **kwargs):
+    def decide(self, head, runs):
         """Decides the push of before..head, answering each commit's merge_group runs from runs."""
         self.runs = runs
-        return detector.decide("o/r", self.before, head, **kwargs)
+        return detector.decide("o/r", self.before, head)
 
-    def with_artifacts(self, runs, expired=False, present=True):
+    def with_evidence(self, runs, expired=False, present=True):
         for sha_runs in runs.values():
             for run in sha_runs:
-                artifacts = [{"id": run["id"] * 10, "expired": expired}] if present else []
-                self.responses[f"repos/o/r/actions/runs/{run['id']}/artifacts"] = {"artifacts": artifacts}
+                self.responses[gate_path(run)] = job_response([queue_gate(run)])
+                self.responses[f"repos/o/r/actions/runs/{run['id']}/artifacts"] = (
+                    baseline_response(run, expired) if present else {"artifacts": []}
+                )
         return runs
 
     def test_a_push_of_one_queue_tested_commit_skips_the_suite(self):
         head = commit(self.repo, "lib/b.ex")
-        tested, reason, runs = self.decide(head, self.with_artifacts({head: [queue_run(7, head)]}))
+        tested, reason, runs = self.decide(head, self.with_evidence({head: [queue_run(7, head)]}))
         self.assertTrue(tested, reason)
         self.assertEqual([run["id"] for run in runs], [7])
 
     def test_a_push_of_several_queued_commits_needs_every_one_tested(self):
         first = commit(self.repo, "lib/b.ex")
         second = commit(self.repo, "lib/c.ex")
-        runs = self.with_artifacts({first: [queue_run(1, first, 10)], second: [queue_run(2, second, 20)]})
+        runs = self.with_evidence({first: [queue_run(1, first, 10)], second: [queue_run(2, second, 20)]})
         tested, reason, _ = self.decide(second, runs)
         self.assertTrue(tested, reason)
         self.assertIn("all 2 pushed commits", reason)
         del runs[first]
         tested, reason, _ = self.decide(second, runs)
         self.assertFalse(tested)
-        self.assertIn(f"{first[:12]} has no successful merge queue CI run", reason)
+        self.assertIn(f"{first[:12]} has no successful latest merge queue CI run", reason)
 
-    def test_a_failed_or_cancelled_queue_run_does_not_count(self):
+    def test_newer_pending_failed_or_cancelled_run_supersedes_older_success(self):
         head = commit(self.repo, "lib/b.ex")
-        for conclusion in ("failure", "cancelled"):
-            tested, _, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head, conclusion=conclusion)]}))
-            self.assertFalse(tested, conclusion)
+        for status, conclusion in (("in_progress", None), ("completed", "failure"), ("completed", "cancelled")):
+            old_run = queue_run(1, head)
+            latest = queue_run(2, head, status=status, conclusion=conclusion)
+            self.requests.clear()
+            tested, reason, _ = self.decide(head, self.with_evidence({head: [old_run, latest]}))
+            self.assertFalse(tested, (status, conclusion))
+            self.assertIn("no successful latest merge queue CI run", reason)
+            self.assertEqual(len(self.requests), 1)
 
-    def test_a_retried_group_counts_when_its_newest_passing_run_succeeded(self):
+    def test_a_newer_successful_run_can_supersede_an_older_failure(self):
         head = commit(self.repo, "lib/b.ex")
-        runs = self.with_artifacts({head: [queue_run(1, head, conclusion="failure"), queue_run(2, head)]})
+        runs = self.with_evidence({head: [queue_run(1, head, conclusion="failure"), queue_run(2, head)]})
         tested, _, found = self.decide(head, runs)
         self.assertTrue(tested)
         self.assertEqual(found[0]["id"], 2)
+
+    def test_requires_one_successful_ci_gate_for_the_exact_attempt_of_the_queue_run(self):
+        head = commit(self.repo, "lib/b.ex")
+        run = queue_run(1, head, attempt=2)
+        runs = self.with_evidence({head: [run]})
+        gate = queue_gate(run)
+        for jobs in ([], [gate, gate], [dict(gate, conclusion="skipped")], [dict(gate, status="in_progress")],
+                     [dict(gate, head_sha=self.before)], [dict(gate, run_id=2)], [dict(gate, run_attempt=1)]):
+            self.responses[gate_path(run)] = job_response(jobs)
+            tested, reason, _ = self.decide(head, runs)
+            self.assertFalse(tested, jobs)
+            self.assertIn("did not pass CI gate", reason)
+        self.responses[gate_path(run)] = job_response([gate])
+        tested, reason, found = self.decide(head, runs)
+        self.assertTrue(tested, reason)
+        self.assertEqual(found[0]["run_attempt"], 2)
+
+    def test_a_ci_gate_without_a_successful_release_attestation_requires_full_main_ci(self):
+        head = commit(self.repo, "lib/b.ex")
+        run = queue_run(1, head)
+        runs = self.with_evidence({head: [run]})
+        gate = queue_gate(run)
+        attestation = gate["steps"][0]
+        for steps in ([], [dict(attestation, conclusion="skipped")], [attestation, attestation]):
+            self.responses[gate_path(run)] = job_response([dict(gate, steps=steps)])
+            tested, reason, _ = self.decide(head, runs)
+            self.assertFalse(tested, steps)
+            self.assertIn("did not pass CI gate", reason)
+
+    def test_partial_api_pages_cannot_prove_the_latest_run_or_a_unique_gate(self):
+        head = commit(self.repo, "lib/b.ex")
+        run = queue_run(1, head)
+        runs = self.with_evidence({head: [run]})
+        self.responses[RUNS] = dict(run_response([run]), total_count=101)
+        tested, _, _ = self.decide(head, runs)
+        self.assertFalse(tested)
+        del self.responses[RUNS]
+        self.responses[gate_path(run)] = dict(job_response([queue_gate(run)]), total_count=101)
+        tested, _, _ = self.decide(head, runs)
+        self.assertFalse(tested)
 
     def test_runs_off_the_queue_branch_from_a_fork_or_another_workflow_do_not_count(self):
         head = commit(self.repo, "lib/b.ex")
         for run in (queue_run(1, head, branch="feature"), queue_run(2, head, fork=True),
                     queue_run(3, head, path=".github/workflows/release.yml"),
                     queue_run(4, head, branch="gh-readonly-queue/release/pr-1-abc"),
-                    dict(queue_run(5, head), head_sha="someone-else"), dict(queue_run(6, head), event="push")):
-            tested, _, _ = self.decide(head, self.with_artifacts({head: [run]}))
+                    dict(queue_run(5, head), head_sha="someone-else"), dict(queue_run(6, head), event="push"),
+                    dict(queue_run(7, head), repository=None, head_repository=None)):
+            tested, _, _ = self.decide(head, self.with_evidence({head: [run]}))
             self.assertFalse(tested, run)
 
     def test_a_queue_run_without_a_recorded_baseline_gets_the_full_run(self):
         head = commit(self.repo, "lib/b.ex")
-        tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}, present=False))
+        tested, reason, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}, present=False))
         self.assertFalse(tested)
         self.assertIn("recorded no storyboard-baselines", reason)
-        tested, _, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}, expired=True))
+        tested, _, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}, expired=True))
         self.assertFalse(tested)
-
-    def test_waits_for_a_queue_run_that_is_still_finishing(self):
-        head = commit(self.repo, "lib/b.ex")
-        runs = self.with_artifacts({head: [queue_run(1, head, status="in_progress", conclusion=None)]})
-        clock = iter(range(0, 10_000, 15))
-
-        def sleep(_seconds):
-            runs[head] = [queue_run(1, head)]
-
-        tested, reason, _ = self.decide(head, runs, sleep=sleep, clock=lambda: next(clock))
-        self.assertTrue(tested, reason)
-
-    def test_a_queue_run_that_never_finishes_in_time_gets_the_full_run(self):
-        head = commit(self.repo, "lib/b.ex")
-        runs = self.with_artifacts({head: [queue_run(1, head, status="in_progress", conclusion=None)]})
-        clock = iter(range(0, 10_000, 60))
-        sleeps = []
-        tested, _, _ = self.decide(head, runs, wait_seconds=180, sleep=sleeps.append, clock=lambda: next(clock))
-        self.assertFalse(tested)
-        self.assertEqual(len(sleeps), 2)
 
     def test_a_change_to_a_cache_input_main_saves_gets_the_full_run(self):
         for path in ("mix.lock", "mix.exs", ".tool-versions"):
             self.before = git(self.repo, "rev-parse", "HEAD")
             head = commit(self.repo, path, path)
-            tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}))
+            tested, reason, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}))
             self.assertFalse(tested, path)
             self.assertIn(path, reason)
         for path in ("config/test.exs", "go/tui/go.sum"):
             self.before = git(self.repo, "rev-parse", "HEAD")
             head = commit(self.repo, path, path)
-            tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}))
+            tested, reason, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}))
             self.assertTrue(tested, f"{path}: {reason}")
 
     def test_a_push_without_a_usable_previous_revision_gets_the_full_run(self):
         head = commit(self.repo, "lib/b.ex")
-        runs = self.with_artifacts({head: [queue_run(1, head)]})
+        runs = self.with_evidence({head: [queue_run(1, head)]})
         for before in ("", "0" * 40, "f" * 40):
             self.before = before
             tested, _, _ = self.decide(head, runs)
@@ -201,7 +254,7 @@ class DecideTest(History):
         git(self.repo, "reset", "-q", "--hard", "HEAD~1")
         head = commit(self.repo, "lib/c.ex")
         self.before = old
-        tested, reason, _ = self.decide(head, self.with_artifacts({head: [queue_run(1, head)]}))
+        tested, reason, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}))
         self.assertFalse(tested)
         self.assertIn("rewrote main's history", reason)
 
@@ -213,7 +266,7 @@ class DecideTest(History):
         git(self.repo, "merge", "-q", "--no-ff", "-m", "merge", "side")
         head = git(self.repo, "rev-parse", "HEAD")
         # The side branch's commit was queue-tested elsewhere, but the merge commit main now points at was not.
-        tested, _, _ = self.decide(head, self.with_artifacts({side: [queue_run(1, side)]}))
+        tested, _, _ = self.decide(head, self.with_evidence({side: [queue_run(1, side)]}))
         self.assertFalse(tested)
 
     def test_an_api_error_gets_the_full_run(self):
@@ -222,7 +275,7 @@ class DecideTest(History):
         tested, reason, _ = detector.decide("o/r", self.before, head)
         self.assertFalse(tested)
         self.assertIn("cannot decide", reason)
-        self.responses[RUNS] = lambda: {"workflow_runs": [{"id": "no-fields"}]}
+        self.responses[RUNS] = lambda: run_response([{"id": "no-fields"}])
         tested, reason, _ = detector.decide("o/r", self.before, head)
         self.assertFalse(tested)
 
@@ -252,8 +305,10 @@ class CommandTest(History):
         return self.output.read_text(), result.stdout
 
     def test_a_queue_tested_push_writes_tested_true(self):
-        self.responses[RUNS] = {"workflow_runs": [queue_run(7, self.head)]}
-        self.responses["repos/o/r/actions/runs/7/artifacts"] = {"artifacts": [{"id": 70, "expired": False}]}
+        run = queue_run(7, self.head)
+        self.responses[RUNS] = run_response([run])
+        self.responses[gate_path(run)] = job_response([queue_gate(run)])
+        self.responses["repos/o/r/actions/runs/7/artifacts"] = baseline_response(run)
         output, stdout = self.run_script()
         self.assertEqual(output, "tested=true\n")
         self.assertIn("Skip the suite on main", stdout)
