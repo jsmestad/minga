@@ -136,12 +136,39 @@ class CheckoutLaunchTest(unittest.TestCase):
         self.assertIn(f"cd {root} && mix protocol.gen && ", text)
         self.assertIn("mix swift.build", text)
 
-    def test_each_checkout_builds_once_even_when_launches_race(self):
-        first, second = self.checkout("first", built=True), self.checkout("second", built=True)
-        built = []
+    def recording_builds(self):
+        """Replaces the build with one that records each root it builds and the most builds of one root that ran at once."""
+        builds, running, most = [], {}, {}
+        guard = threading.Lock()
+        barrier = threading.Event()
+
+        def fake_build(root):
+            with guard:
+                running[root] = running.get(root, 0) + 1
+                most[root] = max(most.get(root, 0), running[root])
+            # Hold the build open briefly so a second build of the same root, if the lock let it in, would overlap.
+            barrier.wait(0.05)
+            with guard:
+                running[root] -= 1
+                builds.append(root)
+
         original = drive.build
-        drive.build = built.append
+        drive.build = fake_build
         self.addCleanup(setattr, drive, "build", original)
+        return builds, most
+
+    def test_a_second_launch_of_a_checkout_builds_it_again(self):
+        root = self.checkout("edited", built=True)
+        builds, _ = self.recording_builds()
+        server = drive.McpServer(self.base / "out", 5, build_first=True)
+        self.addCleanup(server.shutdown)
+        server.ensure_built(root)
+        server.ensure_built(root)
+        self.assertEqual(builds, [root, root])
+
+    def test_racing_launches_of_one_checkout_build_one_after_the_other(self):
+        first, second = self.checkout("first", built=True), self.checkout("second", built=True)
+        builds, most = self.recording_builds()
         server = drive.McpServer(self.base / "out", 5, build_first=True)
         self.addCleanup(server.shutdown)
         threads = [threading.Thread(target=server.ensure_built, args=(root,)) for root in (first, first, second, first)]
@@ -149,7 +176,8 @@ class CheckoutLaunchTest(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        self.assertEqual(sorted(built), sorted([first, second]))
+        self.assertEqual(sorted(builds), sorted([first, first, second, first]))
+        self.assertEqual(most, {first: 1, second: 1})
 
     def test_the_instance_runs_its_checkouts_launcher_and_copies_from_it(self):
         root = self.checkout("other", built=True)

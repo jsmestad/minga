@@ -691,9 +691,8 @@ class McpServer:
         self.captures = 0
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
-        # One lock per checkout, so two launches for one checkout never build it at once, and the checkouts this session built.
+        # One lock per checkout, so two launches for one checkout never build it at once.
         self.build_locks = {}
-        self.built = set()
         self.closing = False
         self.launching = set()
         self.workspace = Path(tempfile.mkdtemp(prefix="minga-drive-mcp-", dir="/tmp"))
@@ -917,13 +916,14 @@ class McpServer:
         return {"content": [{"type": "text", "text": text}], "isError": error}
 
     def ensure_built(self, root):
-        """Builds the checkout at its first launch this session, unless the server runs with --no-build, then checks that its debug app exists."""
+        """Builds the checkout at every launch, unless the server runs with --no-build, then checks that its debug app exists.
+
+        The build steps are incremental, so a launch after a Swift or Elixir edit runs the edited app, and a launch with nothing changed costs little. Two launches of one checkout build one after the other, never at once."""
         with self.lock:
             lock = self.build_locks.setdefault(root, threading.Lock())
         with lock:
-            if self.build_first and root not in self.built:
+            if self.build_first:
                 build(root)
-                self.built.add(root)
         check_built(root)
 
     def shutdown(self):
@@ -967,7 +967,7 @@ def main(argv):
     mcp = commands.add_parser("mcp", help="serve the Model Context Protocol on stdio, for agents to drive instances live")
     mcp.add_argument("--out", type=Path, default=None,
                      help="folder for each instance's captures and logs (default tmp/drive/mcp-<time>-<pid>)")
-    mcp.add_argument("--no-build", action="store_true", help="use each checkout's existing debug app and BEAM build instead of building it at its first launch")
+    mcp.add_argument("--no-build", action="store_true", help="use each checkout's existing debug app and BEAM build instead of building it at every launch")
     mcp.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
     args = parser.parse_args(argv)
     if args.command == "mcp":

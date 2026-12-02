@@ -8,18 +8,18 @@ This server is unrelated to `docs/MCP.md`, which covers Minga's own agent connec
 
 ## Add the server to a harness
 
-Register the server once, from any Minga checkout. It drives its own checkout by default, and `launch` takes a `checkout` to drive any other worktree of the same repository (see [Drive another worktree](#drive-another-worktree)), so one registered server serves every agent and every worktree. The first `launch` of a checkout builds its debug app and BEAM, which can take several minutes, so build once beforehand and register the server with `--no-build`:
+Register the server once, from any Minga checkout. It drives its own checkout by default, and `launch` takes a `checkout` to drive any other worktree of the same repository (see [Drive another worktree](#drive-another-worktree)), so one registered server serves every agent and every worktree. Without `--no-build`, every `launch` runs the checkout's build steps first. The first build of a checkout can take several minutes, so build once beforehand; later builds are incremental and quick when nothing changed:
 
 ```bash
 scripts/minga-drive run test/drive/open_by_target_name.jsonl   # builds, then proves the driver works
 ```
 
-Without `--no-build`, the server builds each checkout at its first launch in the session, which keeps the app current with your edits at the cost of a slow first call. Rebuild with `mix swift.build` (see `macos/AGENTS.md`) after changing Swift code either way.
+Because every launch builds, an instance launched after you change Swift or Elixir code runs the changed app, even when the server has been running for a long time. Register the server with `--no-build` only if you rebuild yourself, with `mix swift.build` (see `macos/AGENTS.md`), after each change; otherwise a launch runs whatever was built last.
 
 **Claude Code**
 
 ```bash
-claude mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp --no-build
+claude mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp
 ```
 
 The entry is local to this checkout by default; `--scope user` makes it available everywhere, and `--scope project` writes it to the checkout's `.mcp.json`.
@@ -27,7 +27,7 @@ The entry is local to this checkout by default; `--scope user` makes it availabl
 **Codex**
 
 ```bash
-codex mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp --no-build
+codex mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp
 ```
 
 Codex stops a tool call after 60 seconds by default, and a cold launch can take longer. In `~/.codex/config.toml`, add `tool_timeout_sec = 300` to the `[mcp_servers.minga-drive]` table that command writes.
@@ -41,7 +41,7 @@ omp reads MCP servers from `.omp/mcp.json` in the project, `~/.omp/agent/mcp.jso
   "mcpServers": {
     "minga-drive": {
       "command": "/absolute/path/to/minga/scripts/minga-drive",
-      "args": ["mcp", "--no-build"]
+      "args": ["mcp"]
     }
   }
 }
@@ -76,7 +76,7 @@ Give the project copy a marker such as `mix.exs` or `.git`; without one, the fil
 
 If nothing matches, or a ticket number matches more than one worktree, `launch` fails and lists the candidates, so the agent can name one by path or branch instead. The reply and `list_instances` show each instance's `checkout`.
 
-The instance then runs entirely from that checkout: the server runs the build steps there (once per checkout per session, and never twice at once for the same checkout), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
+The instance then runs entirely from that checkout: the server runs the build steps there (at every launch, and never twice at once for the same checkout, so a second launch waits for the first one's build), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
 
 The driver itself, the code that talks to an instance's control socket, stays the server's own. That is fine while the socket protocol in the two checkouts agrees. A branch that changes the protocol (`macos/Sources/Driver/`) is driven with `scripts/minga-drive run` from its own worktree, or with a server started from that worktree.
 
