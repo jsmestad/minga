@@ -37,11 +37,22 @@ defmodule Minga.RenderModel.Window do
           {row :: non_neg_integer(), col :: non_neg_integer(), width :: non_neg_integer(),
            height :: non_neg_integer()}
 
+  @typedoc "The name of a buffer pane, with the shortest qualifier that distinguishes it."
+  @type file_identity :: %{
+          basename: String.t(),
+          directory: String.t(),
+          qualifier: String.t(),
+          focused: boolean(),
+          modified: boolean(),
+          label_visible: boolean()
+        }
+
   @enforce_keys [:window_id, :content_kind, :rect, :rows, :cursor_row, :cursor_col, :cursor_shape]
   defstruct window_id: 0,
             text_presentation_id: 0,
             content_kind: :buffer,
             accessibility_label: "",
+            file_identity: nil,
             accessibility_generation: 0,
             accessibility_cursor: nil,
             accessibility_selection_ranges: [],
@@ -79,6 +90,7 @@ defmodule Minga.RenderModel.Window do
           text_presentation_id: non_neg_integer(),
           content_kind: content_kind(),
           accessibility_label: String.t(),
+          file_identity: file_identity() | nil,
           accessibility_generation: non_neg_integer(),
           accessibility_cursor: {non_neg_integer(), non_neg_integer()} | nil,
           accessibility_selection_ranges: [

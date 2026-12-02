@@ -36,7 +36,6 @@ defmodule MingaEditor.FocusTree.Node do
           | :hover_popup
           | :signature_help
           | :float_popup
-          | :agent_context
           | :agent_help
           | :extension_panel
           | :observatory

@@ -550,6 +550,46 @@ defmodule MingaEditor.State do
   def retain_unplaced_file(%__MODULE__{} = state, pid) when is_pid(pid),
     do: %{state | buffer_lifecycle: BufferLifecycle.retain_file(state.buffer_lifecycle, pid)}
 
+  @doc "Correlates a buffer's DOWN notification with the monitor established by the editor."
+  @spec record_buffer_monitor(t(), pid(), reference()) :: t()
+  def record_buffer_monitor(%__MODULE__{} = state, pid, ref) do
+    lifecycle = BufferLifecycle.record_monitor(state.buffer_lifecycle, pid, ref)
+    %{state | buffer_lifecycle: lifecycle}
+  end
+
+  @doc "Installs the prepared display identity of a registered buffer."
+  @spec record_buffer_identity(t(), pid(), BufferLifecycle.FileIdentities.source() | nil) :: t()
+  def record_buffer_identity(%__MODULE__{} = state, pid, source) do
+    lifecycle = BufferLifecycle.record_file_identity(state.buffer_lifecycle, pid, source)
+    %{state | buffer_lifecycle: lifecycle}
+  end
+
+  @doc "Forgets identities unowned by the live workspace, surviving tabs, or Editor retention."
+  @spec prune_buffer_identities(t()) :: t()
+  def prune_buffer_identities(%__MODULE__{workspace: workspace} = state) do
+    open_pids =
+      [workspace.buffers.active, workspace.buffers.help | workspace.buffers.list]
+      |> Enum.reduce(state.buffer_lifecycle.retained_files, fn
+        pid, open when is_pid(pid) -> MapSet.put(open, pid)
+        _missing, open -> open
+      end)
+
+    open_pids =
+      Enum.reduce(workspace.windows.map, open_pids, fn
+        {_id, %{content: {:buffer, pid}}}, open -> MapSet.put(open, pid)
+        _non_buffer, open -> open
+      end)
+
+    open_pids =
+      case traditional_tab_bar(state.shell_runtime) do
+        %TabBar{} = tabs -> Enum.reduce(TabBar.buffer_pids(tabs), open_pids, &MapSet.put(&2, &1))
+        nil -> open_pids
+      end
+
+    lifecycle = BufferLifecycle.retain_file_identities(state.buffer_lifecycle, open_pids)
+    %{state | buffer_lifecycle: lifecycle}
+  end
+
   @doc "Records the crash a monitored buffer announced before it exited."
   @spec record_buffer_crash(t(), Minga.Events.BufferCrashedEvent.t()) :: t()
   def record_buffer_crash(%__MODULE__{} = state, %Minga.Events.BufferCrashedEvent{} = crash),
@@ -605,7 +645,9 @@ defmodule MingaEditor.State do
     runtime = remove_file_tabs(state.shell_runtime)
 
     workspace = SessionState.enter_empty_state(state.workspace, home_opts(state))
+
     %{state | shell_runtime: runtime, workspace: workspace}
+    |> prune_buffer_identities()
   end
 
   @doc "Marks the home's recent projects that have unsaved text waiting, when the home shows (startup recovery)."

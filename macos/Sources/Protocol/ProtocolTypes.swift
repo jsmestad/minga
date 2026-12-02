@@ -1333,18 +1333,16 @@ public enum Wire {
         }
     }
 
-    /// A horizontal split separator with a centered filename.
+    /// A horizontal split separator line.
     public struct HorizontalSeparator: Sendable {
         public let row: UInt16
         public let col: UInt16
         public let width: UInt16
-        public let filename: String
 
-        public init(row: UInt16, col: UInt16, width: UInt16, filename: String) {
+        public init(row: UInt16, col: UInt16, width: UInt16) {
             self.row = row
             self.col = col
             self.width = width
-            self.filename = filename
         }
     }
 
@@ -2035,32 +2033,6 @@ public enum Wire {
     }
 
     // MARK: - Edit timeline
-
-    public struct AgentProgress: Sendable, Equatable {
-        public let activeAction: String
-        public let toolCount: UInt16
-        public let fileCount: UInt16
-        public let reviewHint: String
-
-        public init(activeAction: String, toolCount: UInt16, fileCount: UInt16, reviewHint: String) {
-            self.activeAction = activeAction
-            self.toolCount = toolCount
-            self.fileCount = fileCount
-            self.reviewHint = reviewHint
-        }
-    }
-
-    public struct AgentTodo: Sendable, Identifiable, Equatable {
-        public let status: UInt8
-        public let description: String
-
-        public var id: String { "\(status):\(description)" }
-
-        public init(status: UInt8, description: String) {
-            self.status = status
-            self.description = description
-        }
-    }
 
     public struct TimelineEntry: Sendable, Identifiable {
         public var entryID: String

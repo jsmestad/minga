@@ -11,7 +11,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   use ExUnit.Case, async: false
 
   alias Minga.Frontend.Adapter.GUI.ActMenuEncoder
-  alias Minga.Frontend.Adapter.GUI.BreadcrumbEncoder
   alias Minga.Frontend.Adapter.GUI
   alias Minga.Frontend.Adapter.GUI.Caches
   alias Minga.Frontend.Adapter.GUI.CompletionEncoder
@@ -46,7 +45,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   alias Minga.RenderModel.UI.StatusBar.Segment
   alias Minga.RenderModel.UI.StatusBar.Selection
   alias Minga.Test.GUIHarness
-  alias MingaEditor.RenderModel.UI.BreadcrumbBuilder
   alias MingaEditor.RenderModel.UI.ThemeBuilder
 
   @harness_path Path.join(:code.priv_dir(:minga), "minga-test-harness")
@@ -709,18 +707,6 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert t2["id"] == 2
       assert t2["is_agent"] == true
       assert t2["agent_status"] == 1
-    end
-
-    test "gui_breadcrumb encodes and decodes correctly", %{harness: harness} do
-      model =
-        BreadcrumbBuilder.build("/home/user/project/lib/foo.ex", "/home/user/project")
-
-      {cmd, _caches} = BreadcrumbEncoder.encode(model, Caches.new())
-
-      decoded = round_trip(harness, cmd, "gui_breadcrumb")
-
-      assert decoded["type"] == "gui_breadcrumb"
-      assert decoded["segments"] == ["lib", "foo.ex"]
     end
 
     test "a notice's next steps round-trip after the message, and a plain message carries none",

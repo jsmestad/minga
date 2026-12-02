@@ -16,6 +16,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
   alias Minga.RenderModel.UI.StatusBar.Selection
   alias Minga.RenderModel.UI.StatusBar.Workspace
   alias Minga.RenderModel.UI.StatusBar.Review
+  alias Minga.Test.CallCounter
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.View.Preview
@@ -26,6 +27,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Buffers
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.Interaction
   alias MingaEditor.State.Tab
@@ -149,6 +151,22 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       assert agent_data.agent.model_name == "Codex"
       assert agent_data.agent.session_status == :thinking
       assert agent_data.agent.message_count == 3
+    end
+
+    test "projects workspace attention without fetching per-tab buffer paths" do
+      {:ok, buffer} = Minga.Buffer.start_link(content: "file", buffer_name: "work.txt")
+
+      file_tab =
+        Tab.new_file(1, "work.txt")
+        |> Tab.set_context(%{buffers: %Buffers{active: buffer, list: [buffer]}})
+
+      {tabs, agent} = TabBar.insert(TabBar.new(file_tab), :agent, "Agent")
+      ctx = Map.put(minimal_ctx(), :tab_bar, TabBar.set_tab_attention(tabs, agent.id, true))
+
+      assert {0, %StatusBar{workspace: %Workspace{attention_count: 1, attention?: true}}} =
+               CallCounter.count({Minga.Buffer, :file_path, 1}, fn ->
+                 StatusBarBuilder.build(minimal_buffer_data(), minimal_theme(), ctx)
+               end)
     end
 
     test "projects every selected operation field without interpreting punctuation" do

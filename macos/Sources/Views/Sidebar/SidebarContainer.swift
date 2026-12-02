@@ -1,6 +1,8 @@
 /// Sidebar body container that renders the BEAM-active semantic sidebar.
 ///
 /// The header is rendered separately in the unified toolbar row (see ContentView). This container owns only the body content and the resize handle so all panels share a single width. Dragging the resize handle persists across panel switches, matching Zed/VS Code behavior.
+///
+/// The resize handle takes no layout width: like the sash in VS Code and Zed it is an overlay that straddles the boundary between the sidebar and the content beside it, so the only thing between them is the handle's 1px separator line.
 
 import SwiftUI
 
@@ -38,6 +40,9 @@ public enum SidebarSizing {
         guard proposed >= start else { return proposed }
         return max(proposed, preference)
     }
+
+    /// The width of the resize handle's hit target. The handle straddles the sidebar's trailing edge, half over the sidebar and half over the content beside it, and adds no width to the sidebar column.
+    public static let resizeHandleWidth: CGFloat = 8
 
     /// The narrowest the sidebar is ever presented, below the 180 pt drag minimum.
     /// It still shows file icons with short names and the header's project icon and actions.
@@ -93,39 +98,41 @@ public struct SidebarContainer: View {
     @State private var presentedWidth: CGFloat = SidebarSizing.defaultWidth
 
     public var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                NativeSidebarBody(
-                    input: input,
-                    item: activeSidebar,
-                    sendAction: sendAction,
-                    frameProbe: frameProbe
-                )
-            }
-            // Narrows below the user's width only when SidebarSplitLayout offers less; never wider.
-            .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
-            .background(theme.treeBg)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { width in
-                presentedWidth = width
-            }
-
+        VStack(spacing: 0) {
+            NativeSidebarBody(
+                input: input,
+                item: activeSidebar,
+                sendAction: sendAction,
+                frameProbe: frameProbe
+            )
+        }
+        // Narrows below the user's width only when SidebarSplitLayout offers less; never wider.
+        .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
+        .background(theme.treeBg)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            presentedWidth = width
+        }
+        // Straddles the boundary, so the content column must draw it above itself (see `zIndex` on the sidebar in ContentView).
+        .overlay(alignment: .trailing) {
             resizeHandle
+                .offset(x: SidebarSizing.resizeHandleWidth / 2)
         }
     }
 
     // MARK: - Resize handle
 
-    /// 8px hit target with a 1px visible separator line.
+    /// An 8px hit target centred on the sidebar's trailing edge, drawing the 1px separator line on the sidebar's last column.
     @ViewBuilder
     private var resizeHandle: some View {
         Color.clear
-            .frame(width: 8)
-            .overlay(alignment: .leading) {
+            .frame(width: SidebarSizing.resizeHandleWidth)
+            .overlay(alignment: .center) {
                 Rectangle()
                     .fill(isDraggingResize ? theme.treeActiveFg.opacity(0.3) : theme.treeSeparatorFg.opacity(0.4))
                     .frame(width: 1)
+                    .offset(x: -0.5)
             }
             .contentShape(Rectangle())
             .gesture(

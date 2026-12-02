@@ -122,8 +122,9 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
 
       never = for s <- segments(data), s.drop == 0, do: s.id
 
-      assert never ==
-               [:mode, :needs_you, :filename, :change, :errors, :problem, :problem, :problem]
+      assert never == [:mode, :needs_you, :filename, :change, :problem, :problem, :problem]
+
+      assert segment(%{data | lsp_status: :ready}, :errors).drop == 0
     end
 
     test "Minga's words shrink to its state mark and step count instead of dropping" do
@@ -297,10 +298,18 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
     end
 
     test "a failed language server or parser is a persistent problem in the failure role" do
-      lsp = Map.merge(@base_data, %{lsp_status: :error, failed_language_servers: ["elixir_ls"]})
+      lsp =
+        Map.merge(@base_data, %{
+          lsp_status: :error,
+          failed_language_servers: ["elixir_ls"],
+          diagnostic_counts: {1, 2, 0, 0}
+        })
 
       assert %Segment{id: :problem, text: "elixir_ls failed", target: :lsp_info} =
                segment(lsp, :problem)
+
+      refute :errors in ids(lsp)
+      refute :warnings in ids(lsp)
 
       assert segment(Map.put(@base_data, :lsp_status, :error), :problem).text ==
                "Language server failed"

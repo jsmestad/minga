@@ -372,12 +372,9 @@ defmodule MingaEditor.FocusTree do
 
   # ── Footer-band overlay builders ──────────────────────────────────────────
   #
-  # The seven active secondary overlay producers (float popup, agent context,
-  # extension panel, observatory, edit timeline, notifications, extension overlay)
-  # the owner ruled mouse-driven (#2330). `FooterOverlays.visible/1`
-  # decides which are live this frame (single-active model still holds, but the
-  # tree expresses each visible one so the registry/emitter carry their rect/z;
-  # Go composites the single highest-z winner). Each gets a band rect from
+  # `FooterOverlays.visible/1` decides which overlays are live this frame. The
+  # tree expresses every visible overlay so the registry can emit its rect and z;
+  # Go composites the single highest-z winner. Each gets a band rect from
   # `OverlayBand`, bottom-anchored to the editor area so it never covers the
   # terminal status row or minibuffer, and the `Input.OverlaySink` handler so a
   # click or scroll over a visible overlay is swallowed instead of bubbling to the

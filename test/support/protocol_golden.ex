@@ -25,7 +25,6 @@ defmodule Minga.Test.ProtocolGolden do
 
   alias Minga.Frontend.Adapter.GUI.ActMenuEncoder
   alias Minga.Frontend.Adapter.GUI.AgentQueueEncoder
-  alias Minga.Frontend.Adapter.GUI.BreadcrumbEncoder
   alias Minga.Frontend.Adapter.GUI.Caches
   alias Minga.Frontend.Adapter.GUI.CompletionEncoder
   alias Minga.Frontend.Adapter.GUI.FocusOwnerEncoder
@@ -36,7 +35,6 @@ defmodule Minga.Test.ProtocolGolden do
   alias Minga.Protocol.GoldenFields
   alias Minga.RenderModel.UI.ActMenu
   alias Minga.RenderModel.UI.ActMenu.Row, as: ActMenuRow
-  alias Minga.RenderModel.UI.Breadcrumb
   alias Minga.RenderModel.UI.Completion
   alias Minga.RenderModel.UI.FocusOwner
   alias Minga.RenderModel.UI.GitStatus
@@ -73,7 +71,6 @@ defmodule Minga.Test.ProtocolGolden do
       picker_load_status_fixtures() ++
       picker_key_fixtures() ++
       picker_query_fixtures() ++
-      breadcrumb_fixtures() ++
       git_status_fixtures() ++
       search_state_fixtures() ++
       focus_owner_fixtures() ++
@@ -800,58 +797,6 @@ defmodule Minga.Test.ProtocolGolden do
         decoder: "GuiPickerKeys",
         payload: section_body(picker_command(picker_model([])), 0x08),
         expected: []
-      }
-    ]
-  end
-
-  # ── Fixtures: gui_breadcrumb (GuiBreadcrumbFields) ────────────────────────
-
-  # gui_breadcrumb is custom-framed: opcode(1) then the GuiBreadcrumbFields
-  # payload (u8 segment count + that many string16 segments). Strip the opcode.
-  @spec breadcrumb_payload(Breadcrumb.t()) :: binary()
-  defp breadcrumb_payload(model) do
-    {cmd, _caches} = BreadcrumbEncoder.encode(model, Caches.new())
-    <<_op::8, payload::binary>> = cmd
-    payload
-  end
-
-  @spec breadcrumb_model([String.t()]) :: Breadcrumb.t()
-  defp breadcrumb_model(segments) do
-    %Breadcrumb{segments: segments}
-  end
-
-  @spec breadcrumb_fixtures() :: [fixture()]
-  defp breadcrumb_fixtures do
-    empty = breadcrumb_model([])
-    typical = breadcrumb_model(["lib", "foo.ex"])
-    unicode = breadcrumb_model(["λ", "café→.ex"])
-    # A 255-byte segment is the string16 element max worth covering here.
-    max_segment = breadcrumb_model([String.duplicate("x", 255)])
-
-    [
-      %{
-        name: "breadcrumb_empty",
-        decoder: "GuiBreadcrumbFields",
-        payload: breadcrumb_payload(empty),
-        expected: %{segments: []}
-      },
-      %{
-        name: "breadcrumb_typical",
-        decoder: "GuiBreadcrumbFields",
-        payload: breadcrumb_payload(typical),
-        expected: %{segments: ["lib", "foo.ex"]}
-      },
-      %{
-        name: "breadcrumb_unicode",
-        decoder: "GuiBreadcrumbFields",
-        payload: breadcrumb_payload(unicode),
-        expected: %{segments: ["λ", "café→.ex"]}
-      },
-      %{
-        name: "breadcrumb_max_segment",
-        decoder: "GuiBreadcrumbFields",
-        payload: breadcrumb_payload(max_segment),
-        expected: %{segments: [String.duplicate("x", 255)]}
       }
     ]
   end

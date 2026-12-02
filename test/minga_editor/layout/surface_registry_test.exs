@@ -253,29 +253,39 @@ defmodule MingaEditor.Layout.SurfaceRegistryTest do
   # ── Wire mapping coordination point (#2264) ─────────────────────────────────
 
   describe "surface_id_u16 mapping" do
-    test "maps each placed surface id to a stable, unique u16" do
-      ids = [
-        :editor_area,
-        :tab_bar,
-        :buffer_content,
-        :agent_chat_content,
-        :file_tree,
-        :sidebar,
-        :custom_sidebar,
-        :agent_panel,
-        :status_bar,
-        :minibuffer,
-        :bottom_panel,
-        :picker_backdrop,
-        :picker,
-        :completion_backdrop,
-        :completion_menu
+    test "keeps the assigned wire IDs stable across retired slots" do
+      expected = [
+        editor_area: 1,
+        tab_bar: 2,
+        buffer_content: 3,
+        agent_chat_content: 4,
+        file_tree: 6,
+        sidebar: 7,
+        custom_sidebar: 8,
+        agent_panel: 9,
+        status_bar: 10,
+        minibuffer: 11,
+        bottom_panel: 12,
+        picker_backdrop: 13,
+        picker: 14,
+        completion_backdrop: 15,
+        completion_menu: 16,
+        hover_popup: 17,
+        signature_help: 18,
+        float_popup: 19,
+        extension_panel: 22,
+        observatory: 23,
+        edit_timeline: 24,
+        notifications: 25,
+        extension_overlay: 26,
+        agent_help: 27,
+        tasks_drawer: 28,
+        diagnostics_drawer: 29
       ]
 
-      u16s = Enum.map(ids, &SurfaceRegistry.surface_id_u16/1)
-
-      assert Enum.all?(u16s, &(&1 in 0..65_535))
-      assert Enum.count(Enum.uniq(u16s)) == Enum.count(u16s), "surface_id_u16 must be injective"
+      for {id, value} <- expected do
+        assert SurfaceRegistry.surface_id_u16(id) == value
+      end
     end
   end
 end

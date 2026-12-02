@@ -16,7 +16,7 @@ The modeline is the spine. It is the one place state is always visible.
 
 1. Mode pill (NORMAL, INSERT, VISUAL, TERM, ...). One style everywhere: inset and rounded.
 2. Needs-you, only when non-zero, right next to the mode pill, shown once and without a key hint.
-3. File, with a dot when unsaved.
+3. File, with a dot when unsaved. If open files share a basename, include enough of the parent directory to distinguish them, even with only one pane and no visible terminal title.
 4. Change position, only when the cursor is inside one of Minga's changes: "change 1/2".
 5. Git branch and change count: "main +11".
 6. Minga: the state glyph and words, in regular weight in the state's colour role. "Minga here 2/3" when Minga is working in this file, "Minga editing retry.ex 2/3" when it is working in another, and the state's word when it is not editing a file ("Minga working", "Minga stopped"). When Minga needs you, this segment shows only the needs-you glyph and "Minga" (with "2/3" if there is a plan), because segment 2 already says it; its tooltip says "Minga is waiting for you".
@@ -147,7 +147,7 @@ Two ways to review, for two situations.
 
 ## Conversation and composer
 
-`SPC a v` opens the conversation as a split buffer, and `SPC a v` again or `q` in Normal mode outside the composer closes it. Messages are calm: a speaker label in its role colour ("You" in the you role, "Minga" in the minga role, see [themes](themes.md)) above plain text, no bubbles. Tool steps are one sentence each with a state glyph ("Read native.ex and found where 429s are classified", "Test run failed · 1 failure"). The header shows the task's goal, its state and time, and the model.
+`SPC a v` opens the conversation as a split buffer, and `SPC a v` again or `q` in Normal mode outside the composer closes it. Messages are calm: a speaker label in its role colour ("You" in the you role, "Minga" in the minga role, see [themes](themes.md)) above plain text, no bubbles. Tool steps are one sentence each with a state glyph ("Read native.ex and found where 429s are classified", "Test run failed · 1 failure"). The header identifies the conversation and its model and provides its controls. The modeline reports Minga's state.
 
 The composer is a real buffer. It starts in Insert; `↩` is a newline in Insert; Normal-mode `↩` or ⌘↩ sends (steering while Minga works); `⌥↩` queues the next message; ⌘. stops. Its key hints appear only while it has focus.
 
@@ -197,7 +197,7 @@ The block is left-aligned inside its panel. Close controls are not repeated in t
 
 ## Blame
 
-`SPC g B` adds a narrow column on the left of the code, not a new buffer.
+The grouped column is deferred to [GitExtended #4](https://github.com/getminga/minga-git-extended/issues/4). GitExtended currently uses `SPC g B` to show a notice for the current line. The planned view adds a narrow column on the left of the code, not a new buffer.
 
 - **One continuous column** with its own surface tint, from the first visible line to the last.
 - **Grouped by commit.** Consecutive lines from the same commit form a group; the author and relative age show on the group's first line only, with a hairline above each group. Every line belongs to a commit, blank lines included.

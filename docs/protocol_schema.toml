@@ -109,7 +109,9 @@ version = "2.0.0"
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
 # protocol_version 68 adds input_barrier (0x5E), a frontend-to-BEAM event that asks for a frame echoing its sequence once the BEAM has handled every earlier event (#4656).
 # protocol_version 69 appends a subgroup (string16) to picker_item: a sub-header inside a section, such as one Minga task's files under Changed in the SPC , switcher (#4727).
-protocol_version = 69
+# protocol_version 69 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
+# protocol_version 70 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
+protocol_version = 70
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -776,14 +778,6 @@ framing = "custom"
 
 [[opcodes]]
 category = "gui_chrome"
-name = "gui_breadcrumb"
-value = 0x75
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
-
-[[opcodes]]
-category = "gui_chrome"
 name = "gui_status_bar"
 value = 0x76
 direction = "beam_to_frontend"
@@ -994,14 +988,6 @@ direction = "beam_to_frontend"
 consumers = ["swift"]
 skip = { go = "Native file dialogs are not used by the TUI" }
 framing = "len16"
-
-[[opcodes]]
-category = "gui_semantic"
-name = "gui_agent_context"
-value = 0x88
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
 
 [[opcodes]]
 category = "gui_semantic"
@@ -1385,18 +1371,6 @@ value = 0x23
 [[gui_actions]]
 name = "find_pasteboard_search"
 value = 0x24
-
-[[gui_actions]]
-name = "agent_approve"
-value = 0x29
-
-[[gui_actions]]
-name = "agent_request_changes"
-value = 0x2A
-
-[[gui_actions]]
-name = "agent_dismiss"
-value = 0x2B
 
 [[gui_actions]]
 # Payload: edit_token(u32) + text(string16). The BEAM rejects a token that does
@@ -2182,6 +2156,15 @@ fields = [
 ]
 
 [[structures]]
+name = "pane_file_identity"
+fields = [
+  { name = "flags", type = "u8" },
+  { name = "basename", type = "string16" },
+  { name = "directory", type = "string16" },
+  { name = "qualifier", type = "string16" },
+]
+
+[[structures]]
 name = "hit_region"
 fields = [
   { name = "kind", type = "u8" },
@@ -2387,13 +2370,6 @@ fields = [
   { name = "platform_key", type = "string8" },
 ]
 
-
-[[structures]]
-name = "agent_todo"
-fields = [
-  { name = "status", type = "u8" },
-  { name = "description", type = "string16" },
-]
 
 [[structures]]
 name = "tasks_drawer_count"
@@ -2719,6 +2695,12 @@ layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
 
+[[sections]]
+opcode = "gui_window_content"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
+
 # gui_status_bar (0x76) sections
 
 [[sections]]
@@ -3025,6 +3007,12 @@ layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
 
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
+
 # gui_window_rows_delta (0xA2) sections
 
 [[sections]]
@@ -3083,6 +3071,12 @@ name = "hidden_rows"
 layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
+
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
 
 # gui_surface_layout (0xA4) sections
 
@@ -3273,16 +3267,6 @@ opcode = "gui_theme"
 fields = [{ name = "color_count", type = "u8" }]
 
 [[command_fields]]
-opcode = "gui_breadcrumb"
-# breadcrumb_encoder.ex: a u8-counted list of string16 path segments. The u8
-# count is the segment count; there is no separate count byte. The Layer 2
-# builder derives the segment list (Path.relative_to/split); the wire layout is
-# exactly this counted array.
-fields = [
-  { name = "segments", type = "counted_array", count_type = "u8", element = "string16" },
-]
-
-[[command_fields]]
 opcode = "gui_completion"
 fields = [{ name = "visible", type = "u8" }]
 # When visible, the encoder emits the popup placement, a u16-counted list of
@@ -3378,22 +3362,6 @@ fields = [
 opcode = "gui_bottom_panel"
 fields = [{ name = "visible", type = "u8" }]
 
-
-[[command_fields]]
-opcode = "gui_agent_context"
-fields = [
-  { name = "payload_len", type = "u16" },
-  { name = "visible", type = "u8" },
-  { name = "task", type = "string16" },
-  { name = "dispatch_timestamp", type = "u64" },
-  { name = "status", type = "u8" },
-  { name = "can_approve", type = "u8" },
-  { name = "active_action", type = "string16" },
-  { name = "tool_count", type = "u16" },
-  { name = "file_count", type = "u16" },
-  { name = "review_hint", type = "string16" },
-  { name = "todos", type = "counted_array", count_type = "u8", element = "agent_todo" },
-]
 
 [[command_fields]]
 opcode = "gui_gutter_sep"

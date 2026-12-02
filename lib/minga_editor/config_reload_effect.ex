@@ -11,11 +11,12 @@ defmodule MingaEditor.ConfigReloadEffect do
 
   @behaviour MingaEditor.Effect
 
+  alias Minga.Config.LoadFailure
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.Policy
   alias MingaEditor.Effect.Request
+  alias MingaEditor.Handlers.Notifications
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaEditor.State.Feedback
   alias MingaEditor.State, as: EditorState
 
   @resource {:config_reload, :ordinary_config}
@@ -27,9 +28,9 @@ defmodule MingaEditor.ConfigReloadEffect do
   @type reload_result :: :ok | {:error, String.t()}
 
   @typedoc """
-  What the reload left loaded: `{:loaded, error}` names why the global config file did not evaluate (nil when it did), and `:unchanged` means the reload did not report on the global config, so the last known state stands.
+  What the reload left loaded: `{:loaded, failure}` carries the global config failure (nil when it evaluated), and `:unchanged` preserves the last load.
   """
-  @type config_state :: {:loaded, String.t() | nil} | :unchanged
+  @type config_state :: {:loaded, LoadFailure.t() | nil} | :unchanged
 
   @doc "Builds a request on the single bounded config-reload resource."
   @spec request() :: Request.t()
@@ -46,9 +47,7 @@ defmodule MingaEditor.ConfigReloadEffect do
           {:ok, {reload_result(), config_state(), project_line :: String.t() | nil}}
           | {:error, term()}
   def run(%__MODULE__{reload_module: reload_module, reload_args: reload_args}) do
-    result = apply(reload_module, :reload, reload_args)
-    # Read here, off the Editor: both ask the loader process.
-    {:ok, {result, config_state(reload_module), project_line(reload_module)}}
+    {:ok, perform_reload(reload_module, reload_args)}
   rescue
     exception -> {:error, {:config_reload_exception, Exception.message(exception)}}
   catch
@@ -93,7 +92,8 @@ defmodule MingaEditor.ConfigReloadEffect do
 
     # The reload may change leader bindings, so the macOS menu bar's leader items are rebuilt with the rest of the
     # GUI config.
-    %{state | feedback: Feedback.report_config_load(state.feedback, nil)}
+    state
+    |> Notifications.report_config_load(nil)
     |> MingaEditor.refresh_gui_config_state()
     |> NoticeWorkflow.publish("Config reloaded")
   end
@@ -101,9 +101,12 @@ defmodule MingaEditor.ConfigReloadEffect do
   def finish(state, {:error, message}, config_state) when is_binary(message) do
     Minga.Log.warning(:config, "Config reload error: #{message}")
 
-    state
-    |> report_config_state(config_state)
-    |> NoticeWorkflow.publish("Config reload error: #{message}")
+    state = report_config_state(state, config_state)
+
+    case config_state do
+      {:loaded, %LoadFailure{message: ^message}} -> state
+      _ -> NoticeWorkflow.publish(state, "Config reload error: #{message}")
+    end
   end
 
   # Says in `*Messages*` which folder project-local configuration came from, or why a folder was refused.
@@ -111,21 +114,25 @@ defmodule MingaEditor.ConfigReloadEffect do
   defp say_project_config(nil), do: :ok
   defp say_project_config(line) when is_binary(line), do: Minga.API.message(line)
 
-  # Only the global loader knows about project-local configuration; another reload implementation says nothing.
-  @spec project_line(module()) :: String.t() | nil
-  defp project_line(Minga.Config), do: Minga.Config.project_config_message()
-  defp project_line(_reload_module), do: nil
+  @spec perform_reload(module(), [term()]) :: {reload_result(), config_state(), String.t() | nil}
+  defp perform_reload(Minga.Config, args) do
+    case apply(Minga.Config, :reload_outcome, args) do
+      {:evaluated, result, failure, project_message} ->
+        {result, {:loaded, failure}, project_message}
+
+      {:rejected, message} ->
+        {{:error, message}, :unchanged, nil}
+    end
+  end
+
+  defp perform_reload(reload_module, args),
+    do: {apply(reload_module, :reload, args), :unchanged, nil}
 
   @spec report_config_state(EditorState.t(), config_state()) :: EditorState.t()
-  defp report_config_state(state, {:loaded, error}),
-    do: %{state | feedback: Feedback.report_config_load(state.feedback, error)}
+  defp report_config_state(state, {:loaded, failure}),
+    do: Notifications.report_config_load(state, failure)
 
   defp report_config_state(state, :unchanged), do: state
-
-  # Only the global loader reports on the global config; another reload implementation leaves it as it was.
-  @spec config_state(module()) :: config_state()
-  defp config_state(Minga.Config), do: {:loaded, Minga.Config.config_eval_error()}
-  defp config_state(_reload_module), do: :unchanged
 
   @spec failure_message(term()) :: String.t()
   defp failure_message({:config_reload_exception, message}), do: message

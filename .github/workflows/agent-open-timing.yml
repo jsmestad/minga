@@ -2,26 +2,6 @@ name: Shipping Agent-open timing
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/agent-open-timing.yml'
-      - 'scripts/journey_agent_open.py'
-      - 'scripts/go_tui_capture.py'
-      - 'scripts/go_tui_capture_requirements.txt'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/agent-open-timing.yml'
-      - '.tool-versions'
-      - 'mix.lock'
-      - 'scripts/journey_agent_open.py'
-      - 'scripts/go_tui_capture*'
-      - 'scripts/build-release-erts.py'
-      - 'scripts/release_erts_sources.json'
-      - 'lib/minga_editor/agent/catalog_startup.ex'
-      - 'lib/minga_editor/tab_workflow.ex'
-      - 'lib/minga_editor/commands/agent*.ex'
-      - 'go/tui/internal/ui/agent*.go'
 
 permissions:
   contents: read

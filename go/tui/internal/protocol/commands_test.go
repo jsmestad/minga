@@ -1542,17 +1542,6 @@ func TestDecodeThemeAndEverydayChrome(t *testing.T) {
 		t.Fatalf("theme decoded incorrectly: size=%d theme=%+v", first.Size, first.Chrome.Theme)
 	}
 
-	breadcrumb := []byte{generated.OPGuiBreadcrumb, 2}
-	breadcrumb = append(breadcrumb, string16("lib")...)
-	breadcrumb = append(breadcrumb, string16("main.ex")...)
-	command, err := DecodeCommand(breadcrumb)
-	if err != nil {
-		t.Fatalf("DecodeCommand breadcrumb returned error: %v", err)
-	}
-	if command.Chrome.Summary != "lib / main.ex" {
-		t.Fatalf("breadcrumb summary = %q", command.Chrome.Summary)
-	}
-
 	git := []byte{generated.OPGuiGitStatus, 1, 0, 0, 2, 0, 1}
 	git = append(git, string16("main")...)
 	git = append(git, 0, 1, 0, 0, 0, 7, 1, 2)
@@ -1567,7 +1556,7 @@ func TestDecodeThemeAndEverydayChrome(t *testing.T) {
 	git = append(git, 0, 0, 0, 0, 0, 0, 0)
 	// Trailing commit_frame is a fixed:9 sentinel (opcode + frame_seq + echoed input_seq).
 	git = append(git, generated.OPCommitFrame, 0, 0, 0, 0, 0, 0, 0, 0)
-	command, err = DecodeCommand(git)
+	command, err := DecodeCommand(git)
 	if err != nil {
 		t.Fatalf("DecodeCommand git returned error: %v", err)
 	}

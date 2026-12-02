@@ -2,12 +2,10 @@ defmodule MingaEditor.Input.OverlaySink do
   @moduledoc """
   Swallow-by-default mouse handler for placed secondary overlays (#2281).
 
-  The seven footer-band overlays (float popup, agent context, extension panel,
-  observatory, edit timeline, notifications, extension overlay) are now FocusTree
-  nodes with a real rect. A FocusTree node with no handler
-  bubbles its mouse events to ancestors (router passthrough semantics), which
-  would let a click or scroll over a visible overlay reach the buffer underneath
-  and move its cursor. That is the exact bug the epic's AC-2 forbids.
+  A placed footer-band overlay has a FocusTree node with a real rect. Without a
+  handler, its mouse events bubble to ancestors, which would let a click or
+  scroll over a visible overlay reach the buffer and move its cursor. That is
+  the bug the epic's AC-2 forbids.
 
   This handler is the minimal safety floor: it consumes (`:handled`) presses,
   releases, drags, and scroll wheel events that land inside the overlay's rect,

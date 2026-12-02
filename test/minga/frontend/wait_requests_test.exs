@@ -32,6 +32,35 @@ defmodule Minga.Frontend.WaitRequestsTest do
     send(buffer, :stop)
   end
 
+  test "a write Minga makes through the buffer does not complete the wait; your save does", ctx do
+    path = Path.join(ctx.tmp_dir, "waited_edit.txt")
+    File.write!(path, "draft\n")
+    buffer = start_supervised!({Buffer, file_path: path, events_registry: ctx.registry})
+    request_id = request_id()
+    assert :ok = WaitRequests.register(buffer, path, request_id, self(), ctx.server)
+
+    {content, version} = Buffer.content_with_version(buffer)
+    expected = Minga.Buffer.FileMutation.revision(content, version, {:buffer, path})
+
+    assert {:ok, _receipt} =
+             Buffer.conditional_mutate(
+               buffer,
+               expected,
+               {:replace, "minga's text\n"},
+               {:buffer, path},
+               Minga.Buffer.EditSource.minga("task", "step")
+             )
+
+    assert File.read!(path) == "minga's text\n"
+    # The buffer broadcasts before it replies, so the tracker has the event once it answers.
+    _barrier = :sys.get_state(ctx.server)
+    refute_received %WaitRequestCompletion{request_id: ^request_id}
+
+    :ok = Buffer.insert_text(buffer, "yours ")
+    assert :ok = Buffer.save(buffer)
+    assert_receive %WaitRequestCompletion{request_id: ^request_id, outcome: :accepted}
+  end
+
   test "clean buffer retirement completes a waiting open before exit", ctx do
     path = Path.join(ctx.tmp_dir, "waited.txt")
     File.write!(path, "ready")

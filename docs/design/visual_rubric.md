@@ -1,8 +1,8 @@
 # Visual review rubric
 
-A change to how a scenario looks is checked twice. The hard gates decide whether it merges: the semantic checks of the storyboard factory, the conformance transcripts, the snapshots, the render rules and the layout audit. Visual review catches what those cannot see: a surface that is measured correctly and still reads badly, or one that tells a different story on each frontend. It never blocks a merge. What it raises is fixed in that pull request or dropped.
+The local Storyboard check tests a scenario's behavior, draws both frontends and measures the layout. The visual look-back catches a surface that passes those checks and still reads badly, or one that tells a different story on each frontend.
 
-This page is the fixed rubric the reviewer agents and the polish critic apply. The procedure that runs them is in [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md).
+This page is the fixed rubric the reviewer agents and the polish critic apply. The procedure that runs them is in [Run the visual review](../recipes/visual-review.md).
 
 ## Boards are structure, never pixels
 
@@ -10,8 +10,8 @@ Each scenario's board in `design/boards/` fixes **structure**: which parts a sur
 
 ## What a reviewer is given
 
-- the changed scenario ids, from the CI diff (`diff.json` in the `storyboard-page` artifact);
-- for each changed scenario, the rendered frames on both frontends in every theme and size: TUI frames as PNGs drawn cell by cell from the Go renderer's text grid and colours (the grid itself is there too, for exact cells), macOS frames as captured;
+- the scenario IDs selected from the local Storyboard run;
+- for each selected scenario, the available frames in every theme and size: TUI frames as PNGs drawn cell by cell from the Go renderer's text grid and colours (the grid itself is there too, for exact cells), macOS frames as captured;
 - the scenario's board, rendered to a PNG with headless Chrome;
 - this rubric and [anatomy.md](anatomy.md).
 

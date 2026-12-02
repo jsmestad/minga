@@ -821,6 +821,14 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       annotations: [
         %Annotation{row: 0, kind: :inline_pill, fg: 0xFFFFFF, bg: 0x000000, text: "ann"}
       ],
+      file_identity: %{
+        basename: "test.ex",
+        directory: "lib",
+        qualifier: "",
+        focused: true,
+        modified: false,
+        label_visible: true
+      },
       accessibility_label: "test.ex [RO]",
       accessibility_generation: 73,
       accessibility_cursor: {2, 5},

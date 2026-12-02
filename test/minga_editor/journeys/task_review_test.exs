@@ -139,6 +139,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     buffer = ctx.buffer
     assert :ok = Buffer.move_to(buffer, {2, 5})
     assert :ok = Buffer.insert_text(buffer, "\nfourth\nfifth\nsixth")
+    # Minga edits only a buffer with nothing unsaved.
+    assert :ok = Buffer.save(buffer)
     split = send_keys_sync(ctx, "gg02l:vsplit<CR>")
     ordinary = active_tab(split).id
     %Windows{active: source, tree: tree, map: map} = split.workspace.windows
@@ -399,12 +401,15 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   test "force-kill closes the review instead of discarding its dirty source file", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    # Minga's change is on disk, so your unsaved edit is what force-kill must not discard.
+    assert :ok = Buffer.move_to(ctx.buffer, {2, 5})
+    assert :ok = Buffer.insert_text(ctx.buffer, "!")
     send_keys_sync(ctx, "<SPC>ar")
     await_review(ctx, :open)
 
     send_keys_sync(ctx, "<SPC>bX")
     assert active_window_buffer(ctx) == ctx.buffer
-    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird!"
     assert Buffer.dirty?(ctx.buffer)
   end
 

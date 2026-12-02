@@ -31,12 +31,6 @@ func appendWireU32(data []byte, value uint32) []byte {
 	return append(data, buf[:]...)
 }
 
-func appendWireU64(data []byte, value uint64) []byte {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], value)
-	return append(data, buf[:]...)
-}
-
 func appendWireString8(data []byte, text string) []byte {
 	bytes := []byte(text)
 	if len(bytes) > 0xFF {
@@ -128,40 +122,6 @@ func TestDecodeHiddenCompletionSkipsTail(t *testing.T) {
 	f, consumed, err := generated.DecodeGuiCompletionFields([]byte{0}, 0, 1)
 	if err != nil || consumed != 1 || f.Visible != 0 || len(f.Items) != 0 {
 		t.Fatalf("hidden completion: f=%+v consumed=%d err=%v", f, consumed, err)
-	}
-}
-
-func TestDecodeGuiAgentContextFieldsWithTodos(t *testing.T) {
-	body := append([]byte{}, 1)
-	body = appendWireString16(body, "Review diff")
-	body = appendWireU64(body, 1_705_314_000)
-	body = append(body, 3, 1)
-	body = appendWireString16(body, "Running shell")
-	body = appendWireU16(body, 2)
-	body = appendWireU16(body, 1)
-	body = appendWireString16(body, "Review: approve or reject changes")
-	body = append(body, 1)
-	body = append(body, 1)
-	body = appendWireString16(body, "Inspect files")
-
-	payload := appendWireU16(nil, uint16(len(body)))
-	payload = append(payload, body...)
-
-	fields, consumed, err := generated.DecodeGuiAgentContextFields(payload, 0, len(payload))
-	if err != nil {
-		t.Fatalf("decode error: %v", err)
-	}
-	if consumed != len(payload) {
-		t.Fatalf("consumed %d, want %d", consumed, len(payload))
-	}
-	if fields.PayloadLen != uint16(len(body)) || fields.Visible != 1 || fields.Task != "Review diff" || fields.DispatchTimestamp != 1_705_314_000 || fields.Status != 3 || fields.CanApprove != 1 {
-		t.Fatalf("agent context header mismatch: %+v", fields)
-	}
-	if fields.ActiveAction != "Running shell" || fields.ToolCount != 2 || fields.FileCount != 1 || fields.ReviewHint != "Review: approve or reject changes" {
-		t.Fatalf("agent context progress mismatch: %+v", fields)
-	}
-	if len(fields.Todos) != 1 || fields.Todos[0].Status != 1 || fields.Todos[0].Description != "Inspect files" {
-		t.Fatalf("agent context todos mismatch: %+v", fields.Todos)
 	}
 }
 

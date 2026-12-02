@@ -53,7 +53,7 @@ opcode(1) + payload_length(2, big-endian) + payload(payload_length)
 
 This allows old frontends to skip unknown opcodes without crashing. When a frontend encounters an unrecognized opcode >= 0x90, it reads the 2-byte length, advances past the payload, and continues decoding the rest of the batch.
 
-Opcodes below 0x90 generally do NOT include a length prefix and retain their existing positional wire format. The explicit exceptions are `0x86 gui_agent_transcript`, which carries a 32-bit length-prefixed payload (`len32`) because the resident transcript can exceed 64KB, `0x87 gui_request`, which carries a 16-bit length-prefixed native request, and `0x88 gui_agent_context`, which carries a 16-bit length-prefixed payload for compatibility with its expanded activity fields. These opcodes occupy legacy slots but self-describe their length so a frontend that recognizes the opcode can size and skip them; the schema's generated `command_size` sizes them from their declared framing. If a frontend encounters an *unknown* opcode below 0x90, it cannot determine the message size and must abort decoding. Known 0x90+ opcodes may document a wider envelope when the payload can exceed 64KB, as `clipboard_write` and `gui_file_tree` do.
+For known opcodes, the generated `command_size` uses the framing declared in the schema. For example, `0x80 gui_window_content` and `0x86 gui_agent_transcript` use 32-bit lengths, while `0x87 gui_request` uses a 16-bit length. An unknown opcode below 0x90 has no reliable size; stop decoding the batch. Known opcodes at or above 0x90 may also declare a wider envelope for payloads larger than 64 KB, as `clipboard_write` and `gui_file_tree` do.
 
 The BEAM-side encoder must use a documented length-prefixed envelope for all new opcodes (0x90+). Currently defined 0x90+ opcodes:
 
@@ -327,22 +327,9 @@ Per slot:
 
 Sent when the theme changes. The frontend should apply these colors to all chrome views. See the "Theme Color Slots" section below for the full slot ID table.
 
-### 0x75 — gui_breadcrumb
+### 0x75: retired file path bar
 
-Path breadcrumb showing the file location of the active buffer.
-
-```
-When visible:
-  opcode(1) + segment_count(1) + segments...
-
-Per segment:
-  seg_len(2) + seg(seg_len)
-
-When nil (no file):
-  opcode(1) + 0(1)
-```
-
-Segments are the path components relative to the project root. For example, `lib/minga/editor.ex` produces `["lib", "minga", "editor.ex"]`.
+Protocol version 69 retires this BEAM-to-frontend command. Window section `0x0E` identifies files in the focused title and split labels. The Back control in which-key belongs to that menu, not to the retired file bar. The separate `gui_action` input namespace is unchanged.
 
 ### 0x76 — gui_status_bar (sectioned format)
 
@@ -406,7 +393,7 @@ Parser status: 0=available, 1=unavailable, 2=restarting
 
 Agent status: 0=idle, 1=thinking, 2=tool_executing, 3=error, 4=plan, 5=approval_waiting, 6=needs_you, 7=stopped, 8=needs_review, 9=done
 
-The `[[agent_statuses]]` table in `docs/design_tokens.toml` owns these bytes and the state each one speaks as (thinking and tool_executing are Working; approval_waiting, needs_you and needs_review are Needs you; error is Failed; stopped is Stopped; done is Done; idle and plan show no state, because plan mode is reported whether or not a turn runs). Frontends name a status through the generated `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go), never with their own words, so the modeline, the workspace pill, the chat header and the activity card agree.
+The `[[agent_statuses]]` table in `docs/design_tokens.toml` maps these bytes to display states: thinking and tool_executing mean Working; approval_waiting, needs_you and needs_review mean Needs you; error means Failed; stopped means Stopped; done means Done. Idle and plan show no state because plan mode is reported independently of a running turn. Frontends use `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go) so the workspace pill and modeline agree.
 
 Workspace kind: 0=manual, 1=agent. Workspace status uses the same values as agent status. Workspace flags: bit 0=attention, bit 1=closeable.
 
@@ -888,6 +875,7 @@ A full 0x80 message is sent for the first frame, epoch changes, full refreshes, 
 | 0x0A | ScrollPresentation | metadata for safe client-local presentation scrolling and reconciliation |
 | 0x0C | Accessibility | BEAM-owned pane generation, UTF-16 cursor and selection ranges, and label |
 | 0x0D | HiddenRows | range_count + ranges of store rows closed folds hide, only in an unwrapped resident store (protocol_version 66; see [Resident source lines](#resident-source-lines)) |
+| 0x0E | FileIdentity | Focus, modified state and display names for the pane title and split label (protocol version 69). |
 
 ```
 opcode(1) + payload_len(4) + section_count(1) + sections...
@@ -982,7 +970,7 @@ Pane geometry section:
   line_number_width(2) + sign_col_width(2) + hit_region_count(1)
   Per hit region: kind(1) + rect(8) + window_id(2)
 
-Rects are cell-space tuples encoded as row(2), col(2), width(2), height(2). Hit region kinds are 1=text, 2=gutter, 3=fold_control, 4=modeline, 5=divider, 6=status_bar. Swift converts these rects to pixels, but pane ownership and input targets come from the BEAM-authored geometry.
+Rects are cell-space tuples encoded as row(2), col(2), width(2), height(2). Hit region kinds are 1=text, 2=gutter, 3=fold_control, 4=modeline, 5=divider, 6=status_bar and 7=pane_label. The label occupies one fitted row inside total_rect, outside content_rect. It does not scroll with the buffer. A click sends focus_window with the displayed window ID and accessibility generation, not a text event.
 
 Accessibility label section:
   generation(8) + cursor_row(2) + cursor_utf16(4)
@@ -990,6 +978,10 @@ Accessibility label section:
   Per selection range: row(2) + start_utf16(4) + end_utf16(4)
   label_len(2) + label(label_len)
 ```
+
+File identity section `0x0E` carries `flags:u8`, then three `string16` values: `basename`, `directory` and `qualifier`. The flags are `0x01` for focused, `0x02` for modified and `0x04` for a visible split label. A single window still carries its identity for the title. `directory` is the project-relative parent. `qualifier` is the shortest directory suffix needed to distinguish the open file from others with its basename. For `apps/api/config/config.exs` and `apps/web/config/config.exs`, a narrow label can use `api/config` and `web/config` without losing the distinction.
+
+An `0x80` snapshot with no file identity clears the previous one. An `0xA1` or `0xA2` delta with no file identity retains it. To clear it in a delta, send zero flags and three empty strings. A focus or filename change must reach the frontend even when no document row changes; `0xA0` carries no file identity.
 
 The accessibility label names the pane's BEAM-owned buffer identity. It uses the buffer display name, a read-only suffix when applicable, and `[no file]` when the pane has no file identity. `generation` changes when a pane ID presents different content, so the BEAM can reject a queued native focus action for a stale pane lifetime. The cursor uses `0xFFFF` and `0xFFFFFFFF` when absent. Cursor and selection offsets are row-local UTF-16 boundaries resolved by the BEAM from the exact composed visual rows. This mapping covers zero-width tabs and does not ask native clients to reinterpret source positions. Native frontends expose one virtual text area for each visible pane. They derive its value, selection, bounds, and active-pane state from the exact visible presentation snapshot, never from a newer committed but unpresented frame. The editor container is an accessibility group and must not repeat the pane text.
 
@@ -1180,7 +1172,7 @@ When visible=0, no further fields are sent. The frontend hides the popup.
 
 Split pane separator lines for Metal rendering. Sent as a Metal-critical command bundled with gutter, cursorline, and gutter separator. One message per frame when splits are active.
 
-Vertical separators are 1px-wide lines between split panes. Horizontal separators are 1px-high lines with a centered filename label separating horizontal splits.
+Vertical and horizontal separators mark the boundary between panes. They carry geometry only. Each pane owns its name through window section `0x0E`, so changing focus does not move a name onto another pane's divider.
 
 ```
 opcode(1) + border_color_rgb(3) + vertical_count(1) + verticals... + horizontal_count(1) + horizontals...
@@ -1189,7 +1181,7 @@ Per vertical:
   col(2) + start_row(2) + end_row(2)
 
 Per horizontal:
-  row(2) + col(2) + width(2) + filename_len(2) + filename(filename_len)
+  row(2) + col(2) + width(2)
 
 border_color_rgb is 24-bit RGB from theme.editor.split_border_fg.
 When no splits are active, the BEAM sends counts of 0 for both separator types.
@@ -1312,29 +1304,6 @@ opcode(1) + payload_len(2) + request_id(4) + request_type(1) + suggested_path_le
 `request_type` is 0 for Open and 1 for Save As. Open uses an empty suggested path and permits multiple file selections. Save As carries the current full path when one exists, otherwise the buffer display name. The frontend must return the same `request_id`, including on cancel. A result for a stale request is ignored. Save As completion always applies to the originating buffer, even if the user changes tabs before the panel completes.
 
 This command is an out-of-band lifecycle command. It is not retained or coalesced with render frames. The native frontend must suspend editor focus reclamation while the panel is open and restore the editor as first responder after acceptance or cancellation.
-
-### 0x88 — gui_agent_context
-
-Agent activity chrome for the native agent context bar. The BEAM owns the visible task, elapsed timestamp, approval state, progress summary, and the current todo plan snapshot.
-
-```
-opcode(1) + payload_len(2) + payload(payload_len)
-
-Payload:
-  visible(1) + task_len(2) + task(task_len) + dispatch_timestamp(8) + status(1) + can_approve(1)
-  + active_action_len(2) + active_action(active_action_len)
-  + tool_count(2) + file_count(2)
-  + review_hint_len(2) + review_hint(review_hint_len)
-  + todo_count(1) + todos...
-
-Per todo:
-  status(1) + description_len(2) + description(description_len)
-```
-
-`status`: 0 = idle, 1 = working, 2 = iterating, 3 = needs_you, 4 = done, 5 = errored, 6 = stopped (the user stopped the turn; drawn with the stopped state's word, glyph and role).
-`can_approve` is currently false. Tool decisions belong to request-bound `approval_tool_call` cards, not the context bar. A pending approval projects `status = needs_you` and names the waiting tool in `active_action`.
-`dispatch_timestamp` is Unix seconds, or zero when no dispatch timestamp is available. Do not display elapsed time for zero. `review_hint` is currently empty; Review and tool approval have separate controls.
-`todo_count` is the number of visible items in the Session-owned checklist snapshot. Each item status is 0 = pending, 1 = in progress, 2 = done, or 3 = blocked. A hidden context may omit the progress and checklist tail after `can_approve`; frontends must treat missing tail fields as empty progress and no checklist items for legacy compatibility.
 
 ### 0x98 — gui_workspaces
 
@@ -1460,9 +1429,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x22 | space_leader_chord | codepoint(4) + modifiers(1) | Enter leader mode from a clean Space chord |
 | 0x23 | space_leader_retract | codepoint(4) + modifiers(1) | Retract a literal Space and enter leader mode |
 | 0x24 | find_pasteboard_search | direction(1) + text_len(2) + text(text_len) | Search from the macOS find pasteboard |
-| 0x29 | agent_approve | (empty) | Approve an agent change request |
-| 0x2A | agent_request_changes | (empty) | Request agent changes |
-| 0x2B | agent_dismiss | (empty) | Dismiss agent review UI |
 | 0x2D | file_tree_edit_confirm | edit_token(4) + text_len(2) + text(text_len) | Confirm the matching admitted file tree inline edit |
 | 0x2E | file_tree_edit_cancel | (empty) | Cancel file tree inline edit |
 | 0x2F | scroll_to_line | window_id(2) + generation(8) + line(4) | Scroll the named window without changing focus |
@@ -1606,7 +1572,7 @@ The "Source" column shows which `Theme.t()` field each slot reads from (see `lib
 
 Tab bar slots are nil when the theme has no `tab_bar` section. Frontends should fall back to editor bg/fg.
 
-### Popups + Breadcrumb (0x20-0x2A)
+### Popups and secondary surfaces (0x20-0x2A)
 
 | Slot | Name | Source | Usage |
 |------|------|--------|-------|
@@ -1617,9 +1583,7 @@ Tab bar slots are nil when the theme has no `tab_bar` section. Frontends should 
 | 0x24 | popup_key_fg | `popup.key_fg` | Key binding text color |
 | 0x25 | popup_group_fg | `popup.group_fg` | Group heading color |
 | 0x26 | popup_desc_fg | `popup.fg` | Description text (same as popup fg) |
-| 0x27 | breadcrumb_bg | `modeline.bar_bg` | Breadcrumb bar bg (same as modeline) |
-| 0x28 | breadcrumb_fg | `modeline.info_fg` | Breadcrumb text (same as modeline info) |
-| 0x29 | breadcrumb_separator_fg | `tree.separator_fg` | Breadcrumb separator (same as tree separator) |
+| 0x27 | surface_alt | `modeline.bar_bg` | Secondary terminal surface background |
 | 0x2A | popup_sel_fg | `popup.sel_fg` | Selected item foreground |
 
 ### Modeline + Status Bar (0x30-0x3A)
@@ -1944,7 +1908,7 @@ A GUI frontend must satisfy these requirements:
 Within a single render cycle (one `{:packet, 4}` framed batch):
 
 1. Cell-grid commands: `clear`, `define_region`, `draw_text` (multiple), `set_cursor`, `set_cursor_shape`, `batch_end`
-2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_breadcrumb`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
+2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
 
 Note: GUI chrome commands are sent after `batch_end`. They are separate from the cell-grid frame because they update native UI state, not the pixel surface. The frontend should process them after committing the cell-grid frame to the GPU.
 

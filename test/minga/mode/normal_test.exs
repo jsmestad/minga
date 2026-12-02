@@ -168,7 +168,7 @@ defmodule Minga.Mode.NormalTest do
           assert progressed.leader_node == sub_node
           assert "f" in progressed.leader_keys
 
-        {:execute, [_command, :leader_cancel], progressed, :discard_count} ->
+        {:execute, [:leader_cancel, _command], progressed, :discard_count} ->
           assert progressed.leader_node == nil
       end
 
@@ -189,9 +189,7 @@ defmodule Minga.Mode.NormalTest do
     test "SPC SPC executes :project_find_file" do
       {:execute, {:leader_start, _node}, leader_state, :preserve_count} = handle({32, 0})
       {:execute, commands, finished_state, :discard_count} = handle({32, 0}, leader_state)
-      assert is_list(commands)
-      assert :project_find_file in commands
-      assert :leader_cancel in commands
+      assert commands == [:leader_cancel, :project_find_file]
       assert finished_state.leader_node == nil
       assert finished_state.leader_keys == []
     end

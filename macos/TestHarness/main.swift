@@ -188,9 +188,6 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         return ["type": "gui_which_key", "visible": model.visible, "path": model.path, "breadcrumb": crumbs,
                 "count": model.count, "count_tone": Int(model.countTone.rawValue), "hints": hints, "entries": entries]
 
-    case .guiBreadcrumb(let segments):
-        return ["type": "gui_breadcrumb", "segments": segments]
-
     case .guiStatusBar(let update):
         var result: [String: Any] = [:]
         result["type"] = "gui_status_bar"
