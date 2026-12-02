@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // hiddenRows maps between the two coordinate spaces of an unwrapped resident store.

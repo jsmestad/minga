@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/jsmestad/minga/go/tui/internal/protocol"
+import "github.com/getminga/minga/go/tui/internal/protocol"
 
 type transformKind int
 

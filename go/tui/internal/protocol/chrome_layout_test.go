@@ -3,7 +3,7 @@ package protocol
 import (
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // surfacePlacement builds a 13-byte surface_placement body:

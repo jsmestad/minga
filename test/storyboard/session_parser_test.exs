@@ -41,6 +41,23 @@ defmodule Minga.Storyboard.SessionParserTest do
     Session.stop(session)
   end
 
+  test "a captured frame waits for the parse of an edit made outside the keys" do
+    session = Registry.drive("edit.plain", rendering: :enabled)
+    original = session |> buffer_text() |> byte_size()
+
+    # The scripted agent edits the buffer directly, after the session settled; the parse of it arrives asynchronously.
+    state = Minga.Test.EditorCase.editor_state(session.ctx)
+    :ok = Minga.Buffer.append(state.workspace.buffers.active, "\n:ok\n")
+    assert byte_size(buffer_text(session)) > original
+
+    session = Session.await_frame(session)
+
+    assert highlighted_extent(session) > original,
+           "the frame was ready before the edit's parse arrived, so the edited line would render without syntax"
+
+    Session.stop(session)
+  end
+
   defp buffer_text(session) do
     state = Minga.Test.EditorCase.editor_state(session.ctx)
     Minga.Buffer.content(state.workspace.buffers.active)

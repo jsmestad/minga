@@ -3,7 +3,7 @@ package terminal
 import (
 	"strconv"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // KnownTerminal is a terminal that is taken to have features no query reports.

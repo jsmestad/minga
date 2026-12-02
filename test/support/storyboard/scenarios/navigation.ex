@@ -1,6 +1,6 @@
 defmodule Minga.Test.Storyboard.Scenarios.Navigation do
   @moduledoc """
-  Registry entries for keyboard navigation through the realistic fixture project: paging, jumps, scroll commands, the scroll margin, horizontal scroll, search, diagnostics, matching pairs, the jump list and long lists.
+  Registry entries for keyboard navigation through the realistic fixture project: paging, jumps, scroll commands, the scroll margin, horizontal scroll, folds, search, diagnostics, matching pairs, the jump list and long lists.
 
   Each entry ends on its own frame and checks where the cursor and the committed viewport land. The ids belong to the journeys whose keys they press (`edit`, `search`, `code`, `files`). They live together because they share the window checks, and they come first in the registry because each one is a narrower frame than the resting view or surface it shares a screen with (`edit.plain`, `code.diagnostics.in_file`, `files.project_find`).
 
@@ -57,10 +57,22 @@ defmodule Minga.Test.Storyboard.Scenarios.Navigation do
           &assert_scrolled(&1, @half)
         )
       ]),
+      editor("edit.nav.half_page_up", "1 ⌃u", &cursor_line?(&1, @start_line - @half), [
+        Check.new(
+          "⌃u moves the cursor and the view up half a window together",
+          &assert_scrolled(&1, -@half)
+        )
+      ]),
       editor("edit.nav.page_down", "1 ⌃f", &cursor_moved?(&1, (@rows - 2)..@rows), [
         Check.new(
           "⌃f moves the view down a window, keeping at most two lines, with the cursor",
           &assert_paged(&1, 1)
+        )
+      ]),
+      editor("edit.nav.page_up", "1 ⌃b", &cursor_moved?(&1, -@rows..-(@rows - 2)//1), [
+        Check.new(
+          "⌃b moves the view up a window, keeping at most two lines, with the cursor",
+          &assert_paged(&1, -1)
         )
       ]),
       editor("edit.nav.last_line", "1 G", &cursor_line?(&1, @lines - 1), [
@@ -145,6 +157,29 @@ defmodule Minga.Test.Storyboard.Scenarios.Navigation do
           end
         )
       ]),
+      editor(
+        "edit.nav.folded_half_page",
+        "z M z o ⌃d",
+        &folded_away_from_top?/1,
+        [
+          Check.new("⌃d over closed folds lands the cursor on a visible line", fn model ->
+            assert %{cursor: {line, _}, shown: shown} = model.window
+
+            assert line in shown,
+                   "the cursor is on line #{line}, inside a closed fold; the window shows #{inspect(shown)}"
+
+            model
+          end),
+          Check.new("⌃d over closed folds scrolls the view by half a window of visible rows", fn
+            model ->
+              assert %{top: top} = model.window
+              assert top > 0, "the view stayed at the top of the folded file"
+              model
+          end)
+        ],
+        # z M needs the parser's folds, so the file opens before the first key.
+        open: true
+      ),
       editor(
         "edit.nav.jump_list",
         "1 100G 300G ⌃o ⌃o ⌃i",
@@ -283,6 +318,17 @@ defmodule Minga.Test.Storyboard.Scenarios.Navigation do
     do: line - top == row
 
   defp cursor_row?(%Model{}, _line, _row), do: false
+
+  @spec folded_away_from_top?(Model.t()) :: boolean()
+  defp folded_away_from_top?(%Model{window: %{cursor: {line, _col}, shown: shown}}),
+    do: line > 0 and folded?(shown)
+
+  defp folded_away_from_top?(%Model{}), do: false
+
+  # A closed fold shows its first line and skips the rest, so the shown lines jump.
+  @spec folded?([non_neg_integer()]) :: boolean()
+  defp folded?(shown),
+    do: shown |> Enum.chunk_every(2, 1, :discard) |> Enum.any?(fn [a, b] -> b > a + 1 end)
 
   @spec picker_at_end?(Model.t()) :: boolean()
   defp picker_at_end?(%Model{ui: %{picker: %{visible?: true} = picker}} = model) do

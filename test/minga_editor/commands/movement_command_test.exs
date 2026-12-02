@@ -8,6 +8,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileTree
+  alias Minga.Core.Decorations
   alias Minga.Core.WrapMap
   alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.Commands.Movement
@@ -332,19 +333,19 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
   describe "Layer 1 command/state handler — page movement" do
     test "half-page and page commands move the cursor by viewport content rows" do
-      buf = start_buffer(lines(0..29))
+      buf = unwrapped_buffer(lines(0..29))
       state = build_state(buf, rows: 10)
 
-      execute_all(state, [:half_page_down])
+      state = Movement.execute(state, :half_page_down)
       assert BufferProcess.cursor(buf) == {4, 0}
 
-      execute_all(state, [:page_down])
+      state = Movement.execute(state, :page_down)
       assert BufferProcess.cursor(buf) == {12, 0}
 
-      execute_all(state, [:half_page_up])
+      state = Movement.execute(state, :half_page_up)
       assert BufferProcess.cursor(buf) == {8, 0}
 
-      execute_all(state, [:page_up])
+      Movement.execute(state, :page_up)
       assert BufferProcess.cursor(buf) == {0, 0}
     end
 
@@ -352,8 +353,9 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer(lines(0..29))
       state = build_state(buf, rows: 10)
 
+      # Each motion starts with its cursor in view, as a rendered frame leaves it.
       BufferProcess.move_to(buf, {28, 0})
-      execute_all(state, [:half_page_down])
+      execute_all(put_top(state, 22), [:half_page_down])
       assert BufferProcess.cursor(buf) == {29, 0}
 
       BufferProcess.move_to(buf, {2, 0})
@@ -361,9 +363,179 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       assert BufferProcess.cursor(buf) == {0, 0}
 
       BufferProcess.move_to(buf, {29, 6})
-      execute_all(state, [:page_up])
+      execute_all(put_top(state, 22), [:page_up])
       {_line, col} = BufferProcess.cursor(buf)
       assert col <= 6
+    end
+  end
+
+  describe "Layer 1 command/state handler — paging scrolls the view with the cursor" do
+    defp put_top(state, top) do
+      windows = state.workspace.windows
+      window = Windows.active_struct(windows)
+      viewport = Viewport.put_top(window.viewport, top)
+      windows = Windows.set_viewport(windows, window.id, viewport)
+      %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+    end
+
+    defp top(state), do: SessionState.active_window_struct(state.workspace).viewport.top
+
+    # A plain-text buffer wraps by default; these tests count lines, so they turn wrapping off.
+    defp unwrapped_buffer(content) do
+      buf = start_buffer(content)
+      _ = BufferProcess.set_option(buf, :wrap, false)
+      buf
+    end
+
+    test "each page command moves the view and the cursor by the same lines, so the cursor keeps its row" do
+      buf = unwrapped_buffer(lines(0..99))
+      # Ten rows hold eight lines of content: a half page is four lines and a page is eight.
+      state = buf |> build_state(rows: 10) |> put_top(20)
+      BufferProcess.move_to(buf, {25, 0})
+      state = Movement.execute(state, :half_page_down)
+      assert {top(state), BufferProcess.cursor(buf)} == {24, {29, 0}}
+
+      state = Movement.execute(state, :half_page_up)
+      assert {top(state), BufferProcess.cursor(buf)} == {20, {25, 0}}
+
+      state = Movement.execute(state, :page_down)
+      assert {top(state), BufferProcess.cursor(buf)} == {28, {33, 0}}
+
+      state = Movement.execute(state, :page_up)
+      assert {top(state), BufferProcess.cursor(buf)} == {20, {25, 0}}
+    end
+
+    # Command state only: the frame that follows applies the scroll margin, which pulls a past-end top back a few rows.
+    test "at an end of the file the committed view stops and the cursor goes on to the first or last line" do
+      buf = unwrapped_buffer(lines(0..29))
+      state = buf |> build_state(rows: 10) |> put_top(20)
+      BufferProcess.move_to(buf, {25, 0})
+
+      # The view may scroll past the end until the last line is the top row, as a wheel scroll does.
+      state = Movement.execute(state, :page_down)
+      assert {top(state), BufferProcess.cursor(buf)} == {28, {29, 0}}
+
+      state = Movement.execute(state, :page_down)
+      assert {top(state), BufferProcess.cursor(buf)} == {29, {29, 0}}
+
+      state = state |> put_top(2) |> tap(fn _ -> BufferProcess.move_to(buf, {4, 0}) end)
+      state = Movement.execute(state, :page_up)
+      assert {top(state), BufferProcess.cursor(buf)} == {0, {0, 0}}
+    end
+
+    test "over closed folds the cursor counts visible lines and lands on a visible line" do
+      buf = unwrapped_buffer(lines(0..59))
+
+      # Lines 5 to 14 fold to line 5, so ⌃d from line 2 moves four visible lines (3, 4, the fold and 15) to line 15.
+      state =
+        buf
+        |> build_state(rows: 10)
+        |> set_active_window_fold_ranges([FoldRange.new!(5, 14)])
+        |> fold_active_window_at(5)
+
+      BufferProcess.move_to(buf, {2, 0})
+
+      state = Movement.execute(state, :half_page_down)
+      assert BufferProcess.cursor(buf) == {15, 0}
+      assert top(state) == 4
+
+      state = Movement.execute(state, :half_page_up)
+      assert BufferProcess.cursor(buf) == {2, 0}
+      assert top(state) == 0
+    end
+
+    defp decorate(buf, add) do
+      :ok = BufferProcess.batch_decorations(buf, add)
+      buf
+    end
+
+    test "with virtual lines the view and the cursor move the same rows, so the cursor keeps its row" do
+      # A virtual line above line 10 and one below line 12 take rows of their own: line 11 is rank 12.
+      buf =
+        lines(0..59)
+        |> unwrapped_buffer()
+        |> decorate(fn decs ->
+          decs
+          |> add_virtual_line(10, :above)
+          |> add_virtual_line(12, :below)
+        end)
+
+      state = buf |> build_state(rows: 10) |> put_top(6)
+      BufferProcess.move_to(buf, {8, 0})
+
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {10, {11, 0}}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {6, {8, 0}}
+    end
+
+    test "over a closed decoration fold the cursor moves by rows and lands after the fold, not inside it" do
+      buf =
+        lines(0..59)
+        |> unwrapped_buffer()
+        |> decorate(fn decs ->
+          {_id, decs} = Decorations.add_fold_region(decs, 10, 19, closed: true, group: :review)
+          decs
+        end)
+
+      state = buf |> build_state(rows: 10) |> put_top(6)
+      BufferProcess.move_to(buf, {8, 0})
+
+      # Rank 10 is the fold's header, line 10, and rank 11 is line 20, so four rows on from line 8 is line 21.
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {10, {21, 0}}
+    end
+
+    defp add_virtual_line(decs, line, placement) do
+      {_id, decs} =
+        Decorations.add_virtual_text(decs, {line, 0},
+          segments: [{"note", Minga.Core.Face.new()}],
+          placement: placement,
+          group: :lens
+        )
+
+      decs
+    end
+
+    test "in a wrapped buffer ⌃d and ⌃u move the view and the cursor there and back" do
+      buf = start_buffer(lines(0..99))
+      state = buf |> build_state(rows: 10) |> put_top(20)
+      BufferProcess.move_to(buf, {25, 0})
+
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {24, {29, 0}}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {20, {25, 0}}
+    end
+
+    test "with lines that wrap over several rows the cursor moves the screen rows the view moves" do
+      # Each line is 100 columns, so in this 40-column pane it wraps over at least three rows.
+      text = Enum.map_join(0..99, "\n", fn n -> "#{n} " <> String.duplicate("word ", 20) end)
+      buf = start_buffer(text)
+      state = buf |> build_state(rows: 10) |> put_top(20)
+      BufferProcess.move_to(buf, {21, 0})
+
+      # Four screen rows on from line 21's first row is inside line 22, and the view's top is inside line 21.
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), elem(BufferProcess.cursor(buf), 0)} == {21, 22}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {20, {21, 0}}
+    end
+
+    test "a page key after a wheel scroll starts from the scrolled view, not the off-screen cursor" do
+      buf = unwrapped_buffer(lines(0..999))
+      state = buf |> build_state(rows: 10) |> put_top(500)
+      BufferProcess.move_to(buf, {10, 0})
+
+      # The cursor is far above the view, so it takes the first row inside the scroll margin (row 3 of 8), then pages.
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {504, {507, 0}}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {500, {503, 0}}
     end
   end
 

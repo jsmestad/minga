@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // DetectionTimeout is how long the frontend waits for the terminal to answer a capability query.

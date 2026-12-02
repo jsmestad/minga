@@ -54,6 +54,18 @@ defmodule Minga.Storyboard.ScrollTest do
       assert by_wheel.top == by_keys.top
     end
 
+    test "⌃u and a half-page wheel scroll back up commit the same top", %{session: session} do
+      by_keys = session |> Session.press("⌃d ⌃u") |> Session.presented()
+
+      by_wheel =
+        fresh() |> Session.wheel(@half_page) |> Session.wheel(-@half_page) |> Session.presented()
+
+      assert by_wheel.top == @start_top
+
+      assert by_keys.top == by_wheel.top,
+             "⌃d ⌃u left the view at line #{by_keys.top}; the wheel returned to #{by_wheel.top}"
+    end
+
     test "the wheel scrolls a wrapped window by visual rows, as ⌃e does", %{session: session} do
       session = wrap(session)
       before = Session.presented(session)
@@ -67,12 +79,13 @@ defmodule Minga.Storyboard.ScrollTest do
   end
 
   describe "bug 2: rows at the scrolled position are the file's content" do
+    # Like Neovim, Zed and VS Code, the wheel scrolls past the end until the last line is the top row.
     test "a long wheel scroll shows the file's lines at the new top, down to the last line", %{
       session: session
     } do
       presented = session |> Session.wheel(1_000) |> Session.presented()
 
-      assert presented.top == length(@file_lines) - @rows
+      assert presented.top == @last_line
       assert_rows_are_file(presented)
       assert presented.last_row_visible?
     end
@@ -135,6 +148,27 @@ defmodule Minga.Storyboard.ScrollTest do
       end
     end
 
+    # A frontend reports its grid again whenever its row fit or its chrome changes (ADR-0001), so a resize to the
+    # same grid is an ordinary event while you read a scrolled file.
+    test "a frontend's grid report keeps the scrolled view", %{session: session} do
+      session = Session.wheel(session, 100)
+      scrolled = Session.presented(session)
+      presented = session |> Session.resize(120, 36) |> Session.presented()
+
+      assert presented.top == scrolled.top,
+             "the grid report moved the view from line #{scrolled.top} to #{presented.top}"
+
+      assert cursor(session) == Session.default_cursor()
+    end
+
+    test "a grid report keeps a view scrolled past the end of the file", %{session: session} do
+      session = Session.wheel(session, 1_000)
+      presented = session |> Session.resize(120, 30) |> Session.presented()
+
+      assert presented.top == @last_line,
+             "the grid report moved the view from the last line to line #{presented.top}"
+    end
+
     test "a wrapped window keeps its wheel view through frames that do not move the cursor", %{
       session: session
     } do
@@ -143,6 +177,20 @@ defmodule Minga.Storyboard.ScrollTest do
       presented = session |> Session.interrupt("The test watcher stopped") |> Session.presented()
 
       assert {presented.top, presented.row_offset} == {scrolled.top, scrolled.row_offset}
+    end
+
+    test "⌃d and ⌃u after a wheel scroll page from the scrolled view, not back at the cursor", %{
+      session: session
+    } do
+      session = Session.wheel(session, 50)
+      scrolled = Session.presented(session)
+      assert scrolled.top > @start_line, "the cursor line should be above the view"
+
+      down = Session.press(session, "⌃d")
+      assert Session.presented(down).top == scrolled.top + @half_page
+
+      up = Session.press(down, "⌃u")
+      assert Session.presented(up).top == scrolled.top
     end
 
     test "the next cursor motion brings the cursor back into view", %{session: session} do
@@ -215,7 +263,8 @@ defmodule Minga.Storyboard.ScrollTest do
 
   @spec assert_rows_are_file(Session.presented()) :: :ok
   defp assert_rows_are_file(presented) do
-    assert length(presented.visible) == presented.rows
+    # Past the end of the file the rows below the last line are empty.
+    assert length(presented.visible) == min(presented.rows, length(@file_lines) - presented.top)
 
     for {row, rank} <- Enum.with_index(presented.visible) do
       assert row.line == presented.top + rank,
