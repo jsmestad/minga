@@ -34,7 +34,7 @@ defmodule MingaEditor.Handlers.SessionHandler do
     apply_effects(state, effects)
   end
 
-  @doc "Computes focused actions for one session event without filesystem I/O."
+  @doc "Computes focused actions for one session event without filesystem I/O, except that the first save reads the project's saved pins once so it does not drop them."
   @spec handle(EditorState.t(), term()) :: {EditorState.t(), [session_effect()]}
   def handle(state, :check_swap_recovery), do: handle_check_swap_recovery(state)
   def handle(state, :save_session), do: handle_save_session(state)
@@ -171,7 +171,7 @@ defmodule MingaEditor.Handlers.SessionHandler do
   @spec save_now(EditorState.t()) :: :ok
   def save_now(%EditorState{} = state) do
     if persists_project?(state) do
-      case Session.save(Capture.snapshot(state), project_session_opts(state)) do
+      case Session.save(snapshot(state), project_session_opts(state)) do
         :ok -> :ok
         {:error, reason} -> Minga.Log.warning(:editor, "Session save failed: #{inspect(reason)}")
       end
@@ -196,6 +196,10 @@ defmodule MingaEditor.Handlers.SessionHandler do
      ]}
   end
 
+  # A save rewrites the whole file, so it carries the project's pins even when nothing has read them yet.
+  @spec snapshot(EditorState.t()) :: Minga.Session.Snapshot.t()
+  defp snapshot(state), do: state |> MingaEditor.PinWorkflow.ensure_loaded() |> Capture.snapshot()
+
   @spec handle_save_session(EditorState.t()) :: {EditorState.t(), [session_effect()]}
   defp handle_save_session(state) do
     timer_effect =
@@ -205,9 +209,12 @@ defmodule MingaEditor.Handlers.SessionHandler do
       end
 
     # Outside a project, or in an editor started on one file, this editor has no session to save.
+    # The pins are read once and kept, so later saves do not read the session file again.
     if persists_project?(state) do
-      snapshot = Capture.snapshot(state)
-      {state, [{:save_session_async, snapshot, project_session_opts(state)}, timer_effect]}
+      state = MingaEditor.PinWorkflow.ensure_loaded(state)
+
+      {state,
+       [{:save_session_async, Capture.snapshot(state), project_session_opts(state)}, timer_effect]}
     else
       {state, [timer_effect]}
     end

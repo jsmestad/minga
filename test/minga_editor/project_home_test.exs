@@ -224,6 +224,7 @@ defmodule MingaEditor.ProjectHomeTest do
     send_keys_sync(editor, "<Space>ph")
 
     send_keys_sync(editor, "<Space>,")
+    await_picker_fetch(editor)
     send_keys_sync(editor, "<CR>")
 
     refute showing_home?(editor)
@@ -328,6 +329,7 @@ defmodule MingaEditor.ProjectHomeTest do
     editor = home_with_two_files(ctx)
 
     send_keys_sync(editor, "<Space>,")
+    await_picker_fetch(editor)
     send_keys_sync(editor, "<C-j>")
     send_keys_sync(editor, "<C-k>")
     send_keys_sync(editor, "<Esc>")
@@ -407,13 +409,14 @@ defmodule MingaEditor.ProjectHomeTest do
          ctx do
       editor = home_with_two_files(ctx)
       send_keys_sync(editor, "<Space>,")
+      await_picker_fetch(editor)
 
       state = editor_state(editor)
       {:picker, %{picker_ui: picker_ui}} = state.shell_runtime.state.modal
       offer = picker_ui.activation_offer
       selected = picker_ui.picker.selected
 
-      {activation_id, _index, %{id: {:buffer, buffer}}} =
+      {activation_id, _index, %{id: {:file, path}}} =
         Enum.find(offer.items, fn {_id, index, _item} ->
           if unquote(which) == :highlighted, do: index == selected, else: index != selected
         end)
@@ -426,7 +429,7 @@ defmodule MingaEditor.ProjectHomeTest do
 
       state = editor_state(editor)
       refute showing_home?(editor)
-      assert state.workspace.buffers.active == buffer
+      assert Minga.Buffer.file_path(state.workspace.buffers.active) == path
       refute match?({:picker, _}, state.shell_runtime.state.modal)
     end
   end

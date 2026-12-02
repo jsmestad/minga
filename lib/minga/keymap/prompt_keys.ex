@@ -2,7 +2,7 @@ defmodule Minga.Keymap.PromptKeys do
   @moduledoc """
   The keys of live prompts: pickers, minibuffer prompts and the `:` command line.
 
-  While a prompt has focus, typing always edits the query, so the only bindings are the established list and picker conventions from `docs/design/keys.md`: `⌃J` / `⌃K` and the arrows move through the list, `↩` runs the selection, `esc` closes, `Tab` completes, and pickers add `⌃V` (open in a split, for the buffer switcher) and `⌃.` (act menu on the highlighted row). Everything else is text editing, owned by the field: printable keys insert, and `⌃A`, `⌃E`, `⌃H`, `⌃W`, `⌃U` and `⌃K` (where `⌃K` is not list movement) edit the line through `Minga.Editing.LineEdit`.
+  While a prompt has focus, typing always edits the query, so the only bindings are the established list and picker conventions from `docs/design/keys.md`: `⌃J` / `⌃K` and the arrows move through the list, `↩` runs the selection, `esc` closes, `Tab` completes, and pickers add `⌃V` (open in a split, for the switcher), `⌃T` (pin or unpin the highlighted file, for pickers of files), `⌃Q` (send matches to Quickfix) and `⌃.` (act menu on the highlighted row). Everything else is text editing, owned by the field: printable keys insert, and `⌃A`, `⌃E`, `⌃H`, `⌃W`, `⌃U` and `⌃K` (where `⌃K` is not list movement) edit the line through `Minga.Editing.LineEdit`.
 
   The tries are pure data so the `:` command line (`Minga.Mode.Command`) can resolve them directly. `Minga.Keymap.Scope.Picker` and `Minga.Keymap.Scope.Prompt` publish the same tries as keymap scopes, which is how which-key, user overrides and the key-grammar guard see them.
   """
@@ -31,7 +31,7 @@ defmodule Minga.Keymap.PromptKeys do
   @type prompt_option :: {:list, boolean()}
 
   @typedoc "Context for the picker trie."
-  @type picker_option :: {:split, boolean()}
+  @type picker_option :: {:split, boolean()} | {:pin, boolean()}
 
   @list_movement [
     {[{?j, @ctrl}], :next, "Next"},
@@ -53,6 +53,7 @@ defmodule Minga.Keymap.PromptKeys do
   ]
 
   @picker_split {[{?v, @ctrl}], :picker_open_split, "Open in a split"}
+  @picker_pin {[{?t, @ctrl}], :picker_toggle_pin, "Pin or unpin the highlighted file"}
 
   # A picker with nothing to filter takes no text, so it is a list: its letters act, as in a special buffer.
   @picker_list_bindings [
@@ -83,11 +84,15 @@ defmodule Minga.Keymap.PromptKeys do
     end)
   end
 
-  @picker_trie build.(@picker_bindings ++ list_movement.(:picker_next, :picker_prev))
-  @picker_split_trie build.([
-                       @picker_split
-                       | @picker_bindings ++ list_movement.(:picker_next, :picker_prev)
-                     ])
+  picker_base = @picker_bindings ++ list_movement.(:picker_next, :picker_prev)
+
+  # One trie per combination of the source-dependent keys, keyed by `{split?, pin?}`.
+  @picker_tries %{
+    {false, false} => build.(picker_base),
+    {true, false} => build.([@picker_split | picker_base]),
+    {false, true} => build.([@picker_pin | picker_base]),
+    {true, true} => build.([@picker_split, @picker_pin | picker_base])
+  }
   @picker_list_trie build.(@picker_list_bindings ++ list_movement.(:picker_next, :picker_prev))
   @prompt_trie build.(@prompt_bindings)
   @prompt_list_trie build.(@prompt_bindings ++ list_movement.(:prompt_next, :prompt_prev))
@@ -95,11 +100,14 @@ defmodule Minga.Keymap.PromptKeys do
   @doc """
   Returns the picker trie.
 
-  Pass `split: true` when the picker's source shows its selection in the focused window (the buffer switcher), so `⌃V` can open the selection in a vertical split.
+  Pass `split: true` when the picker's source shows its selection in the focused window (the switcher), so `⌃V` can open the selection in a vertical split, and `pin: true` when its rows are files that can be pinned, so `⌃T` pins or unpins the highlighted file.
   """
   @spec picker_trie([picker_option()]) :: Bindings.node_t()
   def picker_trie(opts \\ []) do
-    if Keyword.get(opts, :split, false), do: @picker_split_trie, else: @picker_trie
+    Map.fetch!(
+      @picker_tries,
+      {Keyword.get(opts, :split, false), Keyword.get(opts, :pin, false)}
+    )
   end
 
   @doc """

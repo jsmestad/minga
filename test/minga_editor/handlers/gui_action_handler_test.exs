@@ -1791,13 +1791,12 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
     ctx = start_editor("first buffer", file_path: first_path)
     send_ex_sync(ctx, "e #{target_path}")
     send_gui_action(ctx, {:execute_command, "buffer_list"})
+    await_picker_fetch(ctx)
     payload = modal_picker!(ctx)
     offer = payload.picker_ui.activation_offer
 
     {id, _index, item} =
-      Enum.find(offer.items, fn {_id, _index, item} ->
-        item.description == target_path
-      end)
+      Enum.find(offer.items, fn {_id, _index, item} -> item.id == {:file, target_path} end)
 
     assert item
 

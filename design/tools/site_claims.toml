@@ -135,9 +135,9 @@ reason = "panels do not yield to keep 100 code columns yet"
 
 [[claim]]
 phrase = "pinned files"
-pattern = "pinned_file|pin_file"
+pattern = "pinned_goto_1"
 paths = ["lib"]
-reason = "pinned files replace tabs in the design; not in the code yet"
+reason = "pinned files open with SPC 1 to SPC 4 (MingaEditor.PinWorkflow)"
 
 [[claim]]
 phrase = "Servus."

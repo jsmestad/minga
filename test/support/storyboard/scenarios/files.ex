@@ -1,31 +1,70 @@
 defmodule Minga.Test.Storyboard.Scenarios.Files do
   @moduledoc "Registry entries for the `files` journey: the switcher, the file tree and file lists."
 
+  import ExUnit.Assertions, only: [assert: 1]
   import Minga.Test.Storyboard.Assertions
 
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
+  alias Minga.Buffer.EditSource
   alias Minga.Test.Storyboard.Model
+  alias Minga.Test.Storyboard.Session
 
   @doc "Every `files` entry."
   @spec entries() :: [Entry.t()]
   def entries do
     [
-      Entry.pending(
-        "files.switcher",
-        4056,
-        "the SPC , switcher drawer with pinned, changed and recent"
+      Entry.built("files.switcher",
+        start: [
+          file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex", "lib/retry_three.ex"],
+          review_task: [id: "limits", title: "Update the usage limit"],
+          review_edits: [
+            Session.fixture_edit(
+              Session.default_file(),
+              380,
+              ~S'"#{label} timed out"',
+              ~S'"#{label} timed out after #{div(@search_timeout_ms, 1000)} s"',
+              EditSource.minga("limits", "guard")
+            )
+          ]
+        ],
+        # Your unsaved edit in one file and two more visited; ⌃T pins one found by name, then backspace clears the query.
+        # Pinning by name keeps the reach independent of how two visits in the same second are ordered.
+        reach:
+          "SPC SPC retry_one ↩ i x esc SPC SPC retry_three ↩ SPC SPC retry_two ↩ SPC , retry_two ⌃t" <>
+            String.duplicate(" ⌫", 9),
+        recognize: &switcher?/1,
+        checks: [
+          Check.new(
+            "Pinned, Changed and Recent come in that order, Minga's changes under their task",
+            fn model ->
+              assert switcher_sections(model) == [
+                       {"Pinned", "retry_two.ex", "SPC 1"},
+                       {"Changed", "retry_one.ex", "unsaved"},
+                       {"Minga · Update the usage limit", "project_search.ex",
+                        "1 change · unsaved"},
+                       {"Recent", "retry_three.ex", "now"}
+                     ]
+
+              model
+            end
+          ),
+          Check.new(
+            "the prompt keeps the keyboard, so typing edits the query",
+            &assert_focus(&1, :picker)
+          )
+        ]
       ),
       Entry.built("files.switcher.no_match",
         reach: "1 SPC , chrome_stat_test",
-        recognize: &Model.empty_picker?(&1, ~r/switch buffer/i, ~r/^Nothing matches/),
+        recognize: &switcher_no_match?/1,
         checks: [
           Check.new(
             "no match says what was searched and offers create and search rows",
             fn model ->
               assert_empty_state(model,
                 title: "Nothing matches “chrome_stat_test”.",
-                description: "Searched 1 open buffer.",
+                description: "Searched 1 file.",
                 actions: [
                   {"new file", "Create chrome_stat_test"},
                   {"SPC s p", "Search the project for chrome_stat_test"}
@@ -83,6 +122,37 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
         recognize: &(Model.open?(&1, :picker) and &1.picker_title =~ ~r/find file/i)
       )
     ]
+  end
+
+  @sections ["Pinned", "Changed", "Recent"]
+
+  # The switcher is the Find file picker whose rows have its sections; SPC SPC lists the project's files without them.
+  @spec switcher?(Model.t()) :: boolean()
+  defp switcher?(%Model{ui: %{picker: %{visible?: true, items: items}}} = model) do
+    model.picker_title =~ ~r/find file/i and Enum.any?(items, &section?(&1.group))
+  end
+
+  defp switcher?(%Model{}), do: false
+
+  @spec section?(String.t()) :: boolean()
+  defp section?("Minga · " <> _task), do: true
+  defp section?(group), do: group in @sections
+
+  # The switcher's no-match counts every file it searched; Find file names the project (`in this project`).
+  @spec switcher_no_match?(Model.t()) :: boolean()
+  defp switcher_no_match?(%Model{ui: %{picker: %{empty: %{why: why}}}} = model) do
+    Model.empty_picker?(model, ~r/find file/i, ~r/^Nothing matches/) and
+      not String.ends_with?(why, "in this project.")
+  end
+
+  defp switcher_no_match?(%Model{}), do: false
+
+  # The section rows, as {section, file name, annotation}; a row's label leads with its file icon.
+  @spec switcher_sections(Model.t()) :: [{String.t(), String.t(), String.t()}]
+  defp switcher_sections(%Model{ui: %{picker: %{items: items}}}) do
+    for %{group: group, label: label, annotation: annotation} <- items, section?(group) do
+      {group, label |> String.split(" ", parts: 2) |> List.last(), annotation}
+    end
   end
 
   @spec file_list?(Model.t()) :: boolean()

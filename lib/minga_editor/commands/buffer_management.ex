@@ -352,7 +352,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   # ── Buffer navigation ─────────────────────────────────────────────────────
 
   def execute(state, :buffer_list) do
-    PickerUI.open(state, MingaEditor.UI.Picker.BufferSource)
+    MingaEditor.FindFileWorkflow.open_switcher(state)
   end
 
   def execute(state, :buffer_list_all) do
@@ -1081,6 +1081,20 @@ defmodule MingaEditor.Commands.BufferManagement do
 
       alt_path ->
         execute(state, {:execute_ex_command, {:edit, alt_path}})
+    end
+  end
+
+  # ── Pinned files ──────────────────────────────────────────────────────────
+
+  @doc "Opens the file pinned at the slot the command names (`pinned_goto_1` to `pinned_goto_4`)."
+  @spec pinned_goto(state(), atom()) :: state()
+  def pinned_goto(state, cmd) do
+    case Atom.to_string(cmd) do
+      "pinned_goto_" <> <<slot>> when slot in ?1..?4 ->
+        MingaEditor.PinWorkflow.goto(state, slot - ?0)
+
+      _other ->
+        state
     end
   end
 
@@ -3734,6 +3748,11 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:alternate_file, "Switch to alternate file",
     requires_buffer: true,
     execute: &alternate_file/1
+  )
+
+  numbered_commands(:pinned_goto, 1..4, "Open pinned file",
+    requires_buffer: false,
+    execute: &pinned_goto/2
   )
 
   numbered_commands(:tab_goto, 1..9, "Switch to tab",

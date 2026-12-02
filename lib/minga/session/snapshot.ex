@@ -5,12 +5,14 @@ defmodule Minga.Session.Snapshot do
   Built from editor state when saving a session (`MingaEditor.Session.Capture`), and decoded when restoring. It holds what the window held and nothing else: the open files with their cursors, the window splits with each window's file, cursor and scroll (`layout`), which window had focus (`active_pane`, an index into the layout's panes in leaf order) and the active file. Minga's tasks are not part of it: they outlive windows.
 
   Version 2 adds `project_root`, `layout` and `active_pane`. A version 1 file decodes with no layout, and a restore then opens its files in one window.
+
+  Version 3 adds `pins`: the project's pinned files, as absolute paths in slot order. They are the one thing here that belongs to the project and not to the window, and they are kept in this file so a project has one place for what Minga remembers about it. An older file decodes with no pins.
   """
 
   alias Minga.Session.BufferEntry
   alias Minga.Session.Layout
 
-  @current_version 2
+  @current_version 3
 
   @typedoc "A session snapshot."
   @type t :: %__MODULE__{
@@ -20,6 +22,7 @@ defmodule Minga.Session.Snapshot do
           active_file: String.t() | nil,
           layout: Layout.t() | nil,
           active_pane: non_neg_integer(),
+          pins: [String.t()],
           clean_shutdown: boolean()
         }
 
@@ -30,6 +33,7 @@ defmodule Minga.Session.Snapshot do
             active_file: nil,
             layout: nil,
             active_pane: 0,
+            pins: [],
             clean_shutdown: false
 
   @doc "The version new snapshots are written with."
@@ -50,6 +54,7 @@ defmodule Minga.Session.Snapshot do
       "active_file" => snapshot.active_file,
       "layout" => layout_to_map(snapshot.layout),
       "active_pane" => snapshot.active_pane,
+      "pins" => snapshot.pins,
       "clean_shutdown" => snapshot.clean_shutdown
     }
   end
@@ -69,6 +74,7 @@ defmodule Minga.Session.Snapshot do
        active_file: string_or_nil(raw["active_file"]),
        layout: layout_from_map(raw["layout"]),
        active_pane: non_neg(raw["active_pane"]),
+       pins: paths(raw["pins"]),
        clean_shutdown: raw["clean_shutdown"] == true
      }}
   end
@@ -106,6 +112,10 @@ defmodule Minga.Session.Snapshot do
       :error -> nil
     end
   end
+
+  @spec paths(term()) :: [String.t()]
+  defp paths(list) when is_list(list), do: Enum.filter(list, &(is_binary(&1) and &1 != ""))
+  defp paths(_other), do: []
 
   @spec string_or_nil(term()) :: String.t() | nil
   defp string_or_nil(value) when is_binary(value), do: value
