@@ -60,7 +60,7 @@ defmodule MingaEditor.Commands.BufferManagement do
           :save
           | {:save_quit, Tab.id() | nil}
           | {:save_as, Buffer.save_intent()}
-          | {:application_quit, non_neg_integer(), [{pid(), String.t()}], String.t()}
+          | {:quit_save, QuitPrompt.origin(), [{pid(), String.t()}], String.t()}
   @type save_continuation :: {:save_after_format, pid(), non_neg_integer(), save_action()}
   @type format_terminal ::
           {:committed, non_neg_integer()} | :unchanged | {:failed, term()} | :stale | :canceled
@@ -165,7 +165,7 @@ defmodule MingaEditor.Commands.BufferManagement do
     case MingaEditor.State.Session.start_application_quit_save(state.session, request_id) do
       {:ok, session} ->
         state = EditorState.accept_application_quit_transition(state, session)
-        save_application_quit_buffers(state, request_id, dirty_quit_buffers(state))
+        save_quit_buffers(state, {:application, request_id}, dirty_quit_buffers(state))
 
       :stale ->
         state
@@ -201,7 +201,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
       {:save, session} ->
         state = EditorState.accept_application_quit_transition(state, session)
-        save_application_quit_buffers(state, request_id, dirty_quit_buffers(state))
+        save_quit_buffers(state, {:application, request_id}, dirty_quit_buffers(state))
 
       {:discard, _session} ->
         deliver_application_quit_response(
@@ -2455,50 +2455,12 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp answer_quit(state, :editor, :cancel), do: state
 
-  defp answer_quit(state, :editor, :save) do
-    case save_all_for_quit(state, dirty_quit_buffers(state)) do
-      {:ok, state} ->
-        Minga.Log.info(:editor, "Saved every unsaved file before quitting")
-        with_durable_drafts(state, :all, &shutdown_editor/1)
-
-      {:error, state} ->
-        state
-    end
-  end
+  defp answer_quit(state, :editor, :save),
+    do: save_quit_buffers(state, :editor, dirty_quit_buffers(state))
 
   defp answer_quit(state, :editor, :discard) do
     if any_buffer_dirty?(state), do: WaitRequests.cancel_all("discarded after quit confirmation")
     with_durable_drafts(state, :all, &shutdown_editor/1)
-  end
-
-  # Saves every unsaved file before an editor quit. The first file that cannot be saved cancels the
-  # quit and says why, so nothing is dropped behind the user's back.
-  @spec save_all_for_quit(state(), [{pid(), String.t()}]) :: save_result()
-  defp save_all_for_quit(state, []), do: {:ok, state}
-
-  defp save_all_for_quit(state, [{buffer, name} | rest]) do
-    case Buffer.save(buffer) do
-      :ok ->
-        save_all_for_quit(state, rest)
-
-      {:error, :no_file_path} ->
-        {:error,
-         NoticeWorkflow.publish(
-           state,
-           "Quit cancelled: #{name} has no file name. Use :w <filename> before quitting."
-         )}
-
-      {:error, reason} ->
-        {:error,
-         NoticeWorkflow.publish(
-           state,
-           "Quit cancelled: #{name} could not be saved: #{inspect(reason)}"
-         )}
-    end
-  catch
-    :exit, reason ->
-      {:error,
-       NoticeWorkflow.publish(state, "Quit cancelled: #{name}: buffer closed: #{inspect(reason)}")}
   end
 
   # The exit gate stays authoritative in `shutdown_editor/2`; checking it first keeps the prompt from
@@ -2760,54 +2722,56 @@ defmodule MingaEditor.Commands.BufferManagement do
     |> Enum.reverse()
   end
 
-  @spec save_application_quit_buffers(state(), non_neg_integer(), [{pid(), String.t()}]) ::
+  # The quit prompt's `s`, whichever quit asked, saves each unsaved file through format-on-save, one at a
+  # time, then quits. The first file that cannot be formatted or saved cancels the quit and says why.
+  @spec save_quit_buffers(state(), QuitPrompt.origin(), [{pid(), String.t()}]) ::
           state()
-  defp save_application_quit_buffers(state, request_id, []) do
+  defp save_quit_buffers(state, origin, []) do
     case dirty_quit_buffers(state) do
       [] ->
         Minga.Log.info(:editor, "Saved every unsaved file before quitting")
-        proceed_application_quit(state, request_id, :save)
+        finish_quit_save(state, origin)
 
       dirty_buffers ->
-        save_application_quit_buffers(state, request_id, dirty_buffers)
+        save_quit_buffers(state, origin, dirty_buffers)
     end
   end
 
-  defp save_application_quit_buffers(state, request_id, [{buffer, name} | rest]) do
+  defp save_quit_buffers(state, origin, [{buffer, name} | rest]) do
     try do
-      save_application_quit_buffer(state, request_id, buffer, name, rest)
+      save_quit_buffer(state, origin, buffer, name, rest)
     catch
       :exit, reason ->
-        fail_application_quit_save(state, request_id, name, "buffer closed: #{inspect(reason)}")
+        fail_quit_save(state, origin, name, "buffer closed: #{inspect(reason)}")
     end
   end
 
-  @spec save_application_quit_buffer(
+  @spec save_quit_buffer(
           state(),
-          non_neg_integer(),
+          QuitPrompt.origin(),
           pid(),
           String.t(),
           [{pid(), String.t()}]
         ) :: state()
-  defp save_application_quit_buffer(state, request_id, buffer, name, rest) do
+  defp save_quit_buffer(state, origin, buffer, name, rest) do
     case {Buffer.dirty?(buffer), Buffer.file_path(buffer)} do
       {false, _path} ->
-        save_application_quit_buffers(state, request_id, rest)
+        save_quit_buffers(state, origin, rest)
 
       {true, nil} ->
-        fail_application_quit_save(
+        fail_quit_save(
           state,
-          request_id,
+          origin,
           name,
           "A destination is required. Use :w <filename> before quitting."
         )
 
       {true, _path} ->
         version = Buffer.version(buffer)
-        action = {:application_quit, request_id, rest, name}
+        action = {:quit_save, origin, rest, name}
         continuation = {:save_after_format, buffer, version, action}
 
-        case format_application_quit_buffer(state, buffer, continuation) do
+        case format_quit_buffer(state, buffer, continuation) do
           {:pending, state} ->
             state
 
@@ -2815,9 +2779,9 @@ defmodule MingaEditor.Commands.BufferManagement do
             elem(finish_save_continuation(state, continuation, :unchanged), 1)
 
           {:failed, reason, state} ->
-            fail_application_quit_save(
+            fail_quit_save(
               state,
-              request_id,
+              origin,
               name,
               application_quit_setup_failure_detail(reason)
             )
@@ -2825,11 +2789,11 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec format_application_quit_buffer(state(), pid(), save_continuation()) ::
+  @spec format_quit_buffer(state(), pid(), save_continuation()) ::
           {:pending, state()}
           | {:not_configured, state()}
           | {:failed, Commands.Formatting.application_quit_setup_failure(), state()}
-  defp format_application_quit_buffer(state, buffer, continuation) do
+  defp format_quit_buffer(state, buffer, continuation) do
     if Buffer.get_option(buffer, :format_on_save) do
       Commands.Formatting.format_for_application_quit(state, buffer, continuation)
     else
@@ -2854,29 +2818,42 @@ defmodule MingaEditor.Commands.BufferManagement do
           non_neg_integer(),
           MingaEditor.State.Session.application_quit_policy_intent()
         ) :: state()
-  defp proceed_application_quit(state, request_id, intent) when intent in [:inventory, :save] do
-    prepare_application_quit_response(state, request_id, intent, :proceeding, 0, "", "")
+  defp proceed_application_quit(state, origin, intent) when intent in [:inventory, :save] do
+    prepare_application_quit_response(state, origin, intent, :proceeding, 0, "", "")
   end
 
-  @spec fail_application_quit_save(
+  @spec fail_quit_save(
           state(),
-          non_neg_integer(),
+          QuitPrompt.origin(),
           String.t(),
           String.t()
         ) :: state()
-  defp fail_application_quit_save(state, request_id, buffer_name, detail) do
+  defp fail_quit_save(state, origin, buffer_name, detail) do
     state = NoticeWorkflow.publish(state, "Quit cancelled: #{buffer_name}: #{detail}")
 
-    prepare_application_quit_response(
-      state,
-      request_id,
-      :save,
-      :save_failed,
-      length(dirty_quit_buffers(state)),
-      buffer_name,
-      detail
-    )
+    case origin do
+      :editor ->
+        state
+
+      {:application, request_id} ->
+        prepare_application_quit_response(
+          state,
+          request_id,
+          :save,
+          :save_failed,
+          length(dirty_quit_buffers(state)),
+          buffer_name,
+          detail
+        )
+    end
   end
+
+  # Every file is saved: an editor quit shuts down, and a native quit tells the frontend it proceeds.
+  @spec finish_quit_save(state(), QuitPrompt.origin()) :: state()
+  defp finish_quit_save(state, :editor), do: with_durable_drafts(state, :all, &shutdown_editor/1)
+
+  defp finish_quit_save(state, {:application, request_id}),
+    do: proceed_application_quit(state, request_id, :save)
 
   @spec prepare_application_quit_response(
           state(),
@@ -3478,15 +3455,14 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec finish_save_continuation(state(), save_continuation(), format_terminal()) :: save_result()
   defp finish_save_continuation(
          state,
-         {:save_after_format, buffer, requested_version,
-          {:application_quit, request_id, rest, name}},
+         {:save_after_format, buffer, requested_version, {:quit_save, origin, rest, name}},
          terminal
        ) do
-    finish_application_quit_format(
+    finish_quit_format(
       state,
       buffer,
       requested_version,
-      request_id,
+      origin,
       rest,
       name,
       terminal
@@ -3529,20 +3505,20 @@ defmodule MingaEditor.Commands.BufferManagement do
     {:error, NoticeWorkflow.publish(state, "Save skipped: buffer changed during formatting")}
   end
 
-  @spec finish_application_quit_format(
+  @spec finish_quit_format(
           state(),
           pid(),
           non_neg_integer(),
-          non_neg_integer(),
+          QuitPrompt.origin(),
           [{pid(), String.t()}],
           String.t(),
           format_terminal()
         ) :: save_result()
-  defp finish_application_quit_format(
+  defp finish_quit_format(
          state,
          buffer,
          requested_version,
-         request_id,
+         origin,
          rest,
          name,
          :unchanged
@@ -3552,14 +3528,14 @@ defmodule MingaEditor.Commands.BufferManagement do
            state,
            buffer,
            requested_version,
-           {:application_quit, request_id, rest, name}
+           {:quit_save, origin, rest, name}
          )
 
-  defp finish_application_quit_format(
+  defp finish_quit_format(
          state,
          buffer,
          _requested_version,
-         request_id,
+         origin,
          rest,
          name,
          {:committed, committed_version}
@@ -3569,20 +3545,20 @@ defmodule MingaEditor.Commands.BufferManagement do
            state,
            buffer,
            committed_version,
-           {:application_quit, request_id, rest, name}
+           {:quit_save, origin, rest, name}
          )
 
-  defp finish_application_quit_format(
+  defp finish_quit_format(
          state,
          _buffer,
          _requested_version,
-         request_id,
+         origin,
          _rest,
          name,
          terminal
        ) do
     detail = application_quit_format_failure_detail(terminal)
-    {:error, fail_application_quit_save(state, request_id, name, detail)}
+    {:error, fail_quit_save(state, origin, name, detail)}
   end
 
   @spec application_quit_format_failure_detail(format_terminal()) :: String.t()
@@ -3629,36 +3605,33 @@ defmodule MingaEditor.Commands.BufferManagement do
          state,
          buffer,
          version,
-         {:application_quit, request_id, rest, name}
+         {:quit_save, origin, rest, name}
        ) do
     case Buffer.save_if_version(buffer, version, save_transform_opts(buffer)) do
       :ok ->
-        {:ok, save_application_quit_buffers(state, request_id, rest)}
+        {:ok, save_quit_buffers(state, origin, rest)}
 
       {:error, :stale} ->
-        {:error,
-         fail_application_quit_save(state, request_id, name, "buffer changed before save")}
+        {:error, fail_quit_save(state, origin, name, "buffer changed before save")}
 
       {:error, :file_changed} ->
-        {:error,
-         fail_application_quit_save(state, request_id, name, "file changed outside Minga")}
+        {:error, fail_quit_save(state, origin, name, "file changed outside Minga")}
 
       {:error, :no_file_path} ->
         {:error,
-         fail_application_quit_save(
+         fail_quit_save(
            state,
-           request_id,
+           origin,
            name,
            "A destination is required. Use :w <filename> before quitting."
          )}
 
       {:error, reason} ->
-        {:error, fail_application_quit_save(state, request_id, name, inspect(reason))}
+        {:error, fail_quit_save(state, origin, name, inspect(reason))}
     end
   catch
     :exit, reason ->
-      {:error,
-       fail_application_quit_save(state, request_id, name, "buffer closed: #{inspect(reason)}")}
+      {:error, fail_quit_save(state, origin, name, "buffer closed: #{inspect(reason)}")}
   end
 
   defp save_continued(state, buf, version, {:save_as, intent}) do

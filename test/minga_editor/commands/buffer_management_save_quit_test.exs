@@ -203,6 +203,36 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert File.read!(path) == " editedfile"
   end
 
+  test "the quit prompt's s formats on save like :w and the native Quit before it saves and quits",
+       %{
+         tmp_dir: root
+       } do
+    path = Path.join(root, "quit-prompt-format.txt")
+    File.write!(path, "file")
+    ctx = start_editor("file", file_path: path)
+    buffer = active_buffer(ctx)
+    client = fake_lsp_client(self())
+    Minga.LSP.SyncServer.put_clients(buffer, [client])
+    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+
+    assert {:ok, _previous} = BufferProcess.set_option(buffer, :format_on_save, true)
+    :ok = Buffer.insert_text(buffer, " edited")
+
+    send_keys_sync(ctx, "<Space>qq")
+    assert %QuitPrompt{origin: :editor, unsaved: 1} = pending_quit(ctx)
+    send_keys_sync(ctx, "s")
+
+    assert_receive {:format_request, ref, _caller}
+    assert File.read!(path) == "file"
+    refute_received {:shutdown, 0}
+
+    send(ctx.editor, {:lsp_response, ref, {:ok, []}})
+    :sys.get_state(ctx.editor)
+
+    assert_receive {:shutdown, 0}
+    assert File.read!(path) == " editedfile"
+  end
+
   test "async :wq restores the completion-time active file tab after the user switches tabs", %{
     tmp_dir: root
   } do
@@ -1107,7 +1137,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
       assert state.session.pending_quit == nil
       assert state_notice_message(state) =~ "Quit cancelled:"
-      assert state_notice_message(state) =~ "has no file name"
+      assert state_notice_message(state) =~ "Use :w <filename> before quitting"
       assert Buffer.dirty?(active_buffer(ctx))
       refute_received {:shutdown, 0}
     end
