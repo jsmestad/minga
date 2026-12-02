@@ -12,7 +12,7 @@ In a fresh worktree, run `mix native.build.support` before the first test that n
 
 **Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the applicable local frontend and visual evidence with the PR. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
 
-In a coordinated queue, keep one implementation active. Once a PR is frozen and hosted CI is running, work on an independent ticket in a separate worktree. Wait for prerequisites to merge before starting dependent changes, and do not modify the frozen candidate unless a check or reviewer finds a blocker.
+In a coordinated queue, run independent tickets in parallel in separate worktrees, up to what CI can absorb. Wait for prerequisites to merge before starting dependent work. Once a candidate has been reviewed and published, leave it alone unless a check or reviewer finds a blocker.
 
 `make lint` runs the local static checks without the test suite. Use it when multiple static checks are relevant; use the individual check when only one is needed. It reports each stage independently, with logs for failures and for compile warnings. Dialyzer and Reach are skipped if compilation fails. Branches with no Elixir-relevant changes skip the compile chain, Reach, and ExDNA. The gate requires the Elixir version pinned in `.tool-versions`.
 
@@ -26,11 +26,9 @@ In a coordinated queue, keep one implementation active. Once a PR is frozen and 
 
 **First diff before advisors.** When a ticket has Developer Notes or clear acceptance criteria, implement the first working diff before calling advisory subagents unless there is a hard trigger: unresolved architecture choice, unclear test layer for risky behavior, security/privacy boundary, cross-platform contract decision, or the user explicitly asks for upfront advice. Before any pre-implementation advisory call, write: `Pre-implementation advisor needed because: ...`. If you cannot give a concrete hard-trigger reason, skip the subagent and implement first.
 
-**Bug hunting is separate from acceptance review.** Use bug-hunting passes after code exists for large, cross-module, stateful, async, rendering, protocol, or agent-tooling diffs, or after a prior pass found a real correctness bug. Bug hunting should look for logic errors, state/data-flow mistakes, race conditions, silent failures, and drift from AGENTS.md or Developer Notes. Prefer focused PR Toolkit agents such as `prtk-code-reviewer` for logic errors and AGENTS.md deviations, plus narrower PR Toolkit agents when the risk is specific. A finding is a real bug only when it breaks a path the ticket's outcome uses, or is unsafe (data loss, security). Fix real bugs, and add a regression test for each one, because the test keeps guarding that path after the PR merges. Drop findings about paths the feature does not use yet, such as crash recovery for an unbuilt flow, or mention them in the PR; never file them. If a pass found a real bug, one more broad pass is justified after the fix; otherwise use a targeted re-check.
+**Elixir craftsmanship.** Use the [Minga Elixir review skill](../../.agents/skills/minga-elixir-review/SKILL.md) as part of the same review when `.ex` or `.exs` files change. Craftsmanship advice alone does not block a merge. It does not require another reviewer or CI job.
 
-**Elixir craftsmanship review.** Before the acceptance verdict on a PR that changes `.ex` or `.exs` code, read and apply the [Minga Elixir review skill](../../.agents/skills/minga-elixir-review/SKILL.md) to the diff. If a focused Elixir reviewer already applied it to the same diff, use those findings instead of running it again. Resolve or decline findings in the normal review notes before merge. Craftsmanship advice alone does not block a merge; the existing hard rules and hosted checks still do. Skip this pass on PRs without Elixir changes.
-
-**Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite. Start it with your harness's subagent tool, using the `reviewer` agent if one is installed or a general-purpose agent otherwise, and give it a brief like this:
+**Before opening a PR: one acceptance reviewer, one verdict.** After focused checks pass, the session running a single ticket starts a fresh `reviewer` (or a general-purpose subagent if `reviewer` is unavailable). In a coordinated queue, the orchestrator starts that reviewer after the worker hands back its tested candidate, so the worker does not need to spawn a reviewer. Pass the worktree, comparison base, tested commit or working-tree diff, and check results. Give the reviewer a brief like this:
 
 ```text
 Review the focused checks and the diff for this pull request. Ticket: #{N}. Outcome: {the ticket's outcome sentence}. Compare BASE_SHA to HEAD_SHA, or to the working tree if uncommitted, including new files. Report correctness gaps on the paths the outcome uses, and skip style.
@@ -38,7 +36,7 @@ Review the focused checks and the diff for this pull request. Ticket: #{N}. Outc
 
 Use the PR's actual comparison base, not the name of an unrelated or stale local branch. For a published PR, give the reviewer its exact head SHA.
 
-The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers and run one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
+The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers. The session that started the review, either the orchestrator or the standalone ticket owner, requests one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
 
 Reviewer must not block solely because `test-advisor` was not consulted when Developer Notes, acceptance criteria, or nearby tests already prescribe a reasonable test strategy. Block for missing coverage, weak tests, failing validation, unsafe behavior, or explicit hard project gates, not missing advisory evidence.
 
@@ -54,7 +52,7 @@ You do NOT have the option to:
 - Re-run and hope it passes. If it failed once, understand why before re-running.
 - Treat a passing focused check as a substitute for a required hosted check.
 
-A failure your diff did not cause still gets fixed; it is never skipped. Prove it is pre-existing by reproducing it on `main`, then fix it as a separate commit in the same PR when the fix is small. CI is the scarce resource, so do not open another PR for it, and do not file a follow-up issue. If the fix is not small, stop and report the reproduction to the owner; do not grow the feature PR into a test-stability project.
+A failure your diff did not cause is still a delivery blocker. Reproduce it on `main`, then fix it in a separate commit in the same PR when the fix is small and you are authorized to make it. Do not open another PR or file a follow-up issue. If the fix is large or your harness or permissions prevent it, stop and report the reproduction to the owner so someone authorized can resolve it. Do not publish a new revision as ready or bypass the failing check.
 
 ## Worktree setup and cleanup
 
