@@ -920,7 +920,7 @@ defmodule Minga.Config.Loader do
       for {name, repo, commands} <- @extracted_extensions,
           Enum.any?(commands, &MapSet.member?(bindings, &1)),
           ExtRegistry.get(name) == :error,
-          do: "extension #{inspect(name)}, git: \"https://github.com/jsmestad/#{repo}\""
+          do: "extension #{inspect(name)}, git: \"https://github.com/getminga/#{repo}\""
 
     case installs do
       [] ->
@@ -1536,7 +1536,8 @@ defmodule Minga.Config.Loader do
 
     defaults = [
       Rule.new("*Warnings*", side: :bottom, size: {:percent, 30}, focus: false),
-      Rule.new("*Messages*", side: :bottom, size: {:percent, 25}, focus: false, auto_close: true)
+      Rule.new("*Messages*", side: :bottom, size: {:percent, 25}, focus: false, auto_close: true),
+      Rule.new("*Help*", side: :bottom, size: {:percent, 40}, focus: true)
     ]
 
     Enum.each(defaults, &PopupRegistry.register/1)

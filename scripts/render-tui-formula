@@ -7,7 +7,7 @@ import re
 import stat
 from pathlib import Path
 
-REPOSITORY = "https://github.com/jsmestad/minga"
+REPOSITORY = "https://github.com/getminga/minga"
 ARM64_ASSET = "minga_macos_aarch64.tar.gz"
 DMG_ASSET = "Minga.dmg"
 

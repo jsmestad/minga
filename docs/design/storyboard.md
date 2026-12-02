@@ -4,13 +4,13 @@ Two frontends drift apart one reasonable local decision at a time. Prose specs a
 
 ## Two tracks, one scenario list
 
-**1. The design storyboard (now).** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/jsmestad/minga/blob/main/docs/design/scenarios.toml), each tagged:
+**1. The design storyboard (now).** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml), each tagged:
 
 - **designed**: a design board exists and follows these rules;
 - **existing-only**: the screen exists in the app but has not been redesigned;
 - **missing**: no design and no implementation.
 
-Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/jsmestad/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
+Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/getminga/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
 
 **2. The storyboard factory (after design tokens).** The same scenario ids become fixtures that build editor state through the BEAM. The macOS harness renders that state offscreen, and the Go TUI renders it to ANSI and then to an image. CI publishes a page with both frontends' renders and a visual diff against `main`.
 
@@ -39,7 +39,7 @@ A random key-walk property test runs on top: it presses keys from the current sc
 
 ## Running the inventory checks
 
-The inventory lives in [`scenarios.toml`](https://github.com/jsmestad/minga/blob/main/docs/design/scenarios.toml). Three scripts in [`design/tools/storyboard/`](https://github.com/jsmestad/minga/tree/main/design/tools/storyboard) read it. They need Python 3.11 or newer and no packages.
+The inventory lives in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml). Three scripts in [`design/tools/storyboard/`](https://github.com/getminga/minga/tree/main/design/tools/storyboard) read it. They need Python 3.11 or newer and no packages.
 
 ```bash
 python3 design/tools/storyboard/check.py
@@ -125,9 +125,9 @@ The factory's semantic checks prove what a frame says. Renders prove what each f
 
 **The editor grid on macOS.** The BEAM lays out in the rows and columns the frontend reports (ADR-0001), so each macOS window size has its grid in `test/storyboard/macos_geometry.json`. The macOS renderer measures its own row fit and fails with the measured grid when the file disagrees, for example after a chrome change moves the editor's edges. Chrome around the editor changes that grid: the project home (`empty_state`) draws no tab bar or breadcrumb, so both frontends report a larger grid there (the TUI computes its home grid: one header row at every width); on macOS the file tree and Git status are a native sidebar beside the editor, and the tasks drawer, and the minibuffer prompt under it, are native views below it. Each window's `chrome_grid` maps the grid-changing chrome open at a scenario's reached frame, joined with `+` (`file_tree`, `git_status`, `tasks_drawer`, `tasks_drawer+minibuffer`), to the grid the window reports then, as `{"rows": 31}` or `{"cols": 125, "rows": 38}`; `cols` defaults to the window's columns. Once a scenario is reached, the capture resizes the editor to that grid, as the frontend's report does in production. A scenario that shows chrome a frontend draws natively beside or below the editor without an entry fails `render_geometry_test.exs`, which names the key to add.
 
-**Baselines.** Main's renders are the baseline. Nearly every pull request changes the UI on purpose, so CI does not fail a change for being a change; it fails a change nobody explained. No pull request commits a baseline. After a pull request merges, the CI run on `main` records that run's renders as the `storyboard-baselines` artifact, with the commit that drew them, and the next pull request compares with them. A frontend that run did not draw keeps the previous frames, because CI draws a frontend whenever one of its inputs changes. The nightly run draws every macOS frame and records them too, so a change in the macOS runner's fonts lands on `main`, not on the next pull request.
+**Baselines.** Main's renders are the baseline. Nearly every pull request changes the UI on purpose, so CI does not fail a change for being a change; it fails a change nobody explained. No pull request commits a baseline. When a pull request goes through the merge queue, the queue's CI run of its commit records that run's renders as the `storyboard-baselines` artifact, with the commit that drew them, and the next pull request compares with them. That commit is the exact commit `main` fast-forwards to, so `main`'s own run of it normally skips the suite and records nothing. A commit that reaches `main` any other way, or a push that changes a dependency or toolchain file whose cache only `main` saves, gets the full run on `main`, which records it. A frontend that run did not draw keeps the previous frames, because CI draws a frontend whenever one of its inputs changes. The nightly run draws every macOS frame and records them too, so a change in the macOS runner's fonts lands on `main`, not on the next pull request.
 
-A pull request compares with the renders `main` recorded for its base commit. When `main`'s run for that commit is still going, the job waits for it, up to 45 minutes. When it never records (it failed before the renders), the job uses the newest commit before it that did, and the summary says so when `main` changed a UI path in between.
+A pull request compares with the renders recorded for its base commit. When the run that records them (the merge queue's or `main`'s) is still going, the job waits for it, up to 45 minutes. `renders.py` only trusts a recording for a commit on the base commit's first-parent history, so a merge group that never lands is never a baseline. When it never records (it failed before the renders), the job uses the newest commit before it that did, and the summary says so when `main` changed a UI path in between.
 
 **Render changes.** A pull request lists every scenario it changes in its description, with the reason, under a `Render changes` heading:
 
@@ -140,6 +140,8 @@ A pull request compares with the renders `main` recorded for its base commit. Wh
 ```
 
 An id may be a pattern, such as `agent.*`. A scenario that changed on one frontend only says which, with its reason on the same line: `(macos only)` or `(tui only)`. A pull request that changes no render says `None.` or leaves the section out. The job reads the description when it runs, so after editing it, rerun the **Storyboard renders** job; nothing else needs to run again.
+
+In the merge queue, a queued group is judged by the same rules. Its renders carry every pull request queued ahead of it as well as its own, so the job reads the current description of each pull request in the group (`renders.py describe-merge-group`) and compares with the renders recorded for the group's base commit, which may be the group queued ahead of it. A merge group that passes records its renders as its commit's baseline.
 
 **What fails.** The **Storyboard renders** job passes an explained change on its first run and fails when:
 
@@ -177,7 +179,7 @@ python3 design/tools/storyboard/renders.py page          # _build/storyboard/pag
 
 Hard gates decide whether a pull request merges: the semantic checks, the conformance transcripts, the snapshots, the render rules and the layout audit. Visual review catches what they cannot, and never blocks. It is a look-back, not a per-PR step: when the owner asks, or after the last pull request of a major ticket merges, two independent reviewer agents check what shipped against each scenario's board and polish against [anatomy.md](anatomy.md), using the fixed [rubric](visual_rubric.md); a polish critic then runs once. Their verdicts are posted on the pull request as one "Visual review" comment with the number of changed scenarios reviewed. Each finding is fixed in that pull request or dropped; nothing is filed as a follow-up.
 
-CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/jsmestad/minga/blob/main/docs/recipes/visual-review.md).
+CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md).
 
 ## Journey strips
 
@@ -197,7 +199,7 @@ A broken step fails CI; reviewers read the strip frame by frame on both frontend
 The factory depends on the frontends drawing from the same vocabulary, so the vocabulary becomes generated code before the factory exists:
 
 - **Design tokens** in one file, generated by `mix codegen` into Swift, Go and Elixir: colour roles, the six state words and their five shapes (glyph, word, colour, terminal glyph, accessibility label), twist variants, and voice strings. A guardrail test rejects hard-coded colours outside the generated files.
-- **Marks** as source assets in [`marks/`](https://github.com/jsmestad/minga/tree/main/docs/design/marks), consumed by the macOS asset catalog and mapped to terminal glyphs in the tokens.
+- **Marks** as source assets in [`marks/`](https://github.com/getminga/minga/tree/main/docs/design/marks), consumed by the macOS asset catalog and mapped to terminal glyphs in the tokens.
 - **Keys** stay in the keymap code. `keys.md` and the which-key layout become generated from the scope tries, with tests for the rules in [keys.md](keys.md#rules).
 - **Ordering decisions** move to the semantic model. For example, the BEAM sends modeline segments with priorities, and a frontend only drops the lowest priorities to fit its width, the same split as [ADR-0001](../adr/0001-frontend-owns-row-fit.md).
 

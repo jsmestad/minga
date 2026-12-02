@@ -10,6 +10,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Buffer
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Buffer.Syntax
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Keys
@@ -111,6 +112,10 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
+  `:terminal_report` supplies terminal capability entries through the editor's frontend input route.
+
+  `:options` applies scenario-specific config to a private options server before the editor starts.
+
   `:open` (default false) opens the start file with `1` and waits for its syntax before the first key, for key paths that need the parser's folds or text objects on their first key.
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
@@ -148,7 +153,7 @@ defmodule Minga.Test.Storyboard.Session do
         restored_opts(Keyword.get(opts, :restored, false), root, file) ++
         Keyword.merge(conversation_opts, Keyword.take(opts, [:agent_task_clock]))
 
-    {theme_opts, theme_children} = theme_opts(Keyword.get(opts, :theme))
+    {option_opts, option_children} = fixture_options(opts)
 
     {project_opts, project_children} =
       project_opts(
@@ -162,7 +167,7 @@ defmodule Minga.Test.Storyboard.Session do
         content || File.read!(file),
         editor_opts ++
           Keyword.take(opts, [:capabilities, :agent_provider_module]) ++
-          theme_opts ++ project_opts
+          option_opts ++ project_opts
       )
 
     relay = start_relay(ctx, parser)
@@ -172,6 +177,13 @@ defmodule Minga.Test.Storyboard.Session do
     # Outside a project nothing restores at start; the saved session waits for the project to be opened.
     await_restore!(ctx, place != :outside and restored?)
     settle_highlights(ctx, parser)
+
+    if entries = Keyword.get(opts, :terminal_report) do
+      report = MingaEditor.Frontend.TerminalReport.new(entries)
+      send(ctx.editor, {:minga_input, {:terminal_report, report}})
+      :sys.get_state(ctx.editor)
+    end
+
     seed_tasks(ctx, Keyword.get(opts, :tasks, []))
     install_git_status(ctx, root, Keyword.get(opts, :git_status))
     peek_parent = start_conversation(ctx, parser, file, Keyword.get(opts, :conversation))
@@ -185,7 +197,7 @@ defmodule Minga.Test.Storyboard.Session do
       parser: parser,
       peek_parent: peek_parent,
       staged: staged,
-      children: [relay | theme_children ++ project_children ++ conversation_children]
+      children: [relay | option_children ++ project_children ++ conversation_children]
     }
 
     session = seed_review(session, Keyword.get(opts, :review_edits, []))
@@ -1291,9 +1303,14 @@ defmodule Minga.Test.Storyboard.Session do
     end
   end
 
-  @doc "Waits for the headless frontend to show the frame the capture will measure."
+  @doc """
+  Waits for the headless frontend to show the frame the capture will measure.
+
+  Every file on screen must be highlighted from its current text first: an edit made after the last settle (the scripted agent's review edits, a key) is reparsed asynchronously, so without this wait the edited lines are sometimes captured without syntax.
+  """
   @spec await_frame(t()) :: t()
-  def await_frame(%__MODULE__{ctx: ctx} = session) do
+  def await_frame(%__MODULE__{ctx: ctx, parser: parser} = session) do
+    settle_highlights(ctx, parser)
     await_rendered!(ctx)
     session
   end
@@ -1339,7 +1356,7 @@ defmodule Minga.Test.Storyboard.Session do
   defp syntax_span_count(%MingaEditor.UI.Highlight{} = highlight) do
     highlight
     |> MingaEditor.UI.Highlight.syntax()
-    |> Minga.Buffer.Syntax.line_store()
+    |> Syntax.line_store()
     |> span_count()
   end
 
@@ -1433,6 +1450,7 @@ defmodule Minga.Test.Storyboard.Session do
     |> with_resident_transcript(state)
     |> Model.from_ui(state.appearance.theme)
     |> Model.observe_review(review_text(state))
+    |> Model.observe_help(help_text(state))
     |> Model.observe_window(committed_window(ctx, state))
   end
 
@@ -1467,6 +1485,12 @@ defmodule Minga.Test.Storyboard.Session do
       _no_committed_buffer_window -> nil
     end
   end
+
+  @spec help_text(MingaEditor.State.t()) :: String.t() | nil
+  defp help_text(%{workspace: %{buffers: %{help: pid, active: pid}}}) when is_pid(pid),
+    do: Buffer.content(pid)
+
+  defp help_text(_state), do: nil
 
   @spec review_text(MingaEditor.State.t()) :: String.t() | nil
   defp review_text(state) do
@@ -1757,17 +1781,45 @@ defmodule Minga.Test.Storyboard.Session do
           state.workspace.buffers.active
       end
 
-    case Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer)) do
-      :unsupported ->
-        true
+    focused_highlighted?(state, buffer) and
+      Enum.all?(MingaEditor.HighlightSync.shown_buffers(state), &highlight_current?(state, &1))
+  end
 
-      {:ok, _language} ->
-        highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+  # The focused file shows spans, so a scenario never passes on a parse that applied none.
+  @spec focused_highlighted?(MingaEditor.State.t(), pid()) :: boolean()
+  defp focused_highlighted?(state, buffer) do
+    not grammar?(buffer) or
+      MingaEditor.UI.Highlight.has_line_spans?(
+        MingaEditor.HighlightSync.get_highlight(state, buffer)
+      )
+  end
 
-        MingaEditor.UI.Highlight.has_line_spans?(highlight) and
-          MingaEditor.UI.Highlight.parse_settled?(highlight)
+  # A buffer's highlights are current when its newest parse is complete and read the buffer's text as it is now.
+  # A settled parse of older text is not enough: after an edit (a scripted agent's review edits, a key) the old parse
+  # stays settled until the reparse arrives, and the frame would show the edited lines without syntax.
+  @spec highlight_current?(MingaEditor.State.t(), pid()) :: boolean()
+  defp highlight_current?(state, buffer) do
+    if grammar?(buffer) do
+      highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+      {_version, sequence} = Buffer.sync_revision(buffer)
+
+      MingaEditor.UI.Highlight.parse_settled?(highlight) and
+        match?(
+          {_, _, parsed} when parsed >= sequence,
+          Syntax.parse(MingaEditor.UI.Highlight.syntax(highlight))
+        )
+    else
+      true
     end
   end
+
+  @spec grammar?(pid()) :: boolean()
+  defp grammar?(buffer),
+    do:
+      match?(
+        {:ok, _language},
+        Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer))
+      )
 
   # The relay is a supervised child of the test, stopped with the session.
   @spec start_relay(EditorCase.editor_ctx(), GenServer.server()) :: term()
@@ -1782,12 +1834,17 @@ defmodule Minga.Test.Storyboard.Session do
     id
   end
 
-  # A private options server carries the theme, so concurrent sessions never share a theme through the global one.
-  # Returns the editor options and the child ids `stop/1` stops.
-  @spec theme_opts(atom() | nil) :: {keyword(), [term()]}
-  defp theme_opts(nil), do: {[], []}
+  @spec fixture_options(keyword()) :: {keyword(), [term()]}
+  defp fixture_options(opts) do
+    values = Keyword.get(opts, :options, [])
+    theme = Keyword.get(opts, :theme)
+    start_options(if theme, do: Keyword.put(values, :theme, theme), else: values)
+  end
 
-  defp theme_opts(theme) when is_atom(theme) do
+  @spec start_options(keyword()) :: {keyword(), [term()]}
+  defp start_options([]), do: {[], []}
+
+  defp start_options(values) do
     events = :"minga_storyboard_events_#{System.unique_integer([:positive])}"
     ExUnit.Callbacks.start_supervised!({Minga.Events, name: events}, id: events)
     options_id = {:storyboard_options, events}
@@ -1798,7 +1855,10 @@ defmodule Minga.Test.Storyboard.Session do
         id: options_id
       )
 
-    {:ok, _theme} = Minga.Config.Options.set(options, :theme, theme)
+    Enum.each(values, fn {key, value} ->
+      {:ok, _configured} = Minga.Config.Options.set(options, key, value)
+    end)
+
     {[events_registry: events, options_server: options], [options_id, events]}
   end
 

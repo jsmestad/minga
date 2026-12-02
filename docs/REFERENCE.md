@@ -76,6 +76,7 @@ The architecture decision records (ADRs) say why Minga is built the way it is, o
 
 - **Core runtime:** [ADR-0001](adr/0001-frontend-owns-row-fit.md) (Client Viewport Rows) · [ADR-0002](adr/0002-editor-state-transitions-have-explicit-owners.md) (Explicit State Owners) · [ADR-0003](adr/0003-extension-code-updates-require-a-new-vm-generation.md) (Extension Reloads) · [ADR-0004](adr/0004-products-are-root-applets-over-a-fixed-engine.md) (Task Workflows) · [ADR-0005](adr/0005-frontend-owns-immediate-ui-feedback.md) (Immediate UI Feedback)
 - **UI, keys and terminal:** [ADR-0006](adr/0006-the-spine.md) (The Spine) · [ADR-0007](adr/0007-cua-is-a-key-profile.md) (CUA Key Profile) · [ADR-0008](adr/0008-terminal-engine.md) (Terminal Engine)
+- **Minga's edits:** [ADR-0012](adr/0012-live-edits.md) (Live Edits)
 
 ## Release History
 
@@ -83,7 +84,7 @@ The architecture decision records (ADRs) say why Minga is built the way it is, o
 
 ## Contributor Docs
 
-Docs for people working on Minga itself are not published here. They live in the repository, and the [Contributing Guide](https://github.com/jsmestad/minga/blob/main/CONTRIBUTING.md) is their index. It links to:
+Docs for people working on Minga itself are not published here. They live in the repository, and the [Contributing Guide](https://github.com/getminga/minga/blob/main/CONTRIBUTING.md) is their index. It links to:
 
 - Performance gates (`docs/PERFORMANCE.md`)
 - Snapshot testing (`docs/SNAPSHOT_TESTING.md`)

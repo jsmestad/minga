@@ -10,9 +10,9 @@ Usage, from the repository root:
       macOS only. Builds PreviewHost and draws every macOS transcript in DIR/transcripts to DIR/renders
       (a PNG for people and an accessibility export that the comparison reads).
   python3 design/tools/storyboard/renders.py baseline [--ref REF] [--dest DIR] [--wait MINUTES]
-      Fetches the baseline for REF (default origin/main): the renders main's CI run recorded for REF's newest commit
-      that has them (the storyboard-baselines artifact, through `gh`). --wait keeps polling while main's CI run for
-      REF itself is still going. Writes DIR (default _build/storyboard-baseline).
+      Fetches the baseline for REF (default origin/main): the renders recorded for REF's newest commit that has them
+      (the storyboard-baselines artifact, through `gh`), by the merge queue's CI run of that commit or main's. --wait
+      keeps polling while such a run for REF itself is still going. Writes DIR (default _build/storyboard-baseline).
   python3 design/tools/storyboard/renders.py diff [--out DIR] [--baseline DIR] [--base REF] [--frontends tui,macos]
                                                   [--description FILE] [--check]
       Compares the renders with the baseline and lists the changed scenarios. With --description (a pull request
@@ -25,13 +25,17 @@ Usage, from the repository root:
       in rows and frontends in columns, and the journeys as frame strips.
   python3 design/tools/storyboard/renders.py record [--out DIR] [--baseline DIR] --dest DIR --commit SHA
                                                     [--frontends tui,macos]
-      Main's CI only. Writes this run's renders as the next baseline; a frontend the run did not draw keeps the
-      previous baseline's frames.
+      Main's and the merge queue's CI only. Writes this run's renders as the next baseline; a frontend the run did not
+      draw keeps the previous baseline's frames.
   python3 design/tools/storyboard/renders.py comment [--out DIR] --pr N --page URL --run-url URL
       Posts or updates the pull request's one Storyboard renders comment, which links the before-and-after page.
+  python3 design/tools/storyboard/renders.py describe-merge-group --base SHA --head-ref REF --dest FILE
+      Merge queue CI only. Writes the current descriptions of every pull request in the merge group, each under its own
+      heading, so `diff --description FILE` judges the group by the same rules as a pull request.
 
-Baselines are never committed. Main's CI run records its renders as the storyboard-baselines artifact, and a pull
-request compares with the renders of its base commit. Boards are never a diff target.
+Baselines are never committed. The merge queue's CI run of a commit records its renders as the storyboard-baselines
+artifact before the commit lands on main (main's own run records a commit that bypassed the queue), and a pull request
+compares with the renders of its base commit. Boards are never a diff target.
 See docs/design/storyboard.md, "Renders and baselines". Python 3.12+, standard library only; `gh` for `baseline`.
 """
 
@@ -61,7 +65,7 @@ DEFAULT_BASELINE = ROOT / "_build" / "storyboard-baseline"
 BASELINE_ARTIFACT = "storyboard-baselines"
 # The committed baseline store before #4663. A commit from before then is its own baseline.
 LEGACY_BASELINES = "test/storyboard/baselines"
-DEFAULT_REPO = os.environ.get("GITHUB_REPOSITORY", "jsmestad/minga")
+DEFAULT_REPO = os.environ.get("GITHUB_REPOSITORY", "getminga/minga")
 
 # The paths that draw the UI. A pull request whose renders change must touch one of them; otherwise the change is an
 # accident (a dependency bump, an LSP fix, a runtime change) and the Storyboard renders job fails. The editor layer is
@@ -242,8 +246,10 @@ def run_native_tooltip(binary, jobs, env):
 # -- baselines ---------------------------------------------------------------
 #
 # A baseline is a directory of renders, one folder per scenario, with baseline.json naming the commit that drew them.
-# Main's CI run records its renders as the storyboard-baselines artifact; a pull request compares with the baseline of
-# its base commit. Before #4663 the baselines were committed in test/storyboard/baselines, so a base commit that still
+# The merge queue's CI run of a commit records its renders as the storyboard-baselines artifact, and so does main's run
+# of a commit that did not come through the queue; a pull request compares with the baseline of its base commit. A
+# merge group's commit is the exact commit main fast-forwards to, so its recording is main's. One whose group never
+# lands is never on main's first-parent history, which is the only history find_baseline searches. Before #4663 the baselines were committed in test/storyboard/baselines, so a base commit that still
 # has that folder is its own baseline.
 
 
@@ -322,13 +328,24 @@ def gh_api(path):
     return json.loads(result.stdout)
 
 
+MAIN_BRANCH = "main"
+QUEUE_BRANCH_PREFIX = "gh-readonly-queue/main/"
+
+
+def records_main(branch):
+    """Whether a run on this branch records main's renders: main itself, or the merge queue's branch for main."""
+    return branch == MAIN_BRANCH or (branch or "").startswith(QUEUE_BRANCH_PREFIX)
+
+
 def recorded_baselines(repo):
-    """Main's recorded baselines by commit. A pull request's run never records one, and a fork's branch is not main."""
+    """Recorded baselines by commit, from main's runs and the merge queue's. A pull request's run never records one,
+    and a fork's branch is neither."""
     found = {}
     data = gh_api(f"repos/{repo}/actions/artifacts?name={BASELINE_ARTIFACT}&per_page=100")
     for artifact in data.get("artifacts", []):
         run = artifact.get("workflow_run") or {}
-        if artifact.get("expired") or run.get("head_branch") != "main" or run.get("head_repository_id") != run.get("repository_id"):
+        if (artifact.get("expired") or not records_main(run.get("head_branch"))
+                or run.get("head_repository_id") != run.get("repository_id")):
             continue
         sha = run.get("head_sha")
         if sha not in found or artifact["created_at"] > found[sha]["created_at"]:
@@ -336,19 +353,25 @@ def recorded_baselines(repo):
     return found
 
 
-def main_runs(repo, sha):
-    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&event=push&branch=main&per_page=20")
-    return [run for run in data.get("workflow_runs", []) if run.get("name") == "CI"]
+def recording_runs(repo, sha):
+    """The CI runs that may record this commit's renders: main's push runs and the merge queue's runs of it."""
+    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
+    return [run for run in data.get("workflow_runs", [])
+            if run.get("name") == "CI" and run.get("head_sha") == sha
+            and ((run.get("event") == "push" and run.get("head_branch") == MAIN_BRANCH)
+                 or (run.get("event") == "merge_group" and records_main(run.get("head_branch"))))
+            and (run.get("head_repository") or {}).get("id") == (run.get("repository") or {}).get("id")]
 
 
 def ci_running(repo, sha):
-    """Whether main's CI run for this commit is still going, so its renders may still be recorded."""
-    return any(run.get("status") != "completed" for run in main_runs(repo, sha))
+    """Whether a CI run that may record this commit's renders is still going. Main's run of a commit the merge queue
+    tested skips the suite and finishes in minutes; the queue's run recorded the renders before the commit landed."""
+    return any(run.get("status") != "completed" for run in recording_runs(repo, sha))
 
 
 def recorded_for(repo, sha):
-    """The baseline main recorded for one commit, found through its runs: the artifact list holds only the newest."""
-    for run in main_runs(repo, sha):
+    """The baseline recorded for one commit, found through its runs: the artifact list holds only the newest."""
+    for run in recording_runs(repo, sha):
         data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
         for artifact in data.get("artifacts", []):
             if not artifact.get("expired"):
@@ -383,7 +406,7 @@ def download_baseline(repo, artifact, dest):
 
 def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monotonic):
     """The newest baseline on ref's first-parent history: main's recorded renders, or the committed folder of a commit
-    from before #4663. With a wait, keeps polling while main's CI run for ref itself has not recorded yet."""
+    from before #4663. With a wait, keeps polling while a CI run for ref itself has not recorded yet."""
     commits = (git("rev-list", "--first-parent", "--max-count=200", ref) or "").split()
     if not commits:
         raise Failure(f"unknown revision {ref}")
@@ -393,7 +416,7 @@ def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monoto
     recorded = recorded_baselines(repo)
     deadline = clock() + wait_seconds
     while base not in recorded and clock() < deadline and ci_running(repo, base):
-        print(f"waiting for main's CI run of {base[:12]} to record its renders", flush=True)
+        print(f"waiting for the CI run of {base[:12]} to record its renders", flush=True)
         sleep(30)
         recorded = recorded_baselines(repo)
     if base not in recorded:
@@ -750,6 +773,79 @@ def cmd_comment(args):
     return 0
 
 
+# -- merge group -------------------------------------------------------------
+
+# A merge group's head ref: refs/heads/gh-readonly-queue/<branch>/pr-<number>-<base sha>.
+QUEUE_REF = re.compile(r"(?:^|/)gh-readonly-queue/(?P<branch>.+)/pr-(?P<number>\d+)-[0-9a-f]+$")
+
+MERGE_QUEUE_QUERY = """
+query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    mergeQueue(branch: $branch) {
+      entries(first: 100) { nodes { headCommit { oid } pullRequest { number } } }
+    }
+  }
+}
+"""
+
+
+def gh_graphql(query, **variables):
+    command = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for name, value in variables.items():
+        command += ["-f", f"{name}={value}"]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(f"gh api graphql failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def group_commits(base):
+    """The commits the merge queue added on top of base, one or more per pull request in the group."""
+    output = git("rev-list", "--first-parent", f"{base}..HEAD")
+    if output is None:
+        raise Failure(f"cannot list the merge group's commits after {base}")
+    return set(output.split())
+
+
+def merge_group_pull_requests(repo, base, head_ref):
+    """Every pull request whose changes the merge group carries: the one the group was built for, the ones queued ahead
+    of it, and the ones ahead of it that merged while this group ran. A pull request this misses leaves its render
+    changes unlisted, which fails the gate, so a miss is never a silent pass."""
+    match = QUEUE_REF.search(head_ref)
+    if not match:
+        raise Failure(f"{head_ref!r} is not a merge queue ref")
+    numbers = {int(match.group("number"))}
+    commits = group_commits(base)
+    owner, name = repo.split("/", 1)
+    data = gh_graphql(MERGE_QUEUE_QUERY, owner=owner, name=name, branch=match.group("branch"))
+    queue = (((data.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}
+    for entry in queue.get("nodes") or []:
+        if (entry.get("headCommit") or {}).get("oid") in commits and entry.get("pullRequest"):
+            numbers.add(entry["pullRequest"]["number"])
+    # An entry ahead that merged has left the queue; main now holds its merge commit, which this group also carries.
+    for sha in sorted(commits):
+        for pull in gh_api(f"repos/{repo}/commits/{sha}/pulls"):
+            if pull.get("merged_at") and pull.get("merge_commit_sha") in commits:
+                numbers.add(pull["number"])
+    return sorted(numbers)
+
+
+def merge_group_description(repo, numbers):
+    """Each description under its own heading, so a Render changes section never runs on into the next one."""
+    parts = []
+    for number in numbers:
+        body = gh_api(f"repos/{repo}/pulls/{number}").get("body") or ""
+        parts.append(f"# Pull request #{number}\n\n{body.rstrip()}\n")
+    return "\n".join(parts)
+
+
+def cmd_describe_merge_group(args):
+    numbers = merge_group_pull_requests(args.repo, args.base, args.head_ref)
+    args.dest.write_text(merge_group_description(args.repo, numbers))
+    print(f"merge group descriptions: {', '.join(f'#{number}' for number in numbers)}")
+    return 0
+
+
 # -- page --------------------------------------------------------------------
 
 PAGE_CSS = """
@@ -1046,7 +1142,7 @@ def main(argv=None):
     fetch.add_argument("--ref", default="main", help="the commit whose baseline to fetch (default main)")
     fetch.add_argument("--dest", type=Path, default=DEFAULT_BASELINE)
     fetch.add_argument("--wait", type=int, default=0, metavar="MINUTES",
-                       help="poll this long while main's CI run for REF has not recorded its renders yet")
+                       help="poll this long while a CI run for REF has not recorded its renders yet")
     fetch.add_argument("--repo", default=DEFAULT_REPO)
     fetch.add_argument("--github-output", default=None)
     diff = add("diff")
@@ -1073,13 +1169,19 @@ def main(argv=None):
     record.add_argument("--dest", type=Path, required=True)
     record.add_argument("--commit", required=True)
     record.add_argument("--frontends", default="tui,macos", help="the frontends this run drew")
+    group = add("describe-merge-group")
+    group.add_argument("--base", required=True, help="the merge group's base revision")
+    group.add_argument("--head-ref", required=True, help="the merge group's gh-readonly-queue head ref")
+    group.add_argument("--dest", type=Path, required=True)
+    group.add_argument("--repo", default=DEFAULT_REPO)
     args = parser.parse_args(argv)
     args.out = args.out.resolve()
     for name in ("baseline", "dest"):
         if isinstance(getattr(args, name, None), Path):
             setattr(args, name, getattr(args, name).resolve())
     handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "diff": cmd_diff,
-                "page": cmd_page, "record": cmd_record, "comment": cmd_comment}
+                "page": cmd_page, "record": cmd_record, "comment": cmd_comment,
+                "describe-merge-group": cmd_describe_merge_group}
     try:
         return handlers[args.command](args) or 0
     except Failure as error:

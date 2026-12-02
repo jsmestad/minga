@@ -47,7 +47,7 @@ defmodule Minga.MixProject do
 
       # Docs
       name: "Minga",
-      source_url: "https://github.com/jsmestad/minga",
+      source_url: "https://github.com/getminga/minga",
       homepage_url: docs_homepage_url(),
       docs: docs()
     ]
@@ -125,7 +125,8 @@ defmodule Minga.MixProject do
         "docs/adr/0008-terminal-engine.md",
         "docs/adr/0009-one-modeline-and-window-labels.md",
         "docs/adr/0010-runs.md",
-        "docs/adr/0011-buffer-drawers.md"
+        "docs/adr/0011-buffer-drawers.md",
+        "docs/adr/0012-live-edits.md"
       ],
       # The sidebar reads in task order. docs/REFERENCE.md lists the same groups, with the Changelog at the end.
       groups_for_extras: [
@@ -181,7 +182,8 @@ defmodule Minga.MixProject do
           "docs/adr/0008-terminal-engine.md",
           "docs/adr/0009-one-modeline-and-window-labels.md",
           "docs/adr/0010-runs.md",
-          "docs/adr/0011-buffer-drawers.md"
+          "docs/adr/0011-buffer-drawers.md",
+          "docs/adr/0012-live-edits.md"
         ]
       ],
       before_closing_head_tag: %{
@@ -269,7 +271,7 @@ defmodule Minga.MixProject do
           <a href="#{prefix}/architecture">Architecture</a>
           <a href="#{prefix}/extending">Extending</a>
           <a href="#{docs_href}" aria-current="page">Reference</a>
-          <a href="https://github.com/jsmestad/minga">GitHub</a>
+          <a href="https://github.com/getminga/minga">GitHub</a>
         </nav>
         <div class="minga-topbar-controls">
           <button type="button" class="minga-theme-btn" data-minga-theme-toggle aria-label="Toggle color theme">Light</button>
@@ -560,14 +562,14 @@ defmodule Minga.MixProject do
     [
       "app.assemble": build_task(Mix.Tasks.App.Assemble, ~w(mix/tasks/app.assemble.ex)),
       codegen: [
-        "deps.loadpaths",
+        &load_toml/1,
         build_task(
           Mix.Tasks.Codegen,
           protocol ++ language ++ ~w(mix/design_token_generator.ex mix/tasks/codegen.ex)
         )
       ],
       "protocol.gen": [
-        "deps.loadpaths",
+        &load_toml/1,
         build_task(Mix.Tasks.Protocol.Gen, protocol ++ ~w(mix/tasks/protocol.gen.ex))
       ],
       "language_aliases.gen":
@@ -605,6 +607,25 @@ defmodule Minga.MixProject do
           dialyzer ++ ~w(mix/tasks/dialyzer.incremental.clean.ex)
         )
     ]
+  end
+
+  # The generators need only the toml dependency, and it must be loadable before their files are required.
+  # Plain `deps.loadpaths` would compile every dependency, which costs minutes in a fresh checkout.
+  # So this loads the fetched deps' paths without compiling them (the lock is still checked),
+  # then compiles toml alone if it has not been built.
+  # Both tasks are re-enabled so a later compile in the same Mix run, as in `mix app.assemble`, still builds every dep.
+  defp load_toml(_args) do
+    if not Code.ensure_loaded?(Toml) do
+      run_reenabled("deps.loadpaths", ["--no-compile", "--no-listeners"])
+      if not Code.ensure_loaded?(Toml), do: run_reenabled("deps.compile", ["toml"])
+    end
+
+    :ok
+  end
+
+  defp run_reenabled(task, args) do
+    Mix.Task.run(task, args)
+    Mix.Task.reenable(task)
   end
 
   defp build_task(module, paths) do

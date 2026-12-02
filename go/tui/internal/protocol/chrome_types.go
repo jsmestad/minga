@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/jsmestad/minga/go/tui/internal/generated"
+import "github.com/getminga/minga/go/tui/internal/generated"
 
 type TabBar struct {
 	ActiveIndex byte

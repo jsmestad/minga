@@ -229,24 +229,19 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
 
     /// Layout schedules asynchronous offscreen rendering and drawable-copy completion.
     /// Observe the same strict postcondition until it is published, not for a fixed delay.
+    /// Each poll asks for another draw, because the fixture's single frame has no successor to repair a presentation Core Animation never reported.
     private func waitForCanonicalAgentPromptPresentation(_ state: AppState) async -> Bool {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !Task.isCancelled, clock.now < deadline {
-            if let editor = state.editorNSView,
-               editor.agentPromptPlacement != nil,
-               let visible = editor.dispatcher.visibleEditorPresentation,
-               let pane = visible.textLayout?.panes.first(where: { $0.windowID == 65534 }),
-               visible.snapshot.metadata.textPresentations[65534] == pane.presentationID {
-                return true
+        await PreviewSnapshotPolicy.waitForPresentation(
+            timeout: .seconds(5),
+            requestFrame: { state.editorNSView?.renderFrame() },
+            isPresented: {
+                guard let editor = state.editorNSView,
+                      editor.agentPromptPlacement != nil,
+                      let visible = editor.dispatcher.visibleEditorPresentation,
+                      let pane = visible.textLayout?.panes.first(where: { $0.windowID == 65534 }) else { return false }
+                return visible.snapshot.metadata.textPresentations[65534] == pane.presentationID
             }
-            do {
-                try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(16))))
-            } catch {
-                return false
-            }
-        }
-        return false
+        )
     }
 
     /// Require three identical compositor frames after layout, rather than

@@ -478,7 +478,7 @@ option :heading_bullets, :string_list,
 **User configuration** (in `config.exs`, grouped under the extension):
 
 ```elixir
-extension :minga_org, git: "https://github.com/jsmestad/minga-org",
+extension :minga_org, git: "https://github.com/getminga/minga-org",
   conceal: false,
   pretty_bullets: true,
   heading_bullets: ["•", "◦"]
@@ -1154,4 +1154,4 @@ for {_mode, _keys, _cmd, _desc, opts} <- Keybindings.binding_definitions() do
 end
 ```
 
-See [minga-org](https://github.com/jsmestad/minga-org) for a complete real-world example of this architecture.
+See [minga-org](https://github.com/getminga/minga-org) for a complete real-world example of this architecture.
