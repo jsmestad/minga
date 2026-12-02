@@ -28,9 +28,42 @@ env:
       && '' || '--quarantine-native-tooltip' }}
 
 jobs:
+  # A push the merge queue fast-forwarded main to lands only commits whose merge_group run already passed every job here
+  # and recorded their storyboard renders, so main's run skips the suite and keeps the docs deploy and the dependency
+  # cache main saves for every branch. Every other push (an admin bypass, a direct push, a .tool-versions, mix.exs or
+  # mix.lock change, or one this job cannot judge) runs it all. Skipped on other events; each root job runs unless this reports
+  # tested=true, so a failure here is a full run.
+  queue-tested:
+    name: Detect a merge-queue-tested push
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.detect.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a successful merge queue run for every pushed commit
+        id: detect
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 scripts/queue_tested_push.py --repo "$GITHUB_REPOSITORY" --before "$BEFORE_SHA" --head "$GITHUB_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
   # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
   changes:
     name: Detect affected jobs
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -246,8 +279,9 @@ jobs:
 
           recovery = required(RECOVERY)
           decisions = {
-              # Keep native correctness on every main push; only the expensive proofs are selective there.
-              "swift": event == "push" or recovery or required(SWIFT),
+              # Keep native correctness on every commit that lands on main; only the expensive proofs are selective there.
+              # A queued commit gets it in its merge group, because main's run of a queue-tested push skips the suite.
+              "swift": event in ("push", "merge_group") or recovery or required(SWIFT),
               "swift_performance": required(SWIFT_PERFORMANCE),
               "macos_render": required(STORYBOARD),
               "recovery": recovery,
@@ -264,6 +298,8 @@ jobs:
 
   lint:
     name: Lint & Format
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       # Lint does not exercise the Go renderer; skip its build so this job
@@ -300,6 +336,9 @@ jobs:
       - name: Check development profile isolation
         run: python3 -m unittest discover -s test/scripts -p dev_profile_test.py
 
+      - name: Check the merge-queue push detector
+        run: python3 -m unittest discover -s test/scripts -p queue_tested_push_test.py
+
       - name: Check storyboard flow invariants
         run: python3 design/tools/storyboard/check.py
 
@@ -316,6 +355,8 @@ jobs:
 
   elixir-conformance:
     name: Elixir conformance and render gates
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       # The Elixir suite does not exercise the Go renderer binary; the
@@ -341,7 +382,8 @@ jobs:
         run: mix deps.loadpaths
 
       # Only the main-branch test job writes this cache, before any Minga code is compiled.
-      - name: Save compiled Linux test dependencies
+      - &save-linux-test-deps
+        name: Save compiled Linux test dependencies
         if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: *linux-test-deps-cache
@@ -382,6 +424,8 @@ jobs:
 
   elixir-native-support:
     name: Build Linux Elixir test artifacts
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
@@ -425,6 +469,8 @@ jobs:
   elixir-partition-1:
     name: Elixir partition 1
     needs: elixir-native-support
+    # Explicit: a job with no if is skipped when any job up its chain was skipped, and queue-tested is skipped off main.
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '1'
@@ -432,6 +478,7 @@ jobs:
   elixir-partition-2:
     name: Elixir partition 2
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '2'
@@ -439,6 +486,7 @@ jobs:
   elixir-partition-3:
     name: Elixir partition 3
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '3'
@@ -446,6 +494,7 @@ jobs:
   elixir-partition-4:
     name: Elixir partition 4
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: '4'
@@ -453,6 +502,7 @@ jobs:
   elixir-isolated:
     name: Isolated Elixir checks
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: isolated
@@ -460,6 +510,7 @@ jobs:
   elixir-highlight:
     name: Highlight pipeline benchmark
     needs: elixir-native-support
+    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
       lane: highlight
@@ -476,8 +527,9 @@ jobs:
       - elixir-partition-4
       - elixir-isolated
       - elixir-highlight
+      - queue-tested
     # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
-    if: ${{ always() }}
+    if: ${{ always() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -495,6 +547,8 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
+          # The queue detector only decides whether this run tests at all; it is skipped off main.
+          needs.pop("queue-tested", None)
           failed = {job: data["result"] for job, data in needs.items() if data["result"] != "success"}
           if failed:
               sys.exit(f"Elixir checks did not pass: {failed}")
@@ -511,6 +565,8 @@ jobs:
     name: Storyboard (Elixir)
     runs-on: ubuntu-latest
     needs: [changes]
+    # Explicit: a job with no if is skipped when any job up its chain was skipped, and queue-tested is skipped off main.
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -672,10 +728,10 @@ jobs:
     # A merge group is judged by the same rules against the descriptions of every pull request in the group, because its
     # renders carry the changes of the pull requests queued ahead of this one too.
     name: Storyboard renders
-    needs: [changes, storyboard, storyboard-macos]
-    if: ${{ !cancelled() }}
+    needs: [queue-tested, changes, storyboard, storyboard-macos]
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    # Main's run for the base revision usually records first; the wait below covers the rest.
+    # The run that recorded the base revision (the merge queue's or main's) usually finished first; the wait covers the rest.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -802,16 +858,22 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --diff-status "$DIFF" --audit-status "$AUDIT"
 
       # Main records whenever every render exists, even with an audit finding, so the next pull request compares with
-      # what main really draws. A frontend this run did not draw keeps the previous frames. A merge group never records:
-      # main's push run for the merged revision does.
+      # what main really draws. A frontend this run did not draw keeps the previous frames. A merge group records too:
+      # its commit is the exact commit main fast-forwards to, and main's run of a queue-tested push skips this job.
+      # renders.py trusts a recording only for a commit on the base's first-parent history, so a group that never
+      # lands is never anyone's baseline.
       - name: Record this run's renders as main's baseline
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.diff.outputs.status == '0'
+        if: >-
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group') &&
+          steps.diff.outputs.status == '0'
         run: |
           python3 design/tools/storyboard/renders.py record --out "$RUNNER_TEMP/storyboard" --baseline "$RUNNER_TEMP/baseline" \
             --dest "$RUNNER_TEMP/next-baseline" --commit "$GITHUB_SHA" --frontends "$FRONTENDS"
 
       - name: Publish main's baseline
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.diff.outputs.status == '0'
+        if: >-
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group') &&
+          steps.diff.outputs.status == '0'
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-baselines
@@ -830,6 +892,8 @@ jobs:
 
   test-extensions:
     name: Test (Extension SDK and GitExtended)
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       # Keep the workspace root free of mix.exs while setup-beam installs Hex.
@@ -884,6 +948,8 @@ jobs:
 
   keystroke-latency-baseline:
     name: Keystroke Latency Baseline
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     # Symmetric same-runner A/B latency gate. The reusable runner alternates
     # base→HEAD and HEAD→base rounds, warms both revisions through the same
@@ -942,6 +1008,8 @@ jobs:
 
   conformance:
     name: Neovim Conformance
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -973,6 +1041,8 @@ jobs:
 
   test-zig:
     name: Test (Zig)
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -989,8 +1059,10 @@ jobs:
 
   test-go-tui:
     name: Test (Go TUI)
-    needs: test
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') }}
+    needs: [queue-tested, test]
+    if: >-
+      ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' &&
+        (github.event_name == 'push' || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1097,10 +1169,10 @@ jobs:
     # Preserve the required check name and require both Swift lanes or an explicit negative decision for each.
     name: Swift (macOS GUI)
     # !cancelled(), not always(): a run cancelled by a newer push must finish at once. always() queued this job for a runner after cancellation, and the newer run waited for it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     permissions: {}
-    needs: [changes, swift-tests, swift-performance]
+    needs: [queue-tested, changes, swift-tests, swift-performance]
     steps:
       - name: Require Swift correctness and performance
         env:
@@ -1123,8 +1195,10 @@ jobs:
 
   swift-integration:
     name: Swift Protocol Integration
-    needs: [changes, swift-tests]
-    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
+    needs: [queue-tested, changes, swift-tests]
+    if: >-
+      ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' &&
+        !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -1142,6 +1216,8 @@ jobs:
 
   dialyzer:
     name: Dialyzer
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     # A warm run takes about 5 to 8 minutes; a cold PLT build adds the OTP, Elixir, and dependency PLTs. The bound turns a hang into an explicit timeout.
     timeout-minutes: 40
@@ -1253,11 +1329,13 @@ jobs:
   ci-gate:
     name: CI gate
     # !cancelled(), not always(): a run cancelled by a newer push must finish at once. always() queued this job for a runner after cancellation, and the newer run waited for it.
-    if: ${{ !cancelled() }}
+    # A push of queue-tested commits skips the gate with the suite; the merge queue's run already passed it.
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     permissions: {}
     # Swift and Storyboard aggregate their own lanes; docs deploys only on main.
     needs:
+      - queue-tested
       - changes
       - chrome-preview-gate
       - lint
@@ -1286,6 +1364,8 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
+          # The queue detector only decides whether this run tests at all; it is skipped off main.
+          needs.pop("queue-tested", None)
           changes = needs["changes"]
           # Pull requests and merge groups both require the Chrome preview decision.
           reviewed_change = os.environ["GITHUB_EVENT_NAME"] in ("pull_request", "merge_group")
@@ -1312,6 +1392,33 @@ jobs:
               sys.exit(1)
           print("Every substantive CI job succeeded.")
           PY
+
+  # Every branch restores this cache from main's scope, and a merge queue run's cache is scoped to its temporary branch.
+  # A queue-tested push skips the job that saves it, so this saves it when the push changed its key (mix.exs, config).
+  linux-test-deps-cache:
+    name: Save compiled Linux test dependencies
+    needs: queue-tested
+    if: needs.queue-tested.outputs.tested == 'true'
+    runs-on: ubuntu-latest
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - *linux-deps-platform
+      - *restore-linux-test-deps
+      - uses: erlef/setup-beam@v1
+        if: steps.linux-test-deps.outputs.cache-hit != 'true'
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - name: Fetch and compile test dependencies
+        if: steps.linux-test-deps.outputs.cache-hit != 'true'
+        run: |
+          mix deps.get
+          mix deps.loadpaths
+      - *save-linux-test-deps
 
   # Build and deploy run as separate jobs, as in GitHub's Pages starter workflow. Deploying in the job
   # that uploaded the artifact fails intermittently: the artifact lookup can miss an upload made a second earlier.

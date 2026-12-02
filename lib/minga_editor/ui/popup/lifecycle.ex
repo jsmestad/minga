@@ -182,23 +182,13 @@ defmodule MingaEditor.UI.Popup.Lifecycle do
     cols = state.frontend.terminal_viewport.cols
     popup_window = Window.new(next_id, buffer_pid, rows, cols)
 
-    # Determine split direction from the rule's side
     direction = split_direction(rule.side)
+    order = split_order(rule.side)
+    first_size = first_pane_size(state, direction, order, rule.size)
+    tree = ws.tree || WindowTree.new(previous_active)
 
-    # Determine which window to split and how to arrange the tree.
-    # For bottom/right: the popup goes in the second (right/bottom) position.
-    # For top/left: the popup goes in the first (left/top) position.
-    active_id = ws.active
-    tree = ws.tree || WindowTree.new(active_id)
-
-    case WindowTree.split(tree, active_id, direction, next_id) do
+    case WindowTree.split(tree, previous_active, direction, next_id, order, first_size) do
       {:ok, new_tree} ->
-        # For top/left popups, swap the children so the popup is first
-        new_tree = maybe_swap_children(new_tree, next_id, rule.side)
-
-        # Compute split size
-        new_tree = apply_split_size(new_tree, next_id, rule, state)
-
         # Attach popup metadata to the new window
         active = PopupActive.new(rule, previous_active)
         popup_window = %{popup_window | popup_meta: active}
@@ -346,41 +336,24 @@ defmodule MingaEditor.UI.Popup.Lifecycle do
   defp split_direction(:right), do: :vertical
   defp split_direction(:left), do: :vertical
 
-  @spec maybe_swap_children(WindowTree.t(), Window.id(), Rule.side()) :: WindowTree.t()
-  defp maybe_swap_children({:split, dir, first, second, size}, _popup_id, side)
-       when side in [:top, :left] do
-    {:split, dir, second, first, size}
-  end
+  @spec split_order(Rule.side()) :: :before | :after
+  defp split_order(side) when side in [:top, :left], do: :before
+  defp split_order(_side), do: :after
 
-  defp maybe_swap_children(tree, _popup_id, _side), do: tree
+  @spec first_pane_size(state(), WindowTree.direction(), :before | :after, Rule.size()) ::
+          pos_integer()
+  defp first_pane_size(state, direction, order, size) do
+    layout = Layout.get(state)
 
-  @spec apply_split_size(WindowTree.t(), Window.id(), Rule.t(), state()) :: WindowTree.t()
-  defp apply_split_size({:split, dir, left, right, _size}, _popup_id, rule, state) do
-    total = available_total(dir, state)
-    popup_size = compute_popup_size(rule.size, total)
-
-    # The popup_size is the size of the popup pane. The first child's
-    # size is stored in the tree. For bottom/right popups, the first
-    # child (editor) gets total - popup_size. For top/left, the first
-    # child (popup) gets popup_size directly.
-    first_size =
-      case rule.side do
-        side when side in [:bottom, :right] -> max(total - popup_size, 1)
-        side when side in [:top, :left] -> max(popup_size, 1)
+    {_row, _col, width, height} =
+      case Layout.active_window_layout(layout, state) do
+        %{total: rect} -> rect
+        nil -> layout.editor_area
       end
 
-    {:split, dir, left, right, first_size}
-  end
-
-  @spec available_total(WindowTree.direction(), state()) :: pos_integer()
-  defp available_total(:horizontal, state) do
-    layout = Layout.get(state)
-    elem(layout.editor_area, 3)
-  end
-
-  defp available_total(:vertical, state) do
-    layout = Layout.get(state)
-    elem(layout.editor_area, 2)
+    total = if direction == :vertical, do: max(width - 1, 1), else: height
+    popup_size = compute_popup_size(size, total)
+    if order == :before, do: popup_size, else: max(total - popup_size, 1)
   end
 
   @spec compute_popup_size(Rule.size(), pos_integer()) :: pos_integer()
