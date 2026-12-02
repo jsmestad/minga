@@ -297,7 +297,12 @@ class TeardownTest(unittest.TestCase):
         app = drive.AppProcess(os.getpid())
         app.started = "a different process"
         self.assertFalse(app.alive())
+        sent = []
+        original = drive.os.kill
+        drive.os.kill = lambda pid, signum: sent.append((pid, signum))
+        self.addCleanup(setattr, drive.os, "kill", original)
         app.signal(9)
+        self.assertEqual(sent, [])
 
 if __name__ == "__main__":
     unittest.main()
