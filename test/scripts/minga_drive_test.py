@@ -233,5 +233,41 @@ class DragToolTest(unittest.TestCase):
         self.assertEqual(self.recorder.requests, [{"action": "drag", "from": {"x": 10, "y": 20}, "to": {"row": 2, "col": 3}}])
 
 
+class ExitedAssertionTest(unittest.TestCase):
+    """The script assertion that the app quit by itself waits on the app's process."""
+
+    def reap_instance(self, instance):
+        instance.driven.process.wait()
+
+    def driven_running(self, command):
+        driven = drive.Driven(tempfile.mkdtemp(), tempfile.mkdtemp(), timeout=0.5)
+        driven.process = subprocess.Popen(command)
+        self.addCleanup(self.reap, driven.process)
+        return driven
+
+    def reap(self, process):
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+    def test_an_app_that_quit_holds(self):
+        self.assertIsNone(self.driven_running([sys.executable, "-c", "pass"]).exited())
+
+    def test_an_app_still_running_fails_naming_the_wait(self):
+        driven = self.driven_running([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.assertEqual(driven.exited(), "the app is still running 0 s later")
+
+    def test_an_app_that_failed_names_its_status(self):
+        self.assertEqual(self.driven_running([sys.executable, "-c", "raise SystemExit(3)"]).exited(), "the app exited with status 3")
+
+    def test_the_runner_checks_exited_without_a_capture(self):
+        instance = drive.Instance(1, "quit", [(1, {"action": "launch"}), (2, {"action": "assert", "that": "exited"})], Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), 0.5)
+        instance.driven.start = lambda launch: None
+        instance.driven.process = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(self.reap_instance, instance)
+        instance._run()
+        self.assertEqual((instance.failures, instance.passed), ([], 1))
+
+
 if __name__ == "__main__":
     unittest.main()
