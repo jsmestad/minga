@@ -11,6 +11,7 @@ defmodule MingaAgent.ToolRouter do
   from the caller (stored in session state, captured in tool closures).
   """
 
+  alias Minga.Buffer
   alias MingaAgent.BufferForkStore
   alias MingaAgent.Changeset
   alias MingaAgent.ProjectView
@@ -187,11 +188,11 @@ defmodule MingaAgent.ToolRouter do
   end
 
   defp conditional_mutate_without_fork(%Context{} = context, path, expected, operation, opts) do
-    case Minga.Buffer.pid_for_file(path) do
+    case Buffer.pid_for_file(path) do
       {:ok, buffer} ->
-        :ok = Minga.Buffer.lease(buffer, Keyword.get(opts, :lease_holder, self()))
+        :ok = Buffer.lease(buffer, Keyword.get(opts, :lease_holder, self()))
 
-        Minga.Buffer.conditional_mutate(
+        Buffer.conditional_mutate(
           buffer,
           expected,
           operation,

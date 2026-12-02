@@ -38,14 +38,17 @@ defmodule MingaAgent.ProjectView.Direct do
     root = Path.expand(project_root)
 
     if File.dir?(root) do
-      with {:ok, ref} <-
-             Agent.start_link(fn -> %{modified: MapSet.new(), deleted: MapSet.new()} end) do
+      with {:ok, ref} <- Agent.start_link(&untouched/0) do
         {:ok, ProjectView.new(__MODULE__, root, ref, opts)}
       end
     else
       {:error, {:not_a_directory, root}}
     end
   end
+
+  # No file changed or deleted yet.
+  @spec untouched() :: direct_state()
+  defp untouched, do: %{modified: MapSet.new(), deleted: MapSet.new()}
 
   @impl true
   @spec read_file(ProjectView.t(), String.t()) :: {:ok, binary()} | {:error, term()}
