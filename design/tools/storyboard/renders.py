@@ -772,7 +772,7 @@ query($owner: String!, $name: String!, $branch: String!) {
 def gh_graphql(query, **variables):
     command = ["gh", "api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
-        command += ["-F", f"{name}={value}"]
+        command += ["-f", f"{name}={value}"]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0:
         raise Failure(f"gh api graphql failed: {result.stderr.strip()}")
