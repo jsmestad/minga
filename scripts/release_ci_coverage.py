@@ -43,23 +43,14 @@ def require_coverage(repo, source, run_id, attempt, *, latest=False):
             or job.get("status") != "completed" or job.get("conclusion") != "success"):
         raise ValueError("the exact CI attempt did not pass release coverage")
 
-    if latest and latest_attempt(repo, source) != (run_id, attempt):
-        raise ValueError("release coverage has been superseded")
-
-
-def latest_attempt(repo, source):
-    if not re.fullmatch(r"[0-9a-f]{40}", source):
-        raise ValueError("invalid source SHA")
-    root = f"repos/{repo}/actions"
-    data = api(f"{root}/workflows/ci.yml/runs?branch=main&event=push&head_sha={source}&per_page=100")
-    if data["total_count"] != len(data["workflow_runs"]):
-        raise ValueError("incomplete source CI run inventory")
-    runs = [candidate for candidate in data["workflow_runs"] if run_for_source(candidate, repo, source)]
-    if not runs:
-        raise ValueError("no protected-main push CI for the exact source")
-    newest = max(runs, key=lambda item: item["id"])
-    return newest["id"], newest["run_attempt"]
-
+    if latest:
+        data = api(f"{root}/workflows/ci.yml/runs?branch=main&event=push&head_sha={source}&per_page=100")
+        if data["total_count"] != len(data["workflow_runs"]):
+            raise ValueError("incomplete source CI run inventory")
+        runs = [candidate for candidate in data["workflow_runs"] if run_for_source(candidate, repo, source)]
+        newest = max(runs, key=lambda item: item["id"], default={})
+        if newest.get("id") != run_id or newest.get("run_attempt") != attempt:
+            raise ValueError("release coverage has been superseded")
 
 
 def source_generation(source):
@@ -74,25 +65,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo")
     parser.add_argument("source")
-    parser.add_argument("run_id", type=int, nargs="?")
-    parser.add_argument("attempt", type=int, nargs="?")
-    parser.add_argument("--resolve-latest", action="store_true")
+    parser.add_argument("run_id", type=int)
+    parser.add_argument("attempt", type=int)
     parser.add_argument("--latest", action="store_true")
     parser.add_argument("--print-generation", action="store_true")
     args = parser.parse_args()
     try:
-        if args.resolve_latest:
-            if args.run_id is not None or args.attempt is not None:
-                parser.error("--resolve-latest takes only a repository and source SHA")
-            run_id, attempt = latest_attempt(args.repo, args.source)
-            require_coverage(args.repo, args.source, run_id, attempt, latest=True)
-            print(run_id, attempt, source_generation(args.source))
-        else:
-            if args.run_id is None or args.attempt is None:
-                parser.error("provide the CI run and attempt, or use --resolve-latest")
-            require_coverage(args.repo, args.source, args.run_id, args.attempt, latest=args.latest)
-            if args.print_generation:
-                print(source_generation(args.source))
+        require_coverage(args.repo, args.source, args.run_id, args.attempt, latest=args.latest)
+        if args.print_generation:
+            print(source_generation(args.source))
     except (KeyError, TypeError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release coverage unavailable: {error}\n")
 

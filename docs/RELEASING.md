@@ -6,11 +6,7 @@ Stable preparation and independent verification only upload GitHub Actions artif
 
 ## Rolling publication
 
-After the exact protected-main commit passes release coverage, run **Prepare or Publish Release** on `main` with that full source SHA and `publish_rolling` enabled. Leave `version` blank for rolling publication. The workflow finds the qualifying push CI attempt, prepares the Apple Silicon macOS TUI archive, the signed and notarized GUI DMG, and both Linux TUI archives, then uploads the candidate and publishes the verified packages.
-
-```bash
-gh workflow run release.yml --ref main -f source_sha="$SOURCE_SHA" -f publish_rolling=true
-```
+When protected-main push CI passes release coverage, its completion starts preparation for the exact qualified revision. Preparation builds the Apple Silicon macOS TUI archive, the signed and notarized GUI DMG, and both Linux TUI archives. It uploads an immutable candidate handle and a separate `homebrew-recipes` artifact.
 
 A qualified revision may still prepare after main advances. Rolling versions use `0.1.0-dev.N`, where `N` is the revision's position in protected main's first-parent history. The number stays the same across retries and does not depend on which CI run finishes first. Publishers preserve existing release bytes, and the channel update checks refuse to move a package version backwards.
 
@@ -32,7 +28,7 @@ The job keeps the tested packages and a record of its packaging tool versions (`
 
 ### Release assets and the AUR
 
-After all artifacts pass the release checks and byte verification, the manually triggered workflow publishes a versioned GitHub prerelease without making it the latest stable release. It carries eight assets: the Apple Silicon TUI archive and DMG, both Linux archives, and the `.deb` and `.rpm` for each Linux architecture. The publisher uses the built-in GitHub token to publish and the existing `HOMEBREW_TAP_TOKEN` to advance the formula and cask together. The tap token needs Contents write access to `getminga/homebrew-minga`. GitHub can reject tagging an older commit if workflow files have changed since that commit. If that happens, publish a newer qualified build or configure an optional `HOMEBREW_RELEASE_TOKEN` with Contents and Workflows write access scoped to `getminga/minga`. No Cloudflare account is needed.
+After all artifacts pass the release checks and byte verification, a protected `main` push publishes a versioned GitHub prerelease without making it the latest stable release. It carries eight assets: the Apple Silicon TUI archive and DMG, both Linux archives, and the `.deb` and `.rpm` for each Linux architecture. The publisher uses the built-in GitHub token to publish and the existing `HOMEBREW_TAP_TOKEN` to advance the formula and cask together. The tap token needs Contents write access to `getminga/homebrew-minga`. GitHub can reject tagging an older commit if workflow files have changed since that commit. If that happens, publish a newer qualified build or configure an optional `HOMEBREW_RELEASE_TOKEN` with Contents and Workflows write access scoped to `getminga/minga`. No Cloudflare account is needed.
 
 After the release is public, the `publish-aur` job updates the `minga-bin` AUR package. It trusts only the public release: it renders the PKGBUILD with `scripts/render-aur-pkgbuild` from the published asset digests, builds and installs it on Arch from the public download URLs, checks `minga --version`, and then pushes `PKGBUILD` and `.SRCINFO` to `ssh://aur@aur.archlinux.org/minga-bin.git`. It skips the push when the AUR already has the same or a newer `pkgver`. The job needs the `AUR_SSH_PRIVATE_KEY` repository secret, the private half of an SSH key registered on the AUR account that maintains `minga-bin`. Without the secret, the job skips with a notice. If the AUR does not accept the key yet, the job skips with a warning; any other SSH failure fails the job. The rest of the release is unaffected either way. New AUR accounts are currently restricted, so the secret holds a deploy key that no account has registered yet; until one does, Arch users install from the pacman repository below. When signups reopen, register an account, add the key's public half (`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKncazJvqFH1zWhOf5OUUJY0eaPmBgUWyJ5WgcXsuwdJ`) under **My Account → SSH Public Key**, and the next release creates `minga-bin`. The workflow pins the AUR's Ed25519 host key, verified against the fingerprints on the AUR home page.
 
@@ -139,7 +135,7 @@ Use the values recorded for the successful preparation, not values inferred from
 gh workflow run verify-release-candidate.yml --repo getminga/minga --ref main -f manifest_artifact_id="$MANIFEST_ID" -f manifest_sha256="$MANIFEST_SHA" -f source_sha="$SOURCE_SHA" -f version="$VERSION" -f workflow_sha="$WORKFLOW_SHA" -f run_id="$PREPARATION_RUN" -f run_attempt="$PREPARATION_ATTEMPT"
 ```
 
-For a rolling build with exact CI coverage, also pass `-f coverage_run_id="$COVERAGE_RUN" -f coverage_attempt="$COVERAGE_ATTEMPT"` using the qualifying CI handle in the preparation summary.
+For an event-driven rolling build, also pass `-f coverage_run_id="$COVERAGE_RUN" -f coverage_attempt="$COVERAGE_ATTEMPT"` using the qualifying CI handle in the preparation summary.
 
 The rehearsal uses trusted protected-main verifier code and read-only API access. It checks the producing workflow/run/attempt through GitHub, reads the toolchain pins from the verified source revision, downloads by immutable artifact ID, and validates the expected context, raw ZIP digests, safe inventory, final-byte hashes and checksum file. It does not build, sign, repackage or execute the candidate. A successful run retains a `candidate-verification-<run>-<attempt>` receipt containing the exact handle, context, payload hashes and checks performed.
 
@@ -225,7 +221,11 @@ Use the archive that matches your OS and CPU. The launcher maps `--cookie-file`,
 
 ## Marketing site and staging previews (Cloudflare Workers Static Assets)
 
-The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated by `python3 scripts/check_site_links.py _site --expect-noindex`. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` builds and checks pull requests that touch those inputs, and it attaches the built bundle to PR and standalone workflow runs for preview. A rolling release invokes the same workflow after publication, builds the site and ExDoc from the exact released commit, and deploys both to Cloudflare. The release must still match the Homebrew tap at deploy time, so a late retry cannot roll the site back.
+The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated by `python3 scripts/check_site_links.py _site --expect-noindex`. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` builds and checks pull requests that touch those inputs, and it attaches the built bundle to PR and standalone workflow runs for preview. To deploy the site and ExDoc, run **Site & Docs Preview** on `main` and supply the tag of the published rolling release. This builds both from the release's exact commit. The release must still match the Homebrew tap at deploy time, so a late retry cannot roll the site back.
+
+```bash
+gh workflow run site.yml --ref main -f release_tag="$RELEASE_TAG"
+```
 
 ### One-time Cloudflare Workers setup
 

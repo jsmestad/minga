@@ -25,10 +25,10 @@ on:
         description: "Producing preparation attempt (reruns are new generations)"
         required: true
       coverage_run_id:
-        description: "Qualifying push CI run ID (for rolling builds with exact CI coverage)"
+        description: "Qualifying push CI run ID (for event-driven rolling builds)"
         required: false
       coverage_attempt:
-        description: "Qualifying push CI attempt (for rolling builds with exact CI coverage)"
+        description: "Qualifying push CI attempt (for event-driven rolling builds)"
         required: false
 
 permissions:
@@ -121,8 +121,7 @@ jobs:
               check(source == workflow, "Rolling candidate must build the exact main push")
               check(context["version"].endswith(f'-dev.{run["run_number"]}'), "Wrong rolling build number")
               context["channel"] = "homebrew"
-          has_coverage_handle = os.environ["COVERAGE_RUN"] or os.environ["COVERAGE_ATTEMPT"]
-          if run["event"] == "workflow_run" or (run["event"] == "workflow_dispatch" and has_coverage_handle):
+          if run["event"] == "workflow_run":
               for key in ("COVERAGE_RUN", "COVERAGE_ATTEMPT"):
                   check(re.fullmatch(r"[1-9][0-9]*", os.environ[key]), "Expected qualifying CI run and attempt")
               coverage_id = int(os.environ["COVERAGE_RUN"])

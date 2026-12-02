@@ -1,7 +1,6 @@
 """Protected push coverage is bound to the GitHub run and attempt that passed."""
 
 import importlib.util
-from io import StringIO
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -33,24 +32,6 @@ class ReleaseCoverageTest(unittest.TestCase):
         fetch = patch.object(coverage, "api", side_effect=self.responses.__getitem__)
         fetch.start()
         self.addCleanup(fetch.stop)
-
-    def test_manual_selection_uses_the_exact_successful_main_attempt(self):
-        self.responses[LATEST] = {"total_count": 2, "workflow_runs": [
-            self.run, dict(self.run, id=200, head_sha="b" * 40),
-        ]}
-        with patch("sys.argv", [str(SCRIPT), REPO, SOURCE, "--resolve-latest"]), \
-                patch.object(coverage, "source_generation", return_value=9), patch("sys.stdout", new_callable=StringIO) as output:
-            coverage.main()
-        self.assertEqual(output.getvalue(), "100 2 9\n")
-
-    def test_manual_selection_does_not_fall_back_to_an_older_green_attempt(self):
-        newer = dict(self.run, id=200, run_attempt=1, status="in_progress", conclusion=None)
-        self.responses[LATEST] = {"total_count": 2, "workflow_runs": [self.run, newer]}
-        self.responses[f"{ROOT}/runs/200/attempts/1"] = newer
-        with patch("sys.argv", [str(SCRIPT), REPO, SOURCE, "--resolve-latest"]), \
-                patch("sys.stderr", new_callable=StringIO) as error, self.assertRaises(SystemExit):
-            coverage.main()
-        self.assertIn("expected successful protected-main push CI", error.getvalue())
 
     def test_older_protected_revision_can_still_qualify_from_its_exact_attempt(self):
         coverage.require_coverage(REPO, SOURCE, 100, 2, latest=True)

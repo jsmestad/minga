@@ -21,14 +21,11 @@ on:
       - "lib/minga_editor/agent/slash_command.ex"
       - ".github/workflows/site.yml"
   workflow_dispatch:
-  workflow_call:
     inputs:
-      release_source:
-        required: true
+      release_tag:
+        description: Published rolling release tag to deploy. Leave blank for a preview artifact.
+        required: false
         type: string
-    outputs:
-      artifact_id:
-        value: ${{ jobs.build-and-preview.outputs.artifact_id }}
 
 concurrency:
   group: site-${{ github.event.pull_request.number || github.run_id }}
@@ -38,8 +35,38 @@ permissions:
   contents: read
 
 jobs:
+  resolve-release:
+    name: Resolve the published release
+    if: inputs.release_tag
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.release.outputs.source_sha }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Read the immutable published release source
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != getminga/minga ]]; then
+            echo "::error::Publish release docs from main in getminga/minga."
+            exit 1
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$ ]]
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          source=$(jq -er --arg tag "$TAG" 'select(.tag_name == $tag and .draft == false and .prerelease == true) | .target_commitish' <<< "$release")
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" | jq -e --arg sha "$source" '.object.type == "commit" and .object.sha == $sha' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
+          gh api "repos/$GITHUB_REPOSITORY/compare/$source...main" | jq -e '.status == "ahead" or .status == "identical"' >/dev/null
+          printf 'source_sha=%s\nversion=%s\n' "$source" "${TAG#v}" >> "$GITHUB_OUTPUT"
+
   build-and-preview:
     name: Build Site and Docs
+    needs: resolve-release
+    if: ${{ !cancelled() && (!inputs.release_tag || needs.resolve-release.result == 'success') }}
     runs-on: ubuntu-latest
     outputs:
       artifact_id: ${{ steps.site.outputs.artifact-id }}
@@ -48,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_source || github.sha }}
+          ref: ${{ needs.resolve-release.outputs.source_sha || github.sha }}
           persist-credentials: false
 
       # Fail fast, before the BEAM toolchain installs: the site must match the shipped keymap and docs/design.
@@ -103,3 +130,52 @@ jobs:
           name: site-and-docs-${{ github.run_attempt }}
           path: _site/
           if-no-files-found: error
+
+  publish-docs:
+    name: Deploy released site and docs
+    if: inputs.release_tag && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    needs: [resolve-release, build-and-preview]
+    runs-on: ubuntu-latest
+    environment: cloudflare-docs
+    concurrency:
+      group: rolling-site-publication
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-and-preview.outputs.artifact_id }}
+          path: _site
+          merge-multiple: true
+
+      - name: Verify the downloaded site and docs
+        run: |
+          test -s _site/index.html
+          test -s _site/docs/index.html
+
+      - name: Require the current published release before deploying docs
+        env:
+          SOURCE_SHA: ${{ needs.resolve-release.outputs.source_sha }}
+          VERSION: ${{ needs.resolve-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          published=$(curl --fail --silent --show-error https://api.github.com/repos/getminga/homebrew-minga/commits/main | jq -er .commit.message)
+          expected=$(printf 'chore: publish Minga %s\n\nMinga-Source-SHA: %s' "$VERSION" "$SOURCE_SHA")
+          if [[ "$published" != "$expected" ]]; then
+            echo "::error::The selected release is no longer the release recorded at the Homebrew tap tip."
+            exit 1
+          fi
+
+      - name: Upload the released site and docs to Cloudflare
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_DOCS_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.136.3"
+          command: deploy
