@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // emptyListColors are the colour roles of the panel an empty list sits in.

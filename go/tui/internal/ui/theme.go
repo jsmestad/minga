@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 const (

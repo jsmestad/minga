@@ -89,8 +89,8 @@ defmodule Minga.Storyboard.JourneysTest do
 
           if @name == "open a file across a multi-file change" do
             assert [start, _tree, jump | _] = frames
-            assert displayed_file(start.model) == "storyboard.ex"
-            assert displayed_file(jump.model) == "neighbor.ex"
+            assert displayed_file(start.model) == "project_search.ex"
+            assert displayed_file(jump.model) == "ledger.ex"
           end
 
         {:pending, scenario, issue, frames} ->

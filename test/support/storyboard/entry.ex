@@ -6,7 +6,7 @@ defmodule Minga.Test.Storyboard.Entry do
 
   A **frontend replay** records a built scenario's packets, then applies frontend-owned input after replay. Its result is visible to the renderer, not to the semantic model classifier.
 
-  Entries for scenarios that are not `designed` exist only so the flow explorer can name the screens it reaches (`checks` is then empty).
+  Entries for scenarios that are not `designed` exist so the flow explorer can name the screens it reaches. Their `checks` are usually empty; the navigation states in `Minga.Test.Storyboard.Scenarios.Navigation` check where the cursor and the viewport land.
 
   `explore` says which keys the flow explorer presses from this scenario: `:normal` (the Vim normal keys and every leader binding), `:which_key` (every entry the open which-key panel shows), or `:none`.
   """

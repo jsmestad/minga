@@ -649,7 +649,7 @@ These run before format-on-save, so the formatter gets clean input.
 
 ## Syntax highlighting
 
-Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting. It bundles 50 tree-sitter grammars, which cover the languages below out of the box. Highlighting activates automatically when a file's type is detected. No configuration needed.
+Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting. It bundles 49 tree-sitter grammars, which cover the languages below out of the box. Highlighting activates automatically when a file's type is detected. No configuration needed.
 
 ### Supported languages
 
@@ -664,7 +664,6 @@ Minga uses [tree-sitter](https://tree-sitter.github.io/) for syntax highlighting
 | Dart | `.dart` |
 | Diff | `.diff`, `.patch` |
 | Dockerfile | `Dockerfile` |
-| Elisp | `.el` |
 | Elixir | `.ex`, `.exs` |
 | Erlang | `.erl`, `.hrl` |
 | Fish | `.fish` |
@@ -1245,10 +1244,10 @@ This section is the reference for installing, loading and updating extensions fr
 These extensions install only when you opt in. Add the lines you want to `config.exs` and restart Minga:
 
 ```elixir
-extension :minga_adversarial, git: "https://github.com/jsmestad/minga-adversarial"
-extension :minga_knowledge_graph, git: "https://github.com/jsmestad/minga-knowledge-graph"
-extension :minga_ghost_cursors, git: "https://github.com/jsmestad/minga-ghost-cursors"
-extension :minga_git_extended, git: "https://github.com/jsmestad/minga-git-extended"
+extension :minga_adversarial, git: "https://github.com/getminga/minga-adversarial"
+extension :minga_knowledge_graph, git: "https://github.com/getminga/minga-knowledge-graph"
+extension :minga_ghost_cursors, git: "https://github.com/getminga/minga-ghost-cursors"
+extension :minga_git_extended, git: "https://github.com/getminga/minga-git-extended"
 ```
 
 If you used Knowledge Graph before this change, keep the name `:minga_knowledge_graph` to continue using your saved graph. The Git checkout is separate from its data.
@@ -1355,7 +1354,7 @@ Provide one source: `path:`, `git:`, or `hex:`. Extra keyword options (everythin
 
 ```elixir
 # Config options are grouped right in the extension declaration
-extension :minga_org, git: "https://github.com/jsmestad/minga-org",
+extension :minga_org, git: "https://github.com/getminga/minga-org",
   conceal: false,
   pretty_bullets: true,
   heading_bullets: ["•", "◦"]

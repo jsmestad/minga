@@ -2,7 +2,7 @@
 
 The boards in `design/boards/` fix structure: which parts a surface has, their order, and what they say. They are not pixel specs, and nobody should measure them. This file fixes polish: how far apart the parts sit, how tall a row is, where the leading edge falls, and which text step each part uses, on macOS and in the TUI. When a board and this file disagree about a measurement, this file wins. When they disagree about structure, the board wins and this file is updated in the same pull request.
 
-Every measurement here is a token. macOS draws it from `ChromeTokens.swift` (see [macOS chrome tokens](https://github.com/jsmestad/minga/blob/main/macos/AGENTS.md#chrome-tokens)); the TUI draws the same token, by the same name, from `go/tui/internal/ui/chrome_tokens.go` (see [Charm TUI chrome tokens](../CHARM_TUI.md#chrome-tokens)). A part that needs a value no token has gets a new token with an intent, never a literal. The automatic layout audit in the storyboard factory checks real renders against this file, and real renders, not boards, become the baselines once they pass.
+Every measurement here is a token. macOS draws it from `ChromeTokens.swift` (see [macOS chrome tokens](https://github.com/getminga/minga/blob/main/macos/AGENTS.md#chrome-tokens)); the TUI draws the same token, by the same name, from `go/tui/internal/ui/chrome_tokens.go` (see [Charm TUI chrome tokens](../CHARM_TUI.md#chrome-tokens)). A part that needs a value no token has gets a new token with an intent, never a literal. The automatic layout audit in the storyboard factory checks real renders against this file, and real renders, not boards, become the baselines once they pass.
 
 ## The scale on both frontends
 
@@ -287,4 +287,4 @@ Parts measured today: the which-key panel and its entries, and the modeline with
 
 1. Change the token or the part here first, with the intent.
 2. Change `ChromeTokens.swift` and `chrome_tokens.go` in the same pull request when a scale changes; both guards fail on a literal, so there is no other way in.
-3. Let the storyboard factory re-render the affected scenarios. The layout audit must pass, and the new renders replace the baselines once reviewed.
+3. Let the storyboard factory re-render the affected scenarios. The layout audit must pass; list the changed scenarios in the pull request description, and `main` records the new renders as the baselines after the merge.

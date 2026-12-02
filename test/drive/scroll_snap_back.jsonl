@@ -1,0 +1,27 @@
+# Bug 3 (#4655): scrolling with the wheel snaps back to the off-screen cursor line.
+# The wheel moves the view, not the cursor; frames that do not move the cursor keep the scrolled view.
+{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "config": ["set :lsp_auto_start, false"], "width": 1000, "height": 700}
+{"action": "key", "keys": "gg20j"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "start"}
+{"action": "assert", "capture": "start", "that": "topLine", "op": "==", "value": 0}
+{"action": "scroll", "lines": 100}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "scrolled"}
+{"action": "assert", "capture": "scrolled", "that": "topLine", "op": "==", "value": 100, "message": "the trackpad scrolls the cursor line off the top"}
+{"action": "waitFrame", "quietMs": 1500}
+{"action": "capture", "name": "later"}
+{"action": "assert", "capture": "later", "that": "topLine", "op": "==", "value": "$scrolled.topLine", "message": "the view stays put after the gesture settles"}
+{"action": "key", "keys": "<Esc>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "escape"}
+{"action": "assert", "capture": "escape", "that": "topLine", "op": "==", "value": "$scrolled.topLine", "message": "Escape in Normal mode keeps the view"}
+{"action": "resize", "width": 1060, "height": 700}
+{"action": "waitFrame"}
+{"action": "capture", "name": "resized"}
+{"action": "assert", "capture": "resized", "that": "topLine", "op": "==", "value": "$scrolled.topLine", "message": "the frontend's grid report keeps the view"}
+{"action": "key", "keys": "j"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "moved"}
+{"action": "assert", "capture": "moved", "that": "topLine", "op": "<=", "value": 21, "message": "the next cursor motion brings the cursor line back into view"}
+{"action": "assert", "capture": "moved", "that": "bottomLine", "op": ">=", "value": 21}

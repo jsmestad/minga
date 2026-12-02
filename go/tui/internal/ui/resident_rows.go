@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // residentRows is the value-semantic authority for a window's decoded rows.

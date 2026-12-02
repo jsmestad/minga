@@ -1,0 +1,13 @@
+31a34c026ccde92e27dc36388f3cbaf776101e98	refs/tags/generate_perf_3_final
+2a8a17cf0379dadc49d15f3ed4d22365a3216a0c	refs/tags/generate_perf_3_final^{}
+6ee52911771619fb67b015ed4cbd91a4ada1613f	refs/tags/generate_perf_3_unsquashed
+72718ca566cfea5bf6ebd336437426379ee93989	refs/tags/generate_perf_3_unsquashed^{}
+5ce9e8b04073e7c278fa6089f2473ef65aa50337	refs/tags/gzip
+b5c74b4d907e2b9b8fdc88f914d7abe9144486a1	refs/tags/nightly
+5ce9e8b04073e7c278fa6089f2473ef65aa50337	refs/tags/target/tree-sitter-linux-arm.gz
+d97971e24500218865c05ed1febdee2acf41bae1	refs/tags/v0.26.13
+cd5b087cd9f45ca6d93ab1954f6b7c8534f324d2	refs/tags/v0.26.8
+3e719425fc48f5b4cdb25c580e44023882f5e2a7	refs/tags/v0.27.0
+6070dbfefd326bd735e5683eb128cc1b57dad0c0	refs/tags/v0.27.0^{}
+10eb5ac119eec9cb4267a8e035066473983f5f3a	refs/tags/v0.27.1
+3fb7be49145acfb07e33b61ed5689e2b6771b2e9	refs/tags/v0.27.2

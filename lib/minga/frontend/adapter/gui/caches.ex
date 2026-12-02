@@ -115,15 +115,11 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
-  @doc "Reports when a complete model removes a previously emitted pane."
-  @spec windows_removed?(t(), [Minga.RenderModel.Window.t()]) :: boolean()
-  def windows_removed?(%__MODULE__{last_window_content_fps: previous}, windows)
-      when map_size(previous) > 0 do
-    current = MapSet.new(windows, & &1.window_id)
-    Enum.any?(previous, fn {id, _fingerprint} -> not MapSet.member?(current, id) end)
+  @doc "Reports whether a previously emitted pane is absent from the frame being built."
+  @spec windows_removed?(t(), (non_neg_integer() -> boolean())) :: boolean()
+  def windows_removed?(%__MODULE__{last_window_content_fps: previous}, present?) do
+    Enum.any?(previous, fn {id, _fingerprint} -> not present?.(id) end)
   end
-
-  def windows_removed?(%__MODULE__{}, _windows), do: false
 
   @doc "Records reference candidates while keeping partial resident payloads out of dense snapshot caches."
   @spec record_window_rows(t(), Minga.RenderModel.Window.t()) :: t()

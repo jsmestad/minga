@@ -40,15 +40,16 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
         ]
       ),
       Entry.built("files.tree.empty",
-        start: [empty_dirs: ["notes"]],
-        reach: "1 SPC o p j .",
+        # A folder you just made beside the open file: dirs sort first, so it is the row above the file.
+        start: [empty_dirs: ["lib/ledger/search/adapters"]],
+        reach: "1 SPC o p k .",
         recognize: &(Model.open?(&1, :file_tree) and &1.ui.file_tree.status == :empty),
         checks: [
           Check.new(
             "an empty folder says so and offers a new file or folder in the tree's own keys",
             fn model ->
               assert_empty_state(model,
-                title: "notes/ is empty.",
+                title: "adapters/ is empty.",
                 description: "Make the first file or folder here.",
                 actions: [{"a", "New file"}, {"A", "New folder"}]
               )

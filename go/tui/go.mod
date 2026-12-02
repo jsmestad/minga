@@ -1,4 +1,4 @@
-module github.com/jsmestad/minga/go/tui
+module github.com/getminga/minga/go/tui
 
 go 1.26.11
 

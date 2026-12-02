@@ -42,6 +42,20 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
   active projection. The original `agent_stream` measures free-running
   background contention. The active fixture makes no provider HTTP requests.
 
+  With `MINGA_BENCH_SCROLL=1`, also measure scrolling through the storyboard's
+  realistic file (`test/fixtures/storyboard/project/lib/ledger/search/project_search.ex`,
+  408 lines, lines up to 342 columns) at 100x40, from the input to the frame
+  that shows it:
+
+    * `scroll_wheel` and `scroll_wheel_wrapped`: three-line wheel or touchpad
+      intents (`scroll_batch`, what both frontends send), down and back up.
+    * `scroll_half_page` and `scroll_half_page_wrapped`: ⌃d down the file, then
+      ⌃u back up.
+
+  The wrapped scenarios turn `wrap` on first, so the long lines wrap. These
+  scenarios write their results to a temporary file, not the CI baseline, and
+  are not part of the CI latency gate.
+
   Set `MINGA_BENCH_TRANSCRIPT_WORK=1` to collect work counts instead of timing.
   Set `MINGA_BENCH_SCENARIOS=syntax_typing,large_frame` to run only the named scenarios.
   """
@@ -106,6 +120,19 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
           [
             active_agent_stream_100: fn -> scenario_active_agent_stream(100) end,
             active_agent_stream_10000: fn -> scenario_active_agent_stream(10_000) end
+          ]
+      else
+        scenarios
+      end
+
+    scenarios =
+      if System.get_env("MINGA_BENCH_SCROLL") == "1" do
+        scenarios ++
+          [
+            scroll_wheel: fn -> scenario_scroll(:wheel, false) end,
+            scroll_wheel_wrapped: fn -> scenario_scroll(:wheel, true) end,
+            scroll_half_page: fn -> scenario_scroll(:half_page, false) end,
+            scroll_half_page_wrapped: fn -> scenario_scroll(:half_page, true) end
           ]
       else
         scenarios
@@ -236,6 +263,99 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
            do: raise("the Editor did not adopt the seeded syntax")
 
     :ok
+  end
+
+  # Scrolling the storyboard's realistic file: a working day's file, with long lines that wrap when `wrap` is on.
+  @scroll_file Path.expand(
+                 "../test/fixtures/storyboard/project/lib/ledger/search/project_search.ex",
+                 __DIR__
+               )
+  @wheel_lines 3
+  @ctrl 0x02
+
+  @spec scenario_scroll(:wheel | :half_page, boolean()) :: map()
+  defp scenario_scroll(input, wrap?) do
+    opts = [
+      width: 100,
+      height: 40,
+      capabilities: %{@gui_caps | semantic_ui: true},
+      file_path: @scroll_file
+    ]
+
+    with_editor(opts, fn ctx ->
+      if wrap?, do: Enum.each(String.to_charlist(":set wrap\r"), &send_key(ctx, &1, 0))
+
+      {warmup, measured} =
+        input
+        |> scroll_steps(ctx)
+        |> Enum.take(@warmup_keys + @measured_keys)
+        |> Enum.split(@warmup_keys)
+
+      Enum.each(warmup, & &1.(0))
+
+      measured
+      |> Enum.with_index(1)
+      |> Enum.map(fn {step, seq} -> step.(seq) end)
+      |> summarize()
+    end)
+  end
+
+  # An endless sequence of scroll inputs that runs down the file and back up, turning before the input would stop
+  # changing the view, so every input produces a frame.
+  @spec scroll_steps(:wheel | :half_page, map()) :: Enumerable.t()
+  defp scroll_steps(:wheel, ctx) do
+    window = active_window_id(ctx)
+    turns = div(max_scroll_top(ctx), @wheel_lines)
+
+    Stream.cycle(
+      List.duplicate(&send_wheel(ctx, window, @wheel_lines, &1), turns) ++
+        List.duplicate(&send_wheel(ctx, window, -@wheel_lines, &1), turns)
+    )
+  end
+
+  defp scroll_steps(:half_page, ctx) do
+    turns = div(max_scroll_top(ctx), div(content_rows(ctx), 2))
+
+    Stream.cycle(
+      List.duplicate(&send_key(ctx, ?d, &1, :next, @ctrl), turns) ++
+        List.duplicate(&send_key(ctx, ?u, &1, :next, @ctrl), turns)
+    )
+  end
+
+  # Sends one wheel intent, the way both frontends report a wheel or touchpad gesture, and times its frame.
+  # The intent carries no input sequence, so the frame is the next one after the Editor has taken it.
+  @spec send_wheel(map(), pos_integer(), integer(), non_neg_integer()) :: map()
+  defp send_wheel(%{editor: editor, port: port}, window, lines, _seq) do
+    ref = prepare_key_frame(editor, port, 0, :next)
+    direction = if lines < 0, do: :up, else: :down
+    started_at = System.monotonic_time(:microsecond)
+    send(editor, {:minga_input, {:scroll_batch, window, lines, direction}})
+
+    case HeadlessPort.collect_frame(ref, 5_000) do
+      {:ok, _snapshot} ->
+        %{wall_us: System.monotonic_time(:microsecond) - started_at, correlated: true}
+
+      {:error, :timeout} ->
+        raise "timed out waiting for the frame after a #{lines}-line wheel scroll"
+    end
+  end
+
+  @spec active_window_id(map()) :: pos_integer()
+  defp active_window_id(%{editor: editor}) do
+    state = :sys.get_state(editor, 30_000)
+    MingaEditor.Session.State.active_window_struct(state.workspace).id
+  end
+
+  @spec content_rows(map()) :: pos_integer()
+  defp content_rows(%{editor: editor}) do
+    state = :sys.get_state(editor, 30_000)
+    MingaEditor.Session.State.active_window_struct(state.workspace).viewport.rows
+  end
+
+  # The furthest the view can scroll in source lines, less a margin, so a turn always lands before the end.
+  @spec max_scroll_top(map()) :: pos_integer()
+  defp max_scroll_top(%{buffer: buffer} = ctx) do
+    max(Minga.Buffer.line_count(buffer) - content_rows(ctx) - @wheel_lines, @wheel_lines)
   end
 
   # Inter-token interval for the synthetic producer. ~6ms ≈ 160 tokens/sec, a
@@ -498,14 +618,15 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
   # resulting frame. Verifies the echoed sequence on commit_frame matches, proving
   # the round-trip correlation (ticket #2215 acceptance; commit_frame absorbed the
   # echo from batch_end in #2219).
-  @spec send_key(map(), non_neg_integer(), non_neg_integer(), :next | :exact) :: %{
-          wall_us: non_neg_integer(),
-          correlated: boolean()
-        }
-  defp send_key(%{editor: editor, port: port}, codepoint, seq, correlation \\ :next) do
+  @spec send_key(map(), non_neg_integer(), non_neg_integer(), :next | :exact, non_neg_integer()) ::
+          %{
+            wall_us: non_neg_integer(),
+            correlated: boolean()
+          }
+  defp send_key(%{editor: editor, port: port}, codepoint, seq, correlation \\ :next, mods \\ 0) do
     ref = prepare_key_frame(editor, port, seq, correlation)
     started_at = System.monotonic_time(:microsecond)
-    send(editor, {:minga_input, {:key_press, codepoint, 0, seq}})
+    send(editor, {:minga_input, {:key_press, codepoint, mods, seq}})
 
     case HeadlessPort.collect_frame(ref, 5_000) do
       {:ok, snapshot} ->
@@ -677,10 +798,11 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
     }
 
     path =
-      if Map.has_key?(results, "active_agent_stream_100") do
+      if Map.has_key?(results, "active_agent_stream_100") or
+           Enum.any?(Map.keys(results), &String.starts_with?(&1, "scroll_")) do
         Path.join(
           System.tmp_dir!(),
-          "minga-active-session-keystrokes-#{System.os_time(:microsecond)}.json"
+          "minga-keystroke-latency-#{System.os_time(:microsecond)}.json"
         )
       else
         @baseline_path

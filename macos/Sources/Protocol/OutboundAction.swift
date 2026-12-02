@@ -95,6 +95,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case scrollBatch(windowID: UInt16, deltaLines: Int16, direction: UInt8)
     /// Signed viewport movement; the BEAM echoes the positive input sequence for this pane.
     case horizontalPan(windowID: UInt16, deltaColumns: Int16, inputSeq: UInt32)
+    /// Asks for a frame whose commit echoes `sequence` once the BEAM has handled every event sent before it (#4656).
+    case inputBarrier(sequence: UInt32)
     case paste(String)
     case log(level: UInt8, message: String)
     case selectTab(id: UInt32)

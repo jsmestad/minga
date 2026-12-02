@@ -522,6 +522,12 @@ defmodule MingaEditor.Frontend.ProtocolTest do
     assert {:error, :malformed} = Protocol.decode_event(<<0x09, 7::16, 3::16-signed, 2>>)
   end
 
+  test "an input barrier carries a nonzero correlation sequence" do
+    assert {:ok, {:input_barrier, 12}} = Protocol.decode_event(<<0x5E, 12::32>>)
+    assert {:error, :malformed} = Protocol.decode_event(<<0x5E, 0::32>>)
+    assert {:error, :malformed} = Protocol.decode_event(<<0x5E, 12::16>>)
+  end
+
   describe "decode_event/1 — frame status" do
     test "decodes protocol-v12 rejection reasons and dispositions" do
       assert {:ok, {:frame_applied, 3, 9}} = Protocol.decode_event(<<0x0A, 3::32, 9::32>>)

@@ -7,7 +7,7 @@ defmodule Minga.Conformance.RecoveryCorpusTest do
   alias Mix.Tasks.Conformance.RecoveryOracle
 
   @corpus Path.join(__DIR__, "corpus")
-  @names ~w(retryable_base_sequence window_reference_miss stale_epoch_after_recovery resize_between_frames reattach_after_dropped_ack)
+  @names ~w(retryable_base_sequence window_reference_miss resident_pane_close stale_epoch_after_recovery resize_between_frames reattach_after_dropped_ack)
 
   test "the index enumerates every required fix-linked recovery transcript for both clients" do
     index = @corpus |> Path.join("index.json") |> File.read!() |> JSON.decode!()
@@ -17,7 +17,7 @@ defmodule Minga.Conformance.RecoveryCorpusTest do
     for entry <- recovery do
       assert entry["swift"] and entry["go"]
       transcript = @corpus |> Path.join(entry["file"]) |> File.read!() |> JSON.decode!()
-      assert transcript["description"] =~ ~r/\b[0-9a-f]{9}\b/
+      assert transcript["description"] =~ ~r/(?:\b[0-9a-f]{9}\b|#[1-9]\d*\b)/
       replay(transcript["steps"], RecoveryOracle.empty())
     end
   end
@@ -105,6 +105,17 @@ defmodule Minga.Conformance.RecoveryCorpusTest do
     steps = load("stale_epoch_after_recovery")
     stale = Enum.find(steps, &(&1["expect"]["transaction_result"]["reason"] == 8))
     assert stale["expect"]["last_committed"] == %{"generation" => 2, "frame_seq" => 21}
+  end
+
+  test "an old keyframe cannot replace the recovered panes" do
+    [initial, _timeout, recovery | _] = load("reattach_after_dropped_ack")
+    committed = RecoveryOracle.apply_frame(RecoveryOracle.empty(), decode(recovery))
+    replayed = RecoveryOracle.apply_frame(committed, decode(initial))
+
+    assert replayed["transaction_result"] == %{"kind" => "stale_discarded"}
+    assert replayed["last_committed"] == committed["last_committed"]
+    assert replayed["window_rows"] == committed["window_rows"]
+    assert replayed["content_epochs"] == committed["content_epochs"]
   end
 
   test "initial adversarial delivery preserves side channels but stale replay does not repeat them" do

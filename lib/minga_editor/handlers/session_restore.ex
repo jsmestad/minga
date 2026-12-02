@@ -8,6 +8,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   alias Minga.Buffer
   alias Minga.Keymap.Active
   alias Minga.Keymap.Bindings
+  alias Minga.RenderModel.UI.EmptyList
   alias Minga.Session
   alias Minga.Session.Layout
   alias Minga.Session.Pane
@@ -16,6 +17,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   alias MingaEditor.Commands
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.SessionHandler
+  alias MingaEditor.RenderModel.UI.EmptyStateBuilder
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
@@ -305,8 +307,18 @@ defmodule MingaEditor.Handlers.SessionRestore do
   defp announce(state, restored, recovered) do
     text = resume_text(restored, recovered)
     Minga.Log.info(:editor, text)
-    hint = if restored > 0, do: fresh_hint(), else: ""
-    NoticeWorkflow.publish(state, text <> hint)
+    NoticeWorkflow.publish(state, text, restore_actions(restored))
+  end
+
+  # A restore offers a clean start and the project home (docs/design/surfaces.md, "Opening a directory").
+  # Each key comes from the live keymap, so a user override shows up here too; a step with no key is left out.
+  @spec restore_actions(non_neg_integer()) :: [EmptyList.Action.t()]
+  defp restore_actions(0), do: []
+
+  defp restore_actions(_restored) do
+    [{:session_start_fresh, "start fresh"}, {:project_home, "project home"}]
+    |> EmptyStateBuilder.next_steps()
+    |> Enum.reject(&(&1.key == ""))
   end
 
   @spec resume_text(non_neg_integer(), non_neg_integer()) :: String.t()
@@ -371,17 +383,6 @@ defmodule MingaEditor.Handlers.SessionRestore do
   defp unsaved_text_hint(lead) do
     case Bindings.sequences_for_command(Active.leader_trie(), :unsaved_text) do
       [keys | _rest] -> "#{lead} SPC #{Bindings.format_sequence(keys)}"
-      [] -> ""
-    end
-  catch
-    :exit, _ -> ""
-  end
-
-  # The hint names the live binding, so a user override shows up here too.
-  @spec fresh_hint() :: String.t()
-  defp fresh_hint do
-    case Bindings.sequences_for_command(Active.leader_trie(), :session_start_fresh) do
-      [keys | _rest] -> " · SPC #{Bindings.format_sequence(keys)} start fresh"
       [] -> ""
     end
   catch

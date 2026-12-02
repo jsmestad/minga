@@ -34,7 +34,7 @@ ICON = CHECKER.parent.parent / "packaging/linux/minga.png"
 DESKTOP_PATH = "usr/share/applications/minga.desktop"
 ICON_PATH = "usr/share/icons/hicolor/512x512/apps/minga.png"
 SUMMARY = "Minga modal editor (terminal interface)"
-HOMEPAGE = "https://github.com/jsmestad/minga"
+HOMEPAGE = "https://github.com/getminga/minga"
 
 # The Ubuntu 24.04 runtime receipt and checker allow only the system loader
 # and glibc SONAMEs. OpenSSL and SQLite are bundled; the shell and its tools

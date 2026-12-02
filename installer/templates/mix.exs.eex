@@ -22,7 +22,7 @@ defmodule <%= module %>.MixProject do
 
   defp deps do
     [
-      {:minga_sdk, github: "jsmestad/minga", sparse: "sdk/", only: [:dev, :test], runtime: false}
+      {:minga_sdk, github: "getminga/minga", sparse: "sdk/", only: [:dev, :test], runtime: false}
     ]
   end
 end

@@ -23,6 +23,8 @@ defmodule MingaEditor.Commands.Movement do
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.FoldMap
   alias MingaEditor.Layout
+  alias MingaEditor.Mouse.BufferScroll
+  alias MingaEditor.RenderModel.Window.RowLayout
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
@@ -443,33 +445,10 @@ defmodule MingaEditor.Commands.Movement do
 
   # ── Page scrolling ────────────────────────────────────────────────────────
 
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :half_page_down) do
-    vp = active_viewport(state)
-    delta = decoration_aware_page_delta(buf, vp, div(Viewport.content_rows(vp), 2))
-    Helpers.page_move(buf, vp, delta)
-    state
-  end
-
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :half_page_up) do
-    vp = active_viewport(state)
-    delta = decoration_aware_page_delta(buf, vp, div(Viewport.content_rows(vp), 2))
-    Helpers.page_move(buf, vp, -delta)
-    state
-  end
-
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :page_down) do
-    vp = active_viewport(state)
-    delta = decoration_aware_page_delta(buf, vp, Viewport.content_rows(vp))
-    Helpers.page_move(buf, vp, delta)
-    state
-  end
-
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :page_up) do
-    vp = active_viewport(state)
-    delta = decoration_aware_page_delta(buf, vp, Viewport.content_rows(vp))
-    Helpers.page_move(buf, vp, -delta)
-    state
-  end
+  def execute(state, :half_page_down), do: page(state, &div(&1, 2), 1)
+  def execute(state, :half_page_up), do: page(state, &div(&1, 2), -1)
+  def execute(state, :page_down), do: page(state, & &1, 1)
+  def execute(state, :page_up), do: page(state, & &1, -1)
 
   # ── Scroll-without-cursor commands ─────────────────────────────────────────
 
@@ -1288,14 +1267,186 @@ defmodule MingaEditor.Commands.Movement do
     :exit, _ -> 5
   end
 
-  # Computes the effective page delta in buffer lines, accounting for
-  # decorations that consume display rows. Falls back to raw display_rows
-  # when no decorations exist (fast path).
-  @spec decoration_aware_page_delta(pid(), Viewport.t(), pos_integer()) :: pos_integer()
-  defp decoration_aware_page_delta(buf, _vp, display_rows) do
+  # Pages like Vim: the view and the cursor move the same distance, so the cursor keeps its screen row. The view moves
+  # through the same resolver as a wheel scroll of that distance (`BufferScroll.advance/4`), so ⌃d and a half-page
+  # wheel scroll land on the same top, and like the wheel it may go past the end until the last line is the top row.
+  # At either end the view stops and the cursor goes on to the first or last line.
+  #
+  # The distance is in the unit the wheel moves this pane by: rows of the row layout with virtual lines or closed
+  # decoration folds, screen rows when the pane wraps, and visible lines otherwise, where a closed fold is one line.
+  # So the cursor never lands inside a fold, and a long wrapped line moves it as far as it moves the view.
+  #
+  # A wheel scroll can leave the cursor off screen. A page key then starts from the view the user scrolled to, not from
+  # the cursor: the cursor first takes the nearest screen row inside the scroll margin, then pages with the view.
+  @spec page(state(), (pos_integer() -> non_neg_integer()), 1 | -1) :: state()
+  defp page(%{workspace: %{buffers: %{active: buf}}} = state, rows_of, direction)
+       when is_pid(buf) do
+    vp = active_viewport(state)
+    rows = max(rows_of.(Viewport.content_rows(vp)), 1)
+
+    case MingaEditor.Session.State.active_window_struct(state.workspace) do
+      %Window{content: {:buffer, ^buf}} = window ->
+        page_window(state, window, buf, rows * direction)
+
+      _other ->
+        Helpers.page_move(buf, viewport_folds(state), page_lines(buf, rows) * direction)
+        state
+    end
+  end
+
+  defp page(state, _rows_of, _direction), do: state
+
+  @spec page_window(state(), Window.t(), pid(), integer()) :: state()
+  defp page_window(state, window, buf, distance) do
+    vp = window.viewport
+    margin = page_margin(buf, vp)
+
+    cond do
+      effective_wrap_enabled?(state, buf) ->
+        page_wrapped(state, window, buf, distance, margin)
+
+      layout = BufferScroll.row_layout(state, window, buf) ->
+        {cursor_line, _col} = Buffer.cursor(buf)
+        top = RowLayout.top_rank(layout, vp, window.fold_map)
+        cursor = in_view(RowLayout.line_rank(layout, cursor_line), top, vp, margin)
+        state = scroll_window(state, window, buf, distance)
+        target = clamp_rank(cursor + distance, RowLayout.total_rows(layout))
+        {line, _group_row} = RowLayout.row_at(layout, target)
+        Helpers.page_move_to(buf, line)
+        state
+
+      true ->
+        {cursor_line, _col} = Buffer.cursor(buf)
+        folds = window.fold_map
+        total = FoldMap.visible_line_count(folds, Buffer.line_count(buf))
+        distance = page_lines(buf, abs(distance)) * sign(distance)
+        cursor = in_view(FoldMap.buffer_to_visible(folds, cursor_line), vp.top, vp, margin)
+        state = scroll_window(state, window, buf, distance)
+
+        Helpers.page_move_to(
+          buf,
+          FoldMap.visible_to_buffer(folds, clamp_rank(cursor + distance, total))
+        )
+
+        state
+    end
+  end
+
+  # A wrapped pane pages by screen rows: the view through the wheel resolver, the cursor by visual rows.
+  @spec page_wrapped(state(), Window.t(), pid(), integer(), non_neg_integer()) :: state()
+  defp page_wrapped(state, window, buf, distance, margin) do
+    vp = Viewport.source_rows(window.viewport)
+    content_w = content_width(state)
+    oracle = width_oracle(state)
+    opts = wrap_opts(buf, oracle)
+    cursor = Buffer.cursor(buf)
+
+    # Walk from the cursor, or from the top row of the view when the cursor is off screen.
+    {start, steps} =
+      case wrapped_screen_row(buf, vp, cursor, content_w, oracle) do
+        {:in_view, _row} ->
+          {cursor, distance}
+
+        {:off_screen, row} ->
+          row = row |> max(margin) |> min(Viewport.content_rows(vp) - 1 - margin)
+          {{vp.top, 0}, vp.visual_row_offset + row + distance}
+      end
+
+    state = scroll_window(state, window, buf, distance)
+
+    Buffer.apply_motion(buf, fn doc, _pos ->
+      walk_visual_rows(doc, start, steps, content_w, opts)
+    end)
+
+    state
+  end
+
+  # Where the cursor sits among the view's screen rows. Off screen, the row is -1 above the view and the row count
+  # below it.
+  @spec wrapped_screen_row(
+          pid(),
+          Viewport.t(),
+          Buffer.position(),
+          pos_integer(),
+          Minga.Core.WidthOracle.t()
+        ) :: {:in_view | :off_screen, integer()}
+  defp wrapped_screen_row(buf, vp, {line, _col} = cursor, content_w, oracle) do
+    rows = Viewport.content_rows(vp)
+
+    cond do
+      line < vp.top ->
+        {:off_screen, -1}
+
+      line - vp.top >= rows ->
+        {:off_screen, rows}
+
+      true ->
+        row = cursor_visual_screen_row(buf, vp, cursor, content_w, oracle)
+
+        cond do
+          row < 0 -> {:off_screen, -1}
+          row >= rows -> {:off_screen, rows}
+          true -> {:in_view, row}
+        end
+    end
+  end
+
+  @spec walk_visual_rows(Document.t(), Buffer.position(), integer(), pos_integer(), keyword()) ::
+          Buffer.position()
+  defp walk_visual_rows(_doc, pos, 0, _content_w, _opts), do: pos
+
+  defp walk_visual_rows(doc, pos, steps, content_w, opts) when steps > 0 do
+    case Minga.Editing.visual_line_down(doc, pos, content_w, opts) do
+      ^pos -> pos
+      next -> walk_visual_rows(doc, next, steps - 1, content_w, opts)
+    end
+  end
+
+  defp walk_visual_rows(doc, pos, steps, content_w, opts) do
+    case Minga.Editing.visual_line_up(doc, pos, content_w, opts) do
+      ^pos -> pos
+      next -> walk_visual_rows(doc, next, steps + 1, content_w, opts)
+    end
+  end
+
+  # The cursor's rank, or, when it is off screen, the rank of the nearest screen row inside the scroll margin.
+  @spec in_view(non_neg_integer(), non_neg_integer(), Viewport.t(), non_neg_integer()) ::
+          non_neg_integer()
+  defp in_view(cursor, top, vp, margin) do
+    rows = Viewport.content_rows(vp)
+
+    if cursor >= top and cursor < top + rows do
+      cursor
+    else
+      row = (cursor - top) |> max(margin) |> min(rows - 1 - margin)
+      top + row
+    end
+  end
+
+  @spec page_margin(pid(), Viewport.t()) :: non_neg_integer()
+  defp page_margin(buf, vp), do: min(scroll_margin(buf), div(Viewport.content_rows(vp) - 1, 2))
+
+  @spec clamp_rank(integer(), non_neg_integer()) :: non_neg_integer()
+  defp clamp_rank(rank, total), do: rank |> max(0) |> min(max(total - 1, 0))
+
+  @spec scroll_window(state(), Window.t(), pid(), integer()) :: state()
+  defp scroll_window(state, %Window{id: id} = window, buf, delta) do
+    {scrolled, _cursor} = BufferScroll.advance(state, window, buf, delta)
+    windows = Windows.replace_window(state.workspace.windows, id, scrolled)
+    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+  end
+
+  @spec sign(integer()) :: 1 | -1
+  defp sign(n) when n < 0, do: -1
+  defp sign(_n), do: 1
+
+  # The visible lines `display_rows` rows hold below the cursor, where a block decoration takes rows of its own. Past
+  # the end of the file every row is one line, because the view may scroll there.
+  @spec page_lines(pid(), pos_integer()) :: pos_integer()
+  defp page_lines(buf, display_rows) do
     decorations = Buffer.decorations(buf)
     {cursor_line, _} = Buffer.cursor(buf)
-    total = Buffer.line_count(buf)
+    total = max(Buffer.line_count(buf), cursor_line + display_rows)
     Viewport.effective_page_lines(cursor_line, display_rows, decorations, total)
   catch
     :exit, _ -> display_rows

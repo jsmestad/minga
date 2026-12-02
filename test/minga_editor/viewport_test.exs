@@ -415,6 +415,23 @@ defmodule MingaEditor.ViewportTest do
     end
   end
 
+  describe "resize/3" do
+    test "keeps the top line, the row inside it and the horizontal position at the same width" do
+      vp = %{Viewport.put_top_visual(Viewport.new(24, 80), 30, 2, 4) | left: 6}
+      resized = Viewport.resize(vp, 40, 80)
+
+      assert {resized.top, resized.visual_row_offset, resized.left} == {30, 2, 6}
+      assert {resized.rows, resized.cols, Viewport.content_rows(resized)} == {40, 80, 38}
+    end
+
+    test "keeps the top line but starts at its first row when the width changes" do
+      vp = Viewport.put_top_visual(Viewport.new(24, 80), 30, 2, 4)
+      resized = Viewport.resize(vp, 24, 100)
+
+      assert {resized.top, resized.visual_row_offset, resized.cols} == {30, 0, 100}
+    end
+  end
+
   describe "clamp_top_to_eof/2" do
     test "pins the last line to the bottom instead of scrolling past EOF" do
       # Reproduces the underfill bug: scroll_to_cursor applies scroll_margin at

@@ -9,6 +9,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
   alias Minga.Test.Storyboard.Entry
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.Storyboard.Scenarios.Edit
+  alias Minga.Test.Storyboard.Session
 
   @peek_conversation [
     open?: true,
@@ -31,13 +32,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
     "Update docs/CONFIGURATION.md with the new limit message."
   ]
 
-  @review_content """
-  defmodule UsageLimit do
-    def label, do: "Rate limited"
-    def window, do: 60
-    def retry?, do: false
-  end
-  """
+  # Minga's three pending changes sit on consecutive lines of the map `parse_rg_json_line/1` builds.
+  @review_file Session.default_file()
   @review_prompt "Reject 3 changes from task plan-limit? Your edits stay."
   @review_task [id: "plan-limit", title: "Clarify the plan limit message"]
   @keep_prompt "Keep all 3 pending changes?"
@@ -440,7 +436,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       ),
       Entry.built("minga.review.all_decided",
         start: [
-          content: @review_content,
           conversation: [
             open?: true,
             prompt: @review_task[:title],
@@ -458,14 +453,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
                    )
 
             assert length(:binary.matches(model.review_text, "\nPasst.\n")) == 1
-            assert review_text_has?(model, "\nKept\n  lib/storyboard.ex · 2 changes\n")
-            assert review_text_has?(model, "\nRejected\n  lib/storyboard.ex · 1 change\n")
+            assert review_text_has?(model, "\nKept\n  #{@review_file} · 2 changes\n")
+            assert review_text_has?(model, "\nRejected\n  #{@review_file} · 1 change\n")
             model
           end)
         ]
       ),
       Entry.built("minga.review.empty",
-        start: [content: @review_content, review_task: @review_task],
+        start: [review_task: @review_task],
         reach: "SPC a r",
         recognize: fn model ->
           match?(%{surface: :editor}, model.focus) and
@@ -486,7 +481,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       ),
       Entry.built("minga.review.in_file",
         start: [
-          content: @review_content,
           minga: {:thinking, :in_file},
           review_edits: review_edits()
         ],
@@ -503,7 +497,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         ]
       ),
       Entry.built("minga.reject_all.confirm",
-        start: [content: @review_content, review_edits: review_edits()],
+        start: [review_edits: review_edits()],
         reach: "SPC a u",
         click_reach: [
           {:gui_action, {:execute_command, "which_key_open"}},
@@ -524,7 +518,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         ]
       ),
       Entry.built("minga.conversation",
-        start: [content: @review_content, conversation: conversation(:working, &review_edits/1)],
+        start: [conversation: conversation(:working, &review_edits/1)],
         reach: "SPC a v",
         recognize: &conversation?(&1, :working),
         checks:
@@ -536,7 +530,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           ])
       ),
       Entry.built("minga.conversation.stopped",
-        start: [content: @review_content, conversation: conversation(:stopped, &review_edits/1)],
+        start: [conversation: conversation(:stopped, &review_edits/1)],
         reach: "SPC a v",
         recognize: &conversation?(&1, :stopped),
         checks:
@@ -642,7 +636,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       ),
       Entry.built("minga.act_menu.selection",
         start: act_menu_start(2),
-        reach: "g g V j j j g .",
+        reach: "g g ] h V j j g .",
         recognize: &match?(%Model{mode: :visual, ui: %{act_menu: %{query: ""}}}, &1),
         checks: [
           Check.new("Two separate edits are offered together without leaving Visual", fn model ->
@@ -666,17 +660,16 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
 
   @spec act_menu_start(1 | 2) :: keyword()
   defp act_menu_start(1),
-    do: [content: @review_content, review_edits: Enum.take(review_edits(), 1)]
+    do: [review_edits: Enum.take(review_edits(), 1)]
 
   defp act_menu_start(2) do
     [first, _unchanged_line, last] = review_edits()
-    [content: @review_content, review_edits: [first, last]]
+    [review_edits: [first, last]]
   end
 
   @spec review_start(boolean()) :: keyword()
   defp review_start(open? \\ false) do
     [
-      content: @review_content,
       review_edits: review_edits(),
       review_task: [open?: open?] ++ @review_task
     ]
@@ -722,10 +715,27 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         ]
   defp review_edits(task \\ @review_task[:id]) do
     [
-      {{1, 17}, byte_size("\"Rate limited\""), "\"Your plan limit applies\"",
-       EditSource.minga(task, "label")},
-      {{2, 18}, 2, "45", EditSource.minga(task, "window")},
-      {{3, 18}, 5, "true", EditSource.minga(task, "retry")}
+      Session.fixture_edit(
+        @review_file,
+        259,
+        "line: line_num,",
+        "line: max(line_num, 1),",
+        EditSource.minga(task, "line")
+      ),
+      Session.fixture_edit(
+        @review_file,
+        260,
+        "col: col,",
+        "col: min(col, byte_size(text)),",
+        EditSource.minga(task, "col")
+      ),
+      Session.fixture_edit(
+        @review_file,
+        261,
+        ~S'text: String.trim_trailing(text, "\n")',
+        ~S'text: String.trim_trailing(text, "\n") |> String.trim_trailing("\r")',
+        EditSource.minga(task, "text")
+      )
     ]
   end
 

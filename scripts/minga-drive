@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""Run one script of user actions against many isolated Minga.app instances at once (#4656).
+
+    scripts/minga-drive run SCRIPT [SCRIPT ...] [--instances N] [--out DIR] [--no-build]
+
+Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own copy of the script's project, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
+
+A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
+
+    {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
+        Must come first. Builds the project copy from repository files, opens `open` in it, and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
+    {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
+        Checks the editor state of capture NAME. See ASSERTIONS below.
+
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, resize, waitFrame, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+
+Output: DIR/<script>/instance-<n>/ holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). The exit status is 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER_ACTIONS = {"launch", "assert"}
+INHERITED = {
+    "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT",
+    "ASDF_DATA_DIR", "MISE_DATA_DIR", "MISE_CONFIG_DIR", "MIX_HOME", "MIX_ARCHIVES", "HEX_HOME", "REBAR_CACHE_DIR",
+    "ELIXIR_MAKE_CACHE_DIR", "GOCACHE", "GOMODCACHE", "GOPATH", "GOROOT", "GOTOOLCHAIN", "ZIG_GLOBAL_CACHE_DIR",
+    "ERL_FLAGS",
+}
+APP = ROOT / "macos" / "DerivedData" / "Build" / "Products" / "Debug" / "Minga.app"
+
+ASSERTIONS = """
+ASSERTIONS read the active editor pane of a capture's JSON (`editor.active`):
+  "that": a field path such as "topLine", "bottomLine", "topRank", "localOffsetRows", "committed.anchorTop" or "viewport.totalLines", with "op" (==, !=, <, <=, >, >=) and "value": a number, or "$NAME.path" for the same field of an earlier capture, plus an optional "plus" added to it.
+  "that": "rowsMatchFile"   every visible row shows the text of the file line it names, the file being launch's open
+  "that": "fillsViewport"   the pane shows a row on every text-area row, no blank rows past the end
+  "that": "showsLastLine"   a visible row shows the file's last line
+  "that": "showsEnd"        the pane's bottom row is the buffer's last visual row
+"""
+
+
+class ScriptError(Exception):
+    pass
+
+
+def parse_script(path):
+    """The script's actions, each with its line number."""
+    actions = []
+    for number, raw in enumerate(Path(path).read_text().splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            action = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ScriptError(f"{path}:{number}: not JSON: {error}") from error
+        if not isinstance(action, dict) or not isinstance(action.get("action"), str):
+            raise ScriptError(f"{path}:{number}: each line is an object with an \"action\"")
+        actions.append((number, action))
+    if not actions or actions[0][1]["action"] != "launch":
+        raise ScriptError(f"{path}: the first action is launch")
+    if any(action["action"] == "launch" for _, action in actions[1:]):
+        raise ScriptError(f"{path}: launch appears once")
+    return actions
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return str(path)
+
+
+def instance_env(profile, socket_path):
+    """The environment `scripts/dev_profile.py` gives a source launch, for one private profile."""
+    home = Path.home()
+    env = {key: value for key, value in os.environ.items() if key in INHERITED}
+    for key, relative in {
+        "ASDF_DATA_DIR": ".asdf", "MIX_HOME": ".mix", "HEX_HOME": ".hex",
+        "GOPATH": "go", "MISE_DATA_DIR": ".local/share/mise", "MISE_CONFIG_DIR": ".config/mise",
+    }.items():
+        env.setdefault(key, str(home / relative))
+    env.setdefault("GOCACHE", str(home / "Library" / "Caches" / "go-build"))
+    env.setdefault("ELIXIR_MAKE_CACHE_DIR", str(home / "Library" / "Caches" / "elixir_make"))
+    private_directory(profile)
+    for key, directory in {
+        "HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",
+        "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp",
+    }.items():
+        env[key] = private_directory(profile / directory)
+    env["MIX_ENV"] = "dev"
+    env["MINGA_DEV_PROFILE"] = str(profile)
+    env["MINGA_SKIP_NATIVE_LAUNCH_BUILD"] = "1"
+    env["MINGA_DRIVER_SOCKET"] = str(socket_path)
+    return env
+
+
+def build():
+    """Builds the debug app and the BEAM once, so instances start without racing to build."""
+    arch = os.uname().machine
+    steps = [
+        ["make", "xcodegen-generate", "native.support"],
+        ["mix", "swift.build", "--", "-project", "macos/Minga.xcodeproj", "-scheme", "Minga", "-configuration", "Debug",
+         "-derivedDataPath", "macos/DerivedData", "-destination", f"platform=macOS,arch={arch}", "build"],
+        ["mix", "compile"],
+    ]
+    for step in steps:
+        print("minga-drive: " + " ".join(step), flush=True)
+        result = subprocess.run(step, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode != 0:
+            sys.stderr.write(result.stdout[-4000:])
+            raise ScriptError(f"build step failed: {' '.join(step)}")
+
+
+# ── Assertions ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def field(state, path):
+    value = state
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            raise KeyError(path)
+        value = value[part]
+    return value
+
+
+def compare(left, op, right):
+    operations = {
+        "==": lambda: left == right, "!=": lambda: left != right, "<": lambda: left < right,
+        "<=": lambda: left <= right, ">": lambda: left > right, ">=": lambda: left >= right,
+    }
+    return operations[op]()
+
+
+def rows_match_file(rows, file_lines):
+    """None when every visible row shows the file's text for the line it names, otherwise the first mismatch.
+
+    A line that does not wrap is one normal row, which must equal the line exactly, so a blank row matches only a blank line. A wrapped line is a normal row followed by continuation rows; together they must spell the line, except that the first group may start mid-line and the last may be cut off by the viewport. A closed fold's header may carry a summary after the line's text, so it only has to contain a non-empty part of it."""
+    groups = []
+    for index, row in enumerate(rows):
+        if row.get("kind") in ("virtualLine", "block"):
+            continue
+        if groups and groups[-1][1][0]["line"] == row["line"] and row.get("kind") == "wrapContinuation":
+            groups[-1][1].append(row)
+        else:
+            groups.append((index, [row]))
+    for position, (index, group) in enumerate(groups):
+        line = group[0]["line"]
+        if line >= len(file_lines):
+            return f"row {index} names line {line}, past the file's {len(file_lines)} lines"
+        shown = "".join(row["text"] for row in group)
+        expected = file_lines[line]
+        first, last = position == 0, position == len(groups) - 1
+        head = group[0].get("kind", "normal")
+        if head == "foldStart":
+            squashed = "".join(shown.split())
+            whole = "".join(expected.split())
+            ok = (bool(squashed) and squashed in whole) or (whole in squashed)
+        elif head == "normal" and len(group) == 1 and not last:
+            ok = " ".join(shown.split()) == " ".join(expected.split())
+        else:
+            # Wrap points may fall on spaces, so a wrapped line is compared without its whitespace.
+            squashed, whole = "".join(shown.split()), "".join(expected.split())
+            if head == "wrapContinuation" and first:
+                ok = whole.endswith(squashed) if not last else squashed in whole
+            elif last:
+                ok = whole.startswith(squashed) and (bool(squashed) or not whole) if head == "normal" else squashed in whole
+            else:
+                ok = squashed == whole
+        if not ok:
+            return f"row {index} shows {shown!r} for line {line}, which is {expected!r}"
+    return None
+
+
+def check(action, captures, file_lines):
+    """None when the assertion holds, otherwise why it does not."""
+    name = action.get("capture")
+    if name not in captures:
+        return f"no capture named {name!r}"
+    pane = captures[name].get("active")
+    if pane is None:
+        return f"capture {name!r} shows no active editor pane"
+    that = action.get("that")
+    rows = pane.get("rows", [])
+    if that == "rowsMatchFile":
+        return rows_match_file(rows, file_lines)
+    if that == "fillsViewport":
+        wanted = pane["viewport"]["rows"]
+        return None if len(rows) == wanted else f"the pane shows {len(rows)} rows of its {wanted}"
+    if that == "showsLastLine":
+        last = len(file_lines) - 1
+        shown = [row["line"] for row in rows]
+        return None if last in shown else f"line {last} is not shown; lines {shown[:1]}..{shown[-1:]} are"
+    if that == "showsEnd":
+        bottom = pane.get("bottomRank")
+        total = pane["viewport"]["totalVisualRows"]
+        return None if bottom == total - 1 else f"the bottom row is visual row {bottom}, the last is {total - 1}"
+    if not isinstance(that, str) or not that:
+        return f"\"that\" names a field path or a check, not {that!r}"
+    try:
+        actual = field(pane, that)
+        expected = action["value"]
+        if isinstance(expected, str) and expected.startswith("$"):
+            other, _, path = expected[1:].partition(".")
+            if other not in captures or captures[other].get("active") is None:
+                return f"no capture named {other!r} with an active pane"
+            expected = field(captures[other]["active"], path)
+        if "plus" in action:
+            expected = expected + action["plus"]
+    except KeyError as error:
+        return f"no field {error.args[0]!r}"
+    except TypeError:
+        return f"{that}: cannot add plus {action.get('plus')!r} to {expected!r}"
+    op = action.get("op", "==")
+    if op not in ("==", "!=", "<", "<=", ">", ">="):
+        return f"unknown op {op!r}; use ==, !=, <, <=, > or >="
+    try:
+        holds = compare(actual, op, expected)
+    except TypeError:
+        return f"{that} is {actual!r}, which cannot be compared with {op} {expected!r}"
+    if holds:
+        return None
+    return f"{that} is {actual}, expected {op} {expected}"
+
+
+# ── One instance ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class Instance:
+    def __init__(self, number, script_name, actions, workspace, out_dir, timeout):
+        self.number = number
+        self.script_name = script_name
+        self.actions = actions
+        self.workspace = workspace / f"instance-{number}"
+        self.out = out_dir / f"instance-{number}"
+        self.socket_path = workspace / f"{number}.sock"
+        self.timeout = timeout
+        self.failures = []
+        self.assertions = 0
+        self.passed = 0
+        self.seconds = 0.0
+        self.process = None
+
+    def fail(self, message):
+        self.failures.append(message)
+
+    def run(self):
+        start = time.monotonic()
+        try:
+            self._run()
+        except Exception as error:  # noqa: BLE001 - one instance's failure is reported, the others keep running
+            self.fail(f"{type(error).__name__}: {error}")
+        finally:
+            self._stop()
+            self.seconds = time.monotonic() - start
+
+    def _run(self):
+        self.out.mkdir(parents=True, exist_ok=True)
+        launch = self.actions[0][1]
+        project = self.workspace / "project"
+        project.mkdir(parents=True)
+        for dest, source in launch.get("copy", {}).items():
+            target = project / dest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / source, target)
+        opened = project / launch["open"]
+        self.file_lines = opened.read_text().split("\n")
+        env = instance_env(self.workspace / "profile", self.socket_path)
+        if launch.get("config"):
+            config = Path(env["XDG_CONFIG_HOME"]) / "minga" / "config.exs"
+            config.parent.mkdir(mode=0o700, exist_ok=True)
+            config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
+        self.log = open(self.out / "minga.log", "wb")
+        self.process = subprocess.Popen(
+            [str(ROOT / "bin" / "lib" / "minga-mac"), str(opened)], cwd=project, env=env,
+            stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        self.transcript = open(self.out / "transcript.jsonl", "w")
+        connection = self._connect()
+        reader = connection.makefile("r")
+        captures = {}
+
+        def send(request, timeout):
+            connection.settimeout(timeout)
+            connection.sendall((json.dumps(request) + "\n").encode())
+            line = reader.readline()
+            if not line:
+                raise ConnectionError("the instance closed its socket")
+            reply = json.loads(line)
+            self.transcript.write(json.dumps({"request": request, "reply": reply}) + "\n")
+            self.transcript.flush()
+            return reply
+
+        first = send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
+        if not first.get("ok"):
+            raise RuntimeError(f"the first frame never presented: {first.get('error')}")
+        if "width" in launch and "height" in launch:
+            sized = send({"action": "resize", "width": launch["width"], "height": launch["height"]}, 30)
+            settled = send({"action": "waitFrame", "quietMs": 300}, 30)
+            if not (sized.get("ok") and settled.get("ok")):
+                raise RuntimeError(f"the window could not take the launch size: {sized} {settled}")
+
+        quit_sent = False
+        for number, action in self.actions[1:]:
+            kind = action["action"]
+            where = f"{self.script_name}:{number}"
+            if kind == "assert":
+                self.assertions += 1
+                problem = check(action, captures, self.file_lines)
+                self.transcript.write(json.dumps({"assert": action, "problem": problem}) + "\n")
+                if problem is None:
+                    self.passed += 1
+                else:
+                    note = action.get("message")
+                    self.fail(f"{where}: assert {action.get('that')}: {problem}" + (f" ({note})" if note else ""))
+                continue
+            request = dict(action)
+            if kind == "capture":
+                name = request.pop("name", None) or f"capture-{number}"
+                request["path"] = str(self.out / name)
+            wait = action.get("timeoutMs", 15000) / 1000 + 30
+            reply = send(request, wait)
+            if not reply.get("ok"):
+                self.fail(f"{where}: {kind} failed: {reply.get('error')}")
+                break
+            if kind == "capture":
+                captures[name] = reply.get("editor", {})
+            if kind == "quit":
+                quit_sent = True
+                break
+        if not quit_sent:
+            try:
+                send({"action": "quit"}, 10)
+            except (OSError, ValueError):
+                pass
+        connection.close()
+
+    def _connect(self):
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError(f"Minga exited with status {self.process.returncode} before its socket opened")
+            if self.socket_path.exists():
+                connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    connection.connect(str(self.socket_path))
+                    return connection
+                except OSError:
+                    connection.close()
+            time.sleep(0.1)
+        raise TimeoutError(f"no driver socket after {self.timeout:.0f} s")
+
+    def _stop(self):
+        if self.process is not None:
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                    self.process.wait()
+        for handle in ("transcript", "log"):
+            if hasattr(self, handle):
+                getattr(self, handle).close()
+        # The profile is deleted with the run; keep the editor's own logs next to the captures.
+        profile = self.workspace / "profile"
+        for log in profile.rglob("*.log") if profile.exists() else []:
+            target = self.out / "profile-logs" / log.relative_to(profile)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(log, target)
+
+
+def run_script(path, instances, out_root, timeout):
+    actions = parse_script(path)
+    name = Path(path).stem
+    out_dir = out_root / name
+    workspace = Path(tempfile.mkdtemp(prefix="minga-drive-", dir="/tmp"))
+    try:
+        runs = [Instance(number, name, actions, workspace, out_dir, timeout) for number in range(1, instances + 1)]
+        threads = [threading.Thread(target=run.run) for run in runs]
+        start = time.monotonic()
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        elapsed = time.monotonic() - start
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
+    failed = [run for run in runs if run.failures]
+    status = "FAIL" if failed else "PASS"
+    print(f"{status} {name}: {instances} instances in {elapsed:.1f} s; output in {out_dir}")
+    for run in runs:
+        mark = "fail" if run.failures else "pass"
+        print(f"  instance {run.number}: {mark}, {run.passed}/{run.assertions} assertions, {run.seconds:.1f} s")
+        for failure in run.failures:
+            print(f"    {failure}")
+    return not failed
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="minga-drive", description=__doc__.split("\n\n")[0],
+                                     epilog=ASSERTIONS, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="run scripts against N instances each")
+    run.add_argument("scripts", nargs="+")
+    run.add_argument("--instances", type=int, default=1)
+    run.add_argument("--out", type=Path, default=ROOT / "tmp" / "drive" / time.strftime("%Y%m%d-%H%M%S"))
+    run.add_argument("--no-build", action="store_true", help="use the existing debug app and BEAM build")
+    run.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
+    args = parser.parse_args(argv)
+    if args.instances < 1:
+        parser.error("--instances is at least 1")
+    try:
+        for script in args.scripts:
+            parse_script(script)
+        if not args.no_build:
+            build()
+        if not (APP / "Contents" / "MacOS" / "Minga").exists():
+            raise ScriptError(f"the debug app is not built: {APP}")
+    except (OSError, ScriptError) as error:
+        print(f"minga-drive: {error}", file=sys.stderr)
+        return 2
+    ok = True
+    for script in args.scripts:
+        ok = run_script(script, args.instances, args.out.resolve(), args.timeout) and ok
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

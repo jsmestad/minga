@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-TAP_URL = "https://github.com/jsmestad/homebrew-minga.git"
+TAP_URL = "https://github.com/getminga/homebrew-minga.git"
 MAIN = "refs/heads/main"
 ORIGIN_MAIN = "refs/remotes/origin/main"
 PREPARED = "refs/minga/prepared-tap"
@@ -28,12 +28,12 @@ def require_push_permission(token):
            if not key.startswith("GH_") and key != "HOMEBREW_TAP_TOKEN"}
     env.update(GH_TOKEN=token, GH_PROMPT_DISABLED="1")
     result = subprocess.run(
-        ["gh", "api", "--hostname", "github.com", "repos/jsmestad/homebrew-minga",
+        ["gh", "api", "--hostname", "github.com", "repos/getminga/homebrew-minga",
          "--jq", ".permissions.push"],
         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if result.returncode or result.stdout.strip() != b"true":
-        raise ValueError("could not confirm push permission on jsmestad/homebrew-minga with HOMEBREW_TAP_TOKEN")
+        raise ValueError("could not confirm push permission on getminga/homebrew-minga with HOMEBREW_TAP_TOKEN")
 
 
 def git(cwd, *args, token=None):

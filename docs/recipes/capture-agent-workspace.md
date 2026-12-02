@@ -2,7 +2,7 @@
 
 Use fixture stills to inspect layout, and a real native session to prove input and state ownership. Neither replaces the other. A readable PreviewHost image cannot prove that keyboard or mouse input reached the BEAM, and a headless session cannot prove what the native window displayed.
 
-Both channels gate acceptance of macOS agent-workspace UI work, not the start of focused repairs. The [Go renderer capture track](https://github.com/jsmestad/minga/issues/3445) proves terminal output separately; it does not replace either native channel.
+Both channels gate acceptance of macOS agent-workspace UI work, not the start of focused repairs. The [Go renderer capture track](https://github.com/getminga/minga/issues/3445) proves terminal output separately; it does not replace either native channel.
 
 To exercise setup, live work, recovery, and review in one disposable project on both frontends, use the [Agent working-day scenario](agent-working-day.md).
 
@@ -117,6 +117,6 @@ Cover each case independently:
 | Disconnect | No stale image or unavailable query becomes a successful evidence row. |
 | Restart and reconnect | Record the new process/generation episode and restored real identity, or the explicit failure. |
 
-Do not infer success from a launch, a protocol acknowledgement, a fixture or an unexecuted procedure. If input or Accessibility control is unavailable, have a human execute this procedure. Do not change permissions or substitute an automation bypass. Keep live acceptance open until the actual keyboard, mouse and temporal attempts are recorded.
+Do not infer success from a launch, a protocol acknowledgement, a fixture or an unexecuted procedure. Drive the keyboard and mouse cases with `scripts/minga-drive` against a debug instance (see the `minga-snapshot` skill); use computer use or a human only for what the driver cannot prove, such as real activation between apps. If neither route is available, have a human execute this procedure. Do not change permissions or substitute an automation bypass. Keep live acceptance open until the actual keyboard, mouse and temporal attempts are recorded.
 
 For terminal-only screen baselines, use [Update screen snapshots](update-snapshots.md). The ownership boundary behind these checks is documented in [Architecture](../ARCHITECTURE.md).

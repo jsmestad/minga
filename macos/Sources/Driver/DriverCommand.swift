@@ -1,0 +1,409 @@
+#if DEBUG
+import Foundation
+
+/// One action of a `minga-drive` script, as the debug control socket receives it (#4656).
+///
+/// A script is one JSON object per line. The runner (`scripts/minga-drive`) keeps `launch` and `assert` for itself and sends every other line to each instance's socket unchanged, so this parser is the one authority for the actions an instance performs. Only debug and test builds compile it.
+enum DriverCommand: Equatable, Sendable {
+    /// Presses each key of a Vim-notation sequence, such as `gg`, `<C-u>` or `<Esc>`.
+    case key([DriverKey])
+    /// Types text one character at a time through the editor's text input path.
+    case text(String)
+    /// One scroll-wheel event, as a mouse wheel (`precise` false, line deltas) or a trackpad (`precise` true, point deltas).
+    case wheel(DriverWheel)
+    /// A whole trackpad or mouse-wheel gesture over `lines` rows, built from `wheel` events.
+    case scroll(DriverScrollGesture)
+    /// A left, right or middle click.
+    case click(DriverClick)
+    /// Sets the window's content size in points.
+    case resize(width: Double, height: Double)
+    /// Waits until the BEAM has drained this instance's input and the last committed frame is on screen.
+    case waitFrame(timeoutMilliseconds: Int, quietMilliseconds: Int)
+    /// Writes `<path>.png` and `<path>.json` for the window as it is now.
+    case capture(path: String)
+    /// Quits the instance.
+    case quit
+}
+
+/// Where a pointer action lands: a point in the window, or a cell of the active editor pane.
+enum DriverPoint: Equatable, Sendable {
+    /// Window points with a top-left origin.
+    case window(x: Double, y: Double)
+    /// Text-area cell of the active editor pane: `row` counts visible rows from the pane's top, `col` display columns.
+    case cell(row: Int, col: Int)
+}
+
+/// The phase of one scroll event, named as `NSEvent.Phase` names them.
+enum DriverPhase: String, Equatable, Sendable {
+    case none, began, changed, stationary, ended, cancelled, mayBegin
+}
+
+struct DriverWheel: Equatable, Sendable {
+    var dx: Double = 0
+    var dy: Double = 0
+    var precise = true
+    var phase: DriverPhase = .none
+    var momentumPhase: DriverPhase = .none
+    var at: DriverPoint?
+}
+
+struct DriverScrollGesture: Equatable, Sendable {
+    enum Device: String, Equatable, Sendable { case trackpad, mouse }
+    /// Rows to scroll; positive scrolls toward the end of the buffer.
+    var lines: Int
+    var device: Device = .trackpad
+    /// Adds a momentum tail after the fingers lift, carrying `momentumLines` more rows.
+    var momentumLines = 0
+    var at: DriverPoint?
+    /// Time between events. A trackpad reports at about 120 Hz, so the default lets frames and the BEAM's echoes interleave with the gesture as they do for a real one; 0 sends the whole gesture at once.
+    var intervalMilliseconds = 8
+}
+
+struct DriverClick: Equatable, Sendable {
+    enum Button: String, Equatable, Sendable { case left, right, middle }
+    var at: DriverPoint
+    var button: Button = .left
+    var count = 1
+    var modifiers: DriverModifiers = []
+}
+
+/// Modifier keys held during a key or click.
+struct DriverModifiers: OptionSet, Equatable, Sendable, Hashable {
+    let rawValue: UInt8
+    static let shift = DriverModifiers(rawValue: 1)
+    static let control = DriverModifiers(rawValue: 2)
+    static let option = DriverModifiers(rawValue: 4)
+    static let command = DriverModifiers(rawValue: 8)
+
+    init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    init(names: [String]) throws {
+        var value: DriverModifiers = []
+        for name in names {
+            switch name.lowercased() {
+            case "shift", "s": value.insert(.shift)
+            case "control", "ctrl", "c": value.insert(.control)
+            case "option", "alt", "a", "m": value.insert(.option)
+            case "command", "cmd", "d": value.insert(.command)
+            default: throw DriverParseError.invalid("unknown modifier \(name)")
+            }
+        }
+        self = value
+    }
+}
+
+/// One key press: the character it types without modifiers, or a named key, plus the modifiers held.
+struct DriverKey: Equatable, Sendable {
+    enum Base: Equatable, Sendable {
+        case character(Character)
+        case named(DriverNamedKey)
+    }
+
+    let base: Base
+    let modifiers: DriverModifiers
+}
+
+/// Keys that type no text, with their ANSI virtual key codes.
+enum DriverNamedKey: String, CaseIterable, Equatable, Sendable {
+    case escape, enter, tab, backspace, delete, up, down, left, right, home, end, pageUp, pageDown
+
+    var keyCode: UInt16 {
+        switch self {
+        case .escape: 53
+        case .enter: 36
+        case .tab: 48
+        case .backspace: 51
+        case .delete: 117
+        case .up: 126
+        case .down: 125
+        case .left: 123
+        case .right: 124
+        case .home: 115
+        case .end: 119
+        case .pageUp: 116
+        case .pageDown: 121
+        }
+    }
+
+    /// The character AppKit reports for the key, so responders that read `characters` see what a keyboard sends.
+    var character: String {
+        switch self {
+        case .escape: "\u{1B}"
+        case .enter: "\r"
+        case .tab: "\t"
+        case .backspace: "\u{7F}"
+        case .delete: "\u{F728}"
+        case .up: "\u{F700}"
+        case .down: "\u{F701}"
+        case .left: "\u{F702}"
+        case .right: "\u{F703}"
+        case .home: "\u{F729}"
+        case .end: "\u{F72B}"
+        case .pageUp: "\u{F72C}"
+        case .pageDown: "\u{F72D}"
+        }
+    }
+
+    init?(notation: String) {
+        switch notation.lowercased() {
+        case "esc", "escape": self = .escape
+        case "cr", "enter", "return": self = .enter
+        case "tab": self = .tab
+        case "bs", "backspace": self = .backspace
+        case "del", "delete": self = .delete
+        case "up": self = .up
+        case "down": self = .down
+        case "left": self = .left
+        case "right": self = .right
+        case "home": self = .home
+        case "end": self = .end
+        case "pageup": self = .pageUp
+        case "pagedown": self = .pageDown
+        default: return nil
+        }
+    }
+}
+
+enum DriverParseError: Error, Equatable, CustomStringConvertible {
+    case notJSON
+    case missingAction
+    case runnerAction(String)
+    case unknownAction(String)
+    case invalid(String)
+
+    var description: String {
+        switch self {
+        case .notJSON: "the line is not a JSON object"
+        case .missingAction: "the object has no \"action\""
+        case .runnerAction(let action): "\"\(action)\" is a runner action; minga-drive handles it and never sends it to an instance"
+        case .unknownAction(let action): "unknown action \"\(action)\""
+        case .invalid(let detail): detail
+        }
+    }
+}
+
+extension DriverCommand {
+    /// Actions the runner performs itself. An instance rejects them so a script cannot silently skip one.
+    static let runnerActions: Set<String> = ["launch", "assert"]
+
+    /// Parses one script line.
+    static func parse(line: String) throws -> DriverCommand {
+        guard let data = line.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DriverParseError.notJSON
+        }
+        return try parse(object)
+    }
+
+    static func parse(_ object: [String: Any]) throws -> DriverCommand {
+        guard let action = object["action"] as? String else { throw DriverParseError.missingAction }
+        if runnerActions.contains(action) { throw DriverParseError.runnerAction(action) }
+        let fields = Fields(action: action, object: object)
+        switch action {
+        case "key":
+            return .key(try DriverKey.sequence(fields.string("keys")))
+        case "text":
+            let text = try fields.string("text")
+            guard !text.isEmpty else { throw DriverParseError.invalid("text: \"text\" is empty") }
+            return .text(text)
+        case "wheel":
+            var wheel = DriverWheel()
+            wheel.dx = try fields.optionalDouble("dx") ?? 0
+            wheel.dy = try fields.optionalDouble("dy") ?? 0
+            wheel.precise = try fields.optionalBool("precise") ?? true
+            wheel.phase = try fields.phase("phase")
+            wheel.momentumPhase = try fields.phase("momentumPhase")
+            wheel.at = try fields.point()
+            guard wheel.dx != 0 || wheel.dy != 0 || wheel.phase != .none || wheel.momentumPhase != .none else {
+                throw DriverParseError.invalid("wheel: give dx, dy, phase or momentumPhase")
+            }
+            return .wheel(wheel)
+        case "scroll":
+            let lines = try fields.int("lines")
+            guard lines != 0 else { throw DriverParseError.invalid("scroll: \"lines\" is 0") }
+            var gesture = DriverScrollGesture(lines: lines)
+            if let device = try fields.optionalString("device") {
+                guard let parsed = DriverScrollGesture.Device(rawValue: device) else {
+                    throw DriverParseError.invalid("scroll: device is trackpad or mouse, not \(device)")
+                }
+                gesture.device = parsed
+            }
+            gesture.momentumLines = try fields.optionalInt("momentumLines") ?? 0
+            guard gesture.momentumLines >= 0 else { throw DriverParseError.invalid("scroll: momentumLines is negative") }
+            if gesture.device == .mouse, gesture.momentumLines > 0 {
+                throw DriverParseError.invalid("scroll: a mouse wheel has no momentum")
+            }
+            gesture.intervalMilliseconds = try fields.optionalInt("intervalMs") ?? 8
+            guard (0...1000).contains(gesture.intervalMilliseconds) else {
+                throw DriverParseError.invalid("scroll: intervalMs is 0 to 1000")
+            }
+            gesture.at = try fields.point()
+            return .scroll(gesture)
+        case "click":
+            guard let at = try fields.point() else {
+                throw DriverParseError.invalid("click: give x and y (window points) or row and col (editor cells)")
+            }
+            var click = DriverClick(at: at)
+            if let button = try fields.optionalString("button") {
+                guard let parsed = DriverClick.Button(rawValue: button) else {
+                    throw DriverParseError.invalid("click: button is left, right or middle, not \(button)")
+                }
+                click.button = parsed
+            }
+            click.count = try fields.optionalInt("count") ?? 1
+            guard (1...3).contains(click.count) else { throw DriverParseError.invalid("click: count is 1, 2 or 3") }
+            click.modifiers = try DriverModifiers(names: fields.optionalStrings("modifiers") ?? [])
+            return .click(click)
+        case "resize":
+            let width = try fields.double("width")
+            let height = try fields.double("height")
+            guard width >= 200, height >= 150 else { throw DriverParseError.invalid("resize: the window is at least 200x150 points") }
+            return .resize(width: width, height: height)
+        case "waitFrame":
+            let timeout = try fields.optionalInt("timeoutMs") ?? 15_000
+            let quiet = try fields.optionalInt("quietMs") ?? 150
+            guard timeout > 0, quiet >= 0 else { throw DriverParseError.invalid("waitFrame: timeoutMs > 0 and quietMs >= 0") }
+            return .waitFrame(timeoutMilliseconds: timeout, quietMilliseconds: quiet)
+        case "capture":
+            let path = try fields.string("path")
+            guard path.hasPrefix("/") else { throw DriverParseError.invalid("capture: \"path\" is absolute") }
+            return .capture(path: path)
+        case "quit":
+            return .quit
+        default:
+            throw DriverParseError.unknownAction(action)
+        }
+    }
+}
+
+/// Typed reads of one action's fields, with errors that name the action and the field.
+private struct Fields {
+    let action: String
+    let object: [String: Any]
+
+    func string(_ key: String) throws -> String {
+        guard let value = try optionalString(key) else { throw missing(key) }
+        return value
+    }
+
+    func optionalString(_ key: String) throws -> String? {
+        guard let raw = object[key] else { return nil }
+        guard let value = raw as? String else { throw wrongType(key, "a string") }
+        return value
+    }
+
+    func optionalStrings(_ key: String) throws -> [String]? {
+        guard let raw = object[key] else { return nil }
+        guard let value = raw as? [String] else { throw wrongType(key, "a list of strings") }
+        return value
+    }
+
+    func double(_ key: String) throws -> Double {
+        guard let value = try optionalDouble(key) else { throw missing(key) }
+        return value
+    }
+
+    func optionalDouble(_ key: String) throws -> Double? {
+        guard let raw = object[key] else { return nil }
+        guard let number = raw as? NSNumber, !isBool(number) else { throw wrongType(key, "a number") }
+        return number.doubleValue
+    }
+
+    func int(_ key: String) throws -> Int {
+        guard let value = try optionalInt(key) else { throw missing(key) }
+        return value
+    }
+
+    func optionalInt(_ key: String) throws -> Int? {
+        guard let value = try optionalDouble(key) else { return nil }
+        guard value.rounded() == value, abs(value) < 1_000_000 else { throw wrongType(key, "a whole number") }
+        return Int(value)
+    }
+
+    func optionalBool(_ key: String) throws -> Bool? {
+        guard let raw = object[key] else { return nil }
+        guard let number = raw as? NSNumber, isBool(number) else { throw wrongType(key, "true or false") }
+        return number.boolValue
+    }
+
+    func phase(_ key: String) throws -> DriverPhase {
+        guard let name = try optionalString(key) else { return .none }
+        guard let phase = DriverPhase(rawValue: name) else {
+            throw DriverParseError.invalid("\(action): \(key) \"\(name)\" is not a scroll phase")
+        }
+        return phase
+    }
+
+    /// `x` and `y` in window points, or `row` and `col` in editor cells; nil when the action gives neither.
+    func point() throws -> DriverPoint? {
+        let x = try optionalDouble("x"), y = try optionalDouble("y")
+        let row = try optionalInt("row"), col = try optionalInt("col")
+        switch (x, y, row, col) {
+        case (nil, nil, nil, nil):
+            return nil
+        case let (x?, y?, nil, nil):
+            return .window(x: x, y: y)
+        case let (nil, nil, row?, col):
+            guard row >= 0, (col ?? 0) >= 0 else { throw DriverParseError.invalid("\(action): row and col are not negative") }
+            return .cell(row: row, col: col ?? 0)
+        default:
+            throw DriverParseError.invalid("\(action): give x and y, or row (and col), not a mix")
+        }
+    }
+
+    private func isBool(_ number: NSNumber) -> Bool {
+        CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
+    private func missing(_ key: String) -> DriverParseError {
+        .invalid("\(action): \"\(key)\" is required")
+    }
+
+    private func wrongType(_ key: String, _ expected: String) -> DriverParseError {
+        .invalid("\(action): \"\(key)\" is \(expected)")
+    }
+}
+
+extension DriverKey {
+    /// Parses Vim key notation: plain characters, `<Esc>`, `<CR>`, `<C-u>`, `<S-Tab>`, `<D-s>`, `<Space>`, `<lt>`.
+    static func sequence(_ notation: String) throws -> [DriverKey] {
+        guard !notation.isEmpty else { throw DriverParseError.invalid("key: \"keys\" is empty") }
+        var keys: [DriverKey] = []
+        var rest = Substring(notation)
+        while let first = rest.first {
+            if first == "<", let close = rest.firstIndex(of: ">"), close > rest.index(after: rest.startIndex) {
+                let inner = rest[rest.index(after: rest.startIndex)..<close]
+                keys.append(try bracketed(String(inner)))
+                rest = rest[rest.index(after: close)...]
+            } else {
+                keys.append(DriverKey(base: .character(first), modifiers: []))
+                rest = rest.dropFirst()
+            }
+        }
+        return keys
+    }
+
+    private static func bracketed(_ inner: String) throws -> DriverKey {
+        var parts = inner.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        // `<C-->` names Control and the minus key.
+        if parts.count >= 2, parts.suffix(2) == ["", ""] {
+            parts.removeLast(2)
+            parts.append("-")
+        }
+        guard let name = parts.popLast(), !name.isEmpty else { throw DriverParseError.invalid("key: <\(inner)> names no key") }
+        let modifiers = try DriverModifiers(names: parts)
+        if let named = DriverNamedKey(notation: name) {
+            return DriverKey(base: .named(named), modifiers: modifiers)
+        }
+        switch name.lowercased() {
+        case "space": return DriverKey(base: .character(" "), modifiers: modifiers)
+        case "lt": return DriverKey(base: .character("<"), modifiers: modifiers)
+        default: break
+        }
+        guard name.count == 1, let character = name.first else {
+            throw DriverParseError.invalid("key: <\(inner)> is not a key")
+        }
+        return DriverKey(base: .character(character), modifiers: modifiers)
+    }
+}
+#endif
