@@ -870,17 +870,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # the group of that hidden line; the anchor then names the hidden line, and the row it names still shows.
   defp resident_anchor(store, %WindowScroll{wrap_on: false, viewport: viewport} = scroll) do
     layout = scroll.row_layout
-    last = Viewport.last_scroll_top(RowLayout.total_rows(layout))
+    last = max(RowLayout.total_rows(layout) - 1, 0)
     rank = min(RowLayout.top_rank(layout, viewport, scroll.window.fold_map), last)
     {rank, ResidentStore.anchor_at(store, RowLayout.store_index(layout, rank))}
   end
 
   # A wrapped viewport names a source line and a row within it. The scroll stage already stopped a followed cursor with
-  # the last row on the bottom row; a scroll may leave the view past the end, as far as the last row at the top.
+  # the last row on the bottom row, and a scroll at the first row of the last line of text at the top
+  # (`Viewport.last_scroll_top/3`); a top that following the cursor left further down still names a row of the store.
   defp resident_anchor(store, %WindowScroll{wrap_on: true, viewport: viewport}) do
     line = min(viewport.top, ResidentStore.line_count(store) - 1)
     {first, count} = ResidentStore.line_extent(store, line)
-    last = Viewport.last_scroll_top(ResidentStore.size(store))
+    last = max(ResidentStore.size(store) - 1, 0)
     rank = min(first + min(viewport.visual_row_offset, count - 1), last)
     {rank, ResidentStore.anchor_at(store, rank)}
   end

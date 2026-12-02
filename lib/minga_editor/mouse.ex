@@ -28,6 +28,7 @@ defmodule MingaEditor.Mouse do
   import Bitwise
 
   alias Minga.Buffer
+  alias Minga.Buffer.RenderSnapshot
   alias Minga.Config
   alias Minga.Editing
   alias Minga.Core.Decorations
@@ -1473,17 +1474,21 @@ defmodule MingaEditor.Mouse do
 
       :error ->
         # The viewport's top counts visible lines, so the bound does too.
-        visible_lines =
+        folds =
           case MingaEditor.Session.State.active_window_struct(state.workspace) do
-            %Window{fold_map: folds} ->
-              MingaEditor.FoldMap.visible_line_count(folds, Buffer.line_count(buf))
-
-            nil ->
-              Buffer.line_count(buf)
+            %Window{fold_map: folds} -> folds
+            nil -> MingaEditor.FoldMap.new()
           end
 
+        source = Buffer.render_snapshot(buf, 0, 0)
+        rows = MingaEditor.FoldMap.visible_line_count(folds, source.line_count)
+
+        last_row =
+          MingaEditor.FoldMap.buffer_to_visible(folds, RenderSnapshot.last_text_line(source))
+
         vp = current_viewport(state)
-        new_vp = scroll_viewport(vp, delta_lines, visible_lines)
+        last_top = Viewport.last_scroll_top(last_row, rows, Viewport.content_rows(vp))
+        new_vp = Viewport.put_top(vp, Viewport.scroll_top(vp.top, delta_lines, last_top))
         update_current_viewport(state, new_vp)
     end
   end
@@ -2154,12 +2159,6 @@ defmodule MingaEditor.Mouse do
   defp maybe_copy_to_clipboard(_state, _text), do: :ok
 
   # ── Viewport helpers ───────────────────────────────────────────────────────
-
-  @spec scroll_viewport(Viewport.t(), integer(), non_neg_integer()) :: Viewport.t()
-  defp scroll_viewport(%Viewport{} = vp, delta, total_lines) do
-    new_top = (vp.top + delta) |> max(0) |> min(Viewport.last_scroll_top(total_lines))
-    Viewport.put_top(vp, new_top)
-  end
 
   @spec cursor_line_text(pid(), non_neg_integer()) :: String.t()
   defp cursor_line_text(buf, line) do

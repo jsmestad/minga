@@ -185,13 +185,12 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert top.() == "line 20"
   end
 
-  test "a wheel scroll stops where the last row, below the last line, is at the top" do
+  test "a wheel scroll stops with the last line at the top, its lens below it" do
     ctx = start_decorated(@lenses)
     wheel(ctx, 5_000)
 
-    total = length(frontend_window(ctx).rows)
-
-    assert ctx |> screen_row(0) |> strip_number() == Enum.at(held_texts(ctx), total - 1)
+    assert ctx |> screen_row(0) |> strip_number() == "line 59"
+    assert ctx |> screen_row(1) |> strip_number() == "under the last"
 
     # Another batch does not move it.
     before = screen_rows(ctx)

@@ -1057,13 +1057,44 @@ public final class GUIWindowContent: Sendable {
 
     /// Last visible rank a local scroll may bring to the top in a resident store.
     ///
-    /// Like Neovim, Zed and VS Code, a store may scroll past its end until its last visible row is at the top, with wrap on or off. The BEAM stops a scroll at the same row (`Viewport.last_scroll_top/1`), so its echo never moves the view.
+    /// Like Neovim, Zed and VS Code, a store may scroll past its end until the row that carries its last line of text is at the top, with wrap on or off: `lastTextLineRank`, the first screen row of a wrapped line. When the rows from there to the end do not fit the pane, it goes on until the last row is on the bottom row. A committed anchor further down, which following the cursor can leave in a short pane, stays where the BEAM put it. The BEAM stops a scroll at the same row (`Viewport.last_scroll_top/3`), so its echo never moves the view.
     public var residentMaxTop: Int? {
-        guard paneGeometry != nil else { return nil }
+        guard let viewport = paneGeometry?.viewport else { return nil }
         switch rowStore.mode {
         case .windowed: return nil
-        case .resident, .residentWrapped: return max(presentationRowCount - 1, 0)
+        case .resident, .residentWrapped:
+            let count = presentationRowCount
+            let lastLine = lastTextLineRank ?? max(count - 1, 0)
+            return max(lastLine, count - Int(viewport.rows), residentAnchorRank ?? 0, 0)
         }
+    }
+
+    /// Visible rank of the row that carries the document's last line of text in a resident store, or nil for a windowed or empty store.
+    ///
+    /// A newline at the end of a document ends its last line instead of starting another, as in Neovim, though the store still shows the empty line after it. So when the last line's own row is empty and a line comes before it, that line is the last line of text, as `RenderSnapshot.last_text_line/1` decides on the BEAM. A line a closed fold hides answers with the row that shows it, normally the fold's header.
+    public var lastTextLineRank: Int? {
+        let lines = rowStore.sourceLineCount
+        guard rowStore.mode.isResident, lines > 0 else { return nil }
+        var line = lines - 1
+        if line > 0, let group = rowStore.group(containingSourceLine: line),
+           rowStore.row(at: group.countRowRank)?.text.isEmpty == true {
+            line -= 1
+        }
+        guard let shown = shownCountRow(ofSourceLine: line) else { return nil }
+        return hiddenRows.visibleRank(ofStoreIndex: shown.storeIndex)
+    }
+
+    /// Payload index of the row that carries the document's last line of text in a windowed store whose rows reach the end of the document, or nil.
+    ///
+    /// It applies the rule of `lastTextLineRank` to the payload's explicit buffer lines.
+    public var windowedLastTextLineIndex: Int? {
+        guard rowStore.mode == .windowed, let totalLines = paneGeometry?.viewport.totalLines, totalLines > 0 else { return nil }
+        let lastLine = totalLines - 1
+        let lastIndex = rowStore.lowerBound(bufferLine: lastLine)
+        guard let last = rowStore.row(at: lastIndex), last.bufLine == lastLine else { return nil }
+        guard lastLine > 0, last.text.isEmpty else { return lastIndex }
+        let previous = rowStore.lowerBound(bufferLine: lastLine - 1)
+        return rowStore.row(at: previous)?.bufLine == lastLine - 1 ? previous : lastIndex
     }
 
     /// Store index of a source anchor in this content's resident store, or nil for a windowed store or an anchor the store cannot place. The row at the index may be hidden.
@@ -1181,10 +1212,10 @@ public final class GUIWindowContent: Sendable {
             guard hiddenRows.isEmpty, let scroll = scrollPresentation,
                   scroll.belongsTo(windowId: windowId, contentEpoch: contentEpoch),
                   viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
-                  let anchor = wrappedResidentAnchor, let maxTop = residentMaxTop else {
+                  let anchor = wrappedResidentAnchor else {
                 return false
             }
-            return anchor <= maxTop
+            return anchor < max(store.count, 1)
         }
     }
 

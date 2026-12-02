@@ -7957,7 +7957,8 @@ defmodule Minga.Buffer.Process do
       version: BufState.version(state),
       options: resolved_buffer_local_options(state),
       decorations: state.decorations,
-      change_sequence: ChangeLog.sequence(state.change_log)
+      change_sequence: ChangeLog.sequence(state.change_log),
+      ends_with_newline: Document.ends_with_newline?(document)
     }
   end
 

@@ -250,3 +250,43 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 		t.Fatalf("retained continuation moved incorrectly: anchor=%d valid=%v old=%+v new=%+v", anchor, ok, originalLast, last)
 	}
 }
+
+// A newline at the end of a document leaves an empty last line, which is not a line of text: the last top is the row of
+// the line before it. An empty document and one that is only a newline have line 0 as their last line of text.
+func TestResidentLastTextLineRankSkipsTheEmptyLineAfterAFinalNewline(t *testing.T) {
+	store := func(texts ...string) residentRows {
+		t.Helper()
+		rows := make([]protocol.WindowRow, len(texts))
+		for line, text := range texts {
+			rows[line] = protocol.WindowRow{Kind: protocol.WindowRowNormal, SourceLines: 1, ID: uint64(line + 1), BufferLine: uint32(line), Text: text}
+		}
+		built, err := newResidentRows(rows, residentMode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return built
+	}
+	cases := []struct {
+		name  string
+		texts []string
+		want  int
+	}{
+		{"a final newline", []string{"a", "b", "c", ""}, 2},
+		{"no final newline", []string{"a", "b", "c"}, 2},
+		{"an empty line before the final newline", []string{"a", "", ""}, 1},
+		{"an empty document", []string{""}, 0},
+		{"only a newline", []string{"", ""}, 0},
+	}
+	for _, tc := range cases {
+		if got := store(tc.texts...).lastTextLineRank(); got != tc.want {
+			t.Errorf("%s: last line of text at rank %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	// A closed fold that hides the last line of text answers with its header.
+	folded := store("a", "b", "c", "d", "")
+	folded.hidden = newHiddenRows([]protocol.HiddenRowRange{{StartRow: 2, RowCount: 2}})
+	if got := folded.lastTextLineRank(); got != 1 {
+		t.Errorf("a folded last line of text at rank %d, want 1, its header", got)
+	}
+}

@@ -134,26 +134,28 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
 
   def windowed_wrap_counts(nil, _window_id, _buffer, _version, _basis), do: %{}
 
-  @doc "Moves the live editor anchor using a compatible immutable wrapped root."
+  @doc """
+  Moves the live editor anchor using a compatible immutable wrapped root.
+
+  A scroll down stops with the first row of `last_line`, the last line of text, at the top, or with the last row on the
+  bottom row when the rows from there do not fit (`MingaEditor.Viewport.last_scroll_top/3`). It never pulls back a top
+  already past that (`MingaEditor.Viewport.scroll_top/3`). `fitted` is the number of rows the pane shows.
+  """
   @spec scroll_anchor(
           t(),
           pos_integer(),
-          pid(),
-          non_neg_integer(),
-          term(),
+          {pid(), non_neg_integer(), term()},
           {non_neg_integer(), non_neg_integer()},
           integer(),
-          pos_integer()
+          {pos_integer(), non_neg_integer()}
         ) :: {:ok, {non_neg_integer(), non_neg_integer()}, boolean()} | :error
   def scroll_anchor(
         %__MODULE__{table: table},
         window_id,
-        buffer,
-        version,
-        basis,
+        {buffer, version, basis},
         {line, offset},
         delta,
-        fitted
+        {fitted, last_line}
       ) do
     key = {:scroll_root, window_id}
     header = fn ref -> rank_header(table, ref) end
@@ -164,9 +166,12 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
            read(table, {:node_header, root}),
          line = min(line, lines - 1),
          {first, last} <- ResidentStore.group_ranks(root, line, {size, lines}, header),
+         {last_row, _} <-
+           ResidentStore.group_ranks(root, min(last_line, lines - 1), {size, lines}, header),
          bottom = max(size - fitted, 0),
          current = first + min(offset, last - first - 1),
-         target = current |> Kernel.+(delta) |> max(0) |> min(Viewport.last_scroll_top(size)),
+         target =
+           Viewport.scroll_top(current, delta, Viewport.last_scroll_top(last_row, size, fitted)),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, header),
          {:ok, {^buffer, ^version, ^basis, ^root, _}} <- read(table, key) do
       {:ok, anchor, target >= bottom}
@@ -178,6 +183,9 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
   @doc """
   Resolves an absolute visual rank from the active resident lease only if its
   layout and settled scroll authority still match the acknowledged root.
+
+  The rank stops where a scroll down does (`MingaEditor.Viewport.last_scroll_top/3`): the first row of `last_line`, the
+  last line of text, at the top. `fitted` is the number of rows the pane shows.
   """
   @spec seek_scroll_rank(
           t(),
@@ -185,7 +193,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
           pos_integer(),
           {pid(), non_neg_integer(), term(), non_neg_integer()},
           non_neg_integer(),
-          pos_integer()
+          {pos_integer(), non_neg_integer()}
         ) :: {:ok, {non_neg_integer(), non_neg_integer()}, boolean()} | :error
   def seek_scroll_rank(
         %__MODULE__{table: table},
@@ -193,9 +201,10 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
         presentation_id,
         {buffer, version, basis, authoritative_seq},
         rank,
-        fitted
+        {fitted, last_line}
       ) do
     key = {:scroll_root, window_id}
+    header = &rank_header(table, &1)
 
     with {:ok, ^presentation_id} <- read(table, {:active, window_id}),
          {:ok, {^buffer, ^version, {:resident, root}, ^authoritative_seq, settled_scroll_seq}}
@@ -203,10 +212,13 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
            read(table, {:lease, window_id, presentation_id}),
          identity = {buffer, version, basis, root, settled_scroll_seq},
          {:ok, ^identity} <- read(table, key),
-         {:ok, {size, _, _, _, _, _, _, _}} <- read(table, {:node_header, root}),
+         {:ok, {size, lines, _, _, _, _, _, _}} when lines > 0 <-
+           read(table, {:node_header, root}),
+         {last_row, _} <-
+           ResidentStore.group_ranks(root, min(last_line, lines - 1), {size, lines}, header),
          bottom = max(size - fitted, 0),
-         target = min(rank, Viewport.last_scroll_top(size)),
-         {_, _} = anchor <- ResidentStore.locate_anchor(root, target, &rank_header(table, &1)),
+         target = min(rank, Viewport.last_scroll_top(last_row, size, fitted)),
+         {_, _} = anchor <- ResidentStore.locate_anchor(root, target, header),
          {:ok, ^identity} <- read(table, key),
          :ok <- active_still_exact(table, window_id, presentation_id) do
       {:ok, anchor, target >= bottom}

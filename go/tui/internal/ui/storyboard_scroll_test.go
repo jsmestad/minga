@@ -251,17 +251,24 @@ func TestStoryboardWheelViewSurvivesTheEcho(t *testing.T) {
 }
 
 // Bugs 2 and 3, at the end of the file: like Neovim, Zed and VS Code, the BEAM lets a scroll go past the end until
-// the last line is the top row. A TUI that stops anywhere else disagrees with the BEAM's echo, which then moves the
-// view the user is reading.
+// the last line of text is the top row. The file ends with a newline, and the empty line after it is not a line of
+// text, so the view never shows only that empty line (#4687). A TUI that stops anywhere else disagrees with the BEAM's
+// echo, which then moves the view the user is reading.
 func TestStoryboardWheelStopsWhereTheBeamStops(t *testing.T) {
 	lines := storyFileLines(t)
+	if lines[len(lines)-1] != "" {
+		t.Fatal("the story file should end with a newline")
+	}
 	out := make(chan []byte, 512)
 	window := storyWindow(lines, 0, storyStartTop, 0, 5)
 	model, _ := storyWheel(t, storyModel(t, window, out), out, 400)
 	shown := storyTop(model)
-	bottom := len(lines) - 1
+	bottom := len(lines) - 2
 	if shown != bottom {
-		t.Errorf("a long wheel scroll shows line %d at the top; the BEAM's last top is line %d, the last line", shown, bottom)
+		t.Errorf("a long wheel scroll shows line %d at the top; the BEAM's last top is line %d, the last line of text", shown, bottom)
+	}
+	if painted := storyPainted(model); len(painted) == 0 || !strings.Contains(painted[0], strings.TrimSpace(lines[bottom])) {
+		t.Errorf("the top row paints %q, want the last line of text %q", painted, lines[bottom])
 	}
 
 	// The BEAM's echo: the same scroll sequence, the view at the bottom window.
@@ -272,8 +279,8 @@ func TestStoryboardWheelStopsWhereTheBeamStops(t *testing.T) {
 }
 
 // Bug 4: with wrap on, both the wheel and G reach the last visual row of the file. Like Neovim, Zed and VS Code, and
-// like an unwrapped pane, the wheel goes on past the end until the last visual row is the top row; G puts the last
-// row on the bottom row.
+// like an unwrapped pane, the wheel goes on past the end until the first row of the last line of text is the top row,
+// so the whole line shows; G puts the last row on the bottom row.
 func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 	lines := storyFileLines(t)
 	// Narrow fragments, so the last window of the file is mostly continuation rows.
@@ -285,11 +292,11 @@ func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 		t.Fatalf("the wrapped store has %d rows for %d lines; it should wrap a lot", total, len(lines))
 	}
 	lastPage := total - storyRows
-	lastRow := total - 1
+	lastTop := storyLastTextTop(lines, window)
 
 	byWheel, _ := storyWheel(t, storyModel(t, window, out), out, 2000)
-	if storyTop(byWheel) != lastRow {
-		t.Fatalf("the wheel stopped at visual row %d; the last row is %d", storyTop(byWheel), lastRow)
+	if storyTop(byWheel) != lastTop {
+		t.Fatalf("the wheel stopped at visual row %d; the last line of text starts at %d", storyTop(byWheel), lastTop)
 	}
 
 	// G: the BEAM commits the last line's group with the window ending on its last row.
@@ -301,29 +308,40 @@ func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 	assertStoryRows(t, byKeys, window, lastPage)
 }
 
-// Bugs 2 and 3, wrapped and at the end of the file: the TUI stops a wheel scroll at the BEAM's last top, the last
-// visual row, so the BEAM's echo never moves the view.
+// Bugs 2 and 3, wrapped and at the end of the file: the TUI stops a wheel scroll at the BEAM's last top, the first
+// visual row of the last line of text, so the BEAM's echo never moves the view.
 func TestStoryboardWrappedWheelStopsWhereTheBeamStops(t *testing.T) {
 	lines := storyFileLines(t)
 	const wrapCols = 40
 	out := make(chan []byte, 4096)
 	window := storyWindow(lines, wrapCols, storyStartTop, 0, 5)
-	lastRow := len(window.Rows) - 1
+	lastTop := storyLastTextTop(lines, window)
 
 	model, _ := storyWheel(t, storyModel(t, window, out), out, 2000)
 	shown := storyTop(model)
-	if shown != lastRow {
-		t.Fatalf("a long wheel scroll shows visual row %d at the top; the BEAM's last top is row %d", shown, lastRow)
+	if shown != lastTop {
+		t.Fatalf("a long wheel scroll shows visual row %d at the top; the BEAM's last top is row %d", shown, lastTop)
 	}
-	if painted := storyPainted(model); len(painted) == 0 || !strings.Contains(painted[0], strings.TrimSpace(window.Rows[lastRow].Text)) {
-		t.Fatalf("the top row paints %q, want the last row %q", painted, window.Rows[lastRow].Text)
+	if painted := storyPainted(model); len(painted) == 0 || !strings.Contains(painted[0], strings.TrimSpace(window.Rows[lastTop].Text)) {
+		t.Fatalf("the top row paints %q, want the first row of the last line of text %q", painted, window.Rows[lastTop].Text)
 	}
 
-	// The BEAM's echo: the same scroll sequence, the view at the last row.
-	model = storyCommit(t, model, 2, storyWrappedAnchor(lines, wrapCols, window, lastRow, 5))
+	// The BEAM's echo: the same scroll sequence, the view at the last line of text.
+	model = storyCommit(t, model, 2, storyWrappedAnchor(lines, wrapCols, window, lastTop, 5))
 	if storyTop(model) != shown {
 		t.Errorf("the BEAM's echo moved the view from visual row %d to %d without a key press", shown, storyTop(model))
 	}
+}
+
+// storyLastTextTop is the rank of the first row of the file's last line of text: the line before the empty line its
+// final newline leaves.
+func storyLastTextTop(lines []string, window protocol.WindowContent) int {
+	for rank, row := range window.Rows {
+		if int(row.BufferLine) == len(lines)-2 {
+			return rank
+		}
+	}
+	return len(window.Rows) - 1
 }
 
 // storyWrappedAnchor is the BEAM's wrapped store anchored at visual rank `rank`: its line and the row within it.

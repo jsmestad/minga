@@ -69,7 +69,14 @@ defmodule MingaEditor.Renderer.MixedLayout do
         motion = visual_motion(motion, projection, cursor, sources, request, from)
 
         {map, viewport, bottom?} =
-          DisplayMap.visual_page(groups, fold_map, viewport, sources, motion)
+          DisplayMap.visual_page(
+            groups,
+            fold_map,
+            viewport,
+            sources,
+            motion,
+            last_source(projection, snapshot)
+          )
 
         map = DisplayMap.with_measurement_metadata(map, basis, length(missing))
         {:ok, map, viewport, bottom?, preview_matches}
@@ -119,10 +126,23 @@ defmodule MingaEditor.Renderer.MixedLayout do
       for {line, :normal, _, _} = group <- groups, not Map.has_key?(counts, line), do: group
 
     with {:ok, counts, _} <- fetch_missing(missing, request, counts) do
-      {viewport, bottom?} = DisplayMap.visual_scroll(groups, fold_map, viewport, counts, delta)
+      {viewport, bottom?} =
+        DisplayMap.visual_scroll(
+          groups,
+          fold_map,
+          viewport,
+          counts,
+          delta,
+          last_source(projection, snapshot)
+        )
+
       {:ok, viewport, bottom?}
     end
   end
+
+  # The source line that shows the last line of text, where a scroll stops (`Viewport.last_scroll_top/3`).
+  defp last_source(projection, snapshot),
+    do: DisplayMap.visible_source(projection, RenderSnapshot.last_text_line(snapshot))
 
   defp partition_groups(groups, retained) do
     Enum.reduce(groups, {[], %{}}, fn {line, kind, _, _} = group, {missing, sources} ->

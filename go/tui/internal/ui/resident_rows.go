@@ -401,6 +401,23 @@ func (s residentRows) shownLine(line int) int {
 	return int(row.BufferLine)
 }
 
+// lastTextLineRank returns the visible rank of the row that carries the document's last line of text.
+// A newline at the end of a document ends its last line instead of starting another, as in Neovim, though the store
+// still holds the empty line after it. So when the last line's own row is empty and a line comes before it, that line
+// is the last line of text. A line a closed fold hides answers with the row that shows it, normally the fold's header.
+func (s residentRows) lastTextLineRank() int {
+	lines := s.lineCount()
+	if !s.complete() || lines == 0 {
+		return max(s.visibleCount()-1, 0)
+	}
+	line := lines - 1
+	if row, ok := s.get(s.lineCountRank(line)); ok && line > 0 && row.Text == "" {
+		line--
+	}
+	rank, _ := s.hidden.rankOf(s.lineCountRank(s.shownLine(line)))
+	return rank
+}
+
 // anchorRank translates the committed logical top and its visual-row offset to a store index without borrowing rows from the next group.
 // Only a wrapped store, which hides no rows, uses it as a presentation rank.
 func (s residentRows) anchorRank(scroll protocol.ScrollPresentation) (int, bool) {
