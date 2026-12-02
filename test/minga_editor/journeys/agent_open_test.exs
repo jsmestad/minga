@@ -149,7 +149,7 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     assert %{visible?: true, prompt: "existing"} = await_conversation(ctx, prompt: "existing")
   end
 
-  test "tab clicks, workspace navigation and Sessions restore the intended Agent draft", %{
+  test "workspace clicks, workspace navigation and Sessions restore the intended Agent draft", %{
     editor_ctx: ctx
   } do
     manual = Runtime.active_tab(editor_state(ctx).shell_runtime)
@@ -158,12 +158,12 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
     assert agent.id != manual.id
 
-    send_gui_action(ctx, {:select_tab, manual.id})
+    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{manual.group_id}"})
     refute match?(%{visible?: true}, agent_chat(ctx))
 
     # Any Editor render between a waiter and the click commits a frame of the old tab, so this waits for the
     # conversation instead of reading the first frame. The slow-Session test below owns the first-frame promise.
-    send_gui_action(ctx, {:select_tab, agent.id})
+    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{agent.group_id}"})
 
     assert %{visible?: true, lifecycle: :conversation, prompt: "arrival draft"} =
              await_conversation(ctx, prompt: "arrival draft")
@@ -206,20 +206,24 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
              await_conversation(ctx, prompt: "arrival draft")
   end
 
-  test "an Agent tab click waits out a Session slower than the default budget and commits its conversation first",
+  test "an Agent workspace click waits out a Session slower than the default budget and commits its conversation first",
        %{editor_ctx: ctx} do
     manual = Runtime.active_tab(editor_state(ctx).shell_runtime)
     send_keys_async(ctx, "<SPC>aSnlate draft<Esc>")
     assert %{prompt: "late draft"} = await_conversation(ctx, prompt: "late draft")
     agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
 
-    send_gui_action(ctx, {:select_tab, manual.id})
+    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{manual.group_id}"})
     refute match?(%{visible?: true}, agent_chat(ctx))
 
     # The suspended Session stands in for a loaded runner. The production budget
     # would commit an Unavailable frame inside this window.
     :ok = :sys.suspend(agent.payload.session)
-    send(ctx.editor, {:minga_input, {:gui_action, {:select_tab, agent.id}}})
+
+    send(
+      ctx.editor,
+      {:minga_input, {:gui_action, {:execute_command, "workspace_goto_id:#{agent.group_id}"}}}
+    )
 
     # A render that beats the click commits a frame of the manual tab, and that is allowed. What must not appear
     # while the Session is held is any frame of the Agent tab: not Unavailable, and not a conversation.
@@ -236,51 +240,52 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
              first_agent_tab_frame(ctx, frame, System.monotonic_time(:millisecond) + 5_000)
   end
 
-  test "closing a file tab restores the previous Agent composer", %{
-    editor_ctx: ctx
+  test "quitting a file opened beside a conversation restores the Agent composer", %{
+    editor_ctx: ctx,
+    tmp_dir: dir
   } do
     send_keys_async(ctx, "<SPC>aSnwork in progress<Esc>")
     agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
-    send_gui_action(ctx, :new_tab)
-    scratch = Runtime.active_tab(editor_state(ctx).shell_runtime)
-    assert scratch.id != agent.id
-    assert scratch.group_id == agent.group_id
+    path = Path.join(dir, "beside.txt")
+    File.write!(path, "beside")
+    send_keys_sync(ctx, ":e #{path}<CR>")
+
+    # The file opens in the project's editor, outside the conversation's workspace, and remembers the conversation.
+    editor = Runtime.active_tab(editor_state(ctx).shell_runtime)
+    assert editor.id != agent.id
+    assert editor.group_id == 0
+    refute agent.group_id == 0
     refute match?(%{visible?: true}, agent_chat(ctx))
 
-    send_gui_action(ctx, {:close_tab, scratch.id})
+    # `:q` on the editor's only window goes back to the conversation instead of quitting Minga.
+    send_keys_sync(ctx, ":q<CR>")
 
     assert %{visible?: true, lifecycle: :conversation, prompt: "work in progress"} =
              await_conversation(ctx, prompt: "work in progress")
   end
 
-  test "closing an inactive file restores an editable Agent composer after its buffer died", %{
-    editor_ctx: ctx
+  test "only the file a conversation opened goes back to it; a file opened after it does not", %{
+    editor_ctx: ctx,
+    tmp_dir: dir
   } do
-    file = active_tab(ctx)
-    send_keys_async(ctx, "<SPC>aSn")
-    composer = editor_state(ctx).workspace.agent_ui.panel.prompt_buffer
-    :ok = GenServer.stop(composer)
+    send_keys_async(ctx, "<SPC>aSnwork in progress<Esc>")
+    agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
+    beside = Path.join(dir, "beside.txt")
+    later = Path.join(dir, "later.txt")
+    File.write!(beside, "beside")
+    File.write!(later, "later")
 
-    send_gui_action(ctx, {:close_tab, file.id})
+    send_keys_sync(ctx, ":e #{beside}<CR>")
+    assert {:ok, agent.id} == MingaEditor.Commands.Agent.origin_conversation(editor_state(ctx))
 
-    assert %{visible?: true, lifecycle: :conversation, prompt: "", prompt_vim_mode: 1} =
-             await_conversation(ctx, prompt: "")
+    # `:e` from the editor shows another file in the same window, so `:q` there would quit, not go back.
+    send_keys_sync(ctx, ":e #{later}<CR>")
+    assert Minga.Buffer.file_path(editor_state(ctx).workspace.buffers.active) == later
+    assert :none == MingaEditor.Commands.Agent.origin_conversation(editor_state(ctx))
 
-    send_keys_async(ctx, "Recovered composer<Esc>")
-    assert %{visible?: true, prompt: "Recovered composer"} = agent_chat(ctx)
-  end
-
-  test "closing the only file arrives in a completed background sub-agent", %{editor_ctx: ctx} do
-    file = active_tab(ctx)
-    announce_background_session(ctx)
-
-    send_gui_action(ctx, {:close_tab, file.id})
-
-    assert %{visible?: true, lifecycle: :conversation, prompt: ""} =
-             await_conversation(ctx, prompt: "")
-
-    send_keys_async(ctx, "iChild draft<Esc>")
-    assert %{visible?: true, prompt: "Child draft"} = agent_chat(ctx)
+    # Bringing back the file the conversation opened brings back the way back to it.
+    send_keys_sync(ctx, ":e #{beside}<CR>")
+    assert {:ok, agent.id} == MingaEditor.Commands.Agent.origin_conversation(editor_state(ctx))
   end
 
   test "selecting a background sub-agent opens its editable conversation", %{editor_ctx: ctx} do
@@ -289,7 +294,7 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     child = TabBar.find_by_session(tabs, handle.pid)
     refute match?(%{visible?: true}, agent_chat(ctx))
 
-    send_gui_action(ctx, {:select_tab, child.id})
+    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{child.group_id}"})
 
     assert %{visible?: true, lifecycle: :conversation, prompt: ""} =
              await_conversation(ctx, prompt: "")
@@ -403,8 +408,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     refute picker_open?(ctx)
     assert %{visible?: true, lifecycle: :unavailable, prompt: ""} = agent_chat(ctx)
   end
-
-  defp active_tab(ctx), do: Runtime.active_tab(editor_state(ctx).shell_runtime)
 
   # Returns the first frame committed for `final_key`, after `prefix` has been handled.
   defp frame_after_open(ctx, prefix, final_key) do

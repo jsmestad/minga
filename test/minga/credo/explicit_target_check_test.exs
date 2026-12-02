@@ -128,16 +128,6 @@ defmodule Minga.Credo.ExplicitTargetCheckTest do
     end
   end
 
-  test "tab reorder is the sole built-in position exception" do
-    """
-    defmodule MingaEditor.Frontend.Protocol.GUI do
-      def decode_gui_action(@gui_action_tab_reorder, <<id::32, new_index::16>>), do: :ok
-    end
-    """
-    |> check()
-    |> refute_issues()
-  end
-
   test "the exact retained-prompt fit describes physical capacity, not item positions" do
     for payload <- [
           "<<65_534::16, generation::64, columns::16, max_rows::16>>",

@@ -400,20 +400,8 @@ func (p palette) TabActive() color.Color {
 	return p.slot(themeTabActiveBG)
 }
 
-func (p palette) TabActiveText() color.Color {
-	return p.slot(themeTabActiveFG)
-}
-
 func (p palette) TabInactiveText() color.Color {
 	return p.slot(themeTabInactiveFG)
-}
-
-func (p palette) TabDirty() color.Color {
-	return p.slot(themeTabModifiedFG)
-}
-
-func (p palette) TabAttention() color.Color {
-	return p.slot(themeTabAttentionFG)
 }
 
 func (p palette) PopupSurface() color.Color {

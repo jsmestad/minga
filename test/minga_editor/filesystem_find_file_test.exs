@@ -911,7 +911,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert reopened.workspace.buffers.active == local
     end
 
-    test "saving a remote namesake cannot make ordinary local open select its tab", %{
+    test "saving a remote namesake cannot make ordinary local open show the remote buffer", %{
       tmp_dir: dir
     } do
       path = project_file!(dir, "shared.txt", "local bytes")
@@ -943,7 +943,10 @@ defmodule MingaEditor.FilesystemFindFileTest do
       on_exit(fn -> stop_added_buffers(opened, state) end)
       local = opened.workspace.buffers.active
       assert local != remote
-      assert active_tab(opened).id != remote_tab
+
+      assert %{content: {:buffer, ^local}} =
+               opened.workspace.windows.map[opened.workspace.windows.active]
+
       assert Buffer.storage(local) == :local
       assert Buffer.content(local) == "saved local bytes"
       assert Buffer.dirty?(remote)

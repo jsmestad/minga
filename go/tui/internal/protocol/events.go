@@ -265,23 +265,6 @@ func EncodeTextPresentationState(windowID uint16, presentationID uint64, state b
 	}
 }
 
-func EncodeGUISelectTab(id uint32) []byte {
-	return []byte{generated.OPGuiAction, generated.GUIActionSelectTab, byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)}
-}
-
-// EncodeGUITabReorder encodes a tab_reorder action. Wire format:
-// <gui_action, 0x48, tab_id:u32, new_index:u16>. Moves the visible tab `id` to
-// the zero-based slot `newIndex`, mirroring the macOS encoder
-// (ProtocolEncoder.swift sendTabReorder) and the BEAM decoder
-// (gui.ex decode_gui_action @gui_action_tab_reorder).
-func EncodeGUITabReorder(id uint32, newIndex uint16) []byte {
-	return []byte{
-		generated.OPGuiAction, generated.GUIActionTabReorder,
-		byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id),
-		byte(newIndex >> 8), byte(newIndex),
-	}
-}
-
 // EncodeGUIFileTreeDrop encodes a file_tree_drop action. Wire format:
 // <gui_action, 0x40, target_index:u16, target_path_hash:u32, target_kind:u8,
 // modifiers:u8, target_id(string16), target_path(string16), source_count:u16,

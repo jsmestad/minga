@@ -1,10 +1,10 @@
 # Screen: 80x24
-# Cursor: (1, 9) block
+# Cursor: (0, 9) block
 # Mode: visual
 ────────────────────────────────────────────────────────────────────────────────
-00│[[no file]]
-01│    1 hello world
-02│    1 second line
+00│    1 hello world
+01│    1 second line
+02│      ~
 03│      ~
 04│      ~
 05│      ~

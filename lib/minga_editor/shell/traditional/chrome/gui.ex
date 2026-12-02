@@ -47,7 +47,6 @@ defmodule MingaEditor.Shell.Traditional.Chrome.GUI do
       status_bar_data: status_bar_data,
       minibuffer_data: minibuffer_data,
       modeline_click_regions: [],
-      tab_bar_click_regions: [],
       # All overlays (hover 0x81, signature 0x82, float popups 0x83) are sent via
       # dedicated GUI opcodes; none go through the cell-grid overlay path. The
       # empty list keeps the picker-cursor resolution in Compose a no-op.

@@ -187,7 +187,7 @@ struct NonBlockingEncoderTests {
 
         encoder.send(.keyPress(codepoint: 0x61, modifiers: 0, sequence: 1))
         encoder.send(.paste("paste"))
-        encoder.send(.selectTab(id: 42))
+        encoder.send(.togglePanel(panel: 42))
         encoder.send(.frameApplied(generation: 3, frameSequence: 7))
         encoder.send(.frameRejected(
             generation: 3,
@@ -216,7 +216,7 @@ struct NonBlockingEncoderTests {
         )
         #expect(frames[0][4] == 0x61)
         #expect(String(data: frames[1].subdata(in: 3..<frames[1].count), encoding: .utf8) == "paste")
-        #expect(frames[2][1] == GUI_ACTION_SELECT_TAB)
+        #expect(frames[2][1] == GUI_ACTION_TOGGLE_PANEL)
         #expect(frames[5][4] == 0x62)
     }
 
@@ -226,7 +226,7 @@ struct NonBlockingEncoderTests {
         let encoder = makeControlledEncoder(writer: writer)
         encoder.send(.paste("authoritative paste"))
         encoder.send(.keyPress(codepoint: 0x6B, modifiers: 0, sequence: 0))
-        encoder.send(.selectTab(id: 9))
+        encoder.send(.togglePanel(panel: 9))
         #expect(encoder.waitForPendingWritesForTesting())
 
         writer.replaceResults([.write(7), .wouldBlock])
@@ -239,7 +239,7 @@ struct NonBlockingEncoderTests {
         let frames = try #require(parseFrames(writer.writtenData()))
         #expect(frames.map(\.first) == [OP_PASTE_EVENT, OP_KEY_PRESS, OP_GUI_ACTION])
         #expect(String(data: frames[0].subdata(in: 3..<frames[0].count), encoding: .utf8) == "authoritative paste")
-        #expect(frames[2][1] == GUI_ACTION_SELECT_TAB)
+        #expect(frames[2][1] == GUI_ACTION_TOGGLE_PANEL)
     }
 
     @Test("resize coalescing cannot cross an authoritative barrier")
@@ -461,7 +461,7 @@ struct NonBlockingEncoderTests {
         let encoder = makeControlledEncoder(writer: writer)
         encoder.disconnect(reason: .expectedTeardown)
 
-        #expect(encoder.send(.newTab) == .rejected(.disconnected))
+        #expect(encoder.send(.fileTreeRefresh) == .rejected(.disconnected))
         #expect(writer.writtenData().isEmpty)
     }
 

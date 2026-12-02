@@ -77,8 +77,6 @@ defmodule MingaEditor.Mouse do
 
   @typep drag_window_context ::
            {Window.id(), Window.t(), pid(), integer(), integer(), pos_integer(), pos_integer()}
-  @typep tab_command ::
-           atom() | {:workspace_goto, non_neg_integer()} | {:tab_goto_id, pos_integer()}
   @typep text_target :: BufferTarget.t() | TextTarget.t()
   @typep text_position :: {non_neg_integer(), non_neg_integer()}
   @typep target_move :: (text_position() -> {:ok, text_position()} | {:error, atom()})
@@ -1021,16 +1019,9 @@ defmodule MingaEditor.Mouse do
   # ── Middle-click paste ──
 
   def handle(state, row, col, :middle, _mods, :press, _cc) do
-    # Middle-click on tab bar closes the clicked tab
-    case tab_bar_click(state, row, col) do
-      {:command, _cmd} ->
-        close_tab_at(state, row, col)
-
-      :not_tab_bar ->
-        case HitTest.resolve_buffer(state, row, col) do
-          {:buffer, %BufferTarget{} = target} -> apply_middle_press(state, target)
-          _command_or_miss -> state
-        end
+    case HitTest.resolve_buffer(state, row, col) do
+      {:buffer, %BufferTarget{} = target} -> apply_middle_press(state, target)
+      _command_or_miss -> state
     end
   end
 
@@ -1823,24 +1814,7 @@ defmodule MingaEditor.Mouse do
        ),
        do: state
 
-  defp maybe_handle_content_click(state, row, col) do
-    case tab_bar_click(state, row, col) do
-      {:command, cmd} -> dispatch_tab_bar_command(state, cmd)
-      :not_tab_bar -> handle_content_click(state, row, col)
-    end
-  end
-
-  @spec dispatch_tab_bar_command(state(), tab_command()) :: state()
-  defp dispatch_tab_bar_command(state, cmd) when is_tuple(cmd) do
-    MingaEditor.dispatch_command(state, cmd)
-  end
-
-  defp dispatch_tab_bar_command(state, cmd) do
-    case Atom.to_string(cmd) do
-      "tab_close_" <> _ -> close_tab_by_command(state, cmd)
-      _ -> MingaEditor.dispatch_command(state, cmd)
-    end
-  end
+  defp maybe_handle_content_click(state, row, col), do: handle_content_click(state, row, col)
 
   @spec reset_split_at_separator(state(), non_neg_integer(), non_neg_integer()) ::
           {:ok, state()} | :error
@@ -2288,83 +2262,6 @@ defmodule MingaEditor.Mouse do
   end
 
   defp cancel_mode_for_mouse(state), do: state
-
-  # ── Tab bar close (middle-click) ─────────────────────────────────────────
-
-  @spec close_tab_at(state(), non_neg_integer(), non_neg_integer()) :: state()
-  defp close_tab_at(state, row, col) do
-    case tab_bar_command_at(state, row, col) do
-      nil -> state
-      command -> close_tab_by_command(state, command)
-    end
-  end
-
-  @spec close_tab_by_command(state(), tab_command()) :: state()
-  defp close_tab_by_command(state, cmd) do
-    case parse_tab_id(cmd) do
-      {:ok, tab_id} ->
-        state = MingaEditor.TabWorkflow.switch(state, tab_id)
-        MingaEditor.dispatch_command(state, :kill_buffer)
-
-      :error ->
-        state
-    end
-  end
-
-  @spec parse_tab_id(tab_command()) :: {:ok, pos_integer()} | :error
-  defp parse_tab_id({:tab_goto_id, tab_id}) when is_integer(tab_id) and tab_id > 0 do
-    {:ok, tab_id}
-  end
-
-  defp parse_tab_id(cmd) when is_atom(cmd) do
-    case Atom.to_string(cmd) do
-      "tab_goto_" <> id_str ->
-        case Integer.parse(id_str) do
-          {tab_id, ""} when tab_id > 0 -> {:ok, tab_id}
-          _ -> :error
-        end
-
-      "tab_close_" <> id_str ->
-        case Integer.parse(id_str) do
-          {tab_id, ""} when tab_id > 0 -> {:ok, tab_id}
-          _ -> :error
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  defp parse_tab_id(_cmd), do: :error
-
-  # ── Tab bar click detection ──────────────────────────────────────────────
-
-  # The tab-bar *surface rect* comes from the surface registry (the single
-  # source for "what is where on screen"); the per-tab *segment* command lookup
-  # stays here because segments are render-time text-property spans, not placed
-  # surfaces. See `MingaEditor.Layout.SurfaceRegistry` moduledoc.
-  @spec tab_bar_click(state(), non_neg_integer(), non_neg_integer()) ::
-          {:command, tab_command()} | :not_tab_bar
-  defp tab_bar_click(state, row, col) do
-    if SurfaceRegistry.within?(state, :tab_bar, row, col) do
-      case tab_bar_command_at(state, row, col) do
-        nil -> :not_tab_bar
-        command -> {:command, command}
-      end
-    else
-      :not_tab_bar
-    end
-  end
-
-  @spec tab_bar_command_at(state(), non_neg_integer(), non_neg_integer()) :: tab_command() | nil
-  defp tab_bar_command_at(
-         %{shell_runtime: %{state: %TraditionalState{} = shell_state}},
-         row,
-         col
-       ),
-       do: TraditionalState.tab_bar_command_at(shell_state, row, col)
-
-  defp tab_bar_command_at(_state, _row, _col), do: nil
 
   # GUI frontends accumulate pixel deltas and emit one scroll event per
   # line height crossed, so each event = 1 line. TUI frontends send one

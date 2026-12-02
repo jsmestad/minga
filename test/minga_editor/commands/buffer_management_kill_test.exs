@@ -139,6 +139,32 @@ defmodule MingaEditor.Commands.BufferManagementKillTest do
     end
   end
 
+  test "killing other buffers closes clean ones and counts only the unsaved ones it kept", ctx do
+    {active, _path} = file_buffer(ctx.tmp, "active", ctx.options)
+    {dirty, _path} = file_buffer(ctx.tmp, "dirty", ctx.options)
+    {clean, _path} = file_buffer(ctx.tmp, "clean-other", ctx.options)
+    {persistent, _path} = file_buffer(ctx.tmp, "persistent", ctx.options, persistent: true)
+    :ok = Buffer.insert_text(dirty, " changed")
+    state = initial_state(active, ctx.options, ctx.tmp)
+
+    buffers =
+      Enum.reduce(
+        [dirty, clean, persistent],
+        state.workspace.buffers,
+        &MingaEditor.State.Buffers.add_background(&2, &1)
+      )
+
+    state = %{state | workspace: %{state.workspace | buffers: buffers}}
+    clean_monitor = Process.monitor(clean)
+
+    state = BufferManagement.execute(state, :kill_other_buffers)
+
+    assert NoticeWorkflow.message(state) == "Kept 1 buffer with unsaved changes"
+    assert_receive {:DOWN, ^clean_monitor, :process, ^clean, :normal}
+    assert state.workspace.buffers.active == active
+    assert Enum.sort(state.workspace.buffers.list) == Enum.sort([active, dirty, persistent])
+  end
+
   test "ordinary kill retires an already-exited buffer", ctx do
     {buffer, _path} = file_buffer(ctx.tmp, "already-exited", ctx.options)
     state = initial_state(buffer, ctx.options, ctx.tmp)

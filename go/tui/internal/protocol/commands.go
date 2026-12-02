@@ -95,7 +95,6 @@ type ChromePayload struct {
 	Name                string
 	Summary             string
 	Bytes               int
-	Tabs                TabBar
 	Spaces              WorkspaceBar
 	Mini                Minibuffer
 	Complete            Completion

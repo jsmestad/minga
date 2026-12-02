@@ -52,7 +52,7 @@ defmodule Minga.Command.Parser do
   * `{:force_save, []}` — force-write, skipping mtime check (`:w!`)
   * `{:save_as, [path]}` — write the buffer to a new path (`:w <path>` / `:saveas <path>`)
   * `{:force_save_as, [path]}` — write to a new path, overwriting an existing file (`:w! <path>`)
-  * `{:quit, []}` — close current tab or quit if last tab (`:q`)
+  * `{:quit, []}` — close the focused window, or quit on the last one (`:q`)
   * `{:force_quit, []}` — force close tab or quit without saving (`:q!`)
   * `{:quit_all, []}` — quit the entire editor (`:qa`)
   * `{:force_quit_all, []}` — force quit the entire editor (`:qa!`)
@@ -94,10 +94,6 @@ defmodule Minga.Command.Parser do
           | {:buffers, []}
           | {:buffer_next, []}
           | {:buffer_prev, []}
-          | {:pin_tab, []}
-          | {:unpin_tab, []}
-          | {:move_tab_left, []}
-          | {:move_tab_right, []}
           | {:lsp_info, []}
           | {:lsp_restart, []}
           | {:lsp_stop, []}
@@ -354,14 +350,6 @@ defmodule Minga.Command.Parser do
   defp do_parse("bn"), do: {:buffer_next, []}
   defp do_parse("bprev"), do: {:buffer_prev, []}
   defp do_parse("bp"), do: {:buffer_prev, []}
-  defp do_parse("pin_tab"), do: {:pin_tab, []}
-  defp do_parse("pin-tab"), do: {:pin_tab, []}
-  defp do_parse("unpin_tab"), do: {:unpin_tab, []}
-  defp do_parse("unpin-tab"), do: {:unpin_tab, []}
-  defp do_parse("move_tab_left"), do: {:move_tab_left, []}
-  defp do_parse("move-tab-left"), do: {:move_tab_left, []}
-  defp do_parse("move_tab_right"), do: {:move_tab_right, []}
-  defp do_parse("move-tab-right"), do: {:move_tab_right, []}
 
   defp do_parse("sort"), do: {:sort, :whole_buffer, []}
 

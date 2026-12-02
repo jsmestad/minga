@@ -319,7 +319,7 @@ def preview_sources(name, supplemental=None):
     chat = [f"Agent/{view}.swift" for view in
             ["AgentChatView", "AgentChatHeaderView", "AgentPromptView", "AgentToolCallCard", "AgentApprovalCard"]]
     shell = tree + [f"EditorChrome/{view}.swift" for view in
-                    ["TabBarView", "StatusBarView", "WorkspaceHeaderView", "BottomPanelView", "EmptyStateView"]]
+                    ["StatusBarView", "WorkspaceHeaderView", "BottomPanelView", "EmptyStateView"]]
     shell += [f"Overlays/{view}.swift" for view in
               ["CompletionOverlay", "HoverPopupOverlay", "SignatureHelpOverlay", "NotificationCenterView"]]
     if name in {"EditorChromeView", "AgentChromeView", "AgentWorkspaceChromeView", "DiagnosticsEditorView",
@@ -333,8 +333,6 @@ def preview_sources(name, supplemental=None):
         return chat
     if name.startswith("Notification"):
         return ["Overlays/NotificationCenterView.swift"]
-    if name.startswith("TabBar"):
-        return ["EditorChrome/TabBarView.swift"]
     if name.startswith("EmptyState"):
         return ["EditorChrome/EmptyStateView.swift"]
     if name.startswith("BottomPanel"):

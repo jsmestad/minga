@@ -173,53 +173,11 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @doc "Keeps only the tab with the given id. Returns unchanged when the tab is not present."
-  @spec keep_only(t(), Tab.id()) :: t()
-  def keep_only(%__MODULE__{tabs: tabs} = tb, id) do
-    case Enum.find(tabs, &(&1.id == id)) do
-      nil -> tb
-      tab -> keep_only_tab(tb, tab)
-    end
-  end
-
-  @spec keep_only_tab(t(), Tab.t()) :: t()
-  defp keep_only_tab(%__MODULE__{} = tb, %Tab{} = tab) do
-    workspaces = workspaces_for_tabs(tb.workspaces, [tab])
-
-    %{
-      tb
-      | tabs: [tab],
-        active_id: tab.id,
-        workspaces: preserve_manual_workspace(tb.workspaces, workspaces)
-    }
-  end
-
-  @spec workspaces_for_tabs([Workspace.t()], [Tab.t()]) :: [Workspace.t()]
-  defp workspaces_for_tabs(workspaces, tabs) do
-    workspace_ids = tabs |> Enum.map(& &1.group_id) |> MapSet.new()
-    Enum.filter(workspaces, &MapSet.member?(workspace_ids, &1.id))
-  end
-
-  @spec preserve_manual_workspace([Workspace.t()], [Workspace.t()]) :: [Workspace.t()]
-  defp preserve_manual_workspace(all_workspaces, workspaces) do
-    manual_workspace = Enum.find(all_workspaces, &(&1.id == 0)) || Workspace.new_manual(nil)
-    agent_workspaces = Enum.reject(workspaces, &(&1.id == 0))
-    [manual_workspace | agent_workspaces]
-  end
-
   @doc "Returns true if a tab with the given id exists."
   @spec has_tab?(t(), Tab.id()) :: boolean()
   def has_tab?(%__MODULE__{tabs: tabs}, id) do
     Enum.any?(tabs, &(&1.id == id))
   end
-
-  @doc "Returns the tab at the given 1-based position index, or nil."
-  @spec tab_at(t(), pos_integer()) :: Tab.t() | nil
-  def tab_at(%__MODULE__{tabs: tabs}, index) when index >= 1 do
-    Enum.at(tabs, index - 1)
-  end
-
-  def tab_at(_, _), do: nil
 
   @doc "Updates the label of the tab with the given id."
   @spec update_label(t(), Tab.id(), String.t()) :: t()
@@ -241,18 +199,6 @@ defmodule MingaEditor.State.TabBar do
     else
       tb
     end
-  end
-
-  @doc "Switches to the next visible file tab in the active workspace, wrapping around."
-  @spec next(t()) :: t()
-  def next(%__MODULE__{} = tb) do
-    cycle_visible_file_tab(tb, 1)
-  end
-
-  @doc "Switches to the previous visible file tab in the active workspace, wrapping around."
-  @spec prev(t()) :: t()
-  def prev(%__MODULE__{} = tb) do
-    cycle_visible_file_tab(tb, -1)
   end
 
   @doc "Updates the context of the tab with the given id."
@@ -431,55 +377,6 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @doc "Pins the tab with the given id. Returns unchanged when the tab is missing."
-  @spec pin_tab(t(), Tab.id()) :: t()
-  def pin_tab(%__MODULE__{} = tb, id) do
-    replace_matching_tab(tb, id, &Tab.set_pinned(&1, true))
-  end
-
-  @doc "Unpins the tab with the given id. Returns unchanged when the tab is missing."
-  @spec unpin_tab(t(), Tab.id()) :: t()
-  def unpin_tab(%__MODULE__{} = tb, id) do
-    replace_matching_tab(tb, id, &Tab.set_pinned(&1, false))
-  end
-
-  @doc "Toggles the pinned state of the active tab."
-  @spec toggle_active_pin(t()) :: t()
-  def toggle_active_pin(%__MODULE__{active_id: nil} = tb), do: tb
-
-  def toggle_active_pin(%__MODULE__{active_id: id} = tb) do
-    replace_matching_tab(tb, id, &Tab.toggle_pinned/1)
-  end
-
-  @doc "Moves the active tab one visible slot left within its workspace."
-  @spec move_active_tab_left(t()) :: t()
-  def move_active_tab_left(%__MODULE__{active_id: nil} = tb), do: tb
-
-  def move_active_tab_left(%__MODULE__{active_id: active_id} = tb),
-    do: reorder_visible_tab(tb, active_id, :left)
-
-  @doc "Moves the active tab one visible slot right within its workspace."
-  @spec move_active_tab_right(t()) :: t()
-  def move_active_tab_right(%__MODULE__{active_id: nil} = tb), do: tb
-
-  def move_active_tab_right(%__MODULE__{active_id: active_id} = tb),
-    do: reorder_visible_tab(tb, active_id, :right)
-
-  @doc "Moves the tab with the given id one visible slot left within its workspace."
-  @spec move_tab_left(t(), Tab.id()) :: t()
-  def move_tab_left(%__MODULE__{} = tb, id), do: reorder_visible_tab(tb, id, :left)
-
-  @doc "Moves the tab with the given id one visible slot right within its workspace."
-  @spec move_tab_right(t(), Tab.id()) :: t()
-  def move_tab_right(%__MODULE__{} = tb, id), do: reorder_visible_tab(tb, id, :right)
-
-  @doc "Reorders a visible file tab within its workspace by zero-based visible index."
-  @spec reorder_tab(t(), Tab.id(), non_neg_integer()) :: t()
-  def reorder_tab(%__MODULE__{} = tb, id, new_index)
-      when is_integer(new_index) and new_index >= 0 do
-    reorder_visible_tab(tb, id, new_index)
-  end
-
   @doc "Removes a dead buffer pid from every tab and workspace projection."
   @spec scrub_dead_buffer(t(), pid()) :: t()
   def scrub_dead_buffer(%__MODULE__{tabs: tabs, workspaces: workspaces} = tb, pid)
@@ -533,7 +430,7 @@ defmodule MingaEditor.State.TabBar do
   def next_of_kind(%__MODULE__{active_id: active_id} = tb, kind) do
     case filter_by_kind(tb, kind) do
       [] -> tb
-      [_ | _] = tabs -> %{tb | active_id: cycle_neighbor(tabs, active_id, 1).id}
+      [_ | _] = tabs -> %{tb | active_id: next_after(tabs, active_id).id}
     end
   end
 
@@ -708,6 +605,17 @@ defmodule MingaEditor.State.TabBar do
   defp visible_agent_tab?(%Tab{kind: :agent, group_id: workspace_id}, workspace_id), do: true
   defp visible_agent_tab?(%Tab{}, _workspace_id), do: false
 
+  @doc """
+  Returns a workspace's editor: the file tab whose window tree shows its files, or nil before it has one.
+
+  A workspace has at most one file tab. Opening a file shows it in this tab's focused window instead of adding a tab.
+  """
+  @spec editor_tab(t(), non_neg_integer()) :: Tab.file() | nil
+  def editor_tab(%__MODULE__{tabs: tabs}, workspace_id)
+      when is_integer(workspace_id) and workspace_id >= 0 do
+    Enum.find(tabs, &visible_file_tab?(&1, workspace_id))
+  end
+
   @doc "Finds the file tab in a workspace that represents the given file reference."
   @spec find_file_tab_in_workspace(t(), non_neg_integer(), FileRef.t()) :: Tab.file() | nil
   def find_file_tab_in_workspace(%__MODULE__{} = tb, workspace_id, %FileRef{} = file_ref)
@@ -727,44 +635,13 @@ defmodule MingaEditor.State.TabBar do
     pinned ++ unpinned
   end
 
-  @typep reorder_target :: :left | :right | non_neg_integer()
-
-  @spec reorder_visible_tab(t(), Tab.id(), reorder_target()) :: t()
-  defp reorder_visible_tab(tb, id, target) do
-    with %Tab{kind: :file, group_id: workspace_id, pinned?: pinned?} <- get(tb, id),
-         [_, _ | _] = tabs <- visible_file_tabs(tb, workspace_id),
-         from when is_integer(from) <- Enum.find_index(tabs, &(&1.id == id)),
-         to when to >= 0 <- reorder_index(from, target),
-         %Tab{pinned?: ^pinned?} <- Enum.at(tabs, to) do
-      {tab, remaining} = List.pop_at(tabs, from)
-      replace_visible_file_tabs(tb, workspace_id, List.insert_at(remaining, to, tab))
-    else
-      _ -> tb
+  @spec next_after(nonempty_list(Tab.t()), Tab.id() | nil) :: Tab.t()
+  defp next_after([first | _] = tabs, active_id) do
+    case Enum.drop_while(tabs, &(&1.id != active_id)) do
+      [_, next | _] -> next
+      _ -> first
     end
   end
-
-  @spec reorder_index(non_neg_integer(), reorder_target()) :: integer()
-  defp reorder_index(from, :left), do: from - 1
-  defp reorder_index(from, :right), do: from + 1
-  defp reorder_index(_from, index), do: index
-
-  @spec replace_visible_file_tabs(t(), non_neg_integer(), [Tab.t()]) :: t()
-  defp replace_visible_file_tabs(%__MODULE__{tabs: tabs} = tb, workspace_id, replacements) do
-    {new_tabs, _remaining} =
-      Enum.map_reduce(tabs, replacements, &replace_visible_file_tab(&1, &2, workspace_id))
-
-    %{tb | tabs: new_tabs}
-  end
-
-  @spec replace_visible_file_tab(Tab.t(), [Tab.t()], non_neg_integer()) :: {Tab.t(), [Tab.t()]}
-  defp replace_visible_file_tab(
-         %Tab{kind: :file, group_id: workspace_id},
-         [next | rest],
-         workspace_id
-       ),
-       do: {next, rest}
-
-  defp replace_visible_file_tab(tab, replacements, _workspace_id), do: {tab, replacements}
 
   @spec tab_matches_file_ref?(Tab.t(), FileRef.t()) :: boolean()
   defp tab_matches_file_ref?(%Tab{} = tab, %FileRef{} = file_ref) do
@@ -779,29 +656,6 @@ defmodule MingaEditor.State.TabBar do
     do: file_ref
 
   defp tab_file_ref(%Tab{}), do: nil
-
-  @spec cycle_visible_file_tab(t(), 1 | -1) :: t()
-  defp cycle_visible_file_tab(%__MODULE__{active_id: active_id} = tb, step) do
-    case visible_file_tabs(tb) do
-      [_, _ | _] = tabs -> %{tb | active_id: cycle_neighbor(tabs, active_id, step).id}
-      _ -> tb
-    end
-  end
-
-  @spec cycle_neighbor(nonempty_list(Tab.t()), Tab.id() | nil, 1 | -1) :: Tab.t()
-  defp cycle_neighbor([first | _] = tabs, active_id, 1) do
-    case Enum.drop_while(tabs, &(&1.id != active_id)) do
-      [_, next | _] -> next
-      _ -> first
-    end
-  end
-
-  defp cycle_neighbor([previous, %Tab{id: active_id} | _], active_id, -1), do: previous
-
-  defp cycle_neighbor([_ | [_ | _] = rest], active_id, -1),
-    do: cycle_neighbor(rest, active_id, -1)
-
-  defp cycle_neighbor([last], _active_id, -1), do: last
 
   @doc """
   Adds an agent workspace and returns `{updated_tab_bar, workspace}`.

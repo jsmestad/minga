@@ -6,7 +6,6 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
   use Minga.Test.EditorCase, async: true
 
   alias Minga.Config.Options
-  alias Minga.Test.HeadlessPort
   alias MingaEditor.FocusOwner
   alias MingaEditor.Layout
 
@@ -128,7 +127,7 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
 
     send_mouse(
       ctx,
-      row + height - 1 + HeadlessPort.editor_row_offset(ctx.port),
+      row + height - 1,
       col + div(width, 2),
       :left
     )

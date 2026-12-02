@@ -8,18 +8,11 @@ defmodule MingaEditor.Shell.Traditional.InputStateTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  test "one render installs both click-region sets and reset clears both" do
-    input =
-      InputState.install_click_regions(
-        %InputState{},
-        [{2, 6, :show_messages}],
-        [{0, 3, :previous_tab}, {1, 4, 8, {:tab_goto_id, 7}}]
-      )
+  test "one render installs the modeline click regions and reset clears them" do
+    input = InputState.install_click_regions(%InputState{}, [{2, 6, :show_messages}])
 
     assert InputState.modeline_command_at(input, 2) == :show_messages
     assert InputState.modeline_command_at(input, 6) == nil
-    assert InputState.tab_bar_command_at(input, 0, 3) == :previous_tab
-    assert InputState.tab_bar_command_at(input, 1, 5) == {:tab_goto_id, 7}
 
     assert InputState.click_regions(InputState.reset_click_regions(input)) == %ClickRegions{}
   end

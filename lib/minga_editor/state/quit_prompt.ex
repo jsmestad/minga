@@ -2,13 +2,13 @@ defmodule MingaEditor.State.QuitPrompt do
   @moduledoc """
   The one question Minga asks before it quits with something at stake.
 
-  It is shown only when you have unsaved files or Minga is working on a task. It says what is at stake and offers three answers: `s` saves every unsaved file and quits, `d` drops your unsaved edits and quits, and `esc` cancels. Neither answer discards Minga's unreviewed changes: they wait for review the next time the project opens.
+  It is shown only when you have unsaved files or Minga is working on a task. It says what is at stake and offers three answers: `s` saves every unsaved file and quits, `d` drops your unsaved edits and quits, and `esc` cancels. Neither answer discards Minga's unreviewed changes: they wait for review the next time the project opens. The one exception is a prompt `:q!` asked, because `:q!` always gives those changes up.
 
-  `origin` says who asked. `:editor` is a quit command typed in Minga (`SPC q q`, `:q`, `:qa`). `{:application, request_id}` is the native application Quit (⌘Q, the window close button), whose correlated request waits for the answer.
+  `origin` says who asked. `:editor` is a quit command typed in Minga (`SPC q q`, `:q`, `:qa`). `{:force_quit, buffer}` is `:q!` on the last window, which gives up `buffer`'s unsaved edits, so the prompt neither counts nor saves it. `{:application, request_id}` is the native application Quit (⌘Q, the window close button), whose correlated request waits for the answer.
   """
 
   @typedoc "Who asked to quit."
-  @type origin :: :editor | {:application, non_neg_integer()}
+  @type origin :: :editor | {:force_quit, pid() | nil} | {:application, non_neg_integer()}
 
   @typedoc "An answer to the prompt."
   @type choice :: :save | :discard | :cancel
@@ -51,13 +51,13 @@ defmodule MingaEditor.State.QuitPrompt do
   The question with what is at stake, for example "Quit Minga? 2 unsaved files · Minga is working on Fix the parser."
   """
   @spec question(t()) :: String.t()
-  def question(%__MODULE__{unsaved: unsaved, working: working}) do
+  def question(%__MODULE__{origin: origin, unsaved: unsaved, working: working}) do
     stakes = Enum.reject([unsaved_text(unsaved), working_text(working)], &is_nil/1)
     base = "Quit Minga? " <> Enum.join(stakes, " · ")
 
     case working do
       [] -> base
-      [_ | _] -> base <> ". " <> stops_text(working)
+      [_ | _] -> base <> ". " <> stops_text(origin, working)
     end
   end
 
@@ -102,7 +102,17 @@ defmodule MingaEditor.State.QuitPrompt do
   defp working_text([label]), do: "Minga is working on #{label}"
   defp working_text(labels), do: "Minga is working on #{length(labels)} tasks"
 
-  @spec stops_text([String.t()]) :: String.t()
-  defp stops_text([_one]), do: "Minga's task stops; its changes stay for review next time."
-  defp stops_text(_many), do: "Minga's tasks stop; their changes stay for review next time."
+  # `:q!` gives up the tasks' unreviewed changes whichever answer quits, so its prompt says so.
+  @spec stops_text(origin(), [String.t()]) :: String.t()
+  defp stops_text({:force_quit, _buffer}, [_one]),
+    do: "Minga's task stops; its changes are discarded."
+
+  defp stops_text({:force_quit, _buffer}, _many),
+    do: "Minga's tasks stop; their changes are discarded."
+
+  defp stops_text(_origin, [_one]),
+    do: "Minga's task stops; its changes stay for review next time."
+
+  defp stops_text(_origin, _many),
+    do: "Minga's tasks stop; their changes stay for review next time."
 end

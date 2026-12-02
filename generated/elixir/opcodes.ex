@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 71
+  def protocol_version, do: 72
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -172,8 +172,6 @@ defmodule Minga.Protocol.Opcodes do
   def budget_exceeded, do: 0x45
 
   # Gui Chrome
-  @spec gui_tab_bar() :: non_neg_integer()
-  def gui_tab_bar, do: 0x71
   @spec gui_which_key() :: non_neg_integer()
   def gui_which_key, do: 0x72
   @spec gui_completion() :: non_neg_integer()
@@ -291,14 +289,8 @@ defmodule Minga.Protocol.Opcodes do
 
 
   # GUI action sub-opcodes (Frontend to BEAM)
-  @spec gui_action_select_tab() :: non_neg_integer()
-  def gui_action_select_tab, do: 0x01
-  @spec gui_action_close_tab() :: non_neg_integer()
-  def gui_action_close_tab, do: 0x02
   @spec gui_action_toggle_panel() :: non_neg_integer()
   def gui_action_toggle_panel, do: 0x07
-  @spec gui_action_new_tab() :: non_neg_integer()
-  def gui_action_new_tab, do: 0x08
   @spec gui_action_open_file() :: non_neg_integer()
   def gui_action_open_file, do: 0x0C
   @spec gui_action_file_tree_collapse_all() :: non_neg_integer()
@@ -359,8 +351,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_git_commit_amend, do: 0x3B
   @spec gui_action_git_pull_and_retry() :: non_neg_integer()
   def gui_action_git_pull_and_retry, do: 0x3C
-  @spec gui_action_tab_copy_path() :: non_neg_integer()
-  def gui_action_tab_copy_path, do: 0x3E
   @spec gui_action_hover_open_action() :: non_neg_integer()
   def gui_action_hover_open_action, do: 0x3F
   @spec gui_action_file_tree_drop() :: non_neg_integer()
@@ -379,16 +369,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_notification_action, do: 0x46
   @spec gui_action_power_thermal_state() :: non_neg_integer()
   def gui_action_power_thermal_state, do: 0x47
-  @spec gui_action_tab_reorder() :: non_neg_integer()
-  def gui_action_tab_reorder, do: 0x48
-  @spec gui_action_tab_pin() :: non_neg_integer()
-  def gui_action_tab_pin, do: 0x49
-  @spec gui_action_tab_unpin() :: non_neg_integer()
-  def gui_action_tab_unpin, do: 0x4A
-  @spec gui_action_tab_move_left() :: non_neg_integer()
-  def gui_action_tab_move_left, do: 0x4B
-  @spec gui_action_tab_move_right() :: non_neg_integer()
-  def gui_action_tab_move_right, do: 0x4C
   @spec gui_action_observatory_inspect() :: non_neg_integer()
   def gui_action_observatory_inspect, do: 0x4D
   @spec gui_action_font_size_adjust() :: non_neg_integer()

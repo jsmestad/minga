@@ -78,24 +78,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: TabBarView.Action) -> OutboundAction {
-        switch action {
-        case .executeCommand(let name): .executeCommand(name: name)
-        case .newTab: .newTab
-        case .selectTab(let id): .selectTab(id: id)
-        case .closeTab(let id): .closeTab(id: id)
-        case .copyPath(let id): .tabCopyPath(id: id)
-        case .reorder(let id, let newIndex): .tabReorder(id: id, newIndex: newIndex)
-        case .pin(let id): .tabPin(id: id)
-        case .unpin(let id): .tabUnpin(id: id)
-        case .moveLeft(let id): .tabMoveLeft(id: id)
-        case .moveRight(let id): .tabMoveRight(id: id)
-        case .closeWorkspace(let id): .workspaceClose(id: id)
-        case .setWorkspaceIcon(let id, let icon): .workspaceSetIcon(id: id, icon: icon)
-        case .renameWorkspace(let id, let name): .workspaceRename(id: id, name: name)
-        }
-    }
-
     public static func outbound(_ action: SearchToolbar.Action) -> OutboundAction {
         switch action {
         case .focus(let replaceMode): .searchFocus(replaceMode: replaceMode)

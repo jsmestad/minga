@@ -303,7 +303,11 @@ defmodule Minga.Bench.TranscriptWorkScenario do
   @spec switch_tab(map(), pos_integer()) :: :ok
   defp switch_tab(%{editor: editor, port: port}, tab) do
     ref = HeadlessPort.prepare_await(port)
-    send(editor, {:minga_input, {:gui_action, {:select_tab, tab}}})
+    # No frontend action selects a tab now that the tab strip is gone, so switch through the owner.
+    :sys.replace_state(editor, fn state ->
+      state |> MingaEditor.TabWorkflow.switch(tab) |> MingaEditor.Renderer.render()
+    end)
+
     {:ok, _frame} = HeadlessPort.collect_frame(ref, 30_000)
     ^tab = active_tab(editor)
     :ok

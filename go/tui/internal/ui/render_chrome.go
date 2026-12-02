@@ -18,24 +18,16 @@ const maxTabLabelWidth = 24
 
 type headerChrome struct {
 	workspaces protocol.WorkspaceBar
-	tabs       protocol.TabBar
 }
 
 func (m Model) headerChrome() headerChrome {
 	spaces, _ := m.workspaceBar()
-	tabs, _ := m.tabBar()
-	return headerChrome{workspaces: spaces, tabs: tabs}
+	return headerChrome{workspaces: spaces}
 }
 
+// height is always one row: the workspace bar when there is more than one workspace, otherwise the title.
 func (h headerChrome) height() int {
-	rows := 0
-	if len(h.workspaces.Spaces) > 1 {
-		rows++
-	}
-	if len(h.tabs.Tabs) > 0 {
-		rows++
-	}
-	return max(rows, 1) // the title occupies one row when semantic chrome is absent
+	return 1
 }
 
 func (m Model) headerLines() []string {
@@ -47,9 +39,6 @@ func (m Model) headerLines() []string {
 	lines := make([]string, 0, header.height())
 	if len(header.workspaces.Spaces) > 1 {
 		lines = append(lines, m.renderWorkspaces(header.workspaces, mainWidth))
-	}
-	if len(header.tabs.Tabs) > 0 {
-		lines = append(lines, m.renderTabs(header.tabs, mainWidth))
 	}
 	if len(lines) == 0 {
 		title := m.title
@@ -163,52 +152,6 @@ func pluralCount[N int | uint8 | uint16 | uint32](count N, label string) string 
 		return fmt.Sprintf("%d %s", count, label)
 	}
 	return fmt.Sprintf("%d %ss", count, label)
-}
-
-func (m Model) renderTabs(tabBar protocol.TabBar, width int) string {
-	theme := m.palette()
-	chromeBG := theme.Surface()
-	editorBG := m.editorBackground()
-	rowStyle := lipgloss.NewStyle().Background(chromeBG).Width(width)
-	activeStyle := lipgloss.NewStyle().Bold(true).Foreground(theme.TabActiveText()).Background(editorBG).Padding(padding(spaceHairline, spaceSM))
-	inactiveStyle := lipgloss.NewStyle().Foreground(theme.TabActiveText()).Background(chromeBG).Padding(padding(spaceHairline, spaceSM))
-	rendered := make([]string, 0, len(tabBar.Tabs))
-	for _, tab := range tabBar.Tabs {
-		tabBG := chromeBG
-		if tab.Active {
-			tabBG = editorBG
-		}
-		icon := tabIcon(tab)
-		iconText := icon.glyph
-		if icon.color != "" {
-			iconText = lipgloss.NewStyle().Foreground(lipgloss.Color(icon.color)).Background(tabBG).Render(icon.glyph)
-		}
-		tabLabel := ansi.TruncateWc(tab.Label, maxTabLabelWidth, "…")
-		label := strings.TrimSpace(iconText + " " + tabLabel)
-		if tab.Active {
-			label = lipgloss.NewStyle().Foreground(theme.Accent()).Background(editorBG).Render("▌") + " " + label
-		}
-		if tab.Dirty {
-			label += lipgloss.NewStyle().Foreground(theme.TabDirty()).Background(tabBG).Render(" *")
-		}
-		if tab.Attention {
-			label += lipgloss.NewStyle().Foreground(theme.TabAttention()).Background(tabBG).Render(" !")
-		}
-		style := inactiveStyle
-		if tab.Active {
-			style = activeStyle
-		} else if tab.Tint != 0 {
-			style = style.Foreground(lipgloss.Color(fmt.Sprintf("#%06X", tab.Tint&0xFFFFFF)))
-		}
-		// Ephemeral (not-on-disk) buffers like Untitled-1 render dim, but
-		// the active tab keeps its active foreground (matching the GUI,
-		// which styles ephemeral with italics only).
-		if tab.Ephemeral && !tab.Active {
-			style = style.Foreground(theme.Muted())
-		}
-		rendered = append(rendered, m.zones.Mark(zoneIDTab(tab.ID), style.Render(label)))
-	}
-	return rowStyle.Render(fitStyled(strings.Join(rendered, " "), width))
 }
 
 func (m Model) footerRows() int {

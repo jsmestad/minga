@@ -2,8 +2,7 @@
 ///
 /// Reads {:packet, 4} framed protocol data from stdin, decodes all GUI
 /// chrome opcodes, and reports decoded data on stdout as {:packet, 4}
-/// framed JSON (one message per opcode received). Can also send synthetic
-/// input events (gui_action, key_press) back to the BEAM.
+/// framed JSON (one message per opcode received).
 ///
 /// No Metal, SwiftUI, or UI framework needed. Purely a command-line tool
 /// for CI-friendly protocol round-trip testing.
@@ -15,7 +14,6 @@ import Foundation
 let stdin = FileHandle.standardInput
 let stdout = FileHandle.standardOutput
 let lock = NSLock()
-let emitSelectTab = CommandLine.arguments.contains("--emit-select-tab")
 
 /// Writes a {:packet, 4} framed message to stdout.
 func writeFramed(_ data: Data) {
@@ -36,19 +34,6 @@ func writeJSON(_ dict: [String: Any]) {
     if let data = try? JSONSerialization.data(withJSONObject: dict) {
         writeFramed(data)
     }
-}
-
-/// Sends a gui_action: select_tab back to the BEAM.
-/// Layout: opcode(1) + action_type(1) + tab_id(4) = 6 bytes.
-func sendSelectTab(id: UInt32) {
-    var buf = Data(count: 6)
-    buf[0] = OP_GUI_ACTION
-    buf[1] = GUI_ACTION_SELECT_TAB
-    buf[2] = UInt8((id >> 24) & 0xFF)
-    buf[3] = UInt8((id >> 16) & 0xFF)
-    buf[4] = UInt8((id >> 8) & 0xFF)
-    buf[5] = UInt8(id & 0xFF)
-    writeFramed(buf)
 }
 
 // MARK: - Command to JSON conversion
@@ -133,21 +118,6 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
     case .guiTheme(let slots):
         let slotArray = slots.map { ["slot": Int($0.slotId), "r": Int($0.r), "g": Int($0.g), "b": Int($0.b)] }
         return ["type": "gui_theme", "slots": slotArray]
-
-    case .guiTabBar(let activeIndex, let tabs):
-        let tabArray = tabs.map { tab -> [String: Any] in
-            ["id": Int(tab.id), "label": tab.label, "icon": tab.icon,
-             "is_active": tab.isActive, "is_dirty": tab.isDirty,
-             "is_agent": tab.isAgent, "has_attention": tab.hasAttention,
-             "agent_status": Int(tab.agentStatus.rawValue)]
-        }
-        // The bidirectional protocol test explicitly opts in to this synthetic action.
-        // Ordinary decode tests must leave no input event for a later response to consume.
-        if emitSelectTab && tabs.count >= 2 {
-            let secondTabId = tabs[1].id
-            sendSelectTab(id: secondTabId)
-        }
-        return ["type": "gui_tab_bar", "active_index": Int(activeIndex), "tabs": tabArray]
 
     case .guiFileTree(let version, let treeFlags, let treeState, let generation, let selectedId, let treeWidth, let rootPath, let errorReason, let entries, let empty):
         let entryArray = entries.map { e -> [String: Any] in

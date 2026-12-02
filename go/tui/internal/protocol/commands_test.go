@@ -496,35 +496,6 @@ func TestDecodeSkipsFontCommandsWithoutDroppingFollowingCommands(t *testing.T) {
 	}
 }
 
-func TestDecodeTabBarChromeSummary(t *testing.T) {
-	tab := []byte{
-		1,
-		0, 0, 0, 9,
-		0, 2,
-		1, '*',
-		0, 4, 'm', 'a', 'i', 'n',
-		0, 0, 0, 0,
-	}
-	packet := append([]byte{generated.OPGuiTabBar, 0, 1}, tab...)
-
-	command, err := DecodeCommand(packet)
-	if err != nil {
-		t.Fatalf("DecodeCommand returned error: %v", err)
-	}
-	if command.Kind != CommandChrome {
-		t.Fatalf("kind = %v, want chrome", command.Kind)
-	}
-	if command.Chrome.Summary != "** main" {
-		t.Fatalf("summary = %q, want active tab label", command.Chrome.Summary)
-	}
-	if len(command.Chrome.Tabs.Tabs) != 1 {
-		t.Fatalf("tab count = %d, want 1", len(command.Chrome.Tabs.Tabs))
-	}
-	if got := command.Chrome.Tabs.Tabs[0]; !got.Active || got.ID != 9 || got.Label != "main" {
-		t.Fatalf("tab decoded incorrectly: %+v", got)
-	}
-}
-
 func TestDecodeMinibufferChrome(t *testing.T) {
 	packet := append([]byte{generated.OPGuiMinibuffer, 1, 2, 0, 3, 1, ':'}, string16("w")...)
 	packet = append(packet, string16("write file")...)

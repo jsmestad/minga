@@ -373,15 +373,6 @@ type ModelineSegment struct {
 	Label   string
 }
 
-type TabEntry struct {
-	Flags       uint8
-	ID          uint32
-	WorkspaceID uint16
-	Icon        string
-	Label       string
-	TintColor   uint32
-}
-
 type ThemeColor struct {
 	Slot  uint8
 	Color uint32
@@ -933,11 +924,6 @@ type GuiPickerPreviewHeader struct {
 	Visible uint8
 	Kind    uint8
 	Title   string
-}
-
-type GuiTabBarFields struct {
-	ActiveIndex uint8
-	TabCount    uint8
 }
 
 type GuiThemeFields struct {

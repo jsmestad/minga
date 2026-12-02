@@ -221,15 +221,13 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     refute Path.join(dir, "unrelated.txt") in paths
   end
 
-  test "Open all from the project home keeps its files when another tab is selected", %{
+  test "Open all from the project home keeps its files when you switch to another file", %{
     tmp_dir: dir
   } do
     ctx = start_project(dir, ["reference.txt", "retry_one.txt", "retry_two.txt"])
     reference = Path.join(dir, "reference.txt")
     :ok = MingaEditor.open_file(ctx.editor, reference)
     assert Buffer.file_path(active_window_buffer(ctx)) == reference
-    original = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    assert is_integer(original)
     send_keys_sync(ctx, "<Space>ph")
     assert active_window_buffer(ctx) == nil
     send_keys_sync(ctx, "<Space><Space>")
@@ -251,12 +249,36 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     opened = active_window_buffer(ctx)
     assert Buffer.content(opened) == "!retry_two.txt"
     assert Buffer.dirty?(opened)
-    send_gui_action(ctx, {:select_tab, original})
+    send_keys_sync(ctx, ":e #{reference}<CR>")
     assert Buffer.file_path(active_window_buffer(ctx)) == reference
     assert opened in MingaEditor.Handlers.BufferRegistry.buffer_inventory(editor_state(ctx))
     send_keys_sync(ctx, ":wqa<CR>")
 
     assert File.read!(target) == "!retry_two.txt"
+  end
+
+  test "SPC f f opens its file in the focused window and keeps the split", %{tmp_dir: dir} do
+    ctx = start_project(dir, ["retry_one.txt", "other.txt"])
+    origin = active_window_buffer(ctx)
+    send_keys_sync(ctx, ":vsplit<CR>")
+    send_keys_sync(ctx, ":e #{Path.join(dir, "other.txt")}<CR>")
+    focused = editor_state(ctx).workspace.windows.active
+
+    send_keys_sync(ctx, "<Space>ffretry_one")
+    wait_for_matches(ctx, 1)
+    send_keys_sync(ctx, "<CR>")
+
+    windows = editor_state(ctx).workspace.windows
+    assert window_count(ctx) == 2
+    assert windows.active == focused
+    assert Buffer.file_path(active_window_buffer(ctx)) == Path.join(dir, "retry_one.txt")
+
+    assert [%{content: {:buffer, ^origin}}] =
+             windows.map |> Map.delete(focused) |> Map.values()
+
+    assert [_editor] =
+             editor_state(ctx).shell_runtime.state.tab_bar
+             |> MingaEditor.State.TabBar.filter_by_kind(:file)
   end
 
   test "closing a clean picker match retires both split views", %{
@@ -333,26 +355,20 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     tmp_dir: dir
   } do
     ctx = start_project(dir, ["retry_one.txt"])
-    origin_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
     path = Path.join(dir, "retry_one.txt")
     :ok = MingaEditor.open_file(ctx.editor, path)
     file_buffer = active_window_buffer(ctx)
-    file_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    refute origin_tab == file_tab
-    send_gui_action(ctx, {:select_tab, origin_tab})
+    send_keys_sync(ctx, ":e #{Path.join(dir, "origin.txt")}<CR>")
 
     send_keys_sync(ctx, "<Space><Space>retry")
     wait_for_matches(ctx, 1)
     send_keys_sync(ctx, "<C-.>E")
     list = await_buffer(ctx, "*file-list*")
-    list_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    refute list_tab == file_tab
 
     send_keys_sync(ctx, "g.v")
     wait_until(ctx, fn _ -> active_window_buffer(ctx) == file_buffer end)
 
     state = editor_state(ctx)
-    assert state.shell_runtime.state.tab_bar.active_id == list_tab
     assert active_window_buffer(ctx) == file_buffer
 
     displayed =
@@ -478,12 +494,11 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert Buffer.content(buffer) == "inserted\nzero\nneedle\nlast\n"
   end
 
-  test "a stale Quickfix visit from Home keeps recovered edits across a tab switch and Save All",
+  test "a stale Quickfix visit from Home keeps recovered edits across a file switch and Save All",
        %{tmp_dir: dir} do
     swap_dir = Path.join(dir, "swap")
     ctx = start_project(dir, ["target.txt"], swap_dir: swap_dir)
     origin = active_window_buffer(ctx)
-    parked_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
     target = Path.join(dir, "target.txt")
     File.write!(target, "zero\nneedle\nlast\n")
 
@@ -514,7 +529,7 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert Buffer.dirty?(buffer)
     assert File.read!(target) == "zero\nneedle\nlast\n"
 
-    send_gui_action(ctx, {:select_tab, parked_tab})
+    send_keys_sync(ctx, ":e #{Buffer.file_path(origin)}<CR>")
     assert active_window_buffer(ctx) == origin
 
     send_keys_sync(ctx, "<Space>bbtarget")

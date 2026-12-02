@@ -116,103 +116,16 @@ struct GUIThemeDecoderTests {
     }
 }
 
-// MARK: - gui_tab_bar (0x71)
+// MARK: - retired gui_tab_bar (0x71)
 
-@Suite("GUI Tab Bar Decoder")
-struct GUITabBarDecoderTests {
-    @Test("Decode gui_tab_bar with 2 tabs")
-    func decodeTwoTabs() throws {
-        var data = Data()
-        data.append(OP_GUI_TAB_BAR)
-        data.append(0) // active_index
-        data.append(2) // tab_count
-
-        // Tab 1: active, dirty, file tab, workspace 0
-        let flags1: UInt8 = 0x01 | 0x02 // active + dirty
-        data.append(flags1)
-        appendU32(&data, 42) // id
-        appendU16(&data, 0) // group_id (manual workspace)
-        appendString8(&data, "") // icon (Nerd Font, can be multi-byte)
-        appendString16(&data, "editor.ex")
-        appendU32(&data, 0) // tint_color_rgb
-
-        // Tab 2: pinned agent tab, has attention, workspace 1
-        let flags2: UInt8 = 0x04 | 0x08 | (1 << 4) | 0x80 // agent + attention + agentStatus=1 + pinned
-        data.append(flags2)
-        appendU32(&data, 99) // id
-        appendU16(&data, 1) // group_id (agent workspace)
-        appendString8(&data, "")
-        appendString16(&data, "Agent")
-        appendU32(&data, 0x7AA2F7) // tint_color_rgb
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiTabBar(let activeIndex, let tabs) = cmd else {
-            Issue.record("Expected .guiTabBar, got \(String(describing: cmd))")
-            return
+@Suite("Retired GUI Tab Bar Opcode")
+struct RetiredGUITabBarDecoderTests {
+    @Test("0x71 no longer decodes, because the tab strip was removed")
+    func retiredTabBarOpcodeIsUnknown() {
+        let data = Data([0x71, 0, 0])
+        #expect(throws: ProtocolDecodeError.self) {
+            try decodeCommand(data: data, offset: 0)
         }
-
-        #expect(activeIndex == 0)
-        #expect(tabs.count == 2)
-        #expect(tabs[0].id == 42)
-        #expect(tabs[0].groupId == 0)
-        #expect(tabs[0].isActive == true)
-        #expect(tabs[0].isDirty == true)
-        #expect(tabs[0].isAgent == false)
-        #expect(tabs[0].label == "editor.ex")
-        #expect(tabs[1].id == 99)
-        #expect(tabs[1].groupId == 1)
-        #expect(tabs[1].isAgent == true)
-        #expect(tabs[1].hasAttention == true)
-        #expect(tabs[1].agentStatus == .thinking)
-        #expect(tabs[1].isPinned == true)
-        #expect(tabs[1].tintColorRGB == 0x7AA2F7)
-        #expect(tabs[1].label == "Agent")
-    }
-
-    @Test("Decode gui_tab_bar with hidden active index sentinel")
-    func decodeHiddenActiveIndex() throws {
-        var data = Data()
-        data.append(OP_GUI_TAB_BAR)
-        data.append(255) // active_index sentinel for hidden active tab
-        data.append(1) // tab_count
-
-        data.append(0) // flags: inactive file tab
-        appendU32(&data, 7)
-        appendU16(&data, 1)
-        appendString8(&data, "")
-        appendString16(&data, "hidden.ex")
-        appendU32(&data, 0) // tint_color_rgb
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiTabBar(let activeIndex, let tabs) = cmd else {
-            Issue.record("Expected .guiTabBar, got \(String(describing: cmd))")
-            return
-        }
-
-        #expect(activeIndex == 255)
-        #expect(tabs.count == 1)
-        #expect(tabs[0].isActive == false)
-        #expect(tabs[0].label == "hidden.ex")
-    }
-
-    @Test("Decode gui_tab_bar with zero tabs")
-    func decodeEmptyTabBar() throws {
-        var data = Data()
-        data.append(OP_GUI_TAB_BAR)
-        data.append(0) // active_index
-        data.append(0) // tab_count
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == 3)
-
-        guard case .guiTabBar(_, let tabs) = cmd else {
-            Issue.record("Expected .guiTabBar"); return
-        }
-        #expect(tabs.isEmpty)
     }
 }
 

@@ -102,7 +102,6 @@ enum RenderCommand: Sendable {
     case setFontFallback(families: [String])
     case registerFont(id: UInt8, family: String)
     case guiTheme(slots: [(slotId: UInt8, r: UInt8, g: UInt8, b: UInt8)])
-    case guiTabBar(activeIndex: UInt8, tabs: [Wire.TabEntry])
     case guiFileTree(version: UInt8, treeFlags: UInt8, treeState: UInt8, generation: UInt32, selectedId: String, treeWidth: UInt16, rootPath: String, errorReason: String, entries: [Wire.FileTreeEntry], empty: Wire.EmptyList? = nil)
     case guiFileTreeSelection(generation: UInt32, selectedId: String, focused: Bool)
     case guiObservatory(visible: Bool, nodeCount: UInt16, nodes: [Wire.ObservatoryNode])
@@ -1064,42 +1063,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         guard pos + selectedIdLen == payloadStart + payloadLen else { throw ProtocolDecodeError.malformed }
         let selectedId = try decodeUTF8(data[pos..<(pos + selectedIdLen)]) ?? ""
         return (.guiFileTreeSelection(generation: generation, selectedId: selectedId, focused: flags & 0x01 != 0), 3 + payloadLen)
-
-    case .guiTabBar:
-        // active_index:1 (255 means the active tab is hidden from the visible tab list), tab_count:1, then per tab: flags:1, id:4, group_id:2, icon_len:1, icon, label_len:2, label, tint_color_rgb:4
-        guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }
-        let activeIndex = data[rest]
-        let tabCount = Int(data[rest + 1])
-        var tabs: [Wire.TabEntry] = []
-        try FrameDecodeAccounting.reserve(.arrayEntries, tabCount)
-        tabs.reserveCapacity(tabCount)
-        var pos = rest + 2
-        for _ in 0..<tabCount {
-            guard data.count >= pos + 8 else { throw ProtocolDecodeError.malformed }
-            let flags = data[pos]
-            let tabId = try readU32(data, pos + 1)
-            let groupId = try readU16(data, pos + 5)
-            let iconLen = Int(data[pos + 7])
-            guard data.count >= pos + 8 + iconLen + 2 else { throw ProtocolDecodeError.malformed }
-            let iconData = data[(pos + 8)..<(pos + 8 + iconLen)]
-            let icon = try decodeUTF8(iconData) ?? ""
-            let labelLen = Int(try readU16(data, pos + 8 + iconLen))
-            guard data.count >= pos + 8 + iconLen + 2 + labelLen + 4 else { throw ProtocolDecodeError.malformed }
-            let labelData = data[(pos + 10 + iconLen)..<(pos + 10 + iconLen + labelLen)]
-            let label = try decodeUTF8(labelData) ?? ""
-            let tintColorRGB = try readU32(data, pos + 10 + iconLen + labelLen)
-            try FrameDecodeAccounting.reserve(.arrayEntries, 1)
-            tabs.append(Wire.TabEntry(
-                id: tabId,
-                groupId: groupId,
-                flags: TabFlags(rawValue: flags),
-                tintColorRGB: tintColorRGB,
-                icon: icon,
-                label: label
-            ))
-            pos += 14 + iconLen + labelLen
-        }
-        return (.guiTabBar(activeIndex: activeIndex, tabs: tabs), pos - offset)
 
     case .guiTheme:
         // count:1, then count × (slot_id:1, r:1, g:1, b:1)

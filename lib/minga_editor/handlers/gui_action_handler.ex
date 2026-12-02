@@ -19,7 +19,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Shell.Traditional.Observatory, as: ObservatoryState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Traditional.SignatureHelpWorkflow
-  alias Minga.Clipboard
   alias Minga.FileWatcher
   alias Minga.Git
   alias Minga.LSP.Supervisor, as: LspSupervisor
@@ -62,9 +61,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Search, as: SearchData
-  alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
 
   alias MingaAgent.Session, as: AgentSession
@@ -366,35 +363,8 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     )
   end
 
-  defp dispatch_action(state, {:select_tab, id}) do
-    with_target(state, {:tab, id}, fn {:tab, tab} ->
-      MingaEditor.TabWorkflow.switch(state, tab.id)
-    end)
-  end
-
-  defp dispatch_action(state, {:tab_copy_path, id}) do
-    with_target(state, {:tab, id}, fn {:tab, tab} -> copy_tab_path(state, tab.id) end)
-  end
-
-  defp dispatch_action(state, {:tab_reorder, id, new_index}) do
-    with_target(state, {:tab, id}, fn {:tab, tab} -> reorder_tab(state, tab.id, new_index) end)
-  end
-
-  defp dispatch_action(state, {action, id})
-       when action in [:tab_pin, :tab_unpin, :tab_move_left, :tab_move_right] do
-    with_target(state, {:tab, id}, fn {:tab, tab} ->
-      update_tab_bar(state, &apply_tab_context(&1, action, tab.id))
-    end)
-  end
-
   defp dispatch_action(state, {:hover_open_action, offer, action}),
     do: MingaEditor.Shell.Traditional.HoverPopupWorkflow.activate_offer(state, offer, action)
-
-  defp dispatch_action(state, {:close_tab, id}) do
-    with_target(state, {:tab, id}, fn {:tab, tab} ->
-      Commands.BufferManagement.execute(state, {:close_tab, tab.id})
-    end)
-  end
 
   defp dispatch_action(state, {:empty_state_activate, item_id}) do
     Commands.Launchpad.activate(state, item_id)
@@ -461,10 +431,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:toggle_panel, _panel}) do
     state
-  end
-
-  defp dispatch_action(state, :new_tab) do
-    Commands.BufferManagement.execute(state, :new_buffer)
   end
 
   defp dispatch_action(state, {:open_file, path}) do
@@ -1099,12 +1065,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     end
   end
 
-  @spec apply_tab_context(TabBar.t(), atom(), Tab.id()) :: TabBar.t()
-  defp apply_tab_context(tab_bar, :tab_pin, id), do: TabBar.pin_tab(tab_bar, id)
-  defp apply_tab_context(tab_bar, :tab_unpin, id), do: TabBar.unpin_tab(tab_bar, id)
-  defp apply_tab_context(tab_bar, :tab_move_left, id), do: TabBar.move_tab_left(tab_bar, id)
-  defp apply_tab_context(tab_bar, :tab_move_right, id), do: TabBar.move_tab_right(tab_bar, id)
-
   @spec apply_semantic_target(state(), Target.t(), atom(), Target.resolved()) :: state()
   defp apply_semantic_target(state, %Target{} = _target, :accept, {:completion, completion}) do
     state
@@ -1193,9 +1153,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     do: reject_target(state, target, :target_mismatch)
 
   @spec reject_target(state(), Target.target(), Target.reason()) :: state()
-  defp reject_target(state, {:tab, id}, reason),
-    do: reject_semantic_activation(state, :tab, {nil, id}, reason)
-
   defp reject_target(state, {:window, id, generation}, reason),
     do: reject_semantic_activation(state, :window, {generation, id}, reason)
 
@@ -1269,102 +1226,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
     %{state | shell_runtime: runtime, workspace: workspace}
   end
-
-  # ── Tab helpers ───────────────────────────────────────────────────
-
-  @spec reorder_tab(state(), Tab.id(), non_neg_integer()) :: state()
-  defp reorder_tab(state, id, new_index) do
-    update_tab_bar(state, &TabBar.reorder_tab(&1, id, new_index))
-  end
-
-  @spec update_tab_bar(state(), (TabBar.t() -> TabBar.t())) :: state()
-  defp update_tab_bar(state, fun) when is_function(fun, 1) do
-    state = MingaEditor.Shell.Workflow.ensure_available(state)
-
-    case state.shell_runtime.state.tab_bar do
-      %TabBar{} = tb ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(state.shell_runtime),
-            fun.(tb)
-          )
-
-        %{
-          state
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(
-                state.shell_runtime,
-                shell_state
-              )
-        }
-
-      nil ->
-        state
-    end
-  end
-
-  # ── Tab path helpers ───────────────────────────────────────────────
-
-  @spec copy_tab_path(state(), Tab.id()) :: state()
-  defp copy_tab_path(state, id) do
-    state = MingaEditor.Shell.Workflow.ensure_available(state)
-
-    case tab_file_path(state, id) do
-      nil ->
-        NoticeWorkflow.publish(state, "Tab has no file path")
-
-      path ->
-        Clipboard.write_async(path)
-        maybe_send_gui_clipboard_write(state, path)
-        NoticeWorkflow.publish(state, "Copied #{path}")
-    end
-  end
-
-  @spec maybe_send_gui_clipboard_write(state(), String.t()) :: :ok
-  defp maybe_send_gui_clipboard_write(%{frontend: %{port_manager: nil}}, _path), do: :ok
-
-  defp maybe_send_gui_clipboard_write(state, path) do
-    MingaEditor.Frontend.clipboard_write(state.frontend.port_manager, path)
-  end
-
-  @spec tab_file_path(state(), Tab.id()) :: String.t() | nil
-  defp tab_file_path(state, id) do
-    state = MingaEditor.Shell.Workflow.ensure_available(state)
-
-    case state.shell_runtime.state.tab_bar do
-      %TabBar{} = tb -> tab_file_path_from_tab(state, tb, TabBar.get(tb, id))
-      nil -> nil
-    end
-  end
-
-  @spec tab_file_path_from_tab(state(), TabBar.t(), Tab.t() | nil) :: String.t() | nil
-  defp tab_file_path_from_tab(_state, _tb, nil), do: nil
-  defp tab_file_path_from_tab(_state, _tb, %Tab{kind: :agent}), do: nil
-
-  defp tab_file_path_from_tab(state, %TabBar{active_id: active_id} = tb, %Tab{id: id}) do
-    if id == active_id do
-      active_buffer_path(state)
-    else
-      inactive_tab_path(TabBar.get(tb, id))
-    end
-  end
-
-  @spec active_buffer_path(state()) :: String.t() | nil
-  defp active_buffer_path(%{workspace: %{buffers: %{active: buf}}}) when is_pid(buf) do
-    Buffer.file_path(buf)
-  end
-
-  defp active_buffer_path(_state), do: nil
-
-  @spec inactive_tab_path(Tab.t() | nil) :: String.t() | nil
-  defp inactive_tab_path(%Tab{context: context}) when is_map(context) do
-    case TabContext.to_workspace_map(context) do
-      %{buffers: %Buffers{active: pid}} when is_pid(pid) -> Buffer.file_path(pid)
-      _ -> nil
-    end
-  end
-
-  defp inactive_tab_path(_tab), do: nil
 
   # ── LSP resync helpers ─────────────────────────────────────────────
 

@@ -298,14 +298,11 @@ func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		return packet, true
 	}
 	// The launchpad takes over the whole editor body, so its clickable rows are
-	// checked before the spatial header/left-pane/footer dispatch (#2689).
+	// checked before the spatial footer dispatch (#2689).
 	if packet, ok := m.emptyStateMousePacket(msg); ok {
 		return packet, true
 	}
-	switch {
-	case m.layout.header.Contains(mouse.X, mouse.Y):
-		return m.headerMousePacket(msg)
-	case m.layout.footer.Contains(mouse.X, mouse.Y):
+	if m.layout.footer.Contains(mouse.X, mouse.Y) {
 		return m.footerMousePacket(msg)
 	}
 	return nil, false
@@ -330,13 +327,6 @@ func (m Model) overlayMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		return packet, true
 	}
 	if packet, ok := m.observatoryMousePacket(msg); ok {
-		return packet, true
-	}
-	return nil, false
-}
-
-func (m Model) headerMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	if packet, ok := m.tabMousePacket(msg); ok {
 		return packet, true
 	}
 	return nil, false
@@ -1175,20 +1165,6 @@ func (m Model) modePillMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		}
 		if zoneInfo := m.zones.Get(zoneIDModelineSegment(index)); zoneInfo != nil && zoneInfo.InBounds(msg) {
 			return protocol.EncodeGUIExecuteCommand(segment.Command), true
-		}
-	}
-	return nil, false
-}
-
-func (m Model) tabMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	tabs, ok := m.tabBar()
-	if !ok {
-		return nil, false
-	}
-	for _, tab := range tabs.Tabs {
-		zoneInfo := m.zones.Get(zoneIDTab(tab.ID))
-		if zoneInfo != nil && zoneInfo.InBounds(msg) {
-			return protocol.EncodeGUISelectTab(tab.ID), true
 		}
 	}
 	return nil, false

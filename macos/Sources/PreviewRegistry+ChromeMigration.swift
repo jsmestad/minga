@@ -46,34 +46,6 @@ extension PreviewRegistry {
         .environment(theme)
     }
 
-    static func migrationWorkspaceIndicatorPreview() -> some View {
-        let theme = PreviewFixtures.theme()
-        let snapshot = WorkspacePresentationSnapshot(
-            version: 1, activeWorkspaceId: 7, mode: .editor, flags: [],
-            workspaces: [Wire.WorkspaceEntry(
-                id: 7, kind: 0, status: 1, flags: 0,
-                colorR: 0x51, colorG: 0xAF, colorB: 0xEF,
-                tabCount: 3, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0,
-                label: "Chrome review", icon: "folder"
-            )],
-            visibleTabs: []
-        )
-        let state = TabBarState()
-        state.install(snapshot)
-        return HStack(spacing: 0) {
-            ForEach(snapshot.workspaces) { workspace in
-                WorkspaceIndicatorView(
-                    workspace: workspace, presentationRevision: state.workspacePresentationRevision, owner: state,
-                    sendAction: { _ in }, barHeight: 34
-                )
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.tabBg)
-        .environment(theme)
-    }
-
     static func migrationExtensionOverlayPreview() -> some View {
         let theme = PreviewFixtures.theme()
         let state = ExtensionOverlayState()

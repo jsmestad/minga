@@ -412,23 +412,19 @@ struct CommandDispatcherRoutingTests {
 
     // MARK: - GUI chrome routing
 
-    @Test("guiTabBar updates tabBarState")
-    @MainActor func guiTabBarRouting() throws {
-        let (dispatcher, gui) = makeDispatcher()
-        let tabs = [
-            Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "test.ex")
-        ]
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: tabs))
-
-        #expect(gui.tabBarState.tabs.count == 1)
-        #expect(gui.tabBarState.tabs[0].label == "test.ex")
-        #expect(gui.tabBarState.activeIndex == 0)
-    }
-
-    private func documentTab(id: UInt32, active: Bool, dirty: Bool, agent: Bool = false) -> Wire.TabEntry {
-        Wire.TabEntry(id: id, groupId: 0, isActive: active, isDirty: dirty, isAgent: agent,
-                      hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "tab\(id)")
+    /// A status bar for the focused window: a buffer or a conversation, saved or not.
+    private func focusedStatus(dirty: Bool, agent: Bool = false) -> StatusBarUpdate {
+        StatusBarUpdate(
+            contentKind: agent ? 1 : 0, mode: 0, cursorLine: 1, cursorCol: 1, lineCount: 1,
+            flags: dirty ? 0x04 : 0, lspStatus: 0, gitBranch: "",
+            message: "", filetype: "", errorCount: 0, warningCount: 0,
+            modelName: "", messageCount: 0, sessionStatus: 0, infoCount: 0,
+            hintCount: 0, macroRecording: 0, parserStatus: 0, agentStatus: 0,
+            gitAdded: 0, gitModified: 0, gitDeleted: 0, icon: "",
+            iconColorR: 0, iconColorG: 0, iconColorB: 0, filename: "",
+            backgroundSubagentCount: 0,
+            backgroundSubagentLabel: ""
+        )
     }
 
     @MainActor
@@ -440,94 +436,32 @@ struct CommandDispatcherRoutingTests {
         return values
     }
 
-    @Test("an unsaved active file tab marks the window edited, once, and saving clears it")
-    @MainActor func documentEditedFollowsActiveFileTab() {
+    @Test("an unsaved focused buffer marks the window edited, once, and saving clears it")
+    @MainActor func documentEditedFollowsFocusedBuffer() {
         var effects: [ApplicationCommitEffect] = []
         let (dispatcher, _) = makeDispatcher { effects.append($0) }
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: [documentTab(id: 1, active: true, dirty: false)]))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: false)))
         #expect(documentEditedValues(effects) == [])
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: [documentTab(id: 1, active: true, dirty: true)]))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: [documentTab(id: 1, active: true, dirty: true)]))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true)))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true)))
         #expect(documentEditedValues(effects) == [true])
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: [documentTab(id: 1, active: true, dirty: false)]))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: false)))
         #expect(documentEditedValues(effects) == [true, false])
     }
 
-    @Test("switching tabs follows the active tab's unsaved state")
-    @MainActor func documentEditedFollowsTabSwitch() {
+    @Test("a focused conversation never marks the window edited")
+    @MainActor func documentEditedIgnoresConversation() {
         var effects: [ApplicationCommitEffect] = []
         let (dispatcher, _) = makeDispatcher { effects.append($0) }
-        let dirtyActive: [Wire.TabEntry] = [documentTab(id: 1, active: true, dirty: true), documentTab(id: 2, active: false, dirty: false)]
-        let cleanActive: [Wire.TabEntry] = [documentTab(id: 1, active: false, dirty: true), documentTab(id: 2, active: true, dirty: false)]
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyActive))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 1, tabs: cleanActive))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyActive))
-
-        #expect(documentEditedValues(effects) == [true, false, true])
-    }
-
-    @Test("agent tabs and an empty tab bar never mark the window edited")
-    @MainActor func documentEditedIgnoresAgentAndEmptyTabBar() {
-        var effects: [ApplicationCommitEffect] = []
-        let (dispatcher, gui) = makeDispatcher { effects.append($0) }
-        let dirtyFile: [Wire.TabEntry] = [documentTab(id: 1, active: true, dirty: true)]
-        let activeAgent: [Wire.TabEntry] = [documentTab(id: 1, active: false, dirty: true), documentTab(id: 2, active: true, dirty: true, agent: true)]
-
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 1, tabs: activeAgent))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true, agent: true)))
         #expect(documentEditedValues(effects) == [])
-        #expect(gui.tabBarState.activeTabHasUnsavedChanges == false)
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyFile))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 1, tabs: activeAgent))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyFile))
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: []))
-
-        #expect(documentEditedValues(effects) == [true, false, true, false])
-    }
-
-    @Test("canonical workspace tabs drive the unsaved indicator with one settled value per frame")
-    @MainActor func documentEditedUsesCanonicalWorkspaceTabs() {
-        var effects: [ApplicationCommitEffect] = []
-        let (dispatcher, gui) = makeDispatcher { effects.append($0) }
-        let workspace = Wire.WorkspaceEntry(
-            id: 7, kind: 0, status: 0, flags: 0, colorR: 0, colorG: 0, colorB: 0,
-            tabCount: 2, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Main", icon: ""
-        )
-        let dirtyFile = Wire.WorkspaceTabEntry(
-            id: 41, workspaceId: 7, kind: 0, flags: 0x0001, pathHash: 41, tintColorRGB: 0,
-            icon: "", label: "dirty.ex", path: "/tmp/dirty.ex"
-        )
-        let cleanFile = Wire.WorkspaceTabEntry(
-            id: 42, workspaceId: 7, kind: 0, flags: 0, pathHash: 42, tintColorRGB: 0,
-            icon: "", label: "clean.ex", path: "/tmp/clean.ex"
-        )
-        let visibleTabs: [Wire.WorkspaceTabEntry] = [dirtyFile, cleanFile]
-        // The compatibility tab list disagrees on purpose: the canonical workspace tabs are what the tab bar shows.
-        let compatibility: [Wire.TabEntry] = [documentTab(id: 41, active: true, dirty: false)]
-
-        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
-        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: compatibility))
-        dispatcher.dispatch(.guiWorkspaces(
-            version: 1, activeWorkspaceId: 7, mode: .editor, flags: [],
-            workspaces: [workspace], visibleTabs: visibleTabs
-        ))
-        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
-
-        #expect(gui.tabBarState.displayTabs.first?.isDirty == true)
-        #expect(documentEditedValues(effects) == [true])
-
-        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 1, tabs: compatibility))
-        dispatcher.dispatch(.guiWorkspaces(
-            version: 2, activeWorkspaceId: 7, mode: .editor, flags: [],
-            workspaces: [workspace], visibleTabs: visibleTabs
-        ))
-        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true)))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true, agent: true)))
 
         #expect(documentEditedValues(effects) == [true, false])
     }
@@ -536,16 +470,15 @@ struct CommandDispatcherRoutingTests {
     @MainActor func documentEditedResetsOnConnectionReplacement() {
         var effects: [ApplicationCommitEffect] = []
         let (dispatcher, _) = makeDispatcher { effects.append($0) }
-        let dirtyFile: [Wire.TabEntry] = [documentTab(id: 1, active: true, dirty: true)]
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyFile))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true)))
         dispatcher.replaceConnection(with: 2)
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 0, tabs: dirtyFile))
+        dispatcher.applyForTesting(.guiStatusBar(focusedStatus(dirty: true)))
 
         #expect(documentEditedValues(effects) == [true, false, true])
     }
 
-    @Test("canonical chrome payloads keep compatibility mirrors in presentation parity")
+    @Test("canonical chrome payloads install every owner from one publication")
     @MainActor func canonicalChromeCompatibilityParity() {
         let (dispatcher, gui) = makeDispatcher()
         let workspaces = [
@@ -569,7 +502,6 @@ struct CommandDispatcherRoutingTests {
             ),
         ]
 
-        dispatcher.applyForTesting(.guiTabBar(activeIndex: 1, tabs: []))
         dispatcher.applyForTesting(.guiWorkspaces(
             version: 1,
             activeWorkspaceId: 7,
@@ -630,27 +562,11 @@ struct CommandDispatcherRoutingTests {
         ))
 
         #expect(gui.workspaceState.activeWorkspaceId == 7)
-        #expect(gui.tabBarState.activeWorkspaceId == 7)
         #expect(gui.workspaceState.visibleTabs.map(\.id) == [41, 42])
-        #expect(gui.tabBarState.workspaceTabs.map(\.id) == [41, 42])
         #expect(gui.workspaceState.visibleTabs.map(\.workspaceId) == [7, 7])
-        #expect(gui.tabBarState.workspaceTabs.map(\.workspaceId) == [7, 7])
         #expect(gui.workspaceState.visibleTabs.map(\.label) == ["first.ex", "review.ex"])
-        #expect(gui.tabBarState.workspaceTabs.map(\.label) == ["first.ex", "review.ex"])
         #expect(gui.workspaceState.visibleTabs.map(\.path) == ["/tmp/first.ex", "/tmp/review.ex"])
-        #expect(gui.tabBarState.workspaceTabs.map(\.path) == ["/tmp/first.ex", "/tmp/review.ex"])
         #expect(gui.workspaceState.visibleTabs.map(\.flags.rawValue) == [0x0023, 0x0040])
-        #expect(gui.tabBarState.workspaceTabs.map(\.flags.rawValue) == [0x0023, 0x0040])
-
-        let displayedTabs = gui.tabBarState.displayTabs
-        #expect(displayedTabs.map(\.id) == [41, 42])
-        #expect(displayedTabs.map(\.label) == ["first.ex", "review.ex"])
-        #expect(displayedTabs.map(\.groupId) == [7, 7])
-        #expect(displayedTabs.map(\.isActive) == [false, true])
-        #expect(displayedTabs.map(\.isDirty) == [true, false])
-        #expect(displayedTabs.map(\.hasAttention) == [true, false])
-        #expect(displayedTabs.map(\.isPinned) == [true, false])
-        #expect(displayedTabs.map(\.isEphemeral) == [false, true])
 
         #expect(gui.sidebarHostState.activeSidebar?.semanticKind == .fileTree)
         #expect(gui.fileTreeState.visible)
@@ -658,7 +574,7 @@ struct CommandDispatcherRoutingTests {
         #expect(gui.gitStatusState.snapshot.branchName == "feature/publication")
     }
 
-    @Test("guiWorkspaces replaces both independent owners from one presentation snapshot")
+    @Test("guiWorkspaces replaces the workspace owner from one presentation snapshot")
     @MainActor func guiWorkspacesReplacesBothOwners() throws {
         let (dispatcher, gui) = makeDispatcher()
         let workspaces = [
@@ -673,53 +589,32 @@ struct CommandDispatcherRoutingTests {
         dispatcher.applyForTesting(.guiWorkspaces(version: 3, activeWorkspaceId: 9, mode: .fileTree, flags: WorkspaceFlags(rawValue: 0x05), workspaces: workspaces, visibleTabs: tabs))
 
         #expect(gui.workspaceState.activeWorkspaceId == 9)
-        #expect(gui.tabBarState.activeWorkspaceId == 9)
         #expect(gui.workspaceState.viewMode == .fileTree)
-        #expect(gui.tabBarState.workspaceMode == .fileTree)
         #expect(gui.workspaceState.flags.rawValue == 0x05)
-        #expect(gui.tabBarState.workspaceFlags.rawValue == 0x05)
         #expect(gui.workspaceState.hasCanonicalPayload)
-        #expect(gui.tabBarState.hasCanonicalWorkspaceTabs)
         #expect(gui.workspaceState.workspaces.map(\.id) == [0, 9])
-        #expect(gui.tabBarState.workspaces.map(\.id) == [0, 9])
         #expect(gui.workspaceState.workspaces.map(\.agentStatus) == [.thinking, .executingTool])
-        #expect(gui.tabBarState.workspaces.map(\.agentStatus) == [.thinking, .executingTool])
         #expect(gui.workspaceState.workspaces.map(\.flags.rawValue) == [0x0001, 0x0002])
-        #expect(gui.tabBarState.workspaces.map(\.flags.rawValue) == [0x0001, 0x0002])
         #expect(gui.workspaceState.workspaces.map(\.tabCount) == [2, 6])
-        #expect(gui.tabBarState.workspaces.map(\.tabCount) == [2, 6])
         #expect(gui.workspaceState.workspaces.map(\.draftCount) == [3, 7])
-        #expect(gui.tabBarState.workspaces.map(\.draftCount) == [3, 7])
         #expect(gui.workspaceState.workspaces.map(\.conflictCount) == [4, 8])
-        #expect(gui.tabBarState.workspaces.map(\.conflictCount) == [4, 8])
         #expect(gui.workspaceState.workspaces.map(\.runningBackgroundCount) == [5, 9])
-        #expect(gui.tabBarState.workspaces.map(\.runningBackgroundCount) == [5, 9])
         #expect(gui.workspaceState.workspaces.map(\.label) == ["Manual", "Review"])
-        #expect(gui.tabBarState.workspaces.map(\.label) == ["Manual", "Review"])
         #expect(gui.workspaceState.workspaces.map(\.icon) == ["folder", "cpu"])
-        #expect(gui.tabBarState.workspaces.map(\.icon) == ["folder", "cpu"])
         #expect(gui.workspaceState.visibleTabs.map(\.id) == [42, 43])
-        #expect(gui.tabBarState.workspaceTabs.map(\.id) == [42, 43])
         #expect(gui.workspaceState.visibleTabs.map(\.pathHash) == [0x12345678, 0x87654321])
-        #expect(gui.tabBarState.workspaceTabs.map(\.pathHash) == [0x12345678, 0x87654321])
         #expect(gui.workspaceState.visibleTabs[0].tintColor != nil)
-        #expect(gui.tabBarState.workspaceTabs[0].tintColor != nil)
         #expect(gui.workspaceState.visibleTabs[1].tintColor == nil)
-        #expect(gui.tabBarState.workspaceTabs[1].tintColor == nil)
 
         dispatcher.applyForTesting(.guiWorkspaces(version: 0, activeWorkspaceId: 0, mode: .editor, flags: [], workspaces: [], visibleTabs: []))
 
         #expect(gui.workspaceState.activeWorkspaceId == 0)
-        #expect(gui.tabBarState.activeWorkspaceId == 0)
         #expect(gui.workspaceState.workspaces.isEmpty)
-        #expect(gui.tabBarState.workspaces.isEmpty)
         #expect(gui.workspaceState.visibleTabs.isEmpty)
-        #expect(gui.tabBarState.workspaceTabs.isEmpty)
         #expect(!gui.workspaceState.hasCanonicalPayload)
-        #expect(gui.tabBarState.hasCanonicalWorkspaceTabs)
     }
 
-    @Test("rejected workspace replacement retains both owners' last-good snapshot")
+    @Test("rejected workspace replacement retains the last-good snapshot")
     @MainActor func rejectedWorkspaceReplacementRetainsLastGoodSnapshot() {
         let (dispatcher, gui) = makeDispatcher()
         let originalWorkspace = Wire.WorkspaceEntry(id: 1, kind: 1, status: 1, flags: 0x0001, colorR: 0x11, colorG: 0x22, colorB: 0x33, tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Original", icon: "cpu")
@@ -735,13 +630,9 @@ struct CommandDispatcherRoutingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 99, seq: 1))
 
         #expect(gui.workspaceState.activeWorkspaceId == 1)
-        #expect(gui.tabBarState.activeWorkspaceId == 1)
         #expect(gui.workspaceState.workspaces.map(\.label) == ["Original"])
-        #expect(gui.tabBarState.workspaces.map(\.label) == ["Original"])
         #expect(gui.workspaceState.viewMode == .agent)
-        #expect(gui.tabBarState.workspaceMode == .agent)
         #expect(gui.workspaceState.flags == [.hasAttention])
-        #expect(gui.tabBarState.workspaceFlags == [.hasAttention])
     }
 
     @Test("guiObservatory updates observatoryState")
@@ -2200,11 +2091,10 @@ struct CommandDispatcherRoutingTests {
         dispatcher.onTransactionResult = { results.append($0) }
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "unthemed.ex")]))
+        dispatcher.dispatch(.shellWitness(["unthemed.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         #expect(gui.protocolErrorState.isPresented == false)
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(results == [.rejected(generation: 1, frameSeq: 1, lastAppliedFrameSeq: 0, reason: .missingTheme)])
     }
 
@@ -2216,12 +2106,11 @@ struct CommandDispatcherRoutingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: []))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "empty.ex")]))
+        dispatcher.dispatch(.shellWitness(["empty.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
 
         #expect(gui.protocolErrorState.isPresented == false)
         #expect(gui.themeColors.hasAppliedTheme == false)
-        #expect(gui.tabBarState.tabs.isEmpty)
         guard case .rejected(generation: 1, frameSeq: 2, lastAppliedFrameSeq: _, reason: .incompleteTheme(let missing)) = results.first else {
             Issue.record("expected incomplete-theme rejection")
             return
@@ -2237,12 +2126,11 @@ struct CommandDispatcherRoutingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: [(GUI_COLOR_EDITOR_BG, 0x00, 0x00, 0x00)]))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "partial.ex")]))
+        dispatcher.dispatch(.shellWitness(["partial.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
 
         #expect(gui.protocolErrorState.isPresented == false)
         #expect(gui.themeColors.hasAppliedTheme == false)
-        #expect(gui.tabBarState.tabs.isEmpty)
         guard case .rejected(generation: 1, frameSeq: 3, lastAppliedFrameSeq: _, reason: .incompleteTheme(let missing)) = results.first else {
             Issue.record("expected incomplete-theme rejection")
             return
@@ -2358,12 +2246,6 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
         #expect(gui.actMenuState.menu == nil)
         #expect(gui.pickerState.visible)
-    }
-
-    private func tab(_ label: String) -> Wire.TabEntry {
-        Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false,
-                      hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0,
-                      icon: "", label: label)
     }
 
     private func windowContent(
@@ -2522,7 +2404,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.registerFont(id: 7, family: "Menlo"))
         dispatcher.dispatch(.beginFrame(frameSeq: 90, baseFrameSeq: 0, generation: 40))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("old.ex")]))
+        dispatcher.dispatch(.shellWitness(["old.ex"]))
         dispatcher.dispatch(.guiWindowContent(data: try windowContent()))
         dispatcher.dispatch(.guiEditTimeline(
             visible: true,
@@ -2546,7 +2428,7 @@ struct CommandDispatcherStagingTests {
         #expect(gui.resyncState.pending)
         dispatcher.dispatch(.beginFrame(frameSeq: 92, baseFrameSeq: 0, generation: 40))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("staged-old.ex")]))
+        dispatcher.dispatch(.shellWitness(["staged-old.ex"]))
         #expect(dispatcher.openFrameSeq == 92)
 
         dispatcher.replaceConnection(with: 2)
@@ -2562,7 +2444,6 @@ struct CommandDispatcherStagingTests {
         #expect(dispatcher.pendingPresentationFrame() == nil)
         #expect(gui.resyncState.pending == false)
         #expect(gui.themeColors.hasAppliedTheme == false)
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(gui.windowContents.isEmpty)
         #expect(gui.protocolErrorState.isPresented == false)
         #expect(gui.editTimelineState.generation == 0)
@@ -2570,20 +2451,19 @@ struct CommandDispatcherStagingTests {
 
         let lateOld = try decodedFrame([
             .beginFrame(frameSeq: 93, baseFrameSeq: 90, generation: 40),
-            .guiTabBar(activeIndex: 0, tabs: [tab("late-old.ex")]),
+            .shellWitness(["late-old.ex"]),
             .commitFrame(frameSeq: 93, seq: 0),
         ])
         dispatcher.dispatch(lateOld, connectionID: 1)
         dispatcher.promoteVisibleEditorPresentation(
             snapshot: oldSnapshot, localTransform: nil, connectionID: 1
         )
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(dispatcher.visibleEditorSnapshot == nil)
 
         let firstNew = try decodedFrame([
             .beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1),
             .guiTheme(slots: completeThemeSlots()),
-            .guiTabBar(activeIndex: 0, tabs: [tab("new.ex")]),
+            .shellWitness(["new.ex"]),
             .guiWindowContent(data: try windowContent()),
             .commitFrame(frameSeq: 1, seq: 0),
         ])
@@ -2591,7 +2471,6 @@ struct CommandDispatcherStagingTests {
 
         #expect(dispatcher.lastCommittedGeneration == 1)
         #expect(dispatcher.lastCommittedFrameSeq == 1)
-        #expect(gui.tabBarState.tabs.first?.label == "new.ex")
         #expect(results.last == .applied(generation: 1, frameSeq: 1))
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
@@ -3578,7 +3457,7 @@ struct CommandDispatcherStagingTests {
         #expect(dispatcher.pendingPresentationFrame() == nil)
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("shell-only")]))
+        dispatcher.dispatch(.shellWitness(["shell-only"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         #expect(dispatcher.committedEditorSnapshot?.frameSeq == 1)
         #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 1)
@@ -3656,16 +3535,14 @@ struct CommandDispatcherStagingTests {
         // Establish a committed baseline so we have a "presented" tab bar.
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("old.ex")]))
+        dispatcher.dispatch(.shellWitness(["old.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
-        #expect(gui.tabBarState.tabs.first?.label == "old.ex")
 
         // Open a new transaction and stage a different tab bar, but do NOT commit.
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("new.ex")]))
+        dispatcher.dispatch(.shellWitness(["new.ex"]))
 
         // The presented state still shows the last committed frame.
-        #expect(gui.tabBarState.tabs.first?.label == "old.ex")
     }
 
     @Test("committed cursor shape is unchanged between begin and a partial frame")
@@ -3692,16 +3569,14 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("a.ex")]))
+        dispatcher.dispatch(.shellWitness(["a.ex"]))
         dispatcher.dispatch(.setCursorShape(.beam))
         // Nothing promoted yet.
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(dispatcher.committedEditorSnapshot == nil)
 
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         // Both staged mutations land together at commit.
-        #expect(gui.tabBarState.tabs.first?.label == "a.ex")
         #expect(dispatcher.committedEditorSnapshot?.metadata.cursorShape == .beam)
         #expect(dispatcher.lastCommittedFrameSeq == 1)
     }
@@ -3714,7 +3589,7 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("a.ex")]))
+        dispatcher.dispatch(.shellWitness(["a.ex"]))
         #expect(readyCount == 0)
 
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
@@ -3729,15 +3604,14 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 5, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("base.ex")]))
+        dispatcher.dispatch(.shellWitness(["base.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 5, seq: 0))
 
         // Next frame is a delta whose base names the frame we just committed.
         dispatcher.dispatch(.beginFrame(frameSeq: 6, baseFrameSeq: 5, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("delta.ex")]))
+        dispatcher.dispatch(.shellWitness(["delta.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 6, seq: 0))
 
-        #expect(gui.tabBarState.tabs.first?.label == "delta.ex")
         #expect(dispatcher.lastCommittedFrameSeq == 6)
     }
 
@@ -3749,18 +3623,17 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 5, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("base.ex")]))
+        dispatcher.dispatch(.shellWitness(["base.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 5, seq: 0))
         let baselineThemeBg = gui.themeColors.editorBg
 
         dispatcher.dispatch(.beginFrame(frameSeq: 6, baseFrameSeq: 5, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: []))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("empty-delta.ex")]))
+        dispatcher.dispatch(.shellWitness(["empty-delta.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 6, seq: 0))
 
         #expect(gui.protocolErrorState.isPresented == false)
         #expect(gui.themeColors.editorBg == baselineThemeBg)
-        #expect(gui.tabBarState.tabs.first?.label == "base.ex")
         #expect(results.count == 2)
         guard case .rejected(generation: 1, frameSeq: 6, lastAppliedFrameSeq: _, reason: .incompleteTheme(let missing)) = results.last else {
             Issue.record("expected incomplete-theme rejection")
@@ -3778,18 +3651,17 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 5, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("base.ex")]))
+        dispatcher.dispatch(.shellWitness(["base.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 5, seq: 0))
         let baselineThemeBg = gui.themeColors.editorBg
 
         dispatcher.dispatch(.beginFrame(frameSeq: 6, baseFrameSeq: 5, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: [(GUI_COLOR_EDITOR_BG, 0x00, 0x00, 0x00)]))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("partial-delta.ex")]))
+        dispatcher.dispatch(.shellWitness(["partial-delta.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 6, seq: 0))
 
         #expect(gui.protocolErrorState.isPresented == false)
         #expect(gui.themeColors.editorBg == baselineThemeBg)
-        #expect(gui.tabBarState.tabs.first?.label == "base.ex")
         #expect(results.count == 2)
         guard case .rejected(generation: 1, frameSeq: 6, lastAppliedFrameSeq: _, reason: .incompleteTheme(let missing)) = results.last else {
             Issue.record("expected incomplete-theme rejection")
@@ -3810,16 +3682,15 @@ struct CommandDispatcherStagingTests {
         // Commit a clean baseline so lastCommittedFrameSeq is known.
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("good.ex")]))
+        dispatcher.dispatch(.shellWitness(["good.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
 
         // Open a frame, stage a change, then commit with the WRONG seq.
         dispatcher.dispatch(.beginFrame(frameSeq: 4, baseFrameSeq: 3, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("bad.ex")]))
+        dispatcher.dispatch(.shellWitness(["bad.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 99, seq: 0))
 
         // No partial promotion: the presented tab bar is still the good frame.
-        #expect(gui.tabBarState.tabs.first?.label == "good.ex")
         // Keyframe requested carrying the last good frame_seq.
         #expect(requested == [3])
         // Resync hint raised.
@@ -3843,17 +3714,16 @@ struct CommandDispatcherStagingTests {
         // stale frame after an invalidation fails its base check; re-requesting
         // per frame would force a duplicate BEAM render each).
         dispatcher.dispatch(.beginFrame(frameSeq: 8, baseFrameSeq: 7, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("stale.ex")]))
+        dispatcher.dispatch(.shellWitness(["stale.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 8, seq: 0))
         #expect(requested == [0])
 
         // The keyframe arrives: pending clears and content promotes.
         dispatcher.dispatch(.beginFrame(frameSeq: 9, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("fresh.ex")]))
+        dispatcher.dispatch(.shellWitness(["fresh.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 9, seq: 0))
         #expect(gui.resyncState.pending == false)
-        #expect(gui.tabBarState.tabs.first?.label == "fresh.ex")
     }
 
     @Test("a stale delta commit does not clear a pending resync")
@@ -3865,13 +3735,13 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("rogue.ex")]))
+        dispatcher.dispatch(.shellWitness(["rogue.ex"]))
         #expect(requested == [1])
 
         // This delta is valid against our retained baseline, but it is not the
         // requested base-0 recovery frame and must not dismiss the pending hint.
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("stale.ex")]))
+        dispatcher.dispatch(.shellWitness(["stale.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         #expect(gui.resyncState.pending == true)
 
@@ -3913,13 +3783,12 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("staged.ex")]))
+        dispatcher.dispatch(.shellWitness(["staged.ex"]))
         // A new begin before commit: the first frame was truncated.
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
 
         // The truncated frame promoted nothing.
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(requested == [0]) // no good frame yet
         #expect(gui.resyncState.pending == true)
     }
@@ -3932,15 +3801,14 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 10, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("base.ex")]))
+        dispatcher.dispatch(.shellWitness(["base.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 10, seq: 0))
 
         // Delta whose base names a frame this client never committed (7, not 10).
         dispatcher.dispatch(.beginFrame(frameSeq: 11, baseFrameSeq: 7, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("orphan.ex")]))
+        dispatcher.dispatch(.shellWitness(["orphan.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 11, seq: 0))
 
-        #expect(gui.tabBarState.tabs.first?.label == "base.ex")
         #expect(requested == [10])
         #expect(gui.resyncState.pending == true)
         #expect(gui.resyncState.lastGoodFrameSeq == 10)
@@ -3964,10 +3832,9 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("partial.ex")]))
+        dispatcher.dispatch(.shellWitness(["partial.ex"]))
         dispatcher.decodeFailed()
 
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(requested == [0])
         #expect(gui.resyncState.pending == true)
         // A subsequent decode failure with no open transaction is a no-op.
@@ -3987,7 +3854,7 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 4))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("last-good.ex")]))
+        dispatcher.dispatch(.shellWitness(["last-good.ex"]))
         dispatcher.dispatch(.guiWindowContent(data: try windowContent()))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let baseline = try #require(dispatcher.committedEditorSnapshot)
@@ -4016,7 +3883,6 @@ struct CommandDispatcherStagingTests {
         #expect(dispatcher.committedEditorSnapshot?.generation == baseline.generation)
         #expect(dispatcher.visibleEditorSnapshot?.frameSeq == baseline.frameSeq)
         #expect(dispatcher.visibleEditorSnapshot?.generation == baseline.generation)
-        #expect(gui.tabBarState.tabs.first?.label == "last-good.ex")
         #expect(gui.resyncState.pending)
 
         dispatcher.decodedFrameFailed(failure, connectionID: 1)
@@ -4034,17 +3900,15 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 0, generation: 5))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("recovered.ex")]))
+        dispatcher.dispatch(.shellWitness(["recovered.ex"]))
         dispatcher.dispatch(.guiWindowContent(data: try windowContent(epoch: 43)))
         dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
         #expect(gui.resyncState.pending == false)
-        #expect(gui.tabBarState.tabs.first?.label == "recovered.ex")
         #expect(results.last == .applied(generation: 5, frameSeq: 3))
 
         dispatcher.dispatch(.beginFrame(frameSeq: 4, baseFrameSeq: 3, generation: 5))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("next-delta.ex")]))
+        dispatcher.dispatch(.shellWitness(["next-delta.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 4, seq: 0))
-        #expect(gui.tabBarState.tabs.first?.label == "next-delta.ex")
         #expect(results.last == .applied(generation: 5, frameSeq: 4))
         #expect(dispatcher.publicationCount == 3)
     }
@@ -4083,12 +3947,11 @@ struct CommandDispatcherStagingTests {
         // The recovering keyframe arrives and commits cleanly.
         dispatcher.dispatch(.beginFrame(frameSeq: 7, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("recovered.ex")]))
+        dispatcher.dispatch(.shellWitness(["recovered.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 7, seq: 0))
 
         #expect(gui.resyncState.pending == false)
         #expect(gui.resyncState.lastGoodFrameSeq == 0)
-        #expect(gui.tabBarState.tabs.first?.label == "recovered.ex")
     }
 
     // MARK: - Prepared transaction publication contract (#2747)
@@ -4101,7 +3964,7 @@ struct CommandDispatcherStagingTests {
         let commands: [RenderCommand] = [
             .guiTheme(slots: completeThemeSlots()),
             .guiWindowContent(data: content),
-            .guiTabBar(activeIndex: 0, tabs: [tab("equivalent.ex")]),
+            .shellWitness(["equivalent.ex"]),
             .setCursorShape(.beam),
         ]
 
@@ -4112,7 +3975,7 @@ struct CommandDispatcherStagingTests {
 
         #expect(preparedGUI.themeColors.editorBg == directGUI.themeColors.editorBg)
         #expect(preparedGUI.windowContents[7]?.rows.map(\.text) == directGUI.windowContents[7]?.rows.map(\.text))
-        #expect(preparedGUI.tabBarState.tabs.map(\.label) == directGUI.tabBarState.tabs.map(\.label))
+        #expect(preparedGUI.workspaceState.shellWitnessLabels == directGUI.workspaceState.shellWitnessLabels)
         // The editor-global cursor shape is authoritative only on the committed
         // snapshot's metadata after the prepared publication (#2999 AC6).
         #expect(prepared.committedEditorSnapshot?.metadata.cursorShape == .beam)
@@ -4127,13 +3990,12 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiWindowContent(data: try windowContent()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("prepared.ex")]))
+        dispatcher.dispatch(.shellWitness(["prepared.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         #expect(dispatcher.publicationCount == 1)
         #expect(results == [.applied(generation: 1, frameSeq: 1)])
         #expect(gui.windowContents[7]?.rows.first?.text == "old")
-        #expect(gui.tabBarState.tabs.first?.label == "prepared.ex")
     }
 
     @Test("applied follows semantic publication and does not wait for Metal presentation")
@@ -4145,12 +4007,12 @@ struct CommandDispatcherStagingTests {
         dispatcher.onTransactionResult = { result in
             guard case .applied(generation: 4, frameSeq: 8) = result else { return }
             publicationSeenByApplied = dispatcher.publicationCount == 1 &&
-                gui.tabBarState.tabs.first?.label == "semantic.ex" && readyCount == 0
+                gui.workspaceState.shellWitnessLabels.first == "semantic.ex" && readyCount == 0
         }
 
         dispatcher.dispatch(.beginFrame(frameSeq: 8, baseFrameSeq: 0, generation: 4))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("semantic.ex")]))
+        dispatcher.dispatch(.shellWitness(["semantic.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 8, seq: 0))
 
         #expect(publicationSeenByApplied)
@@ -4183,14 +4045,14 @@ struct CommandDispatcherStagingTests {
         let notificationCount = Mutex(0)
 
         withObservationTracking {
-            _ = gui.tabBarState.tabs
+            _ = gui.workspaceState.shellWitnessLabels
         } onChange: {
             notificationCount.withLock { $0 += 1 }
         }
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("atomic.ex")]))
+        dispatcher.dispatch(.shellWitness(["atomic.ex"]))
         dispatcher.dispatch(.guiAgentChat(
             visible: true, status: .idle, model: "prepared-model", thinkingLevel: "medium",
             prompt: "", promptLineCount: 1, promptCursorLine: 0, promptCursorCol: 0,
@@ -4201,7 +4063,6 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         #expect(notificationCount.withLock { $0 } == 1)
-        #expect(gui.tabBarState.tabs.first?.label == "atomic.ex")
         #expect(gui.agentChatState.model == "prepared-model")
     }
 
@@ -4358,16 +4219,15 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("committed.ex")]))
+        dispatcher.dispatch(.shellWitness(["committed.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("rejected.ex")]))
+        dispatcher.dispatch(.shellWitness(["rejected.ex"]))
         dispatcher.resourcePolicyRejected()
         dispatcher.resourcePolicyRejected()
 
         #expect(dispatcher.lastCommittedFrameSeq == 1)
-        #expect(gui.tabBarState.tabs.first?.label == "committed.ex")
         #expect(gui.resyncState.pending == false)
         #expect(requested.isEmpty)
         #expect(results.count == 2)
@@ -4382,11 +4242,10 @@ struct CommandDispatcherStagingTests {
         }
 
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("adapted.ex")]))
+        dispatcher.dispatch(.shellWitness(["adapted.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
 
         #expect(dispatcher.lastCommittedFrameSeq == 3)
-        #expect(gui.tabBarState.tabs.first?.label == "adapted.ex")
         #expect(gui.resyncState.pending == false)
         #expect(results.count == 3)
         #expect(results.last == .applied(generation: 1, frameSeq: 3))
@@ -4409,11 +4268,10 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("first.ex")]))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("replacement.ex")]))
+        dispatcher.dispatch(.shellWitness(["first.ex"]))
+        dispatcher.dispatch(.shellWitness(["replacement.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
-        #expect(gui.tabBarState.tabs.first?.label == "replacement.ex")
         #expect(results == [.applied(generation: 1, frameSeq: 1)])
     }
 
@@ -4542,7 +4400,7 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("last-good.ex")]))
+        dispatcher.dispatch(.shellWitness(["last-good.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
         dispatcher.decodedFrameFailed(DecodedFrameFailure(
@@ -4552,7 +4410,6 @@ struct CommandDispatcherStagingTests {
             envelope: nil
         ))
 
-        #expect(gui.tabBarState.tabs.first?.label == "last-good.ex")
         #expect(requested.isEmpty)
         #expect(results.last == .rejected(
             generation: 1, frameSeq: 2, lastAppliedFrameSeq: 1,
@@ -4615,7 +4472,7 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 4))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("last-good.ex")]))
+        dispatcher.dispatch(.shellWitness(["last-good.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         let envelope = FrameEnvelope(generation: 4, frameSeq: 2, baseFrameSeq: 1)
@@ -4623,7 +4480,6 @@ struct CommandDispatcherStagingTests {
         dispatcher.resourcePolicyRejected(envelope: envelope)
 
         #expect(dispatcher.lastCommittedFrameSeq == 1)
-        #expect(gui.tabBarState.tabs.first?.label == "last-good.ex")
         #expect(gui.resyncState.pending == false)
         #expect(requested.isEmpty)
         #expect(results == [
@@ -4643,12 +4499,11 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("must-not-publish.ex")]))
+        dispatcher.dispatch(.shellWitness(["must-not-publish.ex"]))
         dispatcher.dispatch(.guiWindowOverlayDelta(data: overlayDelta(windowId: 99)))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         #expect(dispatcher.publicationCount == 0)
-        #expect(gui.tabBarState.tabs.isEmpty)
         #expect(gui.resyncState.pending == false)
         #expect(results == [.windowRefMiss(generation: 1, frameSeq: 1, lastAppliedFrameSeq: 0, windowId: 99)])
     }
@@ -4859,7 +4714,7 @@ struct CommandDispatcherStagingTests {
                     mode: 0, epoch: 1, truncated: false, trimFront: 0, baseCount: 0,
                     messages: [Wire.ChatMessage(beamId: 1, content: .user(text: "seed"))]
                 ))
-                dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("baseline.ex")]))
+                dispatcher.dispatch(.shellWitness(["baseline.ex"]))
                 dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
             }
 
@@ -4875,7 +4730,7 @@ struct CommandDispatcherStagingTests {
             let baseSeq = UInt32(index > 0 ? 1 : 0)
             dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: baseSeq, generation: 1))
             if baseSeq == 0 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
-            dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("must-not-publish.ex")]))
+            dispatcher.dispatch(.shellWitness(["must-not-publish.ex"]))
             dispatcher.dispatch(.guiAgentChat(
                 visible: true, status: .thinking, model: "would-publish", thinkingLevel: "high",
                 prompt: "would-publish", promptLineCount: 1, promptCursorLine: 0,
@@ -4886,7 +4741,6 @@ struct CommandDispatcherStagingTests {
             dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
 
             #expect(dispatcher.publicationCount == baselinePublications)
-            #expect(gui.tabBarState.tabs.first?.label == (index > 0 ? "baseline.ex" : nil))
             #expect(results.last == .rejected(generation: 1, frameSeq: frameSeq, lastAppliedFrameSeq: UInt32(index > 0 ? 1 : 0), reason: invalid.1))
             #expect(gui.agentChatState.messages.map(\.id) == (index > 0 ? [1] : []))
             #expect(gui.agentChatState.transcriptEpoch == baselineEpoch)
@@ -5020,7 +4874,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiWindowContent(data: try windowContent()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("baseline.ex")]))
+        dispatcher.dispatch(.shellWitness(["baseline.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         let missing = GUIWindowRowsDelta(
@@ -5035,12 +4889,11 @@ struct CommandDispatcherStagingTests {
         )
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("must-not-publish.ex")]))
+        dispatcher.dispatch(.shellWitness(["must-not-publish.ex"]))
         dispatcher.dispatch(.guiWindowRowsDelta(data: missing))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
 
         #expect(dispatcher.publicationCount == 1)
-        #expect(gui.tabBarState.tabs.first?.label == "baseline.ex")
         #expect(gui.windowContents[7]?.rows.first?.text == "old")
         #expect(results.last == .windowRefMiss(generation: 1, frameSeq: 2, lastAppliedFrameSeq: 1, windowId: 7))
     }
@@ -5110,7 +4963,7 @@ struct CommandDispatcherStagingTests {
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
         for index in 0..<100 {
-            dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("\(index).ex")]))
+            dispatcher.dispatch(.shellWitness(["\(index).ex"]))
         }
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
 
@@ -5119,7 +4972,6 @@ struct CommandDispatcherStagingTests {
             resources: 0, focus: 0, metadata: 0
         ))
         #expect(dispatcher.publicationCount == 2)
-        #expect(gui.tabBarState.tabs.first?.label == "99.ex")
     }
 
     // MARK: - Negative-guard dispatch (#2634)
@@ -5283,13 +5135,13 @@ struct CommandDispatcherStagingTests {
         var requested: [UInt32] = []
         dispatcher.onRequestKeyframe = { requested.append($0) }
 
-        // guiTabBar has no explicit sanctioned match arm in dispatch() — negative guard.
+        // guiWorkspaces has no explicit sanctioned match arm in dispatch() — negative guard.
         // Sending it outside a transaction must trigger active recovery (AC#5 / #2634):
         // the keyframe callback fires and the command is not applied, rather than being
         // silently dropped or partially applied.
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [tab("rogue.ex")]))
+        dispatcher.dispatch(.shellWitness(["rogue.ex"]))
 
-        #expect(gui.tabBarState.tabs.isEmpty)
+        #expect(gui.workspaceState.shellWitnessLabels.isEmpty)
         #expect(requested == [0])
         #expect(gui.resyncState.pending == true)
     }

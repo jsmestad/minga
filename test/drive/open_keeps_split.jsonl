@@ -1,0 +1,42 @@
+# #4738: every open shows its file in the focused window and keeps the split, and there is no tab strip.
+# Files open from the file tree, because a relative :e path resolves against the debug BEAM's working directory, not the instance's project copy.
+{"action": "launch", "files": {"lib/a.ex": "a first\na second\n", "lib/b.ex": "b first\nb second\n", "lib/c.ex": "c first\nc second\n", "mix.exs": "defmodule P.MixProject do\nend\n"}, "open": "lib/a.ex", "config": ["set :lsp_auto_start, false", "set :auto_save_delay_ms, 0"], "width": 1100, "height": 760}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "key", "keys": ":vsplit<CR>"}
+{"action": "click", "target": "activitybar/button:File Tree"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "click", "target": "filetree/row:lib/b.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "split"}
+{"action": "assert", "capture": "split", "that": "buffer", "op": "==", "value": "b.ex"}
+{"action": "click", "target": "filetree/row:lib/c.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "ix<Esc>:w<CR>"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "saved"}
+{"action": "assert", "capture": "saved", "that": "buffer", "op": "==", "value": "c.ex"}
+{"action": "key", "keys": "<Space>,"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "click", "target": "picker/item:b.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "switched"}
+{"action": "assert", "capture": "switched", "that": "buffer", "op": "==", "value": "b.ex"}
+{"action": "key", "keys": "<Space>,"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "text", "text": "b.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<C-t><Esc>"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:lib/c.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<Space>1"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "pinned"}
+{"action": "assert", "capture": "pinned", "that": "buffer", "op": "==", "value": "b.ex"}
+{"action": "key", "keys": "iy<Esc>:qa<CR>"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "capture", "name": "quit_prompt"}
+{"action": "key", "keys": "<Esc>"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "after_cancel"}
+{"action": "assert", "capture": "after_cancel", "that": "buffer", "op": "==", "value": "b.ex"}

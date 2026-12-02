@@ -90,31 +90,6 @@ defmodule MingaEditor.Frontend.Emit.AdapterGUIChromeCacheTest do
              "theme command should appear after theme change"
     end
 
-    test "tab bar is emitted through adapter" do
-      state =
-        then(gui_state(), fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              TabBar.new(Tab.new_file(1, "test.ex"))
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {_ctx, _caches, cmds} = encode_via_adapter(state)
-
-      assert opcode_count(cmds, 0x71) == 1,
-             "tab bar command should appear in adapter output"
-    end
-
     test "unsupported shell GUI payload logs and keeps standard chrome" do
       state = gui_state()
       entry = %{Runtime.entry(state.shell_runtime) | module: UnknownGuiPayloadShell}
