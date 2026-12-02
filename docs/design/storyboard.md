@@ -111,7 +111,7 @@ model = Minga.Test.Storyboard.Session.model(session)
 
 ## Run Storyboard on a Mac
 
-Run Storyboard from the repository root before opening a PR that adds or changes a scenario or affects what it draws. Use a logged-in macOS session with Xcode, XcodeGen, Python 3.11 or later, and the project toolchains and dependencies in [Contributing](../../CONTRIBUTING.md#build-from-source).
+Run Storyboard from the repository root before opening a PR that adds or changes a scenario or affects what it draws. Use a logged-in macOS session with Xcode, XcodeGen, Python 3.11 or later, and the project toolchains and dependencies in [Contributing](https://github.com/getminga/minga/blob/main/CONTRIBUTING.md#build-from-source).
 
 ```bash
 scripts/check_storyboard
@@ -138,7 +138,7 @@ The native audit samples the mode pill at the label's bounds, so its measurement
 
 ## Visual review
 
-Visual review is a look-back against the design boards. It can catch a surface that passes the layout audit and still reads badly, or one that tells a different story on each frontend. When the owner asks, or after the last pull request of a major ticket merges, two independent reviewers check the local frames against the boards and [anatomy.md](anatomy.md) using the [rubric](visual_rubric.md). A polish critic then runs once. See [Run the visual review](../recipes/visual-review.md) for the inputs and record format.
+Visual review is a look-back against the design boards. It can catch a surface that passes the layout audit and still reads badly, or one that tells a different story on each frontend. When the owner asks, or after the last pull request of a major ticket merges, two independent reviewers check the local frames against the boards and [anatomy.md](anatomy.md) using the [rubric](visual_rubric.md). A polish critic then runs once. See [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md) for the inputs and record format.
 
 ## Journey strips
 

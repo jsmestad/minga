@@ -60,14 +60,7 @@ defmodule MingaEditor.Frontend.Emit do
   @spec emit(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t(), non_neg_integer()) ::
           {Caches.t(), FontRegistry.t(), frame_admission() | nil}
   def emit(frame, ctx, chrome, caches, base_frame_seq) do
-    {caches, ctx, admission} = emit_semantic(frame, ctx, chrome, caches, base_frame_seq)
-    {caches, ctx.font_registry, admission}
-  end
-
-  @spec emit_semantic(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t(), non_neg_integer()) ::
-          {Caches.t(), ctx(), frame_admission() | nil}
-  defp emit_semantic(frame, ctx, chrome, caches, base_frame_seq) do
-    {render_model, ctx} =
+    render_model =
       Telemetry.span([:minga, :render, :ui_model_build], %{}, fn ->
         RenderModelBuilder.build(frame, ctx, chrome)
       end)

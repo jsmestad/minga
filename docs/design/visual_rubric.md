@@ -2,7 +2,7 @@
 
 The local Storyboard check tests a scenario's behavior, draws both frontends and measures the layout. The visual look-back catches a surface that passes those checks and still reads badly, or one that tells a different story on each frontend.
 
-This page is the fixed rubric the reviewer agents and the polish critic apply. The procedure that runs them is in [Run the visual review](../recipes/visual-review.md).
+This page is the fixed rubric the reviewer agents and the polish critic apply. The procedure that runs them is in [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md).
 
 ## Boards are structure, never pixels
 
