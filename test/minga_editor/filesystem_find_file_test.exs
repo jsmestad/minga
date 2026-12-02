@@ -1221,6 +1221,177 @@ defmodule MingaEditor.FilesystemFindFileTest do
     end
   end
 
+  describe "any file opened from a conversation" do
+    test "`:e` opens one of two same-name files in the ordinary editor; SPC a v returns to B, not A",
+         %{tmp_dir: dir} do
+      api = project_file!(dir, "apps/api/config/settings.txt", "identical")
+      web = project_file!(dir, "apps/web/config/settings.txt", "identical")
+      home = project_home(dir)
+      {first, a, draft_a} = add_conversation(home, "Draft for A")
+      {second, b, draft_b} = add_conversation(first, "Draft for B")
+      b_group = active_tab(second).group_id
+
+      assert {:ok, opened} = BufferRegistry.open_file_by_path_result(second, web)
+      buffer = opened.workspace.buffers.active
+      on_exit(fn -> stop_added_buffers(opened, home) end)
+
+      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
+      assert opened.workspace.keymap_scope == :editor
+      assert Buffer.file_path(buffer) == web
+
+      assert %Window{content: {:buffer, ^buffer}} =
+               SessionState.active_window_struct(opened.workspace)
+
+      refute Enum.any?(
+               TabBar.get_workspace(tab_bar(opened), b_group).files,
+               &(&1.relative_path =~ "settings")
+             )
+
+      assert :ok = Buffer.insert_text(buffer, "web ")
+      assert :ok = Buffer.save(buffer)
+      assert File.read!(api) == "identical"
+      assert File.read!(web) == "web identical"
+
+      returned = keys(opened, " av")
+      assert %Tab{id: ^b, kind: :agent} = active_tab(returned)
+      assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
+      assert Buffer.content(draft_b) == "Draft for B"
+      assert Buffer.content(draft_a) == "Draft for A"
+      assert TabBar.get(tab_bar(returned), a) == TabBar.get(tab_bar(second), a)
+      assert Runtime.active_session(returned.shell_runtime) == nil
+    end
+
+    test "a path open focuses the dirty file's existing split and keeps its sibling",
+         %{tmp_dir: dir} do
+      web = project_file!(dir, "web/settings.txt", "web on disk")
+      api = project_file!(dir, "api/settings.txt", "api on disk")
+      dirty = start_supervised!({BufferProcess, file_path: web}, id: :web)
+      sibling = start_supervised!({BufferProcess, file_path: api}, id: :api)
+      assert :ok = Buffer.insert_text(dirty, "unsaved ")
+
+      manual = dir |> project_home() |> manual_split(sibling, dirty)
+      split_id = active_tab(manual).id
+      {second, b, draft_b} = add_conversation(manual, "Keep the work")
+
+      assert {:ok, opened, ^dirty, _status} = BufferRegistry.open_or_activate_path(second, web)
+
+      assert %Tab{id: ^split_id, kind: :file, group_id: 0} = active_tab(opened)
+      assert opened.workspace.buffers.active == dirty
+      assert opened.workspace.windows.tree == manual.workspace.windows.tree
+      assert %{active: 2, map: windows} = opened.workspace.windows
+      assert %Window{content: {:buffer, ^sibling}} = Map.fetch!(windows, 1)
+      assert %Window{content: {:buffer, ^dirty}} = Map.fetch!(windows, 2)
+      assert Buffer.content(dirty) == "unsaved web on disk"
+      assert Buffer.dirty?(dirty)
+      assert TabBar.count(tab_bar(opened)) == TabBar.count(tab_bar(second))
+
+      returned = keys(opened, " av")
+      assert %Tab{id: ^b} = active_tab(returned)
+      assert Buffer.content(draft_b) == "Keep the work"
+    end
+
+    test "a remote namesake held by the conversation is not reused for a local path open",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "shared.txt", "local bytes")
+      {state, b, _draft} = dir |> project_home() |> add_conversation("Keep my draft")
+
+      remote =
+        start_supervised!({BufferProcess, file_path: path, storage: {:remote, node(), path}})
+
+      conversation = BufferRegistry.retain_open_file(state, remote)
+
+      assert {:ok, opened, local, _status} =
+               BufferRegistry.open_or_activate_path(conversation, path)
+
+      on_exit(fn -> stop_added_buffers(opened, conversation) end)
+
+      assert local != remote
+      assert Buffer.storage(local) == :local
+      assert Buffer.content(local) == "local bytes"
+      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
+      assert opened.workspace.buffers.active == local
+      assert %Tab{id: ^b} = opened |> keys(" av") |> active_tab()
+    end
+
+    test "confirming a file in the buffer picker from a conversation opens it in the ordinary editor",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "picked.txt", "picked")
+      file = start_supervised!({BufferProcess, file_path: path}, id: :picked)
+      {state, b, draft} = dir |> project_home() |> add_conversation("Picker draft")
+      conversation = BufferRegistry.retain_open_file(state, file)
+
+      opened =
+        MingaEditor.UI.Picker.BufferSource.on_select(
+          %Item{id: {:buffer, file}, label: "picked.txt"},
+          conversation
+        )
+
+      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
+      assert opened.workspace.buffers.active == file
+
+      returned = keys(opened, " av")
+      assert %Tab{id: ^b} = active_tab(returned)
+      assert Buffer.content(draft) == "Picker draft"
+    end
+
+    test "a conversation whose session stopped keeps its receipt and never returns to another one",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "stopped.txt", "stopped")
+      home = project_home(dir)
+      {first, a, draft_a} = add_conversation(home, "Draft for A")
+      {conversation, b, _draft_b} = add_conversation(first, "Draft for B")
+      owner = active_tab(conversation).group_id
+
+      session =
+        SessionCase.start_test_session(
+          provider: Minga.Test.SessionMockProvider,
+          hooks_enabled?: false
+        )
+
+      %{connection: connection} = Session.editor_snapshot(session)
+      tabs = TabBar.set_workspace_session(tab_bar(conversation), owner, session)
+      ui = UIState.project_connection(conversation.workspace.agent_ui, connection)
+
+      bound =
+        conversation
+        |> WorkspaceWorkflow.install_tab_bar(tabs)
+        |> TraditionalWorkflow.install_agent_ui(ui)
+
+      monitor = Process.monitor(session)
+      GenServer.stop(session)
+      assert_receive {:DOWN, ^monitor, :process, ^session, _reason}
+
+      assert {:ok, opened} = BufferRegistry.open_file_by_path_result(bound, path)
+      on_exit(fn -> stop_added_buffers(opened, home) end)
+
+      assert %Tab{id: file, group_id: 0, payload: %Tab.File{conversation_return: {^b, _, _}}} =
+               active_tab(opened)
+
+      pressed = keys(opened, " av")
+      assert active_tab(pressed).id == file
+      assert NoticeWorkflow.message(pressed) =~ "temporarily unavailable"
+      refute active_tab(pressed).id == a
+      assert Buffer.content(draft_a) == "Draft for A"
+    end
+
+    test "a picker preview from a conversation stays in the conversation", %{tmp_dir: dir} do
+      path = project_file!(dir, "preview.txt", "preview")
+      {state, b, _draft} = dir |> project_home() |> add_conversation("Still here")
+
+      preview = %{
+        state
+        | buffer_lifecycle:
+            MingaEditor.State.BufferLifecycle.expect_buffer(state.buffer_lifecycle, :preview)
+      }
+
+      assert {:ok, previewed, buffer, _status} =
+               BufferRegistry.open_or_activate_path(preview, path)
+
+      on_exit(fn -> if Process.alive?(buffer), do: GenServer.stop(buffer) end)
+      assert %Tab{id: ^b, kind: :agent} = active_tab(previewed)
+    end
+  end
+
   defp project_home(dir) do
     original = Project.snapshot()
     on_exit(fn -> restore_project(original) end)

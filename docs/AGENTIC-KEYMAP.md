@@ -140,7 +140,7 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | Keys | Action |
 |------|--------|
 | `SPC a a` | Open the [tasks drawer](#in-the-tasks-drawer), or close it when it has the keyboard |
-| `SPC a v` | Open the agent view, or return from it to where you were |
+| `SPC a v` | Open the agent view, or return from it to where you were. From a file you opened in a conversation, return to that conversation and its unsent draft |
 | `SPC a i` | Inspect the latest batch of subagents beside its parent conversation |
 | `SPC a n` | New task: type its goal and it starts beside what you are doing |
 | `SPC a S n` | New, empty agent session in the conversation |

@@ -48,7 +48,6 @@ defmodule Minga.Config.OptionsTest do
         {:auto_save_delay_ms, 0},
         {:auto_save_delay_ms, 250},
         {:lsp_auto_start, false},
-        {:startup_view, :editor},
         {:modeline_left_segments, [:mode, :filename]},
         {:modeline_right_segments, []},
         {:agent_auto_context, false},
@@ -84,8 +83,6 @@ defmodule Minga.Config.OptionsTest do
         {:font_weight, :extra_bold, "must be one of"},
         {:font_weight, 5, nil},
         {:font_ligatures, "yes", nil},
-        {:startup_view, :hybrid, "must be one of"},
-        {:startup_view, "agent", nil},
         {:agent_auto_context, :yes, nil},
         {:agent_mcp_servers, %{"name" => "local"}, "list of maps"},
         {:agent_destructive_tools, "shell", nil},
@@ -109,8 +106,6 @@ defmodule Minga.Config.OptionsTest do
       assert {:ok, :auto} = Options.set(s, :agent_provider, :auto)
       assert {:ok, :native} = Options.set(s, :agent_provider, :native)
       assert {:ok, "demo"} = Options.set(s, :agent_provider, "demo")
-      assert {:ok, :editor} = Options.set(s, :startup_view, :editor)
-      assert {:ok, :agent} = Options.set(s, :startup_view, :agent)
       assert {:ok, false} = Options.set(s, :agent_auto_context, false)
       assert {:ok, true} = Options.set(s, :agent_auto_context, true)
     end

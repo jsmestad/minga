@@ -174,7 +174,7 @@ bin/minga             # builds and starts terminal client</code></pre>
             <pre><code id="gs-open">cd path/to/project
 minga .</code></pre>
           </div>
-          <p>Replace <code>path/to/project</code> with your folder. Minga opens in the agent view for that folder: your conversation with the agent, and the composer where you write to it.</p>
+          <p>Replace <code>path/to/project</code> with your folder. Minga opens in the editor at that folder: the files you had open last time, or the project home. Your conversation with the agent, and the composer where you write to it, are one key away: <kbd>SPC a v</kbd>.</p>
 
           <h3>macOS app</h3>
           <p>Choose <strong>File → Open…</strong> and pick any file in the project. Minga finds the project from that file: it walks up to the nearest folder that holds a marker such as <code>.git</code>, and scopes file finding and search to that folder.</p>
@@ -199,7 +199,7 @@ minga .</code></pre>
           <p>The other providers work the same way: <code>OPENAI_API_KEY</code>, <code>GOOGLE_API_KEY</code>, <code>OPENROUTER_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>MISTRAL_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>.</p>
 
           <h3>If you have no key set, or you use the macOS app</h3>
-          <p>An app started from Finder or the Dock does not get variables you exported in a terminal. Save the key in Minga instead, from the agent view: your conversation with the agent, and the composer where you write to it. If you started with <code>minga .</code>, you are already there. From a file, press <kbd>SPC a v</kbd> in Normal mode. The composer is not focused when the agent view opens, so press <kbd>i</kbd> or click the composer, then type this and press <kbd>↩</kbd>:</p>
+          <p>An app started from Finder or the Dock does not get variables you exported in a terminal. Save the key in Minga instead, from your conversation with the agent: press <kbd>SPC a v</kbd> in Normal mode to open it. The cursor starts in the composer, so type this and press <kbd>↩</kbd>:</p>
           <div class="code-card">
             <div class="code-header">
               <span>Composer</span>
@@ -222,8 +222,8 @@ minga .</code></pre>
             <li class="step-item">
               <span class="step-badge">01</span>
               <div>
-                <h3>Open the agent view</h3>
-                <p>If you started with <code>minga .</code>, you are already there. From a file, press <kbd>SPC a v</kbd> in Normal mode.</p>
+                <h3>Open the conversation</h3>
+                <p>Press <kbd>SPC a v</kbd> in Normal mode.</p>
               </div>
             </li>
             <li class="step-item">
@@ -256,13 +256,13 @@ minga .</code></pre>
         <section class="essay-section" id="review">
           <h2>5. Review it</h2>
           <p>When the agent finishes its turn, a notice says, for example, "1 agent-edited file is not on disk" and offers <strong>Publish</strong> and <strong>Discard</strong>. Read the change before you choose.</p>
-          <p>The agent view lists the files the agent changed. Click <strong>Review</strong> next to the file to read its changes. While the review has focus, <kbd>]c</kbd> moves to the next change and <kbd>[c</kbd> to the previous one.</p>
+          <p>The conversation lists the files the agent changed. Click <strong>Review</strong> next to the file to read its changes. While the review has focus, <kbd>]c</kbd> moves to the next change and <kbd>[c</kbd> to the previous one.</p>
           <p>For this first edit, read the whole change and then publish or discard it as one. The <a href="/docs/agentic-keymap.html#reviewing-a-change">key reference</a> lists the keys that accept or reject single changes.</p>
         </section>
 
         <section class="essay-section" id="publish">
           <h2>6. Publish it</h2>
-          <p>Click <strong>Publish</strong> on the notice. With keys, press <kbd>SPC a p</kbd> from a file or the agent view and choose <strong>Publish</strong> in the prompt. In the composer, press <kbd>esc</kbd> twice first.</p>
+          <p>Click <strong>Publish</strong> on the notice. With keys, press <kbd>SPC a p</kbd> from a file or the conversation and choose <strong>Publish</strong> in the prompt. In the composer, press <kbd>esc</kbd> twice first.</p>
           <p>Publish writes the staged files to disk and merges them into any file you have open. <strong>Discard</strong> drops the staged edits and leaves disk and your open files as they were. Both wait until the agent's turn has finished.</p>
           <p>If you changed the same lines yourself in the meantime, Minga keeps both versions and opens a conflict review instead of overwriting your work. There, <kbd>x</kbd> keeps your version and <kbd>y</kbd> takes the agent's.</p>
           <p>That is your first published edit. Run <code>git diff</code> in the project and it shows up like any other change.</p>
@@ -287,7 +287,7 @@ minga .</code></pre>
             </li>
             <li class="spec-row">
               <span class="spec-key"><kbd>SPC a v</kbd></span>
-              <span class="spec-detail"><strong>Open the agent view,</strong> or return from it to where you were.</span>
+              <span class="spec-detail"><strong>Open the conversation,</strong> or go back to where you were. From a file you opened in a conversation, it returns to that conversation with your unsent draft.</span>
             </li>
             <li class="spec-row">
               <span class="spec-key"><kbd>SPC a q q</kbd></span>
