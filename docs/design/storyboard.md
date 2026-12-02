@@ -129,6 +129,15 @@ The factory's semantic checks prove what a frame says. Renders prove what each f
 
 A pull request compares with the renders recorded for its base commit. The Storyboard job fetches a baseline once and passes the same artifact to the final comparison, so both jobs judge the same frames. CI accepts an older first-parent recording only if its source tree is identical to that of the base commit. If no compatible baseline is ready, the job fails immediately. Once the base's CI records the renders, rerun the failed jobs.
 
+If a push never ran CI or its recording is gone, run the **Backfill a Storyboard baseline** workflow from protected `main` and pass the full base SHA. This workflow draws the terminal and macOS frames at that revision, checks their inventory and layout, and records the exact revision without an earlier baseline. It respects the native tooltip quarantine, so that frame may be absent until the quarantine ends.
+
+```bash
+gh workflow run storyboard-backfill.yml --ref main -f "source_sha=$BASE_SHA"
+```
+
+After the backfill succeeds, rerun a job whose checkout contains the backfill resolver. Runs created before that resolver reached `main` still use the old lookup and need a fresh workflow run. If a push is missing altogether, backfill the current main SHA as a starting baseline for the next push. The backfill supplies comparison frames only. Release coverage still comes from a successful protected-main CI run.
+
+
 **Render changes.** A pull request lists every scenario it changes in its description, with the reason, under a `Render changes` heading:
 
 ```markdown
