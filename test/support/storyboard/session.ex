@@ -110,6 +110,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:diagnostics` publishes diagnostic records as `{relative_path, [diagnostic]}` pairs, for the start file and any other project file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
 
+  `:recovery_problem` supplies a config failure or language server exit to the private editor before input. The focused live checks exercise the external loader and server separately.
+
   `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
   `:terminal_report` supplies terminal capability entries through the editor's frontend input route.
@@ -209,8 +211,36 @@ defmodule Minga.Test.Storyboard.Session do
     session
     |> seed_diagnostics(Keyword.get(opts, :diagnostics, []))
     |> seed_hover_source(Keyword.get(opts, :hover_source))
+    |> seed_recovery_problem(Keyword.get(opts, :recovery_problem))
     |> seed_file_picker(project_opts[:project_server], inventory)
     |> open_start_file(Keyword.get(opts, :open, false))
+  end
+
+  @spec seed_recovery_problem(t(), :config | :lsp | nil) :: t()
+  defp seed_recovery_problem(session, nil), do: session
+
+  defp seed_recovery_problem(%__MODULE__{ctx: %{editor: editor}, root: root} = session, :config) do
+    path = Path.join(root, "config.exs")
+    atomic_write!(path, "use Minga.Config\n\n)\n")
+    failure = Minga.Config.LoadFailure.new(path, "Unexpected closing parenthesis", 3)
+
+    :sys.replace_state(editor, fn state ->
+      MingaEditor.Handlers.Notifications.report_config_load(state, failure)
+    end)
+
+    session
+  end
+
+  defp seed_recovery_problem(%__MODULE__{ctx: %{editor: editor}, root: root} = session, :lsp) do
+    event = %Minga.Events.LspStatusEvent{
+      name: :expert,
+      status: :crashed,
+      uri: "file://" <> root,
+      failure: {:server_exited, 1}
+    }
+
+    send(editor, {:minga_event, :lsp_status_changed, event})
+    session
   end
 
   @spec open_start_file(t(), boolean()) :: t()

@@ -134,6 +134,27 @@ defmodule Minga.LSP.SyncServer do
     GenServer.cast(server, {:resync_buffers, buffer_pids})
   end
 
+  @doc "Retries one captured server and reattaches its open local documents."
+  @spec retry_client(client_key(), GenServer.server()) :: :ok
+  def retry_client({_name, _root} = key, server \\ __MODULE__),
+    do: GenServer.cast(server, {:retry_client, key})
+
+  @doc "Restarts one running client on the same lane as targeted recovery and stop."
+  @spec restart_client(client_key(), GenServer.server()) :: :ok
+  def restart_client({_name, _root} = key, server \\ __MODULE__),
+    do: GenServer.cast(server, {:restart_client, key})
+
+  @doc "Stops captured clients after earlier starts or retries, then publishes their stopped state."
+  @spec stop_clients([client_key()], Events.registry(), GenServer.server()) :: :ok
+  def stop_clients(keys, events_registry, server \\ __MODULE__) when is_list(keys) do
+    GenServer.cast(server, {:stop_clients, keys, events_registry})
+  end
+
+  @doc "Confirms a failed instance's recovery only after reattaching its open documents."
+  @spec reconcile_recovery(client_key(), reference(), GenServer.server()) :: :ok
+  def reconcile_recovery({_name, _root} = key, ref, server \\ __MODULE__) when is_reference(ref),
+    do: GenServer.cast(server, {:reconcile_recovery, key, ref})
+
   @doc """
   Flushes one document's pending synchronization and asks its producing Client to admit an asynchronous request against `expected_revision`.
 
@@ -262,6 +283,64 @@ defmodule Minga.LSP.SyncServer do
       |> Enum.reduce(state, fn buffer_pid, acc -> resync_buffer(acc, buffer_pid) end)
 
     {:noreply, state}
+  end
+
+  def handle_cast({:retry_client, {name, root} = key}, state) do
+    documents = recovery_documents(state, key)
+
+    state =
+      with %Minga.LSP.ServerConfig{} = config <- recovery_config(documents, name),
+           {:ok, client} <-
+             LSPSupervisor.ensure_client(state.lsp_supervisor, config, root,
+               events_registry: state.events_registry
+             ) do
+        attach_recovered_documents(state, documents, client, key)
+      else
+        nil -> report_retry_failure(state, key, :no_config)
+        {:error, :not_available} -> report_retry_failure(state, key, :not_available)
+        {:error, _reported} -> state
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:restart_client, key}, state) do
+    state =
+      case LSPSupervisor.restart_client(state.lsp_supervisor, key) do
+        {:ok, client} ->
+          attach_recovered_documents(state, recovery_documents(state, key), client, key)
+
+        {:error, reason} ->
+          report_retry_failure(state, key, reason)
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:stop_clients, keys, events_registry}, state) do
+    Enum.each(keys, fn key ->
+      case LSPSupervisor.stop_client(state.lsp_supervisor, key) do
+        result when result in [:ok, {:error, :not_found}] ->
+          Events.LspStatusEvent.publish(key, :stopped, events_registry)
+      end
+    end)
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:reconcile_recovery, key, ref}, state) do
+    case LSPSupervisor.find_client(state.lsp_supervisor, key) do
+      {:ok, client} ->
+        documents = recovery_documents(state, key)
+
+        state = attach_recovered_documents(state, documents, client, key)
+
+        confirm_recovered_client(state, key, client, ref, documents)
+        {:noreply, state}
+
+      :not_found ->
+        {:noreply, state}
+    end
   end
 
   def handle_cast(_msg, state), do: {:noreply, state}
@@ -602,6 +681,83 @@ defmodule Minga.LSP.SyncServer do
     end
   catch
     :exit, _ -> state
+  end
+
+  @spec recovery_config([{pid(), ServerRegistry.server_config()}], atom()) ::
+          ServerRegistry.server_config() | nil
+  defp recovery_config([{_buffer, config} | _], _name), do: config
+  defp recovery_config([], name), do: ServerRegistry.find_config(name)
+
+  @spec recovery_documents(state(), client_key()) :: [{pid(), ServerRegistry.server_config()}]
+  defp recovery_documents(state, key) do
+    state.buffer_registry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.flat_map(fn buffer -> recovery_document(state, buffer, key) end)
+  end
+
+  @spec attach_recovered_documents(
+          state(),
+          [{pid(), ServerRegistry.server_config()}],
+          pid(),
+          client_key()
+        ) :: state()
+  defp attach_recovered_documents(state, documents, client, key) do
+    Enum.reduce(documents, state, fn {buffer, _config}, acc ->
+      attach_recovered_document(acc, buffer, client, key)
+    end)
+  end
+
+  @spec confirm_recovered_client(
+          state(),
+          client_key(),
+          pid(),
+          reference(),
+          [{pid(), ServerRegistry.server_config()}]
+        ) :: :ok
+  defp confirm_recovered_client(state, key, client, ref, documents) do
+    # The status call follows every didOpen cast from this process, so queued opens have been written before we confirm.
+    attached? =
+      Enum.all?(documents, fn {buffer, _config} ->
+        not Process.alive?(buffer) or client in clients_for_buffer(buffer, state.table)
+      end)
+
+    if attached? and Client.status(client) == :ready do
+      Events.LspStatusEvent.publish(key, :ready, state.events_registry, nil, ref)
+    end
+
+    :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  @spec recovery_document(state(), pid(), client_key()) :: [
+          {pid(), ServerRegistry.server_config()}
+        ]
+  defp recovery_document(state, buffer, {name, root}) do
+    with path when is_binary(path) <- safe_file_path(buffer),
+         false <- remote_buffer?(buffer),
+         %Minga.LSP.ServerConfig{} = config <-
+           Enum.find(state.servers_for.(Buffer.filetype(buffer)), &(&1.name == name)),
+         ^root <- RootDetector.find_root(path, config.root_markers) do
+      [{buffer, config}]
+    else
+      _not_configured -> []
+    end
+  catch
+    :exit, _ -> []
+  end
+
+  @spec attach_recovered_document(state(), pid(), pid(), client_key()) :: state()
+  defp attach_recovered_document(state, buffer, client, key) do
+    attach_replacement(state, buffer, client, key)
+  catch
+    :exit, _ -> state
+  end
+
+  @spec report_retry_failure(state(), client_key(), term()) :: state()
+  defp report_retry_failure(state, key, reason) do
+    Events.LspStatusEvent.publish(key, :crashed, state.events_registry, {:start_failed, reason})
+    state
   end
 
   @spec attach_replacement(state(), pid(), pid(), client_key()) :: state()

@@ -783,6 +783,27 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   # ── Open config file ─────────────────────────────────────────────────────
 
+  def execute(
+        %{feedback: %{config_problem: {%Minga.Config.LoadFailure{path: path, line: line}, id}}} =
+          state,
+        :open_config
+      ) do
+    result =
+      BufferRegistry.open_or_activate_path(state, path,
+        existing_target: :tab,
+        start_opts: [allow_missing: true]
+      )
+
+    case result do
+      {:ok, opened, buffer, _disposition} ->
+        if line, do: Buffer.move_to(buffer, {line - 1, 0})
+        %{opened | feedback: MingaEditor.State.Feedback.dismiss_notification(opened.feedback, id)}
+
+      {:error, reason} ->
+        NoticeWorkflow.publish(state, "Could not open #{path}: #{inspect(reason)}")
+    end
+  end
+
   def execute(state, :open_config) do
     config_path =
       try do
@@ -3721,7 +3742,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:force_kill_buffer, "Force kill current buffer", requires_buffer: true)
   command(:view_messages, "Show messages in bottom panel", requires_buffer: false)
   command(:view_warnings, "Show warnings in bottom panel", requires_buffer: false)
-  command(:open_config, "Open config file", requires_buffer: true)
+  command(:open_config, "Open config file", requires_buffer: false)
   command(:tab_next, "Next tab", requires_buffer: true)
   command(:tab_prev, "Previous tab", requires_buffer: true)
   command(:pin_tab, "Toggle pin for the active tab", requires_buffer: true)
@@ -3729,7 +3750,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:move_tab_left, "Move active tab left", requires_buffer: true)
   command(:move_tab_right, "Move active tab right", requires_buffer: true)
   command(:new_buffer, "Create new empty buffer", requires_buffer: false)
-  command(:reload_config, "Reload config", requires_buffer: true, execute: &reload_config/1)
+  command(:reload_config, "Reload config", requires_buffer: false, execute: &reload_config/1)
 
   command(:alternate_file, "Switch to alternate file",
     requires_buffer: true,

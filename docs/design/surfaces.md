@@ -197,7 +197,7 @@ The block is left-aligned inside its panel. Close controls are not repeated in t
 
 ## Blame
 
-`SPC g B` adds a narrow column on the left of the code, not a new buffer.
+The grouped column is deferred to [GitExtended #4](https://github.com/getminga/minga-git-extended/issues/4). GitExtended currently uses `SPC g B` to show a notice for the current line. The planned view adds a narrow column on the left of the code, not a new buffer.
 
 - **One continuous column** with its own surface tint, from the first visible line to the last.
 - **Grouped by commit.** Consecutive lines from the same commit form a group; the author and relative age show on the group's first line only, with a hairline above each group. Every line belongs to a commit, blank lines included.
