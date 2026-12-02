@@ -1100,10 +1100,8 @@ jobs:
 
   test-go-tui:
     name: Test (Go TUI)
-    needs: [queue-tested, test]
-    if: >-
-      ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' &&
-        (github.event_name == 'push' || needs.test.result == 'success') }}
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
