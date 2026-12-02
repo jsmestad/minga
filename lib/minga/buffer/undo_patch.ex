@@ -110,6 +110,98 @@ defmodule Minga.Buffer.UndoPatch do
     end)
   end
 
+  @whitespace [?\s, ?\t, ?\n, ?\r, ?\v, ?\f]
+
+  @doc """
+  Builds one patch per whitespace difference when the two documents differ only in whitespace, and otherwise the patches of `changes/2`, where a region whose text differs only in whitespace becomes one patch per whitespace difference.
+
+  A formatter or a save transform records its edits this way, so every byte it did not change stays out of every patch and keeps its author, whatever an alignment of the whole region would decide. The whole documents are compared first because a change that moves line breaks can pair lines in regions that each change more than whitespace, though together they do not. Whitespace here is the ASCII space, tab, line feed, carriage return, vertical tab and form feed, so a patch boundary never falls inside a UTF-8 code point. Within one stretch of whitespace the patch leaves out what both sides share at its start and its end. A region that also changes other text stays one patch. The patches are in document order, the order `changes/2` gives. The cost is one pass over both documents, plus `changes/2` when they differ in more than whitespace.
+  """
+  @spec whitespace_changes(Document.t(), Document.t()) :: [t()]
+  def whitespace_changes(%Document{} = old_document, %Document{} = new_document) do
+    old_content = Document.content(old_document)
+    new_content = Document.content(new_document)
+
+    case whitespace_differences(old_content, new_content, 0, []) do
+      {:ok, differences} ->
+        cursor = Document.cursor(old_document)
+
+        for {offset, removed, inserted} <- differences,
+            do: replacement(offset, removed, inserted, cursor)
+
+      :differs ->
+        old_document
+        |> changes(new_document)
+        |> Enum.flat_map(&split_whitespace_region/1)
+    end
+  end
+
+  @spec split_whitespace_region(t()) :: [t()]
+  defp split_whitespace_region(%__MODULE__{} = patch) do
+    case whitespace_differences(patch.old_text, patch.new_text, 0, []) do
+      {:ok, [_ | _] = differences} ->
+        for {offset, removed, inserted} <- differences do
+          replacement(patch.start_byte + offset, removed, inserted, patch.cursor)
+        end
+
+      _other_text_differs ->
+        [patch]
+    end
+  end
+
+  # Walks both texts together. Equal bytes that are not whitespace pass; at any other point each side's stretch of
+  # whitespace there is compared, and a point where neither side has whitespace and the bytes differ means the region
+  # changes more than whitespace. `offset` is the position in the old text.
+  @spec whitespace_differences(binary(), binary(), non_neg_integer(), [
+          {non_neg_integer(), binary(), binary()}
+        ]) :: {:ok, [{non_neg_integer(), binary(), binary()}]} | :differs
+  defp whitespace_differences(<<byte, old::binary>>, <<byte, new::binary>>, offset, acc)
+       when byte not in @whitespace,
+       do: whitespace_differences(old, new, offset + 1, acc)
+
+  defp whitespace_differences(old, new, offset, acc) do
+    case {leading_whitespace(old, 0), leading_whitespace(new, 0)} do
+      {0, 0} when old == "" and new == "" ->
+        {:ok, Enum.reverse(acc)}
+
+      {0, 0} ->
+        :differs
+
+      {old_size, new_size} ->
+        <<old_space::binary-size(^old_size), old_rest::binary>> = old
+        <<new_space::binary-size(^new_size), new_rest::binary>> = new
+        acc = whitespace_difference(old_space, new_space, offset, acc)
+        whitespace_differences(old_rest, new_rest, offset + old_size, acc)
+    end
+  end
+
+  @spec leading_whitespace(binary(), non_neg_integer()) :: non_neg_integer()
+  defp leading_whitespace(<<byte, rest::binary>>, count) when byte in @whitespace,
+    do: leading_whitespace(rest, count + 1)
+
+  defp leading_whitespace(_text, count), do: count
+
+  @spec whitespace_difference(binary(), binary(), non_neg_integer(), [
+          {non_neg_integer(), binary(), binary()}
+        ]) :: [{non_neg_integer(), binary(), binary()}]
+  defp whitespace_difference(same, same, _offset, acc), do: acc
+
+  defp whitespace_difference(old_space, new_space, offset, acc) do
+    prefix = :binary.longest_common_prefix([old_space, new_space])
+    old_left = byte_size(old_space) - prefix
+    new_left = byte_size(new_space) - prefix
+
+    suffix =
+      min(
+        :binary.longest_common_suffix([old_space, new_space]),
+        min(old_left, new_left)
+      )
+
+    removed = binary_part(old_space, prefix, old_left - suffix)
+    inserted = binary_part(new_space, prefix, new_left - suffix)
+    [{offset + prefix, removed, inserted} | acc]
+  end
+
   # Upper bound on (remaining lines) x (differing lines) for one line diff, about a tenth of a
   # second of `List.myers_difference/2` work.
   @diff_budget 1_000_000

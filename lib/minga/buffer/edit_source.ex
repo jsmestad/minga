@@ -17,6 +17,7 @@ defmodule Minga.Buffer.EditSource do
       EditSource.minga(task_id, step)
       EditSource.lsp(:elixir_ls)
       EditSource.formatter()
+      EditSource.save_transform()
       EditSource.unknown()
 
   Constructors validate arguments with guards (e.g. `session_id` must be a
@@ -29,7 +30,8 @@ defmodule Minga.Buffer.EditSource do
   - `{:agent, session_id, tool_call_id}` — agent tool applying an edit
   - `{:minga, task_id, step}` — Minga's edit in a task step; see `Minga.Buffer.Author`
   - `{:lsp, server_name}` — LSP-initiated edit (code action, rename)
-  - `:formatter` — format-on-save or explicit format command
+  - `:formatter`: format on save or an explicit format command, through a language server or an external formatter
+  - `:save_transform`: a whitespace transform a save applies (`trim_trailing_whitespace`, `insert_final_newline`)
   - `:unknown` — source not determined (legacy code paths during migration)
   """
 
@@ -37,7 +39,7 @@ defmodule Minga.Buffer.EditSource do
 
   require Author
 
-  @undo_atoms [:user, :agent, :lsp, :recovery]
+  @undo_atoms [:user, :agent, :lsp, :formatter, :save_transform, :recovery]
 
   @typedoc "Rich edit source for events, ghost cursors, and edit timeline."
   @type t ::
@@ -46,14 +48,16 @@ defmodule Minga.Buffer.EditSource do
           | Author.key()
           | {:lsp, server_name :: atom()}
           | :formatter
+          | :save_transform
           | :unknown
 
   @typedoc """
   Simple edit source for undo/redo attribution.
 
-  `:agent` is an agent edit with no task attribution, made outside an admitted tool call.
+  `:agent` is an agent edit with no task attribution, made outside an admitted tool call. `:formatter` and `:save_transform` are edits of yours that a reject can tell from your typing (ADR-0012 decision 11).
   """
-  @type undo_source :: :user | :agent | :lsp | :recovery | Author.key()
+  @type undo_source ::
+          :user | :agent | :lsp | :formatter | :save_transform | :recovery | Author.key()
 
   @doc "Guards a value accepted as an undo source."
   defguard is_undo_source(source) when source in @undo_atoms or Author.is_key(source)
@@ -89,6 +93,10 @@ defmodule Minga.Buffer.EditSource do
   @spec formatter() :: t()
   def formatter, do: :formatter
 
+  @doc "Edit from a whitespace transform applied on save (`trim_trailing_whitespace`, `insert_final_newline`)."
+  @spec save_transform() :: t()
+  def save_transform, do: :save_transform
+
   @doc "Source not determined (legacy code paths during migration)."
   @spec unknown() :: t()
   def unknown, do: :unknown
@@ -105,7 +113,8 @@ defmodule Minga.Buffer.EditSource do
   def to_undo_source({:agent, _session_id, _tool_call_id}), do: :agent
   def to_undo_source(key) when Author.is_key(key), do: key
   def to_undo_source({:lsp, _server_name}), do: :lsp
-  def to_undo_source(:formatter), do: :lsp
+  def to_undo_source(:formatter), do: :formatter
+  def to_undo_source(:save_transform), do: :save_transform
   def to_undo_source(:unknown), do: :user
 
   @doc """
@@ -122,6 +131,8 @@ defmodule Minga.Buffer.EditSource do
   def from_undo_source(:user), do: user()
   def from_undo_source(:agent), do: agent(self(), "unknown")
   def from_undo_source(:lsp), do: lsp(:unknown)
+  def from_undo_source(:formatter), do: formatter()
+  def from_undo_source(:save_transform), do: save_transform()
   def from_undo_source(:recovery), do: unknown()
   def from_undo_source(key) when Author.is_key(key), do: key
 end
