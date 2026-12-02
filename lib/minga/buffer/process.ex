@@ -2173,7 +2173,9 @@ defmodule Minga.Buffer.Process do
           path: path
         }
 
-        {:reply, :waiting, %{state | minga_waits: MingaWaits.park(state.minga_waits, wait)}}
+        # A clean buffer parks only behind earlier waits, which run now in arrival order.
+        state = %{state | minga_waits: MingaWaits.park(state.minga_waits, wait)}
+        {:reply, :waiting, state, {:continue, :retry_minga_waits}}
 
       {reply, state} ->
         {:reply, reply, state}
@@ -3846,6 +3848,7 @@ defmodule Minga.Buffer.Process do
 
   # Every check and write happens inside this one call, so no keystroke can land between a check and the write.
   # A buffer with your unsaved edits answers `{:wait, read}` instead: the caller parks the request.
+  # So does a buffer that has edits waiting already, so a later request never runs ahead of an earlier one.
   @spec minga_write(state(), minga_request(), BufState.edit_source()) ::
           {minga_reply(), state()} | {:wait, FileMutation.source()}
   defp minga_write(state, {expected, operation, identity}, source) do
@@ -3855,7 +3858,7 @@ defmodule Minga.Buffer.Process do
     with :ok <- writable_by_minga(state),
          {:ok, new, geometry} <-
            FileMutation.prepare(read, generation, identity, expected, operation) do
-      if BufState.dirty?(state),
+      if BufState.dirty?(state) or not MingaWaits.empty?(state.minga_waits),
         do: {:wait, read},
         else: write_checked(state, {read, operation}, {new, geometry}, source, :first)
     else
@@ -3885,13 +3888,17 @@ defmodule Minga.Buffer.Process do
   end
 
   # The revision Minga read no longer holds (each keystroke changed the version), so the request is prepared
-  # again against the text now.
+  # again against the text now. A caller whose DOWN is already queued has stopped, so its edit is never made
+  # (ADR-0012, decision 12).
   @spec retry_minga_wait(MingaWaits.wait(), state()) :: state()
   defp retry_minga_wait(wait, state) do
-    Process.demonitor(wait.monitor, [:flush])
-    {reply, state} = rewrite_after_wait(state, wait)
-    answer_minga_wait(wait, reply)
-    state
+    if Process.demonitor(wait.monitor, [:flush, :info]) do
+      {reply, state} = rewrite_after_wait(state, wait)
+      answer_minga_wait(wait, reply)
+      state
+    else
+      state
+    end
   end
 
   @spec rewrite_after_wait(state(), MingaWaits.wait()) :: {minga_reply(), state()}
@@ -4352,6 +4359,8 @@ defmodule Minga.Buffer.Process do
         {:noreply, %{state | minga_waits: parked}}
     end
   end
+
+  def handle_info(:retry_minga_waits, state), do: {:noreply, retry_minga_waits(state)}
 
   def handle_info(
         {:auto_save, token},
@@ -6506,7 +6515,14 @@ defmodule Minga.Buffer.Process do
   defp restore_swap(state) do
     if BufState.dirty?(state),
       do: state |> schedule_swap_write() |> schedule_auto_save(),
-      else: state |> checkpoint_saved() |> cancel_auto_save_timer()
+      else: state |> checkpoint_saved() |> cancel_auto_save_timer() |> retry_minga_waits_soon()
+  end
+
+  # Undoing back to the saved text leaves nothing to save, so Minga's waiting edits run once this request is done.
+  @spec retry_minga_waits_soon(state()) :: state()
+  defp retry_minga_waits_soon(state) do
+    unless MingaWaits.empty?(state.minga_waits), do: send(self(), :retry_minga_waits)
+    state
   end
 
   @spec projected_checkpoint(
