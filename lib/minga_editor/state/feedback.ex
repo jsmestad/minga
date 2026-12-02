@@ -7,30 +7,75 @@ defmodule MingaEditor.State.Feedback do
   active shell state.
   """
 
+  alias Minga.Config.LoadFailure
+  alias MingaEditor.State.LSP
   alias MingaEditor.State.Operation
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.OperationQueue
   alias MingaEditor.UI.Notification
   alias MingaEditor.UI.NotificationCenter
 
+  @type config_problem :: {LoadFailure.t(), notification_id :: String.t()} | nil
+
   @type t :: %__MODULE__{
           notifications: NotificationCenter.t(),
           operation_feedback: OperationFeedback.t(),
-          config_problem: String.t() | nil
+          config_problem: config_problem(),
+          lsp_notices: %{LSP.server_instance() => String.t()}
         }
 
   defstruct notifications: NotificationCenter.new(),
             operation_feedback: OperationFeedback.new(),
-            config_problem: nil
+            config_problem: nil,
+            lsp_notices: %{}
 
   @doc """
-  Records how the user config last loaded: nil when it loaded, otherwise the error that left the editor on its defaults.
+  Records the latest global config failure and replaces its previous recovery notice.
 
   The modeline shows a recorded error as a persistent problem ("config: defaults") until a load succeeds.
   """
-  @spec report_config_load(t(), String.t() | nil) :: t()
-  def report_config_load(%__MODULE__{} = feedback, error) when is_binary(error) or is_nil(error),
-    do: %{feedback | config_problem: error}
+  @spec report_config_load(t(), config_problem()) :: t()
+  def report_config_load(%__MODULE__{} = feedback, problem) do
+    feedback =
+      case feedback.config_problem do
+        {_failure, id} -> dismiss_notification(feedback, id)
+        nil -> feedback
+      end
+
+    %{feedback | config_problem: problem}
+  end
+
+  @doc "Replaces or retires the notice for one exact language server instance."
+  @spec report_lsp_notice(t(), LSP.server_instance(), String.t() | nil) :: t()
+  def report_lsp_notice(%__MODULE__{} = feedback, instance, id) do
+    {previous, notices} = Map.pop(feedback.lsp_notices, instance)
+    feedback = if previous, do: dismiss_notification(feedback, previous), else: feedback
+    notices = if id, do: Map.put(notices, instance, id), else: notices
+    %{feedback | lsp_notices: notices}
+  end
+
+  @doc "Dismisses the newest visible recovery notice, but leaves its problem active."
+  @spec dismiss_recovery_notice(t()) :: {:dismissed, t()} | :absent
+  def dismiss_recovery_notice(%__MODULE__{config_problem: nil, lsp_notices: notices})
+      when map_size(notices) == 0,
+      do: :absent
+
+  def dismiss_recovery_notice(%__MODULE__{} = feedback) do
+    ids = MapSet.new(Map.values(feedback.lsp_notices))
+
+    ids =
+      case feedback.config_problem do
+        {_failure, id} -> MapSet.put(ids, id)
+        nil -> ids
+      end
+
+    latest =
+      Enum.reduce(NotificationCenter.list(feedback.notifications), nil, fn note, latest ->
+        if MapSet.member?(ids, note.id), do: note.id, else: latest
+      end)
+
+    if latest, do: {:dismissed, dismiss_notification(feedback, latest)}, else: :absent
+  end
 
   @doc "Adds or replaces a native notification."
   @spec upsert_notification(t(), Notification.t()) :: t()

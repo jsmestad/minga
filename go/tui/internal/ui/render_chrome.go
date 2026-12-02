@@ -19,17 +19,12 @@ const maxTabLabelWidth = 24
 type headerChrome struct {
 	workspaces protocol.WorkspaceBar
 	tabs       protocol.TabBar
-	breadcrumb protocol.Breadcrumb
 }
 
 func (m Model) headerChrome() headerChrome {
 	spaces, _ := m.workspaceBar()
 	tabs, _ := m.tabBar()
-	var crumb protocol.Breadcrumb
-	if m.width >= 100 {
-		crumb, _ = m.breadcrumb()
-	}
-	return headerChrome{workspaces: spaces, tabs: tabs, breadcrumb: crumb}
+	return headerChrome{workspaces: spaces, tabs: tabs}
 }
 
 func (h headerChrome) height() int {
@@ -38,9 +33,6 @@ func (h headerChrome) height() int {
 		rows++
 	}
 	if len(h.tabs.Tabs) > 0 {
-		rows++
-	}
-	if len(h.breadcrumb.Segments) > 0 {
 		rows++
 	}
 	return max(rows, 1) // the title occupies one row when semantic chrome is absent
@@ -64,9 +56,6 @@ func (m Model) headerLines() []string {
 	}
 	if len(header.tabs.Tabs) > 0 {
 		lines = append(lines, m.renderTabs(header.tabs, mainWidth))
-	}
-	if len(header.breadcrumb.Segments) > 0 {
-		lines = append(lines, m.renderBreadcrumb(header.breadcrumb, mainWidth))
 	}
 	if len(lines) == 0 {
 		title := m.title
@@ -226,27 +215,6 @@ func (m Model) renderTabs(tabBar protocol.TabBar, width int) string {
 		rendered = append(rendered, m.zones.Mark(zoneIDTab(tab.ID), style.Render(label)))
 	}
 	return rowStyle.Render(fitStyled(strings.Join(rendered, " "), width))
-}
-
-func (m Model) renderBreadcrumb(crumb protocol.Breadcrumb, width int) string {
-	bg := m.editorBackground()
-	segments := make([]string, 0, len(crumb.Segments))
-	for index, segment := range crumb.Segments {
-		style := lipgloss.NewStyle().Foreground(m.palette().BreadcrumbText()).Background(bg)
-		if index == len(crumb.Segments)-1 {
-			style = style.Foreground(m.palette().Text())
-		}
-		segments = append(segments, style.Render(segment))
-	}
-	separator := lipgloss.NewStyle().Foreground(m.palette().BreadcrumbSeparator()).Background(bg).Render(" ❯ ")
-	text := gap(spaceXL) + strings.Join(segments, separator)
-	if git, ok := m.gitStatus(); ok && git.Branch != "" {
-		gitText := lipgloss.NewStyle().Foreground(m.palette().Muted()).Background(bg).Render(gap(spaceXL) + "·" + gap(spaceXL) + m.gitSummary(git))
-		if lipgloss.Width(text)+lipgloss.Width(gitText) <= width {
-			text += gitText
-		}
-	}
-	return lipgloss.NewStyle().Background(bg).Width(width).Render(fitStyled(text, width))
 }
 
 func (m Model) footerRows() int {
@@ -691,9 +659,6 @@ func (m Model) gitSummary(git protocol.GitStatus) string {
 	if len(git.Entries) > 0 {
 		parts = append(parts, pluralCount(len(git.Entries), "file"))
 	}
-	if git.Toast.Visible && git.Toast.Message != "" {
-		parts = append(parts, git.Toast.Message)
-	}
 	return strings.Join(parts, gap(spaceXL))
 }
 
@@ -727,7 +692,6 @@ func (m Model) renderGitStatusPanel(git protocol.GitStatus, style, selected lipg
 		return lines
 	}
 	toast := git.Toast
-	git.Toast.Visible = false
 	title := m.gitSummary(git)
 	switch {
 	case git.RepoState == 1:

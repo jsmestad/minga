@@ -13,21 +13,25 @@ defmodule MingaEditor.Commands.Lsp do
   alias MingaEditor.LspActions
   alias MingaEditor.PickerUI
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.LSP, as: LSPState
   alias Minga.LSP.Client
+  alias Minga.LSP.RootDetector
   alias Minga.LSP.ServerRegistry
   alias Minga.LSP.Supervisor, as: LSPSupervisor
   alias Minga.LSP.SyncServer
   alias Minga.Tool.Manager, as: ToolManager
   alias Minga.Tool.Recipe
   alias Minga.Tool.Recipe.Registry, as: RecipeRegistry
+  alias MingaEditor.UI.Picker.LspRecoverySource
   alias MingaEditor.UI.Picker.WorkspaceSymbolSource
 
   @type state :: EditorState.t()
 
   @command_specs [
-    {:lsp_info, "Show LSP server status", true},
-    {:lsp_restart, "Restart LSP server", true},
+    {:lsp_info, "Show LSP server status", false},
+    {:lsp_restart, "Restart LSP server", false},
     {:lsp_stop, "Stop LSP server", true},
     {:lsp_start, "Start LSP server", true}
   ]
@@ -35,43 +39,27 @@ defmodule MingaEditor.Commands.Lsp do
   @doc "Shows LSP server status in the minibuffer."
   @spec execute(state(), :lsp_info | :lsp_restart | :lsp_stop | :lsp_start) :: state()
   def execute(state, :lsp_info) do
-    clients = LSPSupervisor.all_clients()
-
-    case clients do
+    case LSPState.failed_servers(state.lsp) do
       [] ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "No language servers running")
+        case LSPSupervisor.all_clients() do
+          [] -> NoticeWorkflow.publish(state, "No language servers running")
+          clients -> show_info(state, build_lsp_info_markdown(clients))
+        end
 
-      _ ->
-        markdown = build_lsp_info_markdown(clients)
-        vp = state.frontend.terminal_viewport
-
-        popup =
-          MingaEditor.HoverPopup.Builder.new(markdown, div(vp.rows, 2), div(vp.cols, 4),
-            theme: state.appearance.theme
-          )
-
-        popup = HoverPopup.focus(popup)
-        MingaEditor.Shell.Traditional.HoverPopupWorkflow.show(state, popup)
+      failures ->
+        show_info(state, build_failure_markdown(failures))
     end
   end
 
-  def execute(%{workspace: %{buffers: %{active: nil}}} = state, :lsp_restart) do
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "No active buffer")
-  end
-
   def execute(state, :lsp_restart) do
-    case client_keys_for_active(state) do
-      [] ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-          state,
-          "No LSP server for this buffer"
-        )
+    failed =
+      for {{name, "file://" <> root}, _reason} <- LSPState.failed_servers(state.lsp),
+          do: {name, root}
 
-      client_keys ->
-        results = Enum.map(client_keys, &restart_one/1)
-        msg = format_results(results, "Restarted", "Failed to restart")
-        # Status will update via :lsp_status_changed events from the new clients
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, msg)
+    case failed do
+      [] -> restart_active_clients(state)
+      [key] -> recover(state, key)
+      [_ | _] -> restart_failed_client(state, failed)
     end
   end
 
@@ -80,7 +68,9 @@ defmodule MingaEditor.Commands.Lsp do
   end
 
   def execute(state, :lsp_stop) do
-    case client_keys_for_active(state) do
+    keys = Enum.uniq(client_keys_for_active(state) ++ configured_active_keys(state))
+
+    case keys do
       [] ->
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
           state,
@@ -88,10 +78,8 @@ defmodule MingaEditor.Commands.Lsp do
         )
 
       client_keys ->
-        results = Enum.map(client_keys, &stop_one/1)
-        msg = format_results(results, "Stopped", "Failed to stop")
-        # Status will update via :lsp_status_changed events from the stopped clients
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, msg)
+        SyncServer.stop_clients(client_keys, state.extension_surfaces.events_registry)
+        NoticeWorkflow.publish(state, "Stopping #{server_names(client_keys)}")
     end
   end
 
@@ -111,76 +99,59 @@ defmodule MingaEditor.Commands.Lsp do
           "No LSP server available for #{filetype}"
         )
 
-      _ ->
-        root = Minga.Project.root() || "."
-        {results, state} = start_servers(configs, root, state, buf)
-        msg = format_results(results, "Started", "Failed to start")
-        # Status will update via :lsp_status_changed events from the new clients
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, msg)
+      configs ->
+        start_clients_for_document(state, buf, configs)
     end
   end
 
-  # ── Private: per-client operations ────────────────────────────────────────
+  @doc "Retries only the failed instance offered to the user."
+  @spec recover(state(), {atom(), String.t()}) :: state()
+  def recover(state, {name, root} = key) do
+    instance = {name, "file://" <> root}
 
-  @spec restart_one({atom(), String.t()}) :: {:ok, atom()} | {:error, atom(), term()}
-  defp restart_one({name, _root} = key) do
-    case LSPSupervisor.restart_client(key) do
-      {:ok, _pid} ->
-        Minga.Log.info(:lsp, "Restarted LSP server #{name}")
-        {:ok, name}
-
-      {:error, reason} ->
-        Minga.Log.warning(:lsp, "Failed to restart #{name}: #{inspect(reason)}")
-        {:error, name, reason}
+    if LSPState.failed_server?(state.lsp, instance) do
+      SyncServer.retry_client(key)
+      NoticeWorkflow.publish(state, "Restart requested for #{name}")
+    else
+      state
     end
   end
 
-  @spec stop_one({atom(), String.t()}) :: {:ok, atom()} | {:error, atom(), term()}
-  defp stop_one({name, _root} = key) do
-    case LSPSupervisor.stop_client(key) do
-      :ok ->
-        Minga.Log.info(:lsp, "Stopped LSP server #{name}")
-        {:ok, name}
-
-      {:error, :not_found} ->
-        {:error, name, :not_found}
+  @spec restart_failed_client(state(), [{atom(), String.t()}]) :: state()
+  defp restart_failed_client(state, failed) do
+    case active_failed_keys(state) do
+      [key] -> recover(state, key)
+      _ambiguous -> PickerUI.open(state, LspRecoverySource, %{instances: Enum.sort(failed)})
     end
   end
 
-  @spec start_servers([ServerRegistry.server_config()], String.t(), state(), pid()) ::
-          {[{:ok, atom()} | {:error, atom(), term()}], state()}
-  defp start_servers(configs, root, state, buf) do
-    Enum.reduce(configs, {[], state}, fn config, {results, st} ->
-      case LSPSupervisor.ensure_client(config, root) do
-        {:ok, _pid} ->
-          Minga.Log.info(:lsp, "Started LSP server #{config.name}")
-          maybe_broadcast_buffer_opened(st, buf)
-          {[{:ok, config.name} | results], st}
-
-        {:error, reason} ->
-          Minga.Log.warning(:lsp, "Failed to start #{config.name}: #{inspect(reason)}")
-          {[{:error, config.name, reason} | results], st}
-      end
-    end)
+  @spec restart_active_clients(state()) :: state()
+  defp restart_active_clients(%{workspace: %{buffers: %{active: nil}}} = state) do
+    NoticeWorkflow.publish(state, "No active buffer")
   end
 
-  # ── Private: helpers ─────────────────────────────────────────────────────
+  defp restart_active_clients(state) do
+    case client_keys_for_active(state) do
+      [] ->
+        NoticeWorkflow.publish(state, "No LSP server for this buffer")
 
-  # Re-broadcasts :buffer_opened so SyncServer attaches clients for newly
-  # started LSP servers.
-  @spec maybe_broadcast_buffer_opened(state(), pid()) :: :ok
-  defp maybe_broadcast_buffer_opened(state, buf) do
-    path = Buffer.file_path(buf)
-
-    if path do
-      Minga.Events.broadcast(
-        :buffer_opened,
-        %Minga.Events.BufferEvent{buffer: buf, path: path},
-        state.extension_surfaces.events_registry
-      )
+      client_keys ->
+        Enum.each(client_keys, &SyncServer.restart_client/1)
+        NoticeWorkflow.publish(state, "Restarting #{server_names(client_keys)}")
     end
+  end
 
-    :ok
+  @spec start_clients_for_document(state(), pid(), [ServerRegistry.server_config()]) :: state()
+  defp start_clients_for_document(state, buffer, configs) do
+    case local_file_path(buffer) do
+      nil ->
+        NoticeWorkflow.publish(state, "No local file for a language server")
+
+      path ->
+        keys = configured_client_keys(path, configs)
+        Enum.each(keys, &SyncServer.retry_client/1)
+        NoticeWorkflow.publish(state, "Starting #{server_names(keys)}")
+    end
   end
 
   @spec client_keys_for_active(state()) :: [{atom(), String.t()}]
@@ -190,6 +161,39 @@ defmodule MingaEditor.Commands.Lsp do
     |> Enum.flat_map(&client_key/1)
   end
 
+  @spec active_failed_keys(state()) :: [{atom(), String.t()}]
+  defp active_failed_keys(%{lsp: %{status: :error}} = state) do
+    state
+    |> configured_active_keys()
+    |> Enum.filter(fn {name, root} ->
+      LSPState.failed_server?(state.lsp, {name, "file://" <> root})
+    end)
+  end
+
+  defp active_failed_keys(_state), do: []
+
+  @spec configured_active_keys(state()) :: [{atom(), String.t()}]
+  defp configured_active_keys(%{workspace: %{buffers: %{active: buffer}}})
+       when is_pid(buffer) do
+    case local_file_path(buffer) do
+      nil -> []
+      path -> configured_client_keys(path, ServerRegistry.servers_for(Buffer.filetype(buffer)))
+    end
+  end
+
+  defp configured_active_keys(_state), do: []
+
+  @spec local_file_path(pid()) :: String.t() | nil
+  defp local_file_path(buffer) do
+    if Buffer.storage(buffer) == :local, do: Buffer.file_path(buffer)
+  end
+
+  @spec configured_client_keys(String.t(), [ServerRegistry.server_config()]) ::
+          [{atom(), String.t()}]
+  defp configured_client_keys(path, configs) do
+    for config <- configs, do: {config.name, RootDetector.find_root(path, config.root_markers)}
+  end
+
   @spec client_key(pid()) :: [{atom(), String.t()}]
   defp client_key(pid) do
     [Client.server_key(pid)]
@@ -197,17 +201,9 @@ defmodule MingaEditor.Commands.Lsp do
     :exit, _ -> []
   end
 
-  @spec format_results([{:ok, atom()} | {:error, atom(), term()}], String.t(), String.t()) ::
-          String.t()
-  defp format_results(results, success_verb, failure_verb) do
-    {ok, err} = Enum.split_with(results, &match?({:ok, _}, &1))
-
-    parts =
-      Enum.map(ok, fn {:ok, name} -> "#{success_verb} #{name}" end) ++
-        Enum.map(err, fn {:error, name, _reason} -> "#{failure_verb} #{name}" end)
-
-    Enum.join(parts, ", ")
-  end
+  @spec server_names([{atom(), String.t()}]) :: String.t()
+  defp server_names(keys),
+    do: Enum.map_join(keys, ", ", fn {name, _root} -> Atom.to_string(name) end)
 
   @spec build_lsp_info_markdown([pid()]) :: String.t()
   defp build_lsp_info_markdown(clients) do
@@ -227,6 +223,32 @@ defmodule MingaEditor.Commands.Lsp do
       end)
 
     header <> rows
+  end
+
+  @spec build_failure_markdown([{LSPState.server_instance(), term()}]) :: String.t()
+  defp build_failure_markdown(failures) do
+    rows =
+      failures
+      |> Enum.sort()
+      |> Enum.map_join("\n\n", fn {{name, uri}, reason} ->
+        root = if uri, do: String.replace_prefix(uri, "file://", ""), else: "Unknown"
+        detail = inspect(reason, limit: 4, printable_limit: 160)
+        "**#{name}** `failed`\n- Root: `#{root}`\n- Failure: `#{detail}`"
+      end)
+
+    "# LSP Servers\n\n" <> rows
+  end
+
+  @spec show_info(state(), String.t()) :: state()
+  defp show_info(state, markdown) do
+    vp = state.frontend.terminal_viewport
+
+    popup =
+      MingaEditor.HoverPopup.Builder.new(markdown, div(vp.rows, 2), div(vp.cols, 4),
+        theme: state.appearance.theme
+      )
+
+    MingaEditor.Shell.Traditional.HoverPopupWorkflow.show(state, HoverPopup.focus(popup))
   end
 
   # Returns a markdown snippet with tool manager info for a server,

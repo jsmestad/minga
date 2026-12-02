@@ -1,0 +1,155 @@
+name: Backfill a Storyboard baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full protected-main first-parent SHA to render
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  MIX_ENV: test
+  STORYBOARD_TOOLTIP_ARG: --quarantine-native-tooltip
+
+jobs:
+  source:
+    name: Verify the selected main revision
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      zig: ${{ steps.verify.outputs.zig }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a full first-parent SHA
+        id: verify
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git rev-list --first-parent HEAD | grep -Fx "$SOURCE_SHA" >/dev/null
+          zig=$(git show "$SOURCE_SHA:.tool-versions" | awk '$1 == "zig" {print $2}')
+          [[ "$zig" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'sha=%s\nzig=%s\n' "$SOURCE_SHA" "$zig" >> "$GITHUB_OUTPUT"
+
+  tui:
+    name: Draw TUI frames and record transcripts
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ needs.source.outputs.zig }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/tui/go.mod
+          cache-dependency-path: go/tui/go.sum
+      - run: mix deps.get
+      - run: mix native.build.support
+      - run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-tui
+          overwrite: ${{ github.run_attempt != '1' }}
+          path: ${{ runner.temp }}/storyboard
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: Draw native frames
+    needs: [source, tui]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - name: Verify Xcode and identify PreviewHost inputs
+        id: previewhost
+        env:
+          SOURCE_HASH: ${{ hashFiles('macos/**', '.tool-versions', 'docs/protocol_schema.toml', 'mix/protocol_generator.ex', 'mix/tasks/protocol.gen.ex', 'scripts/install_xcodegen', '.xcodegen-version') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$SOURCE_HASH" ]]
+          version=$(xcodebuild -version)
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
+          build=$(awk '/^Build version / {print $3}' <<< "$version")
+          [[ -n "$build" ]]
+          printf 'build=%s\nhash=%s\n' "$build" "$SOURCE_HASH" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/storyboard-macos
+        with:
+          xcode-build: ${{ steps.previewhost.outputs.build }}
+          source-hash: ${{ steps.previewhost.outputs.hash }}
+
+  record:
+    name: Verify and record the exact baseline
+    needs: [source, tui, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .backfill-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: storyboard-tui
+          path: ${{ runner.temp }}/storyboard
+      - uses: actions/download-artifact@v4
+        with:
+          name: storyboard-macos
+          path: ${{ runner.temp }}/storyboard/renders
+      - name: Require the complete renders and layout audit
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir "$RUNNER_TEMP/empty-baseline"
+          python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --base "$SOURCE_SHA" --baseline "$RUNNER_TEMP/empty-baseline" --check "$STORYBOARD_TOOLTIP_ARG"
+          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --check "$STORYBOARD_TOOLTIP_ARG"
+          python3 .backfill-tools/design/tools/storyboard/renders.py record --verify-sidecars --out "$RUNNER_TEMP/storyboard" --baseline "$RUNNER_TEMP/empty-baseline" --dest "$RUNNER_TEMP/backfill" --commit "$SOURCE_SHA"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: storyboard-baseline-backfill-${{ needs.source.outputs.sha }}
+          path: ${{ runner.temp }}/backfill
+          if-no-files-found: error
+          overwrite: ${{ github.run_attempt != '1' }}
+          retention-days: 90
+      - name: Report the verified recording
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+        run: printf 'Storyboard baseline for %s is ready. [View artifact](%s).\n' "$SOURCE_SHA" "$ARTIFACT" >> "$GITHUB_STEP_SUMMARY"

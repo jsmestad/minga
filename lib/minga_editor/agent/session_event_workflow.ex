@@ -5,7 +5,6 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
   Queue recall remains owned by the active session. Approval and transcript actions are composed directly in their established render-then-sync order.
   """
 
-  alias MingaEditor.Agent.Activity
   alias MingaEditor.Agent.DraftWorkflow
   alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.PromptBuffer
@@ -39,7 +38,6 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
       when is_pid(session_pid) do
     binding = PendingApproval.new(session_pid, approval)
     state = TraditionalWorkflow.install_agent_approval(state, binding)
-    state = update_activity(state, &Activity.ensure_started_at/1)
 
     state
     |> MingaEditor.schedule_render(16)
@@ -274,14 +272,4 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
   @spec append_current_prompt(String.t(), String.t()) :: String.t()
   defp append_current_prompt(combined, ""), do: combined
   defp append_current_prompt(combined, current_text), do: combined <> "\n\n" <> current_text
-
-  @spec update_activity(EditorState.t(), (Activity.t() -> Activity.t())) :: EditorState.t()
-  defp update_activity(state, fun) when is_function(fun, 1) do
-    TraditionalWorkflow.install_agent_ui(
-      state,
-      (fn ui -> UIState.replace_activity(ui, fun.(ui.view.activity)) end).(
-        state.workspace.agent_ui
-      )
-    )
-  end
 end

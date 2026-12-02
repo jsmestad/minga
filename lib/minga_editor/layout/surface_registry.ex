@@ -66,16 +66,16 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
     from `shell_state`; they occupy the `@z_floating_overlay` region (hover 290
     > signature help 280).
 
-  * **Footer-band secondary overlays (#2281): float popup, agent context,
-    extension panel, observatory, edit timeline, notifications, and extension
-    overlay.** The owner ruled these mouse-driven (#2330), so the BEAM owns their
-    semantic footer-band z and conservative cell containment. Native GUI
-    frontends can still measure rich content inside those bands.
+  * **Footer-band secondary overlays (#2281): float popup, extension panel,
+    observatory, notifications, and extension overlay.** The owner ruled these
+    mouse-driven (#2330), so the BEAM owns their footer-band z and conservative
+    cell containment. Native GUI frontends can still measure rich content
+    inside those bands.
     `FocusTree.add_footer_band_overlays/3`
     adds each visible one (per `MingaEditor.Layout.FooterOverlays`) as an overlay
     node with a bottom-anchored full-width rect from `MingaEditor.Layout.OverlayBand`
     (porting the Go `maxOverlayHeight` clamp). They carry the exact historical
-    stacking z (270/260/190/180/170/160/150), so Go composites the single
+    stacking z (270/190/180/160/150), so Go composites the single
     highest-z winner by its placement rect instead of footer-appending. The
     single-active model still holds (#2268 AC-4): the tree may express several
     placements, but Go renders one. Their click events route to
@@ -167,7 +167,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
           | :hover_popup
           | :signature_help
           | :float_popup
-          | :agent_context
           | :agent_help
           | :extension_panel
           | :observatory
@@ -211,7 +210,7 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   @z_floating_overlay 280
   @z_overlay 300
 
-  # Footer-band secondary overlays (#2281). These seven occupy the historical
+  # Footer-band secondary overlays (#2281). They occupy the historical
   # transitional stacking the Go compositor encoded by hand. The owner ruled them
   # mouse-driven (#2330), so the BEAM now owns their geometry and z. The exact z
   # values are preserved from the Go transitional table so promotion is behaviour-
@@ -220,7 +219,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   # old chain ordered them. The single-active model still holds; multiple visible
   # placements are expressible but Go renders only the highest-z winner.
   @z_float_popup 270
-  @z_agent_context 260
   @z_extension_panel 190
   @z_observatory 180
   @z_edit_timeline 170
@@ -426,7 +424,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   def surface_id(:hover_popup), do: :hover_popup
   def surface_id(:signature_help), do: :signature_help
   def surface_id(:float_popup), do: :float_popup
-  def surface_id(:agent_context), do: :agent_context
   def surface_id(:agent_help), do: :agent_help
   def surface_id(:extension_panel), do: :extension_panel
   def surface_id(:observatory), do: :observatory
@@ -466,7 +463,7 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   def surface_id_u16(:hover_popup), do: 17
   def surface_id_u16(:signature_help), do: 18
   def surface_id_u16(:float_popup), do: 19
-  def surface_id_u16(:agent_context), do: 20
+  # Wire IDs 20 and 21 are retired.
   def surface_id_u16(:extension_panel), do: 22
   def surface_id_u16(:observatory), do: 23
   def surface_id_u16(:edit_timeline), do: 24
@@ -510,7 +507,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   # Footer-band secondary overlays (#2281): exact historical stacking z preserved
   # from the Go transitional table so promotion is behaviour-neutral.
   defp z_for(:float_popup), do: @z_float_popup
-  defp z_for(:agent_context), do: @z_agent_context
   defp z_for(:extension_panel), do: @z_extension_panel
   defp z_for(:observatory), do: @z_observatory
   defp z_for(:edit_timeline), do: @z_edit_timeline
@@ -536,7 +532,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   defp hit_kind_for(id)
        when id in [
               :float_popup,
-              :agent_context,
               :extension_panel,
               :observatory,
               :edit_timeline,

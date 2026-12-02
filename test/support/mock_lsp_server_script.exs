@@ -74,22 +74,23 @@ defmodule MockServer do
   end
 
   defp handle_message(%{"method" => "initialize", "id" => id}) do
-    result = %{
-      "capabilities" => %{
-        "positionEncoding" => position_encoding(),
-        "textDocumentSync" => %{
-          "openClose" => true,
-          "change" => if(incremental_sync?(), do: 2, else: 1),
-          "save" => true
-        },
-        "diagnosticProvider" => %{
-          "interFileDependencies" => false,
-          "workspaceDiagnostics" => false
-        }
-      }
-    }
+    cond do
+      "--reject-initialize" in System.argv() ->
+        write_message(%{
+          "jsonrpc" => "2.0",
+          "id" => id,
+          "error" => %{"code" => -32603, "message" => "Initialization rejected"}
+        })
 
-    send_response(id, with_semantic_tokens(result))
+      "--malformed-initialize" in System.argv() ->
+        send_response(id, %{"capabilities" => nil})
+
+      "--stall-initialize" in System.argv() ->
+        :ok
+
+      true ->
+        send_initialize_response(id)
+    end
   end
 
   defp handle_message(%{"method" => "initialized"}) do
@@ -285,6 +286,25 @@ defmodule MockServer do
 
   defp handle_message(_msg) do
     :ok
+  end
+
+  defp send_initialize_response(id) do
+    result = %{
+      "capabilities" => %{
+        "positionEncoding" => position_encoding(),
+        "textDocumentSync" => %{
+          "openClose" => true,
+          "change" => if(incremental_sync?(), do: 2, else: 1),
+          "save" => true
+        },
+        "diagnosticProvider" => %{
+          "interFileDependencies" => false,
+          "workspaceDiagnostics" => false
+        }
+      }
+    }
+
+    send_response(id, with_semantic_tokens(result))
   end
 
   defp send_response(id, result) do

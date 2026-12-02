@@ -3,8 +3,37 @@
 /// Shows the active argument and the current overload. `EditorOverlayHost`
 /// owns anchor placement and z-order.
 
+import AppKit
 import SwiftUI
 import MingaProtocol
+
+/// The card occludes the editor's pointer targets, but has no keyboard interaction.
+struct SignatureCardPointerShield: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { PointerShield() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class PointerShield: NSView {
+        override var acceptsFirstResponder: Bool { false }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let local = convert(point, from: superview)
+            guard bounds.contains(local) else { return nil }
+            let shape = CGPath(roundedRect: bounds, cornerWidth: Radius.lg, cornerHeight: Radius.lg, transform: nil)
+            return shape.contains(local) ? self : nil
+        }
+
+        // Consume the gesture instead of forwarding it through the responder chain.
+        override func mouseDown(with event: NSEvent) {}
+        override func mouseDragged(with event: NSEvent) {}
+        override func mouseUp(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {}
+        override func rightMouseDragged(with event: NSEvent) {}
+        override func rightMouseUp(with event: NSEvent) {}
+        override func otherMouseDown(with event: NSEvent) {}
+        override func otherMouseDragged(with event: NSEvent) {}
+        override func otherMouseUp(with event: NSEvent) {}
+    }
+}
 
 public struct SignatureHelpOverlay: View {
     public init(state: SignatureHelpState) {
@@ -52,7 +81,10 @@ public struct SignatureHelpOverlay: View {
                 RoundedRectangle(cornerRadius: Radius.lg)
                     .strokeBorder(theme.popupBorder.opacity(0.5), lineWidth: 1)
             )
-            .allowsHitTesting(false)
+            .overlay {
+                SignatureCardPointerShield()
+                    .accessibilityHidden(true)
+            }
         }
     }
 

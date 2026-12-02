@@ -999,7 +999,7 @@ func TestStoppedSessionRailDoesNotAdvertiseSend(t *testing.T) {
 	model := residentModel(t, 0)
 	chat := protocol.AgentChat{Visible: true, Status: 7, ContinueTarget: composerTestStopTarget()}
 	rail := ansi.Strip(strings.Join(model.renderAgentDetailsRail(chat, 32, 25), "\n"))
-	if !strings.Contains(rail, "Stopped") || strings.Contains(rail, "send prompt") {
+	if strings.Contains(rail, "send prompt") {
 		t.Fatalf("stopped Session rail gives a conflicting composer instruction:\n%s", rail)
 	}
 }

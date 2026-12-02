@@ -243,8 +243,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   defp chat_presentation(lifecycle, _focus) when lifecycle in [:starting, :unavailable],
     do: {lifecycle, nil}
 
-  # The notice headline says what happened to the tab. A failed lifecycle's
-  # headline is its StartFailure's own, the one the context card also shows.
+  # A failed lifecycle uses its StartFailure's headline.
   @spec lifecycle_headline(UIState.chat_lifecycle()) :: String.t()
   defp lifecycle_headline({:conversation, _session}), do: ""
   defp lifecycle_headline(:starting), do: "Starting Agent"
@@ -307,8 +306,8 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   defp start_remedy(kind, label, focus),
     do: %StartRemedy{kind: kind, label: label, key_hint: AgentScope.start_remedy_key_hint(focus)}
 
-  # A live conversation shows the same Agent status as the workspace pill and
-  # the activity strip; a failed start needs the user; no session is idle.
+  # A live conversation shows the workspace pill's Agent status; a failed start
+  # needs the user; no session is idle.
   @spec chat_status(term(), UIState.t(), AgentChat.lifecycle()) :: atom()
   defp chat_status(shell_state, agent_ui, :conversation),
     do: WorkspaceStatus.active(shell_state, agent_ui)

@@ -139,12 +139,39 @@ class CheckoutLaunchTest(unittest.TestCase):
         self.assertIn(f"cd {root} && mix protocol.gen && ", text)
         self.assertIn("mix swift.build", text)
 
-    def test_each_checkout_builds_once_even_when_launches_race(self):
-        first, second = self.checkout("first", built=True), self.checkout("second", built=True)
-        built = []
+    def recording_builds(self):
+        """Replaces the build with one that records each root it builds and the most builds of one root that ran at once."""
+        builds, running, most = [], {}, {}
+        guard = threading.Lock()
+        barrier = threading.Event()
+
+        def fake_build(root):
+            with guard:
+                running[root] = running.get(root, 0) + 1
+                most[root] = max(most.get(root, 0), running[root])
+            # Hold the build open briefly so a second build of the same root, if the lock let it in, would overlap.
+            barrier.wait(0.05)
+            with guard:
+                running[root] -= 1
+                builds.append(root)
+
         original = drive.build
-        drive.build = built.append
+        drive.build = fake_build
         self.addCleanup(setattr, drive, "build", original)
+        return builds, most
+
+    def test_a_second_launch_of_a_checkout_builds_it_again(self):
+        root = self.checkout("edited", built=True)
+        builds, _ = self.recording_builds()
+        server = drive.McpServer(self.base / "out", 5, build_first=True)
+        self.addCleanup(server.shutdown)
+        server.ensure_built(root)
+        server.ensure_built(root)
+        self.assertEqual(builds, [root, root])
+
+    def test_racing_launches_of_one_checkout_build_one_after_the_other(self):
+        first, second = self.checkout("first", built=True), self.checkout("second", built=True)
+        builds, most = self.recording_builds()
         server = drive.McpServer(self.base / "out", 5, build_first=True)
         self.addCleanup(server.shutdown)
         threads = [threading.Thread(target=server.ensure_built, args=(root,)) for root in (first, first, second, first)]
@@ -152,7 +179,8 @@ class CheckoutLaunchTest(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        self.assertEqual(sorted(built), sorted([first, second]))
+        self.assertEqual(sorted(builds), sorted([first, first, second, first]))
+        self.assertEqual(most, {first: 1, second: 1})
 
     def test_the_instance_runs_its_checkouts_launcher_and_copies_from_it(self):
         root = self.checkout("other", built=True)
@@ -303,6 +331,45 @@ class TeardownTest(unittest.TestCase):
         self.addCleanup(setattr, drive.os, "kill", original)
         app.signal(9)
         self.assertEqual(sent, [])
+
+
+class DragToolTest(unittest.TestCase):
+    """The drag tool sends one drag action with the fields an agent gave, then waits for the editor to settle (#4742)."""
+
+    class Recorder:
+        def __init__(self):
+            self.requests = []
+
+        def send(self, request, timeout=None):
+            self.requests.append(request)
+            return {"ok": True, "action": request["action"]}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.server = drive.McpServer(Path(tmp.name) / "out", 5, build_first=False)
+        # The recorder is no real instance to stop, so only the server's own folder needs removing.
+        self.addCleanup(drive.shutil.rmtree, self.server.workspace, True)
+        self.recorder = self.Recorder()
+        self.server.instances["1"] = self.recorder
+
+    def test_drag_is_listed_and_forwards_its_ends_and_options(self):
+        self.assertIn("drag", [tool["name"] for tool in drive.mcp_tools()])
+        result = self.server.call_tool({"name": "drag", "arguments": {
+            "instance": "1", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}, "modifiers": ["shift"], "steps": 4,
+        }})
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.recorder.requests, [
+            {"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}, "modifiers": ["shift"], "steps": 4},
+            {"action": "waitFrame"},
+        ])
+
+    def test_drag_without_settle_sends_only_the_drag(self):
+        self.server.call_tool({"name": "drag", "arguments": {
+            "instance": "1", "from": {"x": 10, "y": 20}, "to": {"row": 2, "col": 3}, "settle": False,
+        }})
+        self.assertEqual(self.recorder.requests, [{"action": "drag", "from": {"x": 10, "y": 20}, "to": {"row": 2, "col": 3}}])
+
 
 if __name__ == "__main__":
     unittest.main()

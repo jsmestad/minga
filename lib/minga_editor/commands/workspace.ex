@@ -415,6 +415,7 @@ defmodule MingaEditor.Commands.Workspace do
       MingaEditor.State.TabBar.remove_workspace(tb, workspace_id)
     )
     |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+    |> EditorState.prune_buffer_identities()
   end
 
   @spec close_discarded_active_workspace(state()) :: state()

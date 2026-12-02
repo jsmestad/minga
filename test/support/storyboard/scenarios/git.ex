@@ -1,5 +1,5 @@
 defmodule Minga.Test.Storyboard.Scenarios.Git do
-  @moduledoc "Registry entries for the `git` journey: status and blame."
+  @moduledoc "Registry entries for the `git` journey."
 
   import Minga.Test.Storyboard.Assertions
 
@@ -36,8 +36,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Git do
             &assert_focus(&1, :git_status)
           )
         ]
-      ),
-      Entry.pending("git.blame", 4059, "blame as one column grouped by commit")
+      )
     ]
   end
 end

@@ -211,6 +211,7 @@ defmodule Minga.Test.GUIWindowDecoder do
   defp decode_hit_kind(4), do: :modeline
   defp decode_hit_kind(5), do: :divider
   defp decode_hit_kind(6), do: :status_bar
+  defp decode_hit_kind(7), do: :file_label
 
   # ── Rows ─────────────────────────────────────────────────────────────────
 

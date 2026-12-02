@@ -9,10 +9,10 @@ Usage, from the repository root:
   python3 design/tools/storyboard/renders.py render-macos [--out DIR]
       macOS only. Builds PreviewHost and draws every macOS transcript in DIR/transcripts to DIR/renders
       (a PNG for people and an accessibility export that the comparison reads).
-  python3 design/tools/storyboard/renders.py baseline [--ref REF] [--dest DIR] [--wait MINUTES]
+  python3 design/tools/storyboard/renders.py baseline [--ref REF] [--dest DIR] [--require-compatible]
       Fetches the baseline for REF (default origin/main): the renders recorded for REF's newest commit that has them
-      (the storyboard-baselines artifact, through `gh`), by the merge queue's CI run of that commit or main's. --wait
-      keeps polling while such a run for REF itself is still going. Writes DIR (default _build/storyboard-baseline).
+      (the storyboard-baselines artifact, through `gh`), by the merge queue's CI run of that commit or main's. --require-compatible
+      requires the same source tree as REF. Writes DIR (default _build/storyboard-baseline).
   python3 design/tools/storyboard/renders.py diff [--out DIR] [--baseline DIR] [--base REF] [--frontends tui,macos]
                                                   [--description FILE] [--check]
       Compares the renders with the baseline and lists the changed scenarios. With --description (a pull request
@@ -42,6 +42,7 @@ See docs/design/storyboard.md, "Renders and baselines". Python 3.12+, standard l
 import argparse
 import difflib
 import fnmatch
+import hashlib
 import html
 import io
 import json
@@ -357,16 +358,10 @@ def recording_runs(repo, sha):
     """The CI runs that may record this commit's renders: main's push runs and the merge queue's runs of it."""
     data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     return [run for run in data.get("workflow_runs", [])
-            if run.get("name") == "CI" and run.get("head_sha") == sha
-            and ((run.get("event") == "push" and run.get("head_branch") == MAIN_BRANCH)
+            if run.get("path") == ".github/workflows/ci.yml" and run.get("head_sha") == sha
+            and ((run.get("event") in ("push", "schedule") and run.get("head_branch") == MAIN_BRANCH)
                  or (run.get("event") == "merge_group" and records_main(run.get("head_branch"))))
             and (run.get("head_repository") or {}).get("id") == (run.get("repository") or {}).get("id")]
-
-
-def ci_running(repo, sha):
-    """Whether a CI run that may record this commit's renders is still going. Main's run of a commit the merge queue
-    tested skips the suite and finishes in minutes; the queue's run recorded the renders before the commit landed."""
-    return any(run.get("status") != "completed" for run in recording_runs(repo, sha))
 
 
 def recorded_for(repo, sha):
@@ -376,6 +371,33 @@ def recorded_for(repo, sha):
         for artifact in data.get("artifacts", []):
             if not artifact.get("expired"):
                 return artifact
+    return None
+
+
+def backfilled_for(repo, sha):
+    """Recover only the exact base, from a successful main dispatch of the recovery workflow."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None
+    name = f"storyboard-baseline-backfill-{sha}"
+    data = gh_api(f"repos/{repo}/actions/artifacts?name={name}&per_page=100")
+    for artifact in sorted(data.get("artifacts", []), key=lambda item: item["created_at"], reverse=True):
+        run_ref = artifact.get("workflow_run") or {}
+        run_id = run_ref.get("id")
+        repo_id = run_ref.get("repository_id")
+        if (artifact.get("name") != name or artifact.get("expired") is not False
+                or not repo_id or run_ref.get("head_repository_id") != repo_id or run_ref.get("head_branch") != MAIN_BRANCH
+                or type(run_id) is not int or run_id < 1):
+            continue
+        run = gh_api(f"repos/{repo}/actions/runs/{run_id}")
+        producer = run.get("head_sha")
+        if (run.get("id") == run_id and run.get("path") == ".github/workflows/storyboard-backfill.yml"
+                and run.get("event") == "workflow_dispatch" and run.get("head_branch") == MAIN_BRANCH
+                and run.get("status") == "completed" and run.get("conclusion") == "success"
+                and (run.get("repository") or {}).get("id") == repo_id
+                and (run.get("head_repository") or {}).get("id") == repo_id
+                and producer == run_ref.get("head_sha")
+                and producer in (git("rev-list", "--first-parent", "refs/remotes/origin/main") or "").split()):
+            return artifact
     return None
 
 
@@ -400,13 +422,16 @@ def download_baseline(repo, artifact, dest):
                                     stdout=handle, stderr=subprocess.PIPE, text=False)
         if result.returncode != 0:
             raise Failure(f"cannot download {BASELINE_ARTIFACT} {artifact['id']}: {result.stderr.decode().strip()}")
+        with archive.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        if artifact.get("digest") != f"sha256:{digest}":
+            raise Failure(f"{BASELINE_ARTIFACT} {artifact['id']} failed archive digest verification")
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(dest)
 
 
-def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monotonic):
-    """The newest baseline on ref's first-parent history: main's recorded renders, or the committed folder of a commit
-    from before #4663. With a wait, keeps polling while a CI run for ref itself has not recorded yet."""
+def find_baseline(ref, repo):
+    """The newest recorded or committed baseline on ref's first-parent history."""
     commits = (git("rev-list", "--first-parent", "--max-count=200", ref) or "").split()
     if not commits:
         raise Failure(f"unknown revision {ref}")
@@ -414,26 +439,33 @@ def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monoto
     if has_committed_baselines(base):
         return {"commit": base, "source": "git"}
     recorded = recorded_baselines(repo)
-    deadline = clock() + wait_seconds
-    while base not in recorded and clock() < deadline and ci_running(repo, base):
-        print(f"waiting for the CI run of {base[:12]} to record its renders", flush=True)
-        sleep(30)
-        recorded = recorded_baselines(repo)
     if base not in recorded:
         artifact = recorded_for(repo, base)
         if artifact is not None:
             return {"commit": base, "source": "artifact", "artifact": artifact}
+        artifact = backfilled_for(repo, base)
+        if artifact is not None:
+            return {"commit": base, "source": "backfill", "artifact": artifact}
     for sha in commits:
         if sha in recorded:
             return {"commit": sha, "source": "artifact", "artifact": recorded[sha]}
         if has_committed_baselines(sha):
             return {"commit": sha, "source": "git"}
-    raise Failure(f"no recorded storyboard baseline in the last {len(commits)} commits of {ref}")
+    raise Failure(f"no recorded storyboard baseline in the last {len(commits)} commits of {ref}; run storyboard-backfill.yml for the exact base if its CI cannot record one")
 
 
 def cmd_baseline(args):
     ref = resolve_ref(args.ref) or args.ref
-    found = find_baseline(ref, args.repo, wait_seconds=args.wait * 60)
+    found = find_baseline(ref, args.repo)
+    if args.require_compatible:
+        commit = found["commit"]
+        if commit != ref and paths_between(commit, ref) != []:
+            raise Failure(f"no compatible storyboard baseline for {ref}; let CI record one or run storyboard-backfill.yml for this exact SHA (docs/design/storyboard.md)")
+        if found["source"] == "artifact":
+            artifact = found["artifact"]
+            recording_id = (artifact.get("workflow_run") or {}).get("id")
+            if not any(run["id"] == recording_id for run in recording_runs(args.repo, commit)):
+                raise Failure(f"{BASELINE_ARTIFACT} {artifact['id']} was not recorded by trusted CI for {commit}")
     dest = args.dest
     if dest.exists():
         shutil.rmtree(dest)
@@ -442,8 +474,11 @@ def cmd_baseline(args):
         extract_committed_baselines(found["commit"], dest)
     else:
         download_baseline(args.repo, found["artifact"], dest)
-    info = dict(load_baseline_info(dest), commit=found["commit"], source=found["source"], ref=ref)
-    if found["source"] == "artifact":
+    info = load_baseline_info(dest)
+    if found["source"] != "git" and info.get("commit") != found["commit"]:
+        raise Failure(f"{BASELINE_ARTIFACT} {found['artifact']['id']} declares the wrong source commit")
+    info.update(commit=found["commit"], source=found["source"], ref=ref)
+    if found["source"] != "git":
         info["run"] = found["artifact"]["workflow_run"]["id"]
     (dest / "baseline.json").write_text(json.dumps(info, indent=2) + "\n")
     exact = found["commit"] == ref
@@ -451,6 +486,19 @@ def cmd_baseline(args):
     if args.github_output:
         with open(args.github_output, "a") as handle:
             handle.write(f"commit={found['commit']}\nexact={'true' if exact else 'false'}\n")
+    return 0
+
+
+def cmd_pinned_baseline(args):
+    if not re.fullmatch(r"[1-9][0-9]*", args.artifact_id) or not re.fullmatch(r"[0-9a-f]{64}", args.digest):
+        raise Failure("missing or invalid pinned Storyboard baseline ID or digest")
+    artifact = {"id": args.artifact_id, "digest": f"sha256:{args.digest}"}
+    download_baseline(args.repo, artifact, args.dest)
+    info = load_baseline_info(args.dest)
+    base = resolve_ref(args.ref)
+    if not base or info.get("ref") != base or not info.get("commit"):
+        raise Failure(f"pinned Storyboard baseline {args.artifact_id} does not describe {args.ref}")
+    print(f"verified pinned Storyboard baseline {args.artifact_id} for {base[:12]}")
     return 0
 
 
@@ -707,7 +755,18 @@ def cmd_record(args):
     dest = args.dest
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(out / "renders", dest)
+    renders = out / "renders"
+    if args.verify_sidecars:
+        for scenario in manifest["scenarios"]:
+            if scenario["status"] != "built":
+                continue
+            directory = renders / scenario["id"]
+            for frontend, suffix, sidecar in (("tui", ".txt", ".parts.json"), ("macos", ".json", ".png")):
+                for frame in render_files(directory, frontend):
+                    path = directory / (frame.removesuffix(suffix) + sidecar)
+                    if not path.is_file() or path.stat().st_size == 0:
+                        raise Failure(f"missing render sidecar {scenario['id']}/{path.name}")
+    shutil.copytree(renders, dest)
     carried = [frontend for frontend in FRONTENDS if frontend not in drawn]
     if carried and not args.baseline.is_dir():
         raise Failure(f"{', '.join(carried)} not drawn and there is no previous baseline to keep the frames from")
@@ -1141,10 +1200,16 @@ def main(argv=None):
     fetch = add("baseline")
     fetch.add_argument("--ref", default="main", help="the commit whose baseline to fetch (default main)")
     fetch.add_argument("--dest", type=Path, default=DEFAULT_BASELINE)
-    fetch.add_argument("--wait", type=int, default=0, metavar="MINUTES",
-                       help="poll this long while a CI run for REF has not recorded its renders yet")
+    fetch.add_argument("--require-compatible", action="store_true",
+                       help="require a baseline with no render input changes between its commit and REF")
     fetch.add_argument("--repo", default=DEFAULT_REPO)
     fetch.add_argument("--github-output", default=None)
+    pinned = add("pinned-baseline")
+    pinned.add_argument("--ref", required=True)
+    pinned.add_argument("--dest", type=Path, required=True)
+    pinned.add_argument("--artifact-id", required=True)
+    pinned.add_argument("--digest", required=True)
+    pinned.add_argument("--repo", default=DEFAULT_REPO)
     diff = add("diff")
     diff.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     diff.add_argument("--base", default="main", help="the base revision: the pull request rules judge base...HEAD")
@@ -1169,6 +1234,7 @@ def main(argv=None):
     record.add_argument("--dest", type=Path, required=True)
     record.add_argument("--commit", required=True)
     record.add_argument("--frontends", default="tui,macos", help="the frontends this run drew")
+    record.add_argument("--verify-sidecars", action="store_true", help="require the audit export or image for every rendered frame")
     group = add("describe-merge-group")
     group.add_argument("--base", required=True, help="the merge group's base revision")
     group.add_argument("--head-ref", required=True, help="the merge group's gh-readonly-queue head ref")
@@ -1179,7 +1245,7 @@ def main(argv=None):
     for name in ("baseline", "dest"):
         if isinstance(getattr(args, name, None), Path):
             setattr(args, name, getattr(args, name).resolve())
-    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "diff": cmd_diff,
+    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "pinned-baseline": cmd_pinned_baseline, "diff": cmd_diff,
                 "page": cmd_page, "record": cmd_record, "comment": cmd_comment,
                 "describe-merge-group": cmd_describe_merge_group}
     try:

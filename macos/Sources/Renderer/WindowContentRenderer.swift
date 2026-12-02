@@ -233,7 +233,7 @@ final class WindowContentRenderer {
 
     /// Renders a plain text string with a single color into the atlas.
     ///
-    /// Used for gutter line numbers, diagnostic signs, and separator labels
+    /// Used for gutter line numbers and diagnostic signs
     /// that don't need the full span-based rendering pipeline. Bypasses
     /// StyledRun entirely: creates NSAttributedString directly from the
     /// text + color, rasterizes via CTLine, and uploads to the atlas.
@@ -262,6 +262,79 @@ final class WindowContentRenderer {
         }
     }
 
+    /// Caches a pane's stationary label independently of document rows and local scrolling.
+    func renderFileLabel(_ identity: GUIFileIdentity, windowId: UInt16, maxPixelWidth: Int,
+                         primary: UInt32, secondary: UInt32, atlas: LineTextureAtlas,
+                         metrics: inout FrameMetrics) -> AtlasEntry? {
+        let width = min(maxPixelWidth, maxLinePixelWidth)
+        guard width > 0 else { return nil }
+        var hash = Hasher()
+        hash.combine(identity)
+        hash.combine(width)
+        hash.combine(primary)
+        hash.combine(secondary)
+        let key = AtlasKey.fileLabel(windowId: windowId)
+        guard let lookup = atlas.lookupOrReserve(key: key, contentHash: hash.finalize()) else { return nil }
+        switch lookup {
+        case .hit(let entry):
+            metrics.otherTexturesReused += 1
+            return entry
+        case .reserved(let reservation):
+            let face = fontManager.primary
+            let nameFont = identity.isFocused ? face.ctFontBold ?? face.ctFont : face.ctFont
+            let line = Self.fileLabelLine(
+                identity, width: CGFloat(width) / scale, nameFont: nameFont, directoryFont: face.ctFont,
+                primary: nsColor(from: identity.isFocused ? primary : secondary), secondary: nsColor(from: secondary)
+            )
+            return rasterizeSimpleLineToAtlas(line, maxPixelWidth: width, reservation: reservation, atlas: atlas, metrics: &metrics)
+        }
+    }
+
+    /// The shortest distinguishing directory takes precedence over general path at compact widths.
+    static func fileLabelLine(_ identity: GUIFileIdentity, width: CGFloat, nameFont: CTFont, directoryFont: CTFont,
+                              primary: NSColor, secondary: NSColor) -> CTLine {
+        let nameStyle: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: primary]
+        let directoryStyle: [NSAttributedString.Key: Any] = [.font: directoryFont, .foregroundColor: secondary]
+        let mark = identity.isModified ? "● " : ""
+        let name = NSAttributedString(string: mark + identity.basename, attributes: nameStyle)
+        func line(_ directory: String) -> CTLine {
+            guard !directory.isEmpty else { return CTLineCreateWithAttributedString(name) }
+            let text = NSMutableAttributedString(attributedString: name)
+            text.append(NSAttributedString(string: "  " + directory, attributes: directoryStyle))
+            return CTLineCreateWithAttributedString(text)
+        }
+        let full = line(identity.displayDirectory)
+        if CTLineGetTypographicBounds(full, nil, nil, nil) <= width { return full }
+
+        let qualifier = identity.qualifier
+        if qualifier.isEmpty {
+            let basename = line("")
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: nameStyle))
+            return CTLineCreateTruncatedLine(basename, width, .end, ellipsis) ?? basename
+        }
+        let compact = qualifier == identity.displayDirectory ? full : line(qualifier)
+        if CTLineGetTypographicBounds(compact, nil, nil, nil) <= width { return compact }
+
+        // The truncation token carries the complete qualifier, even when only a prefix of the filename fits.
+        let tokenText = NSMutableAttributedString(string: "…", attributes: nameStyle)
+        tokenText.append(NSAttributedString(string: "  " + qualifier, attributes: directoryStyle))
+        let token = CTLineCreateWithAttributedString(tokenText)
+        // Keep the modified dot when possible; at the tightest width preserve the start
+        // of the qualifier (the distinguishing component precedes any common suffix).
+        let minimum = NSMutableAttributedString(string: mark, attributes: nameStyle)
+        minimum.append(NSAttributedString(string: qualifier, attributes: directoryStyle))
+        let minimumLine = CTLineCreateWithAttributedString(minimum)
+        let markWidth = CTLineGetTypographicBounds(
+            CTLineCreateWithAttributedString(NSAttributedString(string: mark, attributes: nameStyle)), nil, nil, nil
+        )
+        if CTLineGetTypographicBounds(token, nil, nil, nil) + markWidth < width,
+           let truncated = CTLineCreateTruncatedLine(compact, width, .end, token) {
+            return truncated
+        }
+        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: directoryStyle))
+        return CTLineCreateTruncatedLine(minimumLine, width, .end, ellipsis) ?? minimumLine
+    }
+
     private func rasterizeSimpleTextToAtlas(_ text: String, fg: UInt32, bold: Bool, italic: Bool,
                                             reservation: Reservation, atlas: LineTextureAtlas,
                                             metrics: inout FrameMetrics) -> AtlasEntry? {
@@ -275,14 +348,14 @@ final class WindowContentRenderer {
             .ligature: ligatures
         ]
         let attrStr = NSAttributedString(string: text, attributes: attrs)
-        let ctLine = CTLineCreateWithAttributedString(attrStr)
+        return rasterizeSimpleLineToAtlas(CTLineCreateWithAttributedString(attrStr), maxPixelWidth: maxLinePixelWidth,
+                                          reservation: reservation, atlas: atlas, metrics: &metrics)
+    }
 
-        var lineAscent: CGFloat = 0
-        var lineDescent: CGFloat = 0
-        var lineLeading: CGFloat = 0
-        let lineWidth = CTLineGetTypographicBounds(ctLine, &lineAscent, &lineDescent, &lineLeading)
-
-        let pixelWidth = min(Int(ceil(lineWidth * scale)), maxLinePixelWidth)
+    private func rasterizeSimpleLineToAtlas(_ ctLine: CTLine, maxPixelWidth: Int, reservation: Reservation,
+                                           atlas: LineTextureAtlas, metrics: inout FrameMetrics) -> AtlasEntry? {
+        let lineWidth = CTLineGetTypographicBounds(ctLine, nil, nil, nil)
+        let pixelWidth = min(Int(ceil(lineWidth * scale)), maxPixelWidth)
         guard pixelWidth > 0, linePixelHeight > 0 else { return nil }
 
         let result: RasterizeResult

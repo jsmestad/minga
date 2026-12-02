@@ -35,8 +35,6 @@ public struct AgentChatHeaderView: View {
 
     private var fullRow: some View {
         HStack(spacing: Spacing.md) {
-            statusIndicator
-
             modelPickerButton
 
             Text("·")
@@ -45,16 +43,7 @@ public struct AgentChatHeaderView: View {
 
             thinkingLevelMenu(compact: false)
 
-            if state.isThinking {
-                workingMark
-            }
-
             Spacer()
-
-            Text(state.statusLabel)
-                .font(Typography.font(.small))
-                .foregroundStyle(theme.agentMutedFg)
-                .lineLimit(1)
 
             Button {
                 send(.checklist)
@@ -99,16 +88,10 @@ public struct AgentChatHeaderView: View {
     /// Keeps each command as its own labelled icon button when labels no longer fit.
     private var iconRow: some View {
         HStack(spacing: Spacing.sm) {
-            statusIndicator
-
             modelPickerButton
                 .layoutPriority(-1)
 
             thinkingLevelMenu(compact: true)
-
-            if state.isThinking {
-                workingMark
-            }
 
             Spacer(minLength: 0)
 
@@ -124,16 +107,10 @@ public struct AgentChatHeaderView: View {
     /// the thinking menu shows its icon, and the remaining commands share one menu.
     private var compactRow: some View {
         HStack(spacing: Spacing.sm) {
-            statusIndicator
-
             modelPickerButton
                 .layoutPriority(-1)
 
             thinkingLevelMenu(compact: true)
-
-            if state.isThinking {
-                workingMark
-            }
 
             Spacer(minLength: 0)
 
@@ -141,19 +118,6 @@ public struct AgentChatHeaderView: View {
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
-    }
-
-    /// The working mark of the state vocabulary (docs/design/marks.md), the one the modeline and a running step draw. It stands still under Reduce Motion and in captured frames, which a system spinner does not.
-    private var workingMark: some View {
-        StateMark(state: .working)
-            .frame(width: AgentToolCallCard.markSize, height: AgentToolCallCard.markSize)
-    }
-
-    private var statusIndicator: some View {
-        Circle()
-            .fill(statusColor)
-            .frame(width: 7, height: 7)
-            .accessibilityLabel("Agent status: \(state.statusLabel)")
     }
 
     private func iconButton(_ command: HeaderCommand) -> some View {
@@ -172,8 +136,6 @@ public struct AgentChatHeaderView: View {
 
     private var overflowMenu: some View {
         Menu {
-            Text(state.statusLabel)
-            Divider()
             ForEach(HeaderCommand.allCases, id: \.self) { command in
                 Button {
                     send(command)
@@ -192,7 +154,6 @@ public struct AgentChatHeaderView: View {
         .fixedSize()
         .help("More Agent actions")
         .accessibilityLabel("More Agent actions")
-        .accessibilityValue(state.statusLabel)
     }
 
     private func send(_ command: HeaderCommand) {
@@ -372,11 +333,6 @@ public struct AgentChatHeaderView: View {
     }
 
     // MARK: - Helpers
-
-    /// The colour of the state the status speaks as, from the same table as its word; no state draws in the waiting role.
-    private var statusColor: Color {
-        theme.stateColor(state.status.spineState ?? .waiting)
-    }
 
     private struct HeaderControlPointingHandModifier: ViewModifier {
         let isEnabled: Bool
