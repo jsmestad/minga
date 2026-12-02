@@ -45,8 +45,8 @@ public enum SidebarSizing {
     public static let resizeHandleWidth: CGFloat = 8
 
     /// The narrowest the sidebar is ever presented, below the 180 pt drag minimum.
-    /// It still shows file icons with short names and the header's project icon and actions.
-    public static let narrowMinWidth: CGFloat = 100
+    /// Its header still fits the traffic lights, project icon, and overflow actions.
+    public static let narrowMinWidth: CGFloat = 140
 
     /// The width the content beside the sidebar keeps before the sidebar narrows.
     /// 280 pt holds about 35 characters of 13 pt Agent transcript text after the card insets, which reads as prose rather than one word per line.

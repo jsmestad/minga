@@ -265,7 +265,7 @@ private struct ObservationOwnerProbeMatrix: View {
             ObservationOwnerProbe(point: .agent, owner: agentChat, materialize: { $0.model }, recorder: recorder)
             ObservationOwnerProbe(point: .extensionOverlay, owner: extensionOverlay, materialize: { $0.entries.first?.content ?? "" }, recorder: recorder)
             ObservationOwnerProbe(point: .extensionRuntime, owner: extensionRuntime, materialize: { $0.activeExtensionIDs.joined(separator: ",") }, recorder: recorder)
-            ObservationOwnerProbe(point: .gitStatus, owner: gitStatus, materialize: { "\($0.snapshot.branchName)|\($0.totalCount)" }, recorder: recorder)
+            ObservationOwnerProbe(point: .gitStatus, owner: gitStatus, materialize: { "\($0.snapshot.branchName)|\($0.snapshot.totalCount)" }, recorder: recorder)
             ObservationOwnerProbe(point: .feedbackPending, owner: feedback, materialize: { String($0.isPending) }, recorder: recorder)
             ObservationOwnerProbe(point: .feedbackSpinner, owner: feedback, materialize: { String($0.showingSpinner) }, recorder: recorder)
         }

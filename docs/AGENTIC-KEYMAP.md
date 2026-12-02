@@ -25,11 +25,11 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | Keys | Action |
 |------|--------|
 | `SPC SPC` | Find a file in the project |
-| `SPC ,` | Switch buffer |
+| `SPC ,` | Switch file: pinned, changed and recent files, then the project |
 | `SPC /` | Search the project |
 | `SPC :` | Run a command by name |
 | `SPC ;` | Evaluate an Elixir expression |
-| `SPC 1` to `SPC 9` | Go to tab 1 to 9 |
+| `SPC 1` to `SPC 4` | Open pinned file 1 to 4 (⌘1 to ⌘4 on macOS) |
 
 **Files (`SPC f`)**
 
@@ -541,7 +541,7 @@ You are here when Minga shows rows to choose from: a picker with a query line, t
 
 ### Pickers
 
-Find file, project search, the buffer switcher and every other list with a query line. Typing always edits the query, so only these keys are commands:
+Find file, project search, the file switcher and every other list with a query line. Typing always edits the query, so only these keys are commands:
 
 | Keys | Action |
 |------|--------|
@@ -551,7 +551,8 @@ Find file, project search, the buffer switcher and every other list with a query
 | `↩` | Open the highlighted row |
 | `Tab` | Complete the query from the highlighted row without opening it |
 | `⌃.` | Open the shared act menu for the highlighted row |
-| `⌃V` | Open the highlighted buffer in a split (buffer switcher only) |
+| `⌃V` | Open the highlighted file in a split (file switcher only) |
+| `⌃T` | Pin or unpin the highlighted file (file switcher and Find file) |
 | `⌃Q` | Send file or location matches to `*quickfix*` |
 | `esc` | Close the picker |
 

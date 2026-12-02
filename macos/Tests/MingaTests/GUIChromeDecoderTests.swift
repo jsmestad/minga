@@ -2167,6 +2167,7 @@ struct GUIPickerDecoderTests {
         appendString16(&items, "Ready · 82%") // status
         items.append(2) // status_tone warn
         appendString16(&items, "ChatGPT") // group
+        appendString16(&items, "Plus") // subgroup
         // Item 2
         appendRGB(&items, 0x98, 0xBE, 0x65)
         items.append(0) // not active
@@ -2178,6 +2179,7 @@ struct GUIPickerDecoderTests {
         appendString16(&items, "") // no status
         items.append(0) // status_tone none
         appendString16(&items, "") // no group
+        appendString16(&items, "") // no subgroup
 
         // Section 0x04: retired picker menu; length-framed and ignored.
         var actionMenu = Data()
@@ -2226,6 +2228,7 @@ struct GUIPickerDecoderTests {
         #expect(decodedItems[0].status == "Ready · 82%")
         #expect(decodedItems[0].statusTone == .warn)
         #expect(decodedItems[0].group == "ChatGPT")
+        #expect(decodedItems[0].subgroup == "Plus")
         #expect(decodedItems[0].matchPositions == [0, 1])
         #expect(decodedItems[0].activationID == 23)
         #expect(decodedItems[1].label == "edit_delta.ex")

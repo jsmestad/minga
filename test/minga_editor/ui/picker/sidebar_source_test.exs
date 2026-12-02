@@ -105,10 +105,6 @@ defmodule MingaEditor.UI.Picker.SidebarSourceTest do
     send_key_sync(ctx, ?\a)
     assert %{id: @git_id, focused?: false} = Sidebar.active_left(ctx.sidebar_registry)
 
-    send_gui_action(ctx, {:sidebar_action, @git_id, @git_id, "toggle"})
-    assert %{id: @git_id, focused?: true} = Sidebar.active_left(ctx.sidebar_registry)
-    send_key_sync(ctx, ?\a)
-
     send_keys_sync(ctx, "<SPC>osGit Status")
 
     assert %Item{id: {^source, @git_id}, active: true, annotation: nil} =

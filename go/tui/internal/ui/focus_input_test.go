@@ -26,7 +26,7 @@ func multipleVisibleFocusSurfaces(owner *protocol.Command) Model {
 		{Kind: protocol.CommandChrome, Chrome: completionChrome(3, 0)},
 		{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiEmptyState, EmptyState: returningUserEmptyState()}},
 		{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiFileTree, Tree: protocol.FileTree{
-			Visible: true, Focused: false, Generation: 7, Flags: fileTreeLocalNavigationFlag,
+			Visible: true, Width: 30, Focused: false, Generation: 7, Flags: fileTreeLocalNavigationFlag,
 			Status: fileTreeReadyStatus, Selected: "a",
 			Rows: []protocol.FileTreeRow{{ID: "a", Name: "a"}, {ID: "b", Name: "b"}},
 		}}},
@@ -35,6 +35,7 @@ func multipleVisibleFocusSurfaces(owner *protocol.Command) Model {
 		commands = append(commands, *owner)
 	}
 	applyProductionFrame(&model, 1, 0, 1, commands...)
+	model.layout = model.computeLayout()
 	markPickerFitReported(&model)
 	return model
 }

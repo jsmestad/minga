@@ -2,7 +2,7 @@ defmodule MingaEditor.State do
   @moduledoc """
   Immutable root value for the single Editor GenServer.
 
-  The root stores exactly 16 owner values. Leaf transitions belong to those
+  The root stores exactly 17 owner values. Leaf transitions belong to those
   owners. This module retains only pure transitions whose invariant atomically
   spans at least two top-level owners; process, registry, persistence, logging,
   rendering, and service work belongs to focused workflows around these
@@ -30,6 +30,7 @@ defmodule MingaEditor.State do
   alias MingaEditor.State.Operation
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.Parser, as: ParserState
+  alias MingaEditor.State.Pins
   alias MingaEditor.State.Remote
   alias MingaEditor.State.Render, as: RenderState
   alias MingaEditor.State.RenderCorrelation
@@ -86,7 +87,8 @@ defmodule MingaEditor.State do
             feedback: %Feedback{},
             lsp: %LSPState{},
             remote: %Remote{},
-            appearance: %Appearance{}
+            appearance: %Appearance{},
+            pins: %Pins{root: nil}
 
   @type t :: %__MODULE__{
           workspace: SessionState.t(),
@@ -104,8 +106,22 @@ defmodule MingaEditor.State do
           feedback: Feedback.t(),
           lsp: LSPState.t(),
           remote: Remote.t(),
-          appearance: Appearance.t()
+          appearance: Appearance.t(),
+          pins: Pins.t()
         }
+
+  @doc """
+  The pinned files of the project the editor works in.
+
+  Pins belong to a project root. After a project switch, the previous project's pins are not this project's, so this returns no pins until `MingaEditor.PinWorkflow.ensure_loaded/1` installs the new project's own.
+  """
+  @spec pins(t()) :: Pins.t()
+  def pins(%__MODULE__{pins: pins, workspace: workspace}),
+    do: Pins.for_project(pins, SessionState.project_root(workspace), [])
+
+  @doc "Installs the project's pinned files, after a pin or unpin or when a project's saved pins are read."
+  @spec put_pins(t(), Pins.t()) :: t()
+  def put_pins(%__MODULE__{} = state, %Pins{} = pins), do: %{state | pins: pins}
 
   @doc "Installs the OTP correlation collection for in-file Keep requests."
   @spec put_keep_requests(t(), :gen_server.request_id_collection() | nil) :: t()

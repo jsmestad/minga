@@ -519,13 +519,17 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     [other] = Map.keys(Map.delete(map, source))
 
     send_gui_action(ctx, {:focus_window, other, map[other].accessibility_generation})
-    send_keys_sync(ctx, "<SPC>bbsibling<CR>2l")
+    send_keys_sync(ctx, "<SPC>bb")
+    await_picker_fetch(ctx)
+    send_keys_sync(ctx, "sibling<CR>2l")
     assert active_window_buffer(ctx) == sibling
 
     state = editor_state(ctx)
     generation = state.workspace.windows.map[source].accessibility_generation
     send_gui_action(ctx, {:focus_window, source, generation})
-    state = send_keys_sync(ctx, "<SPC>bbreview<CR>")
+    send_keys_sync(ctx, "<SPC>bb")
+    await_picker_fetch(ctx)
+    state = send_keys_sync(ctx, "review<CR>")
 
     assert %Tab{id: id, payload: %Tab.File{file_ref: %FileRef{relative_path: "review.ex"}}} =
              active_tab(state)

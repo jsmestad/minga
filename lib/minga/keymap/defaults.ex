@@ -61,8 +61,8 @@ defmodule Minga.Keymap.Defaults do
     {~k(f p), :open_config, "Open config file"},
 
     # ── Buffer ────────────────────────────────────────────────────────────────
-    {~k(,), :buffer_list, "Switch buffer"},
-    {~k(b b), :buffer_list, "Switch buffer"},
+    {~k(,), :buffer_list, "Switch file"},
+    {~k(b b), :buffer_list, "Switch file"},
     {~k(b B), :buffer_list_all, "Switch buffer (all)"},
     {~k(b n), :buffer_next, "Next buffer"},
     {~k(b p), :buffer_prev, "Previous buffer"},
@@ -190,16 +190,11 @@ defmodule Minga.Keymap.Defaults do
     {~k(TAB i), :workspace_set_icon, "Set workspace icon"},
     {~k(TAB D), :workspace_close, "Close workspace"},
 
-    # ── Direct tab switching (SPC 1..9) ──────────────────────────────────────
-    {~k(1), :tab_goto_1, "Tab 1"},
-    {~k(2), :tab_goto_2, "Tab 2"},
-    {~k(3), :tab_goto_3, "Tab 3"},
-    {~k(4), :tab_goto_4, "Tab 4"},
-    {~k(5), :tab_goto_5, "Tab 5"},
-    {~k(6), :tab_goto_6, "Tab 6"},
-    {~k(7), :tab_goto_7, "Tab 7"},
-    {~k(8), :tab_goto_8, "Tab 8"},
-    {~k(9), :tab_goto_9, "Tab 9"},
+    # ── Pinned files (SPC 1..4; ⌘1 to ⌘4 on macOS are menu aliases) ──────────
+    {~k(1), :pinned_goto_1, "Pinned 1"},
+    {~k(2), :pinned_goto_2, "Pinned 2"},
+    {~k(3), :pinned_goto_3, "Pinned 3"},
+    {~k(4), :pinned_goto_4, "Pinned 4"},
 
     # ── Toggle ────────────────────────────────────────────────────────────────
     {~k(t l), :cycle_line_numbers, "Toggle line numbers"},
@@ -262,7 +257,11 @@ defmodule Minga.Keymap.Defaults do
     quit: "⌘W",
     quit_all: "⌘Q",
     jump_back: "⌘[",
-    jump_forward: "⌘]"
+    jump_forward: "⌘]",
+    pinned_goto_1: "⌘1",
+    pinned_goto_2: "⌘2",
+    pinned_goto_3: "⌘3",
+    pinned_goto_4: "⌘4"
   }
 
   # ---------------------------------------------------------------------------

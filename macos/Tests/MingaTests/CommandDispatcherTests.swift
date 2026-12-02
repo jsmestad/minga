@@ -1041,7 +1041,7 @@ struct CommandDispatcherRoutingTests {
         dispatcher.applyForTesting(.guiGitStatus(repoState: 0, syncing: false, ahead: 0, behind: 0,
                                            branchName: "main", entries: rawEntries, toast: nil, entryBasePath: "", lastCommitMessage: "", stashCount: 0, panelID: 41, commitTargetID: 101))
 
-        #expect(gui.gitStatusState.totalCount == 0)
+        #expect(gui.gitStatusState.snapshot.totalCount == 0)
     }
 
     @Test("guiGitStatus shows an installed not-a-repo panel without a project root")

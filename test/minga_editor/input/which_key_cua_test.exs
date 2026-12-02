@@ -77,6 +77,7 @@ defmodule MingaEditor.Input.WhichKeyCUATest do
     assert active_content(ctx) == "other"
 
     send_gui_action(ctx, {:execute_command, "buffer_list"})
+    await_picker_fetch(ctx)
     send_keys_sync(ctx, "cua.txt")
     send_gui_action(ctx, {:execute_command, "which_key_open"})
     assert WhichKey.path(whichkey(ctx)) == "Picker"

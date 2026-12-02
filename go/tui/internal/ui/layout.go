@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/getminga/minga/go/tui/internal/generated"
+import (
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
+)
 
 // uiRect describes a rectangular region of the terminal in absolute screen
 // coordinates. A zero-value rect (Width == 0 || Height == 0) means the region
@@ -27,9 +30,10 @@ type uiLayout struct {
 	grid     uiRect
 	body     uiRect
 	footer   uiRect
-	timeline uiRect // persistent BEAM-authored chrome, never an overlay candidate
-	drawer   uiRect // the active drawer's BEAM-reserved rows above the timeline and footer
-	leftPane uiRect // file tree or sidebar; zero when neither is visible
+	timeline uiRect            // persistent BEAM-authored chrome, never an overlay candidate
+	drawer   uiRect            // the active drawer's BEAM-reserved rows above the timeline and footer
+	leftPane uiRect            // file tree or sidebar; zero when neither is visible
+	sidebar  *protocol.Sidebar // selected committed metadata; Observatory uses a separate placement
 }
 
 func (m Model) computeLayout() uiLayout {
@@ -37,7 +41,9 @@ func (m Model) computeLayout() uiLayout {
 	height := max(m.height, 1)
 
 	headerHeight := min(m.headerChrome().height(), height)
-	leftPaneWidth := m.leftChromeWidth()
+	sidebars, hasSidebarMetadata := m.chrome[generated.OPGuiSidebars]
+	sidebar := selectedSidebar(sidebars.Sidebars)
+	leftPaneWidth := m.leftChromeWidth(sidebar, hasSidebarMetadata)
 	grid := uiRect{X: leftPaneWidth, Y: headerHeight, Width: width - leftPaneWidth, Height: height - headerHeight}
 	footerHeight := min(m.footerRows(), grid.Height)
 	footerY := height - footerHeight
@@ -72,14 +78,21 @@ func (m Model) computeLayout() uiLayout {
 	}
 	bodyHeight := max(bodyBottom-headerHeight, 0)
 
+	// Only the File Tree paints a column beside the header rows; other sidebars start below them.
+	headerLeft := 0
+	if sidebar == nil || sidebar.SemanticKind == "file_tree" {
+		headerLeft = grid.X
+	}
+
 	return uiLayout{
-		header:   uiRect{X: grid.X, Width: grid.Width, Height: headerHeight},
+		header:   uiRect{X: headerLeft, Width: width - headerLeft, Height: headerHeight},
 		grid:     grid,
 		body:     uiRect{X: grid.X, Y: grid.Y, Width: grid.Width, Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},
 		timeline: timeline,
 		drawer:   drawer,
-		leftPane: uiRect{X: 0, Y: 0, Width: leftPaneWidth, Height: headerHeight + bodyHeight},
+		leftPane: uiRect{Y: headerHeight, Width: leftPaneWidth, Height: bodyHeight},
+		sidebar:  sidebar,
 	}
 }
 

@@ -598,14 +598,12 @@ public struct ContentView<EditorSurface: View>: View {
         }
     }
 
-    private let activityBarWidth: CGFloat = 32
-
     private var titleBarLeadingPadding: CGFloat {
-        chrome.isFullScreen ? 10 : 84
+        chrome.isFullScreen ? 10 : TitleBarMetrics.windowControlClearance
     }
 
     private var sidebarHeaderLeadingPadding: CGFloat {
-        chrome.isFullScreen ? 12 : 36
+        chrome.isFullScreen ? Spacing.lg : TitleBarMetrics.windowControlClearance
     }
 
     private func projectName(_ input: ShellHostInput) -> String {
@@ -717,17 +715,12 @@ public struct ContentView<EditorSurface: View>: View {
         let toolbarHeight = contentHeight
         ZStack(alignment: .bottom) {
             HStack(spacing: 0) {
-                if input.sidebarHostState.hasVisibleSidebar {
+                if let activeSidebar = input.sidebarHostState.activeSidebar {
                     // Same layout and leading widths as the body row, so the header narrows with the sidebar below it.
                     SidebarSplitLayout(contentMinimum: SidebarSizing.contentMinWidth) {
-                        HStack(spacing: 0) {
-                            Color.clear
-                                .frame(width: activityBarWidth)
-
-                            // The same widths as the sidebar body, whose resize handle takes no layout width, so the header ends where the tree ends.
-                            sidebarHeaderContent(input)
-                                .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
-                        }
+                        // The same widths as the sidebar body, whose resize handle takes no layout width, so the header ends where the tree ends.
+                        sidebarHeaderContent(input, activeSidebar: activeSidebar)
+                            .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
 
                         HStack(spacing: 0) {
                             Rectangle()
@@ -813,18 +806,15 @@ public struct ContentView<EditorSurface: View>: View {
     }
 
     /// Renders the header for the BEAM-selected semantic sidebar.
-    @ViewBuilder
-    private func sidebarHeaderContent(_ input: ShellHostInput) -> some View {
-        if let activeSidebar = input.sidebarHostState.activeSidebar {
-            NativeSidebarHeader(
-                input: input,
-                item: activeSidebar,
-                sendAction: translatedAction(FrontendActionComposition.outbound),
-                projectName: projectName(input),
-                gitBranch: input.statusBarState.gitBranch,
-                leadingPadding: sidebarHeaderLeadingPadding
-            )
-        }
+    private func sidebarHeaderContent(_ input: ShellHostInput, activeSidebar: SidebarItem) -> some View {
+        NativeSidebarHeader(
+            input: input,
+            item: activeSidebar,
+            sendAction: translatedAction(FrontendActionComposition.outbound),
+            projectName: projectName(input),
+            gitBranch: input.statusBarState.gitBranch,
+            leadingPadding: sidebarHeaderLeadingPadding
+        )
     }
 
     private func compactProjectBranchHeader(_ input: ShellHostInput) -> some View {
@@ -859,15 +849,9 @@ public struct ContentView<EditorSurface: View>: View {
 
     // MARK: - Sidebar Body
 
-    @ViewBuilder
     private func sidebarBody(_ input: ShellHostInput) -> some View {
+        // Keep a leading layout subview even when its width is zero, so the editor keeps its identity.
         HStack(spacing: 0) {
-            ActivityBar(
-                input: input,
-                sidebarHostState: input.sidebarHostState,
-                sendAction: translatedAction(FrontendActionComposition.outbound)
-            )
-
             if let activeSidebar = input.sidebarHostState.activeSidebar {
                 SidebarContainer(
                     input: input,

@@ -774,6 +774,19 @@ defmodule Minga.Test.EditorCase do
     end
   end
 
+  @doc "Waits until an async picker (the switcher, find file) has its first fetch, so its rows are listed."
+  @spec await_picker_fetch(editor_ctx()) :: map()
+  def await_picker_fetch(ctx) do
+    wait_until(
+      ctx,
+      &(not match?(
+          {:picker, %{picker_ui: %{load_status: :loading}}},
+          &1.shell_runtime.state.modal
+        )),
+      message: "the picker fetch did not land"
+    )
+  end
+
   # ── State query helpers ──────────────────────────────────────────────────
   # :sys.get_state is valid as a synchronization barrier (ensuring messages
   # are processed), but tests should not pattern-match on returned state

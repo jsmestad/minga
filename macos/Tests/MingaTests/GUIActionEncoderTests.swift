@@ -119,6 +119,19 @@ struct GUIActionEncoderTests {
         #expect(spy.actions == [.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle")])
     }
 
+    @Test("panel actions record correctly")
+    func panelActions() {
+        let spy = SpyEncoder()
+        let encoder: OutboundActionEncoding = spy
+        encoder.send(.panelDismiss)
+        encoder.send(.panelResize(heightPercent: 40))
+
+        #expect(spy.actions == [
+            .panelDismiss,
+            .panelResize(heightPercent: 40)
+        ])
+    }
+
     @Test("file tree management actions record correctly")
     func fileTreeManagement() {
         let spy = SpyEncoder()

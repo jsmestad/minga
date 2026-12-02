@@ -174,7 +174,7 @@ func (m *Model) previewFileTreeNavigation(msg tea.KeyPressMsg) bool {
 		return false
 	}
 
-	payload, ok := m.fileTree()
+	payload, ok := m.presentedFileTree()
 	if !ok || !payload.Visible || payload.Flags&fileTreeLocalNavigationFlag == 0 || payload.Status != fileTreeReadyStatus || len(payload.Rows) == 0 {
 		return false
 	}
@@ -328,7 +328,7 @@ func (m *Model) localPreviewActivationPacket(msg tea.KeyPressMsg, component stri
 	}
 	if component == "file_tree" {
 		if preview, ok := m.localPresentation.identityPreview(presentationFileTree); ok {
-			if tree, present := m.fileTree(); present && tree.Visible && preview.generation == tree.Generation && fileTreeItemIndex(tree, preview.itemID) >= 0 {
+			if tree, present := m.presentedFileTree(); present && tree.Visible && preview.generation == tree.Generation && fileTreeItemIndex(tree, preview.itemID) >= 0 {
 				return protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, preview.generation, []byte(preview.itemID)), true
 			}
 		}

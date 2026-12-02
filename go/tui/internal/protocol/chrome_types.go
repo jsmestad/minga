@@ -169,6 +169,8 @@ type PickerItem struct {
 	StatusTone generated.PickerStatusTone
 	// Group is the item's section. A non-selectable header row names it before the first drawn item of each run of items with the same group; empty means no section.
 	Group string
+	// Subgroup is a sub-section inside Group, such as one Minga task's files under Changed. A quieter, non-selectable sub-header names it before the first drawn item of each run with the same group and subgroup; empty means none.
+	Subgroup string
 }
 
 // HasStatus reports whether the row carries a status chip. Rows with a chip keep

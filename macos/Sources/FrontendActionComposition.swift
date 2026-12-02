@@ -196,12 +196,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: ActivityBar.Action) -> OutboundAction {
-        switch action {
-        case .activate(let sidebarID, let kind, let action): .sidebarAction(sidebarID: sidebarID, kind: kind, action: action)
-        }
-    }
-
     public static func outbound(_ action: SidebarContainer.Action) -> OutboundAction {
         switch action {
         case .fileTreeHeader(let action): outbound(action)

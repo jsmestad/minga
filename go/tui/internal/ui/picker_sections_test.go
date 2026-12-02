@@ -221,3 +221,101 @@ func TestPickerLocalNavigationMovesFromOneSectionToTheNextItem(t *testing.T) {
 		t.Fatalf("⌃J from the last item of section A should preview the first item of B (index 2), got %d", got)
 	}
 }
+
+func TestPickerItemWindowCountsSubgroupHeaderRows(t *testing.T) {
+	items := []protocol.PickerItem{
+		{ActivationID: 1, Label: "mine.ex", Group: "Changed"},
+		{ActivationID: 2, Label: "limit.ex", Group: "Changed", Subgroup: "Minga · Task one · working"},
+		{ActivationID: 3, Label: "docs.md", Group: "Changed", Subgroup: "Minga · Task two · done"},
+		{ActivationID: 4, Label: "router.ex", Group: "Recent"},
+	}
+	// Changed, mine.ex, Task one, limit.ex, Task two, docs.md, Recent, router.ex.
+	if rows := pickerItemRows(items, 0, 3, true); rows != 8 {
+		t.Fatalf("rows = %d, want 8 (two section headers and two task sub-headers)", rows)
+	}
+	// A list scrolled to the second task item still names its section and its task.
+	if got := pickerHeaderRows(items, 2, 2); got != 2 {
+		t.Fatalf("first drawn subgroup item has %d header rows, want 2", got)
+	}
+}
+
+func TestSwitcherDrawsTaskSubHeadersInsideChanged(t *testing.T) {
+	model := New(100, 40, nil)
+	picker := protocol.Picker{
+		Visible: true,
+		Title:   "Find file",
+		Items: []protocol.PickerItem{
+			{ActivationID: 1, Label: "mine.ex", Group: "Changed", Annotation: "unsaved"},
+			{ActivationID: 2, Label: "limit.ex", Group: "Changed", Subgroup: "Minga · Show the plan limit · working", Annotation: "2 changes"},
+		},
+	}
+	lines := strings.Split(ansi.Strip(model.renderFloatingPicker(picker, protocol.PickerPreview{})), "\n")
+	var body []string
+	for _, line := range lines {
+		if text := strings.TrimSpace(strings.Trim(line, "│╭╮╰╯─")); text != "" {
+			body = append(body, text)
+		}
+	}
+	joined := strings.Join(body, "\n")
+	changed := strings.Index(joined, "Changed")
+	mine := strings.Index(joined, "mine.ex")
+	task := strings.Index(joined, "Minga · Show the plan limit · working")
+	limit := strings.Index(joined, "limit.ex")
+	if changed < 0 || !(changed < mine && mine < task && task < limit) {
+		t.Fatalf("want Changed, mine.ex, the task sub-header, then limit.ex, in order:\n%s", joined)
+	}
+	if strings.Count(joined, "Changed") != 1 {
+		t.Fatalf("Changed is drawn once:\n%s", joined)
+	}
+}
+
+func TestSubgroupPickerClicksActivateTheRowUnderTheSubHeader(t *testing.T) {
+	out := make(chan []byte, 2)
+	model := New(100, 40, out)
+	model.chrome[generated.OPGuiPicker] = protocol.ChromePayload{Picker: protocol.Picker{
+		Visible:    true,
+		Generation: 52,
+		Title:      "Find file",
+		SelectedID: 1,
+		Items: []protocol.PickerItem{
+			{ActivationID: 1, Label: "mine.ex", Group: "Changed", Annotation: "unsaved"},
+			{ActivationID: 2, Label: "limit.ex", Group: "Changed", Subgroup: "Minga · Show the plan limit · working"},
+			{ActivationID: 3, Label: "docs.md", Group: "Changed", Subgroup: "Minga · Write the docs · done"},
+			{ActivationID: 4, Label: "router.ex", Group: "Recent"},
+		},
+		Keys: defaultPickerMovementKeys(),
+	}}
+	markPickerFitReported(&model)
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	cell := func(label string) tea.MouseClickMsg {
+		t.Helper()
+		for y, line := range lines {
+			if i := strings.Index(line, label); i >= 0 {
+				return tea.MouseClickMsg(tea.Mouse{X: ansi.StringWidth(line[:i]), Y: y, Button: tea.MouseLeft})
+			}
+		}
+		t.Fatalf("picker did not draw %q:\n%s", label, strings.Join(lines, "\n"))
+		return tea.MouseClickMsg{}
+	}
+	click := func(msg tea.MouseClickMsg, want []byte) {
+		t.Helper()
+		updated, _ := model.Update(msg)
+		model = updated.(Model)
+		select {
+		case got := <-out:
+			if !bytes.Equal(got, want) {
+				t.Fatalf("click (%d,%d): packet %x, want %x", msg.X, msg.Y, got, want)
+			}
+		default:
+			if want != nil {
+				t.Fatalf("click (%d,%d): no packet, want %x", msg.X, msg.Y, want)
+			}
+		}
+	}
+	// A sub-header is not a row: clicking it activates nothing, and the rows below it keep their own ids.
+	click(cell("Minga · Show the plan limit"), nil)
+	click(cell("limit.ex"), pickerActivationPacket(52, 2))
+	click(cell("docs.md"), pickerActivationPacket(52, 3))
+	click(cell("router.ex"), pickerActivationPacket(52, 4))
+	click(cell("mine.ex"), pickerActivationPacket(52, 1))
+}

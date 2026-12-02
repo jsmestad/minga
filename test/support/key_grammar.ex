@@ -156,8 +156,9 @@ defmodule Minga.Test.KeyGrammar do
                              do: [agent_start_remedy: remedy]
 
   # Contexts a scope keymap is evaluated under.
-  # The Agent scope adds a remedy binding while a failed start offers one, the picker adds ⌃V for sources whose selection shows in the focused window, and a prompt with a list adds list movement; other scopes ignore the context.
-  @scope_contexts [[] | @start_remedy_contexts] ++ [[picker_split: true, prompt_list: true]]
+  # The Agent scope adds a remedy binding while a failed start offers one, the picker adds ⌃V for sources whose selection shows in the focused window and ⌃T for sources of files that can be pinned, and a prompt with a list adds list movement; other scopes ignore the context.
+  @scope_contexts [[] | @start_remedy_contexts] ++
+                    [[picker_split: true, picker_pin: true, prompt_list: true]]
 
   # ── Overlays ────────────────────────────────────────────────────────────────
   #
@@ -191,7 +192,7 @@ defmodule Minga.Test.KeyGrammar do
   # ── Rule 4: established modifier conventions ───────────────────────────────
   #
   # {key, contexts it may appear in, allowed commands (or :any), why}.
-  # ⌃T documents the planned picker pins (#4056); ⌃\ ⌃N waits for the terminal (#4060).
+  # ⌃\ ⌃N waits for the terminal (#4060).
   @list_movement [:move_down, :move_up, :picker_next, :picker_prev, :prompt_next, :prompt_prev]
 
   @modifier_conventions [
@@ -200,7 +201,7 @@ defmodule Minga.Test.KeyGrammar do
     {{?k, @ctrl}, [:typing, :special, :special_cua, :vim_text, :vim_source, :picker],
      @list_movement, "⌃K moves up a list (Telescope, Vertico)"},
     {{?v, @ctrl}, [:picker], :any, "⌃V opens the selection in a vertical split (Telescope)"},
-    {{?t, @ctrl}, [:picker], :any, "⌃T opens or pins the selection (Telescope)"},
+    {{?t, @ctrl}, [:picker], [:picker_toggle_pin], "⌃T pins or unpins the selection (Telescope)"},
     {{?q, @ctrl}, [:picker], [:picker_quickfix], "⌃Q sends the results to quickfix (Telescope)"},
     {{@enter, @alt}, [:typing], [:agent_queue_follow_up],
      "⌥↩ queues the next message in the composer"},

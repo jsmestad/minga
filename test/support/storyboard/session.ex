@@ -672,8 +672,36 @@ defmodule Minga.Test.Storyboard.Session do
   defp seed_review(session, edits) do
     session = open_file(session)
     buffer = EditorCase.active_buffer(session.ctx)
-    apply_review_edits(buffer, edits)
+    Enum.each(edits, &apply_drawn_edit(session.ctx, buffer, &1))
     settle(session)
+  end
+
+  # Each edit moves the file's cursor, and the view follows the cursor only when a frame draws it, so where the view
+  # stops depends on which cursor positions were drawn. An agent's edits arrive one at a time and each is drawn.
+  # Without waiting for that frame, a render that happened to land between two edits moved the view in some runs only.
+  # A session that never renders computes no view until it is read, so it sees only the last cursor.
+  @spec apply_drawn_edit(EditorCase.editor_ctx(), pid(), review_edit()) :: :ok
+  defp apply_drawn_edit(ctx, buffer, edit) do
+    :ok = apply_review_edits(buffer, [edit])
+
+    if rendering?(ctx) do
+      version = Buffer.version(buffer)
+
+      EditorCase.wait_until(ctx, &drawn?(&1, buffer, version),
+        message: "expected the editor to draw the file after each review edit"
+      )
+    end
+
+    :ok
+  end
+
+  @spec drawn?(MingaEditor.State.t(), pid(), non_neg_integer()) :: boolean()
+  defp drawn?(state, buffer, version) do
+    match?(
+      %MingaEditor.Window{content: {:buffer, ^buffer}, render_cache: %{buffer_version: drawn}}
+      when drawn >= version,
+      MingaEditor.State.Windows.active_struct(state.workspace.windows)
+    )
   end
 
   @spec seed_review_neighbor(t(), nil | {Path.t(), [review_edit()]}) :: t()

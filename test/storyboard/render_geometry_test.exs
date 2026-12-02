@@ -31,21 +31,21 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     tui = target(:tui, "120x40")
 
     cases = [
-      {mac, [], {177, 45}},
-      {mac, [:file_tree], {146, 45}},
-      {mac, [:git_status], {146, 45}},
+      {mac, [], {181, 45}},
+      {mac, [:file_tree], {150, 45}},
+      {mac, [:git_status], {150, 45}},
       # The native home has no file tabs. The terminal keeps its one-row header.
-      {mac, [:empty_state], {179, 45}},
+      {mac, [:empty_state], {183, 45}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
-      {mac, [:minibuffer], {177, 40}},
-      {mac, [:tasks_drawer], {177, 32}},
-      {mac, [:tasks_drawer, :agent_chat], {179, 31}},
-      {mac, [:output_drawer], {177, 34}},
+      {mac, [:minibuffer], {181, 40}},
+      {mac, [:tasks_drawer], {181, 32}},
+      {mac, [:tasks_drawer, :agent_chat], {183, 31}},
+      {mac, [:output_drawer], {181, 34}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
-      {mac, [:tasks_drawer, :minibuffer], {177, 28}},
-      {mac, [:task_review], {177, 45}},
-      {mac, [:minibuffer, :task_review], {177, 40}},
+      {mac, [:tasks_drawer, :minibuffer], {181, 28}},
+      {mac, [:task_review], {181, 45}},
+      {mac, [:minibuffer, :task_review], {181, 40}}
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
     ]
 
@@ -121,10 +121,10 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     fitted =
       Render.fitted_target(target(:macos, "1440"), %Model{ui: nil, surfaces: [:agent_chat]})
 
-    assert fitted.prompt_fit == {173, 8}
+    assert fitted.prompt_fit == {177, 8}
 
     assert Render.transcript("s", Map.put(fitted, :theme, :astrodark), [])["prompt"] == %{
-             "cols" => 173,
+             "cols" => 177,
              "rows" => 8
            }
 

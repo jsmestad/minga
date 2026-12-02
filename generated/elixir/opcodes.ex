@@ -407,8 +407,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_search_replace_all, do: 0x55
   @spec gui_action_search_dismiss() :: non_neg_integer()
   def gui_action_search_dismiss, do: 0x56
-  @spec gui_action_sidebar_action() :: non_neg_integer()
-  def gui_action_sidebar_action, do: 0x57
   @spec gui_action_extension_action() :: non_neg_integer()
   def gui_action_extension_action, do: 0x58
   @spec gui_action_float_popup_dismiss() :: non_neg_integer()

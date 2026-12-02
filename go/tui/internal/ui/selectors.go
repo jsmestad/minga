@@ -69,12 +69,15 @@ func (m Model) pickerPreview() (protocol.PickerPreview, bool) {
 }
 
 func (m Model) fileTree() (protocol.FileTree, bool) {
-	for _, payload := range m.chrome {
-		if payload.Tree.Visible || len(payload.Tree.Rows) > 0 {
-			return payload.Tree, true
-		}
+	payload := m.chrome[generated.OPGuiFileTree]
+	return payload.Tree, payload.Tree.Visible || len(payload.Tree.Rows) > 0
+}
+
+func (m Model) presentedFileTree() (protocol.FileTree, bool) {
+	if m.layout.leftPane.Width == 0 || (m.layout.sidebar != nil && m.layout.sidebar.SemanticKind != "file_tree") {
+		return protocol.FileTree{}, false
 	}
-	return protocol.FileTree{}, false
+	return m.fileTree()
 }
 
 func (m Model) statusBar() (protocol.StatusBar, bool) {
@@ -178,22 +181,39 @@ func (m Model) extensionPanel() (protocol.ExtensionPanel, bool) {
 	return protocol.ExtensionPanel{}, false
 }
 
-func (m Model) sidebars() (protocol.Sidebars, bool) {
-	for _, payload := range m.chrome {
-		if payload.Sidebars.Visible || len(payload.Sidebars.Items) > 0 {
-			return payload.Sidebars, true
+// Select the same visible provider as the BEAM and macOS, without building or sorting a list.
+func selectedSidebar(sidebars protocol.Sidebars) *protocol.Sidebar {
+	var focused, visible *protocol.Sidebar
+	for i := range sidebars.Items {
+		item := &sidebars.Items[i]
+		if !item.Visible {
+			continue
+		}
+		if item.ID == sidebars.ActiveID {
+			return item
+		}
+		if item.Focused && (focused == nil || item.Order > focused.Order) {
+			focused = item
+		}
+		if visible == nil || item.Order > visible.Order {
+			visible = item
 		}
 	}
-	return protocol.Sidebars{}, false
+	if focused != nil {
+		return focused
+	}
+	return visible
 }
 
 func (m Model) observatory() (protocol.Observatory, bool) {
-	for _, payload := range m.chrome {
-		if payload.Observatory.Visible || len(payload.Observatory.Nodes) > 0 {
-			return payload.Observatory, true
+	// Observatory has its own BEAM placement, not a terminal left column.
+	if _, hasMetadata := m.chrome[generated.OPGuiSidebars]; hasMetadata {
+		if m.layout.sidebar == nil || m.layout.sidebar.SemanticKind != "observatory" {
+			return protocol.Observatory{}, false
 		}
 	}
-	return protocol.Observatory{}, false
+	payload := m.chrome[generated.OPGuiObservatory]
+	return payload.Observatory, payload.Observatory.Visible || len(payload.Observatory.Nodes) > 0
 }
 
 func (m Model) agentChat() (protocol.AgentChat, bool) {

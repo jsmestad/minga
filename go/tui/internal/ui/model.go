@@ -515,7 +515,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, motion := msg.(tea.MouseMotionMsg); motion && msg.Mouse().Button == tea.MouseNone {
 			m.modelineHoverSegment = m.modelineSegmentUnder(msg)
 		}
-		hit := m.presentedClick.take()
 		if m.textDrag != nil && isEditorTextDragContinuation(msg) {
 			updated, packet, handled := m.handleEditorTextMouse(msg)
 			m = updated
@@ -523,24 +522,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.send(packet)
 			}
 			if handled {
+				m.presentedClick.take()
 				break
 			}
+		}
+		if m.presentedClick.openSidebarHit && (m.actMenu().Visible == 1 || m.pickerVisible() || m.whichKeyVisible()) {
+			// Do not open or drop a file behind a newly committed modal that has not been painted yet.
+			m.presentedClick.take()
+			m.mouseDrag = nil
+			break
 		}
 		if m.mouseDrag != nil && isChromeDragContinuation(msg) {
 			updated, packet, _ := m.handleChromeDrag(msg)
 			m = updated
+			m.presentedClick.take()
 			if packet != nil {
 				m.send(packet)
 			}
 			break
 		}
+		hit := m.presentedClick.take()
 		click, press := msg.(tea.MouseClickMsg)
 		if (hit.claimed || (press && (click.Button == tea.MouseLeft || click.Button == tea.MouseRight))) && hit.publicationChanged() {
 			break // The press could belong to either side of the terminal write.
 		}
-		if hit.claimed && !hit.maskedGit {
+		if hit.claimed && !hit.maskedGit && !hit.sidebarModal {
 			if hit.output.target.offer != 0 {
 				m.outputDrawerIntent(hit.output.target, hit.output.intent)
+			}
+			if hit.fileTreeRow != nil {
+				m.mouseDrag = hit.fileTreeRow.dragOrigin()
 			}
 			if hit.packet != nil {
 				m.send(hit.packet)
@@ -574,6 +585,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				break // Covered Git cells do not fall through to the editor.
 			}
+		}
+		if hit.sidebarModal {
+			break
 		}
 		mouse := msg.Mouse()
 		if delta, horizontal := wheelScroll(mouse); delta != 0 {

@@ -115,7 +115,7 @@ Flag bits:
 
 `badge_count == 0xFFFF` means no badge. Known semantic kinds in the macOS frontend are `file_tree`, `git_status`, and `observatory`. Unknown kinds must not crash the frontend. A frontend may ignore them or show a generic fallback and should log one concise warning.
 
-User actions from the native sidebar host should use `sidebar_action` with the sidebar id, semantic kind, and action name. Existing rich payloads such as `gui_file_tree`, `gui_git_status`, and `gui_observatory` remain separately versioned and centrally encoded.
+Open a sidebar through the Sidebars picker. A click activates the selected picker item; the BEAM resolves its registered source and sidebar ID. File Tree, Git Status and Observatory keep their own content and input messages.
 
 ### 0x9A — gui_observatory
 
@@ -463,6 +463,7 @@ Per item:
   + match_pos_count(1) + match_positions(match_pos_count * 2) + activation_id(4)
   + status_len(2) + status(status_len) + status_tone(1)
   + group_len(2) + group(group_len)
+  + subgroup_len(2) + subgroup(subgroup_len)
 
 ModePrefix section 0x05 payload:
   mode_prefix_len(2) + mode_prefix(mode_prefix_len)
@@ -498,6 +499,7 @@ status is a short status chip (at most 24 display columns), such as a model row'
 status_tone is the chip's tone: 0 none (no chip), 1 ready, 2 warn, 3 error, 4 checking, 5 neutral. Frontends map the tone to their own colors and also show it as text or a glyph, never by color alone.
 Row layout: a row with a non-empty status always shows the chip. It keeps the start of its description (macOS stacks the description on a second line; the terminal shortens the description's end). A row without a status keeps today's inline layout and keeps the end of a long description, because paths matter most at their end.
 group is the section the item belongs to, such as a model's route ("ChatGPT"). It is empty when the item has no section. A frontend draws a section header row before an item whose group is not empty and differs from the previous item's group, and before the first drawn item when its group is not empty (so a scrolled list still names the section at its top). Headers are presentation only: they are not items, they have no activation_id, and selection, keyboard movement, clicks, scroll-to-selection and the "N/M" count address items only. The BEAM sends the items of one group next to each other, so each group has one header; a group with no matching item has no header. Pickers whose items have no group render exactly as before.
+subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 69). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
 match_positions is a list of uint16 character indices for highlighting matched characters.
 has_preview indicates whether the picker source supports preview (triggers split layout).
 filtered_count and total_count enable "X/Y" display in the search field.
@@ -1421,7 +1423,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x4B | tab_move_left | tab_id(4) | Move a tab one visible slot left without selecting it first |
 | 0x4C | tab_move_right | tab_id(4) | Move a tab one visible slot right without selecting it first |
 | 0x4D | observatory_inspect | pid_len(2) + pid | Inspect a BEAM Observatory process PID |
-| 0x57 | sidebar_action | sidebar_id_len(2) + sidebar_id + kind_len(2) + kind + action_len(2) + action | Invoke a semantic sidebar host action tied to BEAM-owned sidebar identity |
 | 0x58 | extension_action | extension_id_len(2) + extension_id + action_len(2) + action + extension_payload | Invoke an extension-owned frontend action through the active shell; the trailing payload is opaque to shared GUI action decoding |
 | 0x59 | float_popup_dismiss | (empty) | Dismiss the active float popup |
 | 0x5A | system_will_unmount | path_len(2) + path | A volume is about to unmount; BEAM protects buffers under the mount path |

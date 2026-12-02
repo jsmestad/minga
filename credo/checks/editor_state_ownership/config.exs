@@ -142,6 +142,13 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       workflow: "the focused appearance workflow"
     ],
     [
+      struct: "MingaEditor.State.Pins",
+      owners: ["MingaEditor.State.Pins"],
+      paths: [[:pins]],
+      boundary: "MingaEditor.State.Pins transition API for the project's pinned files",
+      workflow: "MingaEditor.PinWorkflow"
+    ],
+    [
       struct: "MingaEditor.State",
       owners: ["MingaEditor.State"],
       paths: [],

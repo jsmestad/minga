@@ -368,6 +368,42 @@ defmodule Minga.Storyboard.ScrollTest do
     end
   end
 
+  # The task-review scenes seed three agent edits on lines 259 to 261, below the start view. The view follows the
+  # cursor only when a frame draws it, so the seeded view depended on whether a frame happened to land between two
+  # edits, and themes of one scene drew the file at different tops.
+  describe "seeded review edits are each drawn, so the view stops in the same place every run" do
+    test "the first edit's frame scrolls the file up to it and the later edits stay in view" do
+      session = Session.start(rendering: :enabled, review_edits: review_edits())
+
+      scroll_margin =
+        Minga.Buffer.get_option(Minga.Test.EditorCase.active_buffer(session.ctx), :scroll_margin)
+
+      assert %{top: top} = Session.presented(session)
+      assert cursor(session) == {261, 79}
+
+      assert top == 259 - scroll_margin,
+             "the view stopped at line #{top}, as if the first edit's frame was never drawn"
+    end
+  end
+
+  @spec review_edits() :: [tuple()]
+  defp review_edits do
+    source = Minga.Buffer.EditSource.minga("plan-limit", "scroll")
+    file = Session.default_file()
+
+    [
+      Session.fixture_edit(file, 259, "line: line_num,", "line: max(line_num, 1),", source),
+      Session.fixture_edit(file, 260, "col: col,", "col: min(col, byte_size(text)),", source),
+      Session.fixture_edit(
+        file,
+        261,
+        ~S'text: String.trim_trailing(text, "\n")',
+        ~S'text: String.trim_trailing(text, "\n") |> String.trim_trailing("\r")',
+        source
+      )
+    ]
+  end
+
   @spec fresh() :: Session.t()
   defp fresh, do: Session.start(rendering: :enabled) |> Session.open_file()
 
