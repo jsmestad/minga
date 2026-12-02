@@ -54,7 +54,8 @@ defmodule Minga.Storyboard.RenderTest do
 
       for {theme, grid} <- tl(grids) do
         assert grid == reference,
-               "#{@id} at #{@size} draws a different grid in #{theme} than in #{first}"
+               "#{@id} at #{@size} draws a different grid in #{theme} than in #{first}:\n" <>
+                 grid_difference(reference, grid)
       end
     end
   end
@@ -200,6 +201,18 @@ defmodule Minga.Storyboard.RenderTest do
   end
 
   @spec grid_transcripts_dir() :: Path.t() | nil
+  # The rows that differ, so a failure on CI says what changed rather than only that something did.
+  @spec grid_difference([String.t()], [String.t()]) :: String.t()
+  defp grid_difference(reference, grid) do
+    rows = max(length(reference), length(grid))
+
+    0..(rows - 1)//1
+    |> Enum.reject(&(Enum.at(reference, &1) == Enum.at(grid, &1)))
+    |> Enum.map_join("\n", fn row ->
+      "  row #{row}\n    first: #{inspect(Enum.at(reference, row))}\n    this:  #{inspect(Enum.at(grid, row))}"
+    end)
+  end
+
   defp grid_transcripts_dir do
     if System.get_env("MINGA_STORYBOARD_REUSE_TUI") == "1",
       do: Path.join(System.fetch_env!("MINGA_STORYBOARD_OUT"), "transcripts")
