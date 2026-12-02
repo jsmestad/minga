@@ -69,6 +69,27 @@ defmodule Minga.Buffer.FileMutation do
   def prepare(_source, _generation, _identity, _expected, _operation),
     do: {:error, :revision_required}
 
+  @doc """
+  Prepares an operation the writer's revision already validated against `read` again, against the text the owner holds `now`.
+
+  The owner calls this when its text changed after the revision check, for example when it reloaded a file that changed on disk. An `{:edit, pairs}` operation applies when each old text still matches exactly once in the new text. A whole-file operation (`{:replace, text}`, `{:create, text}`, `:delete`) applies only when the text is still the text the writer read, and is otherwise `:stale_revision`.
+  """
+  @spec rebase(source(), source(), operation()) :: preparation()
+  def rebase(_read, {:ok, content}, {:edit, _edits} = operation),
+    do: prepare_operation(content, operation)
+
+  def rebase(_read, {:error, reason}, {:edit, _edits}), do: {:error, reason}
+
+  def rebase({:error, :enoent}, {:error, :enoent}, {:create, content}) when is_binary(content),
+    do: prepare_whole(content)
+
+  def rebase({:ok, _read}, {:error, :enoent}, _operation), do: {:error, :enoent}
+  def rebase({:error, :enoent}, {:ok, _now}, {:create, _content}), do: {:error, :already_exists}
+
+  def rebase({:ok, same}, {:ok, same}, operation), do: prepare_operation(same, operation)
+
+  def rebase(_read, _now, _operation), do: {:error, :stale_revision}
+
   @spec prepare_operation(binary(), operation()) :: preparation()
   defp prepare_operation(_content, {:replace, replacement}) when is_binary(replacement),
     do: prepare_whole(replacement)

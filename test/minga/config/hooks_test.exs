@@ -441,6 +441,34 @@ defmodule Minga.Config.HooksTest do
       assert_receive {^ref, :hook_via_bus, ^buf, "/via/bus.ex"}, 500
     end
 
+    test "a write Minga made through the buffer does not run after_save hooks", %{
+      registry: registry,
+      hooks: hooks
+    } do
+      test_pid = self()
+      ref = make_ref()
+
+      Hooks.register(hooks, :after_save, fn _buf, path ->
+        send(test_pid, {ref, :after_save, path})
+      end)
+
+      for author <- [{:minga, "task", "step"}, :minga] do
+        Events.broadcast(
+          :buffer_saved,
+          %Events.BufferEvent{buffer: self(), path: "/minga/#{inspect(author)}", author: author},
+          registry: registry
+        )
+      end
+
+      Events.broadcast(:buffer_saved, %Events.BufferEvent{buffer: self(), path: "/yours.ex"},
+        registry: registry
+      )
+
+      # Hooks run in arrival order, so once your save's hook ran, a hook for Minga's writes would have run first.
+      assert_receive {^ref, :after_save, "/yours.ex"}, 500
+      refute_received {^ref, :after_save, "/minga/" <> _}
+    end
+
     test "buffer_opened event triggers after_open hooks through the configured registry", %{
       registry: registry,
       hooks: hooks

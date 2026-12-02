@@ -109,7 +109,7 @@ defmodule MingaAgent.Tools.DeleteFileTest do
     assert File.read!(ctx.path) == "gone soon"
   end
 
-  test "an open direct buffer is not silently deleted on disk", ctx do
+  test "an open direct buffer deletes the file through the buffer, as a Minga step", ctx do
     buffer = start_supervised!({Buffer.Process, file_path: ctx.path})
 
     context =
@@ -118,14 +118,46 @@ defmodule MingaAgent.Tools.DeleteFileTest do
         artifact_store: ctx.context.artifact_store
       )
 
-    assert {:error, _} =
+    assert {:ok, _} =
              call(context, "delete_file", %{
                "path" => "delete.txt",
                "expected_revision" => full_revision(context)
              })
 
+    refute File.exists?(ctx.path)
+    assert Buffer.content(buffer) == ""
+    refute Buffer.dirty?(buffer)
+    assert {:ok, 1} = Buffer.undo_agent_session(buffer)
     assert Buffer.content(buffer) == "gone soon"
+  end
+
+  test "a direct buffer holding recovered text refuses and tells Minga to ask for SPC q u", ctx do
+    buffer = start_supervised!({Buffer.Process, file_path: ctx.path})
+
+    # The buffer holds recovered text when it cannot move an unadoptable swap aside; its swap owner's transition
+    # stands in for that, because a test cannot make a directory unwritable for a root user.
+    :sys.replace_state(buffer, fn state ->
+      %{state | swap: Minga.Buffer.State.Swap.hold_for_recovery(state.swap)}
+    end)
+
+    context =
+      Context.new(
+        project_root: ctx.context.project_root,
+        artifact_store: ctx.context.artifact_store
+      )
+
+    assert {:error, refusal} =
+             call(context, "delete_file", %{
+               "path" => "delete.txt",
+               "expected_revision" => full_revision(context)
+             })
+
+    assert refusal ==
+             "#{ctx.path} has recovered unsaved text the user has not restored or discarded. " <>
+               "Your edit was not made. Ask the user to restore or discard it with SPC q u."
+
     assert File.read!(ctx.path) == "gone soon"
+    assert Buffer.content(buffer) == "gone soon"
   end
 
   defp full_revision(context) do

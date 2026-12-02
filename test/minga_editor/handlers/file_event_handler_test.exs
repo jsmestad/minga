@@ -872,6 +872,23 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       assert {:request_inlay_hints} in effects
     end
 
+    test "a write Minga made still refreshes code lenses and inlay hints" do
+      state = base_state()
+
+      event =
+        {:minga_event, :buffer_saved,
+         %Minga.Events.BufferEvent{
+           buffer: state.workspace.buffers.active,
+           path: "/tmp/test.ex",
+           author: {:minga, "task", "step"}
+         }}
+
+      {_state, effects} = FileEventHandler.handle(state, event)
+
+      assert {:request_code_lens} in effects
+      assert {:request_inlay_hints} in effects
+    end
+
     test "returns save_session_deferred in non-headless mode" do
       state = base_state()
       state = %{state | frontend: %{state.frontend | backend: :tui}}

@@ -85,16 +85,27 @@ defmodule Minga.Events do
   # ── Payload structs ─────────────────────────────────────────────────────────
 
   defmodule BufferEvent do
-    @moduledoc "Payload for file buffer events such as open, save, and path adoption."
+    @moduledoc """
+    Payload for file buffer events such as open, save, and path adoption.
+
+    `author` says who wrote the file for a `:buffer_saved` event: `:you` for your saves (including auto-save), or
+    Minga's source for a write Minga made through the buffer (ADR-0012). Listeners that keep state current with the
+    file (the review index, LSP, git) react to both; code meant for your saves (`:after_save` hooks, extension
+    save callbacks, `minga --wait`) reacts only to `:you`.
+    """
     @enforce_keys [:buffer, :path]
-    defstruct [:buffer, :path, history_attribution: :active_workspace]
+    defstruct [:buffer, :path, history_attribution: :active_workspace, author: :you]
 
     @type history_attribution :: :active_workspace | :caller_managed
+
+    @typedoc "Who wrote the file: you, Minga without a task, or Minga's task and step."
+    @type author :: :you | :minga | Minga.Buffer.Author.key()
 
     @type t :: %__MODULE__{
             buffer: pid(),
             path: String.t(),
-            history_attribution: history_attribution()
+            history_attribution: history_attribution(),
+            author: author()
           }
   end
 
