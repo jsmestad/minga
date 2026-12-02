@@ -242,6 +242,10 @@ defmodule Minga.Test.HeadlessPort do
   @spec file_tree(GenServer.server()) :: map() | nil
   def file_tree(server), do: GenServer.call(server, :file_tree)
 
+  @doc "Returns the decoded minibuffer (visibility, prompt, input) from the latest committed frame."
+  @spec minibuffer(GenServer.server()) :: map() | nil
+  def minibuffer(server), do: GenServer.call(server, :minibuffer)
+
   @doc "Returns the retained decoded wire state for one window."
   @spec window(GenServer.server(), non_neg_integer()) :: map() | nil
   def window(server, id), do: GenServer.call(server, {:window, id})
@@ -429,6 +433,7 @@ defmodule Minga.Test.HeadlessPort do
 
   def handle_call(:agent_chat, _from, state), do: {:reply, state.agent_chat, state}
   def handle_call(:file_tree, _from, state), do: {:reply, state.file_tree, state}
+  def handle_call(:minibuffer, _from, state), do: {:reply, state.minibuffer, state}
 
   def handle_call({:window, id}, _from, state), do: {:reply, Map.get(state.windows, id), state}
 

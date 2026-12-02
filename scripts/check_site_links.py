@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Verify internal links, assets, redirects, headers, and ExDoc integration in a built site bundle.
+"""Verify internal links, assets, redirects, headers, indexability, and ExDoc integration in a built site bundle.
 
 Site pages are checked in full. Under docs/, the ExDoc extras pages (the markdown files listed in mix.exs, including the ADR and design pages) are checked too, because their relative links are written by hand and ExDoc only rewrites links to other published extras. Module pages are generated from lib/ and are not checked here.
 
+The site is public, so the check also fails when anything would stop search engines from listing it: an X-Robots-Tag header with noindex, a robots.txt that disallows the whole site for every crawler or lacks the sitemap line, or a robots meta tag with noindex on a site page.
+
 Usage:
-  python3 scripts/check_site_links.py _site [--expect-noindex]
+  python3 scripts/check_site_links.py _site
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ REQUIRED_FILES = (
     "docs/index.html",
     "docs/reference.html",
 )
+SITEMAP_URL = "https://mingacode.dev/sitemap.xml"
 
 
 class SiteHTMLInspector(HTMLParser):
@@ -125,7 +128,7 @@ def is_external_url(raw_target: str) -> bool:
     return parsed.scheme.lower() in EXTERNAL_SCHEMES or bool(parsed.netloc)
 
 
-def check_headers(headers_path: Path, expect_noindex: bool) -> list[str]:
+def check_headers(headers_path: Path) -> list[str]:
     errors: list[str] = []
     current_rule: str | None = None
     rules: dict[str, list[tuple[str, str]]] = {}
@@ -155,14 +158,9 @@ def check_headers(headers_path: Path, expect_noindex: bool) -> list[str]:
             current_rule = stripped
             rules.setdefault(current_rule, [])
 
-    if expect_noindex:
-        root_headers = rules.get("/*", [])
-        has_noindex = any(
-            name == "x-robots-tag" and "noindex" in value
-            for name, value in root_headers
-        )
-        if not has_noindex:
-            errors.append("_headers: expected 'X-Robots-Tag: noindex...' under '/*' during pre-launch staging")
+    for rule, headers in rules.items():
+        if any(name == "x-robots-tag" and "noindex" in value for name, value in headers):
+            errors.append(f"_headers: rule '{rule}' sends 'X-Robots-Tag: noindex', which stops search engines listing the site")
 
     return errors
 
@@ -204,26 +202,41 @@ def check_redirects(site_root: Path, redirects_path: Path) -> list[str]:
     return errors
 
 
-def check_robots(robots_path: Path, expect_noindex: bool) -> list[str]:
+def check_robots(robots_path: Path) -> list[str]:
+    """Fail when robots.txt blocks every crawler from the whole site or does not point at the sitemap."""
     errors: list[str] = []
-    if not expect_noindex:
-        return errors
+    group_agents: list[str] = []
+    in_agent_lines = False
+    has_sitemap = False
 
-    lines = [
-        line.strip().lower()
-        for line in robots_path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    if "disallow: /" not in lines:
-        errors.append("robots.txt: expected 'Disallow: /' during pre-launch staging")
+    for lineno, raw_line in enumerate(robots_path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        field, value = line.split(":", 1)
+        field = field.strip().lower()
+        value = value.strip()
+
+        if field == "user-agent":
+            # Consecutive User-agent lines share one group; a rule line ends the list.
+            if not in_agent_lines:
+                group_agents = []
+            group_agents.append(value)
+            in_agent_lines = True
+            continue
+        in_agent_lines = False
+
+        if field == "disallow" and value == "/" and "*" in group_agents:
+            errors.append(f"robots.txt:{lineno}: 'Disallow: /' for 'User-agent: *' stops search engines crawling the site")
+        elif field == "sitemap" and value == SITEMAP_URL:
+            has_sitemap = True
+
+    if not has_sitemap:
+        errors.append(f"robots.txt: missing 'Sitemap: {SITEMAP_URL}'")
     return errors
 
 
-def check_site_html(
-    site_root: Path,
-    cache: dict[Path, SiteHTMLInspector],
-    expect_noindex: bool,
-) -> list[str]:
+def check_site_html(site_root: Path, cache: dict[Path, SiteHTMLInspector]) -> list[str]:
     errors: list[str] = []
     docs_root = (site_root / "docs").resolve()
 
@@ -240,8 +253,8 @@ def check_site_html(
         rel_source = html_path.relative_to(site_root)
         inspector = parse_html(html_path, cache)
 
-        if expect_noindex and not any("noindex" in val for val in inspector.meta_robots):
-            errors.append(f"{rel_source}: expected <meta name=\"robots\" content=\"noindex...\"> during pre-launch staging")
+        if any("noindex" in val for val in inspector.meta_robots):
+            errors.append(f"{rel_source}: <meta name=\"robots\"> contains noindex, which stops search engines listing the page")
 
         errors.extend(check_refs(site_root, html_path, inspector.refs, cache))
 
@@ -329,7 +342,7 @@ def check_exdoc_home_link(site_root: Path, cache: dict[Path, SiteHTMLInspector])
     return []
 
 
-def verify_site_bundle(site_root: Path, expect_noindex: bool = False) -> list[str]:
+def verify_site_bundle(site_root: Path) -> list[str]:
     errors: list[str] = []
     if not site_root.is_dir():
         return [f"site bundle directory does not exist: {site_root}"]
@@ -342,10 +355,10 @@ def verify_site_bundle(site_root: Path, expect_noindex: bool = False) -> list[st
         return errors
 
     cache: dict[Path, SiteHTMLInspector] = {}
-    errors.extend(check_headers(site_root / "_headers", expect_noindex=expect_noindex))
+    errors.extend(check_headers(site_root / "_headers"))
     errors.extend(check_redirects(site_root, site_root / "_redirects"))
-    errors.extend(check_robots(site_root / "robots.txt", expect_noindex=expect_noindex))
-    errors.extend(check_site_html(site_root, cache, expect_noindex=expect_noindex))
+    errors.extend(check_robots(site_root / "robots.txt"))
+    errors.extend(check_site_html(site_root, cache))
     errors.extend(check_exdoc_home_link(site_root, cache))
     errors.extend(check_exdoc_extras_html(site_root, cache))
     return errors
@@ -354,14 +367,9 @@ def verify_site_bundle(site_root: Path, expect_noindex: bool = False) -> list[st
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify built Minga site bundle links and headers.")
     parser.add_argument("site_dir", type=Path, help="Path to built site bundle directory (e.g. _site)")
-    parser.add_argument(
-        "--expect-noindex",
-        action="store_true",
-        help="Require pre-launch crawler opt-out in _headers, robots.txt, and site HTML",
-    )
     args = parser.parse_args(argv)
 
-    errors = verify_site_bundle(args.site_dir, expect_noindex=args.expect_noindex)
+    errors = verify_site_bundle(args.site_dir)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)

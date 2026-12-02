@@ -40,6 +40,10 @@ defmodule Minga.Session.EventRecorder.EventRecordTest do
       assert "formatter" == EventRecord.encode_source(:formatter)
     end
 
+    test "encodes :save_transform" do
+      assert "save_transform" == EventRecord.encode_source(:save_transform)
+    end
+
     test "encodes :unknown" do
       assert "unknown" == EventRecord.encode_source(:unknown)
     end
@@ -72,10 +76,14 @@ defmodule Minga.Session.EventRecorder.EventRecordTest do
   end
 
   defp source_generator do
-    gen all(kind <- StreamData.member_of([:user, :formatter, :unknown, :agent, :lsp])) do
+    gen all(
+          kind <-
+            StreamData.member_of([:user, :formatter, :save_transform, :unknown, :agent, :lsp])
+        ) do
       case kind do
         :user -> :user
         :formatter -> :formatter
+        :save_transform -> :save_transform
         :unknown -> :unknown
         :agent -> {:agent, self(), "tool_call_#{:erlang.unique_integer([:positive])}"}
         :lsp -> {:lsp, :test_server}

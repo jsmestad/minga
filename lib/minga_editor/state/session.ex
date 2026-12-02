@@ -10,7 +10,7 @@ defmodule MingaEditor.State.Session do
   All mutations go through functions on this module.
   """
 
-  @type pending_quit :: :quit | :quit_all | nil
+  @type pending_quit :: MingaEditor.State.QuitPrompt.t() | nil
   @type application_quit_request_id :: 0..0xFFFFFFFF
   @type application_quit_response_outcome ::
           :needs_decision | :proceeding | :cancelled | :save_failed
@@ -75,10 +75,10 @@ defmodule MingaEditor.State.Session do
     }
   end
 
-  @doc "Requests quit confirmation for the editor or all editor instances."
-  @spec request_quit(t(), :quit | :quit_all) :: t()
-  def request_quit(%__MODULE__{} = session, request) when request in [:quit, :quit_all],
-    do: %{session | pending_quit: request}
+  @doc "Shows the quit prompt, which asks before quitting with something at stake."
+  @spec request_quit(t(), MingaEditor.State.QuitPrompt.t()) :: t()
+  def request_quit(%__MODULE__{} = session, %MingaEditor.State.QuitPrompt{} = prompt),
+    do: %{session | pending_quit: prompt}
 
   @doc "Clears a completed or canceled quit request."
   @spec clear_quit_request(t()) :: t()

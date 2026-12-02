@@ -152,10 +152,9 @@ defmodule MingaEditor.Input.Router do
       |> BlockedReviewWorkflow.before_key(codepoint, modifiers)
       |> preclear_notice(codepoint, modifiers)
 
-    # Intercept keys when a quit confirmation prompt is active.
-    # y/n/Escape are handled here; all other keys are ignored.
+    # The quit prompt takes s, d and Escape; every other key is ignored while it shows.
     if state.session.pending_quit do
-      return_dispatch_confirm_quit(state, codepoint)
+      answer_quit_prompt(state, codepoint, modifiers)
     else
       route_key_normal(state, codepoint, modifiers)
     end
@@ -165,16 +164,19 @@ defmodule MingaEditor.Input.Router do
   defp preclear_notice(state, 7, 0), do: state
   defp preclear_notice(state, _codepoint, _modifiers), do: NoticeWorkflow.acknowledge(state)
 
-  @spec return_dispatch_confirm_quit(EditorState.t(), non_neg_integer()) :: EditorState.t()
-  defp return_dispatch_confirm_quit(state, codepoint) do
-    alias MingaEditor.Commands
+  @spec answer_quit_prompt(EditorState.t(), non_neg_integer(), non_neg_integer()) ::
+          EditorState.t()
+  defp answer_quit_prompt(state, codepoint, 0) do
+    case MingaEditor.State.QuitPrompt.key_choice(codepoint) do
+      {:ok, choice} ->
+        MingaEditor.Commands.execute(state, MingaEditor.State.QuitPrompt.command(choice))
 
-    case codepoint do
-      ?y -> Commands.execute(state, :confirm_quit_yes)
-      cancel when cancel in [?n, 27] -> Commands.execute(state, :confirm_quit_no)
-      _ -> state
+      :ignore ->
+        state
     end
   end
+
+  defp answer_quit_prompt(state, _codepoint, _modifiers), do: state
 
   @spec route_key_normal(EditorState.t(), non_neg_integer(), non_neg_integer()) :: EditorState.t()
   defp route_key_normal(state, codepoint, modifiers) do

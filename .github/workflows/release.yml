@@ -46,7 +46,7 @@ jobs:
       toolchains: ${{ steps.source.outputs.toolchains }}
       matrix: ${{ steps.source.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -157,7 +157,7 @@ jobs:
       CANDIDATE_CONTEXT: ${{ needs.validate.outputs.context }}
       PAYLOAD: ${{ matrix.filename }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: trusted
@@ -173,7 +173,7 @@ jobs:
           ci_run=$(jq -er '.coverage.run_id' <<< "$CANDIDATE_CONTEXT")
           ci_attempt=$(jq -er '.coverage.run_attempt' <<< "$CANDIDATE_CONTEXT")
           python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$ci_run" "$ci_attempt" --latest
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           path: source
@@ -509,7 +509,7 @@ jobs:
       CANDIDATE_CONTEXT: ${{ needs.validate.outputs.context }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -639,7 +639,7 @@ jobs:
       MANIFEST_ID: ${{ needs.finalize.outputs.manifest_id }}
       MANIFEST_SHA: ${{ needs.finalize.outputs.manifest_sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -705,7 +705,7 @@ jobs:
       MANIFEST_ID: ${{ needs.finalize.outputs.manifest_id }}
       MANIFEST_SHA: ${{ needs.finalize.outputs.manifest_sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -793,7 +793,7 @@ jobs:
       # Verified against the fingerprints published on https://aur.archlinux.org/.
       AUR_KNOWN_HOSTS: aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -915,7 +915,7 @@ jobs:
       # The fingerprint the install docs tell users to trust; a different signing key fails the build.
       PACKAGE_SIGNING_FINGERPRINT: 2C5D2396B82C1278D4596A0965711C0C3853857B
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false

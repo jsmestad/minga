@@ -1,0 +1,14 @@
+# #4728: SPC q q with an unsaved file shows Minga's quit prompt; esc cancels, and d discards and quits.
+{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "config": ["set :lsp_auto_start, false", "set :auto_save_delay_ms, 0"], "width": 1000, "height": 700}
+{"action": "key", "keys": "x"}
+{"action": "waitFrame"}
+{"action": "key", "keys": "<Space>qq"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "capture", "name": "prompt"}
+{"action": "key", "keys": "<Esc>"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "capture", "name": "cancelled"}
+{"action": "key", "keys": ":qa<CR>"}
+{"action": "waitFrame", "quietMs": 400}
+{"action": "capture", "name": "prompt-again"}
+{"action": "key", "keys": "d"}

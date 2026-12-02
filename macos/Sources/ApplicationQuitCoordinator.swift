@@ -1,6 +1,6 @@
 import AppKit
 
-/// Save, Discard, or Cancel selected in the native application-quit prompt.
+/// The decision values of `application_quit_decision` (Save, Discard, Cancel). The app no longer sends one, because Minga asks in its own quit prompt.
 enum ApplicationQuitDecision: UInt8, Sendable {
     case save = 0
     case discard = 1
@@ -25,14 +25,20 @@ enum ApplicationTerminationPolicy {
 ///
 /// The coordinator tracks protocol closure, process exit, and request identity.
 /// Dirty-buffer inventory and every save or discard decision remain authoritative on the BEAM.
+///
+/// AppKit waits in `terminateLater` while the core answers. If the core exits before the quit completes, the quit goes ahead: the
+/// unsaved text lived in the core, so nothing is left to protect. When something is at stake the core answers Needs decision and asks in
+/// its own quit prompt, in the editor window. AppKit's modal termination loop does not let SwiftUI update that window, so the
+/// coordinator releases AppKit (`replyToAppKit(false)`) and keeps waiting for the outcome; if the core then quits, the coordinator
+/// quits the application itself (`quitApplication`).
 @MainActor
 final class ApplicationQuitCoordinator {
-    typealias DecisionPresenter = (_ dirtyCount: UInt16, _ completion: @escaping (ApplicationQuitDecision) -> Void) -> Void
 
     enum State: Equatable {
         case idle
         case awaitingStartup
         case awaitingResponse(requestID: UInt32, connectionID: UInt64)
+        /// The core asks in its own quit prompt; AppKit has been released.
         case awaitingDecision(requestID: UInt32, connectionID: UInt64)
         case proceeding(requestID: UInt32, connectionID: UInt64)
     }
@@ -54,40 +60,41 @@ final class ApplicationQuitCoordinator {
     private var connectionID: UInt64 = 1
     private var coreExited = false
     private var transportClosed = false
+    /// True from a pending `begin` until AppKit gets its reply.
+    private var appKitIsWaiting = false
     private let sendRequest: (UInt32) -> Bool
-    private let sendDecision: (UInt32, ApplicationQuitDecision) -> Bool
-    private let presentDecision: DecisionPresenter
-    private let dismissDecision: () -> Void
     private let replyToAppKit: (Bool) -> Void
+    private let quitApplication: () -> Void
     private let presentFailure: (String) -> Void
     private let restoreFocus: () -> Void
 
     init(
         sendRequest: @escaping (UInt32) -> Bool,
-        sendDecision: @escaping (UInt32, ApplicationQuitDecision) -> Bool,
-        presentDecision: @escaping DecisionPresenter,
-        dismissDecision: @escaping () -> Void = {},
         replyToAppKit: @escaping (Bool) -> Void,
+        quitApplication: @escaping () -> Void = {},
         presentFailure: @escaping (String) -> Void,
         restoreFocus: @escaping () -> Void
     ) {
         self.sendRequest = sendRequest
-        self.sendDecision = sendDecision
-        self.presentDecision = presentDecision
-        self.dismissDecision = dismissDecision
         self.replyToAppKit = replyToAppKit
+        self.quitApplication = quitApplication
         self.presentFailure = presentFailure
         self.restoreFocus = restoreFocus
     }
 
     /// Begins one request or reuses the request already pending with AppKit.
     func begin(waitingForFirstFrame: Bool = false) -> BeginDisposition {
-        guard state == .idle else { return .pending }
+        // While AppKit waits, a repeated Quit joins the pending attempt. Once Needs decision released AppKit, Minga's quit prompt
+        // already asks, so a repeated Quit is cancelled at once instead of holding AppKit in a wait nothing would answer.
+        guard state == .idle else { return appKitIsWaiting ? .pending : .rejected }
         if waitingForFirstFrame {
             state = .awaitingStartup
+            appKitIsWaiting = true
             return .pending
         }
-        return sendQuitRequest(appKitIsWaiting: false)
+        let disposition = sendQuitRequest(appKitIsWaiting: false)
+        appKitIsWaiting = disposition == .pending
+        return disposition
     }
 
     /// The BEAM must not retain a quit request that startup recovery can cancel locally.
@@ -103,7 +110,7 @@ final class ApplicationQuitCoordinator {
 
         guard sendRequest(requestID) else {
             state = .idle
-            if appKitIsWaiting { replyToAppKit(false) }
+            if appKitIsWaiting { finish(approved: false) }
             presentFailure("Minga could not contact the editor core. Quit was cancelled.")
             restoreFocus()
             return .rejected
@@ -120,29 +127,26 @@ final class ApplicationQuitCoordinator {
 
         switch response.outcome {
         case .needsDecision where coreExited:
-            cancel(
-                requestID: response.requestID,
-                connectionID: expectedConnectionID,
-                message: "The editor core exited before a quit decision could be sent. Quit was cancelled."
-            )
+            // The core is already gone, and the unsaved text it asked about went with it, so there is nothing left to decide.
+            state = .idle
+            finish(approved: true)
+            return .approvedTermination
 
         case .needsDecision:
             guard case let .awaitingResponse(activeRequestID, activeConnectionID) = state,
                   activeRequestID == response.requestID,
                   activeConnectionID == expectedConnectionID else { return nil }
             state = .awaitingDecision(requestID: response.requestID, connectionID: expectedConnectionID)
-            presentDecision(response.dirtyCount) { [weak self] decision in
-                self?.resolveDecision(
-                    decision,
-                    requestID: response.requestID,
-                    connectionID: expectedConnectionID
-                )
-            }
+            releaseAppKit()
 
         case .proceeding:
-            guard case let .awaitingResponse(activeRequestID, activeConnectionID) = state,
-                  activeRequestID == response.requestID,
-                  activeConnectionID == expectedConnectionID else { return nil }
+            switch state {
+            case let .awaitingResponse(activeRequestID, activeConnectionID),
+                 let .awaitingDecision(activeRequestID, activeConnectionID):
+                guard activeRequestID == response.requestID, activeConnectionID == expectedConnectionID else { return nil }
+            case .idle, .awaitingStartup, .proceeding:
+                return nil
+            }
             state = .proceeding(requestID: response.requestID, connectionID: expectedConnectionID)
             if coreExited { return coreDidExit() }
 
@@ -171,23 +175,22 @@ final class ApplicationQuitCoordinator {
 
         case .proceeding(_, let expectedConnectionID) where expectedConnectionID == connectionID:
             state = .idle
-            replyToAppKit(true)
+            finish(approved: true)
             return .approvedTermination
 
         case .awaitingResponse where !transportClosed:
             // Process termination and reader delivery use independent queues. Drain the final response before deciding whether quit was approved.
             return .awaitingConfirmation
 
-        case .awaitingResponse(let requestID, let expectedConnectionID),
-             .awaitingDecision(let requestID, let expectedConnectionID):
-            cancel(
-                requestID: requestID,
-                connectionID: expectedConnectionID,
-                message: "The editor core disconnected before it confirmed quit. Quit was cancelled."
-            )
-            return .cancelledTermination
+        case .awaitingResponse(_, let expectedConnectionID) where expectedConnectionID == connectionID,
+             .awaitingDecision(_, let expectedConnectionID) where expectedConnectionID == connectionID:
+            // The core exited before it answered, or while its quit prompt showed. Its unsaved text went with it, so nothing is
+            // left to protect: the quit goes ahead rather than leaving a window that can no longer save or quit.
+            state = .idle
+            finish(approved: true)
+            return .approvedTermination
 
-        case .idle, .proceeding:
+        case .idle, .proceeding, .awaitingResponse, .awaitingDecision:
             return .noPendingQuit
         }
     }
@@ -210,7 +213,7 @@ final class ApplicationQuitCoordinator {
 
         case .proceeding:
             state = .idle
-            replyToAppKit(false)
+            finish(approved: false)
             presentFailure("The editor core restarted before quit completed. Quit was cancelled.")
             restoreFocus()
 
@@ -256,28 +259,24 @@ final class ApplicationQuitCoordinator {
 
     private func cancelDeferredQuit() {
         state = .idle
-        replyToAppKit(false)
+        finish(approved: false)
         restoreFocus()
     }
 
-    private func resolveDecision(
-        _ decision: ApplicationQuitDecision,
-        requestID: UInt32,
-        connectionID expectedConnectionID: UInt64
-    ) {
-        guard case let .awaitingDecision(activeRequestID, activeConnectionID) = state,
-              activeRequestID == requestID,
-              activeConnectionID == expectedConnectionID,
-              connectionID == expectedConnectionID else { return }
+    /// Lets AppKit's run loop go back to normal while the core's quit prompt shows, so the window draws it.
+    private func releaseAppKit() {
+        guard appKitIsWaiting else { return }
+        appKitIsWaiting = false
+        replyToAppKit(false)
+    }
 
-        state = .awaitingResponse(requestID: requestID, connectionID: expectedConnectionID)
-        guard sendDecision(requestID, decision) else {
-            cancel(
-                requestID: requestID,
-                connectionID: expectedConnectionID,
-                message: "Minga could not send the quit decision to the editor core. Quit was cancelled."
-            )
-            return
+    /// Ends the attempt: AppKit gets its reply while it waits; once released, an approved quit quits the application.
+    private func finish(approved: Bool) {
+        if appKitIsWaiting {
+            appKitIsWaiting = false
+            replyToAppKit(approved)
+        } else if approved {
+            quitApplication()
         }
     }
 
@@ -296,15 +295,8 @@ final class ApplicationQuitCoordinator {
 
     private func cancel(requestID: UInt32, connectionID expectedConnectionID: UInt64, message: String?) {
         guard requestMatches(requestID, connectionID: expectedConnectionID) else { return }
-        let shouldDismissDecision: Bool
-        if case .awaitingDecision = state {
-            shouldDismissDecision = true
-        } else {
-            shouldDismissDecision = false
-        }
         state = .idle
-        if shouldDismissDecision { dismissDecision() }
-        replyToAppKit(false)
+        finish(approved: false)
         if let message { presentFailure(message) }
         restoreFocus()
     }

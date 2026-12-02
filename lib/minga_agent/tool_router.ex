@@ -110,14 +110,27 @@ defmodule MingaAgent.ToolRouter do
     :exit, reason -> {:error, {:fork_unavailable, reason}}
   end
 
-  @doc "Commits one complete conditional file mutation at the selected content owner."
+  @doc """
+  Commits one complete conditional file mutation at the selected content owner.
+
+  An open buffer with your unsaved edits holds the mutation until you save it (ADR-0012, decision 4). Options: `on_wait`, called with the buffer's pid when it starts waiting.
+  """
   @spec conditional_mutate(
           context(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [Minga.Buffer.Process.conditional_mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
-  def conditional_mutate(%Context{project_view: %ProjectView{} = view}, path, expected, operation) do
+  def conditional_mutate(context, path, expected, operation, opts \\ [])
+
+  def conditional_mutate(
+        %Context{project_view: %ProjectView{} = view},
+        path,
+        expected,
+        operation,
+        _opts
+      ) do
     with {:ok, logical_path} <- ProjectView.logical_path(view, path) do
       project_view_result(fn ->
         ProjectView.conditional_mutate(view, logical_path, expected, operation)
@@ -125,7 +138,7 @@ defmodule MingaAgent.ToolRouter do
     end
   end
 
-  def conditional_mutate(%Context{fork_store: store} = context, path, expected, operation)
+  def conditional_mutate(%Context{fork_store: store} = context, path, expected, operation, opts)
       when is_pid(store) do
     case claim_owner(context, path) do
       {:ok, {:fork, fork}} ->
@@ -141,7 +154,7 @@ defmodule MingaAgent.ToolRouter do
         conditional_mutate_changeset(changeset, path, expected, operation, context.edit_source)
 
       :not_found ->
-        conditional_mutate_without_fork(context, path, expected, operation)
+        conditional_mutate_without_fork(context, path, expected, operation, opts)
 
       {:error, _} = error ->
         error
@@ -150,26 +163,28 @@ defmodule MingaAgent.ToolRouter do
     :exit, reason -> {:error, {:fork_unavailable, reason}}
   end
 
-  def conditional_mutate(%Context{} = context, path, expected, operation),
-    do: conditional_mutate_without_fork(context, path, expected, operation)
+  def conditional_mutate(%Context{} = context, path, expected, operation, opts),
+    do: conditional_mutate_without_fork(context, path, expected, operation, opts)
 
   @spec conditional_mutate_without_fork(
           context(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [Minga.Buffer.Process.conditional_mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
   defp conditional_mutate_without_fork(
          %Context{changeset: changeset, edit_source: source},
          path,
          expected,
-         operation
+         operation,
+         _opts
        )
        when is_pid(changeset) do
     conditional_mutate_changeset(changeset, path, expected, operation, source)
   end
 
-  defp conditional_mutate_without_fork(%Context{} = context, path, expected, operation) do
+  defp conditional_mutate_without_fork(%Context{} = context, path, expected, operation, opts) do
     case Minga.Buffer.pid_for_file(path) do
       {:ok, buffer} ->
         Minga.Buffer.conditional_mutate(
@@ -177,7 +192,8 @@ defmodule MingaAgent.ToolRouter do
           expected,
           operation,
           {:buffer, path},
-          context.edit_source
+          context.edit_source,
+          opts
         )
 
       :not_found ->

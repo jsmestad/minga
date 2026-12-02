@@ -51,8 +51,6 @@ struct ModalTerminationDeliveryTests {
         var replies: [Bool] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}
@@ -85,8 +83,6 @@ struct ModalTerminationDeliveryTests {
         var events: [String] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in Issue.record("Unexpected quit chooser") },
             replyToAppKit: { replies.append($0) },
             presentFailure: { Issue.record("Unexpected quit failure: \($0)") },
             restoreFocus: {}
@@ -148,8 +144,6 @@ struct ModalTerminationDeliveryTests {
         var replies: [Bool] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}

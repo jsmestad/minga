@@ -176,8 +176,11 @@ defmodule MingaEditor.Commands.Formatting do
       content = Buffer.content(buf)
 
       case TextEdit.apply(content, edits, encoding) do
-        {:ok, new_content} -> commit_formatted_content(buf, expected_version, new_content, :lsp)
-        {:error, _reason} -> {:error, :invalid_edits}
+        {:ok, new_content} ->
+          commit_formatted_content(buf, expected_version, new_content, :formatter)
+
+        {:error, _reason} ->
+          {:error, :invalid_edits}
       end
     end)
   end

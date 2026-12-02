@@ -203,6 +203,43 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     refute modeline(ctx) =~ "Minga working"
   end
 
+  # The Session answers the send directly, but its events reach the Editor through Ingest, so the
+  # error event can arrive after the answer, while the kept draft is being saved again. With
+  # nothing queued, the error has nothing to recall, so the refusal must stay the one line shown.
+  test "the refusal stays on screen when the Session's error arrives while the draft is saving",
+       %{editor_ctx: ctx, session: session, root: root} do
+    cold(root)
+    send_keys_sync(ctx, "first<Esc><CR>")
+    assert_receive {:counting, counting}, 5_000
+    await_working(ctx)
+
+    ingest = editor_state(ctx).agent_connection.agent_ingest
+    :ok = :sys.suspend(ingest)
+    send(counting, {:fail, :apple_count_timeout})
+
+    eventually(ctx, "expected the refusal to be shown", fn _state ->
+      minibuffer(ctx) =~ "did not finish counting"
+    end)
+
+    # The kept draft is saved again; holding the Session keeps that save out.
+    :ok = :sys.suspend(session)
+
+    eventually(ctx, "expected the kept draft to be saving", fn state ->
+      match?(%{request: {:saving, _, _, _, _}}, state.workspace.agent_ui.draft_save)
+    end)
+
+    :ok = :sys.resume(ingest)
+
+    eventually(ctx, "expected the Session's error to reach the Editor", fn state ->
+      MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state).error != nil
+    end)
+
+    :ok = :sys.resume(session)
+
+    assert minibuffer(ctx) =~ "did not finish counting"
+    assert prompt(ctx) == "first"
+  end
+
   # A changed instructions file is a prefix the provider has not counted yet.
   defp cold(root) do
     File.write!(

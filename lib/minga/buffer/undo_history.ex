@@ -4,7 +4,7 @@ defmodule Minga.Buffer.UndoHistory do
 
   Every change to the document is recorded in a `Minga.Buffer.Provenance` value, which knows the author of every byte and keeps deleted text as tombstones. This module decides which history group each change belongs to:
 
-  * **Yours.** Edits from you (`:user`), from a language server or formatter you invoked (`:lsp`), and from swap recovery (`:recovery`) form your undo stack. Rapid edits from the same source coalesce into one group within `coalesce_ms/0`. The stack keeps your last 1000 groups; an older group becomes permanent text that keeps its author.
+  * **Yours.** Edits from you (`:user`), from a language server you invoked (`:lsp`), from format on save or a format command (`:formatter`), from a save's whitespace transforms (`:save_transform`), and from swap recovery (`:recovery`) form your undo stack. Rapid edits from the same source coalesce into one group within `coalesce_ms/0`. The stack keeps your last 1000 groups; an older group becomes permanent text that keeps its author.
   * **Minga's.** Each step of a Minga task (an author key, `Minga.Buffer.Author.key/0`) is its own group, never coalesced with another step or task and never evicted. An agent edit without a task (`:agent`) is a group of its own, written by `{:minga, :untasked}` and named `{:untasked, n}`; the last 1000 such groups stay revertable, and an older one becomes permanent text that keeps that author. Before it does, any undo or redo step of yours it blocks leaves your stacks, with everything below it, so no flip can rebuild text that never existed. Minga's groups never enter your stacks.
 
   `undo/3` and `redo/3` move only your groups. They find a group's text by its runs, not by byte offsets, so they stay exact when Minga edited above, below, or inside your text since. When flipping your group would change text that a later Minga step rewrote, they change nothing and return `{:blocked, {:overlaps, minga_group}}`. Minga's edits never clear your redo stack.
@@ -12,6 +12,8 @@ defmodule Minga.Buffer.UndoHistory do
   Who wrote each byte follows the text only where an alignment proves it unchanged: line and word trims, the word comparison's equal segments, and lines unique on both sides. Anything else is part of the change, so unchanged text inside one long line past the word budget, or inside an unpaired span with no unique line, is credited to the writer; exact text and exact rejects come first. A single deletion inside a run of identical text takes another author's copy first. The slider's unit is the grapheme cluster as Unicode defines it (UAX #29, as `String.graphemes/1` segments): both ends of the deletion stay cluster boundaries, so a flag, a conjoining jamo syllable, a ZWJ sequence or a letter with its marks is never split. It segments a window bounded by line breaks within a fixed distance, so its cost stays linear; without such bounds the deletion stays where the patch put it. The changes the history records (trims, word tokens, anchored spans and one-pass batches) also start and end on cluster boundaries, and every recorded run boundary is a cut between code points, so a revert never leaves part of a cluster that never existed.
 
   A step's group takes a new edit only when nothing changed the document and no group was opened since its last edit; otherwise the step continues in a new group under the same key. Every dependency between groups then points from an older group to a newer one: a later group that rewrote a group's text, or a group that edited inside a Minga group's replacement (text a step wrote in place of other text).
+
+  A reject (`reject_review/5`, `reject_task/4` and `undo_agent_session/3`) also takes out whitespace that a `:formatter` or `:save_transform` group of yours wrote inside the rejected steps' text after them, so the text from before Minga comes back even when it was reformatted since (ADR-0012 decision 11; see `Minga.Buffer.Provenance.drop_layout/4`). Your typed text, and anything else those groups wrote, survives as usual. The sources live in your undo stack, so this holds until your edits leave it, at the latest when the file is reopened.
 
   `reject_task/4` reverts all of a task's steps or nothing. A newer task that rewrote its text or a later edit inside one of its replacements can refuse the operation. `undo_agent_session/3` instead selects a jointly exact set. A user group can leave the undo stack only if none of its text is visible and reverting it with the selected steps does not revive text the user deleted. When several otherwise safe choices conflict in combination, all steps that require a contributor stay. Steps independent of the conflict can still revert.
 
@@ -56,7 +58,9 @@ defmodule Minga.Buffer.UndoHistory do
   # Deleted text kept as tombstones past which compaction is asked for even under the run budget.
   @dead_text_budget 64 * 1024 * 1024
   @coalesce_ms 300
-  @your_sources [:user, :lsp, :recovery]
+  @your_sources [:user, :lsp, :formatter, :save_transform, :recovery]
+  # Your edits whose whitespace inside Minga's change goes out when that change is rejected (ADR-0012 decision 11).
+  @layout_sources [:formatter, :save_transform]
 
   @type edit_source :: EditSource.undo_source()
   @type version :: non_neg_integer()
@@ -1407,7 +1411,7 @@ defmodule Minga.Buffer.UndoHistory do
     yours = for group <- groups, Provenance.group_key(history.provenance, group) == nil, do: group
 
     with {:ok, document, first, provenance} <-
-           Provenance.revert_all(history.provenance, groups, walk.document) do
+           revert_with_layout(history, groups, walk.document) do
       dropped = Enum.map(yours, &group_offset(provenance, &1))
 
       history =
@@ -2319,9 +2323,9 @@ defmodule Minga.Buffer.UndoHistory do
   def preview_review(%__MODULE__{next_tick: revision} = history, {revision, units}, document) do
     groups = Enum.flat_map(units, &elem(&1, 1))
 
-    with :ok <- review_allowed(history.provenance, groups, :reject),
+    with :ok <- review_allowed(history, groups, :reject),
          {:ok, reverted, _first, _provenance} <-
-           Provenance.revert_all(history.provenance, groups, document, true) do
+           revert_with_layout(history, groups, document, true) do
       {:ok, reverted}
     end
   end
@@ -2344,9 +2348,9 @@ defmodule Minga.Buffer.UndoHistory do
       ) do
     groups = Enum.flat_map(units, &elem(&1, 1))
 
-    with :ok <- review_allowed(history.provenance, groups, :reject),
+    with :ok <- review_allowed(history, groups, :reject),
          {:ok, reverted, first, provenance} <-
-           Provenance.revert_all(history.provenance, groups, document, preserve_cursor?) do
+           revert_with_layout(history, groups, document, preserve_cursor?) do
       remaining = forget_groups(history, groups)
       {version, tick, remaining} = settle_review_reject(remaining, units)
 
@@ -2380,7 +2384,7 @@ defmodule Minga.Buffer.UndoHistory do
           | {:error, review_error() | :review_capacity}
   def restore_review(%__MODULE__{} = history, {:rejected, id}, %Document{} = document) do
     with {:ok, {task, groups, expected}} <- fetch_rejected(history, id),
-         :ok <- review_allowed(history.provenance, groups, :restore),
+         :ok <- review_allowed(history, groups, :restore),
          :ok <- retained_review_coverage(history.provenance, groups, document, expected),
          :ok <- restored_queue_capacity(history, task, groups),
          {:ok, reapplied, first, provenance} <-
@@ -2393,10 +2397,9 @@ defmodule Minga.Buffer.UndoHistory do
     end
   end
 
-  @spec review_allowed(Provenance.t(), [Provenance.group_id()], :reject | :restore) ::
-          :ok | blocked()
-  defp review_allowed(provenance, groups, direction) do
-    case Provenance.review_conflict(provenance, groups, direction) do
+  @spec review_allowed(t(), [Provenance.group_id()], :reject | :restore) :: :ok | blocked()
+  defp review_allowed(history, groups, direction) do
+    case Provenance.review_conflict(history.provenance, groups, direction, layout_groups(history)) do
       nil -> :ok
       key -> {:blocked, {:overlaps, key}}
     end
@@ -2670,7 +2673,7 @@ defmodule Minga.Buffer.UndoHistory do
     groups = Enum.map(steps, &elem(&1, 0)) ++ yours
 
     with {:ok, reverted, first, provenance} <-
-           Provenance.revert_all(history.provenance, groups, document) do
+           revert_with_layout(history, groups, document) do
       # Where your dropped edits were, located in the reverted document before they are forgotten.
       dropped = Enum.map(yours, &group_offset(provenance, &1))
       provenance = Provenance.discard_all(provenance, groups)
@@ -2691,6 +2694,34 @@ defmodule Minga.Buffer.UndoHistory do
       document = place_cursor(reverted, first, Document.cursor(document))
       {:ok, Restore.new(version, document, :agent), rest, length(steps), dropped}
     end
+  end
+
+  # Reverts groups in one pass, first taking out the whitespace your formatter or save transforms wrote inside the
+  # reverting Minga steps' text after them (ADR-0012 decision 11). Your groups in `groups` revert whole as before.
+  @spec revert_with_layout(t(), [Provenance.group_id()], Document.t(), boolean()) ::
+          {:ok, Document.t(), non_neg_integer() | nil, Provenance.t()}
+          | {:error, UndoPatch.apply_error()}
+  defp revert_with_layout(history, groups, document, preserve_cursor? \\ false) do
+    reverting = MapSet.new(groups)
+    targets = Enum.reject(groups, &(Provenance.group_author(history.provenance, &1) == :you))
+
+    layout = MapSet.reject(layout_groups(history), &MapSet.member?(reverting, &1))
+
+    with {:ok, document, dropped, provenance} <-
+           Provenance.drop_layout(history.provenance, targets, layout, document),
+         {:ok, reverted, first, provenance} <-
+           Provenance.revert_all(provenance, groups, document, preserve_cursor?) do
+      {:ok, reverted, first || dropped, provenance}
+    end
+  end
+
+  # Your groups from a formatter or a save transform that are still in your undo stack.
+  @spec layout_groups(t()) :: MapSet.t(Provenance.group_id())
+  defp layout_groups(history) do
+    for %Entry{source: source, group: group} <- history.undo_entries,
+        source in @layout_sources,
+        into: MapSet.new(),
+        do: group
   end
 
   # A task that started after this one and rewrote its text blocks the revert, as Minga's later steps block your undo.

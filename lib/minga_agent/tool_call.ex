@@ -156,6 +156,23 @@ defmodule MingaAgent.ToolCall do
       when status in [:complete, :denied, :cancelled, :error],
       do: tc
 
+  @doc """
+  Marks a running call the user stopped with the result it ends with, for a call whose outcome is certain: a file edit dropped while it waited for the user to save was never made.
+  """
+  @spec stop(t(), String.t()) :: t()
+  def stop(%__MODULE__{status: :running} = tc, result) when is_binary(result) do
+    %{
+      tc
+      | status: :cancelled,
+        terminal_reason: nil,
+        result: result,
+        is_error: true,
+        duration_ms: terminal_duration(tc, :cancelled, nil)
+    }
+  end
+
+  def stop(%__MODULE__{} = tc, _result), do: stop(tc)
+
   defp stopped_text(""), do: "stopped"
   defp stopped_text(partial), do: "stopped\n\n" <> partial
 

@@ -13,6 +13,7 @@ defmodule Minga.Buffer.State do
   alias Minga.Buffer.SaveState
   alias Minga.Buffer.Syntax
   alias Minga.Buffer.State.LocalPersistence
+  alias Minga.Buffer.State.MingaWaits
   alias Minga.Buffer.State.Swap, as: SwapState
   alias Minga.Buffer.UndoHistory
   alias Minga.Core.Decorations
@@ -71,6 +72,7 @@ defmodule Minga.Buffer.State do
             options: %{},
             explicit_options: MapSet.new(),
             swap: %SwapState{},
+            minga_waits: %MingaWaits{},
             auto_save_timer: nil,
             auto_save_token: nil,
             compaction_scheduled: false,
@@ -124,6 +126,7 @@ defmodule Minga.Buffer.State do
           options: %{atom() => term()},
           explicit_options: MapSet.t(atom()),
           swap: SwapState.t(),
+          minga_waits: MingaWaits.t(),
           auto_save_timer: reference() | nil,
           auto_save_token: reference() | nil,
           compaction_scheduled: boolean(),

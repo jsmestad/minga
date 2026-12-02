@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/viewport"
@@ -36,8 +37,12 @@ type Model struct {
 	height int
 	out    chan<- []byte
 	done   <-chan struct{}
+	// farewell records that the BEAM ended the session in order (renderer_shutdown), so the process says
+	// goodbye after the terminal is restored. Every copy of the model shares it.
+	farewell *atomic.Bool
 	// capabilities is what this frontend knows about its host terminal. It drives the frontend's fallbacks and is what the BEAM is told.
 	capabilities terminal.Capabilities
+	colorProfile colorprofile.Profile
 	// reportedCapabilities is the value the BEAM was last told, so an unchanged value is not sent again.
 	reportedCapabilities terminal.Capabilities
 	// termcapQueries are the terminfo capabilities Init asks the terminal for. They are set from the environment,
@@ -259,6 +264,7 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 		transcript:                     newResidentTranscript(),
 		transcriptRenderer:             newAgentTranscriptRenderer(),
 		now:                            time.Now,
+		farewell:                       &atomic.Bool{},
 	}
 	// Seed the layout so the first mouse event lands in the correct
 	// region before the first BEAM frame arrives.
@@ -266,6 +272,12 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 	m.reportedGrid = m.layout.gridSize()
 	m.viewport.SetHeight(m.layout.body.Height)
 	return m
+}
+
+// FarewellRequested reports whether the BEAM ended the session in order, so the farewell is printed
+// after Bubble Tea restores the terminal and stays in the scrollback.
+func (m Model) FarewellRequested() bool {
+	return m.farewell != nil && m.farewell.Load()
 }
 
 // ReadyPacket reports the initial primary grid, before any BEAM chrome arrives.
@@ -379,6 +391,7 @@ func (m *Model) observeTerminal(msg tea.Msg) {
 	case tea.KeyboardEnhancementsMsg:
 		m.capabilities.Resolve(generated.TerminalFeatureKittyKeyboard, msg.SupportsKeyDisambiguation())
 	case tea.ColorProfileMsg:
+		m.colorProfile = msg.Profile
 		m.capabilities.Resolve(generated.TerminalFeatureTrueColor, msg.Profile == colorprofile.TrueColor)
 	case tea.ModeReportMsg:
 		// A mode the terminal knows but has permanently off cannot be used, so it counts as absent.
@@ -415,11 +428,17 @@ func agentAnimationTick() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	msg = normalizeTerminalInput(msg)
 	m.pendingClipboard = ""
+	previousProfile := m.colorProfile
 	m.observeTerminal(msg)
 	m.endFoldMotionForInput(msg)
 	var cmd tea.Cmd
 	transitionNow := time.Time{}
 	switch msg := msg.(type) {
+	case tea.ColorProfileMsg:
+		if previousProfile != colorprofile.Unknown && previousProfile != m.colorProfile {
+			// Bubble Tea compares cells before mapping their colors, so an unchanged cell still needs repainting.
+			cmd = tea.ClearScreen
+		}
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -930,8 +949,10 @@ func (m Model) View() tea.View {
 	view.ReportFocus = true
 	view.MouseMode = tea.MouseModeAllMotion
 	view.WindowTitle = m.title
-	view.BackgroundColor = m.editorBackground()
-	view.ForegroundColor = m.palette().Text()
+	if m.colorProfile == colorprofile.TrueColor {
+		view.BackgroundColor = m.editorBackground()
+		view.ForegroundColor = m.palette().Text()
+	}
 	view.OnMouse = onMouse
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.
@@ -1117,6 +1138,9 @@ func (m *Model) applyCommands(commands []protocol.Command) tea.Cmd {
 			// exit. Quitting lets Bubble Tea restore the terminal; any open
 			// transaction is abandoned with the session.
 			m.staging = nil
+			if m.farewell != nil {
+				m.farewell.Store(true)
+			}
 			cmds = append(cmds, tea.Quit)
 		case protocol.CommandNoop:
 			// Sized-but-ignored compatibility commands, such as font setup, can arrive out of band during startup. They do not mutate the Go TUI and should not be treated as frame-transaction violations.

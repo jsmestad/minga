@@ -221,7 +221,7 @@ Use the archive that matches your OS and CPU. The launcher maps `--cookie-file`,
 
 ## Marketing site and staging previews (Cloudflare Workers Static Assets)
 
-The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated by `python3 scripts/check_site_links.py _site --expect-noindex`. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` builds and checks pull requests that touch those inputs, and it attaches the built bundle to PR and standalone workflow runs for preview. To deploy the site and ExDoc, run **Site & Docs Preview** on `main` and supply the tag of the published rolling release. This builds both from the release's exact commit. The release must still match the Homebrew tap at deploy time, so a late retry cannot roll the site back.
+The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated for valid links and search indexability by `python3 scripts/check_site_links.py _site`. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` builds and checks pull requests that touch those inputs, and it attaches the built bundle to PR and standalone workflow runs for preview. To deploy the site and ExDoc, run **Site & Docs Preview** on `main` and supply the tag of the published rolling release. This builds both from the release's exact commit. The release must still match the Homebrew tap at deploy time, so a late retry cannot roll the site back.
 
 ```bash
 gh workflow run site.yml --ref main -f release_tag="$RELEASE_TAG"
@@ -235,12 +235,11 @@ Do not connect `getminga/minga` directly to Cloudflare's Git build UI, because C
 2. Create the `cloudflare-docs` environment in `getminga/minga` and restrict deployments to `main`. Add `CLOUDFLARE_DOCS_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as environment secrets. Revoke the old repository-scoped preview token if it can deploy the production Worker.
 3. The first release deployment (`wrangler deploy`) creates the `mingacode-site` Worker automatically; no manual dashboard app creation is needed.
 
-Until v0.1.0 launches, Cloudflare Workers deployments stay on `*.workers.dev` with crawler opt-out enforced in `site/_headers` (`X-Robots-Tag: noindex, nofollow`), `site/robots.txt` (`Disallow: /`), and `<meta name="robots" content="noindex, nofollow">` in site HTML.
+The site is open to search engines: `site/robots.txt` allows crawling and points at `https://mingacode.dev/sitemap.xml`, and no header or page asks crawlers to skip it. Until the cutover below attaches `mingacode.dev`, Cloudflare Workers deployments are served on `*.workers.dev`.
 
 ### v0.1.0 launch cutover checklist (`mingacode.dev`)
 
 Perform this cutover only after explicit v0.1.0 release approval and publication:
 
 1. Attach `mingacode.dev` as the primary custom domain on the `mingacode-site` Worker, configure `mingacode.com` to 301-redirect to `https://mingacode.dev/` (preserving path), and verify TLS issuance on both domains.
-2. Remove `X-Robots-Tag: noindex, nofollow` from `site/_headers`, remove `<meta name="robots" content="noindex, nofollow">` from `site/` HTML pages, update `site/robots.txt` to allow crawling, and drop `--expect-noindex` from `.github/workflows/site.yml`.
-3. Verify `https://mingacode.dev/`, `https://mingacode.dev/docs/`, and legacy redirects (`/getting-started.html` and `/docs/getting-started.html` -> `/getting-started`) return expected status codes and assets.
+2. Verify `https://mingacode.dev/`, `https://mingacode.dev/docs/`, and legacy redirects (`/getting-started.html` and `/docs/getting-started.html` -> `/getting-started`) return expected status codes and assets.

@@ -291,7 +291,8 @@ defmodule Minga.Buffer.BufferChangedEventTest do
         # An agent edit is not yours, so it never enters your undo stack.
         {EditSource.agent(self(), "edit-1"), nil},
         {EditSource.lsp(:elixir_ls), :lsp},
-        {EditSource.formatter(), :lsp},
+        {EditSource.formatter(), :formatter},
+        {EditSource.save_transform(), :save_transform},
         {EditSource.unknown(), :user}
       ]
 

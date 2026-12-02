@@ -30,6 +30,26 @@ defmodule MingaEditor.Commands.FormattingLSPTest do
     assert operation.encoding == :utf16
   end
 
+  test "a language server's formatting edits are recorded under the formatter source" do
+    buffer = start_supervised!({BufferProcess, content: "a(x,y)\n"}, id: make_ref())
+
+    edits = [
+      %{
+        "range" => %{
+          "start" => %{"line" => 0, "character" => 4},
+          "end" => %{"line" => 0, "character" => 4}
+        },
+        "newText" => " "
+      }
+    ]
+
+    assert {:ok, _version} =
+             Formatting.apply_lsp_edits(buffer, edits, BufferProcess.version(buffer), :utf8)
+
+    assert BufferProcess.content(buffer) == "a(x, y)\n"
+    assert BufferProcess.last_undo_source(buffer) == :formatter
+  end
+
   test "format_for_save tracks continuation" do
     state = base_state()
     buffer = state.workspace.buffers.active

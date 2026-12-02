@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/port"
@@ -100,6 +101,8 @@ func renderStoryboardTranscript(t *testing.T, transcript storyboardTranscript) (
 	t.Helper()
 	// A storyboard frame is a resting state, so a fold change in it shows as committed, not mid-reveal.
 	model := withoutMotion(New(uint16(transcript.Cols), uint16(transcript.Rows), nil))
+	updated, _ := model.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	model = updated.(Model)
 	var warnings []string
 	warn := func(_ byte, text string) { warnings = append(warnings, text) }
 	for i, encoded := range transcript.Packets {
