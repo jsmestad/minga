@@ -560,14 +560,14 @@ defmodule Minga.MixProject do
     [
       "app.assemble": build_task(Mix.Tasks.App.Assemble, ~w(mix/tasks/app.assemble.ex)),
       codegen: [
-        "deps.loadpaths",
+        &load_toml/1,
         build_task(
           Mix.Tasks.Codegen,
           protocol ++ language ++ ~w(mix/design_token_generator.ex mix/tasks/codegen.ex)
         )
       ],
       "protocol.gen": [
-        "deps.loadpaths",
+        &load_toml/1,
         build_task(Mix.Tasks.Protocol.Gen, protocol ++ ~w(mix/tasks/protocol.gen.ex))
       ],
       "language_aliases.gen":
@@ -605,6 +605,25 @@ defmodule Minga.MixProject do
           dialyzer ++ ~w(mix/tasks/dialyzer.incremental.clean.ex)
         )
     ]
+  end
+
+  # The generators need only the toml dependency, and it must be loadable before their files are required.
+  # Plain `deps.loadpaths` would compile every dependency, which costs minutes in a fresh checkout.
+  # So this loads the fetched deps' paths without compiling them (the lock is still checked),
+  # then compiles toml alone if it has not been built.
+  # Both tasks are re-enabled so a later compile in the same Mix run, as in `mix app.assemble`, still builds every dep.
+  defp load_toml(_args) do
+    if not Code.ensure_loaded?(Toml) do
+      run_reenabled("deps.loadpaths", ["--no-compile", "--no-listeners"])
+      if not Code.ensure_loaded?(Toml), do: run_reenabled("deps.compile", ["toml"])
+    end
+
+    :ok
+  end
+
+  defp run_reenabled(task, args) do
+    Mix.Task.run(task, args)
+    Mix.Task.reenable(task)
   end
 
   defp build_task(module, paths) do
