@@ -6,14 +6,14 @@
 
 Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own project copy, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
 
-`run` plays scripts. A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
+`run` plays scripts. A script is one JSON object per line; blank lines and lines starting with `#` are comments. The `quit` action asks the app to quit as ⌘Q does. If Minga prompts for a decision, later actions can capture and answer the prompt. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
 
     {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
         Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. quit asks the app to quit as ⌘Q does; when something is at stake Minga's quit prompt shows, and the actions after quit can capture and answer it. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
 
