@@ -66,6 +66,7 @@ defmodule MingaEditor.Session.Recovery do
     :session_enabled?,
     :swap_scope,
     :startup_identity,
+    project_root: nil,
     events_registry: Minga.Events.default_registry()
   ]
 
@@ -76,6 +77,7 @@ defmodule MingaEditor.Session.Recovery do
           session_enabled?: boolean(),
           swap_scope: swap_scope(),
           startup_identity: startup_identity(),
+          project_root: String.t() | nil,
           events_registry: Minga.Events.registry()
         }
 
@@ -91,6 +93,7 @@ defmodule MingaEditor.Session.Recovery do
       session_enabled?: session_enabled?,
       swap_scope: swap_scope(state),
       startup_identity: startup_identity(state),
+      project_root: WorkspaceState.project_root(state.workspace),
       events_registry: state.extension_surfaces.events_registry
     }
 
@@ -256,8 +259,23 @@ defmodule MingaEditor.Session.Recovery do
     do: Session.lost_review_marks(Keyword.put(opts, :scope, scope))
 
   # The project's index of files with unreviewed Minga changes, so the review and the modeline list unopened files.
+  # An editor started on a file inside a project indexes that project too, through the workspace's root.
   @spec start_review_index(t()) :: :ok
-  defp start_review_index(%__MODULE__{swap_enabled?: true, swap_scope: {:project, root}} = effect) do
+  defp start_review_index(%__MODULE__{swap_enabled?: true} = effect) do
+    case review_root(effect) do
+      root when is_binary(root) -> start_review_index(effect, root)
+      nil -> :ok
+    end
+  end
+
+  defp start_review_index(%__MODULE__{}), do: :ok
+
+  @spec review_root(t()) :: String.t() | nil
+  defp review_root(%__MODULE__{swap_scope: {:project, root}}), do: root
+  defp review_root(%__MODULE__{project_root: root}), do: root
+
+  @spec start_review_index(t(), String.t()) :: :ok
+  defp start_review_index(effect, root) do
     case ReviewIndex.ensure_started(root,
            swap_opts: effect.swap_opts,
            events_registry: effect.events_registry
@@ -278,8 +296,6 @@ defmodule MingaEditor.Session.Recovery do
         "Could not list the files with unreviewed changes: #{inspect(reason)}"
       )
   end
-
-  defp start_review_index(%__MODULE__{}), do: :ok
 
   @spec waiting_projects(t(), Session.Swap.Recovery.scope() | nil) :: [Session.waiting_project()]
   defp waiting_projects(%__MODULE__{swap_enabled?: false}, _scope), do: []

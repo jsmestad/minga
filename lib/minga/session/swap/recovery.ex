@@ -362,6 +362,11 @@ defmodule Minga.Session.Swap.Recovery do
     end
   end
 
+  @doc "Whether `path` is inside the project at `root`, both resolved through symlinks, as a `{:project, root}` scope decides."
+  @spec in_project?(String.t(), String.t()) :: boolean()
+  def in_project?(path, root) when is_binary(path) and is_binary(root),
+    do: in_scope?(path, {:project, root})
+
   @spec unreviewed_path({String.t(), {Swap.metadata(), binary()}}) :: [String.t()]
   defp unreviewed_path({path, {meta, _no_text}}),
     do: if(unreviewed_meta?(meta), do: [path], else: [])

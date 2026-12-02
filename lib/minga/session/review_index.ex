@@ -2,7 +2,7 @@ defmodule Minga.Session.ReviewIndex do
   @moduledoc """
   Lists, for one project, the files that hold unreviewed Minga changes, so the review and the modeline's count include files nobody has opened since a restart.
 
-  One index runs per project root, under `Minga.Session.ReviewIndex.Supervisor`. It is derived and never the authority: the review records in the session store decide (`Minga.Session.Swap.Recovery.unreviewed_files/1`), the index is rebuilt from them when it starts, and it reads one file's records again after each `:buffer_saved` and `:buffer_review_changed` event for a file in its project. A buffer writes its record before it publishes either event, so the index reads what the event announced.
+  One index runs per project root, under `Minga.Session.ReviewIndex.Supervisor`. It is derived and never the authority: the review records in the session store decide (`Minga.Session.Swap.Recovery.unreviewed_files/1`), the index is rebuilt from them when it starts, and it reads one file's records again after each `:buffer_saved`, `:buffer_review_changed` and `:content_replaced` event for a file in its project, and every listed file's after a `:buffer_path_changed`. A buffer writes its record before it publishes either event, so the index reads what the event announced.
 
   Reads never wait on the index process: the list lives in an ETS table the index owns, found through `Minga.Session.ReviewIndex.Registry`. `files/2` and `count/2` read it from any process, so a renderer or a picker source can call them on every frame or keystroke. Each change to the list is announced as `:review_index_changed` with a `Minga.Session.ReviewIndex.ChangedEvent`, so a reader can redraw.
 
@@ -129,6 +129,10 @@ defmodule Minga.Session.ReviewIndex do
         :ok = Events.subscribe(:buffer_saved, events_registry)
         :ok = Events.subscribe(:buffer_review_changed, events_registry)
 
+        # A reload from disk rewrites the record without a save, and a rename moves it away from the old path.
+        :ok = Events.subscribe(:content_replaced, events_registry)
+        :ok = Events.subscribe(:buffer_path_changed, events_registry)
+
         state = %{
           root: root,
           table: table,
@@ -146,8 +150,15 @@ defmodule Minga.Session.ReviewIndex do
 
   @impl true
   def handle_info({:minga_event, topic, %Events.BufferEvent{path: path}}, state)
-      when topic in [:buffer_saved, :buffer_review_changed] and is_binary(path) do
-    {:noreply, refresh(state, Path.expand(path))}
+      when topic in [:buffer_saved, :buffer_review_changed, :content_replaced] and is_binary(path) do
+    {:noreply, refresh(state, path)}
+  end
+
+  # The event names only the new path, so every listed file is read again: the old one may have lost its record.
+  def handle_info({:minga_event, :buffer_path_changed, %Events.BufferEvent{path: path}}, state)
+      when is_binary(path) do
+    listed = :ets.select(state.table, [{{:"$1"}, [], [:"$1"]}])
+    {:noreply, Enum.reduce([path | listed], state, &refresh(&2, &1))}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -164,7 +175,7 @@ defmodule Minga.Session.ReviewIndex do
 
   @spec refresh(state(), String.t()) :: state()
   defp refresh(state, path) do
-    if inside?(path, state.root),
+    if Recovery.in_project?(path, state.root),
       do: update(state, path, Recovery.unreviewed_file?(path, state.swap_opts))
 
     state
@@ -185,9 +196,6 @@ defmodule Minga.Session.ReviewIndex do
         :ok
     end
   end
-
-  @spec inside?(String.t(), String.t()) :: boolean()
-  defp inside?(path, root), do: String.starts_with?(path, String.trim_trailing(root, "/") <> "/")
 
   @spec announce(state()) :: :ok
   defp announce(state) do

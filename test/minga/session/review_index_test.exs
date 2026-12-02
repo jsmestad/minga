@@ -81,6 +81,50 @@ defmodule Minga.Session.ReviewIndexTest do
     assert ReviewIndex.files(ctx.project, ctx.opts) == []
   end
 
+  test "follows events for a project reached through a symlink", ctx do
+    link = Path.join(Path.dirname(ctx.project), "linked")
+    File.ln_s!(ctx.project, link)
+    file = Path.join(ctx.project, "edited.ex")
+    linked_file = Path.join(link, "edited.ex")
+
+    # The editor opened the project by its real path; the buffer names the file through the link.
+    {:ok, index} = ReviewIndex.ensure_started(ctx.project, ctx.opts)
+    record(ctx.swap_dir, linked_file, true)
+    :ok = Events.broadcast(:buffer_saved, buffer_event(linked_file), ctx.events)
+    _ = :sys.get_state(index)
+
+    assert ReviewIndex.files(ctx.project, ctx.opts) == [linked_file]
+    refute file in ReviewIndex.files(ctx.project, ctx.opts)
+  end
+
+  test "drops a file whose reload from disk left nothing unreviewed", ctx do
+    file = Path.join(ctx.project, "reloaded.ex")
+    record(ctx.swap_dir, file, true)
+    {:ok, index} = ReviewIndex.ensure_started(ctx.project, ctx.opts)
+    assert ReviewIndex.files(ctx.project, ctx.opts) == [file]
+
+    record(ctx.swap_dir, file, false)
+    :ok = Events.broadcast(:content_replaced, buffer_event(file), ctx.events)
+    _ = :sys.get_state(index)
+
+    assert ReviewIndex.files(ctx.project, ctx.opts) == []
+  end
+
+  test "a rename lists the new path and drops the old one", ctx do
+    old = Path.join(ctx.project, "old.ex")
+    new = Path.join(ctx.project, "new.ex")
+    record(ctx.swap_dir, old, true)
+    {:ok, index} = ReviewIndex.ensure_started(ctx.project, ctx.opts)
+
+    # The buffer moved its record to the new path before announcing the move.
+    File.rm!(Swap.swap_path(old, swap_dir: ctx.swap_dir, os_pid: 99_999))
+    record(ctx.swap_dir, new, true)
+    :ok = Events.broadcast(:buffer_path_changed, buffer_event(new), ctx.events)
+    _ = :sys.get_state(index)
+
+    assert ReviewIndex.files(ctx.project, ctx.opts) == [new]
+  end
+
   defp buffer_event(path), do: %Events.BufferEvent{buffer: self(), path: path}
 
   defp record(swap_dir, file, unreviewed?) do

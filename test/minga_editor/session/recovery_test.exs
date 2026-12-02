@@ -253,6 +253,18 @@ defmodule MingaEditor.Session.RecoveryTest do
       assert ReviewIndex.files(ctx.there.root) == []
     end
 
+    test "an editor started on a file inside a project indexes that project too", ctx do
+      unopened = Path.join(ctx.here.root, "unopened.txt")
+      File.write!(unopened, "minga wrote this")
+      unrestorable_review(ctx.swap_dir, unopened)
+      buffer = start_supervised!({Minga.Buffer.Process, file_path: ctx.here.file})
+
+      effect = %{effect(ctx, :startup_buffers, [buffer]) | project_root: ctx.here.root}
+      assert {:ok, _resume} = Recovery.run(effect)
+
+      assert ReviewIndex.files(ctx.here.root) == [unopened]
+    end
+
     test "the saved session and the unsaved text arrive together", ctx do
       session_opts = [
         session_dir: Path.join(ctx.swap_dir, "sessions"),
