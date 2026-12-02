@@ -1,6 +1,4 @@
-# Pre-launch staging: remove X-Robots-Tag at v0.1.0 launch cutover to mingacode.dev.
 /*
-  X-Robots-Tag: noindex, nofollow
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
 
