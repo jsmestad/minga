@@ -111,16 +111,25 @@ defmodule MingaAgent.ProjectView.SymlinkBufferOwnerTest do
     assert Fork.content(BufferForkStore.get(store, ctx.real_path)) == "saved\nvia fork\n"
     assert Buffer.content(buffer) == "saved\nunsaved\n"
 
-    buffer_context = Context.new(project_root: ctx.root, artifact_store: artifact_store)
+    test_pid = self()
 
-    # Only the buffer knows about your unsaved edit, so this refusal shows the call reached it.
-    assert {:error, refusal} = edit_unsaved(buffer_context, "via buffer")
-    assert refusal =~ "has unsaved edits from the user"
+    buffer_context =
+      Context.new(
+        project_root: ctx.root,
+        artifact_store: artifact_store,
+        metadata: %{
+          save_wait_callback: fn path, owner -> send(test_pid, {:waiting, path, owner}) end
+        }
+      )
+
+    edit = Task.async(fn -> edit_unsaved(buffer_context, "via buffer") end)
+    assert_receive {:waiting, "lib/real.ex", ^buffer}
     assert Buffer.content(buffer) == "saved\nunsaved\n"
+    assert File.read!(ctx.real_path) == "saved\n"
 
     # Once saved, the edit goes through the buffer to the real file, and the link stays a link.
     assert :ok = Buffer.save(buffer)
-    assert {:ok, _} = edit_unsaved(buffer_context, "via buffer")
+    assert {:ok, _} = Task.await(edit)
     assert Buffer.content(buffer) == "saved\nvia buffer\n"
     assert File.read!(ctx.real_path) == "saved\nvia buffer\n"
     assert {:ok, _target} = File.read_link(Path.join(ctx.root, "lib/link.ex"))
