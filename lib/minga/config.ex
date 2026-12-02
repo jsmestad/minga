@@ -288,7 +288,9 @@ defmodule Minga.Config do
     agent_notify_on:
       "Minga alerts only when a task starts needing you while it is in the background; :agent_notify_terminal turns on the terminal's alert.",
     agent_notify_debounce:
-      "Minga alerts once when a task starts needing you, so there is nothing to debounce."
+      "Minga alerts once when a task starts needing you, so there is nothing to debounce.",
+    startup_view:
+      "Minga always opens into the editor at your project; press SPC a v to open the conversation."
   }
 
   @doc """

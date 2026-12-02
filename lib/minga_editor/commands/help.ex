@@ -839,11 +839,16 @@ defmodule MingaEditor.Commands.Help do
 
   defp show_in_buffer(state, "*Help*", content, opts) do
     {state, help_buf} = ensure_help_buffer(state)
-    replace_help_content(help_buf, content)
+    :ok = Buffer.replace_generated_content(help_buf, content)
     apply_help_options(help_buf, opts)
 
+    state = MingaEditor.Commands.BufferManagement.show_special_buffer(state, "*Help*", help_buf)
+
+    # Refocusing an existing pane restores its saved cursor. Reset the new page after that transition.
+    if state.workspace.buffers.active == help_buf, do: Buffer.move_to(help_buf, {0, 0})
+
     state
-    |> switch_to_buffer(help_buf)
+    |> MingaEditor.Shell.Traditional.NoticeWorkflow.dismiss()
     |> setup_highlight_or_defer()
   end
 

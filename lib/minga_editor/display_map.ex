@@ -360,7 +360,8 @@ defmodule MingaEditor.DisplayMap do
           FoldMap.t(),
           Viewport.t(),
           sources(),
-          integer() | {non_neg_integer(), non_neg_integer(), non_neg_integer()}
+          integer()
+          | {non_neg_integer(), non_neg_integer(), non_neg_integer(), :anchor | :above}
         ) :: {t(), Viewport.t(), boolean()}
   def visual_page(groups, fold_map, viewport, sources, motion) do
     wrap_count = fn line -> sources |> Map.fetch!(line) |> elem(4) end
@@ -416,7 +417,7 @@ defmodule MingaEditor.DisplayMap do
 
     indexed = Viewport.put_top_visual(viewport, top_index, offset, count.(top_index))
     delta = visual_delta(motion, indexed, groups, count)
-    {indexed, at_bottom?} = Viewport.scroll_visual_rows(indexed, delta, tuple_size(groups), count)
+    {indexed, at_bottom?} = move_visual_anchor(motion, indexed, delta, tuple_size(groups), count)
     {line, kind, above, _below} = elem(groups, indexed.top)
     start = indexed.visual_row_offset
     top = FoldMap.buffer_to_visible(fold_map, line)
@@ -457,9 +458,17 @@ defmodule MingaEditor.DisplayMap do
   defp store_anchor(viewport, top, row, above, wraps),
     do: Viewport.put_top_mixed(viewport, top, {:below, row - above - wraps}, row)
 
+  # A wheel or page moves the view and may go past the end of the file. Following the cursor stops with the last row on
+  # the bottom row unless the view is already past there (`Viewport.follow_visual_rows/5`).
+  defp move_visual_anchor(motion, indexed, delta, group_count, count) when is_integer(motion),
+    do: Viewport.scroll_visual_rows(indexed, delta, group_count, count)
+
+  defp move_visual_anchor({_line, _segment, _margin, from}, indexed, delta, group_count, count),
+    do: Viewport.follow_visual_rows(indexed, delta, group_count, count, from)
+
   defp visual_delta(delta, _viewport, _groups, _count) when is_integer(delta), do: delta
 
-  defp visual_delta({cursor_line, segment, margin}, viewport, groups, count) do
+  defp visual_delta({cursor_line, segment, margin, _from}, viewport, groups, count) do
     cursor = cursor_rank(groups, cursor_line, segment, count, 0, 0)
     current = row_rank(viewport.top, count, viewport.visual_row_offset)
     rows = Viewport.content_rows(viewport)

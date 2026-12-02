@@ -5,6 +5,7 @@ defmodule MingaEditor.Session.RecoveryTest do
 
   alias MingaEditor.Session.State, as: SessionState
   alias Minga.Session
+  alias Minga.Session.ReviewIndex
   alias Minga.Session.Snapshot
   alias Minga.Session.Swap
   alias MingaEditor.Effect.Outcome
@@ -50,7 +51,8 @@ defmodule MingaEditor.Session.RecoveryTest do
                    recovered: [],
                    held_back: [],
                    waiting_elsewhere: 0,
-                   waiting_projects: []
+                   waiting_projects: [],
+                   lost_review_marks: 0
                  }}}
     end
 
@@ -72,7 +74,8 @@ defmodule MingaEditor.Session.RecoveryTest do
       recovered: [],
       held_back: [],
       waiting_elsewhere: 0,
-      waiting_projects: []
+      waiting_projects: [],
+      lost_review_marks: 0
     }
 
     completed = Outcome.completed(request, {:resume, resume})
@@ -104,6 +107,39 @@ defmodule MingaEditor.Session.RecoveryTest do
              Recovery.apply(workspace_changed, completed)
   end
 
+  test "a stale outcome still carries the notice for files that lost their review marks", %{
+    tmp_dir: dir
+  } do
+    session = SessionState.new(session_dir: dir)
+    state = base_state(backend: :tui, session: session)
+    opts = MingaEditor.Handlers.SessionHandler.project_session_opts(state)
+    request = Recovery.request(state, [swap_dir: nil], opts, false, false)
+
+    resume = %{
+      snapshot: nil,
+      recovered: [],
+      held_back: [],
+      waiting_elsewhere: 0,
+      waiting_projects: [],
+      lost_review_marks: 2
+    }
+
+    completed = Outcome.completed(request, {:resume, resume})
+    changed = %{state | session: SessionState.new(session_dir: Path.join(dir, "other"))}
+    assert {^changed, %Outcome{value: {:stale, _reason}}} = Recovery.apply(changed, completed)
+
+    # `apply/2` announces this line from the completed outcome before it marks the outcome stale.
+    assert Recovery.lost_review_notice(completed) ==
+             "Could not restore review marks for 2 files; their changes are now untracked."
+
+    assert Recovery.lost_review_notice(
+             Outcome.completed(request, {:resume, %{resume | lost_review_marks: 0}})
+           ) ==
+             nil
+
+    assert Recovery.lost_review_notice(Outcome.failed(request, :worker_failed)) == nil
+  end
+
   describe "run/1 with swap files" do
     setup %{tmp_dir: dir} do
       swap_dir = Path.join(dir, "swap")
@@ -118,7 +154,13 @@ defmodule MingaEditor.Session.RecoveryTest do
           %{root: root, file: file, swap: leftover_swap(swap_dir, file, "unsaved #{name}")}
         end
 
-      %{swap_dir: swap_dir, here: here, there: there}
+      # A run for a project starts that project's review index under the shared supervisor; stop it with the test.
+      # It listens and announces on this test's own event bus.
+      on_exit(fn -> Enum.each([here.root, there.root], &stop_review_index/1) end)
+      events = :"recovery_test_events_#{System.unique_integer([:positive])}"
+      start_supervised!({Minga.Events, name: events})
+
+      %{swap_dir: swap_dir, here: here, there: there, events: events}
     end
 
     test "an editor that opened a project gets that project's text and learns that more waits",
@@ -179,6 +221,50 @@ defmodule MingaEditor.Session.RecoveryTest do
       assert File.exists?(ctx.there.swap)
     end
 
+    test "the start counts the files in scope whose review marks cannot come back", ctx do
+      lost = Path.join(ctx.here.root, "lost.txt")
+      File.write!(lost, "changed outside")
+      elsewhere = Path.join(ctx.there.root, "lost.txt")
+      File.write!(elsewhere, "changed outside")
+      unrestorable_review(ctx.swap_dir, lost)
+      elsewhere_swap = unrestorable_review(ctx.swap_dir, elsewhere)
+
+      assert {:ok, {:resume, %{lost_review_marks: 1}}} =
+               Recovery.run(effect(ctx, {:project, ctx.here.root}))
+
+      assert File.exists?(elsewhere_swap)
+    end
+
+    test "the start lists the project's files with unreviewed changes, after retiring the lost ones",
+         ctx do
+      unopened = Path.join(ctx.here.root, "unopened.txt")
+      File.write!(unopened, "minga wrote this")
+      unrestorable_review(ctx.swap_dir, unopened)
+      lost = Path.join(ctx.here.root, "lost.txt")
+      File.write!(lost, "changed outside")
+      unrestorable_review(ctx.swap_dir, lost)
+
+      assert ReviewIndex.files(ctx.here.root) == []
+
+      assert {:ok, {:resume, %{lost_review_marks: 1}}} =
+               Recovery.run(effect(ctx, {:project, ctx.here.root}))
+
+      assert ReviewIndex.files(ctx.here.root) == [unopened]
+      assert ReviewIndex.files(ctx.there.root) == []
+    end
+
+    test "an editor started on a file inside a project indexes that project too", ctx do
+      unopened = Path.join(ctx.here.root, "unopened.txt")
+      File.write!(unopened, "minga wrote this")
+      unrestorable_review(ctx.swap_dir, unopened)
+      buffer = start_supervised!({Minga.Buffer.Process, file_path: ctx.here.file})
+
+      effect = %{effect(ctx, :startup_buffers, [buffer]) | project_root: ctx.here.root}
+      assert {:ok, _resume} = Recovery.run(effect)
+
+      assert ReviewIndex.files(ctx.here.root) == [unopened]
+    end
+
     test "the saved session and the unsaved text arrive together", ctx do
       session_opts = [
         session_dir: Path.join(ctx.swap_dir, "sessions"),
@@ -229,7 +315,8 @@ defmodule MingaEditor.Session.RecoveryTest do
       swap_enabled?: true,
       session_enabled?: false,
       swap_scope: swap_scope,
-      startup_identity: {:traditional, nil, nil, buffers, List.first(buffers)}
+      startup_identity: {:traditional, nil, nil, buffers, List.first(buffers)},
+      events_registry: ctx.events
     }
   end
 
@@ -239,6 +326,32 @@ defmodule MingaEditor.Session.RecoveryTest do
     {:ok, prepared} = Swap.prepare(path, content, opts)
     :ok = Swap.publish(prepared)
     Swap.swap_path(path, opts)
+  end
+
+  # A review record from a dead run with unreviewed Minga changes, for bytes the file no longer holds, and no text.
+  defp unrestorable_review(swap_dir, path) do
+    review = %{
+      kind: :clean,
+      dirty: nil,
+      saved: {:crypto.hash(:sha256, "minga wrote this"), "committed review"},
+      text: nil,
+      unreviewed: true,
+      pending: nil
+    }
+
+    opts = [swap_dir: swap_dir, os_pid: 4242, incarnation: 1, generation: 1, review: review]
+    :ok = Swap.write(path, "", opts)
+    Swap.swap_path(path, opts)
+  end
+
+  defp stop_review_index(root) do
+    case Registry.lookup(Minga.Session.ReviewIndex.Registry, Path.expand(root)) do
+      [{index, _table}] ->
+        DynamicSupervisor.terminate_child(Minga.Session.ReviewIndex.Supervisor, index)
+
+      [] ->
+        :ok
+    end
   end
 
   defp snapshot(clean_shutdown?) do

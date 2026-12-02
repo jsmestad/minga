@@ -1252,7 +1252,8 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       assert_receive {:lsp_request, "textDocument/hover",
                       %{"position" => %{"line" => 1, "character" => 2}}, _, ref}
 
-      assert %{anchor_row: 0, anchor_col: 0} = Runtime.state(state.shell_runtime).hover_popup
+      assert Runtime.state(state.shell_runtime).hover_popup == nil
+      assert %{anchor_row: 0, anchor_col: 0} = Runtime.state(state.shell_runtime).pending_hover
 
       TextInteractionIndex.discard(index, presentation)
 
@@ -1281,7 +1282,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       end
     end
 
-    test "an empty pointer hover dismisses the loading card without changing the notice" do
+    test "an empty pointer hover never shows and leaves the notice alone" do
       state = file_buffer_state("one\ntwo\nthree\nfour\n")
       state = NoticeWorkflow.publish(state, "Existing notice")
       register_lsp_client(state.workspace.buffers.active, start_fake_lsp_client())
@@ -1291,13 +1292,78 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       state = CodeHoverWorkflow.open_pointer(%{state | workspace: workspace})
       assert_receive {:lsp_request, "textDocument/hover", _, _, ref}
-      assert %HoverPopup{} = Runtime.state(state.shell_runtime).hover_popup
+      assert Runtime.state(state.shell_runtime).hover_popup == nil
 
       {state, [:render_now]} =
         LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"contents" => "  "}}})
 
       assert Runtime.state(state.shell_runtime).hover_popup == nil
+      assert Runtime.state(state.shell_runtime).pending_hover == nil
       assert NoticeWorkflow.message(state) == "Existing notice"
+    end
+
+    test "pointer hover shows documentation only once it arrives; K still shows loading" do
+      state = file_buffer_state("hello world\n")
+      register_lsp_client(state.workspace.buffers.active, start_fake_lsp_client())
+
+      pointed = state |> point_at(0, 1) |> CodeHoverWorkflow.open_pointer()
+      assert_receive {:lsp_request, "textDocument/hover", _, _, ref}
+      assert Runtime.state(pointed.shell_runtime).hover_popup == nil
+
+      {pointed, [:render_now]} =
+        LspEventHandler.handle(pointed, {:lsp_response, ref, {:ok, %{"contents" => "Docs"}}})
+
+      assert HoverPopup.copy_text(Runtime.state(pointed.shell_runtime).hover_popup) == "Docs"
+
+      asked = CodeHoverWorkflow.open_cursor(state)
+      assert_receive {:lsp_request, "textDocument/hover", _, _, _ref}
+
+      assert [{[{"Loading hover…", :plain}], :text}] =
+               HoverPopup.display_lines(Runtime.state(asked.shell_runtime).hover_popup)
+    end
+
+    test "pointer over whitespace or past the end of the line requests no hover" do
+      state = file_buffer_state("  hello world\n")
+      register_lsp_client(state.workspace.buffers.active, start_fake_lsp_client())
+
+      for offset <- [0, 1, 7, 13, 40] do
+        idle = state |> point_at(0, offset) |> CodeHoverWorkflow.open_pointer()
+        refute_receive {:lsp_request, "textDocument/hover", _, _, _}
+        assert Runtime.state(idle.shell_runtime).hover_popup == nil
+        assert Runtime.state(idle.shell_runtime).pending_hover == nil
+      end
+
+      state |> point_at(0, 8) |> CodeHoverWorkflow.open_pointer()
+
+      assert_receive {:lsp_request, "textDocument/hover",
+                      %{"position" => %{"line" => 0, "character" => 8}}, _, _ref}
+    end
+
+    test "pointer shows a diagnostic only inside its range; K shows the line's diagnostic" do
+      state = file_buffer_state("hello world\n")
+
+      uri =
+        Minga.LSP.SyncServer.path_to_uri(Minga.Buffer.file_path(state.workspace.buffers.active))
+
+      Minga.Diagnostics.publish(:hover_test, uri, [
+        %Minga.Diagnostics.Diagnostic{
+          message: "Bad world",
+          severity: :warning,
+          range: %{start_line: 0, start_col: 6, end_line: 0, end_col: 11}
+        }
+      ])
+
+      on_exit(fn -> Minga.Diagnostics.clear(:hover_test, uri) end)
+      :sys.get_state(Minga.Diagnostics)
+
+      outside = state |> point_at(0, 1) |> CodeHoverWorkflow.open_pointer()
+      assert Runtime.state(outside.shell_runtime).hover_popup == nil
+
+      inside = state |> point_at(0, 7) |> CodeHoverWorkflow.open_pointer()
+      assert HoverPopup.copy_text(Runtime.state(inside.shell_runtime).hover_popup) == "Bad world"
+
+      asked = CodeHoverWorkflow.open_cursor(state)
+      assert HoverPopup.copy_text(Runtime.state(asked.shell_runtime).hover_popup) == "Bad world"
     end
 
     test "inlay debounce clears the timer ref" do
@@ -2234,6 +2300,62 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       lsp_version: 1,
       encoding: :utf16
     }
+  end
+
+  # Publishes one displayed row for `line` and rests the pointer on `utf16_offset` within it.
+  defp point_at(state, line, utf16_offset) do
+    buffer = state.workspace.buffers.active
+    window_id = state.workspace.windows.active
+    [text] = Minga.Buffer.lines(buffer, line, 1)
+
+    row = %Row{
+      row_id: 7,
+      row_type: :normal,
+      buf_line: line,
+      text: text,
+      spans: [],
+      content_hash: Row.compute_hash(text, [])
+    }
+
+    offset_map = SourceOffsetMap.new(text, text, Minga.Core.Decorations.new(), line)
+    visual = VisualRow.new(row, offset_map, 0, String.length(text), 0)
+    version = Minga.Buffer.version(buffer)
+    presentation_id = System.unique_integer([:positive])
+
+    presentation =
+      TextPresentation.new(
+        window_id,
+        buffer,
+        version,
+        :displayed,
+        {:windowed, {visual}},
+        presentation_id
+      )
+
+    index = TextInteractionIndex.new() |> TextInteractionIndex.publish(presentation)
+    :ok = TextInteractionIndex.activate(index, window_id, presentation_id)
+    render = Render.connect_renderer(state.render, self(), TextInteractionIndex.reader(index))
+
+    event =
+      TextEvent.new(%{
+        window_id: window_id,
+        presentation_id: presentation_id,
+        row_index: 0,
+        row_id: 7,
+        utf16_offset: utf16_offset,
+        button: :none,
+        event_type: :motion,
+        mods: 0,
+        click_count: 1,
+        scroll_x: 0,
+        scroll_y: 0,
+        anchor: {0, utf16_offset}
+      })
+
+    {mouse, _timer, _schedule?} =
+      Mouse.prepare_hover(state.workspace.mouse, 0, utf16_offset, text_event: event)
+
+    %{state | render: render, workspace: SessionState.set_mouse(state.workspace, mouse)}
   end
 
   defp move_hover_pointer(state, anchor) do

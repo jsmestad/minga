@@ -750,7 +750,8 @@ struct ContentViewTests {
         }
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: returnsToCommittedRank ? 2 : 1, continuation: 0)))
+        // Rank 7, line 2's last row, is the last top: the view may scroll past the end until it is the top row.
+        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: 2, continuation: returnsToCommittedRank ? 2 : 1)))
         dispatcher.dispatch(.guiResidentSemantics(data: fixture.semantics(rows: fixture.rows)))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let start = try #require(dispatcher.committedEditorSnapshot)
@@ -789,15 +790,15 @@ struct ContentViewTests {
             return try #require(dispatcher.committedEditorSnapshot)
         }
         // The first echo can reach the clamp before the reversal arrives. Keep
-        // the display targeting rank 4 rather than jumping to rank 5 and back.
-        let eof = try echo(2, continuation: 1)
-        #expect(eof.content(for: 1)?.wrappedResidentAnchor == 5)
+        // the display targeting rank 6 rather than jumping to rank 7 and back.
+        let eof = try echo(2, continuation: 3)
+        #expect(eof.content(for: 1)?.wrappedResidentAnchor == 7)
         let atEOF = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: eof)
         #expect(atEOF.unconfirmedLines == -1)
-        #expect(atEOF.lastConfirmedAnchorTop == 5)
+        #expect(atEOF.lastConfirmedAnchorTop == 7)
         if precise { #expect(atEOF.presentation?.offset.y == -atEOF.cellHeight) }
 
-        let reversed = try echo(3, continuation: 0)
+        let reversed = try echo(3, continuation: 2)
         #expect(reversed.content(for: 1)?.scrollPresentation?.anchorTop == 2)
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: reversed).unconfirmedLines == 0)
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: reversed).unconfirmedLines == 0)
@@ -829,6 +830,68 @@ struct ContentViewTests {
         #expect(edited.content(for: 1)?.wrappedResidentAnchor == 5)
         #expect(resets == 2)
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: edited).presentation == nil)
+    }
+
+    @Test("a wrapped trackpad scroll goes past the end to the last row, and the BEAM's echo keeps the view")
+    func wrappedTrackpadScrollsPastTheEnd() throws {
+        let gui = GUIState()
+        var resetHandler: ((UInt16) -> Void)?
+        let dispatcher = CommandDispatcher(
+            cols: 80, rows: 3, guiState: gui,
+            applicationEffectSink: { effect in
+                if case .scrollPresentationReset(let windowId) = effect { resetHandler?(windowId) }
+            }
+        )
+        let fixture = WrappedScrollFixture() // Eight visual rows in a three-row pane: rank 5 is the last full page.
+        let spy = SpyEncoder()
+        let editor = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: spy)
+        editor.frame = NSRect(x: 0, y: 0, width: 800, height: 300)
+        var resets = 0
+        resetHandler = { [weak editor] windowId in
+            resets += 1
+            editor?.resetScrollPresentation(windowId: windowId)
+        }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: 0, continuation: 0)))
+        dispatcher.dispatch(.guiResidentSemantics(data: fixture.semantics(rows: fixture.rows)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let start = try #require(dispatcher.committedEditorSnapshot)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        #expect(start.content(for: 1)?.residentMaxTop == 7)
+
+        let point = editor.convert(NSPoint(x: editor.cellWidth * 8, y: editor.cellHeight), to: nil)
+        func wheel(_ rows: CGFloat, phase: NSEvent.Phase) {
+            let event = MountedPreciseScrollEvent(
+                locationInWindow: point, windowNumber: 0, deltaY: -rows * editor.cellHeight, phase: phase
+            )
+            event.preciseDeltas = true
+            editor.scrollWheel(with: event)
+        }
+        wheel(1, phase: .began)
+        for _ in 0..<11 { wheel(1, phase: .changed) }
+        wheel(0, phase: .ended)
+
+        // Like Neovim, Zed and VS Code, the gesture stops with the last row, rank 7, at the top. Input past it only
+        // stretches the elastic edge.
+        let pending = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: start)
+        #expect(pending.unconfirmedLines == 7)
+        let elastic = (pending.presentation?.offset.y ?? 0) - 7 * pending.cellHeight
+        #expect(elastic >= 0)
+        #expect(spy.actions.contains { if case .scrollBatch = $0 { true } else { false } })
+
+        // The BEAM stops at the same row, so its echo leaves nothing pending and does not move the view.
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: fixture.delta(top: 2, continuation: 3)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        let echo = try #require(dispatcher.committedEditorSnapshot)
+        #expect(echo.frameSeq == 2)
+        #expect(echo.content(for: 1)?.wrappedResidentAnchor == 7)
+        let settled = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: echo)
+        #expect(settled.unconfirmedLines == 0)
+        // Only the elastic edge remains, easing back on its own clock; a moved view would differ by whole rows.
+        #expect(abs((settled.presentation?.offset.y ?? 0) - elastic) < settled.cellHeight / 4)
+        #expect(resets == 0)
     }
 
     @Test("consecutive wrapped trackpad gestures survive one coalesced echo")

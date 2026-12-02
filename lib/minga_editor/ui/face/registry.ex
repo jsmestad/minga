@@ -3,8 +3,8 @@ defmodule MingaEditor.UI.Face.Registry do
   Named face storage and lookup with cached inheritance resolution.
 
   The registry holds all defined faces and caches their resolved
-  (fully-inherited) forms. When a face is looked up, the registry
-  returns the resolved version with no `nil` fields.
+  (fully-inherited) forms. A resolved face with no background override
+  uses the background of the surface where it is drawn.
 
   ## Building a registry
 
@@ -80,8 +80,8 @@ defmodule MingaEditor.UI.Face.Registry do
   @doc """
   Builds a registry from a full `MingaEditor.UI.Theme.t()` struct.
 
-  Uses the theme's syntax map and sets the default face's fg/bg from
-  the theme's editor colors.
+  Uses the theme's syntax map and editor foreground. The editor background
+  is painted by the surface, not inherited by syntax faces.
   """
   @spec from_theme(MingaEditor.UI.Theme.t()) :: t()
   def from_theme(%MingaEditor.UI.Theme{} = theme) do
@@ -127,7 +127,7 @@ defmodule MingaEditor.UI.Face.Registry do
 
   @spec theme_faces(MingaEditor.UI.Theme.t()) :: face_map()
   defp theme_faces(theme) do
-    default = %{Face.default() | fg: theme.editor.fg, bg: theme.editor.bg}
+    default = %{Face.default() | fg: theme.editor.fg}
     syntax_faces(theme.syntax, default)
   end
 
