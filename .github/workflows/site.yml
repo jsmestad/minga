@@ -101,8 +101,8 @@ jobs:
       - name: Assemble combined site and ExDoc bundle
         run: scripts/build_site.sh _site
 
-      - name: Verify site and ExDoc extras links, redirects, headers, and staging noindex
-        run: python3 scripts/check_site_links.py _site --expect-noindex
+      - name: Verify site and ExDoc extras links, redirects, headers, and indexability
+        run: python3 scripts/check_site_links.py _site
 
       - name: Determine Cloudflare Workers deploy mode
         id: target

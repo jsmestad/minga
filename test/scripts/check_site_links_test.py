@@ -24,7 +24,7 @@ def write_valid_bundle(root: Path) -> None:
         """<!DOCTYPE html>
 <html>
 <head>
-  <meta name="robots" content="noindex, nofollow">
+  <meta name="robots" content="index, follow">
 </head>
 <body>
   <img src="/assets/logo.svg" alt="logo">
@@ -38,7 +38,6 @@ def write_valid_bundle(root: Path) -> None:
     )
     (root / "_headers").write_text(
         """/*
-  X-Robots-Tag: noindex, nofollow
   X-Content-Type-Options: nosniff
 """,
         encoding="utf-8",
@@ -47,7 +46,7 @@ def write_valid_bundle(root: Path) -> None:
         "/getting-started.html /docs/getting-started.html 301\n",
         encoding="utf-8",
     )
-    (root / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
+    (root / "robots.txt").write_text("User-agent: *\nAllow: /\n\nSitemap: https://mingacode.dev/sitemap.xml\n", encoding="utf-8")
     (root / "docs" / "index.html").write_text(
         "<!DOCTYPE html><html><body>Redirect</body></html>\n",
         encoding="utf-8",
@@ -77,17 +76,17 @@ class CheckSiteLinksTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_valid_bundle(root)
-            self.assertEqual(check_site_links.verify_site_bundle(root, expect_noindex=True), [])
+            self.assertEqual(check_site_links.verify_site_bundle(root), [])
 
     def test_broken_docs_link_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "index.html").write_text(
-                '<meta name="robots" content="noindex"><a href="/docs/nonexistent.html">Bad</a>',
+                '<a href="/docs/nonexistent.html">Bad</a>',
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("/docs/nonexistent.html" in e for e in errors), errors)
 
     def test_broken_anchor_fails(self) -> None:
@@ -95,10 +94,10 @@ class CheckSiteLinksTest(unittest.TestCase):
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "index.html").write_text(
-                '<meta name="robots" content="noindex"><a href="/docs/getting-started.html#missing">Bad</a>',
+                '<a href="/docs/getting-started.html#missing">Bad</a>',
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("#missing" in e for e in errors), errors)
 
     def test_broken_redirect_destination_fails(self) -> None:
@@ -106,7 +105,7 @@ class CheckSiteLinksTest(unittest.TestCase):
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "_redirects").write_text("/old.html /docs/missing.html 301\n", encoding="utf-8")
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("/docs/missing.html" in e for e in errors), errors)
 
     def test_malformed_headers_fails(self) -> None:
@@ -114,7 +113,7 @@ class CheckSiteLinksTest(unittest.TestCase):
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "_headers").write_text("  X-Orphan: true\n", encoding="utf-8")
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=False)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("before any path rule" in e for e in errors), errors)
 
     def test_missing_exdoc_home_link_fails(self) -> None:
@@ -125,7 +124,7 @@ class CheckSiteLinksTest(unittest.TestCase):
                 '<html><body><a href="reference.html">Minga</a></body></html>',
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("missing ExDoc home link" in e for e in errors), errors)
 
     def test_extensionless_html_routes_and_redirects_pass(self) -> None:
@@ -133,12 +132,12 @@ class CheckSiteLinksTest(unittest.TestCase):
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "why-minga.html").write_text(
-                '<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head>'
+                '<!DOCTYPE html><html><head></head>'
                 '<body><h2 id="the-beam">Why the BEAM</h2><a href="/">Home</a></body></html>\n',
                 encoding="utf-8",
             )
             (root / "index.html").write_text(
-                '<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head>'
+                '<!DOCTYPE html><html><head></head>'
                 '<body><a href="/why-minga">Why Minga</a><a href="/why-minga#the-beam">BEAM</a></body></html>\n',
                 encoding="utf-8",
             )
@@ -146,23 +145,23 @@ class CheckSiteLinksTest(unittest.TestCase):
                 "/for-ai-coders.html /why-minga 301\n/docs/for-ai-coders.html /why-minga 301\n",
                 encoding="utf-8",
             )
-            self.assertEqual(check_site_links.verify_site_bundle(root, expect_noindex=True), [])
+            self.assertEqual(check_site_links.verify_site_bundle(root), [])
 
     def test_broken_extensionless_anchor_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_valid_bundle(root)
             (root / "why-minga.html").write_text(
-                '<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head>'
+                '<!DOCTYPE html><html><head></head>'
                 '<body><h2 id="the-beam">Why the BEAM</h2></body></html>\n',
                 encoding="utf-8",
             )
             (root / "index.html").write_text(
-                '<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head>'
+                '<!DOCTYPE html><html><head></head>'
                 '<body><a href="/why-minga#missing">Bad</a></body></html>\n',
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("#missing" in e for e in errors), errors)
 
     def test_exdoc_extras_link_to_unpublished_markdown_fails(self) -> None:
@@ -173,7 +172,7 @@ class CheckSiteLinksTest(unittest.TestCase):
                 exdoc_extras_page('<a href="../design/keys.md">keys</a>'),
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(
                 any("0006-the-spine.html" in e and "unpublished markdown link '../design/keys.md'" in e for e in errors),
                 errors,
@@ -187,7 +186,7 @@ class CheckSiteLinksTest(unittest.TestCase):
                 exdoc_extras_page('<a href="getting-started.md">guide</a>'),
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("design.html" in e and "unpublished markdown link" in e for e in errors), errors)
 
     def test_exdoc_extras_broken_link_and_anchor_fail(self) -> None:
@@ -201,7 +200,7 @@ class CheckSiteLinksTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("broken href target 'design-marks/'" in e for e in errors), errors)
             self.assertTrue(any("broken src target 'marks/twist-head.svg'" in e for e in errors), errors)
             self.assertTrue(any("design.html" in e and "#missing" in e for e in errors), errors)
@@ -215,18 +214,74 @@ class CheckSiteLinksTest(unittest.TestCase):
                 '<a href="#missing/1">missing</a><a href="Minga.Gone.html">gone</a></main></body></html>\n',
                 encoding="utf-8",
             )
-            self.assertEqual(check_site_links.verify_site_bundle(root, expect_noindex=True), [])
+            self.assertEqual(check_site_links.verify_site_bundle(root), [])
 
-    def test_expect_noindex_catches_missing_opt_out(self) -> None:
+    def test_x_robots_tag_noindex_on_any_rule_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_valid_bundle(root)
-            (root / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n", encoding="utf-8")
-            (root / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
-            errors = check_site_links.verify_site_bundle(root, expect_noindex=True)
-            self.assertTrue(any("X-Robots-Tag" in e for e in errors), errors)
+            (root / "_headers").write_text(
+                "/*\n  X-Content-Type-Options: nosniff\n\n/learn/*\n  X-Robots-Tag: noindex, nofollow\n",
+                encoding="utf-8",
+            )
+            errors = check_site_links.verify_site_bundle(root)
+            self.assertTrue(any("'/learn/*'" in e and "X-Robots-Tag" in e for e in errors), errors)
+
+    def test_robots_txt_disallowing_everything_for_all_agents_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_valid_bundle(root)
+            (root / "robots.txt").write_text(
+                "User-agent: Googlebot\nUser-agent: *\nDisallow: /\n\nSitemap: https://mingacode.dev/sitemap.xml\n",
+                encoding="utf-8",
+            )
+            errors = check_site_links.verify_site_bundle(root)
             self.assertTrue(any("Disallow: /" in e for e in errors), errors)
-            self.assertEqual(check_site_links.verify_site_bundle(root, expect_noindex=False), [])
+
+    def test_robots_txt_disallow_for_one_crawler_or_one_path_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_valid_bundle(root)
+            (root / "robots.txt").write_text(
+                "User-agent: BadBot\nDisallow: /\n\nUser-agent: *\nDisallow: /private/\n\n"
+                "Sitemap: https://mingacode.dev/sitemap.xml\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(check_site_links.verify_site_bundle(root), [])
+
+    def test_robots_txt_without_sitemap_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_valid_bundle(root)
+            (root / "robots.txt").write_text(
+                "User-agent: *\nAllow: /\n# Sitemap: https://mingacode.dev/sitemap.xml\n",
+                encoding="utf-8",
+            )
+            errors = check_site_links.verify_site_bundle(root)
+            self.assertTrue(any("missing 'Sitemap: https://mingacode.dev/sitemap.xml'" in e for e in errors), errors)
+
+    def test_robots_meta_noindex_on_site_page_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_valid_bundle(root)
+            (root / "learn").mkdir()
+            (root / "learn" / "index.html").write_text(
+                '<!DOCTYPE html><html><head><meta name="ROBOTS" content="NoIndex, nofollow"></head>'
+                '<body><a href="/">Home</a></body></html>\n',
+                encoding="utf-8",
+            )
+            errors = check_site_links.verify_site_bundle(root)
+            self.assertTrue(any(e.startswith("learn/index.html") and "noindex" in e for e in errors), errors)
+
+    def test_robots_meta_under_docs_is_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_valid_bundle(root)
+            (root / "docs" / "404.html").write_text(
+                '<!DOCTYPE html><html><head><meta name="robots" content="noindex"></head><body></body></html>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(check_site_links.verify_site_bundle(root), [])
 
 
 if __name__ == "__main__":
