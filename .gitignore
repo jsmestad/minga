@@ -95,3 +95,9 @@ go/tui/minga-renderer-go
 
 # Design board generators write here; design/tools/rebuild_boards.sh publishes into design/boards/
 design/tools/*/out/
+
+# TLC and the PlusCal translator (scripts/tlc keeps its state outside the repository)
+/specs/**/states/
+/specs/**/*_TTrace_*.tla
+/specs/**/*_TTrace_*.bin
+/specs/**/*.old

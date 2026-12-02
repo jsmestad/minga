@@ -75,6 +75,7 @@ jobs:
       recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
       capture_required: ${{ steps.classify.outputs.capture_required }}
+      tla_models: ${{ steps.classify.outputs.tla_models }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -240,6 +241,23 @@ jobs:
               "test/scripts/package_repos_e2e.sh",
           ]
 
+          # A TLA+ model runs when its own directory, the runner or this workflow changes, or when any source file it describes changes. Each model lists those sources in specs/<protocol>/sources.txt (docs/agents/protocol-models.md).
+          TLA_ALWAYS = [".github/workflows/ci.yml", "scripts/tlc"]
+
+          def tla_models():
+              models = {}
+              for name in sorted(os.listdir("specs")) if os.path.isdir("specs") else []:
+                  directory = os.path.join("specs", name)
+                  if not os.path.isdir(directory):
+                      continue
+                  patterns = [f"specs/{name}/**"]
+                  sources = os.path.join(directory, "sources.txt")
+                  if os.path.isfile(sources):
+                      with open(sources) as handle:
+                          patterns += [line.strip() for line in handle if line.strip() and not line.lstrip().startswith("#")]
+                  models[name] = patterns
+              return models
+
           def changed_paths(base):
               revision_range = f"{base}..HEAD"
               output = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision_range, "--"])
@@ -289,9 +307,19 @@ jobs:
               "capture_required": event in ("pull_request", "merge_group") and required(CHROME),
           }
 
+          # Space-separated model names, "all", or empty when no model is affected.
+          models = tla_models()
+          if not models:
+              tla = ""
+          elif changed is None or affected(changed, TLA_ALWAYS):
+              tla = "all"
+          else:
+              tla = " ".join(name for name, patterns in models.items() if affected(changed, patterns))
+          decisions["tla_models"] = tla
+
           with open(os.environ["GITHUB_OUTPUT"], "a") as github_output:
               for name, required in decisions.items():
-                  value = "true" if required else "false"
+                  value = required if isinstance(required, str) else ("true" if required else "false")
                   github_output.write(f"{name}={value}\n")
                   print(f"{name}: {value}")
           PY
@@ -650,7 +678,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_selected == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -689,7 +718,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success' &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -1110,7 +1140,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
     runs-on: xcode-27
     # Leave room for shared setup and cleanup outside the two step timeouts.
@@ -1155,7 +1186,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -1316,7 +1348,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -1325,6 +1358,60 @@ jobs:
       - *verify-xcode-27
       - name: Native release prerequisites
         uses: ./.github/actions/native-release-prerequisites
+
+  # Model-checks the TLA+ protocol models under specs/ that this change affects, and all of them nightly.
+  tla-models:
+    name: TLA+ models
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.tla_models != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache tla2tools.jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/minga/tla
+          key: tla2tools-${{ hashFiles('scripts/tlc') }}
+
+      - name: Require every model source list to name existing files
+        run: |
+          python3 - <<'PY'
+          import fnmatch, glob, subprocess, sys
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).split("\n")
+          missing = []
+          for sources in sorted(glob.glob("specs/*/sources.txt")):
+              for line in open(sources):
+                  pattern = line.strip()
+                  if pattern and not pattern.startswith("#") and not fnmatch.filter(tracked, pattern):
+                      missing.append(f"{sources}: {pattern}")
+          if missing:
+              print("These source patterns match no tracked file; update the list with the model:")
+              print("\n".join(missing))
+              sys.exit(1)
+          PY
+
+      - name: Check the affected models and their historical bugs
+        env:
+          TLA_MODELS: ${{ needs.changes.outputs.tla_models }}
+        run: |
+          if [ "$TLA_MODELS" = all ]; then
+            scripts/tlc --all
+          else
+            # Word splitting is intended: the list is space-separated model names.
+            # shellcheck disable=SC2086
+            scripts/tlc --models $TLA_MODELS
+          fi
 
   ci-gate:
     name: CI gate
@@ -1353,6 +1440,7 @@ jobs:
       - dialyzer
       - release-prerequisites
       - release-prerequisites-macos
+      - tla-models
     steps:
       - name: Require every substantive job to succeed
         env:
@@ -1374,12 +1462,14 @@ jobs:
           native_valid = decisions.get("native_detection") == "success"
           no_swift = native_valid and decisions.get("swift") == "false"
           no_release = native_valid and decisions.get("release") == "false"
+          no_tla = native_valid and decisions.get("tla_models") == ""
           skippable = {
               "chrome-preview-gate": not reviewed_change,
               "swift-tests": no_swift,
               "swift-integration": no_swift,
               "release-prerequisites": no_release,
               "release-prerequisites-macos": no_release,
+              "tla-models": no_tla,
           }
           failed = {
               job: details.get("result")

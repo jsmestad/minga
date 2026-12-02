@@ -234,6 +234,28 @@ defmodule MingaEditor.RenderModel.Window.SourceOffsetMapTest do
     end
   end
 
+  describe "VisualRow.source_character_under/2" do
+    test "only offsets over displayed source text resolve; indentation, row ends and empty rows do not" do
+      map = plain_map("abcdef") |> SourceOffsetMap.slice(2, 6, 2, 6)
+      continuation = VisualRow.new(row(:wrap_continuation, "  cdef"), map, 2, 6, 2)
+      empty = VisualRow.new(row(:normal, ""), plain_map(""), 0, 0, 0)
+      virtual = VisualRow.new(row(:virtual_line, "hint"), plain_map("hint"), 0, 4, 0)
+
+      for {entry, offset, expected} <- [
+            {continuation, 0, :none},
+            {continuation, 1, :none},
+            {continuation, 2, {:ok, {7, 2}}},
+            {continuation, 5, {:ok, {7, 5}}},
+            {continuation, 6, :none},
+            {continuation, 100, :none},
+            {empty, 0, :none},
+            {virtual, 1, :none}
+          ] do
+        assert VisualRow.source_character_under(entry, offset) == expected
+      end
+    end
+  end
+
   defp assert_boundaries(text, boundaries) do
     map = plain_map(text)
 
