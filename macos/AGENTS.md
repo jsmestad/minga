@@ -146,7 +146,7 @@ Call `Typography.font(.body, weight: .semibold, design: .monospaced)` when a sur
 | `body` | 12 | Standard chrome text. |
 | `emphasis` | 13 | Prompts and primary labels. |
 | `title` | 14 | Panel titles and secondary markdown headings. |
-| `toolbar` | 15 | Activity-bar symbols and prominent headings. |
+| `toolbar` | 15 | Prominent chrome headings. |
 | `heading` | 16 | Top-level hover documentation headings. |
 | `illustration` | 20 | Empty-state symbols. |
 | `action` | 24 | Primary prompt action symbols. |
@@ -171,9 +171,9 @@ The symbol and heading extensions preserve existing intentional sizes. Do not sh
 
 On macOS with the pinned Xcode/XcodeGen and generated protocol sources, run `scripts/preview.sh --all` to capture every name in `PreviewRegistry.swift`. The command creates its ignored snapshot output directory and prints each generated image path; set `PREVIEW_OUTPUT_DIR` to choose another destination. One named preview still works. Extend a scale only with an intent and a before/after preview, rather than adding a literal or a per-view wrapper constant.
 
-The **Chrome preview gate** in PR CI builds separate base and proposed checkouts on the same runner. Download its evidence with `gh run download <PR-CI-run-id> -n chrome-previews-<PR-number>`. The artifact contains original before/after PNGs, paged contact sheets, `pixel-change-manifest.json`, and a review summary. The preview fixtures cover independent chrome surfaces, the workspace header, both timeline representations, and the non-default settings tabs. CI installs the same additional preview definitions, dispatch cases, screenshot sizes, and non-preview target membership exclusions in the base checkout without copying proposed production views. Registry extensions belong only to PreviewHost, alongside their owning registry. `baseline-fixture-supplement.json` records the limited setup.
+The manual **Chrome preview evidence** workflow builds the base and proposed checkouts on the same runner. Run `gh workflow run chrome-previews.yml --ref <branch> -f base_ref=main`, then download `chrome-previews-<run-id>` from that run. It contains the original PNGs, contact sheets, `pixel-change-manifest.json`, and a review summary. A failed capture fails the workflow.
 
-To capture manually, run `gh workflow run chrome-previews.yml --ref <branch> -f base_ref=main`, then download `chrome-previews-<run-id>` from that workflow run. Pixel differences are review evidence, not a CI pixel gate. A failed real capture fails the workflow; it never substitutes a mock image.
+The fixtures cover independent chrome surfaces, the workspace header, both timeline representations, and the non-default settings tabs. The workflow installs the same preview-only definitions, dispatch cases, capture sizes, and target membership exclusions in the base checkout. Registry extensions belong only to PreviewHost, alongside their owning registry. `baseline-fixture-supplement.json` records that setup.
 
 The base must compile on the pinned SDK before its pixels can be compared. Use identical PreviewHost capture transport in both checkouts: read AppKit window identity and dimensions on MainActor, then keep non-Sendable ScreenCaptureKit objects inside the nonisolated capture operation. The baseline supplement records that transport's hash; production view sources remain separate.
 
@@ -280,7 +280,7 @@ A model-only scene cannot prove that the BEAM admitted the composer or that comp
 2. From a file tab, press `SPC a v` and stop. Check the header, conversation, empty composer and disabled Send on the first Agent frame. The workspace stays in Normal mode and the composer is not focused. Press `i` and check that the composer receives input in Insert mode.
 3. Open a completed conversation longer than the viewport and type an unfinished draft with combining accents and wide characters. Open File Tree, click the composer, enter Insert mode if necessary, and append one character. Check that the character enters the draft rather than a sidebar command and that the original draft remains intact.
 4. While the turn is idle, wheel away from the latest message. Check that Follow output is visible and enabled above the composer without shrinking the transcript viewport or leaving its lower half blank. Activate it and check that the latest message returns without changing the draft, caret or editing mode.
-5. Repeat the scrolling check with the sidebar closed and with it open so the draft wraps. Use Toggle file tree in the status bar to close the sidebar; selecting the File Tree activity item focuses an already visible sidebar instead of hiding it. Check that Send remains visible and the draft can still be edited.
+5. Repeat the scrolling check with the sidebar closed and with it open so the draft wraps. Use Toggle file tree in the status bar to close the sidebar, then reopen File Tree from the mode pill → Open → Sidebars or `SPC o s`. Check that Send remains visible and the draft can still be edited.
 
 Retain full-window screenshots and external system accessibility observations for the visible controls and text. In-process traversal of SwiftUI accessibility objects is not a substitute for this workflow check. Record startup, focus, scrolling and draft preservation separately from streaming or performance qualification.
 

@@ -5,29 +5,29 @@
     {
       "width": 1440,
       "height": 900,
-      "cols": 177,
+      "cols": 181,
       "rows": 45,
       "chrome_grid": {
         "file_tree": {
-          "cols": 146,
+          "cols": 150,
           "rows": 45
         },
         "git_status": {
-          "cols": 146,
+          "cols": 150,
           "rows": 45
         },
         "agent_chat": {
-          "cols": 179,
+          "cols": 183,
           "rows": 44,
-          "prompt": {"cols": 173, "rows": 8}
+          "prompt": {"cols": 177, "rows": 8}
         },
         "agent_chat+subagent_peek": {
-          "cols": 179,
+          "cols": 183,
           "rows": 45,
-          "prompt": {"cols": 82, "rows": 8}
+          "prompt": {"cols": 84, "rows": 8}
         },
         "empty_state": {
-          "cols": 179,
+          "cols": 183,
           "rows": 45
         },
         "result_list": {
@@ -49,9 +49,9 @@
           "rows": 32
         },
         "tasks_drawer+agent_chat": {
-          "cols": 179,
+          "cols": 183,
           "rows": 31,
-          "prompt": {"cols": 173, "rows": 8}
+          "prompt": {"cols": 177, "rows": 8}
         },
         "tasks_drawer+minibuffer": {
           "rows": 28
@@ -61,7 +61,7 @@
     {
       "width": 480,
       "height": 800,
-      "cols": 54,
+      "cols": 58,
       "rows": 40
     }
   ]

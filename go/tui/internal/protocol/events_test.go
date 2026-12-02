@@ -176,16 +176,3 @@ func TestEncodeHorizontalPan(t *testing.T) {
 		t.Fatalf("horizontal pan = %v, want %v", got, want)
 	}
 }
-
-func TestEncodeGUISidebarAction(t *testing.T) {
-	got := EncodeGUISidebarAction("git", "git_status", "activate")
-	want := []byte{
-		generated.OPGuiAction, generated.GUIActionSidebarAction,
-		0, 3, 'g', 'i', 't',
-		0, 10, 'g', 'i', 't', '_', 's', 't', 'a', 't', 'u', 's',
-		0, 8, 'a', 'c', 't', 'i', 'v', 'a', 't', 'e',
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("sidebar action packet = %v, want %v", got, want)
-	}
-}

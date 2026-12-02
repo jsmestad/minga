@@ -41,7 +41,7 @@ Buffer activation and window focus use a session aggregate plus focused workflow
 
 ## Final root ownership ledger
 
-The converged `MingaEditor.State` has 16 top-level values. This is the full ledger, not a partial migration list.
+The converged `MingaEditor.State` has 17 top-level values. This is the full ledger, not a partial migration list.
 
 | Root field | Behavioral owner | Invariant |
 |---|---|---|
@@ -61,6 +61,7 @@ The converged `MingaEditor.State` has 16 top-level values. This is the full ledg
 | `lsp` | `MingaEditor.State.LSP` | Server status, lenses, hints, selection ranges, debounce tokens, formatting correlations, and request correlations share LSP lifecycle. |
 | `remote` | `MingaEditor.State.Remote` | Remote sessions, server status, and remote buffers share remote workspace identity. |
 | `appearance` | `MingaEditor.State.Appearance` | Theme, font-size override, and cached native settings describe one presentation configuration. |
+| `pins` | `MingaEditor.State.Pins` | The pinned files belong to one named project root, in slot order, with at most four and no duplicates. |
 
 Traditional shell state is separately decomposed into focused owners for feedback, overlays, sidebars, observatory, agent surfaces, tool prompts, input state, space-leader state, and click regions. `MingaEditor.Shell.Traditional.State` is the aggregate that coordinates those values. It is not mirrored in the root.
 

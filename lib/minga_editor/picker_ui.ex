@@ -58,6 +58,7 @@ defmodule MingaEditor.PickerUI do
   alias MingaEditor.UI.Picker.ProjectSearchSource
   alias MingaEditor.UI.Picker.ProjectFileCandidate
   alias MingaEditor.UI.Picker.RecentFileSource
+  alias MingaEditor.UI.Picker.SwitcherSource
   alias MingaEditor.UI.Picker.PublicSource
   alias MingaEditor.UI.Picker.Source
   alias MingaEditor.UI.Picker.TodoSearchSource
@@ -405,6 +406,9 @@ defmodule MingaEditor.PickerUI do
   defp current_source_fetch?(state, %{source: source}, fetch_identity, meta)
        when source in [FileSource, FileAttachmentSource],
        do: FileSource.current_fetch?(fetch_identity, meta, state.interaction.project_server)
+
+  defp current_source_fetch?(state, %{source: SwitcherSource}, fetch_identity, meta),
+    do: SwitcherSource.current_fetch?(fetch_identity, meta, state.interaction.project_server)
 
   defp current_source_fetch?(
          state,
@@ -926,6 +930,7 @@ defmodule MingaEditor.PickerUI do
           | :picker_act_menu
           | :picker_open_split
           | :picker_quickfix
+          | :picker_toggle_pin
 
   @spec run_command(state(), PickerState.t(), picker_command() | atom()) ::
           state() | {state(), action()}
@@ -996,6 +1001,16 @@ defmodule MingaEditor.PickerUI do
     end
   end
 
+  # `⌃T` pins or unpins the highlighted file and keeps the picker open, so the row shows its new place at once.
+  defp run_command(state, %PickerState{picker: picker, source: source}, :picker_toggle_pin) do
+    with %Item{} = item <- Picker.selected_item(picker),
+         path when is_binary(path) <- Source.pin_path(source, item) do
+      state |> MingaEditor.PinWorkflow.toggle(path) |> refresh_items()
+    else
+      _no_file_row -> state
+    end
+  end
+
   # A user override may bind a picker key to a command this scope does not run.
   defp run_command(state, %PickerState{}, _command), do: state
 
@@ -1063,7 +1078,7 @@ defmodule MingaEditor.PickerUI do
         |> restore_picker_origin()
         |> close()
         |> MingaEditor.Commands.Movement.execute(:split_vertical)
-        |> then(&Source.on_select(source, item, &1, callback_source))
+        |> then(&Source.on_open_split(source, item, &1, callback_source))
 
       _stay_open_or_reject ->
         select_single_item(state, item, source, callback_source)
@@ -1682,7 +1697,7 @@ defmodule MingaEditor.PickerUI do
 
   @spec completion_text(Item.t(), module()) :: String.t()
   defp completion_text(%Item{id: %ProjectFileCandidate{path: path}}, source)
-       when source in [FileSource, RecentFileSource],
+       when source in [FileSource, RecentFileSource, SwitcherSource],
        do: path
 
   defp completion_text(item, _source), do: Candidate.label_text(item)
@@ -1715,7 +1730,7 @@ defmodule MingaEditor.PickerUI do
 
   @spec selection_context(state(), module()) :: term()
   defp selection_context(state, source)
-       when source in [FileSource, FileAttachmentSource, RecentFileSource],
+       when source in [FileSource, FileAttachmentSource, RecentFileSource, SwitcherSource],
        do: state.interaction.project_server
 
   defp selection_context(state, _source), do: picker_state(state).context
@@ -2392,6 +2407,9 @@ defmodule MingaEditor.PickerUI do
     do: MingaEditor.UI.Picker.FileAttachmentSource.fetch_identity(context)
 
   defp fetch_identity(FileSource, %Context{} = context), do: FileSource.fetch_identity(context)
+
+  defp fetch_identity(SwitcherSource, %Context{} = context),
+    do: SwitcherSource.fetch_identity(context)
 
   defp fetch_identity(WorkspaceSymbolSource, %Context{} = context),
     do: WorkspaceSymbolSource.fetch_identity(context)

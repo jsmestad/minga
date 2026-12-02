@@ -41,7 +41,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.AgentSubStates
   alias MingaEditor.Extension.EventWorkflow, as: ExtensionEventWorkflow
-  alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Layout
   alias MingaEditor.Input.Observatory
@@ -472,23 +471,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:toggle_panel, _panel}) do
     state
-  end
-
-  defp dispatch_action(state, {:sidebar_action, sidebar_id, kind, action}) do
-    sidebar_registry = state.extension_surfaces.sidebar_registry
-
-    case Sidebar.get(sidebar_registry, sidebar_id) do
-      nil when sidebar_id == "git_status" ->
-        state
-
-      # Startup registers the file tree and observatory, so every built-in
-      # sidebar has an entry and a missing id is an unsupported action.
-      nil ->
-        ignored_sidebar_action(state, sidebar_id, kind, action)
-
-      _sidebar ->
-        Sidebar.dispatch_action(sidebar_registry, state, sidebar_id, action, %{kind: kind})
-    end
   end
 
   defp dispatch_action(state, :new_tab) do
@@ -935,20 +917,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     end
   end
 
-  @spec ignored_sidebar_action(EditorState.t(), String.t(), String.t(), String.t()) ::
-          EditorState.t()
-  defp ignored_sidebar_action(state, sidebar_id, kind, action) do
-    Minga.Log.warning(
-      :editor,
-      "Ignored sidebar action id=#{inspect(sidebar_id)} kind=#{inspect(kind)} action=#{inspect(action)}"
-    )
-
-    NoticeWorkflow.publish(
-      state,
-      "Unsupported sidebar action: #{kind}/#{action}"
-    )
-  end
-
   # ── Git panel action helpers ────────────────────────────────────────
 
   @spec commit_pending_msg(boolean()) :: String.t()
@@ -1250,7 +1218,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     |> unfocus_file_tree_for_split()
     |> Commands.Movement.execute(:split_vertical)
     |> Commands.Movement.execute(:window_right)
-    |> open_file_by_path_in_active_window(path)
+    |> BufferRegistry.open_path_in_focused_window(path)
   end
 
   defp apply_semantic_target(state, %Target{}, :delete, {:file_tree, _tree, %{} = entry}),
@@ -1585,82 +1553,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     window
     |> Window.set_viewport(new_vp)
     |> Window.mark_scroll_echo()
-  end
-
-  @spec open_file_by_path_in_active_window(state(), String.t()) :: state()
-  defp open_file_by_path_in_active_window(state, abs_path) do
-    case BufferRegistry.file_tab_for_path_in_active_workspace(state, abs_path) do
-      %Tab{} = tab ->
-        open_tab_buffer_in_active_window(state, tab, abs_path)
-
-      nil ->
-        case Commands.start_buffer(abs_path, state.interaction.options_server,
-               events_registry: state.extension_surfaces.events_registry
-             ) do
-          {:ok, pid} ->
-            register_buffer_in_active_window(state, pid, abs_path)
-
-          {:error, :binary_file} ->
-            NoticeWorkflow.publish(
-              state,
-              "Cannot open binary file: #{Path.basename(abs_path)}"
-            )
-
-          {:error, _reason} ->
-            NoticeWorkflow.publish(
-              state,
-              "Could not open #{abs_path}"
-            )
-        end
-    end
-  end
-
-  @spec open_tab_buffer_in_active_window(state(), Tab.t(), String.t()) :: state()
-  defp open_tab_buffer_in_active_window(state, tab, abs_path) do
-    case tab_active_buffer(tab) do
-      pid when is_pid(pid) ->
-        show_buffer_in_active_window(state, pid)
-
-      nil ->
-        NoticeWorkflow.publish(state, "Could not open #{abs_path}")
-    end
-  end
-
-  @spec show_buffer_in_active_window(state(), pid()) :: state()
-  defp show_buffer_in_active_window(state, pid) when is_pid(pid) do
-    buffers =
-      case Enum.find_index(state.workspace.buffers.list, &(&1 == pid)) do
-        nil -> Buffers.add(state.workspace.buffers, pid)
-        idx -> Buffers.switch_to(state.workspace.buffers, idx)
-      end
-
-    MingaEditor.BufferActivation.activate(state, buffers, notify_shell?: false)
-  end
-
-  @spec tab_active_buffer(Tab.t()) :: pid() | nil
-  defp tab_active_buffer(%Tab{context: context}) when is_map(context) do
-    case TabContext.to_workspace_map(context) do
-      %{buffers: %Buffers{active: pid}} when is_pid(pid) -> pid
-      _ -> nil
-    end
-  end
-
-  @spec register_buffer_in_active_window(state(), pid(), String.t()) :: state()
-  defp register_buffer_in_active_window(state, buffer_pid, file_path) do
-    buffers = Buffers.add(state.workspace.buffers, buffer_pid)
-
-    state =
-      state
-      |> MingaEditor.BufferActivation.activate(buffers, notify_shell?: false)
-      |> MingaEditor.Handlers.BufferRegistry.monitor_buffer(buffer_pid)
-
-    Minga.Log.info(:editor, "Opened: #{file_path}")
-
-    if state.frontend.backend != :headless do
-      Process.send_after(self(), :request_code_lens_and_inlay_hints, 800)
-    end
-
-    state
   end
 
   # ── Vim mode state helper ──────────────────────────────────────────

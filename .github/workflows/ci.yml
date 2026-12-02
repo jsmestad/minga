@@ -4,9 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The merge queue runs every required check on the queued group: the base revision merged with each pull request ahead
-  # of this one and this one. Queued groups follow the pull request rules, judged against merge_group.base_sha.
-  merge_group:
   schedule:
     - cron: '41 7 * * *'
 
@@ -14,8 +11,7 @@ permissions:
   contents: read
 
 # Pull request runs cancel their superseded run. Every commit on main runs to completion in its own group, so a
-# breaking merge is always caught by its own run instead of being cancelled by the next merge. Each merge group has its
-# own gh-readonly-queue ref, so a queued group never cancels another.
+# breaking merge is caught by its own run.
 concurrency:
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || (github.ref == 'refs/heads/main' && format('main-{0}', github.sha)) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -24,41 +20,9 @@ env:
   MIX_ENV: test
 
 jobs:
-  # Reuse the merge queue's positive CI gate for each exact commit in the push.
-  # Any unproved push runs the full suite on main. Docs deploy and the dependency cache also run on queue-tested pushes.
-  queue-tested:
-    name: Detect a merge-queue-tested push
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      tested: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.tested || 'false' }}
-      run_attempt: ${{ steps.detect.outputs.run_attempt }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Require a successful merge queue run for every pushed commit
-        id: detect
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          python3 scripts/queue_tested_push.py --repo "$GITHUB_REPOSITORY" --before "$BEFORE_SHA" --head "$GITHUB_SHA" \
-            --github-output "$GITHUB_OUTPUT"
-          printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-
-  # Classify the revision CI actually tests. An unproved push exercises the full integrated tree.
+  # Main always tests the full landed tree. Pull requests select checks from their changed paths.
   changes:
     name: Detect affected jobs
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,7 +33,6 @@ jobs:
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
-      capture_required: ${{ steps.classify.outputs.capture_required }}
       tla_models: ${{ steps.classify.outputs.tla_models }}
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +45,6 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           python3 - <<'PY'
           import fnmatch
@@ -127,27 +89,6 @@ jobs:
               "test/minga_agent/changeset/overlay_clone_test.exs",
           ]
 
-          NATIVE_REPLAY = ALWAYS + [
-              "macos/Sources/**",
-              "macos/Resources/Assets.xcassets/**",
-              "macos/Resources/Fonts/**",
-              "macos/project.yml",
-              "docs/protocol_schema.toml",
-              "docs/design_tokens.toml",
-              "mix/protocol_generator.ex",
-              "mix/tasks/protocol.gen.ex",
-              "scripts/install_xcodegen",
-              ".github/actions/setup-macos-beam/**",
-          ]
-          CHROME = NATIVE_REPLAY + [
-              ".github/actions/chrome-preview-evidence/**",
-              ".github/workflows/chrome-previews.yml",
-              "scripts/preview.sh",
-              "scripts/preview_capture.py",
-              "scripts/chrome_preview_evidence.py",
-              "scripts/chrome_token_migration.json",
-              "test/scripts/*preview*_test.py",
-          ]
           RECOVERY = ALWAYS + [
               "scripts/check_conformance_recovery",
               ".github/actions/swift-correctness/**",
@@ -263,9 +204,6 @@ jobs:
           def affected(paths, patterns):
               return any(fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 
-          def commit_exists(sha):
-              return bool(sha) and subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
-
           event = os.environ["EVENT_NAME"]
           if event == "pull_request":
               parents = subprocess.check_output(["git", "show", "-s", "--format=%P", "HEAD"], text=True).split()
@@ -273,12 +211,6 @@ jobs:
                   raise SystemExit("Expected the tested PR merge commit to have two parents")
               # Chrome builds this same first parent as its baseline.
               changed = changed_paths(parents[0])
-          elif event == "merge_group":
-              # Every pull request in the group, ahead of this one included, against the main revision the queue built on.
-              base = os.environ["MERGE_GROUP_BASE_SHA"]
-              if not commit_exists(base):
-                  raise SystemExit(f"Merge group base {base!r} is not in this checkout")
-              changed = changed_paths(base)
           elif event in ("push", "schedule"):
               changed = None
           else:
@@ -292,12 +224,10 @@ jobs:
           recovery = required(RECOVERY)
           decisions = {
               "full_suite": changed is None,
-              # Queue-tested pushes get native correctness in their merge group.
-              "swift": event == "merge_group" or recovery or required(SWIFT),
+              "swift": recovery or required(SWIFT),
               "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
-              "capture_required": event in ("pull_request", "merge_group") and required(CHROME),
           }
 
           # Space-separated model names, "all", or empty when no model is affected.
@@ -319,8 +249,6 @@ jobs:
 
   lint:
     name: Lint & Format
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       # Lint does not exercise the Go renderer; skip its build so this job
@@ -360,9 +288,6 @@ jobs:
       - name: Check the drive server's checkout resolution
         run: python3 -m unittest discover -s test/scripts -p minga_drive_test.py
 
-      - name: Check the merge-queue push detector
-        run: python3 -m unittest discover -s test/scripts -p queue_tested_push_test.py
-
       # site_check.py reads lib/, macos/Sources, go/tui and this workflow (see design/tools/site_claims.toml). site.yml's path filter misses most of those, so the check runs here on every change.
       - name: Check site copy against the keymap and design docs
         run: python3 design/tools/site_check.py
@@ -376,8 +301,6 @@ jobs:
 
   elixir-conformance:
     name: Elixir conformance and render gates
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       # The Elixir suite does not exercise the Go renderer binary; the
@@ -403,8 +326,7 @@ jobs:
         run: mix deps.loadpaths
 
       # Only the main-branch test job writes this cache, before any Minga code is compiled.
-      - &save-linux-test-deps
-        name: Save compiled Linux test dependencies
+      - name: Save compiled Linux test dependencies
         if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: *linux-test-deps-cache
@@ -418,8 +340,8 @@ jobs:
             exit 1
           fi
       - name: Reject ignored and legacy generated protocol paths
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        if: github.event_name == 'pull_request'
+        run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha }}"
       - name: Check generated production conformance corpus
         id: conformance
         run: |
@@ -445,8 +367,6 @@ jobs:
 
   elixir-native-support:
     name: Build Linux Elixir test artifacts
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
@@ -490,7 +410,6 @@ jobs:
   elixir-partition-1:
     name: Elixir partition 1
     needs: elixir-native-support
-    # Explicit: a job with no if is skipped when any job up its chain was skipped, and queue-tested is skipped off main.
     if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
     uses: ./.github/workflows/elixir-suite.yml
     with:
@@ -548,9 +467,8 @@ jobs:
       - elixir-partition-4
       - elixir-isolated
       - elixir-highlight
-      - queue-tested
     # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
-    if: ${{ always() && needs.queue-tested.outputs.tested != 'true' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -568,8 +486,6 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
-          # The queue detector only decides whether this run tests at all; it is skipped off main.
-          needs.pop("queue-tested", None)
           failed = {job: data["result"] for job, data in needs.items() if data["result"] != "success"}
           if failed:
               sys.exit(f"Elixir checks did not pass: {failed}")
@@ -577,58 +493,8 @@ jobs:
               sys.exit("Elixir conformance was not verified for this revision")
           PY
 
-  evidence:
-    name: Same-runner before and after captures
-    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
-    # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
-    if: >-
-      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
-        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success' &&
-        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - &macos-history-checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - &verify-xcode-27
-        name: Verify the active Xcode 27 toolchain
-        id: xcode
-        shell: bash
-        run: |
-          version=$(xcodebuild -version)
-          printf '%s\n' "$version"
-          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
-          build=$(awk '/^Build version / {print $3}' <<< "$version")
-          test -n "$build"
-          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
-      - name: Chrome preview capture
-        uses: ./.github/actions/chrome-preview-evidence
-
-  chrome-preview-gate:
-    name: Chrome preview gate
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    needs: [changes, evidence]
-    steps:
-      - name: Require captures or an explicit no-capture decision
-        env:
-          DETECTOR: ${{ needs.changes.outputs.native_detection }}
-          REQUIRED: ${{ needs.changes.outputs.capture_required }}
-          EVIDENCE: ${{ needs.evidence.result }}
-        run: |
-          printf 'Detector: %s; preview capture required: %s; evidence: %s\n' "$DETECTOR" "$REQUIRED" "$EVIDENCE"
-          [[ "$DETECTOR" == success && ( ( "$REQUIRED" == true && "$EVIDENCE" == success ) ||
-                                        ( "$REQUIRED" == false && "$EVIDENCE" == skipped ) ) ]]
-
   test-extensions:
     name: Test (Extension SDK and GitExtended)
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       # Keep the workspace root free of mix.exs while setup-beam installs Hex.
@@ -683,8 +549,6 @@ jobs:
 
   keystroke-latency-baseline:
     name: Keystroke Latency Baseline
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     # Symmetric same-runner A/B latency gate. The reusable runner alternates
     # base→HEAD and HEAD→base rounds, warms both revisions through the same
@@ -715,17 +579,12 @@ jobs:
         run: python3 -m unittest discover -s test/scripts -p keystroke_latency_runner_test.py
 
       - name: Record and compare keystroke latency rounds
-        env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           HEAD_REF=$(git rev-parse HEAD)
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             BASE_SHA=$(git merge-base origin/main "$HEAD_REF")
             echo "Merge-base: $BASE_SHA"
             bash scripts/bench_keystroke_latency_ab "$BASE_SHA" "$HEAD_REF"
-          elif [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
-            echo "Merge group base: $MERGE_GROUP_BASE_SHA"
-            bash scripts/bench_keystroke_latency_ab "$MERGE_GROUP_BASE_SHA" "$HEAD_REF"
           else
             bash scripts/bench_keystroke_latency_ab --head-only "$HEAD_REF"
           fi
@@ -743,8 +602,6 @@ jobs:
 
   conformance:
     name: Neovim Conformance
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -776,8 +633,6 @@ jobs:
 
   test-zig:
     name: Test (Zig)
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -794,8 +649,6 @@ jobs:
 
   test-go-tui:
     name: Test (Go TUI)
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -859,7 +712,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - *verify-xcode-27
+      - &verify-xcode-27
+        name: Verify the active Xcode 27 toolchain
+        id: xcode
+        shell: bash
+        run: |
+          version=$(xcodebuild -version)
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
+          build=$(awk '/^Build version / {print $3}' <<< "$version")
+          test -n "$build"
+          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-macos-beam
       - name: Fetch BEAM dependencies for both checks
         id: beam-deps
@@ -898,7 +761,10 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - *macos-history-checkout
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - *verify-xcode-27
       - name: Swift performance
         uses: ./.github/actions/swift-performance
@@ -906,11 +772,11 @@ jobs:
   swift:
     # Preserve the required check name and require both Swift lanes or an explicit negative decision for each.
     name: Swift (macOS GUI)
-    # !cancelled(), not always(): a run cancelled by a newer push must finish at once. always() queued this job for a runner after cancellation, and the newer run waited for it.
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
+    # Superseded pull request runs should stop without queuing another runner.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
-    needs: [queue-tested, changes, swift-tests, swift-performance]
+    needs: [changes, swift-tests, swift-performance]
     steps:
       - name: Require Swift correctness and performance
         env:
@@ -933,9 +799,9 @@ jobs:
 
   swift-integration:
     name: Swift Protocol Integration
-    needs: [queue-tested, changes, swift-tests]
+    needs: [changes, swift-tests]
     if: >-
-      ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' &&
+      ${{ !cancelled() &&
         !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -954,8 +820,6 @@ jobs:
 
   dialyzer:
     name: Dialyzer
-    needs: queue-tested
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     # A warm run takes about 5 to 8 minutes; a cold PLT build adds the OTP, Elixir, and dependency PLTs. The bound turns a hang into an explicit timeout.
     timeout-minutes: 40
@@ -1134,18 +998,15 @@ jobs:
 
   ci-gate:
     name: CI gate
-    # !cancelled(), not always(): a run cancelled by a newer push must finish at once. always() queued this job for a runner after cancellation, and the newer run waited for it.
-    # A push of queue-tested commits skips the gate with the suite; the merge queue's run already passed it.
-    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
+    # Superseded pull request runs should stop without queuing another runner.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
       run_attempt: ${{ steps.release-coverage-attestation.outputs.run_attempt }}
     # Swift aggregates its own lanes; docs deploys only on main.
     needs:
-      - queue-tested
       - changes
-      - chrome-preview-gate
       - lint
       - test
       - test-extensions
@@ -1172,12 +1033,8 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
-          # The queue detector only decides whether this run tests at all; it is skipped off main.
-          needs.pop("queue-tested", None)
           changes = needs["changes"]
-          # Pull requests and merge groups both require the Chrome preview decision.
           event = os.environ["GITHUB_EVENT_NAME"]
-          reviewed_change = event in ("pull_request", "merge_group")
 
           decisions = changes.get("outputs", {})
           native_valid = decisions.get("native_detection") == "success"
@@ -1187,7 +1044,6 @@ jobs:
           no_tla = native_valid and decisions.get("tla_models", "") == ""
           linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
-              "chrome-preview-gate": not reviewed_change,
               "swift-tests": no_swift,
               "swift-integration": no_swift,
               **dict.fromkeys(linux_release_jobs, no_release),
@@ -1200,7 +1056,7 @@ jobs:
               if details.get("result") != "success"
               and not (details.get("result") == "skipped" and skippable.get(job, False))
           }
-          if not no_release and event in ("push", "merge_group"):
+          if not no_release and event == "push":
               attempt = os.environ["GITHUB_RUN_ATTEMPT"]
               for job in linux_release_jobs:
                   if needs[job].get("outputs", {}).get("run_attempt") != attempt:
@@ -1211,7 +1067,6 @@ jobs:
           print("Every substantive CI job succeeded.")
           PY
 
-      # The queue detector looks for this exact step name in GitHub's jobs API.
       - name: Attest CI gate for release coverage
         id: release-coverage-attestation
         run: *record-ci-attempt
@@ -1220,55 +1075,23 @@ jobs:
   release-coverage:
     name: Release coverage
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected }}
-    needs: [queue-tested, changes, ci-gate]
+    needs: [changes, ci-gate]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Require queue proof or full CI on main
+      - name: Require full CI on main for this attempt
         env:
-          QUEUE_RESULT: ${{ needs.queue-tested.result }}
-          QUEUE_TESTED: ${{ needs.queue-tested.outputs.tested }}
-          QUEUE_ATTEMPT: ${{ needs.queue-tested.outputs.run_attempt }}
           CI_GATE_RESULT: ${{ needs.ci-gate.result }}
           CI_GATE_ATTEMPT: ${{ needs.ci-gate.outputs.run_attempt }}
           FULL_SUITE: ${{ needs.changes.outputs.full_suite }}
         run: |
           : "${GITHUB_RUN_ATTEMPT:?}"
-          if [[ "$QUEUE_RESULT" == success && "$QUEUE_TESTED" == true && "$QUEUE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
-            echo "Merge queue CI covered every pushed commit."
-          elif [[ "$CI_GATE_RESULT" == success && "$FULL_SUITE" == true && "$CI_GATE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+          if [[ "$CI_GATE_RESULT" == success && "$FULL_SUITE" == true && "$CI_GATE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
             echo "Full main CI covered the pushed revision."
           else
-            echo "::error::This attempt needs merge queue proof or a passing full CI run. Fix any failing checks and select Re-run all jobs."
+            echo "::error::This attempt needs a passing full CI run on main. Fix any failing checks and select Re-run all jobs."
             exit 1
           fi
-
-  # Every branch restores this cache from main's scope, and a merge queue run's cache is scoped to its temporary branch.
-  # A queue-tested push skips the job that saves it, so this saves it when the push changed its key (mix.exs, config).
-  linux-test-deps-cache:
-    name: Save compiled Linux test dependencies
-    needs: queue-tested
-    if: needs.queue-tested.outputs.tested == 'true'
-    runs-on: ubuntu-latest
-    env:
-      MINGA_SKIP_GO_TUI_BUILD: "1"
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - *linux-deps-platform
-      - *restore-linux-test-deps
-      - uses: erlef/setup-beam@v1
-        if: steps.linux-test-deps.outputs.cache-hit != 'true'
-        with:
-          version-file: .tool-versions
-          version-type: strict
-      - name: Fetch and compile test dependencies
-        if: steps.linux-test-deps.outputs.cache-hit != 'true'
-        run: |
-          mix deps.get
-          mix deps.loadpaths
-      - *save-linux-test-deps
 
   # Build and deploy run as separate jobs, as in GitHub's Pages starter workflow. Deploying in the job
   # that uploaded the artifact fails intermittently: the artifact lookup can miss an upload made a second earlier.

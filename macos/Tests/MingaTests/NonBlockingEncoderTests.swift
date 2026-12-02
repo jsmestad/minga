@@ -361,7 +361,6 @@ struct NonBlockingEncoderTests {
         let bounded16Actions: [OutboundAction] = [
             .log(level: LOG_LEVEL_INFO, message: oversized16),
             .executeCommand(name: oversized16),
-            .sidebarAction(sidebarID: "files", kind: "native", action: oversized16),
             .configUpdate(key: "editor.font", value: .string(oversized16)),
             .searchReplace(replacement: oversized16)
         ]

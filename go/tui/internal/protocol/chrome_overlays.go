@@ -197,6 +197,7 @@ func mapPickerItems(items []generated.PickerItem) []PickerItem {
 			Status:       item.Status,
 			StatusTone:   item.StatusTone,
 			Group:        item.Group,
+			Subgroup:     item.Subgroup,
 		})
 	}
 	return out

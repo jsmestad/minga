@@ -14,12 +14,12 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
 
   # Each row focuses the tree while the composer holds focus in Insert. The
   # first command opens an unloaded tree, the second reveals a hidden loaded
-  # tree, and the sidebar row focuses a visible tree. Rows that need a loaded
+  # tree, and window-left focuses a visible tree. Rows that need a loaded
   # tree re-enter the composer with a prompt click after loading it.
   @entry_points [
     command_open: :unloaded,
     command_reveal: :hidden,
-    sidebar_activate: :visible
+    window_left: :visible
   ]
 
   for {entry, tree} <- @entry_points do
@@ -118,8 +118,8 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
   defp focus_tree(ctx, command) when command in [:command_open, :command_reveal],
     do: send_gui_action(ctx, {:execute_command, "toggle_file_tree"})
 
-  defp focus_tree(ctx, :sidebar_activate),
-    do: send_gui_action(ctx, {:sidebar_action, "file_tree", "file_tree", "activate"})
+  defp focus_tree(ctx, :window_left),
+    do: send_gui_action(ctx, {:execute_command, "window_left"})
 
   # Clicks the last row of the Agent chat window, which is the composer.
   defp click_prompt(ctx) do

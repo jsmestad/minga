@@ -189,7 +189,7 @@ struct ProtocolSchemaSwiftTests {
             ("search_query", GUI_ACTION_SEARCH_QUERY), ("search_next", GUI_ACTION_SEARCH_NEXT),
             ("search_prev", GUI_ACTION_SEARCH_PREV), ("search_replace", GUI_ACTION_SEARCH_REPLACE),
             ("search_replace_all", GUI_ACTION_SEARCH_REPLACE_ALL), ("search_dismiss", GUI_ACTION_SEARCH_DISMISS),
-            ("sidebar_action", GUI_ACTION_SIDEBAR_ACTION), ("search_focus", GUI_ACTION_SEARCH_FOCUS)
+            ("search_focus", GUI_ACTION_SEARCH_FOCUS)
         ])
         try expectGuiActions(schema, [("file_dialog_result", GUI_ACTION_FILE_DIALOG_RESULT), ("focus_window", GUI_ACTION_FOCUS_WINDOW)])
         try expectGuiActions(schema, [("which_key_press", GUI_ACTION_WHICH_KEY_PRESS), ("which_key_back", GUI_ACTION_WHICH_KEY_BACK)])

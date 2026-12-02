@@ -206,6 +206,9 @@ defmodule MingaEditor.UI.Picker.FetchEffect do
 
   defp fetch_identity(FileSource, %Context{} = context), do: FileSource.fetch_identity(context)
 
+  defp fetch_identity(MingaEditor.UI.Picker.SwitcherSource, %Context{} = context),
+    do: MingaEditor.UI.Picker.SwitcherSource.fetch_identity(context)
+
   defp fetch_identity(WorkspaceSymbolSource, %Context{} = context),
     do: WorkspaceSymbolSource.fetch_identity(context)
 

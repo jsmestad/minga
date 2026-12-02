@@ -9,27 +9,30 @@ defmodule MingaEditor.Input.PromptKeysWiringTest do
 
   @moduletag :tmp_dir
 
-  test "the buffer switcher moves with ⌃J and opens the highlighted buffer in a split with ⌃V", %{
+  test "the switcher moves with ⌃J and opens the highlighted file in a split with ⌃V", %{
     tmp_dir: dir
   } do
+    origin = Path.join(dir, "origin.txt")
     other = Path.join(dir, "other.txt")
+    File.write!(origin, "origin\n")
     File.write!(other, "other\n")
 
-    ctx = start_editor("origin")
+    ctx = start_editor("origin", file_path: origin)
     send_ex_sync(ctx, "e #{other}")
 
     send_keys_sync(ctx, "<Space>bb")
     assert picker_open?(ctx)
+    await_picker_fetch(ctx)
 
     send_keys_sync(ctx, "<C-j>")
     picker = modal_picker!(ctx).picker_ui.picker
-    assert %{id: {:buffer, highlighted}} = MingaEditor.UI.Picker.selected_item(picker)
+    assert %{id: {:file, highlighted}} = MingaEditor.UI.Picker.selected_item(picker)
 
     send_keys_sync(ctx, "<C-v>")
 
     refute picker_open?(ctx)
     assert window_count(ctx) == 2
-    assert active_window_buffer(ctx) == highlighted
+    assert Minga.Buffer.file_path(active_window_buffer(ctx)) == highlighted
   end
 
   test "find file edits its query with ⌃W and ⌃U and closes with esc" do

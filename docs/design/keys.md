@@ -41,9 +41,9 @@ Keys are chords and mnemonics, not shortcuts. This is [principle 11](principles.
 |---|---|---|
 | `SPC SPC` | Find file in project | kept (122) |
 | `:` | Commands; ⌘K is the macOS alias | kept (39) |
-| `SPC ,` | Switch buffer and file switcher | shipped as the buffer switcher (an alias of `SPC b b`); files join it with the switcher work |
+| `SPC ,` | File switcher: pinned, changed and recent files, then the rest of the project | shipped |
 | `SPC b b` | Same switcher as `SPC ,` | kept (57) |
-| `SPC 1` to `SPC 4` | Jump to pinned file 1 to 4 (⌘1 to ⌘4 on macOS). Diverges from Doom's workspaces on `SPC 1` to `SPC 9`; which-key labels them "Pinned" | changed (186 to 189, were tabs; tabs are gone) |
+| `SPC 1` to `SPC 4` | Jump to pinned file 1 to 4 (⌘1 to ⌘4 on macOS). An empty slot says so in the echo area. Diverges from Doom's workspaces on `SPC 1` to `SPC 9`; which-key labels them "Pinned" | shipped (186 to 189, were tabs; `SPC 5` to `SPC 9` are unbound) |
 | `SPC ;` | Eval | shipped; replaces ⌥: (331), which is gone |
 | `SPC c x` | Diagnostics list (Doom) | shipped; was `SPC c d` (102) |
 | `SPC c d` | Go to definition (Doom) | shipped; was the diagnostics list (102) |
@@ -255,12 +255,12 @@ Every picker (find file, project search, the switcher) and every minibuffer prom
 | `esc` | Close | kept; `⌃G` retired |
 | `Tab` | Complete | kept |
 | `PageDown` / `PageUp` | Page through a picker | shipped; replaces `⌃V` / `⌥V` |
-| `⌃V` | Open the highlighted buffer in a vertical split (the switcher; file pickers follow when files stop opening tabs, #4063) | shipped; was page down |
+| `⌃V` | Open the highlighted file in a vertical split (the switcher; file pickers follow when files stop opening tabs, #4063) | shipped; was page down |
 | `⌃.` | Act menu on the highlighted row | shipped; replaces `⌃O` |
 | `⌃D` | (delete moves into the act menu) | retired |
 | `⌃A` `⌃E` `⌃H` `⌃W` `⌃U` | Line start, line end, delete a character, delete a word, delete to the start | shipped; text editing, never bindings |
 | `⌃K` | Move up where there is a list; delete to the end of the line in a prompt without one | shipped |
-| `⌃T` | Pin the selection (below) | planned |
+| `⌃T` | Pin or unpin the highlighted file (the switcher and Find file) | shipped |
 | `⌃Q` | Send file or location matches to Quickfix | shipped |
 
 When nothing matches, the picker says so and offers its next steps as rows in the list (see [surfaces.md](surfaces.md#empty-states-and-notices-with-actions)): move to one with `⌃J` / `⌃K` and run it with `↩`, or click it. Typing keeps editing the query. A picker with nothing to filter at all (no projects yet, no extensions installed) takes no text, so it is a list like a special buffer: `j` / `k` move, `↩` runs, `q` or `esc` closes.

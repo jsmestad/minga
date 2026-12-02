@@ -570,7 +570,8 @@ defmodule Minga.Test.ProtocolGolden do
         activation_id: 23,
         status: "",
         status_tone: :none,
-        group: ""
+        group: "",
+        subgroup: ""
       },
       %{
         # marked sets bit 1, active sets bit 3 => 0b1010 = 10; a warn status chip and a group
@@ -583,7 +584,8 @@ defmodule Minga.Test.ProtocolGolden do
         activation_id: 0,
         status: "Ready · 82%",
         status_tone: :warn,
-        group: "ChatGPT"
+        group: "ChatGPT",
+        subgroup: ""
       }
     ]
 
@@ -602,7 +604,8 @@ defmodule Minga.Test.ProtocolGolden do
       activation_id: 0xFFFF_FFFF,
       status: "",
       status_tone: :none,
-      group: ""
+      group: "",
+      subgroup: ""
     }
 
     payload = section_body(picker_command(picker_model(items)), 0x03)

@@ -24,6 +24,12 @@ public enum Spacing {
     public static let section: CGFloat = 32
 }
 
+/// Native window geometry, independent of the cross-frontend spacing scale.
+enum TitleBarMetrics {
+    /// 84pt: leading clearance for the native window controls in a windowed toolbar.
+    static let windowControlClearance: CGFloat = 84
+}
+
 /// Chrome text sizes and shared styles, independent of theme and editor state.
 public enum Typography {
     /// Named point sizes, including display-only symbols that must not shrink to body text.

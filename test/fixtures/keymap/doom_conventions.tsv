@@ -9,7 +9,7 @@
 # doom_key	doom_meaning	minga_key	minga_command	status	reason
 SPC SPC	Find file in project	SPC SPC	project_find_file	matches	Doom's top-level project file finder
 SPC .	Find file	SPC f f	find_file	diverges	SPC . is unbound; find_file lives on SPC f f, which Doom also binds
-SPC ,	Switch workspace buffer	SPC ,	buffer_list	matches	Declared alias of SPC b b; docs/design/keys.md grows it into the buffer and file switcher
+SPC ,	Switch workspace buffer	SPC ,	buffer_list	matches	Declared alias of SPC b b; the switcher lists pinned, changed and recent files, then the rest of the project
 SPC :	M-x (execute command)	SPC :	command_palette	matches	The command palette is Minga's M-x
 SPC ;	Eval expression	SPC ;	enter_eval	matches	Same key, same meaning; it replaces ⌥: in Normal mode
 SPC /	Search project	SPC /	search_project	matches	Declared alias of SPC s p
@@ -70,12 +70,12 @@ SPC t w	Soft line wrapping	SPC t w	toggle_wrap	matches	Same key, same meaning
 SPC TAB n	New workspace	-	-	diverges	Unbound; the tab keys retired with tabs (docs/design/keys.md) and workspaces go away with the Spine
 SPC TAB d	Delete workspace	-	-	diverges	Unbound; the tab keys retired with tabs (docs/design/keys.md) and workspaces go away with the Spine
 SPC TAB r	Rename workspace	SPC TAB r	workspace_rename	matches	Same key, same meaning
-SPC 1	Switch to workspace 1	SPC 1	tab_goto_1	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 2	Switch to workspace 2	SPC 2	tab_goto_2	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 3	Switch to workspace 3	SPC 3	tab_goto_3	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 4	Switch to workspace 4	SPC 4	tab_goto_4	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 5	Switch to workspace 5	SPC 5	tab_goto_5	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 6	Switch to workspace 6	SPC 6	tab_goto_6	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 7	Switch to workspace 7	SPC 7	tab_goto_7	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 8	Switch to workspace 8	SPC 8	tab_goto_8	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
-SPC 9	Switch to workspace 9	SPC 9	tab_goto_9	diverges	Tabs today; docs/design/keys.md moves SPC 1 to SPC 4 to pinned files
+SPC 1	Switch to workspace 1	SPC 1	pinned_goto_1	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
+SPC 2	Switch to workspace 2	SPC 2	pinned_goto_2	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
+SPC 3	Switch to workspace 3	SPC 3	pinned_goto_3	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
+SPC 4	Switch to workspace 4	SPC 4	pinned_goto_4	diverges	Pinned files (docs/design/keys.md); workspaces go away with the Spine
+SPC 5	Switch to workspace 5	-	-	diverges	Unbound; pins stop at four (docs/design/keys.md) and workspaces go away with the Spine
+SPC 6	Switch to workspace 6	-	-	diverges	Unbound; pins stop at four (docs/design/keys.md) and workspaces go away with the Spine
+SPC 7	Switch to workspace 7	-	-	diverges	Unbound; pins stop at four (docs/design/keys.md) and workspaces go away with the Spine
+SPC 8	Switch to workspace 8	-	-	diverges	Unbound; pins stop at four (docs/design/keys.md) and workspaces go away with the Spine
+SPC 9	Switch to workspace 9	-	-	diverges	Unbound; pins stop at four (docs/design/keys.md) and workspaces go away with the Spine

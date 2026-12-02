@@ -1,7 +1,7 @@
 # Named targets (#4664): open a file by clicking its file-tree row by name, then pick a file from the picker by name.
 # Each click resolves its name against the frame on screen and sends a real mouse event through Minga's hit testing.
 {"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/ledger/report.ex": "test/drive/fixtures/project_search.ex.fixture", "lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
-{"action": "click", "target": "activitybar/button:File Tree"}
+{"action": "key", "keys": "<Space>op"}
 {"action": "waitFrame", "quietMs": 300}
 {"action": "click", "target": "filetree/row:lib"}
 {"action": "waitFrame", "quietMs": 300}

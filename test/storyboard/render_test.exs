@@ -54,7 +54,8 @@ defmodule Minga.Storyboard.RenderTest do
 
       for {theme, grid} <- tl(grids) do
         assert grid == reference,
-               "#{@id} at #{@size} draws a different grid in #{theme} than in #{first}"
+               "#{@id} at #{@size} draws a different grid in #{theme} than in #{first}:\n" <>
+                 grid_difference(reference, grid)
       end
     end
   end
@@ -197,6 +198,18 @@ defmodule Minga.Storyboard.RenderTest do
       # The journey starts with three units and keeps one. Y then opens a prompt, reducing native row fit.
       assert %{"grid_rows" => 40} = frame |> File.read!() |> JSON.decode!()
     end
+  end
+
+  # The rows that differ, so a failure on CI says what changed rather than only that something did.
+  @spec grid_difference([String.t()], [String.t()]) :: String.t()
+  defp grid_difference(reference, grid) do
+    rows = max(length(reference), length(grid))
+
+    0..(rows - 1)//1
+    |> Enum.reject(&(Enum.at(reference, &1) == Enum.at(grid, &1)))
+    |> Enum.map_join("\n", fn row ->
+      "  row #{row}\n    first: #{inspect(Enum.at(reference, row))}\n    this:  #{inspect(Enum.at(grid, row))}"
+    end)
   end
 
   @spec grid_transcripts_dir() :: Path.t() | nil

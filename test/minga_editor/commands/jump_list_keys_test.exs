@@ -94,6 +94,7 @@ defmodule MingaEditor.Commands.JumpListKeysTest do
     send_keys_sync(ctx, "2j")
 
     send_keys_sync(ctx, "<Space>bb")
+    await_picker_fetch(ctx)
     send_keys_sync(ctx, "<C-j><C-j>")
     send_keys_sync(ctx, "<CR>")
     picked = editor_state(ctx).workspace.buffers.active

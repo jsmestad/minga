@@ -12,7 +12,7 @@ In a fresh worktree, run `mix native.build.support` before the first test that n
 
 **Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the applicable local frontend and visual evidence with the PR. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
 
-In a coordinated queue, run independent tickets in parallel in separate worktrees, up to what CI can absorb. Wait for prerequisites to merge before starting dependent work. Once a candidate has been reviewed and published, leave it alone unless a check or reviewer finds a blocker.
+In a coordinated queue, run independent tickets in parallel in separate worktrees. Wait for prerequisites to merge before starting dependent work. Once a candidate has been reviewed and published, leave it alone unless a check or reviewer finds a blocker.
 
 `make lint` runs the local static checks without the test suite. Use it when multiple static checks are relevant; use the individual check when only one is needed. It reports each stage independently, with logs for failures and for compile warnings. Dialyzer and Reach are skipped if compilation fails. Branches with no Elixir-relevant changes skip the compile chain, Reach, and ExDNA. The gate requires the Elixir version pinned in `.tool-versions`.
 

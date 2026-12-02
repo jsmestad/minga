@@ -167,7 +167,7 @@ Minga's replies are markdown, but the frontends never parse it. The BEAM sends s
 
 Sections:
 
-- **Pinned**: up to four files, numbered for `SPC 1` to `SPC 4` and ⌘1 to ⌘4.
+- **Pinned**: up to four files, numbered for `SPC 1` to `SPC 4` and ⌘1 to ⌘4. `⌃T` in the switcher or Find file pins the highlighted file, or unpins it; in the switcher the act menu (`⌃.` or right-click a row) has the same Pin row. Pins belong to the project and come back after a restart. A number with no pin says so in the echo area instead of doing nothing, and a pinned file that was deleted stays listed, marked gone.
 - **Changed**: your unsaved files with a dot in the you role; Minga's changes grouped under their task, with its state. Because this section mixes your edits and Minga's, each row carries a thin authorship strand at its left edge (you role or minga role); see [marks](marks.md#the-twist).
 - **Recent**: by last visit.
 - **Terminals**: each with its cwd and last state.
