@@ -104,7 +104,7 @@ defmodule Minga.Storyboard.RegistryTest do
         assert Enum.any?(lines, fn line ->
                  Enum.any?(
                    line.segments,
-                   &match?(%{text: "String reference", style: {:link, _, false}}, &1)
+                   &match?(%{text: "ripgrep JSON output reference", style: {:link, _, false}}, &1)
                  )
                end),
                "the final documentation link was not reachable from #{entry}"
@@ -124,11 +124,11 @@ defmodule Minga.Storyboard.RegistryTest do
       end
 
       assert [error] = messages.(session)
-      assert error =~ "fetch(:missing)  Expert: Undefined function fetch/1"
+      assert error =~ "col: 0,  Expert: The pattern %{col: 0} can never match"
 
       session = Session.press(session, "] e")
       assert [warning] = messages.(session)
-      assert warning =~ "size = 1  Expert: Unused variable size"
+      assert warning =~ ~s(flags, root\) do  Expert: variable "flags" is unused)
       assert session |> Session.model() |> Registry.classify() == "code.diagnostics.in_file"
 
       session = Session.press(session, "[ e")

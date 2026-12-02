@@ -2,7 +2,7 @@ defmodule Minga.Test.Storyboard.Registry do
   @moduledoc """
   The storyboard factory's scenario registry: one `Minga.Test.Storyboard.Entry` per scenario id.
 
-  Entries live in one module per journey under `test/support/storyboard/scenarios/`. `test/storyboard/registry_test.exs` keeps the registry and `docs/design/scenarios.toml` in step: every designed id has an entry, and every entry names an id in the inventory.
+  Entries live in one module per journey under `test/support/storyboard/scenarios/`, plus `Scenarios.Navigation` for the navigation states of several journeys. `test/storyboard/registry_test.exs` keeps the registry and `docs/design/scenarios.toml` in step: every designed id has an entry, and every entry names an id in the inventory.
 
   ## Reuse (#4036)
 
@@ -20,7 +20,9 @@ defmodule Minga.Test.Storyboard.Registry do
   alias Minga.Test.Storyboard.Scenarios
   alias Minga.Test.Storyboard.Session
 
+  # Navigation comes first: its entries are narrower frames of the resting views and surfaces the journeys recognize.
   @journeys [
+    Scenarios.Navigation,
     Scenarios.Start,
     Scenarios.Code,
     Scenarios.Files,

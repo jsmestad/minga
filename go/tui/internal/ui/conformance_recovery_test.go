@@ -144,6 +144,9 @@ func applyRecoveryFrame(t *testing.T, model *Model, out chan []byte, i int, step
 			t.Fatalf("step %d: pane_rects = %+v, want %+v", i, got, want)
 		}
 	}
+	if step.Expect.WindowRows != nil && len(model.windows) != len(step.Expect.WindowRows) {
+		t.Fatalf("step %d: committed %d panes, want %d", i, len(model.windows), len(step.Expect.WindowRows))
+	}
 	for key, want := range step.Expect.WindowRows {
 		id, err := strconv.ParseUint(key, 10, 16)
 		if err != nil {

@@ -40,8 +40,6 @@
     {"from": "makefile", "to": "make"},
     {"from": "objective-c", "to": "objc"},
     {"from": "objectivec", "to": "objc"},
-    {"from": "el", "to": "elisp"},
-    {"from": "emacs-lisp", "to": "elisp"},
     {"from": "ex", "to": "elixir"},
     {"from": "exs", "to": "elixir"},
     {"from": "graphqls", "to": "graphql"},

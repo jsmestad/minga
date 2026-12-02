@@ -9,7 +9,15 @@ defmodule Mix.Tasks.Conformance.RecoveryScenarios do
   @doc "Builds fix-linked recovery and frontend-local transcripts."
   @spec build_all() :: [map()]
   def build_all do
-    [retryable(), reference_miss(), stale_epoch(), resize(), dropped_ack(), local_scroll()]
+    [
+      retryable(),
+      reference_miss(),
+      pane_close(),
+      stale_epoch(),
+      resize(),
+      dropped_ack(),
+      local_scroll()
+    ]
   end
 
   defp retryable do
@@ -59,6 +67,51 @@ defmodule Mix.Tasks.Conformance.RecoveryScenarios do
           status,
           recovery,
           Driver.acknowledge(driver, recovery)
+        ]
+      )
+    end)
+  end
+
+  defp pane_close do
+    content = Enum.map_join(1..64, "\n", &Integer.to_string/1)
+
+    Driver.with_driver([content: content], fn driver ->
+      :ok = GenServer.call(driver.editor, {:api_execute_command, :split_vertical})
+      :ok = GenServer.call(driver.editor, {:api_execute_command, :split_vertical})
+      first = Driver.render(driver, 20)
+      first_ack = Driver.acknowledge(driver, first)
+      warm = Driver.render(driver, 21)
+      warm_ack = Driver.acknowledge(driver, warm)
+      before = warm["expect"]["window_rows"]
+      3 = map_size(before)
+      true = Enum.all?(before, fn {_id, rows} -> length(rows) == 64 end)
+
+      :ok = GenServer.call(driver.editor, {:api_execute_command, :window_close})
+      closed = Driver.render(driver, 22)
+      %{"keyframe" => true, "window_rows" => survivors} = closed["expect"]
+      2 = map_size(survivors)
+
+      true =
+        Enum.all?(survivors, fn {id, rows} ->
+          Enum.map(rows, & &1["text"]) == Enum.map(Map.fetch!(before, id), & &1["text"])
+        end)
+
+      close_ack = Driver.acknowledge(driver, closed)
+      next = Driver.render(driver, 23)
+      %{"keyframe" => false, "base_frame_seq" => 22, "window_rows" => ^survivors} = next["expect"]
+
+      transcript(
+        "resident_pane_close",
+        "#4492: closing one of three resident panes commits a keyframe with both surviving stores intact.",
+        [
+          first,
+          first_ack,
+          warm,
+          warm_ack,
+          closed,
+          close_ack,
+          next,
+          Driver.acknowledge(driver, next)
         ]
       )
     end)
