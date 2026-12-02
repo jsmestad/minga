@@ -3862,11 +3862,11 @@ defmodule Minga.Buffer.Process do
 
       {content, operation} ->
         base = revoke_swap_writes(state)
-        staged = stage_minga_edit(base, content, source, geometry)
+        staged = stage_minga_edit(base, {content, operation}, source, geometry)
 
         case write_minga_file(staged, base, {content, operation}, source) do
           {:ok, next} ->
-            broadcast_buffer_saved(next, next.file_path)
+            broadcast_buffer_saved(next, next.file_path, written_by(source))
             {{:ok, receipt}, next}
 
           {:error, reason, previous} ->
@@ -3883,25 +3883,42 @@ defmodule Minga.Buffer.Process do
 
   # The whole next state, history included, without effects: nothing is broadcast and no timer starts until the
   # file is written, so a refusal can reply with the buffer exactly as it was.
-  @spec stage_minga_edit(state(), binary(), BufState.edit_source(), FileMutation.geometry()) ::
-          state()
-  defp stage_minga_edit(state, content, source, geometry) do
+  @spec stage_minga_edit(
+          state(),
+          {binary(), disk_operation()},
+          BufState.edit_source(),
+          FileMutation.geometry()
+        ) :: state()
+  defp stage_minga_edit(state, {content, operation}, source, geometry) do
     document =
       content
       |> Document.new()
       |> Document.move_to(Document.cursor(state.document))
 
-    if unchanged_replacement?(state, document) do
-      keep_unchanged_content(state, document)
-    else
-      patches = replacement_patches(state.document, document, geometry)
+    patches =
+      if unchanged_replacement?(state, document),
+        do: existence_patches(state.document, operation),
+        else: replacement_patches(state.document, document, geometry)
 
-      state
-      |> record_replacement(document, source, patches, :direct, geometry)
-      |> BufState.mark_dirty()
-      |> Map.put(:decorations, Decorations.new())
+    case patches do
+      [] ->
+        keep_unchanged_content(state, document)
+
+      [_ | _] ->
+        state
+        |> record_replacement(document, source, patches, :direct, geometry)
+        |> BufState.mark_dirty()
+        |> Map.put(:decorations, Decorations.new())
     end
   end
+
+  # Creating or deleting an empty file changes no text, but it is still Minga's step to review and reject.
+  # One empty patch records it as one Minga undo entry with no bytes.
+  @spec existence_patches(Document.t(), disk_operation()) :: [UndoPatch.t()]
+  defp existence_patches(_document, :replace), do: []
+
+  defp existence_patches(document, _create_or_delete),
+    do: [UndoPatch.replacement(0, "", "", Document.cursor(document))]
 
   # With a review record, the checkpoint for the new text is written as pending before the file and promoted after.
   # A run that stops between the writes finds a checkpoint for whichever text the file holds.
@@ -3947,12 +3964,14 @@ defmodule Minga.Buffer.Process do
   defp write_disk(state, content, :replace),
     do: written(state, Persistence.write_content(state, state.file_path, content))
 
-  defp write_disk(state, content, :create),
-    do:
-      written(
-        state,
-        Persistence.write_content(state, state.file_path, content, :exclusive_create)
-      )
+  # A file made outside Minga after the disk check is never replaced: the exclusive create fails, as a create
+  # into an existing file does.
+  defp write_disk(state, content, :create) do
+    case Persistence.write_content(state, state.file_path, content, :exclusive_create) do
+      {:error, :eexist} -> {:error, :already_exists}
+      result -> written(state, result)
+    end
+  end
 
   defp write_disk(state, _content, :delete) do
     with :ok <- Persistence.delete_content(state, state.file_path), do: {:ok, :deleted}
@@ -7244,14 +7263,20 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec broadcast_buffer_saved(state(), String.t()) :: :ok
-  defp broadcast_buffer_saved(state, path) do
+  @spec broadcast_buffer_saved(state(), String.t(), Events.BufferEvent.author()) :: :ok
+  defp broadcast_buffer_saved(state, path, author \\ :you) do
     Events.broadcast(
       :buffer_saved,
-      %Events.BufferEvent{buffer: self(), path: path},
+      %Events.BufferEvent{buffer: self(), path: path, author: author},
       state.events_registry
     )
   end
+
+  # Who wrote the file in a Minga write: its task and step, or Minga without a task.
+  @spec written_by(BufState.edit_source()) :: Events.BufferEvent.author()
+  defp written_by(source) when Author.is_key(source), do: source
+  defp written_by(:user), do: :you
+  defp written_by(_untasked), do: :minga
 
   @spec broadcast_buffer_path_changed(String.t() | nil, state()) :: :ok
   defp broadcast_buffer_path_changed(path, %{file_path: path}), do: :ok

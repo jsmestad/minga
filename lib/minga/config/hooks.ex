@@ -168,6 +168,12 @@ defmodule Minga.Config.Hooks do
   end
 
   @impl true
+  # `:after_save` hooks are for your saves. A write Minga made through the buffer skips them, so a formatter hook
+  # never rewrites Minga's lines (ADR-0012, decision 3).
+  def handle_info({:minga_event, :buffer_saved, %Minga.Events.BufferEvent{author: author}}, state)
+      when author != :you,
+      do: {:noreply, state}
+
   def handle_info({:minga_event, topic, payload}, state) do
     case Map.fetch(@topic_to_event, topic) do
       {:ok, event} ->

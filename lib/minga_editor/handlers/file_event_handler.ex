@@ -53,8 +53,11 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     handle_git_status_changed(state, event)
   end
 
-  def handle(state, {:minga_event, :buffer_saved, %Minga.Events.BufferEvent{buffer: buf}}) do
-    handle_buffer_saved(state, buf)
+  def handle(
+        state,
+        {:minga_event, :buffer_saved, %Minga.Events.BufferEvent{buffer: buf, author: author}}
+      ) do
+    handle_buffer_saved(state, buf, author)
   end
 
   def handle(
@@ -170,8 +173,9 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     end
   end
 
-  @spec handle_buffer_saved(EditorState.t(), pid()) :: {EditorState.t(), [file_effect()]}
-  defp handle_buffer_saved(state, saved_buf) do
+  @spec handle_buffer_saved(EditorState.t(), pid(), Minga.Events.BufferEvent.author()) ::
+          {EditorState.t(), [file_effect()]}
+  defp handle_buffer_saved(state, saved_buf, author) do
     saved_path = Minga.Buffer.file_path(saved_buf)
 
     new_state =
@@ -179,7 +183,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
       |> FileTreeFreshness.refresh_git_status_from_cache()
       |> MingaEditor.BufferFileIdentity.rebind(saved_buf, saved_path)
       |> GitDiff.refresh_saved(saved_buf)
-      |> dispatch_extension_buffer_saved(saved_buf)
+      |> dispatch_extension_buffer_saved(saved_buf, author)
 
     effects = [
       {:request_code_lens},
@@ -197,10 +201,13 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     {new_state, effects}
   end
 
-  @spec dispatch_extension_buffer_saved(EditorState.t(), pid()) :: EditorState.t()
-  defp dispatch_extension_buffer_saved(state, saved_buf) do
-    EventWorkflow.dispatch(state, {:buffer_saved, saved_buf})
-  end
+  # Extension save callbacks are for your saves, like `:after_save` hooks; a write Minga made skips them.
+  @spec dispatch_extension_buffer_saved(EditorState.t(), pid(), Minga.Events.BufferEvent.author()) ::
+          EditorState.t()
+  defp dispatch_extension_buffer_saved(state, saved_buf, :you),
+    do: EventWorkflow.dispatch(state, {:buffer_saved, saved_buf})
+
+  defp dispatch_extension_buffer_saved(state, _saved_buf, _minga), do: state
 
   @spec handle_buffer_changed(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           {EditorState.t(), [file_effect()]}

@@ -291,6 +291,38 @@ defmodule Minga.Buffer.MingaWriteTest do
       assert Buffer.content(buffer) == "made outside\n"
     end
 
+    test "a file made outside Minga between the check and the write is not replaced", ctx do
+      path = Path.join(Path.dirname(ctx.path), "late.txt")
+
+      buffer =
+        start_buffer(ctx,
+          file_path: path,
+          persistence_file_system: ControllableFileSystem,
+          persistence_file_system_options: [controller: self()]
+        )
+
+      call =
+        Task.async(fn ->
+          BufferProcess.conditional_mutate(
+            buffer,
+            :absent,
+            {:create, "mine\n"},
+            {:buffer, path},
+            @source
+          )
+        end)
+
+      # The write stops just before its commit; another program creates the file then.
+      assert_receive {:local_save_before_commit, ^buffer, _temporary, _target}
+      File.write!(path, "made outside\n")
+      send(buffer, :continue_local_save_commit)
+
+      assert {:error, :already_exists} = Task.await(call)
+      assert File.read!(path) == "made outside\n"
+      assert Buffer.content(buffer) == ""
+      assert :empty = Buffer.prepare_review(buffer, :latest)
+    end
+
     test "deletes the file and keeps its text in the record until the deletion is decided", ctx do
       buffer = start_buffer(ctx)
 
@@ -325,6 +357,46 @@ defmodule Minga.Buffer.MingaWriteTest do
                )
 
       assert File.read!(ctx.path) == "back\n"
+    end
+
+    test "an empty create is still one Minga step, reviewable after a restart", ctx do
+      path = Path.join(Path.dirname(ctx.path), "__init__.py")
+      buffer = start_buffer(ctx, file_path: path)
+      version = Buffer.version(buffer)
+
+      assert {:ok, %Receipt{before: :absent, after: ""}} =
+               BufferProcess.conditional_mutate(
+                 buffer,
+                 :absent,
+                 {:create, ""},
+                 {:buffer, path},
+                 @source
+               )
+
+      assert File.read!(path) == ""
+      assert Buffer.version(buffer) == version + 1
+      refute Buffer.dirty?(buffer)
+      assert {:ok, _target, @task, 1} = Buffer.prepare_review(buffer, :latest)
+
+      path_swap = Swap.swap_path(path, swap_dir: ctx.swap_dir)
+      assert {:ok, %{kind: :clean, review: %{unreviewed: true}}, ""} = Swap.read(path_swap)
+
+      assert :ok = GenServer.stop(buffer)
+      reopened = start_buffer(ctx, file_path: path)
+      assert {:ok, target, @task, 1} = Buffer.prepare_review(reopened, :latest)
+      assert {:ok, [_]} = Buffer.decide_review(reopened, target, :reject)
+      assert :empty = Buffer.prepare_review(reopened, :latest)
+    end
+
+    test "deleting an empty file is still one Minga step", ctx do
+      File.write!(ctx.path, "")
+      buffer = start_buffer(ctx)
+
+      assert {:ok, %Receipt{before: "", after: :absent}} = mutate(buffer, ctx.path, :delete)
+      refute File.exists?(ctx.path)
+      assert {:ok, target, @task, 1} = Buffer.prepare_review(buffer, :latest)
+      assert {:ok, [_]} = Buffer.decide_review(buffer, target, :reject)
+      assert :empty = Buffer.prepare_review(buffer, :latest)
     end
 
     test "a deletion that fails leaves the file and the buffer as they were", ctx do
@@ -371,6 +443,34 @@ defmodule Minga.Buffer.MingaWriteTest do
 
       assert File.read!(ctx.path) == "changed outside\n"
       assert Buffer.content(buffer) == "changed outside\n"
+      refute Buffer.dirty?(buffer)
+    end
+
+    test "refuses when the file changes again while the buffer reloads it", ctx do
+      buffer = controlled_buffer(ctx)
+      expected = revision(buffer, ctx.path)
+
+      call =
+        Task.async(fn -> mutate_with(buffer, ctx.path, expected, {:edit, [{"one", "ONE"}]}) end)
+
+      release_prepare(buffer, ctx.path, "", :ok)
+      release_prepare(buffer, ctx.path, "", :ok)
+      assert {:ok, _receipt} = Task.await(call)
+
+      File.write!(ctx.path, "ONE\ntwo\nthree\nfirst outside\n")
+      expected = revision(buffer, ctx.path)
+
+      call =
+        Task.async(fn -> mutate_with(buffer, ctx.path, expected, {:edit, [{"two", "TWO"}]}) end)
+
+      # The reload writes its checkpoint; while it does, the file changes a second time.
+      assert_receive {:swap_prepare, ^buffer, generation, _path, ""}
+      File.write!(ctx.path, "ONE\ntwo\nthree\nsecond outside\n")
+      send(buffer, {:swap_prepare_result, generation, :ok})
+
+      assert {:error, :file_changed} = Task.await(call)
+      assert File.read!(ctx.path) == "ONE\ntwo\nthree\nsecond outside\n"
+      assert Buffer.content(buffer) == "ONE\ntwo\nthree\nfirst outside\n"
       refute Buffer.dirty?(buffer)
     end
 
