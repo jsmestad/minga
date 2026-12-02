@@ -1,10 +1,6 @@
-name: Prepare Release Candidate
+name: Prepare or Publish Release
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -12,9 +8,14 @@ on:
         required: true
         type: string
       version:
-        description: Exact source/app version from mix.exs (no v prefix)
-        required: true
+        description: Exact app version for preparation only (no v prefix)
+        required: false
         type: string
+      publish_rolling:
+        description: Publish a rolling prerelease and update package channels
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,11 +32,6 @@ env:
 jobs:
   validate:
     name: Validate immutable reviewed source and trusted workflow
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.repository == 'getminga/minga' && github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
@@ -55,9 +51,8 @@ jobs:
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
-          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH_ROLLING: ${{ inputs.publish_rolling }}
           SOURCE_VERSION: ${{ inputs.version }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: bash
@@ -68,14 +63,19 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
           git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            ROLLING_GENERATION=$(python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT" --latest --print-generation)
+          if [ "$PUBLISH_ROLLING" = true ]; then
+            test "$GITHUB_REPOSITORY" = getminga/minga
+            test -z "$SOURCE_VERSION"
+            coverage=$(python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" --resolve-latest)
+            read -r CI_RUN_ID CI_ATTEMPT ROLLING_GENERATION <<< "$coverage"
             export ROLLING_GENERATION
+          else
+            test -n "$SOURCE_VERSION"
           fi
           git show "$SOURCE_SHA:mix.exs" > "$RUNNER_TEMP/source-mix.exs"
           git show "$SOURCE_SHA:.tool-versions" > "$RUNNER_TEMP/source-tool-versions"
           git show "$SOURCE_SHA:scripts/release_erts_sources.json" > "$RUNNER_TEMP/source-erts-inputs.json"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ! cmp -s scripts/release_erts_sources.json "$RUNNER_TEMP/source-erts-inputs.json"; then
+          if [ "$PUBLISH_ROLLING" != true ] && ! cmp -s scripts/release_erts_sources.json "$RUNNER_TEMP/source-erts-inputs.json"; then
             echo "Selected source does not match the trusted native release runtime pins" >&2
             exit 1
           fi
@@ -98,7 +98,7 @@ jobs:
               sys.exit("Unsupported Elixir pin")
           if any(not re.fullmatch(r"\d+\.\d+\.\d+", pins[key]) for key in ("otp", "go", "native_zig")):
               sys.exit("Unsupported OTP, Go, or Zig pin")
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+          if os.environ["PUBLISH_ROLLING"] != "true":
               expected = {"elixir": "ELIXIR_VERSION", "otp": "OTP_VERSION", "go": "GO_VERSION", "native_zig": "NATIVE_ZIG_VERSION"}
               if pins != {key: os.environ[name] for key, name in expected.items()}:
                   sys.exit("Source tool pins differ from trusted preparation pins")
@@ -110,7 +110,7 @@ jobs:
           source = pathlib.Path(os.environ['RUNNER_TEMP'], 'source-mix.exs').read_text()
           versions = re.findall(r'^\s*@version "([^"]+)"', source, re.M)
           assert len(versions) == 1, 'Missing unique source version'
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+          if os.environ["PUBLISH_ROLLING"] == "true":
               assert re.fullmatch(r"\d+\.\d+\.\d+", versions[0]), "Rolling builds require a numeric source version"
               print(versions[0] + "-dev." + os.environ["ROLLING_GENERATION"])
           else:
@@ -121,10 +121,10 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/run.json"
           jq -e --arg sha "$WORKFLOW_SHA" --arg event "$GITHUB_EVENT_NAME" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson number "$GITHUB_RUN_NUMBER" '.head_sha == $sha and .run_attempt == $attempt and .run_number == $number and .event == $event and .path == ".github/workflows/release.yml"' "$RUNNER_TEMP/run.json"
           context=$(jq -cn --arg repository "$GITHUB_REPOSITORY" --arg source_sha "$SOURCE_SHA" --arg version "$SOURCE_VERSION" --arg workflow_sha "$WORKFLOW_SHA" --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --arg started "$(jq -r .run_started_at "$RUNNER_TEMP/run.json")" '{repository:$repository,source_sha:$source_sha,version:$version,workflow_path:".github/workflows/release.yml",workflow_sha:$workflow_sha,run_id:$run_id,run_attempt:$run_attempt,run_started_at:$started}')
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+          if [ "$PUBLISH_ROLLING" = true ]; then
             context=$(jq -c --argjson ci_run "$CI_RUN_ID" --argjson ci_attempt "$CI_ATTEMPT" '. + {channel:"homebrew",coverage:{run_id:$ci_run,run_attempt:$ci_attempt}}' <<< "$context")
           fi
-          matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: (if $event == "workflow_run" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
+          matrix=$(jq -c --arg rolling "$PUBLISH_ROLLING" '{include: (if $rolling == "true" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
           {
             printf 'matrix=%s\n' "$matrix"
             printf 'source_sha=%s\nversion=%s\ncontext=%s\n' "$SOURCE_SHA" "$SOURCE_VERSION" "$context"
@@ -163,7 +163,7 @@ jobs:
           path: trusted
           persist-credentials: false
       - name: Verify the qualifying CI attempt before preparing this package
-        if: github.event_name == 'workflow_run'
+        if: inputs.publish_rolling
         working-directory: trusted
         env:
           GH_TOKEN: ${{ github.token }}
@@ -592,7 +592,7 @@ jobs:
           retention-days: ${{ env.RETENTION_DAYS }}
           overwrite: false
       - name: Render unpublished Homebrew recipes from verified payloads
-        if: github.event_name == 'workflow_run'
+        if: inputs.publish_rolling
         shell: bash
         run: |
           set -euo pipefail
@@ -607,7 +607,7 @@ jobs:
             --dmg homebrew-input/Minga.dmg --output homebrew-recipes
           cp preparation-receipt.json manifest.json homebrew-recipes/
       - name: Retain unpublished Homebrew recipes and candidate receipt
-        if: github.event_name == 'workflow_run'
+        if: inputs.publish_rolling
         id: homebrew-recipes
         uses: actions/upload-artifact@v4
         with:
@@ -623,7 +623,7 @@ jobs:
   # the packages installed here.
   linux-packages:
     name: Build and install-test Linux packages
-    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
     needs: [validate, finalize]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -685,7 +685,7 @@ jobs:
 
   publish-homebrew:
     name: Publish the rolling release and Homebrew packages
-    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
     needs: [validate, finalize, linux-packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -777,7 +777,7 @@ jobs:
   publish-aur:
     name: Publish the AUR package
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -895,7 +895,7 @@ jobs:
   publish-package-repos:
     name: Publish the apt, dnf and pacman repositories
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    if: inputs.publish_rolling && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
