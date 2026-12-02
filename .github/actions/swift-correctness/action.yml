@@ -58,12 +58,13 @@ runs:
       shell: bash
       run: |
         cd macos
-        xcodebuild build \
+        TIMEFORMAT='[timing] Packaged IPC native app build: %3Rs'
+        time xcodebuild build \
           -scheme Minga \
           -configuration Debug \
           -derivedDataPath DerivedData \
           -showBuildTimingSummary \
-          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_ALLOWED=NO || exit $?
 
     - name: Test real packaged IPC helper against BEAM server
       shell: bash
@@ -72,9 +73,13 @@ runs:
         HELPER="$PWD/macos/DerivedData/Build/Products/Debug/Minga.app/Contents/Resources/bin/minga-ipc"
         test -x "$HELPER"
         "$HELPER" nonce | grep -E '^[0-9a-f-]{36}$'
-        MINGA_IPC_HELPER="$HELPER" mix test \
+        export MINGA_IPC_HELPER="$HELPER"
+        TIMEFORMAT='[timing] Packaged IPC BEAM build: %3Rs'
+        time MIX_ENV=test mix compile || exit $?
+        TIMEFORMAT='[timing] Packaged IPC execution: %3Rs'
+        time MIX_ENV=test mix test --no-compile \
           test/macos/native_ipc_helper_integration_test.exs \
-          --include macos_ipc_helper
+          --include macos_ipc_helper || exit $?
 
     - uses: mlugg/setup-zig@v2
       with:

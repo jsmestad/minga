@@ -103,6 +103,7 @@ defmodule Minga.Extension.SdkContractTest do
       {:active_left, 0} => :render_read,
       {:active_left, 1} => :render_read,
       {:dispatch_action, 5} => :host_dispatch,
+      {:select, 3} => :host_dispatch,
       {:focus_left, 1} => :host_dispatch,
       {:focus_left, 2} => :host_dispatch
     },

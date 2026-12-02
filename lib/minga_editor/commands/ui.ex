@@ -7,6 +7,7 @@ defmodule MingaEditor.Commands.UI do
 
   use MingaEditor.Commands.Provider
 
+  alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
@@ -15,6 +16,7 @@ defmodule MingaEditor.Commands.UI do
   alias MingaEditor.PickerUI
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
+  alias MingaEditor.UI.Picker.SidebarSource
   alias Minga.Parser.Manager, as: ParserManager
 
   command(:command_palette, "Execute command",
@@ -90,6 +92,13 @@ defmodule MingaEditor.Commands.UI do
   command(:toggle_beam_observatory, "BEAM observatory",
     requires_buffer: false,
     execute: &toggle_beam_observatory/1
+  )
+
+  command(:sidebar_picker, "Open or close a registered sidebar",
+    requires_buffer: false,
+    execute: fn state ->
+      PickerUI.open(state, SidebarSource, %{sidebar_registry: Sidebar.table_for(state)})
+    end
   )
 
   @spec toggle_bottom_panel(EditorState.t()) :: EditorState.t()

@@ -54,6 +54,7 @@ SPC h k	Describe key	SPC h k	describe_key	matches	Same key, same meaning
 SPC h v	Describe variable	SPC h v	describe_option	matches	Options are Minga's variables
 SPC h t	Load theme	SPC h t	theme_picker	matches	Same key, same meaning
 SPC o p	Project sidebar	SPC o p	toggle_file_tree	matches	Same key, same meaning
+SPC o s	Send to application (macOS)	SPC o s	sidebar_picker	diverges	Minga uses the sidebar mnemonic to make registered sidebars discoverable
 SPC o t	Toggle terminal popup	-	-	diverges	No terminal yet; docs/design/keys.md reserves SPC o t for the terminal drawer
 SPC o T	Open terminal here	-	-	diverges	No terminal yet; docs/design/keys.md reserves SPC o T for a terminal in the current window
 SPC p p	Switch project	SPC p p	project_switch	matches	Same key, same meaning

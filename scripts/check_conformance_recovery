@@ -25,6 +25,10 @@ SOURCE = "lib/minga_editor/renderer/recovery_decision.ex"
 OLD = "generation: lease.generation + 1,"
 NEW = "generation: lease.generation + 2,"
 TARGET = "retryable_base_sequence"
+REQUIRED_RECOVERY_CASES = {
+    TARGET, "window_reference_miss", "resident_pane_close", "stale_epoch_after_recovery",
+    "resize_between_frames", "reattach_after_dropped_ack", "wheel_during_commit_then_click",
+}
 CAPTURE_MARKER = "MINGA_RECOVERY_CAPTURE="
 GENERATION_ASSERTION = TARGET + " step 2: last_committed.generation"
 WIRE_FIELDS = ("payload_base64", "after_commands_base64", "command_sizes")
@@ -195,18 +199,35 @@ def run_command(command, root, output, label, commands, environment=None):
                                  ("MIX_ENV", "MIX_DEPS_PATH", "MIX_BUILD_PATH") if key in environment}
     commands.append(record)
     start = time.monotonic()
-    with (output / record["log"]).open("w") as log:
-        result = subprocess.run(record["command"], cwd=root, env=environment,
-                                stdout=log, stderr=subprocess.STDOUT)
-    record.update(exit_code=result.returncode, seconds=time.monotonic() - start)
+    try:
+        with (output / record["log"]).open("w") as log:
+            result = subprocess.run(record["command"], cwd=root, env=environment,
+                                    stdout=log, stderr=subprocess.STDOUT)
+        record["exit_code"] = result.returncode
+    finally:
+        record["seconds"] = time.monotonic() - start
     return record
+
+
+def phase_timings(commands):
+    timings = {}
+    for record in commands:
+        command = record["command"]
+        if command[0] == "mix":
+            phase = "producer build" if command[1] == "compile" else "producer proof execution"
+        elif command[0] == "xcodebuild" and command[1] == "test-without-building":
+            phase = "native replay execution (reused build)"
+        else:
+            continue
+        timings[phase] = timings.get(phase, 0) + record["seconds"]
+    return timings
 
 
 def log_text(output, run):
     return (output / run["log"]).read_text()
 
 
-def producer_capture(root, output, label, commands, environment):
+def producer_capture(root, output, label, commands, environment, expected_names):
     expression = ('IO.puts("' + CAPTURE_MARKER
                   + '" <> JSON.encode!(Mix.Tasks.Conformance.RecoveryScenarios.build_all()))')
     run = run_command(["mix", "run", "-e", expression], root, output, label, commands, environment)
@@ -215,12 +236,13 @@ def producer_capture(root, output, label, commands, environment):
     if run["exit_code"] != 0 or len(lines) != 1:
         raise RuntimeError(label + " did not capture one successful real-renderer JSON marker")
     transcripts = json.loads(lines[0])
-    if (not isinstance(transcripts, list) or len(transcripts) != 6
-            or len({item["name"] for item in transcripts}) != 6
-            or any(item["category"] != "recovery" for item in transcripts)):
-        raise RuntimeError(label + " did not capture all six distinct recovery scenarios")
+    if not isinstance(transcripts, list) or any(item["category"] != "recovery" for item in transcripts):
+        raise RuntimeError(label + " did not capture a recovery transcript list")
+    captured = {transcript["name"]: transcript for transcript in transcripts}
+    if len(captured) != len(transcripts) or captured.keys() != expected_names:
+        raise RuntimeError(label + " did not capture each indexed recovery scenario exactly once")
     (output / (label + ".json")).write_text(json.dumps(transcripts, indent=2) + "\n")
-    return {transcript["name"]: transcript for transcript in transcripts}
+    return captured
 
 
 def test_targets(value):
@@ -340,7 +362,13 @@ def main():
         save()
         return result
 
+    def compile_producer(root, label, environment):
+        build = command(["mix", "compile"], root, label, environment)
+        if build["exit_code"] != 0:
+            raise RuntimeError(f"{label} exited {build['exit_code']}; see {build['log']}")
+
     try:
+        started = time.monotonic()
         if not args.producer_only and sys.platform != "darwin":
             raise RuntimeError("Native proof requires macOS; use --producer-only or --help on Linux")
         revision = command(["git", "rev-parse", "HEAD"], ROOT, "revision")
@@ -359,8 +387,10 @@ def main():
         shutil.copytree(ROOT / "test/conformance/corpus", baseline_dir)
         index = json.loads((baseline_dir / "index.json").read_text())
         recovery_entries = [entry for entry in index["transcripts"] if entry["category"] == "recovery"]
-        if len(recovery_entries) != 6:
-            raise RuntimeError("Expected all six real recovery scenarios")
+        recovery_names = {entry["name"] for entry in recovery_entries}
+        missing = REQUIRED_RECOVERY_CASES - recovery_names
+        if missing or len(recovery_names) != len(recovery_entries):
+            raise RuntimeError(f"Expected each required recovery scenario once; missing: {sorted(missing)}")
         baseline = {entry["name"]: json.loads((baseline_dir / entry["file"]).read_text())
                     for entry in recovery_entries}
         target_entry = next(entry for entry in recovery_entries if entry["name"] == TARGET)
@@ -375,13 +405,16 @@ def main():
                 raise RuntimeError("Cannot create disposable committed-HEAD worktree")
             try:
                 # Dereference caches into private files: no shared mutable build/deps.
+                cache_copy_started = time.monotonic()
                 for source, destination in [(ROOT / "deps", worktree / "deps"),
                                             (ROOT / "_build/test", worktree / "_build/test")]:
                     if source.exists():
                         shutil.copytree(source, destination, symlinks=False, dirs_exist_ok=True)
+                evidence["cache_copy_seconds"] = time.monotonic() - cache_copy_started
                 environment = dict(os.environ, MIX_ENV="test", MIX_DEPS_PATH=str(worktree / "deps"),
                                    MIX_BUILD_PATH=str(worktree / "_build/test"), NO_COLOR="1")
-                pure_command = ["mix", "test.llm", PURE_TEST, "--seed", "0"]
+                pure_command = ["mix", "test.llm", "--no-compile", PURE_TEST, "--seed", "0"]
+                compile_producer(worktree, "producer-control-build", environment)
                 pure = command(pure_command, worktree, "pure-control", environment)
                 evidence["runs"]["pure-control"] = pure
                 pure_summary = re.search(r"(\d+) tests?, 0 failures?", log_text(output, pure))
@@ -391,7 +424,8 @@ def main():
                 evidence["runs"]["generator-control"] = generation
                 if generation["exit_code"] != 0 or "conformance.gen: wrote " not in log_text(output, generation):
                     raise RuntimeError("Unmutated deterministic generation control failed")
-                captured = producer_capture(worktree, output, "baseline-producer", evidence["commands"], environment)
+                captured = producer_capture(worktree, output, "baseline-producer", evidence["commands"],
+                                            environment, recovery_names)
                 if captured != baseline:
                     raise RuntimeError("Actual baseline producer differs from committed consumer fixtures")
                 source = worktree / SOURCE
@@ -403,6 +437,7 @@ def main():
                 source.write_text(after)
                 evidence["source"]["after_sha256"] = sha256(source)
                 (output / "recovery_decision.mutant.ex").write_text(after)
+                compile_producer(worktree, "producer-mutant-build", environment)
                 pure = command(pure_command, worktree, "pure-mutant", environment)
                 evidence["runs"]["pure-mutant"] = pure
                 if not exunit_generation_failure(pure, log_text(output, pure)):
@@ -411,9 +446,8 @@ def main():
                 evidence["runs"]["generator-mutant"] = generation
                 if not corpus_generation_failure(generation, log_text(output, generation)):
                     raise RuntimeError("Mutant generation check did not fail on baseline committed generation")
-                mutant = producer_capture(worktree, output, "mutant-producer", evidence["commands"], environment)
-                if set(mutant) != set(baseline):
-                    raise RuntimeError("Mutant capture omitted or added recovery scenarios")
+                mutant = producer_capture(worktree, output, "mutant-producer", evidence["commands"],
+                                          environment, recovery_names)
                 evidence["generation_contract"] = {
                     "baseline": baseline[TARGET]["steps"][2]["expect"]["last_committed"]["generation"],
                     "mutant_producer": mutant[TARGET]["steps"][2]["expect"]["last_committed"]["generation"]}
@@ -480,8 +514,8 @@ def main():
             "increment_budget_seconds": 30,
             "comparison": "same runner, same compiled suite, index selection excludes/includes recovery"}
         save()
-        if added_cases != 6 or reported_delta != 6:
-            raise RuntimeError("Native paired controls did not execute exactly six additional recovery cases")
+        if added_cases != len(recovery_entries) or reported_delta != len(recovery_entries):
+            raise RuntimeError("Native paired controls did not execute every indexed recovery scenario exactly once")
         if after_seconds - before_seconds >= 30:
             raise RuntimeError("Generic-corpus increment exceeds the 30-second acceptance budget")
         native = native_run(output, "native-mutant", original, mutant_dir, evidence["commands"], named_only=True)
@@ -497,6 +531,11 @@ def main():
         raise
     finally:
         save()
+        timings = phase_timings(evidence["commands"])
+        if "cache_copy_seconds" in evidence:
+            timings["private cache copy"] = evidence["cache_copy_seconds"]
+        timings["total"] = time.monotonic() - started
+        print("[timing] Recovery: " + "; ".join(f"{phase} {seconds:.1f}s" for phase, seconds in timings.items()), flush=True)
         print(manifest)
 
 

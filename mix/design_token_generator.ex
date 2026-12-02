@@ -12,7 +12,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
 
   @role_slot_range 0x70..0x8F
   @shapes ~w(orbit halo_dot hollow_dot diamond solid_dot)
-  @contrast_classes ~w(text glyph)
   @voice_lines ~w(welcome done farewell)
   @id_pattern ~r/^[a-z][a-z0-9_]*$/
 
@@ -23,7 +22,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
           id: String.t(),
           slot: non_neg_integer(),
           source: role_source(),
-          contrast: {String.t(), String.t()} | nil,
           means: String.t()
         }
 
@@ -49,7 +47,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
         }
 
   @type tokens :: %{
-          contrast: %{String.t() => float()},
           roles: [role()],
           states: [state()],
           agent_statuses: [agent_status()],
@@ -89,7 +86,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
   @doc "Validates decoded TOML and normalizes it into the token map the renderers use."
   @spec parse!(map()) :: tokens()
   def parse!(raw) when is_map(raw) do
-    contrast = parse_contrast!(Map.get(raw, "contrast"))
     roles = parse_list!(raw, "color_roles", &parse_role!/1)
     role_ids = unique_ids!(roles, "color_roles")
     validate_slots!(roles)
@@ -111,7 +107,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
     unique_ids!(twist, "twist")
 
     %{
-      contrast: contrast,
       roles: roles,
       states: states,
       agent_statuses: agent_statuses,
@@ -131,21 +126,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
   end
 
   # ── Validation ─────────────────────────────────────────────────────────────
-
-  @spec parse_contrast!(term()) :: %{String.t() => float()}
-  defp parse_contrast!(%{} = contrast) do
-    Map.new(@contrast_classes, fn class ->
-      case Map.get(contrast, class) do
-        ratio when is_number(ratio) and ratio >= 1 ->
-          {class, ratio / 1}
-
-        other ->
-          invalid!("contrast.#{class} must be a ratio of at least 1, got #{inspect(other)}")
-      end
-    end)
-  end
-
-  defp parse_contrast!(other), do: invalid!("[contrast] must be a table, got #{inspect(other)}")
 
   @spec parse_list!(map(), String.t(), (map() -> entry)) :: [entry] when entry: map()
   defp parse_list!(raw, key, parse) do
@@ -171,7 +151,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
       id: id,
       slot: slot,
       source: parse_source!(id, raw),
-      contrast: parse_role_contrast!(id, raw),
       means: means
     }
   end
@@ -219,20 +198,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
     end
   end
 
-  @spec parse_role_contrast!(String.t(), map()) :: {String.t(), String.t()} | nil
-  defp parse_role_contrast!(id, %{"contrast" => class} = raw) do
-    unless class in @contrast_classes do
-      invalid!("colour role #{id} contrast must be one of #{inspect(@contrast_classes)}")
-    end
-
-    case Map.get(raw, "on") do
-      on when is_binary(on) -> {class, on}
-      _ -> invalid!("colour role #{id} has a contrast class but no `on` role")
-    end
-  end
-
-  defp parse_role_contrast!(_id, _raw), do: nil
-
   @spec validate_role_refs!(role(), MapSet.t(String.t())) :: :ok
   defp validate_role_refs!(%{id: id} = role, role_ids) do
     refs =
@@ -241,7 +206,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
         {:fields, _fields} -> []
       end
 
-    refs = if role.contrast, do: [elem(role.contrast, 1) | refs], else: refs
     Enum.each(refs, &validate_role_ref!(&1, role_ids, "colour role #{id}"))
   end
 
@@ -459,9 +423,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
       @typedoc "A voice line id."
       @type voice_line :: #{atom_union(@voice_lines)}
 
-      @typedoc "A contrast target class."
-      @type contrast_class :: #{atom_union(@contrast_classes)}
-
       @typedoc "Where a role's colour comes from: the first non-nil theme field in a list, or a mix of one role over another at a percentage."
       @type role_source ::
               {:fields, [{section :: atom(), field :: atom()}, ...]}
@@ -471,8 +432,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
       @type role_token :: %{
               id: color_role(),
               slot: byte(),
-              source: role_source(),
-              contrast: {contrast_class(), on :: color_role()} | nil
+              source: role_source()
             }
 
       @typedoc "A state token."
@@ -506,10 +466,6 @@ defmodule Minga.Mix.DesignTokenGenerator do
       @doc "The gui_theme slot ID that carries a colour role."
       @spec color_role_slot(color_role()) :: byte()
       def color_role_slot(role), do: color_role(role).slot
-
-      @doc "The minimum contrast ratio for a target class."
-      @spec contrast_target(contrast_class()) :: float()
-    #{Enum.map_join(@contrast_classes, "\n", &"  def contrast_target(:#{&1}), do: #{tokens.contrast[&1]}")}
 
       @doc "Every state id, in token-file order."
       @spec state_ids() :: [state_id()]
@@ -581,13 +537,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
           "{:mix, :#{mix}, :#{over}, #{percent}}"
       end
 
-    contrast =
-      case role.contrast do
-        nil -> "nil"
-        {class, on} -> "{:#{class}, :#{on}}"
-      end
-
-    "  def color_role(:#{role.id}), do: %{id: :#{role.id}, slot: 0x#{hex(role.slot)}, source: #{source}, contrast: #{contrast}}"
+    "  def color_role(:#{role.id}), do: %{id: :#{role.id}, slot: 0x#{hex(role.slot)}, source: #{source}}"
   end
 
   @spec elixir_state_clause(state()) :: String.t()

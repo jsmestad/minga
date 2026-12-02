@@ -8,33 +8,22 @@
 # Tokens name roles, never colour values. Themes supply the values (see docs/design/themes.md).
 # Spacing, radius and text steps are not here: macOS has ChromeTokens.swift and the TUI scale is its own ticket.
 
-# Contrast targets from docs/design/themes.md, as ratios against the surface a role sits on.
-[contrast]
-text = 4.5
-glyph = 3.0
-
 # Colour roles.
 #
 # - `slot` is the gui_theme (0x74) slot ID the BEAM sends the role's colour in. Role slots occupy 0x70-0x8F.
 # - `source` is the `MingaEditor.UI.Theme` field that supplies the value, as `section.field`. `fallback` names the field used when a theme leaves `source` nil, so every role always has a colour.
 # - `mix`, `over` and `percent` describe a derived role: `mix` blended over `over` at `percent` percent.
-# - `contrast` is the target class (`text` or `glyph`) and `on` is the role it is measured against.
-#   Roles without `contrast` are surfaces or derived tints and carry no target.
 
 [[color_roles]]
 id = "you"
 slot = 0x70
 source = "agent.user_label"
-contrast = "glyph"
-on = "surface"
 means = "Your edits, cursor, messages, and your strand in the gutter"
 
 [[color_roles]]
 id = "minga"
 slot = 0x71
 source = "agent.minga_fg"
-contrast = "glyph"
-on = "surface"
 means = "Minga, its cursor tag, its changes, the light twist strand, the working orbit"
 
 [[color_roles]]
@@ -43,56 +32,42 @@ slot = 0x72
 mix = "minga"
 over = "surface"
 percent = 25
-contrast = "glyph"
-on = "minga"
 means = "The opposite strand of a pending Minga twist"
 
 [[color_roles]]
 id = "needs_you"
 slot = 0x73
 source = "agent.attention_fg"
-contrast = "glyph"
-on = "surface"
 means = "Only \"Minga needs you\": the modeline chip and the needs-you state"
 
 [[color_roles]]
 id = "failure"
 slot = 0x74
 source = "gutter.error_fg"
-contrast = "glyph"
-on = "surface"
 means = "Errors, failed states, red diagnostics"
 
 [[color_roles]]
 id = "done"
 slot = 0x75
 source = "agent.status_done"
-contrast = "glyph"
-on = "surface"
 means = "Completed states"
 
 [[color_roles]]
 id = "warning"
 slot = 0x76
 source = "gutter.warning_fg"
-contrast = "glyph"
-on = "surface"
 means = "Diagnostic warnings only"
 
 [[color_roles]]
 id = "waiting"
 slot = 0x77
 source = "agent.status_idle"
-contrast = "glyph"
-on = "surface"
 means = "The hollow waiting and stopped dot and its words"
 
 [[color_roles]]
 id = "info"
 slot = 0x78
 source = "gutter.info_fg"
-contrast = "glyph"
-on = "surface"
 means = "Diagnostic info and hints"
 
 [[color_roles]]
@@ -100,24 +75,18 @@ id = "group"
 slot = 0x79
 source = "popup.group_fg"
 fallback = "popup.fg"
-contrast = "text"
-on = "surface_raised"
 means = "Which-key and menu group labels, always paired with a trailing chevron"
 
 [[color_roles]]
 id = "text"
 slot = 0x7A
 source = "editor.fg"
-contrast = "text"
-on = "surface"
 means = "Primary text"
 
 [[color_roles]]
 id = "text_muted"
 slot = 0x7B
 source = "gutter.fg"
-contrast = "text"
-on = "surface"
 means = "Secondary text, line numbers, hints"
 
 [[color_roles]]
@@ -142,8 +111,6 @@ means = "The modeline"
 id = "border"
 slot = 0x7F
 source = "popup.border_fg"
-contrast = "glyph"
-on = "surface"
 means = "Quiet pane and popup borders"
 
 [[color_roles]]
@@ -151,8 +118,6 @@ id = "focus"
 slot = 0x80
 source = "popup.title_fg"
 fallback = "modeline.filetype_fg"
-contrast = "glyph"
-on = "surface"
 means = "The focused pane's border and the global accent"
 
 [[color_roles]]
@@ -161,8 +126,6 @@ slot = 0x81
 mix = "you"
 over = "surface"
 percent = 23
-contrast = "glyph"
-on = "minga"
 means = "Your opposite strand inside a pending Minga twist"
 
 [[color_roles]]
@@ -171,8 +134,6 @@ slot = 0x82
 mix = "minga"
 over = "surface"
 percent = 75
-contrast = "glyph"
-on = "surface"
 means = "The muted strand of a kept Minga change"
 
 # States: six words, five shapes. Waiting and Stopped share the hollow dot; the word tells them apart.

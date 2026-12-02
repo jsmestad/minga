@@ -14,18 +14,29 @@ def semver_key(ref)
   parts + [0] * (3 - parts.size)
 end
 
-def latest_tag(repo)
-  output, error, status = Open3.capture3("git", "ls-remote", "--tags", "https://github.com/#{repo}.git")
-  raise "git ls-remote failed for #{repo}: #{error.lines.first}" unless status.success?
+def newer?(candidate, current)
+  (semver_key(candidate) <=> semver_key(current)).positive?
+end
 
-  output
-    .lines
+# The newest version tag in `git ls-remote --tags` output, or nil when it lists none.
+def latest_semver_tag(ls_remote_output)
+  ls_remote_output
+    .lines(chomp: true)
     .filter_map { |line| line.split(/\s+/, 2)[1] }
     .map { |ref| ref.sub(%r{\Arefs/tags/}, "").sub(/\^\{\}\z/, "") }
     .select { |tag| semver?(tag) }
     .uniq
     .max_by { |tag| semver_key(tag) }
 end
+
+def latest_tag(repo)
+  output, error, status = Open3.capture3("git", "ls-remote", "--tags", "https://github.com/#{repo}.git")
+  raise "git ls-remote failed for #{repo}: #{error.lines.first}" unless status.success?
+
+  latest_semver_tag(output)
+end
+
+return unless __FILE__ == $PROGRAM_NAME
 
 changed = false
 
@@ -39,7 +50,7 @@ updated_lines = File.readlines(MANIFEST, chomp: true).map do |line|
   next line unless semver?(ref)
 
   latest = latest_tag(repo)
-  next line if latest.nil? || semver_key(latest) <= semver_key(ref)
+  next line unless latest && newer?(latest, ref)
 
   warn "#{name}: #{ref} -> #{latest}"
   fields[3] = latest

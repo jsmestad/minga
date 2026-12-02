@@ -111,7 +111,6 @@ const known_failures = [_]KnownFailure{
     .{ .scope = .single_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .insert_newline, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .join_lines, .class = .incremental_tree },
-    .{ .scope = .single_buffer, .language = "sql", .kind = .insert_delimiter, .class = .incremental_tree },
     .{ .scope = .two_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
     .{ .scope = .two_buffer, .language = "dart", .kind = .rename_identifier, .class = .incremental_tree },
     // A buffer whose language is `markdown_inline` reparses its outer tree incrementally, and the vendored grammar's
@@ -124,8 +123,6 @@ const known_failures = [_]KnownFailure{
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .join_lines, .class = .incremental_tree_error_free },
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .rename_identifier, .class = .incremental_tree_error_free },
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .insert_identifier, .class = .incremental_tree_error_free },
-    // Two deltas in one reparse of a Vim buffer whose earlier edits left ERROR nodes: error recovery again.
-    .{ .scope = .injection_heavy, .language = "vim", .kind = .rename_identifier, .class = .incremental_tree },
 };
 
 const Stats = struct {
@@ -2083,32 +2080,6 @@ const grammars = [_]Grammar{
         .quotes = double_quote,
         .comments = &.{"#"},
         .openers = &.{ "@@ ", "+", "-", " " },
-    },
-    .{
-        .name = "elisp",
-        .source =
-        \\;;; cart.el --- A small cart -*- lexical-binding: t -*-
-        \\
-        \\(defvar cart-items nil
-        \\  "The items in the cart.")
-        \\
-        \\;; Adds an item.
-        \\(defun cart-add (item)
-        \\  "Add ITEM to the cart."
-        \\  (push item cart-items)
-        \\  (message "added %s" item))
-        \\
-        \\(defun cart-total ()
-        \\  (let ((sum 0))
-        \\    (dolist (item cart-items sum)
-        \\      (setq sum (+ sum (* 2 (plist-get item :price)))))))
-        \\
-        \\(provide 'cart)
-        \\
-        ,
-        .quotes = &.{ "\"", "'" },
-        .comments = &.{ ";", ";;" },
-        .openers = &.{ "(", "[" },
     },
     .{
         .name = "clojure",

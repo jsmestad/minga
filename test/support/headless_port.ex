@@ -806,13 +806,8 @@ defmodule Minga.Test.HeadlessPort do
 
   A real frontend rejects a frame that breaks them; this one raises, so a producer that breaks them fails its test.
   Every frame this frontend commits is checked with it.
-
-  An empty store is not checked yet. Closing a pane sends an unchanged resident pane with no rows in the keyframe
-  that follows (#4492); a real frontend rejects that frame and recovers, which this frontend cannot do.
   """
   @spec validate_resident_store!(map()) :: :ok
-  def validate_resident_store!(%{rows: []}), do: :ok
-
   def validate_resident_store!(%{rows: rows, geometry: %{viewport: viewport}} = window) do
     wrapped? = Map.get(window, :wrapped_rows, false)
 

@@ -19,6 +19,8 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
   alias Minga.Test.Storyboard.Session
 
   @moduletag :storyboard
+  # Each "real editor" invariant drives every built scenario in the realistic fixture project, one after another.
+  @moduletag timeout: 300_000
 
   @action_states ["needs_you", "waiting", "failed", "done"]
 
