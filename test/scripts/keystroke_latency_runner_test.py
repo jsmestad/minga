@@ -25,7 +25,7 @@ case "$*" in
       ln -s ../../../../deps/example/priv _build/test/lib/example/priv
     fi
     git rev-parse HEAD > .prepared ;;
-  'run --no-compile bench/keystroke_latency_baseline.exs')
+  'run --no-compile -e Minga.Git.Stub.ensure_table(); Code.require_file("bench/keystroke_latency_baseline.exs")')
     [[ $(cat .prepared) == "$(git rev-parse HEAD)" ]]
     [[ $(cat _build/test/lib/example/priv/value) == "$side" ]]
     printf 'sample %s\n' "$side" >> "$EVENTS"

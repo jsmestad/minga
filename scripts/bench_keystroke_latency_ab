@@ -139,7 +139,8 @@ run_revision() {
     return 2
   fi
 
-  in_revision "$side" mix run --no-compile bench/keystroke_latency_baseline.exs | tee -a "$metrics_file"
+  # The file-tree scenarios run outside ExUnit, so initialize the test Git table in each benchmark VM.
+  in_revision "$side" mix run --no-compile -e 'Minga.Git.Stub.ensure_table(); Code.require_file("bench/keystroke_latency_baseline.exs")' | tee -a "$metrics_file"
   statuses=("${PIPESTATUS[@]}")
   if (( statuses[1] != 0 )); then
     echo "::endgroup::"
