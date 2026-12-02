@@ -13,9 +13,14 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
+
+An alert, sheet or popover over the editor window is part of the window: its controls are targets such as "alert/button:Cancel", pointer actions over it go to its own window, keys go to an open sheet (or a popover that takes the keyboard), and capture draws it in place. A key with Command held goes to the menu bar first, as a keyboard's does, so "<D-q>" asks to quit.
+
+    {"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}}
+        Presses at "from" (a target, x and y, or row and col), moves with the button held to "to" (the same forms) or by "by" (dx and dy in window points), and releases there. Optional: "button", "modifiers", "steps" (mouse-dragged events, default 10) and "intervalMs" between them (default 8). A split divider is the target editor/divider:vertical or editor/divider:horizontal.
 
 `run` drives the checkout this script lives in. `mcp` serves the same instances to an agent over the Model Context Protocol on stdio, with tools to launch, act, list targets, capture and quit; its launch takes a "checkout" (a path inside a worktree, a branch name or a ticket number), so one server drives any worktree of the repository. `docs/DRIVE-MCP.md` explains how to add it to Claude Code, pi, omp and Codex.
 
@@ -604,15 +609,17 @@ def run_script(path, instances, out_root, timeout):
 # `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "resize"}
+INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
 
 MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
 
-A session: launch (returns an instance id), list_targets, then click, hover or scroll with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
+A session: launch (returns an instance id), list_targets, then click, hover, scroll or drag with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
 
 Launch runs the server's own checkout unless "checkout" names another worktree of the repository: a path inside it, its branch name, or a ticket number in its branch or folder name. Instances from different checkouts can run at once.
 
-Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre."""
+Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
+
+An alert, sheet or popover is listed, clicked and captured like the rest of the window: its buttons read alert/button:Cancel or popover/button:..., and while an alert or sheet is open, everything under it is covered. A split divider is editor/divider:vertical or editor/divider:horizontal, which drag moves."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -644,7 +651,7 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin). Every listed name works as a target.", {
+        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin), including the buttons of an open alert, sheet or popover; `windows` lists those overlay windows. Every listed name works as a target.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also list covered targets, each with what covers it."},
         }, ["instance"]),
@@ -658,6 +665,17 @@ def mcp_tools():
         tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
         }, ["instance"]),
+        tool("drag", "Press at a target, point or editor cell, move with the button held to another (to) or by an offset (by), and release, with real mouse events through Minga's own hit testing. Drag editor/divider:vertical to resize a split.", {
+            **INSTANCE_SCHEMA,
+            "from": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the press lands: target, x and y, or row and col."},
+            "to": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the release lands, in the same forms; instead of by."},
+            "by": {"type": "object", "properties": {"dx": {"type": "number"}, "dy": {"type": "number"}},
+                   "description": "Window points from the press to the release; instead of to."},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
+            "steps": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Mouse-dragged events along the way (default 10)."},
+            **SETTLE_SCHEMA,
+        }, ["instance", "from"]),
         tool("scroll", "Scroll by whole rows with a trackpad or mouse-wheel gesture over a target, a point or the active pane.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA,
             "lines": {"type": "integer", "description": "Rows to scroll; positive scrolls toward the end."},
@@ -665,7 +683,7 @@ def mcp_tools():
             "momentumLines": {"type": "integer", "description": "Rows of trackpad momentum after the fingers lift."},
             **SETTLE_SCHEMA,
         }, ["instance", "lines"]),
-        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"), text, wheel, scroll, click, hover, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
+        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"; a Command key such as \"<D-q>\" goes to the menu bar first), text, wheel, scroll, click, hover, drag, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
             **INSTANCE_SCHEMA,
             "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
             **SETTLE_SCHEMA,
@@ -772,7 +790,7 @@ class McpServer:
         name, arguments = params.get("name"), params.get("arguments") or {}
         tools = {"launch": self.tool_launch, "quit": self.tool_quit, "list_instances": self.tool_list_instances,
                  "list_targets": self.tool_list_targets, "click": self.tool_click, "hover": self.tool_hover,
-                 "scroll": self.tool_scroll, "act": self.tool_act, "capture": self.tool_capture}
+                 "scroll": self.tool_scroll, "drag": self.tool_drag, "act": self.tool_act, "capture": self.tool_capture}
         if name not in tools:
             raise ValueError(f"unknown tool {name!r}")
         if not isinstance(arguments, dict):
@@ -850,6 +868,13 @@ class McpServer:
     def tool_scroll(self, arguments):
         request = {"action": "scroll", "lines": arguments.get("lines"), **self.position(arguments)}
         for key in ("device", "momentumLines"):
+            if key in arguments:
+                request[key] = arguments[key]
+        return self.drive(arguments, request)
+
+    def tool_drag(self, arguments):
+        request = {"action": "drag"}
+        for key in ("from", "to", "by", "button", "modifiers", "steps"):
             if key in arguments:
                 request[key] = arguments[key]
         return self.drive(arguments, request)

@@ -70,6 +70,81 @@ struct DriverScriptParsingTests {
     }
 }
 
+@Suite("minga-drive drags and windows (#4742)")
+struct DriverDragAndWindowTests {
+    @Test("a drag starts at a target, point or cell and ends at another, or at an offset, with its button and pacing")
+    func dragParsing() throws {
+        let byOffset = try DriverCommand.parse(line: #"{"action":"drag","from":{"target":"editor/divider:vertical"},"by":{"dx":-200}}"#)
+        #expect(byOffset == .drag(DriverDrag(from: .target("editor/divider:vertical"), end: .by(dx: -200, dy: 0))))
+
+        let toCell = try DriverCommand.parse(
+            line: #"{"action":"drag","from":{"x":10,"y":20},"to":{"row":3,"col":4},"button":"right","modifiers":["shift"],"steps":4,"intervalMs":0}"#
+        )
+        #expect(toCell == .drag(DriverDrag(from: .window(x: 10, y: 20), end: .to(.cell(row: 3, col: 4)), button: .right,
+                                           modifiers: .shift, steps: 4, intervalMilliseconds: 0)))
+
+        let cases: [(String, DriverParseError)] = [
+            (#"{"action":"drag","to":{"x":1,"y":2}}"#, .invalid("drag: \"from\" is an object with target, x and y, or row and col")),
+            (#"{"action":"drag","from":{"x":1,"y":2}}"#, .invalid("drag: give \"to\" (a target or position) or \"by\" (dx and dy), one of them")),
+            (#"{"action":"drag","from":{"x":1,"y":2},"to":{"x":3,"y":4},"by":{"dx":1}}"#,
+             .invalid("drag: give \"to\" (a target or position) or \"by\" (dx and dy), one of them")),
+            (#"{"action":"drag","from":{"x":1},"by":{"dx":1}}"#, .invalid("drag: from: give x and y, or row (and col), not a mix")),
+            (#"{"action":"drag","from":"here","by":{"dx":1}}"#, .invalid("drag: \"from\" is an object")),
+            (#"{"action":"drag","from":{"x":1,"y":2},"by":{"dx":1},"steps":0}"#, .invalid("drag: steps is 1 to 200")),
+        ]
+        for (line, expected) in cases {
+            #expect(throws: expected, "\(line)") { try DriverCommand.parse(line: line) }
+        }
+    }
+
+    @Test("a drag presses at its start, moves in even steps that end on its end point, and releases there")
+    @MainActor
+    func dragEvents() throws {
+        let path = DriverEvents.dragPath(from: CGPoint(x: 100, y: 50), to: CGPoint(x: 60, y: 50), steps: 4)
+        #expect(path == [CGPoint(x: 100, y: 50), CGPoint(x: 90, y: 50), CGPoint(x: 80, y: 50), CGPoint(x: 70, y: 50), CGPoint(x: 60, y: 50)])
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        let drag = DriverDrag(from: .window(x: 0, y: 0), end: .by(dx: 0, dy: 0), modifiers: .option)
+        let events = try #require(DriverEvents.dragEvents(drag, locations: path.map { NSPoint(x: $0.x, y: $0.y) },
+                                                          windowNumber: window.windowNumber, timestamp: 0))
+        #expect(events.map(\.type) == [.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseDragged, .leftMouseDragged, .leftMouseUp])
+        #expect(events.first?.locationInWindow == NSPoint(x: 100, y: 50) && events.last?.locationInWindow == NSPoint(x: 60, y: 50))
+        #expect(events.allSatisfy { $0.modifierFlags.contains(.option) && $0.window === window })
+
+        let right = DriverDrag(from: .window(x: 0, y: 0), end: .by(dx: 0, dy: 0), button: .right)
+        let rightEvents = try #require(DriverEvents.dragEvents(right, locations: [.zero, NSPoint(x: 1, y: 1)],
+                                                               windowNumber: window.windowNumber, timestamp: 0))
+        #expect(rightEvents.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp])
+    }
+
+    @Test("a pointer lands in the front-most window that holds it, and the editor window takes what lies outside every other")
+    func frontmostWindow() {
+        let alert = CGRect(x: 400, y: 250, width: 260, height: 220)
+        let editor = CGRect(x: 0, y: 0, width: 1100, height: 760)
+        #expect(DriverWindows.frontmost(at: CGPoint(x: 500, y: 300), frames: [alert, editor]) == 0)
+        #expect(DriverWindows.frontmost(at: CGPoint(x: 50, y: 50), frames: [alert, editor]) == 1)
+        // A drag that leaves every window still belongs to the editor window.
+        #expect(DriverWindows.frontmost(at: CGPoint(x: -40, y: 900), frames: [alert, editor]) == 1)
+    }
+
+    @Test("the keyboard goes to an open sheet, else a popover that can be key, else the editor window")
+    func keyWindow() {
+        #expect(DriverWindows.keyIndex(kinds: [.popover, .alert, .editor], canBecomeKey: [true, true, true]) == 1)
+        #expect(DriverWindows.keyIndex(kinds: [.popover, .editor], canBecomeKey: [true, true]) == 0)
+        #expect(DriverWindows.keyIndex(kinds: [.window, .editor], canBecomeKey: [false, true]) == 1)
+        #expect(DriverWindows.keyIndex(kinds: [.editor], canBecomeKey: [true]) == 0)
+    }
+
+    @Test("windows over the editor take the window server's stacking order, and one it does not list goes behind")
+    func stacking() {
+        #expect(DriverWindows.stackingOrder([30, 10, 20], frontToBack: [99, 10, 20, 30]) == [1, 2, 0])
+        #expect(DriverWindows.stackingOrder([30, 40, 10], frontToBack: [10]) == [2, 0, 1])
+        #expect(DriverWindows.isDecoration(className: "AppKit._NSGlassEffectWindow"))
+        #expect(!DriverWindows.isDecoration(className: "_NSAlertPanel"))
+    }
+}
+
 @Suite("minga-drive event building")
 struct DriverEventTests {
     @Test("keys carry the characters, key code and modifiers a US keyboard sends")
@@ -339,6 +414,51 @@ struct DriverHandlerTests {
         #expect(mounted.spy.actions.count == before, "a failed target sends no event")
     }
 
+    @Test("a drag reaches the editor's own press, drag and release handlers in order (#4742)")
+    func dragReachesEditor() async throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let answer = try reply(await mounted.controller.handle(
+            line: #"{"action":"drag","from":{"row":2,"col":2},"to":{"row":2,"col":20},"steps":3,"intervalMs":0}"#
+        ))
+        #expect(answer["ok"] as? Bool == true && answer["events"] as? Int == 5, "\(answer)")
+        let kinds = mounted.spy.actions.compactMap { action -> UInt8? in
+            guard case .mouse(_, _, _, _, let eventType, _) = action else { return nil }
+            return eventType
+        }
+        #expect(kinds.first == MOUSE_PRESS && kinds.last == MOUSE_RELEASE && kinds.contains(MOUSE_DRAG), "\(kinds)")
+    }
+
+    @Test("an alert sheet's buttons are targets, the window under it is covered, and a click reaches the button (#4742)")
+    func alertSheet() async throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let alert = NSAlert()
+        alert.messageText = "Save changes?"
+        alert.addButton(withTitle: "Save")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        // The button's own action proves the click reached it. An alert's completion handler would prove it only while an app runs its event loop, which a bare test bundle does not.
+        let pressed = ButtonPressRecorder()
+        cancel.target = pressed
+        cancel.action = #selector(ButtonPressRecorder.press(_:))
+        alert.beginSheetModal(for: mounted.window) { _ in }
+        defer { mounted.window.endSheet(alert.window) }
+
+        let all = try reply(await mounted.controller.handle(line: #"{"action":"targets","all":true}"#))
+        let entries = all["targets"] as? [[String: Any]] ?? []
+        let names = entries.compactMap { $0["name"] as? String }
+        #expect(names.contains("alert/button:Save") && names.contains("alert/button:Cancel"), "\(names)")
+        let pane = try #require(entries.first { ($0["name"] as? String)?.hasPrefix("editor/pane:") == true })
+        #expect((pane["unreachable"] as? String)?.contains("the open alert") == true, "\(pane)")
+        #expect((all["windows"] as? [[String: Any]])?.first?["kind"] as? String == "alert")
+
+        let before = mounted.spy.actions.count
+        let clicked = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"alert/button:Cancel"}"#))
+        #expect(clicked["ok"] as? Bool == true, "\(clicked)")
+        #expect(pressed.presses == 1, "the click pressed the alert's Cancel button")
+        #expect(mounted.spy.actions.count == before, "the click went to the alert, not the editor under it")
+    }
+
     @Test("the capture's editor state names the presented rows and scroll position")
     func editorState() throws {
         let mounted = try mount()
@@ -349,4 +469,12 @@ struct DriverHandlerTests {
         #expect((active["rows"] as? [[String: Any]])?.first?["text"] as? String == "line 50")
         #expect((active["committed"] as? [String: Any])?["anchorTop"] as? Int == 50)
     }
+}
+
+/// Counts presses of a button whose action it is.
+@MainActor
+private final class ButtonPressRecorder: NSObject {
+    private(set) var presses = 0
+
+    @objc func press(_ sender: Any?) { presses += 1 }
 }

@@ -9,10 +9,12 @@ import os
 /// SwiftUI builds its accessibility elements only once something asks the app for accessibility, and its elements (`AccessibilityNode`) answer the NSAccessibility methods without adopting `NSAccessibilityProtocol` in Swift. So a driven instance asks once at startup (`enable()`), and the walk reads every element through Objective-C dynamic dispatch.
 @MainActor
 enum DriverAccessibility {
-    /// The window's elements in document order, and the objects they were read from, index for index.
+    /// The elements of the editor window and every window over it (`DriverWindows`), front window first, in document order within each window, and the objects they were read from, index for index. Frames are in the editor window's points.
     struct Tree {
         let nodes: [DriverNode]
         let objects: [AnyObject]
+        /// The layers the tree was read from, front to back.
+        var layers: [DriverLayer] = []
 
         /// Why the tree is missing SwiftUI's elements, or nil when it has them or the window has no SwiftUI view. Without them, the chrome has no targets.
         @MainActor var swiftUIProblem: String? {
@@ -37,24 +39,38 @@ enum DriverAccessibility {
         logger.info("driver accessibility request returned AXError \(result.rawValue), trusted \(AXIsProcessTrusted())")
     }
 
-    static func tree(of window: NSWindow) -> Tree {
+    /// Reads every layer's elements. The root element of a window over the editor names its kind as its surface (`alert`, `sheet`, `popover`), so its targets read `alert/button:Cancel`.
+    static func tree(of layers: [DriverLayer], editor: NSWindow) -> Tree {
         var nodes: [DriverNode] = []
         var objects: [AnyObject] = []
-        guard let host = window.contentView else { return Tree(nodes: [], objects: []) }
-        walk(host, parent: nil, depth: 0, window: window, nodes: &nodes, objects: &objects)
-        return Tree(nodes: nodes, objects: objects)
+        for layer in layers {
+            guard let host = layer.window.contentView else { continue }
+            let root = nodes.count
+            walk(host, parent: nil, depth: 0, window: editor, nodes: &nodes, objects: &objects)
+            if layer.kind != .editor, root < nodes.count { nodes[root].surface = layer.kind.rawValue }
+        }
+        return Tree(nodes: nodes, objects: objects, layers: layers)
     }
 
-    /// The deepest element of `tree` under `point` (window points, top-left origin), or nil when the point hits nothing the tree holds.
-    static func hit(_ point: CGPoint, in window: NSWindow, tree: Tree) -> Int? {
+    /// The deepest element of `tree` under `point` (editor window points, top-left origin) in the window a pointer there lands in, or nil when the point hits nothing the tree holds.
+    static func hit(_ point: CGPoint, in editor: NSWindow, tree: Tree) -> Int? {
+        let window = tree.layers.isEmpty ? editor : DriverWindows.layer(at: point, in: tree.layers, editor: editor).window
         guard let host = window.contentView else { return nil }
-        let screen = CGPoint(x: window.frame.minX + point.x, y: window.frame.maxY - point.y)
+        let screen = CGPoint(x: editor.frame.minX + point.x, y: editor.frame.maxY - point.y)
         var element: AnyObject? = host.accessibilityHitTest(screen) as AnyObject?
         var steps = 0
         while let current = element, steps < 128 {
             if let index = tree.objects.firstIndex(where: { $0 === current }) { return index }
             element = (current.accessibilityParent?() ?? nil) as AnyObject?
             steps += 1
+        }
+        // An AppKit window over the editor (an alert's buttons) may answer the accessibility hit test with nothing the walk read, so the view the window would deliver a click to stands in, with its nearest superview the tree holds. The editor window keeps the accessibility answer alone, which sees SwiftUI's elements.
+        guard window !== editor else { return nil }
+        let local = DriverWindows.location(point, in: window, editor: editor)
+        var view = host.hitTest(host.superview?.convert(local, from: nil) ?? local)
+        while let current = view {
+            if let index = tree.objects.firstIndex(where: { $0 === current }) { return index }
+            view = current.superview
         }
         return nil
     }
@@ -105,13 +121,32 @@ extension DriverTargets {
         let modals: [DriverModal]
     }
 
-    static func scan(_ window: NSWindow) -> Scan {
-        window.contentView?.layoutSubtreeIfNeeded()
-        let tree = DriverAccessibility.tree(of: window)
+    /// What is on screen now in the editor window and every window over it (`DriverWindows`), with frames in the editor window's points.
+    static func scan(_ editor: EditorNSView, in window: NSWindow) -> Scan {
+        let layers = DriverWindows.layers(of: window)
+        for layer in layers { layer.window.contentView?.layoutSubtreeIfNeeded() }
+        let tree = DriverAccessibility.tree(of: layers, editor: window)
         let bounds = CGRect(origin: .zero, size: window.frame.size)
         let parts = AnatomyPartRecorder.shared?.frames ?? []
-        let targets = resolve(nodes: tree.nodes, parts: parts, bounds: bounds)
-        return Scan(targets: targets, tree: tree, bounds: bounds, modals: modals(nodes: tree.nodes, parts: parts))
+        let dividers = editor.dividerFramesForDriver.map { divider in
+            DriverDivider(frame: windowFrame(editor.convert(divider.frame, to: nil), in: window), vertical: divider.vertical)
+        }
+        let targets = resolve(nodes: tree.nodes, parts: parts, bounds: bounds, dividers: dividers)
+        return Scan(targets: targets, tree: tree, bounds: bounds,
+                    modals: sheetModals(layers, in: window) + modals(nodes: tree.nodes, parts: parts))
+    }
+
+    /// An open alert or sheet holds the whole window under it until it closes, so every target outside it is covered.
+    static func sheetModals(_ layers: [DriverLayer], in window: NSWindow) -> [DriverModal] {
+        layers.filter(\.kind.isModal).map { layer in
+            DriverModal(panel: DriverWindows.frame(of: layer.window, in: window),
+                        description: "the open \(layer.kind.rawValue), which takes every click until it closes")
+        }
+    }
+
+    /// A rect in window base coordinates (bottom-left origin) as window points with a top-left origin.
+    static func windowFrame(_ rect: CGRect, in window: NSWindow) -> CGRect {
+        CGRect(x: rect.minX, y: window.frame.height - rect.maxY, width: rect.width, height: rect.height)
     }
 
     /// The targets a pointer at their centre lands on, so every listed name is one an action can use.

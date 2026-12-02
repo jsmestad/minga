@@ -195,5 +195,43 @@ class CheckoutLaunchTest(unittest.TestCase):
         driven.stop(force=True)
 
 
+class DragToolTest(unittest.TestCase):
+    """The drag tool sends one drag action with the fields an agent gave, then waits for the editor to settle (#4742)."""
+
+    class Recorder:
+        def __init__(self):
+            self.requests = []
+
+        def send(self, request, timeout=None):
+            self.requests.append(request)
+            return {"ok": True, "action": request["action"]}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.server = drive.McpServer(Path(tmp.name) / "out", 5, build_first=False)
+        # The recorder is no real instance to stop, so only the server's own folder needs removing.
+        self.addCleanup(drive.shutil.rmtree, self.server.workspace, True)
+        self.recorder = self.Recorder()
+        self.server.instances["1"] = self.recorder
+
+    def test_drag_is_listed_and_forwards_its_ends_and_options(self):
+        self.assertIn("drag", [tool["name"] for tool in drive.mcp_tools()])
+        result = self.server.call_tool({"name": "drag", "arguments": {
+            "instance": "1", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}, "modifiers": ["shift"], "steps": 4,
+        }})
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.recorder.requests, [
+            {"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}, "modifiers": ["shift"], "steps": 4},
+            {"action": "waitFrame"},
+        ])
+
+    def test_drag_without_settle_sends_only_the_drag(self):
+        self.server.call_tool({"name": "drag", "arguments": {
+            "instance": "1", "from": {"x": 10, "y": 20}, "to": {"row": 2, "col": 3}, "settle": False,
+        }})
+        self.assertEqual(self.recorder.requests, [{"action": "drag", "from": {"x": 10, "y": 20}, "to": {"row": 2, "col": 3}}])
+
+
 if __name__ == "__main__":
     unittest.main()
