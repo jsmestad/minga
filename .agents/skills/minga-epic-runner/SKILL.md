@@ -31,7 +31,7 @@ Minga's hosted CI is slow and shared, and the macOS runners are the bottleneck. 
 
 ## Visual look-back
 
-After the last PR of a major ticket merges (a child that adds or reshapes a visible surface), run `docs/recipes/visual-review.md` once against that PR's CI run. It is a look-back against the design boards in `design/boards/`, not a merge gate. Run the two reviewers and one critic round, and post the result with the recipe's `comment` command on the merged PR. Sort the findings like any other: where the build is wrong against the board, fix it in the next relevant child's PR or in a ticket that gets approved; drop the rest. Nothing is filed as a follow-up.
+After the last PR of a major ticket merges (a child that adds or reshapes a visible surface), run `docs/recipes/visual-review.md` once. Use a local Storyboard run of the merged revision and select the scenarios the ticket touched. The review compares those frames with the design boards in `design/boards/`. Run the two reviewers and one critic round, and post the result with the recipe's `comment` command on the merged PR. Sort the findings like any other: where the build is wrong against the board, fix it in the next relevant child's PR or in a ticket that gets approved; drop the rest. Nothing is filed as a follow-up.
 
 ## Merging
 

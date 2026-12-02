@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $(uname -s) != Darwin ]]; then
+  echo "Run Storyboard on a Mac with Xcode." >&2
+  exit 2
+fi
+
+replay=()
+validation=(--quarantine-native-tooltip)
+native_tooltip=false
+case "${1:-}" in
+  '') ;;
+  --interactive-tooltip)
+    replay=(--interactive-tooltip)
+    validation=()
+    native_tooltip=true
+    ;;
+  *)
+    echo "usage: scripts/check_storyboard [--interactive-tooltip]" >&2
+    exit 2
+    ;;
+esac
+if (( $# > 1 )); then
+  echo "usage: scripts/check_storyboard [--interactive-tooltip]" >&2
+  exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+rm -f _build/storyboard/validation.json
+export MIX_ENV=test
+export MINGA_SKIP_GO_TUI_BUILD=1
+# Keep native builds in the shared Zig cache when MIX_ENV=test creates a temporary XDG root.
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/minga/zig-local}"
+python3 design/tools/storyboard/check.py --final
+mix deps.get
+mix native.build.support
+python3 design/tools/storyboard/renders.py render --check
+python3 design/tools/storyboard/renders.py render-macos ${replay[@]+"${replay[@]}"}
+python3 design/tools/storyboard/renders.py check-frames ${validation[@]+"${validation[@]}"}
+python3 design/tools/storyboard/audit.py --check ${validation[@]+"${validation[@]}"}
+printf '{"native_tooltip":%s}\n' "$native_tooltip" > _build/storyboard/validation.json

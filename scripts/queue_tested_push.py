@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decides whether a push to main only lands commits the merge queue already tested, so main's CI can skip the suite.
 
-The merge queue runs CI on temporary gh-readonly-queue/main/ branches and fast-forwards main to those exact commits. Every commit added to main's first-parent history must have a successful latest merge_group CI attempt, an attested passing CI gate for that attempt, and a recorded storyboard baseline for that run.
+The merge queue runs CI on temporary gh-readonly-queue/main/ branches and fast-forwards main to those exact commits. Every commit added to main's first-parent history must have a successful latest merge_group CI attempt and an attested passing CI gate for that attempt.
 The push must also leave the toolchain (.tool-versions) and the project and dependency set (mix.exs, mix.lock) unchanged because only main's full run saves their Dialyzer cache.
 Main runs the full suite whenever evidence is missing, including when the latest merge group attempt is still in progress.
 
@@ -23,7 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/ci.yml"
 QUEUE_BRANCH = "gh-readonly-queue/main/"
-BASELINE_ARTIFACT = "storyboard-baselines"
 CI_GATE_ATTESTATION = "Attest CI gate for release coverage"
 # The queue merges at most five entries per push; a longer push did not come from it alone.
 MAX_COMMITS = 20
@@ -114,12 +113,6 @@ def passed_ci_gate(repo, run):
     return len(attestations) == 1 and succeeded(attestations[0])
 
 
-def recorded_baseline(repo, run):
-    data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
-    return any(artifact.get("name") == BASELINE_ARTIFACT and artifact.get("expired") is False
-               for artifact in data.get("artifacts", []))
-
-
 def decide(repo, before, head):
     """(tested, reason, runs): whether every commit of the push was tested by the merge queue, why, and the runs."""
     try:
@@ -136,8 +129,6 @@ def decide(repo, before, head):
                 return False, f"{sha[:12]} has no successful latest merge queue CI run", []
             if not passed_ci_gate(repo, run):
                 return False, f"the latest merge queue CI attempt for {sha[:12]} did not pass CI gate", []
-            if not recorded_baseline(repo, run):
-                return False, f"the merge queue's CI run of {sha[:12]} recorded no {BASELINE_ARTIFACT}", []
             runs.append(run)
         noun = "commit" if len(commits) == 1 else "commits"
         return True, f"the merge queue tested all {len(commits)} pushed {noun}", runs
