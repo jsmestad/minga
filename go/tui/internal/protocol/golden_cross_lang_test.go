@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // Cross-language golden coverage (ticket #2225, AC 3).

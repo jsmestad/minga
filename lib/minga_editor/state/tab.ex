@@ -304,6 +304,21 @@ defmodule MingaEditor.State.Tab do
       when is_nil(value) or is_struct(value, FileRef),
       do: tab
 
+  @doc "Remembers which conversation opened this ordinary file tab. This is not persisted."
+  @spec remember_conversation_return(file(), Agent.navigation_target()) :: file()
+  def remember_conversation_return(
+        %__MODULE__{group_id: 0, payload: %File{} = payload} = tab,
+        target
+      ) do
+    %{tab | payload: %File{payload | conversation_return: target}}
+  end
+
+  @doc "Discards a refused conversation return receipt without changing the file."
+  @spec retire_conversation_return(file()) :: file()
+  def retire_conversation_return(%__MODULE__{payload: %File{} = payload} = tab) do
+    %{tab | payload: %File{payload | conversation_return: nil}}
+  end
+
   @doc "Marks this tab as the UI projection of a background sub-agent."
   @spec mark_background_subagent(t(), Handle.t()) :: t()
   def mark_background_subagent(

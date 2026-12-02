@@ -544,6 +544,31 @@ defmodule Minga.Core.Decorations do
     %{decs | fold_regions: new_folds, version: decs.version + 1}
   end
 
+  @doc "Opens every closed buffer fold covering the line, including a fold whose summary replaces it."
+  @spec open_fold_regions_at(t(), non_neg_integer()) :: t()
+  def open_fold_regions_at(%__MODULE__{} = decs, line) do
+    case open_fold_regions(decs.fold_regions, line) do
+      :unchanged -> decs
+      folds -> %{decs | fold_regions: folds, version: decs.version + 1}
+    end
+  end
+
+  @spec open_fold_regions([FoldRegion.t()], non_neg_integer()) :: [FoldRegion.t()] | :unchanged
+  defp open_fold_regions([], _line), do: :unchanged
+
+  defp open_fold_regions([fold | rest], line) do
+    opened_rest = open_fold_regions(rest, line)
+
+    if fold.closed and FoldRegion.contains?(fold, line) do
+      [%{fold | closed: false} | if(opened_rest == :unchanged, do: rest, else: opened_rest)]
+    else
+      case opened_rest do
+        :unchanged -> :unchanged
+        folds -> [fold | folds]
+      end
+    end
+  end
+
   @doc "Returns the fold region containing the given line, or nil."
   @spec fold_region_at(t(), non_neg_integer()) :: FoldRegion.t() | nil
   def fold_region_at(%__MODULE__{fold_regions: folds}, line) do

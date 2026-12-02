@@ -7,7 +7,14 @@ defmodule Minga.Docs.AgentsMdTest do
   use ExUnit.Case, async: true
 
   @root Path.expand("../../..", __DIR__)
-  @guides ["AGENTS.md", "macos/AGENTS.md"]
+  # AGENTS.md points at the detailed guides under docs/agents/, which hold the tables checked below.
+  @guides ["AGENTS.md", "macos/AGENTS.md"] ++
+            (@root
+             |> Path.join("docs/agents/*.md")
+             |> Path.wildcard()
+             |> Enum.map(&Path.relative_to(&1, @root)))
+  @code_organization "docs/agents/code-organization.md"
+  @elixir_style "docs/agents/elixir-style.md"
   @repo_prefix ~r/^(lib|test|docs|macos|go|zig|scripts|credo|config|mix|extensions)\//
   @module_name ~r/^Minga(?:Editor|Agent)?(?:\.[A-Z][A-Za-z0-9]*)*$/
 
@@ -36,7 +43,7 @@ defmodule Minga.Docs.AgentsMdTest do
   test "the layer tables name loadable entry-point modules" do
     missing =
       @root
-      |> Path.join("AGENTS.md")
+      |> Path.join(@code_organization)
       |> File.read!()
       |> String.split("\n")
       |> Enum.filter(&String.starts_with?(&1, "|"))
@@ -46,7 +53,8 @@ defmodule Minga.Docs.AgentsMdTest do
       |> Enum.filter(&Regex.match?(@module_name, &1))
       |> Enum.reject(&module_exists?/1)
 
-    assert missing == [], "AGENTS.md names missing entry points: #{Enum.join(missing, ", ")}"
+    assert missing == [],
+           "#{@code_organization} names missing entry points: #{Enum.join(missing, ", ")}"
   end
 
   test "the guide lists every registered custom check with a unique ID" do
@@ -63,7 +71,7 @@ defmodule Minga.Docs.AgentsMdTest do
 
     documented =
       ~r/^\| `([A-Za-z]+Check)` \| (EX\d+) \|/m
-      |> Regex.scan(File.read!(Path.join(@root, "AGENTS.md")), capture: :all_but_first)
+      |> Regex.scan(File.read!(Path.join(@root, @elixir_style)), capture: :all_but_first)
       |> Enum.map(&List.to_tuple/1)
 
     assert Enum.sort(documented) == Enum.sort(registered)

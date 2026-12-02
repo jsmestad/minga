@@ -305,6 +305,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return generation > 0 && rows > 0 ? nil : .invalidPayload("Invalid picker fit")
         case .horizontalPan(_, _, let inputSeq):
             return inputSeq > 0 ? nil : .invalidPayload("Horizontal pan requires a positive input sequence")
+        case .inputBarrier(let sequence):
+            return sequence > 0 ? nil : .invalidPayload("Input barrier requires a positive input sequence")
         case .gitPullAndRetry(let toastID):
             return toastID > 0 ? nil : .invalidPayload("Git retry requires a positive toast identity")
         case .actMenuTarget(.fileTree(_, let itemID)), .actMenuTarget(.tasksDrawer(let itemID)):
@@ -381,6 +383,11 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             writeU16(&buf, 1, windowID)
             writeI16(&buf, 3, deltaColumns)
             writeU32(&buf, 5, inputSeq)
+            writeFrame(buf)
+        case .inputBarrier(let sequence):
+            var buf = Data(count: 5)
+            buf[0] = OP_INPUT_BARRIER
+            writeU32(&buf, 1, sequence)
             writeFrame(buf)
         case .paste(let text): encodePasteEvent(text: text)
         case .log(let level, let message): encodeLog(level: level, message: message)

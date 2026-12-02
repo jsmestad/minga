@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // randomHiddenList draws a store size and a valid 0x0D list for it: ranges start after row 0, ascend, and leave a visible row between two ranges.

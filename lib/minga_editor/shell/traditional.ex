@@ -27,6 +27,7 @@ defmodule MingaEditor.Shell.Traditional do
   alias MingaEditor.GitStatus.TUIState
   alias Minga.Buffer
   alias Minga.Project.FileRef
+  alias MingaEditor.BufferFileIdentity
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Buffers
@@ -500,17 +501,22 @@ defmodule MingaEditor.Shell.Traditional do
         new_pid,
         _reason
       ) do
-    status = restarted_session_status(new_pid)
-    updated_tb = update_restarted_session_tab_bar(tb, old_pid, new_pid, status)
+    {status, connection} = restarted_session_snapshot(new_pid)
+    updated_tb = update_restarted_session_tab_bar(tb, old_pid, new_pid, status, connection)
     {ShellState.install_tab_bar(shell_state, updated_tb), updated_tb != tb}
   end
 
-  @spec update_restarted_session_tab_bar(TabBar.t(), pid(), pid(), Tab.agent_status()) ::
-          TabBar.t()
-  defp update_restarted_session_tab_bar(%TabBar{} = tb, old_pid, new_pid, status) do
+  @spec update_restarted_session_tab_bar(
+          TabBar.t(),
+          pid(),
+          pid(),
+          Tab.agent_status(),
+          MingaAgent.Session.ConnectionSnapshot.t() | nil
+        ) :: TabBar.t()
+  defp update_restarted_session_tab_bar(%TabBar{} = tb, old_pid, new_pid, status, connection) do
     tb
     |> update_restarted_session_tabs(old_pid, new_pid, status)
-    |> update_restarted_session_workspaces(old_pid, new_pid, status)
+    |> update_restarted_session_workspaces(old_pid, new_pid, status, connection)
   end
 
   @spec update_restarted_session_tabs(TabBar.t(), pid(), pid(), Tab.agent_status()) :: TabBar.t()
@@ -527,15 +533,21 @@ defmodule MingaEditor.Shell.Traditional do
     end)
   end
 
-  @spec update_restarted_session_workspaces(TabBar.t(), pid(), pid(), Tab.agent_status()) ::
-          TabBar.t()
-  defp update_restarted_session_workspaces(%TabBar{} = tb, old_pid, new_pid, status) do
+  @spec update_restarted_session_workspaces(
+          TabBar.t(),
+          pid(),
+          pid(),
+          Tab.agent_status(),
+          MingaAgent.Session.ConnectionSnapshot.t() | nil
+        ) :: TabBar.t()
+  defp update_restarted_session_workspaces(%TabBar{} = tb, old_pid, new_pid, status, connection) do
     Enum.reduce(tb.workspaces, tb, fn
-      %Workspace{payload: %WorkspaceAgent{session: ^old_pid}} = workspace, acc ->
+      %Workspace{payload: %WorkspaceAgent{session: ^old_pid, agent_ui: ui}} = workspace, acc ->
         workspace =
           workspace
           |> Workspace.refresh_session_pid(old_pid, new_pid)
           |> maybe_set_workspace_agent_status(status)
+          |> preserve_workspace_conversation(ui, old_pid, connection)
 
         TabBar.accept_workspace(acc, workspace)
 
@@ -544,13 +556,29 @@ defmodule MingaEditor.Shell.Traditional do
     end)
   end
 
-  @spec restarted_session_status(pid()) :: Tab.agent_status()
-  defp restarted_session_status(new_pid) do
+  @spec preserve_workspace_conversation(
+          Workspace.t(),
+          UIState.t() | nil,
+          pid(),
+          MingaAgent.Session.ConnectionSnapshot.t() | nil
+        ) :: Workspace.t()
+  defp preserve_workspace_conversation(workspace, %UIState{} = ui, old, connection) do
+    Workspace.set_agent_ui(
+      workspace,
+      UIState.confirm_managed_conversation_restart(ui, old, connection)
+    )
+  end
+
+  defp preserve_workspace_conversation(workspace, nil, _old, _connection), do: workspace
+
+  @spec restarted_session_snapshot(pid()) ::
+          {Tab.agent_status(), MingaAgent.Session.ConnectionSnapshot.t() | nil}
+  defp restarted_session_snapshot(new_pid) do
     # minga:allow-blocking — Editor, once per agent session restart event to restore the tab status
-    %{display_status: status} = MingaAgent.Session.editor_snapshot(new_pid)
-    status
+    %{display_status: status} = snapshot = MingaAgent.Session.editor_snapshot(new_pid)
+    {status, Map.get(snapshot, :connection)}
   catch
-    :exit, _reason -> nil
+    :exit, _reason -> {nil, nil}
   end
 
   @spec maybe_set_workspace_agent_status(Workspace.t(), Tab.agent_status()) :: Workspace.t()
@@ -838,28 +866,14 @@ defmodule MingaEditor.Shell.Traditional do
 
   @spec file_ref_for_buffer(pid() | nil, SessionState.t()) :: FileRef.t() | nil
   defp file_ref_for_buffer(buffer_pid, %SessionState{} = workspace) when is_pid(buffer_pid) do
-    case {buffer_path(buffer_pid), project_root(workspace)} do
-      {path, root} when is_binary(path) and is_binary(root) ->
-        path_file_ref(root, path, buffer_pid)
-
-      _ ->
-        FileRef.from_buffer(buffer_pid)
-    end
+    BufferFileIdentity.file_ref(
+      buffer_pid,
+      buffer_path(buffer_pid),
+      SessionState.file_tree_state(workspace).project_root
+    )
   end
 
   defp file_ref_for_buffer(_buffer_pid, %SessionState{}), do: nil
-
-  @spec path_file_ref(String.t(), String.t(), pid()) :: FileRef.t()
-  defp path_file_ref(root, path, buffer_pid) do
-    case FileRef.from_path(root, path) do
-      {:ok, file_ref} -> file_ref
-      {:error, :outside_project} -> FileRef.from_buffer(buffer_pid)
-    end
-  end
-
-  @spec project_root(SessionState.t()) :: String.t() | nil
-  defp project_root(%SessionState{} = workspace),
-    do: SessionState.file_tree_state(workspace).project_root
 
   @spec buffer_path(pid()) :: String.t() | nil
   defp buffer_path(pid) when is_pid(pid) do

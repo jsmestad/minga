@@ -14,12 +14,16 @@ defmodule MingaEditor.UI.Picker.FileSource do
   alias Minga.Language
   alias Minga.Log
   alias Minga.Language.Devicon
+  alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Empty
   alias MingaEditor.UI.Picker.FindFileSession
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
   alias MingaEditor.UI.Picker.Source
+  alias MingaEditor.State.Tab
   alias MingaEditor.UI.Picker.SwitcherNextSteps
 
   @impl true
@@ -63,9 +67,12 @@ defmodule MingaEditor.UI.Picker.FileSource do
     end
   end
 
+  @typep fetch_identity ::
+           {:project_activation | :conversation_project_activation,
+            WorkspaceSnapshot.activation_id()}
+
   @doc "Returns the immutable activation identity for a project-backed finder request."
-  @spec fetch_identity(Context.t()) ::
-          {:project_activation, WorkspaceSnapshot.activation_id()} | nil
+  @spec fetch_identity(Context.t()) :: fetch_identity() | nil
   def fetch_identity(%Context{
         picker_ui: %{
           context: %{
@@ -76,16 +83,25 @@ defmodule MingaEditor.UI.Picker.FileSource do
       when is_integer(activation_id),
       do: {:project_activation, activation_id}
 
+  def fetch_identity(%Context{
+        picker_ui: %{context: %{directory_activation: {_root, activation_id}}}
+      }),
+      do: {:conversation_project_activation, activation_id}
+
   def fetch_identity(%Context{}), do: nil
 
   @doc "Returns whether a completed project fetch still belongs to the active activation."
   @spec current_fetch?(
-          {:project_activation, WorkspaceSnapshot.activation_id()} | nil,
+          fetch_identity() | nil,
           Source.fetch_meta() | nil,
           GenServer.server()
         ) :: boolean()
   def current_fetch?({:project_activation, activation_id}, nil, project),
     do: current_activation?(activation_id, project)
+
+  # A captured conversation picker can show the failure of its own live
+  # request after the project changes, but cannot publish successful rows.
+  def current_fetch?({:conversation_project_activation, _activation_id}, nil, _project), do: true
 
   def current_fetch?(identity, %{project_activation_id: activation_id}, project) do
     identity_matches?(identity, activation_id) and current_activation?(activation_id, project)
@@ -102,9 +118,38 @@ defmodule MingaEditor.UI.Picker.FileSource do
     do: current_activation?(activation_id, project)
 
   @inactive_workspace "Directory workspace is no longer active"
-  @typep project_request :: FindFileSession.t() | Root.t() | :active | :no_workspace
+  @typep project_request ::
+           FindFileSession.t()
+           | {Root.t(), WorkspaceSnapshot.activation_id()}
+           | Root.t()
+           | :active
+           | :no_workspace
   @typep candidate_result ::
            {:ok, {[Item.t()], WorkspaceSnapshot.activation_id()}} | {:error, String.t()}
+
+  @doc "Captures the directory activation under which a conversation opened this picker."
+  @spec conversation_context(MingaEditor.State.t(), Tab.Agent.navigation_target() | nil) :: map()
+  def conversation_context(state, origin) do
+    context = %{conversation_origin: origin}
+
+    with {:ok, %WorkspaceSnapshot{root: root, activation_id: id}} <-
+           active_workspace(state.interaction.project_server),
+         {:ok, path} <- conversation_root(state.workspace),
+         ^path <- root.path do
+      Map.put(context, :directory_activation, {root, id})
+    else
+      {:error, message} when is_binary(message) -> Map.put(context, :project_error, message)
+      _inactive -> Map.put(context, :project_error, @inactive_workspace)
+    end
+  end
+
+  @spec conversation_root(SessionState.t()) :: {:ok, String.t()} | {:error, term()}
+  defp conversation_root(workspace) do
+    case SessionState.project_root(workspace) do
+      root when is_binary(root) -> Root.canonical_path(root)
+      nil -> {:error, "No directory workspace active. Open a folder or switch project."}
+    end
+  end
 
   @spec candidate_result(Context.t() | nil) :: candidate_result()
   defp candidate_result(%Context{project_server: project} = ctx),
@@ -116,16 +161,23 @@ defmodule MingaEditor.UI.Picker.FileSource do
   defp candidate_result(ctx, project) do
     with {:ok, workspace} <- active_workspace(project),
          {:ok, root} <- admit_inventory(workspace, project_request(ctx)) do
-      ranked_candidates(workspace, root, project)
+      ranked_candidates(workspace, root, project, selection_context(ctx))
     end
   end
 
-  @spec ranked_candidates(WorkspaceSnapshot.t(), Root.t(), GenServer.server()) ::
+  @spec selection_context(Context.t() | nil) :: map()
+  defp selection_context(%Context{picker_ui: %{context: %{conversation_origin: origin}}}),
+    do: %{conversation_origin: origin}
+
+  defp selection_context(_context), do: %{}
+
+  @spec ranked_candidates(WorkspaceSnapshot.t(), Root.t(), GenServer.server(), map()) ::
           candidate_result()
   defp ranked_candidates(
          %WorkspaceSnapshot{files: paths, activation_id: activation_id},
          root,
-         project
+         project,
+         selection
        ) do
     frecency_map = build_frecency_map(project)
     git_status_map = build_git_status_map(root.path)
@@ -133,7 +185,7 @@ defmodule MingaEditor.UI.Picker.FileSource do
 
     items =
       paths
-      |> Enum.flat_map(&lean_candidate(&1, git_status_map, root, activation_id))
+      |> Enum.flat_map(&lean_candidate(&1, git_status_map, root, activation_id, selection))
       |> sort_by_score(score_map)
 
     {:ok, {items, activation_id}}
@@ -146,6 +198,16 @@ defmodule MingaEditor.UI.Picker.FileSource do
   @spec admit_inventory(WorkspaceSnapshot.t() | nil, project_request()) ::
           {:ok, Root.t()} | {:error, String.t()}
   defp admit_inventory(nil, %FindFileSession{}), do: {:error, @inactive_workspace}
+
+  defp admit_inventory(
+         %WorkspaceSnapshot{root: active_root, activation_id: id} = active,
+         {%Root{} = root, id}
+       ) do
+    with {:ok, ^active_root} <- admit_inventory(active, :active),
+         do: admit_root(root, active_root)
+  end
+
+  defp admit_inventory(_workspace, {%Root{}, _activation_id}), do: {:error, @inactive_workspace}
 
   defp admit_inventory(workspace, request) when is_nil(workspace) or request == :no_workspace,
     do: {:error, "No directory workspace active. Open a folder or switch project."}
@@ -186,9 +248,10 @@ defmodule MingaEditor.UI.Picker.FileSource do
           String.t(),
           %{String.t() => atom()},
           Root.t(),
-          WorkspaceSnapshot.activation_id()
+          WorkspaceSnapshot.activation_id(),
+          map()
         ) :: [Item.t()]
-  defp lean_candidate(path, git_status_map, root, activation_id) do
+  defp lean_candidate(path, git_status_map, root, activation_id, selection) do
     case ProjectFileCandidate.new(root, path, activation_id) do
       {:ok, candidate} ->
         [
@@ -196,7 +259,7 @@ defmodule MingaEditor.UI.Picker.FileSource do
             id: candidate,
             label: Path.basename(candidate.path),
             search_text: candidate.path,
-            meta: %{git: Map.get(git_status_map, candidate.path)}
+            meta: Map.put(selection, :git, Map.get(git_status_map, candidate.path))
           }
         ]
 
@@ -236,6 +299,22 @@ defmodule MingaEditor.UI.Picker.FileSource do
 
   @impl true
   @spec empty(Empty.request()) :: Empty.t() | nil
+  def empty(%{query: query, total: total, context: %{conversation_origin: _origin}}) do
+    case String.trim(query) do
+      "" ->
+        nil
+
+      name ->
+        count = SwitcherNextSteps.count(total, "file")
+
+        %Empty{
+          title: "Nothing matches #{Empty.quoted(name)}.",
+          why: "Searched #{count} in this project.",
+          rows: []
+        }
+    end
+  end
+
   def empty(%{query: query, total: total}),
     do:
       SwitcherNextSteps.empty(query, SwitcherNextSteps.count(total, "file") <> " in this project")
@@ -245,10 +324,18 @@ defmodule MingaEditor.UI.Picker.FileSource do
   def on_select(%Item{id: {:next_step, _step}} = item, state),
     do: SwitcherNextSteps.run(item, state)
 
-  def on_select(%Item{id: %ProjectFileCandidate{} = candidate}, state) do
+  # The semantic preview reads the file without opening it. A live preview must
+  # not install a file tab or mutate any of the conversation's buffers.
+  def on_select(
+        %Item{meta: %{conversation_origin: _origin}},
+        %{buffer_lifecycle: %{buffer_add_context: :preview}} = state
+      ),
+      do: state
+
+  def on_select(%Item{id: %ProjectFileCandidate{} = candidate, meta: meta}, state) do
     if current_candidate?(candidate, state.interaction.project_server) do
       Log.debug(:editor, "[file_picker] on_select path=#{candidate.path}")
-      open_selected_file(ProjectFileCandidate.resolve(candidate), candidate, state)
+      open_selected_file(ProjectFileCandidate.resolve(candidate), candidate, meta, state)
     else
       publish_stale_candidate(state)
     end
@@ -270,32 +357,51 @@ defmodule MingaEditor.UI.Picker.FileSource do
   @spec open_selected_file(
           {:ok, String.t()} | {:error, ProjectFileCandidate.error()},
           ProjectFileCandidate.t(),
+          map(),
           term()
         ) :: term()
-  defp open_selected_file({:error, reason}, candidate, state) do
+  defp open_selected_file({:error, reason}, candidate, _meta, state) do
     Log.error(:editor, "Failed to resolve project file candidate: #{inspect(reason)}")
     publish_open_error(state, candidate)
   end
 
-  defp open_selected_file({:ok, abs_path}, candidate, state) do
+  defp open_selected_file({:ok, path}, candidate, meta, state) do
+    case open_file(state, path, candidate, meta) do
+      {:ok, new_state} ->
+        record_selection(candidate, state)
+        new_state
+
+      {:error, preserved, :conversation_unavailable} ->
+        NoticeWorkflow.publish(preserved, "Conversation is no longer available")
+
+      {:error, preserved, :project_changed} ->
+        publish_stale_candidate(preserved)
+
+      {:error, preserved, reason} ->
+        Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
+        publish_open_error(preserved, candidate)
+    end
+  end
+
+  @spec open_file(MingaEditor.State.t(), String.t(), ProjectFileCandidate.t(), map()) ::
+          {:ok, MingaEditor.State.t()} | {:error, MingaEditor.State.t(), term()}
+  defp open_file(
+         state,
+         path,
+         %ProjectFileCandidate{root: %Root{path: root}, activation_id: id},
+         %{conversation_origin: origin}
+       ),
+       do: BufferRegistry.open_project_file(state, path, {root, id}, origin)
+
+  defp open_file(state, path, _root, _meta) do
     opts = [
       existing_target: existing_target(state),
       start_opts: [history_attribution: :caller_managed]
     ]
 
-    case MingaEditor.Handlers.BufferRegistry.open_or_activate_path(state, abs_path, opts) do
-      {:ok, new_state, pid, :opened} ->
-        Log.debug(:editor, "[file_picker] new buffer pid=#{inspect(pid)}")
-        record_selection(candidate, state)
-        new_state
-
-      {:ok, new_state, _pid, _status} ->
-        record_selection(candidate, state)
-        new_state
-
-      {:error, reason} ->
-        Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
-        publish_open_error(state, candidate)
+    case BufferRegistry.open_or_activate_path(state, path, opts) do
+      {:ok, opened, _pid, _status} -> {:ok, opened}
+      {:error, reason} -> {:error, state, reason}
     end
   end
 
@@ -408,6 +514,9 @@ defmodule MingaEditor.UI.Picker.FileSource do
   defp git_status_annotation(_), do: nil
 
   @spec project_request(Context.t() | nil) :: project_request()
+  defp project_request(%Context{picker_ui: %{context: %{directory_activation: capture}}}),
+    do: capture
+
   defp project_request(%Context{
          picker_ui: %{
            context: %{
@@ -436,13 +545,17 @@ defmodule MingaEditor.UI.Picker.FileSource do
   end
 
   @spec identity_matches?(
-          {:project_activation, WorkspaceSnapshot.activation_id()}
+          fetch_identity()
           | WorkspaceSnapshot.activation_id()
           | nil,
           WorkspaceSnapshot.activation_id()
         ) :: boolean()
   defp identity_matches?(nil, _activation_id), do: true
   defp identity_matches?({:project_activation, activation_id}, activation_id), do: true
+
+  defp identity_matches?({:conversation_project_activation, activation_id}, activation_id),
+    do: true
+
   defp identity_matches?(activation_id, activation_id), do: true
   defp identity_matches?(_expected, _actual), do: false
 

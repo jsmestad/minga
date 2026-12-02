@@ -571,7 +571,7 @@ jobs:
   # the packages installed here.
   linux-packages:
     name: Build and install-test Linux packages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jsmestad/minga'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
     needs: [validate, finalize]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -634,7 +634,7 @@ jobs:
   # The candidate builds while CI runs on the same push. Publication waits for that CI run and proceeds only when it succeeded, so a commit that fails any CI job never reaches Homebrew users.
   require-ci:
     name: Require CI success for the published commit
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jsmestad/minga'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
     needs: [validate, finalize]
     runs-on: ubuntu-24.04
     # CI takes about 30 minutes, plus time queued for macOS runners.
@@ -685,7 +685,7 @@ jobs:
 
   publish-homebrew:
     name: Publish the rolling release and Homebrew packages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jsmestad/minga' && needs.require-ci.outputs.publish == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true'
     needs: [validate, finalize, linux-packages, require-ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -768,7 +768,7 @@ jobs:
   publish-aur:
     name: Publish the AUR package
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jsmestad/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, require-ci, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -886,7 +886,7 @@ jobs:
   publish-package-repos:
     name: Publish the apt, dnf and pacman repositories
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jsmestad/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, require-ci, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 45

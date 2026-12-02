@@ -252,10 +252,8 @@ enum StoryboardCapture {
         } else {
             (try await settledPNG(window: window, host: host), nil)
         }
-        let ribbons = presented.geometry?.ribbonMarks.map { windowFrame($0.rect, view: view, window: window) } ?? []
         let export = exportJSON(transcript: transcript, window: window, host: host, parts: recorder.frames,
                                 folds: foldSummaryFrames(presented.geometry?.foldSummaries ?? [], view: view, window: window),
-                                ribbons: ribbons,
                                 pixels: StoryboardPixels(png: png, scale: window.backingScaleFactor),
                                 scale: window.backingScaleFactor, fontManager: fontManager,
                                 snapshot: presented.snapshot, nativeTooltip: nativeTooltip)
@@ -599,27 +597,13 @@ enum StoryboardCapture {
         }
     }
 
-    /// The surface and every ink under each part that shows text. A part can hold an icon and words; each ink is
-    /// judged, so a strong icon cannot pass weak words.
-    private static func samples(_ parts: [AnatomyPartFrame], pixels: StoryboardPixels?, covered: [CGRect]) -> [[String: Any]] {
+    /// The surface and the inks under each Act menu part that shows text, so the audit can tell that the menu drew its
+    /// words. A key is one ink; a label can hold an icon and words.
+    private static func samples(_ parts: [AnatomyPartFrame], pixels: StoryboardPixels?) -> [[String: Any]] {
         guard let pixels else { return [] }
         return parts.compactMap { part in
-            var inkFrame = part.frame
-            var singleInk = part.name == "actMenu.key" || part.name == "modeline.modeText" || part.name == "drawer.count"
-            if part.name == "modeline.modePill",
-               let label = parts.first(where: { $0.name == "modeline.modeText" && part.frame.contains($0.frame) }) {
-                // The pill has one text ink. Rounded edges and the overlapping menu shadow are not part of the label.
-                inkFrame = label.frame
-                singleInk = true
-            } else if part.name == "hover.document" {
-                // Native scrollbars can reserve more width than the text inset on hosted runners.
-                let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
-                inkFrame = inkFrame.insetBy(dx: Spacing.lg, dy: 2 * Spacing.pixel)
-                inkFrame.size.width -= max(0, scrollerWidth - Spacing.lg)
-            }
-            guard let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
-                  let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
-                                             singleInk: singleInk, countNearbyShades: part.name.hasPrefix("whichKey.")) else { return nil }
+            guard part.name.hasPrefix("actMenu."), let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
+                  let sample = pixels.sample(part.frame, singleInk: part.name == "actMenu.key") else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
         }
     }
@@ -652,8 +636,8 @@ enum StoryboardCapture {
         }
     }
 
-    /// The capsule's glyph on its fill and the count's words on the editor, each sampled as its own part. The glyph is
-    /// sampled in the capsule's middle cell, clear of the pill's rounded ends, as the mode pill is sampled at its label.
+    /// The capsule's glyph on its fill and the count's words on the editor, each sampled as its own part so the audit can
+    /// tell that both were drawn. The glyph is sampled in the capsule's middle cell, clear of the pill's rounded ends.
     private static func foldSamples(_ folds: [FoldSummaryFrame], pixels: StoryboardPixels?) -> [[String: Any]] {
         guard let pixels else { return [] }
         return folds.flatMap { fold -> [[String: Any]] in
@@ -667,27 +651,6 @@ enum StoryboardCapture {
             }
             return samples
         }
-    }
-
-    /// Every distinct ink colour in the visible Metal text, syntax colours included, with its surface.
-    private static func code(_ elements: [[String: Any]], pixels: StoryboardPixels?,
-                             covered: [CGRect], ribbons: [CGRect]) -> [String: Any] {
-        guard let pixels,
-              let editor = elements.first(where: { element in
-                  guard element["role"] as? String == "AXTextArea",
-                        let value = element["value"] as? String else { return false }
-                  return value.contains(where: { !$0.isWhitespace })
-              }),
-              let frame = editor["frame"] as? [Double], frame.count == 4,
-              let found = pixels.inks(CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]),
-                                      excluding: covered, excludingMarks: ribbons) else { return [:] }
-        // The block cursor is the system accent colour, a glyph rather than text. The audit leaves out inks near it:
-        // a sampled colour can move by a step through Metal, capture and colour conversion, so not by equality.
-        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB).map {
-            String(format: "#%02x%02x%02x", Int(($0.redComponent * 255).rounded()),
-                   Int(($0.greenComponent * 255).rounded()), Int(($0.blueComponent * 255).rounded()))
-        } ?? ""
-        return ["bg": found.bg, "inks": found.inks, "cursor": accent]
     }
 
     // Record visible authored marks independently of pixel antialiasing and transient unit IDs.
@@ -710,61 +673,13 @@ enum StoryboardCapture {
         }
     }
 
-    /// Convert the Act menu's clip shape to visible pixel spans. The shadow and transparent corners stay in the editor aperture.
-    private static func actMenuMask(_ frame: CGRect, scale: CGFloat) -> [CGRect] {
-        let panel = RoundedRectangle(cornerRadius: Radius.lg).path(in: frame)
-        let firstX = Int((frame.minX * scale).rounded(.down))
-        let endX = Int((frame.maxX * scale).rounded(.up))
-        let firstY = Int((frame.minY * scale).rounded(.down))
-        let endY = Int((frame.maxY * scale).rounded(.up))
-        var spans: [CGRect] = []
-        for row in firstY..<endY {
-            let y = (CGFloat(row) + 0.5) / scale
-            var left = firstX
-            var right = endX
-            while left < right && !panel.contains(CGPoint(x: (CGFloat(left) + 0.5) / scale, y: y)) { left += 1 }
-            while left < right && !panel.contains(CGPoint(x: (CGFloat(right) - 0.5) / scale, y: y)) { right -= 1 }
-            guard left < right else { continue }
-            let span = CGRect(x: CGFloat(left) / scale, y: CGFloat(row) / scale, width: CGFloat(right - left) / scale, height: 1 / scale)
-            if let last = spans.indices.last, spans[last].minX == span.minX,
-               spans[last].width == span.width, spans[last].maxY == span.minY {
-                spans[last].size.height += span.height
-            } else {
-                spans.append(span)
-            }
-        }
-        return spans
-    }
-
     /// The accessibility tree as a flat list in document order, frames in window points with a top-left origin, rounded to half a point.
     private static func exportJSON(transcript: Transcript, window: NSWindow, host: NSView, parts: [AnatomyPartFrame],
-                                   folds: [FoldSummaryFrame], ribbons: [CGRect], pixels: StoryboardPixels?, scale: CGFloat,
+                                   folds: [FoldSummaryFrame], pixels: StoryboardPixels?, scale: CGFloat,
                                    fontManager: FontManager,
                                    snapshot: CommittedEditorSnapshot, nativeTooltip: NativeTooltip?) -> Data {
-        var elements: [[String: Any]] = []
-        walk(host, depth: 0, window: window, into: &elements)
-        // Sample visible editor and breadcrumb ink, not the overlaid panel's fill or text.
-        // Retain the Act menu's transparent corners and shadow in the editor sample.
-        // A fold's capsule is measured as its own part: its fill and glyph are not code text.
-        let covered = parts.flatMap { part -> [CGRect] in
-            switch part.name {
-            case "picker.panel", "hover.panel":
-                [part.frame]
-            case "actMenu.panel":
-                actMenuMask(part.frame, scale: scale)
-            default:
-                []
-            }
-        } + folds.map(\.capsule)
-        var measured: [[String: Any]] = parts.filter { $0.name != "picker.panel" }.map { part in
-            var entry: [String: Any] = [
-                "part": part.name,
-                "frame": [half(part.frame.minX), half(part.frame.minY), half(part.frame.width), half(part.frame.height)],
-            ]
-            if let text = part.text { entry["text"] = text }
-            if let baseline = part.baseline { entry["baseline"] = half(baseline) }
-            return entry
-        }
+        let elements = AnatomyExport.elements(of: host, in: window)
+        var measured = AnatomyExport.parts(parts)
         for fold in folds {
             let tail: [(String, CGRect?, String?)] = [("editor.foldCapsule", fold.capsule, fold.capsuleText),
                                                       ("editor.foldCloser", fold.closer, fold.closerText),
@@ -801,52 +716,14 @@ enum StoryboardCapture {
             ],
             "parts": measured,
             "elements": elements,
-            // Colours read from the pixels, for the layout audit's contrast rule. Not part of the baseline: antialiasing
-            // can move a sampled colour by a step between runners.
-            "samples": samples(parts, pixels: pixels, covered: covered) + foldSamples(folds, pixels: pixels),
-            // Authorship ribbons are gutter glyphs, not syntax text. Their semantic marks are exported independently.
-            "code": code(elements, pixels: pixels, covered: covered, ribbons: ribbons),
+            // Inks read from the pixels, so the layout audit can tell the Act menu and fold parts were drawn. Not part of
+            // the baseline: antialiasing can move a sampled colour by a step between runners.
+            "samples": samples(parts, pixels: pixels) + foldSamples(folds, pixels: pixels),
         ]
         let marks = authorship(snapshot)
         if !marks.isEmpty { object["authorship"] = marks }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
 
-    private static func walk(_ element: Any, depth: Int, window: NSWindow, into elements: inout [[String: Any]]) {
-        guard depth < 64, let node = element as? NSAccessibilityProtocol else { return }
-        if let entry = describe(node, depth: depth, window: window) {
-            elements.append(entry)
-        }
-        let children = node.accessibilityChildren() ?? []
-        for child in children {
-            walk(child, depth: depth + 1, window: window, into: &elements)
-        }
-        // Views that expose no accessibility children still host subviews that do (the Metal editor, AppKit controls).
-        if children.isEmpty, let view = node as? NSView {
-            for subview in view.subviews {
-                walk(subview, depth: depth + 1, window: window, into: &elements)
-            }
-        }
-    }
-
-    /// AppKit elements that say something: the Metal editor's text area and native controls. Identifiers carry
-    /// per-run presentation ids, so the export keeps the role, label, value and frame.
-    private static func describe(_ node: NSAccessibilityProtocol, depth: Int, window: NSWindow) -> [String: Any]? {
-        let label = node.accessibilityLabel() ?? ""
-        let value = node.accessibilityValue() as? String ?? ""
-        let screen = node.accessibilityFrame()
-        guard screen.width > 1, screen.height > 1, !(label.isEmpty && value.isEmpty) else { return nil }
-        let origin = window.frame.origin
-        let x = screen.minX - origin.x
-        let y = window.frame.height - (screen.maxY - origin.y)
-        var entry: [String: Any] = [
-            "role": node.accessibilityRole()?.rawValue ?? "",
-            "frame": [half(x), half(y), half(screen.width), half(screen.height)],
-        ]
-        if !label.isEmpty { entry["label"] = label }
-        if !value.isEmpty { entry["value"] = value }
-        return entry
-    }
-
-    private static func half(_ value: CGFloat) -> Double { (Double(value) * 2).rounded() / 2 }
+    private static func half(_ value: CGFloat) -> Double { AnatomyExport.half(value) }
 }

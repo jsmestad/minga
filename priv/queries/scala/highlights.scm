@@ -161,11 +161,13 @@
   "with"
   "given"
   "using"
-  "end"
   "implicit"
   "extension"
   "with"
 ] @keyword
+
+; `end` is lexed by the grammar's scanner (v0.26.14), so the marker node is the only thing to match.
+(end_marker) @keyword
 
 [
   "abstract"

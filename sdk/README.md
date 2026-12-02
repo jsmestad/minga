@@ -1,10 +1,10 @@
 # Minga SDK
 
-Compile-time SDK for building [Minga](https://github.com/jsmestad/minga) editor extensions.
+Compile-time SDK for building [Minga](https://github.com/getminga/minga) editor extensions.
 
 This package provides the types, behaviours, macros, and API stubs that extension authors need to compile their code. At runtime, the real Minga modules in the editor's BEAM VM take over.
 
-The full extension guide lives in the Minga repository: [Extension API](https://github.com/jsmestad/minga/blob/main/docs/EXTENSION_API.md) covers every callback, declaration macro, lifecycle boundary, and API with examples. Module documentation for this package is on [HexDocs](https://hexdocs.pm/minga_sdk).
+The full extension guide lives in the Minga repository: [Extension API](https://github.com/getminga/minga/blob/main/docs/EXTENSION_API.md) covers every callback, declaration macro, lifecycle boundary, and API with examples. Module documentation for this package is on [HexDocs](https://hexdocs.pm/minga_sdk).
 
 ## Installation
 
@@ -24,9 +24,9 @@ Both options matter. The SDK only defines compile-time stubs of modules the edit
 
 | minga_sdk | Minga |
 |-----------|-------|
-| 0.1.2 | First rolling Minga build after [#3819](https://github.com/jsmestad/minga/pull/3819), which adds the source-owned picker, prompt, and Git workflow APIs |
+| 0.1.2 | First rolling Minga build after [#3819](https://github.com/getminga/minga/pull/3819), which adds the source-owned picker, prompt, and Git workflow APIs |
 | 0.1.1 | Minga builds with the extension notice API (#3764) |
-| 0.1.0 | `main` from jsmestad/minga#3756 (model routes with setup rows and plan usage) onward; the first rolling build after that merge and later |
+| 0.1.0 | `main` from getminga/minga#3756 (model routes with setup rows and plan usage) onward; the first rolling build after that merge and later |
 
 The SDK is versioned separately from Minga. New SDK APIs can require a newer Minga build, even within the same minor SDK series.
 
@@ -108,7 +108,7 @@ Minga.Extension.ModelRoutes.report_usage(reporter, [
 
 Report an empty list when you have no usage data; Minga then shows nothing. Until a ready route that offers subscription models makes its first report, `/model` says its plan usage is being checked, so report an empty list when a usage check fails too.
 
-`CompanyProxy.Route` implements the `MingaAgent.InferenceRoute` behaviour: `models/1`, `availability/2`, `stream/1`, and `classify_error/1`. The route contract uses only Minga-owned values, so it stays stable when Minga changes its internal model library. See [Model routes](https://github.com/jsmestad/minga/blob/main/docs/EXTENSION_API.md#model-routes) for a complete route.
+`CompanyProxy.Route` implements the `MingaAgent.InferenceRoute` behaviour: `models/1`, `availability/2`, `stream/1`, and `classify_error/1`. The route contract uses only Minga-owned values, so it stays stable when Minga changes its internal model library. See [Model routes](https://github.com/getminga/minga/blob/main/docs/EXTENSION_API.md#model-routes) for a complete route.
 
 ## What's included
 
@@ -125,4 +125,4 @@ Report an empty list when you have no usage data; Minga then shows nothing. Unti
 - `Minga.Buffer.EditSource` and `Minga.Buffer.EditDelta` types for tracking edit origins and positions
 - `Minga.Extension.ModelRoutes` and the `MingaAgent.InferenceRoute` contract for model routes
 
-See the [Extension API guide](https://github.com/jsmestad/minga/blob/main/docs/EXTENSION_API.md) for callback ordering, source-owned work, artifact ownership, and update behavior.
+See the [Extension API guide](https://github.com/getminga/minga/blob/main/docs/EXTENSION_API.md) for callback ordering, source-owned work, artifact ownership, and update behavior.

@@ -12,7 +12,7 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/publish-homebrew-release"
-REPO = "jsmestad/minga"
+REPO = "getminga/minga"
 RELEASES = f"repos/{REPO}/releases"
 VERSION = "0.1.0-dev.37"
 TAG = f"v{VERSION}"
@@ -96,7 +96,7 @@ def fixture_gh(args):
     if endpoint == "graphql":
         event("find-draft")
         assert f"tag={TAG}" in args
-        assert any('repository(owner: "jsmestad", name: "minga")' in arg for arg in args)
+        assert any('repository(owner: "getminga", name: "minga")' in arg for arg in args)
         value = {"databaseId": current["id"]} if current else None
         reply(200, {"data": {"repository": {"release": value}}})
     if (method, endpoint) == ("GET", f"{RELEASES}/{RELEASE_ID}"):

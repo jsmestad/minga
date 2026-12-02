@@ -5,7 +5,7 @@
       strict: true,
       files: %{
         included: ["lib/", "mix/", "test/", "sdk/lib/declarations/"],
-        excluded: [~r"/_build/", ~r"/deps/", ~r"/test/support/"]
+        excluded: [~r"/_build/", ~r"/deps/", ~r"/test/support/", ~r"/test/fixtures/storyboard/project/"]
       },
       plugins: [{ExSlop, []}],
       requires: ["credo/checks/*.exs"],

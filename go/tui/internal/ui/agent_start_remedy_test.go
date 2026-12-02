@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func newFailedStartModel(t *testing.T, remedy protocol.AgentStartRemedy, reason string, notice protocol.AgentLifecycleNotice) (Model, chan []byte) {

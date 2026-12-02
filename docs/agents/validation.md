@@ -1,0 +1,43 @@
+# Local Validation and the Hosted Merge Gate
+
+What to run before opening a PR, what CI owns, and how acceptance review works. `AGENTS.md` keeps the summary and the rules for handling test failures.
+
+## Local validation and hosted merge gate
+
+**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
+
+In a fresh worktree, run `mix native.build.support` before the first test that needs the parser or native helpers. Rebuild when the native inputs or toolchain change. A test skipped because a binary is missing is not coverage.
+
+**Ordering:** run focused checks, then request acceptance review before starting any optional full local suite. Publish the reviewed candidate so hosted CI can run. `make done` is optional for reproducing integration failures or investigating broader risk, not a prerequisite to review, commit, or push.
+
+**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the existing required checks and applicable frontend and Storyboard proof. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
+
+In a coordinated queue, keep one implementation active. Once a PR is frozen and hosted CI is running, work on an independent ticket in a separate worktree. Wait for prerequisites to merge before starting dependent changes, and do not modify the frozen candidate unless a check or reviewer finds a blocker.
+
+`make lint` runs the local static checks without the test suite. Use it when multiple static checks are relevant; use the individual check when only one is needed. It reports each stage independently, with logs for failures and for compile warnings. Dialyzer and Reach are skipped if compilation fails. Branches with no Elixir-relevant changes skip the compile chain, Reach, and ExDNA. The gate requires the Elixir version pinned in `.tool-versions`.
+
+`make done` runs the fast lint stages, then `mix test.llm`, and then `mix swift.build` and the `MingaTests` bundle when any file under `macos/` or `docs/protocol_schema.toml` changed. Lint, changed-file Credo, and the Swift gate share one change detector: branch changes against the merge-base with `main`, staged changes, unstaged changes, and untracked files. Set `CREDO_CHANGED_BASE_REF` to compare against another base. Both Swift stages report a skip reason when no macOS input changed or `xcodebuild` is unavailable. Swift test failures name the failing tests and retain the xcresult bundle and logs in a printed temporary directory; set `MINGA_DONE_DIR` to choose that directory (use a fresh directory for each run).
+
+**Leave the broad checks to CI by default.** Use `make lint.full`, classic Dialyzer, full strict Credo, or Reach smells locally only to reproduce a corresponding CI failure or investigate a specific risk. Use `mix test.llm` for a local non-heavy suite with a compact failure report.
+
+**Expected one-time costs, do not interrupt them:** changing `mix.exs` or `mix.lock` forces a full recompile (about 60s); a `mix.lock` or toolchain change also cold-starts incremental Dialyzer (about 3 minutes). Run `mix codegen` after changing the protocol schema, language aliases, design tokens (`docs/design_tokens.toml`), or generator code, and commit the changed generated sources. Ordinary Elixir compilation does not generate these sources. Two Elixir installs on `PATH` (for example Homebrew ahead of asdf) make every shell switch a full recompile; the toolchain must be the one in `.tool-versions`.
+
+**Swift harness tests:** `test/minga_editor/integration/gui_protocol_test.exs` runs only when `priv/minga-test-harness` exists and is newer than every Swift source it compiles. A missing binary excludes the module silently; a stale one excludes it with a one-line notice, so failures there are never noise from a stale binary. The flip side: a change to `docs/protocol_schema.toml` regenerates `macos/.generated/protocol/*.swift`, which makes the harness stale and drops the encoder/decoder round-trip coverage locally. When you touch the protocol schema or a `Minga.Frontend.Adapter.GUI` encoder, run `mix swift.harness` and then the module, or you will first learn about drift in CI.
+
+**First diff before advisors.** When a ticket has Developer Notes or clear acceptance criteria, implement the first working diff before calling advisory subagents unless there is a hard trigger: unresolved architecture choice, unclear test layer for risky behavior, security/privacy boundary, cross-platform contract decision, or the user explicitly asks for upfront advice. Before any pre-implementation advisory call, write: `Pre-implementation advisor needed because: ...`. If you cannot give a concrete hard-trigger reason, skip the subagent and implement first.
+
+**Bug hunting is separate from acceptance review.** Use bug-hunting passes after code exists for large, cross-module, stateful, async, rendering, protocol, or agent-tooling diffs, or after a prior pass found a real correctness bug. Bug hunting should look for logic errors, state/data-flow mistakes, race conditions, silent failures, and drift from AGENTS.md or Developer Notes. Prefer focused PR Toolkit agents such as `prtk-code-reviewer` for logic errors and AGENTS.md deviations, plus narrower PR Toolkit agents when the risk is specific. A finding is a real bug only when it breaks a path the ticket's outcome uses, or is unsafe (data loss, security). Fix real bugs, and add a regression test for each one, because the test keeps guarding that path after the PR merges. Drop findings about paths the feature does not use yet, such as crash recovery for an unbuilt flow, or mention them in the PR; never file them. If a pass found a real bug, one more broad pass is justified after the fix; otherwise use a targeted re-check.
+
+**Elixir craftsmanship review.** Before the acceptance verdict on a PR that changes `.ex` or `.exs` code, read and apply the [Minga Elixir review skill](../../.agents/skills/minga-elixir-review/SKILL.md) to the diff. If a focused Elixir reviewer already applied it to the same diff, use those findings instead of running it again. Resolve or decline findings in the normal review notes before merge. Craftsmanship advice alone does not block a merge; the existing hard rules and hosted checks still do. Skip this pass on PRs without Elixir changes.
+
+**Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite. Start it with your harness's subagent tool, using the `reviewer` agent if one is installed or a general-purpose agent otherwise, and give it a brief like this:
+
+```text
+Review the focused checks and the diff for this pull request. Ticket: #{N}. Outcome: {the ticket's outcome sentence}. Compare BASE_SHA to HEAD_SHA, or to the working tree if uncommitted, including new files. Report correctness gaps on the paths the outcome uses, and skip style.
+```
+
+Use the PR's actual comparison base, not the name of an unrelated or stale local branch. For a published PR, give the reviewer its exact head SHA.
+
+The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers and run one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
+
+Reviewer must not block solely because `test-advisor` was not consulted when Developer Notes, acceptance criteria, or nearby tests already prescribe a reasonable test strategy. Block for missing coverage, weak tests, failing validation, unsafe behavior, or explicit hard project gates, not missing advisory evidence.

@@ -190,6 +190,18 @@ struct EncoderFrontendForegroundTests {
     }
 }
 
+@Suite("Encoder Binary: Input barrier")
+struct EncoderInputBarrierTests {
+    @Test("the barrier's sequence is a big-endian u32 after the opcode, and a zero sequence is never sent")
+    func layout() {
+        let payload = captureFrame { $0.send(.inputBarrier(sequence: 0x0102_0304)) }
+
+        #expect(payload == Data([OP_INPUT_BARRIER, 0x01, 0x02, 0x03, 0x04]))
+        #expect(OP_INPUT_BARRIER == 0x5E)
+        #expect(captureFrame { $0.send(.inputBarrier(sequence: 0)) }.first != OP_INPUT_BARRIER)
+    }
+}
+
 // MARK: - Ready event
 
 @Suite("Encoder Binary: Ready")

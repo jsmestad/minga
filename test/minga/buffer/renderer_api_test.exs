@@ -5,6 +5,7 @@ defmodule Minga.Buffer.RendererAPITest do
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.RenderSnapshot
   alias Minga.Buffer.RendererConsume
+  alias Minga.Core.Decorations
 
   test "renderer consume atomically returns lineage metadata and advances only renderer" do
     buffer = start_supervised!({Buffer, content: "one\ntwo"})
@@ -233,6 +234,66 @@ defmodule Minga.Buffer.RendererAPITest do
     assert {[{fresh, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
     assert :unavailable = Buffer.move_to_review_unit(buffer, location)
     assert {:ok, {1, 0}} = Buffer.move_to_review_unit(buffer, fresh)
+  end
+
+  @tag :tmp_dir
+  test "local review navigation refuses a symlink retargeted after the buffer opened", %{
+    tmp_dir: dir
+  } do
+    link = Path.join(dir, "review.txt")
+    File.write!(Path.join(dir, "old.txt"), "first\nsecond")
+    File.write!(Path.join(dir, "new.txt"), "first\nsecond")
+    File.ln_s!("old.txt", link)
+    buffer = start_supervised!({Buffer, file_path: link, swap_dir: nil})
+    source = EditSource.minga("task", "step")
+
+    assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
+    assert {[{location, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, link)
+
+    File.rm!(link)
+    File.ln_s!("new.txt", link)
+    assert :ok = Buffer.move_to(buffer, {0, 2})
+
+    assert {:error, :review_source_unavailable} =
+             Buffer.move_to_local_review_unit(buffer, location, link)
+
+    assert Buffer.cursor(buffer) == {0, 2}
+    assert {[{^location, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+  end
+
+  @tag :tmp_dir
+  test "a delayed review jump cannot move the cursor after it times out", %{tmp_dir: dir} do
+    path = Path.join(dir, "review.txt")
+    File.write!(path, "first\nsecond")
+    buffer = start_supervised!({Buffer, file_path: path, swap_dir: nil})
+    source = EditSource.minga("task", "step")
+
+    assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
+    assert {[{location, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert :ok = Buffer.move_to(buffer, {0, 2})
+
+    assert :ok =
+             Buffer.batch_decorations(buffer, fn decs ->
+               {_, decs} = Decorations.add_fold_region(decs, 0, 1)
+               decs
+             end)
+
+    assert :ok = :sys.suspend(buffer)
+
+    try do
+      assert {:error, :review_source_timeout} =
+               Buffer.move_to_local_review_unit(buffer, location, path, 20)
+    after
+      :ok = :sys.resume(buffer)
+    end
+
+    assert Buffer.cursor(buffer) == {0, 2}
+    assert [_] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
+    assert {[{^location, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, path)
+    assert Buffer.cursor(buffer) == {1, 0}
+    assert [] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
   end
 
   test "multiple Keeps report disjoint damage bounded to affected rows and their joins" do

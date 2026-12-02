@@ -4,6 +4,7 @@ defmodule MingaEditor.Commands.SearchCommandTest do
   import MingaEditor.CommandStateHelpers, only: [command_state: 2, start_buffer: 1]
 
   alias Minga.Buffer
+  alias Minga.Core.Decorations
   alias Minga.Mode.SearchState
   alias MingaEditor.Commands.Search
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
@@ -26,6 +27,27 @@ defmodule MingaEditor.Commands.SearchCommandTest do
     assert :ok = Buffer.move_to(buffer, {0, 8})
     Search.execute(state, :search_next)
     assert Buffer.cursor(buffer) == {0, 0}
+  end
+
+  test "a search match reveals all shared decoration folds covering its line" do
+    buffer = start_buffer("first\nsecond\nneedle\nfourth\nfifth\nsixth")
+
+    assert :ok =
+             Buffer.batch_decorations(buffer, fn decs ->
+               {_, decs} = Decorations.add_fold_region(decs, 0, 3)
+               {_, decs} = Decorations.add_fold_region(decs, 2, 3)
+               {_, decs} = Decorations.add_fold_region(decs, 4, 5)
+               decs
+             end)
+
+    search = %SearchState{input: "needle", direction: :forward, original_cursor: {0, 0}}
+    state = command_state(buffer, mode: :search, mode_state: search)
+    Search.execute(state, :confirm_search)
+
+    assert Buffer.cursor(buffer) == {2, 0}
+
+    assert [%{start_line: 4, end_line: 5}] =
+             buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
   end
 
   test "substitution records its pattern without changing the repeat direction" do

@@ -44,8 +44,6 @@ defmodule Minga.Language.GeneratedAliases do
     "makefile" => "make",
     "objective-c" => "objc",
     "objectivec" => "objc",
-    "el" => "elisp",
-    "emacs-lisp" => "elisp",
     "ex" => "elixir",
     "exs" => "elixir",
     "graphqls" => "graphql",

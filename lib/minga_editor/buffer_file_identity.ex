@@ -21,7 +21,7 @@ defmodule MingaEditor.BufferFileIdentity do
       when is_pid(buffer_pid) and (is_binary(path) or is_nil(path)) do
     case traditional_tab_bar(state.shell_runtime) do
       %TabBar{} = tab_bar ->
-        file_ref = file_ref(buffer_pid, path, state.workspace)
+        file_ref = file_ref(buffer_pid, path, state.workspace.file_tree.project_root)
         install_tab_bar(state, TabBar.rebind_buffer_file(tab_bar, buffer_pid, file_ref))
 
       nil ->
@@ -48,13 +48,9 @@ defmodule MingaEditor.BufferFileIdentity do
   def resolve(%EditorState{} = state, buffer_pid) when is_pid(buffer_pid) do
     case Buffer.file_path(buffer_pid) do
       path when is_binary(path) ->
-        case project_file_ref(project_root(state.workspace), path) do
-          {:ok, file_ref} ->
-            {:ok, file_ref, file_ref.display_name}
-
-          {:error, :outside_project} ->
-            {:ok, FileRef.from_buffer(buffer_pid), Path.basename(path)}
-        end
+        file_ref = file_ref(buffer_pid, path, project_root(state.workspace))
+        label = if file_ref.kind == :path, do: file_ref.display_name, else: Path.basename(path)
+        {:ok, file_ref, label}
 
       _missing_path ->
         file_ref = FileRef.from_buffer(buffer_pid)
@@ -62,17 +58,18 @@ defmodule MingaEditor.BufferFileIdentity do
     end
   end
 
-  @spec file_ref(pid(), String.t() | nil, SessionState.t()) :: FileRef.t()
-  defp file_ref(buffer_pid, path, %SessionState{} = workspace) do
-    case {path, workspace.file_tree.project_root} do
-      {path, root} when is_binary(path) and is_binary(root) ->
-        case FileRef.from_path(root, path) do
-          {:ok, file_ref} -> file_ref
-          {:error, :outside_project} -> FileRef.from_buffer(buffer_pid)
-        end
+  @doc "Derives a project reference only for a locally backed buffer."
+  @spec file_ref(pid(), String.t() | nil, String.t() | nil, String.t() | nil) :: FileRef.t()
+  def file_ref(buffer_pid, path, root, label \\ nil) do
+    ref =
+      if is_binary(path) and Buffer.file_identities(buffer_pid) != [] do
+        project_file_ref(root, path)
+      end
 
-      _missing_path_or_root ->
-        FileRef.from_buffer(buffer_pid)
+    case ref do
+      {:ok, file_ref} -> file_ref
+      _fallback when is_nil(label) -> FileRef.from_buffer(buffer_pid)
+      _fallback -> FileRef.from_buffer(buffer_pid, label)
     end
   end
 

@@ -1014,7 +1014,7 @@ defmodule Minga.Test.KeyGrammar do
   #
   # Entries may only be removed, never added. The migration tickets remove them.
   # A new binding that breaks the grammar must follow the grammar instead; see
-  # AGENTS.md "Key grammar" and test/minga/keymap/grammar_test.exs.
+  # docs/agents/keymap-mouse.md "Key grammar" and test/minga/keymap/grammar_test.exs.
   #
   # Regenerate only to prune rows the code no longer violates:
   #   MINGA_WRITE_KEY_GRAMMAR_BASELINE=1 mix test test/minga/keymap/grammar_test.exs

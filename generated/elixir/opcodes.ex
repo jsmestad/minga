@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 68
+  def protocol_version, do: 69
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -48,6 +48,8 @@ defmodule Minga.Protocol.Opcodes do
   def text_presentation_state, do: 0x1F
   @spec horizontal_pan() :: non_neg_integer()
   def horizontal_pan, do: 0x12
+  @spec input_barrier() :: non_neg_integer()
+  def input_barrier, do: 0x5E
   @spec log_message() :: non_neg_integer()
   def log_message, do: 0x60
   @spec terminal_report() :: non_neg_integer()

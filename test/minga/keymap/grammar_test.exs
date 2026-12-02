@@ -138,7 +138,7 @@ defmodule Minga.Keymap.GrammarTest do
     new = Enum.reject(violations, &MapSet.member?(baseline, KeyGrammar.identity(&1)))
 
     assert new == [], """
-    #{length(new)} binding(s) break the key grammar (AGENTS.md "Key grammar"):
+    #{length(new)} binding(s) break the key grammar (docs/agents/keymap-mouse.md "Key grammar"):
 
     #{format(new)}
 

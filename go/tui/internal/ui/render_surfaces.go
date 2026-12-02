@@ -7,8 +7,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // overlayLayer renders the active overlay at its BEAM placement translated
@@ -460,7 +460,7 @@ func (m Model) renderAgentContext(context protocol.AgentContext) []string {
 	if context.Progress.ToolCount > 0 || context.Progress.FileCount > 0 || context.Progress.ActiveAction != "" {
 		items = append(items, componentItem{
 			title:       "progress",
-			description: fmt.Sprintf("%s / %s / %s", pluralCount(context.Progress.ToolCount, "tool"), pluralCount(context.Progress.FileCount, "file"), context.Progress.ActiveAction),
+			description: agentProgressSummary(context.Progress),
 		})
 	}
 	for _, todo := range context.Todos {
@@ -470,6 +470,16 @@ func (m Model) renderAgentContext(context protocol.AgentContext) []string {
 		items = append(items, componentItem{title: "review", description: context.Progress.ReviewHint})
 	}
 	return takeLines(m.charmList("Agent context", items, 0, m.maxOverlayHeight(), true), m.maxOverlayHeight())
+}
+
+// agentProgressSummary joins the progress counts and, when one is running, the active action, so an idle agent never
+// ends the line with a dangling separator.
+func agentProgressSummary(progress protocol.AgentProgress) string {
+	parts := []string{pluralCount(progress.ToolCount, "tool"), pluralCount(progress.FileCount, "file")}
+	if progress.ActiveAction != "" {
+		parts = append(parts, progress.ActiveAction)
+	}
+	return strings.Join(parts, " / ")
 }
 
 // todoStatusName names a checklist item's status the way macOS does ("Now", "Done", "Blocked", "Next"), with Done taken

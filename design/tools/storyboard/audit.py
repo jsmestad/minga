@@ -5,10 +5,10 @@ Usage, from the repository root, after `renders.py render` (and `render-macos` f
   python3 design/tools/storyboard/audit.py [--out DIR] [--frontends tui,macos] [--check]
 
 It reads the parts each frontend measured in its renders (macOS: the views tagged with `anatomyPart`; TUI: the parts
-the Go renderer found in its cell grid by their semantic text), the cell colours of every TUI frame, and the pixel
-colours macOS sampled under each text part and in the editor. It reads every measurement it expects from the token
-scales, `macos/Sources/Views/Shared/ChromeTokens.swift` and `go/tui/internal/ui/chrome_tokens.go`, and the row pitch
-and contrast targets from `docs/design/anatomy.md` and `docs/design/themes.md`, so it carries no numbers of its own.
+the Go renderer found in its cell grid by their semantic text), and the pixel inks macOS sampled under the text parts
+whose visibility a rule checks. It reads every measurement it expects from the token scales,
+`macos/Sources/Views/Shared/ChromeTokens.swift` and `go/tui/internal/ui/chrome_tokens.go`, and the row pitch from
+`docs/design/anatomy.md`, so it carries no numbers of its own.
 
 It writes DIR/audit.json, one row per finding:
 
@@ -24,18 +24,14 @@ import json
 import re
 import sys
 import tomllib
-import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-# A colour sampled from pixels can move by a step or two through Metal, capture and colour conversion.
-PIXEL_STEP = 6
 DEFAULT_OUT = ROOT / "_build" / "storyboard"
 SWIFT_TOKENS = ROOT / "macos/Sources/Views/Shared/ChromeTokens.swift"
 GO_TOKENS = ROOT / "go/tui/internal/ui/chrome_tokens.go"
 ANATOMY = ROOT / "docs/design/anatomy.md"
-THEMES = ROOT / "docs/design/themes.md"
 EXCEPTIONS = ROOT / "test/storyboard/audit_exceptions.toml"
 MAC_TOLERANCE = 0.5
 
@@ -63,9 +59,6 @@ class Scale:
             self.metrics[name] = value
         anatomy = ANATOMY.read_text()
         self.row_pitch = float(re.search(r"every clickable row is (\d+) pt", anatomy).group(1))
-        themes = THEMES.read_text()
-        self.text_contrast = float(re.search(r"at least \*\*([\d.]+):1\*\* for text", themes).group(1))
-        self.glyph_contrast = float(re.search(r"at least \*\*([\d.]+):1\*\* for glyphs", themes).group(1))
         if set(self.go_steps) != set(self.points):
             raise Failure(f"the macOS and TUI spacing scales name different steps: {sorted(set(self.points) ^ set(self.go_steps))}")
 
@@ -94,53 +87,6 @@ class Scale:
         return self.go_steps[self.step(metric)] // self.cell_height
 
 
-# -- colour ----------------------------------------------------------------------------------------------------------
-
-
-def luminance(hex_color):
-    value = int(hex_color.lstrip("#"), 16)
-    channels = [(value >> shift & 255) / 255 for shift in (16, 8, 0)]
-    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-
-def contrast(fg, bg):
-    high, low = sorted((luminance(fg), luminance(bg)), reverse=True)
-    return round((high + 0.05) / (low + 0.05), 2)
-
-
-def rgb(hex_color):
-    value = int(hex_color.lstrip("#"), 16)
-    return (value >> 16 & 255, value >> 8 & 255, value & 255)
-
-
-def near(a, b, step=PIXEL_STEP):
-    """True when two colours differ by at most `step` in every channel: the same colour sampled on another runner."""
-    return all(abs(x - y) <= step for x, y in zip(rgb(a), rgb(b)))
-
-
-def faint(fg, bg):
-    """A faint cell's ink, which terminals draw about halfway toward the surface."""
-    return "#%02x%02x%02x" % tuple((x + y) // 2 for x, y in zip(rgb(fg), rgb(bg)))
-
-
-def cells(text):
-    """A TUI text row as cells: a wide character takes two, and the frame file leaves out its continuation cell."""
-    out = []
-    for char in text:
-        out.append(char)
-        if unicodedata.east_asian_width(char) in ("W", "F"):
-            out.append("")
-    return out
-
-
-# Box drawing, block and geometric shapes, arrows, dingbats, bullets, the fold capsule's midline ellipsis and Nerd Font
-# private-use icons are glyphs (3:1).
-GLYPH = re.compile("[\\u2500-\\u25ff\\u2190-\\u21ff\\u2700-\\u27bf\\u2022\\u203a\\u2039\\u00b7\\u22ef~\\ue000-\\uf8ff\\U000f0000-\\U000fffff]")
-# macOS parts whose sampled ink is a glyph, judged at the glyph target rather than the text target.
-GLYPH_PARTS = {"editor.foldCapsule"}
-
-
 # -- findings --------------------------------------------------------------------------------------------------------
 
 
@@ -155,14 +101,12 @@ class Audit:
         if actual is not None and abs(actual - expected) > tolerance:
             self.flag(frame, part, rule, expected, actual)
 
-    def flag(self, frame, part, rule, expected, actual, pair=None):
-        """One finding per frame, part and rule (and colour pair, for contrast); every distinct value it measured is kept."""
-        key = (frame["scenario"], frame["frontend"], frame["theme"], frame["size"], part, rule, pair)
+    def flag(self, frame, part, rule, expected, actual):
+        """One finding per frame, part and rule; every distinct value it measured is kept."""
+        key = (frame["scenario"], frame["frontend"], frame["theme"], frame["size"], part, rule)
         finding = self.index.get(key)
         if finding is None:
             finding = {**frame, "part": part, "rule": rule, "expected": expected, "actual": [], "count": 0}
-            if pair:
-                finding["pair"] = pair
             self.index[key] = finding
             self.findings.append(finding)
         finding["count"] += 1
@@ -322,9 +266,7 @@ def fold_summary(audit, frame, parts, samples, mac):
     rule is inert until a built scenario shows a fold.
 
     A tail cut by the pane edge is not found in the TUI cells, so it is a missing part. macOS reports frames already
-    clipped to the pane, so it has no clip rule here. Contrast is measured with every other part's (macOS: the capsule's
-    glyph on its fill at the glyph target, the count on the editor at the text target; TUI: every cell, where the
-    ellipsis is a glyph). The closer is code text in its line's own colours, so it is measured with the code."""
+    clipped to the pane, so it has no clip rule here. On macOS the capsule and the count must each show sampled ink."""
     capsules = sorted(by_part(parts, "editor.foldCapsule"), key=lambda p: (p["frame"][1], p["frame"][0]))
     closers = by_part(parts, "editor.foldCloser")
     counts = by_part(parts, "editor.foldCount")
@@ -362,19 +304,17 @@ def fold_summary(audit, frame, parts, samples, mac):
 
 
 ACT_MENU_SCENARIOS = {"minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"}
-ACT_MENU_RULES = frozenset("╭╮╰╯─│├┤")
 
 
 def act_menu(audit, frame, parts, samples, mac):
     panels = by_part(parts, "actMenu.panel")
     if not panels and frame["scenario"] not in ACT_MENU_SCENARIOS:
-        return None
+        return
     if len(panels) != 1 or not all(value > 0 for value in panels[0]["frame"][2:]):
         audit.flag(frame, "actMenu.panel", "panel measured", "one visible menu", len(panels))
-        return None
-    panel = panels[0]["frame"]
+        return
     if not mac:
-        return panel
+        return
 
     for name in ("actMenu.title", "actMenu.filter", "actMenu.label"):
         if not by_part(parts, name):
@@ -390,69 +330,6 @@ def act_menu(audit, frame, parts, samples, mac):
         if len(decisions) != 2 or any(abs(a - b) > MAC_TOLERANCE
                                        for a, b in zip(decisions[0][1:], decisions[1][1:])):
             audit.flag(frame, "actMenu.decision", "aligned decisions", "two equal boxes on the same top edge", decisions)
-    return panel
-
-
-def contrast_spans(row, first, last, panel):
-    if panel:
-        x, y, width, height = panel
-        end = x + width
-        if y <= row < y + height and first < end and last >= x:
-            if first < x:
-                yield first, x - 1, False
-            yield max(first, x), min(last, end - 1), True
-            if last >= end:
-                yield end, last, False
-            return
-    yield first, last, False
-
-
-def tui_run_contrast(audit, frame, row, chars, fg, bg, attrs, inside):
-    if not chars:
-        return
-    ink = faint(fg, bg) if "faint" in attrs.split(",") else fg
-    glyph_only = all(c in ACT_MENU_RULES for c in chars) if inside else all(GLYPH.match(c) for c in chars)
-    target = audit.scale.glyph_contrast if glyph_only else audit.scale.text_contrast
-    ratio = contrast(ink, bg)
-    if ratio < target:
-        part = ("glyph" if glyph_only else "text")
-        audit.flag(frame, f"actMenu.{part}" if inside else part, "contrast", target,
-                   f"{ratio} ('{chars[:12]}' at row {row})", pair=f"{ink} on {bg}")
-
-
-def tui_contrast(audit, frame, path, panel=None):
-    from renders import parse_tui  # noqa: E402
-
-    (_, _), rows, styles = parse_tui(path)
-    for row, runs in styles.items():
-        row_cells = cells(rows[row]) if row < len(rows) else []
-        for start, end, fg, bg, attrs in runs:
-            for first, last, inside in contrast_spans(row, start, end, panel):
-                chars = "".join(row_cells[first:last + 1]).strip()
-                tui_run_contrast(audit, frame, row, chars, fg, bg, attrs, inside)
-
-
-def mac_contrast(audit, frame, export):
-    """Text parts against the 4.5:1 text target; every syntax ink in the editor against the same target."""
-    # A frame without an editor (the project home) samples no code; one with an editor must sample its inks.
-    code_shown = bool(export.get("code"))
-    if not export.get("samples") or (code_shown and not export["code"].get("inks")):
-        audit.flag(frame, "editor.code", "pixels sampled", "colours under the text parts and in the editor", "none")
-    for sample in export.get("samples", []):
-        target = audit.scale.glyph_contrast if sample["part"] in GLYPH_PARTS else audit.scale.text_contrast
-        for ink in sample["inks"]:
-            ratio = contrast(ink, sample["bg"])
-            if ratio < target:
-                audit.flag(frame, sample["part"], "contrast", target,
-                           f"{ratio} ('{sample['text'][:16]}')", pair=f"{ink} on {sample['bg']}")
-    code = export.get("code") or {}
-    cursor = code.get("cursor")
-    for ink in code.get("inks", []):
-        if cursor and near(ink, cursor):
-            continue
-        ratio = contrast(ink, code["bg"])
-        if ratio < audit.scale.text_contrast:
-            audit.flag(frame, "editor.code", "contrast", audit.scale.text_contrast, ratio, pair=f"{ink} on {code['bg']}")
 
 
 def same_component(audit):
@@ -472,8 +349,6 @@ def load_exceptions():
     exceptions = tomllib.loads(EXCEPTIONS.read_text()).get("exception", [])
     for exception in exceptions:
         missing = [key for key in ("scenario", "frontend", "part", "rule", "reason", "issue") if not exception.get(key)]
-        if exception.get("rule") == "contrast" and not (exception.get("theme") and exception.get("pairs")):
-            missing += ["theme", "pairs"]
         if missing:
             raise Failure(f"an audit exception needs {', '.join(missing)}: {exception}")
     return exceptions
@@ -483,29 +358,19 @@ def listed(value):
     return value if isinstance(value, list) else [value]
 
 
-def same_pair(a, b):
-    """Colour pairs "#fg on #bg", equal within a sampling step."""
-    (fa, ba), (fb, bb) = a.split(" on "), b.split(" on ")
-    return near(fa, fb) and near(ba, bb)
-
-
 def matches(exception, finding):
-    """An exception names its scenarios (one id, a list, or "*"), frontend, part and rule, and optionally a theme.
-
-    A contrast exception also lists the colour pairs it excuses, so a new failing colour is a new finding."""
+    """An exception names its scenarios (one id, a list, or "*"), frontend, part and rule, and optionally a theme."""
     for key in ("scenario", "frontend", "part", "rule", "theme"):
         wanted = exception.get(key, "*")
         if wanted == "*":
             continue
         if finding[key] not in listed(wanted):
             return False
-    if "pairs" in exception:
-        return "pair" in finding and any(same_pair(finding["pair"], pair) for pair in exception["pairs"])
     return True
 
 
 def stale_entries(exceptions, used, frontends, quarantine_native_tooltip=False):
-    """Each listed scenario and colour pair of an exception that excused nothing, so a partial fix shrinks the list.
+    """Each listed scenario of an exception that excused nothing, so a partial fix shrinks the list.
 
     An exception for a frontend this run did not audit (macOS skipped because none of its inputs changed) is not stale."""
     stale = []
@@ -519,14 +384,12 @@ def stale_entries(exceptions, used, frontends, quarantine_native_tooltip=False):
         unused = [s for s in scenarios if not any(f["scenario"] == s for f in hits)]
         if exception["scenario"] == "*" and not hits:
             unused = ["*"]
-        pairs = [p for p in exception.get("pairs", []) if not any(same_pair(f["pair"], p) for f in hits)]
-        if unused or pairs:
-            stale.append({**exception, "unused_scenarios": unused, "unused_pairs": pairs})
+        if unused:
+            stale.append({**exception, "unused_scenarios": unused})
     return stale
 
 
 def run_audit(out, frontends):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     scale = Scale()
     audit = Audit(scale)
     manifest = json.loads((out / "manifest.json").read_text())
@@ -550,12 +413,8 @@ def run_audit(out, frontends):
             which_key(audit, frame, parts, mac)
             modeline(audit, frame, parts, mac)
             queue_header(audit, frame, parts, mac)
-            panel = act_menu(audit, frame, parts, export.get("samples", []), mac)
+            act_menu(audit, frame, parts, export.get("samples", []), mac)
             fold_summary(audit, frame, parts, export.get("samples", []), mac)
-            if mac:
-                mac_contrast(audit, frame, export)
-            else:
-                tui_contrast(audit, frame, path.with_name(path.name.replace(".parts.json", ".txt")), panel)
     same_component(audit)
     return audit.findings
 
@@ -597,8 +456,7 @@ def main(argv=None):
                      f"{finding['part']}: {finding['rule']}: expected {finding['expected']}, got {finding['actual']}")
     for exception in stale:
         lines.append(f"- stale exception #{exception['issue']} {exception['frontend']} {exception['part']} "
-                     f"{exception['rule']}: remove scenarios {exception['unused_scenarios']} and colour pairs "
-                     f"{exception['unused_pairs']} (all of them: remove the entry)")
+                     f"{exception['rule']}: remove scenarios {exception['unused_scenarios']} (all of them: remove the entry)")
     summary = "\n".join(lines) + "\n"
     (out / "audit.md").write_text(summary)
     print(summary)

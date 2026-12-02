@@ -11,15 +11,13 @@ the storyboard; see docs/recipes/visual-review.md. This script does the mechanic
   python3 design/tools/storyboard/review.py comment --pr N --record FILE [--review review.json] [--dry-run]
       Posts the "Visual review" comment on the pull request from a review record (format below), or replaces the
       one an earlier run posted.
-  python3 design/tools/storyboard/review.py followups --pr N --record FILE --comment URL [--review review.json]
-                                                      [--issue 4071] [--dry-run]
-      Writes every concern, reviewer disagreement and open critic item to the visual follow-ups issue, in one section
-      per pull request that a rerun replaces.
 
-Both refuse a record that misses a changed scenario or a reviewer's verdict, or has more than three critic rounds.
+Findings are fixed in the pull request or dropped. Nothing is filed as a follow-up.
+
+It refuses a record that misses a changed scenario or a reviewer's verdict, or has more than one critic round.
 When the run has no macOS renders (no macOS input changed), review.json says so and the inputs are TUI only.
 
-A review record is JSON ("note" is optional and heads the follow-up section, for example items fixed before filing):
+A review record is JSON ("note" is optional and heads the comment, for example items fixed before review):
 
   {"scenarios": ["edit.plain", ...], "note": "...",
    "verdicts": [{"scenario": ..., "reviewer": ..., "verdict": "pass" | "concern", "notes": ...}, ...],
@@ -48,7 +46,6 @@ import renders  # noqa: E402
 
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 DEFAULT_OUT = ROOT / "_build" / "visual-review"
-FOLLOWUPS_ISSUE = 4071
 COMMENT_MARKER = "<!-- minga-visual-review -->"
 # GitHub rejects an issue or comment body over 65536 characters.
 BODY_LIMIT = 65536
@@ -203,8 +200,8 @@ def validate(record, review=None):
         problems += [f"{sid}: verdict {v.get('verdict')!r} is not pass or concern" for v in verdicts
                      if v.get("verdict") not in ("pass", "concern")]
     rounds = record.get("critic", [])
-    if len(rounds) > 3:
-        problems.append(f"{len(rounds)} critic rounds; the loop stops after three")
+    if len(rounds) > 1:
+        problems.append(f"{len(rounds)} critic rounds; the critic runs once")
     problems += [f"critic item status {i.get('status')!r} is not fixed, declined or open"
                  for r in rounds for i in r.get("items", []) if i.get("status") not in ("fixed", "declined", "open")]
     if problems:
@@ -235,27 +232,6 @@ def verdict_table(record):
     return lines
 
 
-def open_items(record):
-    """Every item that goes to the follow-ups issue: concerns, disagreements and critic items left open or declined."""
-    items = []
-    for sid in record["scenarios"]:
-        verdicts = [v for v in record["verdicts"] if v["scenario"] == sid]
-        if len({v["verdict"] for v in verdicts}) > 1:
-            items.append({"scenario": sid, "source": "reviewers disagree",
-                          "note": "; ".join(f"{v['reviewer']}: {v['verdict']}" for v in verdicts)})
-        for verdict in verdicts:
-            if verdict["verdict"] == "concern":
-                items.append({"scenario": sid, "source": verdict["reviewer"], "note": flat(verdict.get("notes", ""))})
-    for round_ in record.get("critic", []):
-        for item in round_["items"]:
-            if item.get("status") in ("open", "declined"):
-                note = f"{item.get('part', '')}: {item['issue']}"
-                if item.get("status") == "declined":
-                    note += f" (declined: {item.get('reason', 'no reason given')})"
-                items.append({"scenario": item["scenario"], "source": f"critic round {round_['round']}", "note": flat(note)})
-    return items
-
-
 def comment_body(record):
     rounds = record.get("critic", [])
     fixed = sum(1 for r in rounds for i in r["items"] if i.get("status") == "fixed")
@@ -274,8 +250,7 @@ def comment_body(record):
             suggested = flat(item.get("suggested", "")).rstrip(".")
             lines.append(f"- `{item['scenario']}` {item.get('part', '')}: {flat(item['issue'])} Suggested: {suggested}. "
                          f"**{item.get('status', 'open')}**{reason}")
-    items = open_items(record)
-    lines += ["", f"Appended to the visual follow-ups issue (#{FOLLOWUPS_ISSUE}): {len(items)} item(s). "
+    lines += ["", "Findings are fixed in this pull request or dropped; none is filed as a follow-up. "
               "Visual review never changes the merge decision."]
     return "\n".join(lines) + "\n"
 
@@ -300,53 +275,6 @@ def cmd_comment(args):
     return 0
 
 
-def followup_entries(record, pr, comment):
-    lines = []
-    for item in open_items(record):
-        lines.append(f"- [ ] `{item['scenario']}` in #{pr}: {item['note']} ({item['source']}; notes: {comment})")
-    return lines
-
-
-def replace_section(body, heading, section):
-    """The issue body with this pull request's section replaced, or appended when it has none, so a rerun of the
-    review never files the same entries twice."""
-    lines = body.rstrip().split("\n")
-    if heading in lines:
-        start = lines.index(heading)
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-        lines = lines[:start] + section + ([""] + lines[end:] if end < len(lines) else [])
-        return "\n".join(lines).rstrip() + "\n"
-    return "\n".join(lines) + "\n\n" + "\n".join(section) + "\n"
-
-
-def cmd_followups(args):
-    record = load_record(args)
-    entries = followup_entries(record, args.pr, args.comment)
-    heading = f"## From #{args.pr} (visual review)"
-    section = [heading, f"Reasoning: {args.comment}"]
-    if record.get("note"):
-        section.append(flat(record["note"]))
-    section += entries or ["Nothing open from this review."]
-    if args.dry_run:
-        print("\n".join(section))
-        return 0
-    body = run(["gh", "issue", "view", str(args.issue), "--json", "body", "-q", ".body"])
-    if not entries and heading not in body.split("\n"):
-        print("nothing to file")
-        return 0
-    updated = replace_section(body, heading, section)
-    if len(updated) > BODY_LIMIT:
-        raise Failure(f"#{args.issue} would be {len(updated)} characters, over GitHub's {BODY_LIMIT}; "
-                      "close the done entries or start a new follow-ups issue")
-    run(["gh", "issue", "edit", str(args.issue), "--body-file", "-"], input=updated)
-    # Another review can edit the issue at the same time; check that this section survived.
-    after = run(["gh", "issue", "view", str(args.issue), "--json", "body", "-q", ".body"])
-    if heading not in after.split("\n"):
-        raise Failure(f"#{args.issue} changed while this review wrote to it; run followups again")
-    print(f"wrote {len(entries)} entries to #{args.issue}")
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -359,15 +287,8 @@ def main(argv=None):
     comment.add_argument("--record", required=True)
     comment.add_argument("--review", help="review.json from inputs, to check the record covers every changed scenario")
     comment.add_argument("--dry-run", action="store_true")
-    followups = sub.add_parser("followups")
-    followups.add_argument("--pr", required=True)
-    followups.add_argument("--record", required=True)
-    followups.add_argument("--comment", required=True)
-    followups.add_argument("--review", help="review.json from inputs, to check the record covers every changed scenario")
-    followups.add_argument("--issue", default=FOLLOWUPS_ISSUE)
-    followups.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    handlers = {"inputs": cmd_inputs, "comment": cmd_comment, "followups": cmd_followups}
+    handlers = {"inputs": cmd_inputs, "comment": cmd_comment}
     try:
         return handlers[args.command](args) or 0
     except Failure as error:

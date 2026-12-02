@@ -28,12 +28,14 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace
+  alias MingaEditor.TabWorkflow
   alias MingaEditor.{Window, WindowFocus, WindowTree}
   alias MingaEditor.UI.Prompt.KeepTaskReview
 
   @buffer_name "*minga-review*"
 
-  @typep pane :: {Buffer.t(), Window.id(), Window.id(), ConnectionTarget.t()}
+  @typep origin :: :manual | {:conversation, Tab.Agent.navigation_target() | nil}
+  @typep pane :: {Buffer.t(), Window.id(), Window.id(), ConnectionTarget.t(), origin()}
   @typep presentation :: {TaskReview.t(), pane()}
   @typep decision_job ::
            {Buffer.t(), BufferProcess.review_target()}
@@ -55,6 +57,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
           target: ConnectionTarget.t(),
           generation: non_neg_integer(),
           mount_epoch: reference() | nil,
+          origin: origin(),
           anchor: Window.id(),
           anchor_buffer: Buffer.t(),
           review: TaskReview.t(),
@@ -90,6 +93,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     :buffers,
     :paths,
     :file_options,
+    origin: :manual,
     action: :open
   ]
 
@@ -137,7 +141,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       list.source == {:task_review, task, tab(state), target} and quickfix_source?(list, source)
 
     case presentation(state) do
-      {%TaskReview{task: ^task} = review, {_, _, _, ^target} = pane} ->
+      {%TaskReview{task: ^task} = review, {_, _, _, ^target, _} = pane} ->
         if pending_source?(review, source) or quickfix?, do: {review, pane}
 
       _ ->
@@ -191,13 +195,15 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   defp open(state, intent) do
     case connection_target(state) do
       %ConnectionTarget{session_id: task} = target when is_binary(task) ->
+        origin = conversation_origin(state)
         {state, source} = review_source(state, anchor(state))
 
         case source do
           %Window{content: {:buffer, _}} = parent
           when state.workspace.agent_ui.connection.target == target ->
             effect = capture(state, parent, current_or_new(state, task))
-            schedule(state, %{effect | action: intent})
+            origin = retain_review_origin(state, target, origin)
+            schedule(state, %{effect | action: intent, origin: origin})
 
           _unavailable ->
             NoticeWorkflow.publish(
@@ -210,6 +216,27 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         NoticeWorkflow.publish(state, "Open a task and a file to review its changes")
     end
   end
+
+  @spec conversation_origin(State.t()) :: origin()
+  defp conversation_origin(state) do
+    case Runtime.active_tab(state.shell_runtime) do
+      %Tab{kind: :agent} -> {:conversation, TabWorkflow.conversation_target(state)}
+      _ -> :manual
+    end
+  end
+
+  @spec retain_review_origin(State.t(), ConnectionTarget.t(), origin()) :: origin()
+  defp retain_review_origin(state, target, :manual) do
+    case presentation(state) do
+      {_, {_, _, _, ^target, origin} = pane} ->
+        if pane_present?(state, pane), do: origin, else: :manual
+
+      _ ->
+        :manual
+    end
+  end
+
+  defp retain_review_origin(_state, _target, origin), do: origin
 
   @spec review_source(State.t(), Window.t() | nil) :: {State.t(), Window.t() | nil}
   defp review_source(state, %Window{} = window), do: {state, window}
@@ -235,7 +262,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec focused(State.t()) :: {TaskReview.t(), {Buffer.t(), Window.id(), Window.id()}} | nil
   def focused(state) do
     case focused_pane(state) do
-      {review, {buffer, window, parent, _}} -> {review, {buffer, window, parent}}
+      {review, {buffer, window, parent, _, _}} -> {review, {buffer, window, parent}}
       nil -> nil
     end
   end
@@ -243,7 +270,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec focused_pane(State.t()) :: presentation() | nil
   defp focused_pane(state) do
     case presentation(state) do
-      {_, {buffer, window, _, _}} = presentation ->
+      {_, {buffer, window, _, _, _}} = presentation ->
         case Windows.active_struct(state.workspace.windows) do
           %Window{id: ^window, content: {:buffer, ^buffer}} -> presentation
           _ -> nil
@@ -257,7 +284,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec focused_current(State.t()) :: presentation() | nil
   defp focused_current(state) do
     case focused_pane(state) do
-      {review, {_, _, _, target}} = presentation ->
+      {review, {_, _, _, target, _}} = presentation ->
         if target == connection_target(state) and
              review.task == UIState.task_id(state.workspace.agent_ui),
            do: presentation
@@ -300,7 +327,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
       pane =
         case presentation(state) do
-          {%TaskReview{task: ^task}, {_, _, _, ^target} = pane} -> pane
+          {%TaskReview{task: ^task}, {_, _, _, ^target, _} = pane} -> pane
           _ -> nil
         end
 
@@ -380,16 +407,42 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec jump(State.t()) :: State.t()
   def jump(state) do
     case focused_current(state) do
-      {%TaskReview{pending: [], unavailable: [], decisions: [_ | _]}, {_, _, _, target}} ->
+      {%TaskReview{pending: [], unavailable: [], decisions: [_ | _]}, {_, _, _, target, _}} ->
         reply_to_task(state, target)
 
-      {review, {_, _, parent, _}} ->
+      {review, {_, _, parent, _, origin}} ->
         case TaskReview.selected(review) do
-          {{buffer, unit}, _, _, _} -> QuickfixWorkflow.jump_unit(state, parent, buffer, unit)
+          {{_, _}, _, _, _} = entry -> jump_to_source(state, parent, origin, entry)
           nil -> NoticeWorkflow.publish(state, "The review location is unavailable")
         end
 
       nil ->
+        NoticeWorkflow.publish(state, "The review location is unavailable")
+    end
+  end
+
+  @spec jump_to_source(State.t(), Window.id(), origin(), TaskReview.entry()) :: State.t()
+  defp jump_to_source(state, parent, :manual, {{buffer, unit}, _, _, _}),
+    do: QuickfixWorkflow.jump_unit(state, parent, buffer, unit)
+
+  defp jump_to_source(state, _parent, {:conversation, nil}, _entry),
+    do: NoticeWorkflow.publish(state, "That task's conversation is no longer available")
+
+  defp jump_to_source(state, _parent, {:conversation, origin}, {{buffer, unit}, path, _, _}) do
+    case BufferRegistry.present_task_review_source(state, origin, buffer, path, unit) do
+      {:ok, opened} ->
+        opened
+
+      {:error, :conversation_unavailable} ->
+        NoticeWorkflow.publish(state, "That task's conversation is no longer available")
+
+      {:error, :conversation_temporarily_unavailable} ->
+        NoticeWorkflow.publish(state, "That task's conversation is temporarily unavailable")
+
+      {:error, :review_source_timeout} ->
+        NoticeWorkflow.publish(state, "The review source did not respond. Try Enter again.")
+
+      {:error, _reason} ->
         NoticeWorkflow.publish(state, "The review location is unavailable")
     end
   end
@@ -419,13 +472,13 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec close_for_parent(State.t(), Window.id()) :: State.t()
   def close_for_parent(state, parent) do
     case presentation(state) do
-      {_, {_, _, ^parent, _} = pane} -> remove_pane(state, pane)
+      {_, {_, _, ^parent, _, _} = pane} -> remove_pane(state, pane)
       _ -> state
     end
   end
 
   @spec remove_pane(State.t(), pane()) :: State.t()
-  defp remove_pane(state, {buffer, window, parent, _}) do
+  defp remove_pane(state, {buffer, window, parent, _, _}) do
     case Windows.remove_window(state.workspace.windows, window) do
       {:ok, windows} ->
         close_pane(state, buffer, parent, windows)
@@ -475,7 +528,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   @spec schedule_action(State.t(), TaskReview.t(), pane(), action()) :: State.t()
-  defp schedule_action(state, review, {_, _, parent, _}, action) do
+  defp schedule_action(state, review, {_, _, parent, _, _}, action) do
     case Windows.fetch(state.workspace.windows, parent) do
       {:ok, %Window{content: {:buffer, _}} = window} ->
         schedule(state, %{capture(state, window, review) | action: action})
@@ -678,7 +731,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec followup(State.t(), Outcome.t(), t(), action()) :: {State.t(), Outcome.t()}
   defp followup(state, outcome, effect, action) do
     {:ok, anchor} = Windows.fetch(state.workspace.windows, effect.anchor)
-    next = %{capture(state, anchor, effect.review) | action: action}
+    next = %{capture(state, anchor, effect.review) | action: action, origin: effect.origin}
 
     case EffectScheduler.finalize_and_schedule(state.effect_scheduler, outcome, request(next)) do
       {:ok, _, _} -> {state, outcome}
@@ -691,7 +744,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     do: publish_inventory(state, review, pane)
 
   defp install_result(state, effect, {:opened, review}) do
-    state = mount(state, effect.anchor, review, effect.target)
+    state = mount(state, effect.anchor, review, effect.target, effect.origin)
     publish_quickfix(state, review, effect.action == :open_with_quickfix)
   end
 
@@ -775,7 +828,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   defp current_or_new(state, task) do
     review =
       case presentation(state) do
-        {%TaskReview{task: ^task} = review, {_, _, _, target}}
+        {%TaskReview{task: ^task} = review, {_, _, _, target, _}}
         when target == state.workspace.agent_ui.connection.target ->
           review
 
@@ -847,7 +900,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec pane_present?(State.t(), pane() | nil) :: boolean()
   defp pane_present?(_state, nil), do: false
 
-  defp pane_present?(state, {buffer, window, _, _} = pane) do
+  defp pane_present?(state, {buffer, window, _, _, _} = pane) do
     match?({_, ^pane}, presentation(state)) and
       match?(
         {:ok, %Window{content: {:buffer, ^buffer}}},
@@ -858,7 +911,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec anchor(State.t()) :: Window.t() | nil
   defp anchor(state) do
     case presentation(state) do
-      {_, {_buffer, _review, parent, _}} ->
+      {_, {_buffer, _review, parent, _, _}} ->
         case Windows.fetch(state.workspace.windows, parent) do
           {:ok, window} -> window
           :error -> file_window(state)
@@ -877,26 +930,27 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     end
   end
 
-  @spec mount(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t()) :: State.t()
-  defp mount(state, anchor, review, target) do
+  @spec mount(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t(), origin()) :: State.t()
+  defp mount(state, anchor, review, target, origin) do
     case presentation(state) do
-      {_, {buffer, window, _, _}} ->
+      {_, {buffer, window, _, _, _}} ->
         if match?(
              {:ok, %Window{content: {:buffer, ^buffer}}},
              Windows.fetch(state.workspace.windows, window)
            ) do
-          display(state, {buffer, window, anchor, target}, review)
+          display(state, {buffer, window, anchor, target, origin}, review)
         else
-          mount_new(state, anchor, review, target)
+          mount_new(state, anchor, review, target, origin)
         end
 
       nil ->
-        mount_new(state, anchor, review, target)
+        mount_new(state, anchor, review, target, origin)
     end
   end
 
-  @spec mount_new(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t()) :: State.t()
-  defp mount_new(state, anchor, review, target) do
+  @spec mount_new(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t(), origin()) ::
+          State.t()
+  defp mount_new(state, anchor, review, target, origin) do
     {id, windows} = Windows.allocate_id(state.workspace.windows)
     viewport = state.frontend.terminal_viewport
 
@@ -911,7 +965,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
       state
       |> BufferRegistry.monitor_buffer(buffer)
-      |> display({buffer, id, anchor, target}, review)
+      |> display({buffer, id, anchor, target, origin}, review)
       |> Layout.invalidate()
     else
       error -> failure(state, error)
@@ -933,7 +987,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   @spec display(State.t(), pane(), TaskReview.t(), boolean()) :: State.t()
-  defp display(state, {buffer, window, _, _} = pane, review, focus? \\ true) do
+  defp display(state, {buffer, window, _, _, _} = pane, review, focus? \\ true) do
     {text, row} = TaskReview.text(review)
     :ok = Buffer.replace_generated_content(buffer, text)
     {:ok, view} = Windows.fetch(state.workspace.windows, window)

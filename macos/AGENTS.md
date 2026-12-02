@@ -181,7 +181,7 @@ The base must compile on the pinned SDK before its pixels can be compared. Use i
 
 ### Anatomy parts and storyboard renders
 
-The storyboard renders every built scenario on macOS (see [storyboard.md](../docs/design/storyboard.md#renders-and-baselines)). PreviewHost's storyboard mode (`PreviewRegistry+Storyboard.swift`) replays the packets the BEAM recorded for a scenario through the production decoder, `CommandDispatcher`, `ContentView` and Metal editor, captures the window, and exports every view tagged with `.anatomyPart("surface.part", text:, font:)`. The export (frames, text and baselines in window points) is the macOS baseline and what the layout audit measures against `docs/design/anatomy.md`. It also carries the colours sampled from the captured pixels under each text part and every syntax ink in the editor (`PreviewRegistry+StoryboardPixels.swift`), which the audit's contrast rule reads; those are not part of the baseline.
+The storyboard renders every built scenario on macOS (see [storyboard.md](../docs/design/storyboard.md#renders-and-baselines)). PreviewHost's storyboard mode (`PreviewRegistry+Storyboard.swift`) replays the packets the BEAM recorded for a scenario through the production decoder, `CommandDispatcher`, `ContentView` and Metal editor, captures the window, and exports every view tagged with `.anatomyPart("surface.part", text:, font:)`. The export (frames, text and baselines in window points) is the macOS baseline and what the layout audit measures against `docs/design/anatomy.md`. It also carries the inks sampled from the captured pixels under the Act menu's text parts and a closed fold's capsule and count (`PreviewRegistry+StoryboardPixels.swift`), which the audit reads to tell that those parts drew visible text; those are not part of the baseline.
 
 Tag each part a surface's anatomy names, with the anatomy's words (`whichKey.entryKey`, `modeline.segment`), on the view whose frame is the part. In the app the modifier changes nothing; it records only while `AnatomyPartRecorder.shared` is set. A new chrome surface is not done until its parts are tagged.
 
@@ -215,6 +215,13 @@ Tag each part a surface's anatomy names, with the anatomy's words (`whichKey.ent
 3. Update `CoreTextShaders.metal` if shader changes are needed
 4. Verify alignment: Swift `SIMD3<Float>` is 16-byte aligned to match MSL `float3`
 
+Watch for these Metal and CoreText traps:
+
+- `CGBitmapContext` has its origin at the bottom left (y up), while Metal textures start at the top left (y down). Bitmap row 0 in memory is the top of the image.
+- `.bgra8Unorm_srgb` textures linearize on read and re-encode on write. Already-linear source data in an sRGB format gets gamma applied twice.
+- CoreText renders premultiplied alpha in sRGB space and Metal blends in linear space. Linearizing premultiplied values darkens the edges of semi-transparent content.
+- `setVertexBytes` silently fails above 4 KB. Use an `MTLBuffer` for larger arrays.
+
 ## Protocol Sync
 
 Opcode constants are generated from `docs/protocol_schema.toml`.
@@ -247,6 +254,19 @@ To reach the macOS login keychain from a source GUI launch, for example to verif
 Source GUI launches connect over stdin/stdout. A Debug app with an embedded core refuses to start it without an explicit development profile with six private roots. It uses `com.minga.dev` under the Darwin per-user temporary directory unless an explicit IPC parent is supplied. Release keeps its existing `com.minga.editor` identity, preferences, cache, and IPC defaults.
 
 The accessibility runner supplies its per-run bundle ID, profile, and IPC parent. For an intentionally scoped helper invocation, pass `--runtime-parent /absolute/private/directory` immediately after its command, for example `minga-ipc probe --runtime-parent "$ipc_parent"`. It must match the app's `--minga-ipc-runtime-parent`. Without the option, the helper discovers the normal endpoint using Darwin's per-user temporary directory.
+
+## Driving many instances
+
+`scripts/minga-drive run SCRIPT --instances N` plays one script of user actions against N debug Minga.app instances at once, each with its own private profile and project copy, and writes what each window showed to a per-instance folder. Use it to check live behaviour, such as scrolling, across window sizes without computer use. The scroll-bug scripts in `test/drive/` are the examples; run `scripts/minga-drive --help` for the script format and assertions.
+
+The debug and test builds compile `Sources/Driver/` (`#if DEBUG`); a release build has none of it. When `MINGA_DRIVER_SOCKET` names a socket path, the app listens there and takes one JSON action per line:
+
+- Input goes through `NSWindow.sendEvent` into the app's own window, so the window's responders, hit tests and scroll handling run as for real input, and the instance never takes the pointer or keyboard focus. A click is the exception: AppKit drops a first click into an inactive window, so the driver calls the mouse handlers of the view the window hit-tests.
+- A trackpad event carries its point delta as a whole number, as Quartz holds it. The `scroll` action splits a gesture into whole-point steps that each cross one row, and sends them 8 ms apart (`intervalMs`), about the rate a trackpad reports, so frames and the BEAM's echoes interleave with the gesture as they do for a real one.
+- `waitFrame` sends `input_barrier` (see `docs/PROTOCOL.md`) and returns when a presented frame echoes it, no frame follows for the quiet period, and no local scroll or fold animation is still moving rows. A driven window presents while other windows cover it.
+- `capture` writes the window's PNG (ScreenCaptureKit on the app's own window, Metal included) and a JSON file with the anatomy parts and accessibility tree the storyboard exports (`AnatomyExport`) plus each editor pane's committed anchor, local scroll offset and visible rows.
+
+The driver cannot prove what happens before AppKit builds an event: the trackpad driver's gesture recognition and momentum, or an input method's composition. A small set of real computer-use checks stays for those.
 
 ## Agent Chat Workflow Regression Checks
 
