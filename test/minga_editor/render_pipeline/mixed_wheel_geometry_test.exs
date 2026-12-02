@@ -191,7 +191,9 @@ defmodule MingaEditor.RenderPipeline.MixedWheelGeometryTest do
 
     assert verified.version == before.version
 
-    assert {:ok, fresh, false} =
+    # Without the inline text line 5 is one row, so the anchor names that row, the last one, and the wheel moves up
+    # one row from it. The pane of two rows still shows the last row.
+    assert {:ok, fresh, true} =
              MixedLayout.scroll(
                buffer,
                verified,
@@ -203,7 +205,7 @@ defmodule MingaEditor.RenderPipeline.MixedWheelGeometryTest do
                wheel_index
              )
 
-    assert Viewport.vertical_anchor(fresh) == {3, 0}
+    assert Viewport.vertical_anchor(fresh) == {4, 0}
   end
 
   test "following a cursor onto a continuation reuses the complete decorated source group" do

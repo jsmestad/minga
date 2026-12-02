@@ -60,13 +60,13 @@ defmodule MingaEditor.Renderer.MixedLayout do
     {projection, request} =
       prepare(buffer, snapshot, fold_map, decorations, geometry, preview, :page)
 
-    {viewport, groups} = page_groups(projection, fold_map, viewport, cursor, motion)
+    {viewport, groups, from} = page_groups(projection, fold_map, viewport, cursor, motion)
 
     {missing, sources} = partition_groups(groups, retained)
 
     case fetch_missing(Enum.reverse(missing), request, sources) do
       {:ok, sources, preview_matches} ->
-        motion = visual_motion(motion, projection, cursor, sources, request)
+        motion = visual_motion(motion, projection, cursor, sources, request, from)
 
         {map, viewport, bottom?} =
           DisplayMap.visual_page(groups, fold_map, viewport, sources, motion)
@@ -113,7 +113,7 @@ defmodule MingaEditor.Renderer.MixedLayout do
     {projection, request} =
       prepare(buffer, snapshot, fold_map, decorations, geometry, preview, :bounds)
 
-    {viewport, groups} = page_groups(projection, fold_map, viewport, cursor, delta)
+    {viewport, groups, _from} = page_groups(projection, fold_map, viewport, cursor, delta)
 
     missing =
       for {line, :normal, _, _} = group <- groups, not Map.has_key?(counts, line), do: group
@@ -184,12 +184,14 @@ defmodule MingaEditor.Renderer.MixedLayout do
   defp fetch_missing(groups, request, sources),
     do: fetch_runs(groups, request, sources, [])
 
+  # The groups a page reads, and where the view the user saw lies: at the viewport's anchor, or above it when the
+  # cursor jumped down out of the groups and the anchor moved to it.
   defp page_groups(projection, fold_map, viewport, _cursor, delta) when is_integer(delta) do
     rows = Viewport.content_rows(viewport)
     top = FoldMap.visible_to_buffer(fold_map, viewport.top)
     before = rows - 1 + max(-delta, 0)
     after_count = rows + max(delta, 0)
-    {viewport, DisplayMap.source_window(projection, top, before, after_count)}
+    {viewport, DisplayMap.source_window(projection, top, before, after_count), :anchor}
   end
 
   defp page_groups(projection, fold_map, viewport, {cursor_line, _byte}, {:follow, _margin}) do
@@ -199,17 +201,19 @@ defmodule MingaEditor.Renderer.MixedLayout do
     groups = DisplayMap.source_window(projection, top, rows - 1, rows * 2)
 
     if List.keymember?(groups, cursor_source, 0) do
-      {viewport, groups}
+      {viewport, groups, :anchor}
     else
+      from = if cursor_source > top, do: :above, else: :anchor
       viewport = Viewport.put_top(viewport, FoldMap.buffer_to_visible(fold_map, cursor_source))
-      {viewport, DisplayMap.source_window(projection, cursor_source, rows - 1, rows)}
+      {viewport, DisplayMap.source_window(projection, cursor_source, rows - 1, rows), from}
     end
   end
 
-  defp visual_motion(delta, _projection, _cursor, _sources, _request) when is_integer(delta),
-    do: delta
+  defp visual_motion(delta, _projection, _cursor, _sources, _request, _from)
+       when is_integer(delta),
+       do: delta
 
-  defp visual_motion({:follow, margin}, projection, {line, byte} = cursor, sources, request) do
+  defp visual_motion({:follow, margin}, projection, {line, byte} = cursor, sources, request, from) do
     segment =
       case sources do
         %{^line => {text, _, composed, rows, count}} when is_integer(byte) and count > 1 ->
@@ -226,7 +230,7 @@ defmodule MingaEditor.Renderer.MixedLayout do
           0
       end
 
-    {DisplayMap.visible_source(projection, line), segment, margin}
+    {DisplayMap.visible_source(projection, line), segment, margin, from}
   end
 
   @spec fetch_runs(
