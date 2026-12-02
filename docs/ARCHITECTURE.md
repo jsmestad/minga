@@ -391,6 +391,8 @@ A Port is an OS-level process boundary. A frontend can crash completely, and the
 
 A frontend also says two things about itself after `ready`, each once: whether it is in the foreground (`frontend_foreground`: the terminal's window focus, or the macOS app's active state) and, for the terminal, which features its host terminal has (`terminal_report`). `Frontend.Manager` keeps the last of each for the connection and replays them after `ready` to a subscriber that registers late, so an Editor that restarts learns them again. The Editor keeps them on `MingaEditor.State.Frontend` and broadcasts `:frontend_foreground_changed` on each change; code below the editor layer subscribes to that event instead of asking the Editor. See [`PROTOCOL.md`](PROTOCOL.md#0x13-frontend_foreground).
 
+A frontend that drives itself can ask when the BEAM has caught up with its input. It sends `input_barrier` with an input correlation sequence; the Editor handles it after every earlier event, because port events reach the Editor in the order the frontend wrote them, and renders a frame whose `commit_frame` echoes the sequence. The macOS debug driver's `waitFrame` (`scripts/minga-drive`, #4656) waits for that frame. See [`PROTOCOL.md`](PROTOCOL.md#0x5e-input_barrier).
+
 ---
 
 ## The Port Protocol

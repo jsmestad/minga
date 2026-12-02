@@ -64,6 +64,7 @@ defmodule MingaEditor.Frontend.Protocol do
   @op_application_quit_decision Opcodes.application_quit_decision()
   @op_scroll_batch Opcodes.scroll_batch()
   @op_horizontal_pan Opcodes.horizontal_pan()
+  @op_input_barrier Opcodes.input_barrier()
   @op_frontend_foreground Opcodes.frontend_foreground()
   @op_terminal_report Opcodes.terminal_report()
   @op_set_title Opcodes.set_title()
@@ -255,6 +256,7 @@ defmodule MingaEditor.Frontend.Protocol do
              direction :: :down | :up}
           | {:horizontal_pan, window_id :: non_neg_integer(), delta :: integer(),
              input_seq :: pos_integer()}
+          | {:input_barrier, input_seq :: pos_integer()}
           | {:application_quit_request, request_id :: non_neg_integer()}
           | {:application_quit_decision, request_id :: non_neg_integer(),
              application_quit_decision()}
@@ -842,6 +844,10 @@ defmodule MingaEditor.Frontend.Protocol do
     {:ok, {:horizontal_pan, window_id, delta, input_seq}}
   end
 
+  def decode_event(<<@op_input_barrier, input_seq::32>>) when input_seq > 0 do
+    {:ok, {:input_barrier, input_seq}}
+  end
+
   # GUI action: opcode(1) + action_type(1) + payload
   def decode_event(<<@op_gui_action, action_type::8, rest::binary>>) do
     case ProtocolGUI.decode_gui_action(action_type, rest) do
@@ -878,6 +884,7 @@ defmodule MingaEditor.Frontend.Protocol do
              @op_application_quit_decision,
              @op_scroll_batch,
              @op_horizontal_pan,
+             @op_input_barrier,
              @op_frontend_foreground,
              @op_terminal_report,
              @op_operation_native_result,
