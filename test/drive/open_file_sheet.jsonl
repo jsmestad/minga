@@ -1,0 +1,11 @@
+# File Open is a native sheet. The driver lists and captures its controls, then clicks Cancel in the sheet rather than in the editor underneath.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/report.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/report.ex", "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
+{"action": "key", "keys": "<D-o>"}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "targets"}
+{"action": "capture", "name": "open-sheet"}
+{"action": "click", "target": "sheet/button:Cancel"}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "targets"}
+{"action": "capture", "name": "cancelled"}
+{"action": "assert", "capture": "cancelled", "that": "buffer", "op": "==", "value": "report.ex", "message": "Cancelling File Open keeps the original buffer"}
