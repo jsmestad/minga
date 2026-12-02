@@ -25,7 +25,7 @@
 \*   RendererRestart: supervisor.ex (rest_for_one); renderer/server.ex init/1; frontend/manager.ex handle_call(:reserve_recovery_context, _, _), and handle_call({:subscribe, _}, _, _) replaying ready to the new Editor
 \*   FreshConnection: frontend/manager.ex init/1 and terminate_transport_*; macos/Sources/Renderer/CommandDispatcher.swift replaceConnection(with:); macos/Sources/MingaApp.swift connectProtocol; a new Go TUI process starts from zero
 \*   MacManagerRestartAction: supervisor.ex restarts the manager, renderer and Editor; in connected mode the macOS process keeps its pipes and its committed watermarks
-\*   DuplicateReady: macos/Sources/Views/Editor/EditorNSView.swift sends ready from setFrameSize and from announceReadyIfLaidOut
+\*   DuplicateReady: a deliberate over-approximation with no code path today. macos/Sources/Views/Editor/EditorNSView.swift sends ready from setFrameSize and announceReadyIfLaidOut, but both check readySent, which only invalidateConnection resets. The model lets a second ready arrive anyway so a future change that sends one is already covered.
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
@@ -460,7 +460,7 @@ MacManagerRestartAction ==
     /\ mToR' = <<>>
     /\ UNCHANGED <<nextIntent, stallTime, pipeOpen, frontend, toF, fToM, ghosts>>
 
-\* The macOS view sends ready again on the same connection.
+\* A second ready on the same macOS connection. Today's code cannot send one (EditorNSView's readySent guard); this is a deliberate over-approximation.
 DuplicateReady ==
     /\ feKind = "macos"
     /\ faults < MaxFaults /\ faults' = faults + 1

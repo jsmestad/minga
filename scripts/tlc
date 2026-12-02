@@ -100,7 +100,7 @@ run_tlc() {
 check_main() {
   local protocol="$1" dir="$SPECS/$1" module start
   module="$(main_module "$dir")"
-  check_pluscal "$dir"
+  check_pluscal "$dir" || return 1
   echo "=== $protocol: $module.cfg must pass"
   start=$SECONDS
   if run_tlc "$dir" "$module" "$dir/$module.cfg"; then
@@ -115,7 +115,7 @@ check_config() {
   local protocol="$1" cfg="$2" dir="$SPECS/$1" module
   module="$(main_module "$dir")"
   [[ -f "$cfg" ]] || { echo "scripts/tlc: no config $cfg" >&2; exit 2; }
-  check_pluscal "$dir"
+  check_pluscal "$dir" || return 1
   run_tlc "$dir" "$module" "$(cd "$(dirname "$cfg")" && pwd)/$(basename "$cfg")"
 }
 
@@ -139,7 +139,7 @@ config_properties() {
 check_expected() {
   local protocol="$1" folder="$2" dir="$SPECS/$1" module cfg name expect status log actual failed=0 start
   module="$(main_module "$dir")"
-  check_pluscal "$dir"
+  check_pluscal "$dir" || return 1
   shopt -s nullglob
   local configs=("$dir/$folder"/*.cfg)
   shopt -u nullglob
