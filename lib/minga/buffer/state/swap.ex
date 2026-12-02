@@ -12,9 +12,15 @@ defmodule Minga.Buffer.State.Swap do
   @typedoc "Monotonic swap admission generation."
   @type generation :: non_neg_integer()
 
+  @typedoc "A review checkpoint with the text it describes, kept while it has unreviewed Minga changes."
+  @type checkpoint :: %{
+          saved: UndoHistory.saved_checkpoint(),
+          text: binary() | nil,
+          unreviewed: boolean()
+        }
+
   @typedoc "Immutable text and optional review histories captured from one buffer state."
-  @type capture ::
-          {binary(), UndoHistory.t() | nil, UndoHistory.saved_checkpoint() | nil, binary() | nil}
+  @type capture :: {binary(), UndoHistory.t() | nil, checkpoint() | nil, binary() | nil}
 
   @typedoc "An admitted buffer snapshot: generation, source path, and captured data."
   @type snapshot :: {generation(), String.t(), capture()}
@@ -37,6 +43,8 @@ defmodule Minga.Buffer.State.Swap do
           generation: generation(),
           incarnation: pos_integer() | nil,
           saved: UndoHistory.saved_checkpoint() | nil,
+          saved_text: binary() | nil,
+          saved_unreviewed: boolean(),
           held_for_recovery: boolean(),
           sources: %{String.t() => source()},
           adopted: source() | nil,
@@ -53,6 +61,8 @@ defmodule Minga.Buffer.State.Swap do
             generation: 0,
             incarnation: nil,
             saved: nil,
+            saved_text: nil,
+            saved_unreviewed: false,
             held_for_recovery: false,
             sources: %{},
             adopted: nil,
@@ -128,9 +138,30 @@ defmodule Minga.Buffer.State.Swap do
     |> Keyword.put(:incarnation, state.incarnation)
   end
 
-  @doc "Records the clean review checkpoint for this file's last saved bytes."
+  @doc """
+  Records the clean review checkpoint for this file's last saved bytes.
+
+  A checkpoint for the same bytes (a Keep that rewrote the snapshot) keeps the text and unreviewed flag already recorded for them. A checkpoint for other bytes, or none, drops them; `put_checkpoint/4` records them.
+  """
   @spec put_saved(t(), UndoHistory.saved_checkpoint() | nil) :: t()
-  def put_saved(%__MODULE__{} = state, saved), do: %{state | saved: saved}
+  def put_saved(%__MODULE__{saved: {digest, _}} = state, {digest, _} = saved),
+    do: %{state | saved: saved}
+
+  def put_saved(%__MODULE__{} = state, saved),
+    do: %{state | saved: saved, saved_text: nil, saved_unreviewed: false}
+
+  @doc "Records the committed checkpoint together with the text it describes and whether it has unreviewed Minga changes."
+  @spec put_checkpoint(t(), UndoHistory.saved_checkpoint(), binary() | nil, boolean()) :: t()
+  def put_checkpoint(%__MODULE__{} = state, {_, _} = saved, text, unreviewed)
+      when (is_binary(text) or is_nil(text)) and is_boolean(unreviewed),
+      do: %{state | saved: saved, saved_text: text, saved_unreviewed: unreviewed}
+
+  @doc "The committed checkpoint as a review record writes it, or `nil` when there is none."
+  @spec committed(t()) :: checkpoint() | nil
+  def committed(%__MODULE__{saved: nil}), do: nil
+
+  def committed(%__MODULE__{} = state),
+    do: %{saved: state.saved, text: state.saved_text, unreviewed: state.saved_unreviewed}
 
   @doc "Returns the configured debounce timer starter."
   @spec timer_start(t()) :: timer_start()

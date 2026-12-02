@@ -22,6 +22,28 @@ defmodule Minga.Session.Swap.RecoveryTest do
     swap_path
   end
 
+  defp unreviewed_record(dir, file, opts) do
+    review = %{
+      kind: :clean,
+      dirty: nil,
+      saved: {:crypto.hash(:sha256, Keyword.fetch!(opts, :described)), "committed review"},
+      text: Keyword.get(opts, :text),
+      unreviewed: Keyword.get(opts, :unreviewed, true),
+      pending: nil
+    }
+
+    write_opts = [
+      swap_dir: dir,
+      os_pid: Keyword.get(opts, :os_pid, 99_999),
+      incarnation: 1,
+      generation: 1,
+      review: review
+    ]
+
+    :ok = Swap.write(file, "", write_opts)
+    Swap.swap_path(file, write_opts)
+  end
+
   defp scan_opts(tmp_dir, pid_alive? \\ fn _ -> false end) do
     [swap_dir: tmp_dir, pid_alive?: pid_alive?]
   end
@@ -71,6 +93,163 @@ defmodule Minga.Session.Swap.RecoveryTest do
              Recovery.clean_for(file, disk, scan)
 
     assert digest == :crypto.hash(:sha256, disk)
+  end
+
+  describe "clean_for/3 with review text and a pending checkpoint" do
+    test "a dead run's record whose pending checkpoint matches the file attaches that checkpoint",
+         %{
+           tmp_dir: dir
+         } do
+      file = Path.join(dir, "saved.txt")
+      disk = "written by the save"
+      File.write!(file, disk)
+
+      pending = %{
+        saved: {:crypto.hash(:sha256, disk), "pending review"},
+        text: disk,
+        unreviewed: true
+      }
+
+      review = %{
+        kind: :dirty,
+        dirty: "dirty review",
+        saved: {:crypto.hash(:sha256, "before the save"), "committed review"},
+        text: "before the save",
+        unreviewed: true,
+        pending: pending
+      }
+
+      opts = [
+        swap_dir: dir,
+        os_pid: 99_999,
+        incarnation: 2,
+        generation: 3,
+        review: review,
+        disk_base: :crypto.hash(:sha256, "before the save")
+      ]
+
+      assert :ok = Swap.write(file, disk, opts)
+
+      scan = scan_opts(dir)
+      assert [] = Recovery.scan(scan)
+      assert {:ok, {_, "pending review"}, _meta} = Recovery.clean_for(file, disk, scan)
+    end
+
+    test "a committed checkpoint with text rebases onto a file that changed outside Minga", %{
+      tmp_dir: dir
+    } do
+      file = Path.join(dir, "changed.txt")
+      File.write!(file, "changed outside")
+      saved = {:crypto.hash(:sha256, "minga wrote this"), "committed review"}
+
+      review = %{
+        kind: :clean,
+        dirty: nil,
+        saved: saved,
+        text: "minga wrote this",
+        unreviewed: true,
+        pending: nil
+      }
+
+      opts = [swap_dir: dir, os_pid: 99_999, incarnation: 2, generation: 3, review: review]
+      assert :ok = Swap.write(file, "", opts)
+
+      assert {:rebase, ^saved, "minga wrote this", _meta} =
+               Recovery.clean_for(file, "changed outside", scan_opts(dir))
+    end
+
+    test "discarding unsaved text keeps the committed checkpoint's text", %{tmp_dir: dir} do
+      file = Path.join(dir, "tracked.txt")
+      File.write!(file, "saved bytes")
+      saved = {:crypto.hash(:sha256, "saved bytes"), "saved review"}
+
+      review = %{
+        kind: :dirty,
+        dirty: "dirty review",
+        saved: saved,
+        text: "saved bytes",
+        unreviewed: true
+      }
+
+      opts = [swap_dir: dir, os_pid: 99_999, incarnation: 11, generation: 8, review: review]
+      assert :ok = Swap.write(file, "unsaved bytes", opts)
+      swap = Swap.swap_path(file, opts)
+      assert :ok = Recovery.remove(swap)
+
+      assert {:ok,
+              %{kind: :clean, review: %{saved: ^saved, text: "saved bytes", unreviewed: true}},
+              ""} =
+               Swap.read(swap)
+    end
+  end
+
+  describe "lost_review_marks/1" do
+    test "counts and removes a dead run's unreviewed record that can no longer restore", %{
+      tmp_dir: dir
+    } do
+      file = Path.join(dir, "lost.txt")
+      File.write!(file, "changed outside")
+      swap = unreviewed_record(dir, file, described: "minga wrote this")
+
+      assert Recovery.lost_review_marks(scan_opts(dir)) == 1
+      refute File.exists?(swap)
+      assert Recovery.lost_review_marks(scan_opts(dir)) == 0
+    end
+
+    test "leaves records alone that still restore, that a live run owns, or that have nothing unreviewed",
+         %{
+           tmp_dir: dir
+         } do
+      matching = Path.join(dir, "matching.txt")
+      File.write!(matching, "same bytes")
+      unreviewed_record(dir, matching, described: "same bytes")
+
+      rebasable = Path.join(dir, "rebasable.txt")
+      File.write!(rebasable, "changed outside")
+      unreviewed_record(dir, rebasable, described: "minga wrote this", text: "minga wrote this")
+
+      kept_only = Path.join(dir, "kept.txt")
+      File.write!(kept_only, "changed outside")
+      unreviewed_record(dir, kept_only, described: "kept text", unreviewed: false)
+
+      live = Path.join(dir, "live.txt")
+      File.write!(live, "changed outside")
+      unreviewed_record(dir, live, described: "minga wrote this", os_pid: 4242)
+
+      before = File.ls!(dir) |> Enum.sort()
+      assert Recovery.lost_review_marks(scan_opts(dir, fn pid -> pid == 4242 end)) == 0
+      assert File.ls!(dir) |> Enum.sort() == before
+    end
+
+    test "counts a record whose review cannot be read once, and keeps its bytes", %{tmp_dir: dir} do
+      file = Path.join(dir, "damaged.txt")
+      File.write!(file, "bytes")
+      swap = unreviewed_record(dir, file, described: "bytes")
+      bytes = File.read!(swap)
+      File.write!(swap, binary_part(bytes, 0, byte_size(bytes) - 1))
+
+      assert Recovery.lost_review_marks(scan_opts(dir)) == 1
+      refute File.exists?(swap)
+      assert [held] = Path.wildcard(Path.join(dir, "*.held-*.swap"))
+      assert File.read!(held) == binary_part(bytes, 0, byte_size(bytes) - 1)
+      assert Recovery.lost_review_marks(scan_opts(dir)) == 0
+    end
+
+    test "counts only files in scope", %{tmp_dir: dir} do
+      inside = Path.join([dir, "project", "lost.txt"])
+      outside = Path.join([dir, "elsewhere", "lost.txt"])
+      File.mkdir_p!(Path.dirname(inside))
+      File.mkdir_p!(Path.dirname(outside))
+      File.write!(inside, "changed")
+      File.write!(outside, "changed")
+      swap_dir = Path.join(dir, "swap")
+      unreviewed_record(swap_dir, inside, described: "minga")
+      outside_swap = unreviewed_record(swap_dir, outside, described: "minga")
+
+      opts = Keyword.put(scan_opts(swap_dir), :scope, {:project, Path.join(dir, "project")})
+      assert Recovery.lost_review_marks(opts) == 1
+      assert File.exists?(outside_swap)
+    end
   end
 
   describe "scan/1" do

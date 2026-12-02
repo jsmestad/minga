@@ -133,12 +133,22 @@ defmodule MingaEditor.Session.Recovery do
       recovered: read_entries(fresh),
       held_back: held_back,
       waiting_elsewhere: count_files(waiting),
-      waiting_projects: waiting
+      waiting_projects: waiting,
+      lost_review_marks: lost_review_marks(effect, scope)
     }
 
     case resume do
-      %{snapshot: nil, recovered: [], held_back: [], waiting_elsewhere: 0} -> {:ok, :none}
-      resume -> {:ok, {:resume, resume}}
+      %{
+        snapshot: nil,
+        recovered: [],
+        held_back: [],
+        waiting_elsewhere: 0,
+        lost_review_marks: 0
+      } ->
+        {:ok, :none}
+
+      resume ->
+        {:ok, {:resume, resume}}
     end
   end
 
@@ -149,9 +159,15 @@ defmodule MingaEditor.Session.Recovery do
         %Outcome{request: %{effect: %__MODULE__{} = effect}} = outcome
       ) do
     case current_request?(state, effect) do
-      :current -> apply_current(state, outcome)
-      {:session_stale, reason} -> apply_unsaved_text(state, outcome, reason)
-      {:stale, reason} -> {state, Outcome.stale(outcome, reason)}
+      :current ->
+        apply_current(state, outcome)
+
+      {:session_stale, reason} ->
+        apply_unsaved_text(state, outcome, reason)
+
+      {:stale, reason} ->
+        :ok = announce_lost_review_marks(outcome)
+        {state, Outcome.stale(outcome, reason)}
     end
   end
 
@@ -225,6 +241,13 @@ defmodule MingaEditor.Session.Recovery do
   end
 
   # The projects with unsaved text waiting that this start does not recover, with their file counts.
+  @spec lost_review_marks(t(), Session.Swap.Recovery.scope() | nil) :: non_neg_integer()
+  defp lost_review_marks(%__MODULE__{swap_enabled?: false}, _scope), do: 0
+  defp lost_review_marks(%__MODULE__{}, nil), do: 0
+
+  defp lost_review_marks(%__MODULE__{swap_opts: opts}, scope),
+    do: Session.lost_review_marks(Keyword.put(opts, :scope, scope))
+
   @spec waiting_projects(t(), Session.Swap.Recovery.scope() | nil) :: [Session.waiting_project()]
   defp waiting_projects(%__MODULE__{swap_enabled?: false}, _scope), do: []
 
@@ -342,7 +365,31 @@ defmodule MingaEditor.Session.Recovery do
        ),
        do: {SessionRestore.resume(state, %{resume | snapshot: nil}), outcome}
 
-  defp apply_unsaved_text(state, outcome, reason), do: {state, Outcome.stale(outcome, reason)}
+  defp apply_unsaved_text(state, outcome, reason) do
+    :ok = announce_lost_review_marks(outcome)
+    {state, Outcome.stale(outcome, reason)}
+  end
+
+  # The scan already made those changes untracked and removed their records, so a later start cannot say it again.
+  @spec announce_lost_review_marks(Outcome.t()) :: :ok
+  defp announce_lost_review_marks(outcome) do
+    case lost_review_notice(outcome) do
+      nil -> :ok
+      line -> Minga.API.message(line)
+    end
+  end
+
+  @doc """
+  The `*Messages*` line an outcome announces even when the rest of it no longer applies, or `nil`.
+
+  The startup scan already made the changes of these files untracked and removed their records, so this is the only time the start can say it.
+  """
+  @spec lost_review_notice(Outcome.t()) :: String.t() | nil
+  def lost_review_notice(%Outcome{value: {:completed, {:resume, %{lost_review_marks: count}}}})
+      when is_integer(count) and count > 0,
+      do: SessionRestore.lost_review_marks_line(count)
+
+  def lost_review_notice(%Outcome{}), do: nil
 
   @spec admission_failed(EditorState.t(), term()) :: EditorState.t()
   defp admission_failed(state, reason) do
