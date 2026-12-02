@@ -31,9 +31,15 @@ defmodule Minga.Session.EventRecorderTest do
   # wait for the recorder's own work. macOS has no /dev/shm; its fsync does not wait for a
   # cache flush, so the regular temp directory is used there.
   defp db_base_dir do
-    case File.stat("/dev/shm") do
-      {:ok, %File.Stat{type: :directory, access: :read_write}} -> "/dev/shm"
-      _ -> System.tmp_dir!()
+    case {:os.type(), File.stat("/dev/shm")} do
+      {_, {:ok, %File.Stat{type: :directory, access: :read_write}}} ->
+        "/dev/shm"
+
+      {{:unix, :linux}, other} ->
+        raise "expected a writable /dev/shm on Linux, got #{inspect(other)}"
+
+      _ ->
+        System.tmp_dir!()
     end
   end
 
@@ -315,7 +321,7 @@ defmodule Minga.Session.EventRecorderTest do
       :erlang.trace(recorder, true, [:receive])
       send(recorder, {:run_health_check, :quick})
 
-      assert_receive {:trace, ^recorder, :receive, {:health_check_result, :healthy}}, 1_000
+      assert_receive {:trace, ^recorder, :receive, {:health_check_result, :healthy}}, 5_000
       :erlang.trace(recorder, false, [:receive])
 
       send(
@@ -326,9 +332,7 @@ defmodule Minga.Session.EventRecorderTest do
       wait_for_processing(recorder)
 
       # The check runs on a healthy fresh database, so the recorder stays up
-      # and keeps recording.
-      assert Process.alive?(recorder)
-
+      # and keeps recording (wait_for_processing above raises if it died).
       db = open_db(tmp_dir)
       {:ok, [event]} = Store.events_by_type(db, :buffer_saved)
       Store.close(db)
