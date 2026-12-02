@@ -33,6 +33,7 @@ defmodule MingaEditor.Session.Capture do
       active_file: Map.get(paths, active_buffer),
       layout: layout,
       active_pane: active_pane(windows, paths),
+      pins: MingaEditor.State.Pins.paths(EditorState.pins(state)),
       clean_shutdown: false
     }
   end

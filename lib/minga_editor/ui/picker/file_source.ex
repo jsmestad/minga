@@ -431,6 +431,13 @@ defmodule MingaEditor.UI.Picker.FileSource do
   defp existing_target(_state), do: :tab
 
   @impl true
+  @spec pin_path(Item.t()) :: String.t() | nil
+  def pin_path(%Item{id: %ProjectFileCandidate{root: root, path: path}}),
+    do: Path.join(root.path, path)
+
+  def pin_path(%Item{}), do: nil
+
+  @impl true
   @spec on_cancel(term()) :: term()
   def on_cancel(state), do: Source.restore_or_keep(state)
 

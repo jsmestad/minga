@@ -180,13 +180,14 @@ defmodule MingaEditor.State.Picker do
   @doc """
   Returns the keymap context of this picker for the `:picker` scope.
 
-  `⌃V` is bound only when the source shows its selection in the focused window. Key dispatch and the movement keys sent to frontends both resolve with this context, so they cannot disagree.
+  `⌃V` is bound only when the source shows its selection in the focused window, and `⌃T` only when its rows are files that can be pinned. Key dispatch and the movement keys sent to frontends both resolve with this context, so they cannot disagree.
   """
   @spec keymap_context(t(), Minga.Keymap.server()) :: keyword()
   def keymap_context(%__MODULE__{source: source, callback_source: owner}, keymap_server) do
     [
       keymap_server: keymap_server,
-      picker_split: MingaEditor.UI.Picker.Source.opens_in_window?(source, owner)
+      picker_split: MingaEditor.UI.Picker.Source.opens_in_window?(source, owner),
+      picker_pin: MingaEditor.UI.Picker.Source.pins?(source)
     ]
   end
 
