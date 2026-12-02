@@ -77,14 +77,13 @@ struct AgentWorkspaceNarrowLayoutTests {
             order: 10, visible: true, focused: true, preferredWidth: 30, badgeCount: nil
         ))
         let titleBarInset: CGFloat = 36
-        let resizeHandleWidth: CGFloat = 8
         let header = minimumWidth(NativeSidebarHeader(
             input: gui.shellInput, item: item, sendAction: nil,
             projectName: "minga", gitBranch: "main", leadingPadding: titleBarInset
         ))
         let body = minimumWidth(NativeSidebarBody(input: gui.shellInput, item: item, sendAction: nil, frameProbe: nil))
 
-        #expect(header <= SidebarSizing.narrowMinWidth + resizeHandleWidth, "header minimum width \(header)")
+        #expect(header <= SidebarSizing.narrowMinWidth, "header minimum width \(header)")
         #expect(body <= SidebarSizing.narrowMinWidth, "body minimum width \(body)")
     }
 
@@ -143,10 +142,46 @@ struct AgentWorkspaceNarrowLayoutTests {
     func wideWindowKeepsSidebarWidth(windowWidth: CGFloat) {
         let gui = agentWorkspaceGUI()
         showFileTreeSidebar(gui)
-        let resizeHandleWidth: CGFloat = 8
-        let fullSidebar = activityBarWidth + SidebarSizing.defaultWidth + resizeHandleWidth
+        // The resize handle overlays the boundary, so it takes no width from the content.
+        let fullSidebar = activityBarWidth + SidebarSizing.defaultWidth
 
         #expect(editorColumnWidth(gui, windowWidth: windowWidth) == windowWidth - fullSidebar)
+    }
+
+    @Test("The sidebar column is exactly the sidebar's width, with nothing between the tree and the content (#4682)")
+    func sidebarColumnHasNoHandleGap() throws {
+        let gui = agentWorkspaceGUI()
+        showFileTreeSidebar(gui)
+        let active = try #require(gui.sidebarHostState.activeSidebar)
+        let container = SidebarContainer(input: gui.shellInput, activeSidebar: active, sendAction: nil, sidebarWidth: .constant(SidebarSizing.defaultWidth))
+
+        #expect(width(container, offered: 2000) == SidebarSizing.defaultWidth)
+        // The header's sidebar section uses the same minimum, so the two rows narrow together and stay aligned.
+        #expect(minimumWidth(container) == SidebarSizing.narrowMinWidth)
+    }
+
+    @Test("The half of the resize handle over the editor takes the pointer from the AppKit editor surface (#4682)")
+    func resizeHandleWinsOverEditorSurface() {
+        let gui = GUIState()
+        showFileTreeSidebar(gui)
+        let marker = NSView()
+        let root = contentView(gui, editorSurface: PlatformSurface(view: marker)).environment(\.themeColors, PreviewFixtures.theme())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let boundary = activityBarWidth + SidebarSizing.defaultWidth
+        // The view AppKit sends a click at `x` to is the editor surface or a container SwiftUI wraps it in.
+        let hitsEditor = { (x: CGFloat) -> Bool in
+            guard let hit = host.hitTest(host.convert(NSPoint(x: x, y: 350), to: host.superview)) else { return false }
+            return hit === marker || (hit !== host && marker.isDescendant(of: hit))
+        }
+
+        // Well inside the editor the AppKit surface takes the click, so the probe sees it...
+        #expect(hitsEditor(boundary + 20))
+        // ...but within the handle's half over the editor, SwiftUI's handle does.
+        #expect(!hitsEditor(boundary + SidebarSizing.resizeHandleWidth / 2 - 1))
+        #expect(!hitsEditor(boundary + 1))
     }
 
     @Test("The sidebar column yields width only below its ideal plus the content minimum")
@@ -262,4 +297,10 @@ struct AgentWorkspaceNarrowLayoutTests {
 @MainActor
 private final class WidthProbe {
     var width: CGFloat = 0
+}
+
+private struct PlatformSurface: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
