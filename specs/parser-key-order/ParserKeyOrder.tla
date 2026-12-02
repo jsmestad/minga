@@ -23,8 +23,8 @@
 \* | RunOne "E"    | An edit command (Minga.Buffer.apply_edit/6) bumps the buffer version. |
 \* | RunOne "W"    | Today: Commands.goto_textobject/4 -> Parser.Manager.request_textobject_target/7 -> Parser.Worker GenServer.call, which blocks. Helpers.request_textobject/5, movement.ex, syntax_selection.ex, indent.ex and ui/picker/symbol_source.ex have the same shape. The request is sequence-fenced (RequestHandler.enqueue/7 and defer, InFlight owner {:request, ...}), so it is answered on the tree of the text it was sent against; the model records that text in the request. TodayLSP: LspActions.goto_definition/1 -> send_lsp_request -> LSP.Client.request/3 (asynchronous) and track_response_request with the buffer version and cursor. |
 \* | ServerAnswer  | Parser: RequestHandler.reply/3 -> GenServer.reply. LSP: the client sends {:lsp_response, ref, result}. Answers may arrive after any delay, or never. |
-\* | ServerRestart | Parser.Worker restart: RequestHandler.fail_all/1 replies nil to every request. A crash that loses replies is covered by letting any subset of the answers go missing. |
-\* | CloseBuffer   | Parser.Worker handle_buffer_down -> RequestHandler.fail_buffer/2 replies nil to that buffer's requests. The buffer that becomes active is different text. |
+\* | ServerRestart | When the parser Port exits, PortLifecycle.fail_pending/2 calls RequestHandler.fail_all/1, which replies nil to every request. A crash of the Parser.Worker process itself ends today's GenServer.call at once with an exit (answered nil by `catch :exit`), not a timeout; in an asynchronous design that is a lost reply ended by a monitor or the timeout. Both are covered by letting any subset of the answers be nil and the rest go missing. |
+\* | CloseBuffer   | A closed or dead buffer reaches RequestHandler.fail_buffer/2 through BufferLifecycle (fail_requests, after release_buffer) and ParseSync (fail_requests), which replies nil to that buffer's requests. The buffer that becomes active is different text. |
 \* | ExternalEdit  | An edit that does not come from a key: an agent edit, an LSP workspace edit, a reload from disk. |
 \* | EditorAnswer  | Today, parser: the GenServer.call returns, and nil means no effect (Worker.request_* `catch :exit, _ -> nil`). TodayLSP: LspEventHandler.handle({:lsp_response, ...}) -> dispatch_pending_response -> response_current?/6, which silently drops the answer when the buffer version, cursor, active buffer or tab changed, and otherwise LspActions.handle_definition_response/2 jumps. Answers are matched to the waiting key by request id (today the call ref or the LSP ref), so a late answer is dropped. |
 \* | EditorTimeout | Today: the 2 s GenServer.call timeout (@default_textobject_request_timeout_ms) or RequestHandler.timeout/2. LSP: LSP.Client @request_timeout replies {:error, :timeout}. The wait ends with no effect. |
@@ -249,13 +249,13 @@ KeyOrder == \A i \in 1..Len(log) : log[i].id = i
 \* Rule 2: a waiting key only acts on the text it was pressed against. When the text changed before the answer, the wait ends with no effect ("stale"); a design could instead ask again, but it must never apply the old range to the newer text.
 NoStaleRange == \A i \in 1..Len(log) : log[i].outcome = "jump" => log[i].pressed = log[i].applied
 
-\* Rule 3: a timeout ends the wait with no effect ("timeout"), a parser restart or a closed buffer ends it with the nil answer the worker sends ("failed") or, if that answer is lost, with the timeout. The keys behind it still run in order (KeyOrder) and to the end (AllKeysTakeEffect).
+\* Rule 3: a timeout ends the wait with no effect ("timeout"), and a parser restart or a closed buffer ends it with the nil answer the worker sends ("failed") or, if that answer is lost, with the timeout. KeyOrder, NoStaleRange and AllKeysTakeEffect carry this rule: the wait always ends, never with an answer for other text, and the keys behind it still run in order and to the end. WaitOutcomes is only a sanity check that each kind of key logs a known outcome; it cannot fail in this model.
 WaitOutcomes ==
     \A i \in 1..Len(log) :
         log[i].outcome \in IF KindOf(log[i].id) = "E" THEN {"edit"}
                            ELSE {"jump", "stale", "failed", "timeout"}
 
-\* Rule 4: while a key waits, the Editor still takes the next input event (and renders it), so nothing waits on the parser. TLC's deadlock check and AllKeysTakeEffect show that no state leaves the pipeline stuck, even when the parser never answers.
+\* Rule 4: while a key waits, the Editor still takes the next input event (and renders it), so nothing waits on the parser. TLC's deadlock check and AllKeysTakeEffect show that no state leaves the pipeline stuck, even when the parser never answers. AcceptsInputWhileWaiting is vacuous under FrontendBarrier, because the frontend sends nothing while a key waits, so chan is always empty then.
 AcceptsInputWhileWaiting == (outstanding # {} /\ chan # <<>>) => ENABLED EditorReceive
 
 AllKeysTakeEffect == <>(Len(log) = N)
