@@ -49,7 +49,6 @@ That's it. Save the file and press `SPC h r`. The status bar shows "Config reloa
 | `:agent_destructive_tools` | list of strings | `["write_file", "edit_file", "delete_file", "shell", "git_stage", "git_commit", "rename"]` | Which tools are classified as destructive |
 | `:agent_session_retention_days` | positive integer | `30` | Days to keep saved agent sessions before auto-pruning |
 | `:agent_session_idle_timeout_ms` | non-negative integer | `14_400_000` | Milliseconds before an idle detached remote agent session is reclaimed; `0` disables idle reclamation |
-| `:startup_view` | `:agent` or `:editor` | `:editor` | Retired: no longer changes where Minga starts (see [Where Minga starts](#where-minga-starts) below) |
 | `:agent_auto_context` | boolean | `true` | Load CLI file as agent preview context on startup |
 | `:agent_mcp_servers` | list of maps | `[]` | MCP servers to launch for native agent sessions (see [MCP servers](MCP.md)) |
 | `:whichkey_layout` | `:bottom` or `:float` | `:bottom` | Which-key popup display mode (see [Which-key popup](#which-key-popup) below) |
@@ -404,9 +403,13 @@ Minga always opens in the editor, at a project, so the place you land depends on
 
 The agent is a key away from any of these: `SPC a n` starts a task, and the home lists the project's tasks.
 
-### Retired choices
+### Migrating from `:startup_view`
 
-Older versions could boot into a full-screen agent view. The `:startup_view` option and the `--editor` and `--no-context` flags chose between the two. They no longer change anything: the flags are accepted and ignored for one release, and a line in `*Messages*` names each one you pass. A config that still sets `:startup_view, :agent` loads, and `*Messages*` tells you to remove the line.
+Older versions could boot into a full-screen agent view, and the `:startup_view` option chose between it and the editor. That view is gone: Minga always opens into the editor, and a file you open from a conversation opens there like any other file. `SPC a v` takes you to the conversation and back, to the one you just left with its unsent draft.
+
+The `:startup_view` option has been removed. Delete any `set :startup_view, ...` line from your `config.exs`. Until you do, the config still loads, and `*Messages*` says once that the option is retired and can be removed.
+
+The `--editor` and `--no-context` flags no longer change anything either. They are accepted and ignored for one release, and a line in `*Messages*` names each one you pass.
 
 ## Which-key popup
 

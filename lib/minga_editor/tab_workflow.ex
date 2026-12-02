@@ -66,6 +66,20 @@ defmodule MingaEditor.TabWorkflow do
     end
   end
 
+  @doc """
+  Captures the active conversation for a file's return receipt, even while its session is restarting.
+
+  `SPC a v` resolves the receipt later and says when the conversation is temporarily or permanently unavailable, so a
+  restarting conversation is still the one the user returns to.
+  """
+  @spec return_target(EditorState.t()) :: Tab.Agent.navigation_target() | nil
+  def return_target(%EditorState{} = state) do
+    case conversation_candidate(state, Runtime.active_tab(state.shell_runtime)) do
+      {target, _session} -> target
+      nil -> nil
+    end
+  end
+
   @doc "Confirms the picker origin and returns the latest receipt for that conversation."
   @spec match_current_conversation(EditorState.t(), Tab.Agent.navigation_target()) ::
           {:ok, Tab.Agent.navigation_target()} | {:error, :conversation_unavailable}

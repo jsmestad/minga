@@ -249,7 +249,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       %{active_buffer: buffer} when is_pid(buffer) ->
         if BufferRegistry.buffer_tracked?(state, buffer) do
           state =
-            state |> AgentCommands.scope_unfocus_input() |> BufferRegistry.add_buffer(buffer)
+            state
+            |> AgentCommands.scope_unfocus_input()
+            |> BufferRegistry.add_buffer(buffer, stay_in_conversation: true)
 
           {state, anchor(state)}
         else

@@ -99,7 +99,6 @@ defmodule MingaEditor do
           | {:width, pos_integer()}
           | {:height, pos_integer()}
           | {:editing_model, :vim | :cua}
-          | {:view_mode, Minga.CLI.view_mode()}
           | {:shell, :traditional | module()}
           | {:project_root, String.t() | nil}
           | {:swap_dir, String.t()}
@@ -430,7 +429,7 @@ defmodule MingaEditor do
     end
 
     state = state |> Startup.open_startup_file(opts) |> Startup.open_startup_directory(opts)
-    :ok = Startup.announce_retired_startup_choices(state.interaction.options_server)
+    :ok = Startup.announce_retired_startup_choices()
 
     StartupTimer.mark(:editor_init_done)
     StartupTimer.schedule_fallback_report()
