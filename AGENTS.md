@@ -27,7 +27,7 @@ Minga-specific agent skills live in `.agents/skills/`, one folder per skill with
 - **Elixir 1.20 / OTP 29**: editor core (buffers, modes, commands, orchestration)
 - **Swift 6 / Metal 3.1** — macOS native GUI frontend (primary)
 - **GTK4** — Linux native GUI frontend (planned)
-- **Go 1.26 / Bubble Tea**: terminal frontend (the only TUI)
+- **Go 1.27 / Bubble Tea**: terminal frontend (the only TUI)
 - **Zig 0.17**: tree-sitter parser infrastructure (`minga-parser`)
 - **ExUnit** + **StreamData** — testing
 - Pinned versions in `.tool-versions`
