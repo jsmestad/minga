@@ -227,6 +227,14 @@ defmodule Minga.Config do
   def reload(project_root) when is_binary(project_root) or is_nil(project_root),
     do: Loader.reload(Loader, project_root)
 
+  @doc "Reloads config for the editor and returns the outcome of this attempt."
+  @spec reload_outcome() :: Loader.reload_outcome()
+  @spec reload_outcome(String.t() | nil) :: Loader.reload_outcome()
+  def reload_outcome, do: Loader.reload_outcome(Loader, :same)
+
+  def reload_outcome(project_root) when is_binary(project_root) or is_nil(project_root),
+    do: Loader.reload_outcome(Loader, {:root, project_root})
+
   @doc "The line for `*Messages*` about what the latest load did with project-local configuration, if any."
   @spec project_config_message() :: String.t() | nil
   def project_config_message, do: Loader.project_config_message(Loader.project_config())
@@ -238,6 +246,10 @@ defmodule Minga.Config do
   @doc "Returns why the global config file did not evaluate, leaving the editor on its defaults, or nil."
   @spec config_eval_error() :: String.t() | nil
   defdelegate config_eval_error(), to: Loader
+
+  @doc "Returns the failed global config file and the line to open for recovery."
+  @spec config_eval_failure() :: Minga.Config.LoadFailure.t() | nil
+  defdelegate config_eval_failure(), to: Loader
 
   # ── Completion ─────────────────────────────────────────────────────
 

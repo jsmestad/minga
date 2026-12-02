@@ -7,6 +7,7 @@ defmodule Minga.Storyboard.RegistryTest do
 
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
+  alias Minga.Test.Storyboard.Explorer
   alias Minga.Test.Storyboard.Inventory
   alias Minga.Test.Storyboard.Registry
   alias Minga.Test.Storyboard.Session
@@ -47,6 +48,41 @@ defmodule Minga.Storyboard.RegistryTest do
 
       IO.puts(pending_report(implemented, partial, pending))
       assert length(implemented) + length(partial) + length(pending) == MapSet.size(designed)
+    end
+  end
+
+  @tag scenario: "errors.config_error"
+  test "recovery exits are exercised unless they need the real loader or server" do
+    config = Registry.fetch!("errors.config_error") |> Explorer.edges()
+    lsp = Registry.fetch!("errors.lsp_failed") |> Explorer.edges()
+
+    assert %{to: "edit.plain"} = Enum.find(config, &(&1.keys == "SPC f p"))
+    assert %{to: "edit.plain"} = Enum.find(config, &(&1.keys == "esc"))
+    assert %{to: "edit.plain"} = Enum.find(lsp, &(&1.keys == "esc"))
+    assert %{to: :skipped, command: :reload_config} = Enum.find(config, &(&1.keys == "SPC h r"))
+    assert %{to: :skipped, command: :lsp_restart} = Enum.find(lsp, &(&1.keys == "SPC c l r"))
+  end
+
+  @tag scenario: "errors.lsp_failed"
+  test "the Details shortcut focuses the failure reason without clearing the problem" do
+    session = Registry.drive("errors.lsp_failed")
+
+    try do
+      model = session |> Session.press("SPC c l i") |> Session.model()
+      assert %{visible?: true, focused?: true, content_lines: lines} = model.ui.hover_popup
+
+      text =
+        Enum.map_join(lines, "\n", fn line ->
+          Enum.map_join(line.segments, & &1.text)
+        end)
+
+      assert text =~ "LSP Servers"
+      assert text =~ "{:server_exited, 1}"
+
+      assert session |> Session.press("esc") |> Session.model() |> Registry.classify() ==
+               "errors.lsp_failed"
+    after
+      Session.stop(session)
     end
   end
 

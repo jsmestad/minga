@@ -2,7 +2,7 @@ defmodule MingaEditor.Agent.WorkspaceStatus do
   @moduledoc """
   Decides the one Agent status that every surface shows for a workspace.
 
-  The workspace pill, the Agent tab dot, the Agent activity strip, the status bar's Agent indicator and the Agent chat header all read this decision, so they cannot disagree. Every surface names the status through the `[[agent_statuses]]` table in `docs/design_tokens.toml` (`Minga.Design.Tokens.agent_status_state/1` and `agent_status_wire/1`, generated for Swift and Go too), so the words agree as well.
+  The workspace pill, the Agent tab dot, the status bar's Agent indicator and the Agent chat header all read this decision, so they cannot disagree. Every surface names the status through the `[[agent_statuses]]` table in `docs/design_tokens.toml` (`Minga.Design.Tokens.agent_status_state/1` and `agent_status_wire/1`, generated for Swift and Go too), so the words agree as well.
 
   The rules, in order:
 
@@ -70,26 +70,13 @@ defmodule MingaEditor.Agent.WorkspaceStatus do
   @doc """
   Returns the Agent status of the active workspace in `shell_state`, with `ui` as its live Agent UI state.
 
-  Surfaces that show only the active workspace (the activity strip, the status bar, the chat header) call this.
+  The status bar and the chat header call this.
   """
   @spec active(term(), UIState.t() | nil) :: t()
   def active(shell_state, ui) do
     case presented(shell_state) do
       {:live, workspace, live} -> resolve(workspace, live, ui)
       {:shown_last, workspace} -> shown_last_status(workspace, ui)
-    end
-  end
-
-  @doc """
-  Returns the live cache while it presents what is in front: the active Agent workspace's conversation, or no conversation at all.
-
-  With a file in front and a cache built from a conversation it returns nil. That cache's question, approval and status are copies from the moment the conversation left the front, so a surface drawn over the file must not present them as current.
-  """
-  @spec front_agent(term()) :: AgentState.t() | nil
-  def front_agent(shell_state) do
-    case presented(shell_state) do
-      {:live, _workspace, live} -> live
-      {:shown_last, _workspace} -> nil
     end
   end
 

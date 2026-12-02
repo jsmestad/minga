@@ -17,6 +17,8 @@ enum DriverCommand: Equatable, Sendable {
     case click(DriverClick)
     /// Moves the pointer to a point, as a mouse does, without pressing a button.
     case hover(DriverPoint)
+    /// Presses a button at one point, moves the pointer to another with the button held, and releases it there (#4742).
+    case drag(DriverDrag)
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
     case targets(all: Bool)
     /// Sets the window's content size in points.
@@ -71,6 +73,24 @@ struct DriverClick: Equatable, Sendable {
     var button: Button = .left
     var count = 1
     var modifiers: DriverModifiers = []
+}
+
+/// A press, a move with the button held, and a release: a split divider dragged to resize the split, or a selection dragged out.
+struct DriverDrag: Equatable, Sendable {
+    /// Where the drag ends: another point, or an offset in window points from where it starts.
+    enum End: Equatable, Sendable {
+        case to(DriverPoint)
+        case by(dx: Double, dy: Double)
+    }
+
+    var from: DriverPoint
+    var end: End
+    var button: DriverClick.Button = .left
+    var modifiers: DriverModifiers = []
+    /// Mouse-dragged events between the press and the release, evenly spaced along the line; the last lands on the end point.
+    var steps = 10
+    /// Time between events, about the rate a mouse reports, so frames and the BEAM's echoes interleave with the drag as they do for a real one; 0 sends the whole drag at once.
+    var intervalMilliseconds = 8
 }
 
 /// Modifier keys held during a key or click.
@@ -265,6 +285,8 @@ extension DriverCommand {
                 throw DriverParseError.invalid("hover: give target, x and y (window points), or row and col (editor cells)")
             }
             return .hover(at)
+        case "drag":
+            return .drag(try fields.drag())
         case "targets":
             return .targets(all: try fields.optionalBool("all") ?? false)
         case "resize":
@@ -369,6 +391,45 @@ private struct Fields {
         default:
             throw DriverParseError.invalid("\(action): give x and y, or row (and col), not a mix")
         }
+    }
+
+    /// A drag's `from` and `to` (each an object holding a target, x and y, or row and col) or `by` (`dx` and `dy` in window points), with its button, modifiers and pacing.
+    func drag() throws -> DriverDrag {
+        guard let fromObject = try optionalObject("from"), let from = try Fields(action: "drag: from", object: fromObject).point() else {
+            throw DriverParseError.invalid("drag: \"from\" is an object with target, x and y, or row and col")
+        }
+        let end: DriverDrag.End
+        switch (try optionalObject("to"), try optionalObject("by")) {
+        case let (to?, nil):
+            guard let point = try Fields(action: "drag: to", object: to).point() else {
+                throw DriverParseError.invalid("drag: \"to\" is an object with target, x and y, or row and col")
+            }
+            end = .to(point)
+        case let (nil, by?):
+            let offset = Fields(action: "drag: by", object: by)
+            end = .by(dx: try offset.optionalDouble("dx") ?? 0, dy: try offset.optionalDouble("dy") ?? 0)
+        default:
+            throw DriverParseError.invalid("drag: give \"to\" (a target or position) or \"by\" (dx and dy), one of them")
+        }
+        var drag = DriverDrag(from: from, end: end)
+        if let button = try optionalString("button") {
+            guard let parsed = DriverClick.Button(rawValue: button) else {
+                throw DriverParseError.invalid("drag: button is left, right or middle, not \(button)")
+            }
+            drag.button = parsed
+        }
+        drag.modifiers = try DriverModifiers(names: optionalStrings("modifiers") ?? [])
+        drag.steps = try optionalInt("steps") ?? 10
+        guard (1...200).contains(drag.steps) else { throw DriverParseError.invalid("drag: steps is 1 to 200") }
+        drag.intervalMilliseconds = try optionalInt("intervalMs") ?? 8
+        guard (0...1000).contains(drag.intervalMilliseconds) else { throw DriverParseError.invalid("drag: intervalMs is 0 to 1000") }
+        return drag
+    }
+
+    func optionalObject(_ key: String) throws -> [String: Any]? {
+        guard let raw = object[key] else { return nil }
+        guard let value = raw as? [String: Any] else { throw wrongType(key, "an object") }
+        return value
     }
 
     private func isBool(_ number: NSNumber) -> Bool {

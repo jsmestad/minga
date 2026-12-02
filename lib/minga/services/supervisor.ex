@@ -40,6 +40,7 @@ defmodule Minga.Services.Supervisor do
       ├── MingaAgent.ProviderRegistry        Source-owned provider declarations
       ├── MingaAgent.InferenceRouteRegistry  Source-owned contributed model routes, shared route usage limits
       ├── MingaAgent.ProviderPacks.Native    Bundled native provider declaration
+      ├── MingaAgent.ProviderPacks.StandIn   Scripted stand-in agent route, only in driven dev instances
       ├── MingaAgent.Hooks.Registry          Source-owned agent hook declarations
       ├── MingaAgent.MCP.ServerRegistry      Source-owned MCP server declarations
       ├── MingaAgent.Skills.Registry         Source-owned extension skill paths
@@ -98,6 +99,7 @@ defmodule Minga.Services.Supervisor do
         MingaAgent.InferenceRouteRegistry
       ),
       StartupTimer.timed_child_spec(:svc_provider_packs, MingaAgent.ProviderPacks.Native),
+      StartupTimer.timed_child_spec(:svc_stand_in_agent, MingaAgent.ProviderPacks.StandIn),
       StartupTimer.timed_child_spec(:svc_hooks_registry, MingaAgent.Hooks.Registry),
       StartupTimer.timed_child_spec(:svc_mcp_registry, MingaAgent.MCP.ServerRegistry),
       StartupTimer.timed_child_spec(:svc_skills_registry, MingaAgent.Skills.Registry),

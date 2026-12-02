@@ -138,7 +138,7 @@ struct FocusReplayWindowTests {
     private func hasPublishedAXIdentity(_ target: NSView, editor: EditorNSView) -> Bool {
         guard let field = target as? NSTextField else {
             guard target === editor,
-                  let pane = (editor.accessibilityChildren() as? [EditorPaneAccessibilityElement])?.first else { return false }
+                  let pane = editor.accessibilityChildren()?.first(where: { $0 is EditorPaneAccessibilityElement }) as? EditorPaneAccessibilityElement else { return false }
             return editor.accessibilityFocusedUIElement as? EditorPaneAccessibilityElement === pane
         }
         guard field.currentEditor() != nil else { return false }
@@ -156,8 +156,7 @@ struct FocusReplayWindowTests {
         try #require(target.window === window)
         #expect(hasFocus(target, in: window), "First responder must belong to \(kind)")
         if target === editor {
-            let panes = try #require(editor.accessibilityChildren() as? [EditorPaneAccessibilityElement])
-            let pane = try #require(panes.first)
+            let pane = try #require(editor.accessibilityChildren()?.first(where: { $0 is EditorPaneAccessibilityElement }) as? EditorPaneAccessibilityElement)
             #expect(editor.accessibilityFocusedUIElement as? EditorPaneAccessibilityElement === pane)
         } else {
             let field = try #require(target as? NSTextField)

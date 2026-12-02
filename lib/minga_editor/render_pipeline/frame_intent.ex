@@ -3,8 +3,9 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.EffectScheduler
-  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.RenderModel.UI.DiagnosticsDrawerBuilder
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ActMenu
   alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.State, as: EditorState
@@ -96,7 +97,8 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
         }
 
   @spec from_editor_state(EditorState.t()) :: t()
-  def from_editor_state(%EditorState{} = state) do
+  @spec from_editor_state(EditorState.t(), WorkspaceIntent.file_identities() | nil) :: t()
+  def from_editor_state(%EditorState{} = state, file_identities \\ nil) do
     focus_owner = MingaEditor.FocusOwner.derive(state)
 
     %__MODULE__{
@@ -121,7 +123,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       act_menu: act_menu(Runtime.state(state.shell_runtime)),
       diff_views: state.git.diff_views,
       git_syncing: EffectScheduler.active_activity?(state.effect_scheduler, :git_syncing),
-      status_bar_data: safe_status_bar_data(state),
+      status_bar_data: safe_status_bar_data(state, file_identities),
       highlighting: state.parser.highlighting,
       semantic_tokens: state.lsp.semantic_tokens,
       semantic_token_revisions: state.lsp.semantic_token_revisions,
@@ -218,9 +220,10 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
     }
   end
 
-  @spec safe_status_bar_data(EditorState.t()) :: StatusBarData.t() | nil
-  defp safe_status_bar_data(%EditorState{} = state) do
-    StatusBarData.from_state(state)
+  @spec safe_status_bar_data(EditorState.t(), WorkspaceIntent.file_identities() | nil) ::
+          StatusBarData.t() | nil
+  defp safe_status_bar_data(%EditorState{} = state, file_identities) do
+    StatusBarData.from_state(state, file_identities)
   catch
     :exit, _ -> nil
   end

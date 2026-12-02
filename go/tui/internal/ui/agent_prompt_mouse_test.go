@@ -123,7 +123,7 @@ func TestComposerSGRClickTargetsRenderedControlAfterResize(t *testing.T) {
 	}
 }
 
-func TestWorkingAgentContextCannotCoverRenderedStop(t *testing.T) {
+func TestWorkingModelineLeavesRenderedStopReachable(t *testing.T) {
 	for _, width := range []uint16{60, 80, 120} {
 		for _, visibleRows := range []byte{1, 8} {
 			t.Run(fmt.Sprintf("width%d/rows%d", width, visibleRows), func(t *testing.T) {
@@ -132,35 +132,29 @@ func TestWorkingAgentContextCannotCoverRenderedStop(t *testing.T) {
 				chat := protocol.AgentChat{Visible: true, Status: 1, Prompt: "draft", PromptVisibleRows: visibleRows, InputFocused: true, StopTarget: composerTestStopTarget()}
 				rows := promptRows("row one", "row two", "row three", "row four", "row five", "row six", "row seven", "row eight")
 				model = commitPrompt(t, model, chat, decodedPromptCommand(t, rows[:visibleRows], 0, 0, 0, 0, protocol.Selection{}), 823)
-				context := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiAgentContext, AgentContext: protocol.AgentContext{Visible: true, Status: 1, Task: "Thinking", Progress: protocol.AgentProgress{ActiveAction: "Thinking"}}}}
-				placement := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiSurfaceLayout, Placements: []generated.SurfacePlacement{{SurfaceID: surfaceIDAgentContext, Rect: generated.Rect{Row: 16, Col: 0, Width: width, Height: 7}, Z: 260, HitKind: 8}}}}
-				fullChatPlacement := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiSurfaceLayout}}
+				status := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+					Opcode: generated.OPGuiStatusBar,
+					Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Name: "minga", Text: "Minga working", State: 1}}},
+				}}
 				updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
-					beginFrame(2, 1), context, fullChatPlacement,
+					beginFrame(2, 1), status,
 					{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 823}},
 					commitFrame(2),
 				}})
 				model = updated.(Model)
 				if model.lastCommittedSeq != 2 {
-					t.Fatal("working context frame rejected")
+					t.Fatal("working modeline frame rejected")
+				}
+				if _, y := renderedComposerControl(t, model, "Minga working"); y != model.layout.footer.Y {
+					t.Fatalf("working status rendered on row %d outside the modeline", y)
 				}
 				x, y := renderedComposerControl(t, model, "Stop")
-				if strings.Contains(model.View().Content, "Agent context") {
-					t.Fatal("compact editor context still overlays full chat")
-				}
 				drainOutboundPackets(out)
 				updated, _ = updateFromPublishedView(model, model.View(), tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: x, Y: y}))
 				model = updated.(Model)
 				packets := drainOutboundPackets(out)
 				if len(packets) != 1 || !bytes.Equal(packets[0], protocol.EncodeGUIAgentStopTurn(chat.StopTarget)) {
 					t.Fatalf("visible Stop did not abort: %x", packets)
-				}
-
-				editor := New(width, 24, nil)
-				updated, _ = editor.Update(port.PacketMsg{Commands: frame(context, placement)})
-				editor = updated.(Model)
-				if editor.overlayLayer() == nil || !strings.Contains(editor.View().Content, "Agent context") {
-					t.Fatal("compact context stopped rendering over ordinary editor")
 				}
 			})
 		}

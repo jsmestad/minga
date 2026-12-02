@@ -17,7 +17,7 @@ struct AtlasKey: Hashable, CustomStringConvertible {
         case cursorDiagnostic
         case annotationIcon
         case lineAnnotation
-        case splitLabel
+        case fileLabel
     }
 
     let namespace: Namespace
@@ -49,8 +49,8 @@ struct AtlasKey: Hashable, CustomStringConvertible {
         AtlasKey(namespace: .lineAnnotation, windowId: windowId, row: UInt64(row), subIndex: subIndex)
     }
 
-    static func splitLabel(row: UInt16, subIndex: UInt16) -> AtlasKey {
-        AtlasKey(namespace: .splitLabel, windowId: 0, row: UInt64(row), subIndex: subIndex)
+    static func fileLabel(windowId: UInt16) -> AtlasKey {
+        AtlasKey(namespace: .fileLabel, windowId: windowId, row: 0, subIndex: 0)
     }
 }
 
@@ -217,7 +217,7 @@ struct SlotAllocator: Equatable {
         let removed = keyToSlot.filter { key, _slotIndex in key.windowId == windowId }
         guard !removed.isEmpty else { return }
 
-        for (_key, slotIndex) in removed {
+        for slotIndex in removed.values {
             slots[slotIndex].contentHash = 0
             slots[slotIndex].pixelWidth = 0
             slots[slotIndex].ownerKey = nil

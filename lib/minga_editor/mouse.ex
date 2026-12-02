@@ -1858,7 +1858,7 @@ defmodule MingaEditor.Mouse do
       state =
         %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
 
-      {:ok, resize_windows_to_layout(state)}
+      {:ok, Layout.fit_windows(state)}
     end
   end
 
@@ -1877,29 +1877,11 @@ defmodule MingaEditor.Mouse do
           |> MingaEditor.Session.State.set_windows(windows)
           |> MingaEditor.Session.State.set_mouse(mouse)
 
-        resize_windows_to_layout(%{state | workspace: workspace})
+        Layout.fit_windows(%{state | workspace: workspace})
 
       :error ->
         state
     end
-  end
-
-  @spec resize_windows_to_layout(state()) :: state()
-  defp resize_windows_to_layout(state) do
-    layout = Layout.get(state)
-
-    Enum.reduce(layout.window_layouts, state, fn {id, wl}, acc ->
-      {_r, _c, width, height} = wl.total
-
-      %{
-        acc
-        | workspace:
-            MingaEditor.Session.State.set_windows(
-              acc.workspace,
-              MingaEditor.State.Windows.resize(acc.workspace.windows, id, height, width)
-            )
-      }
-    end)
   end
 
   @spec handle_content_click(state(), non_neg_integer(), non_neg_integer()) :: state()

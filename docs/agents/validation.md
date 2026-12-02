@@ -1,16 +1,16 @@
 # Local Validation and the Hosted Merge Gate
 
-What to run before opening a PR, what CI owns, and how acceptance review works. `AGENTS.md` keeps the summary and the rules for handling test failures.
+What to run before opening a PR, what CI owns, and how acceptance review works. `AGENTS.md` summarizes the rules. This guide covers how to handle test failures and worktrees.
 
 ## Local validation and hosted merge gate
 
-**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
+**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Run [Storyboard locally on a Mac](../design/storyboard.md#run-storyboard-on-a-mac) when the change affects a Storyboard scenario or its render. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
 
 In a fresh worktree, run `mix native.build.support` before the first test that needs the parser or native helpers. Rebuild when the native inputs or toolchain change. A test skipped because a binary is missing is not coverage.
 
 **Ordering:** run focused checks, then request acceptance review before starting any optional full local suite. Publish the reviewed candidate so hosted CI can run. `make done` is optional for reproducing integration failures or investigating broader risk, not a prerequisite to review, commit, or push.
 
-**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the existing required checks and applicable frontend and Storyboard proof. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
+**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the applicable local frontend and visual evidence with the PR. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
 
 In a coordinated queue, keep one implementation active. Once a PR is frozen and hosted CI is running, work on an independent ticket in a separate worktree. Wait for prerequisites to merge before starting dependent changes, and do not modify the frozen candidate unless a check or reviewer finds a blocker.
 
@@ -41,3 +41,43 @@ Use the PR's actual comparison base, not the name of an unrelated or stale local
 The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers and run one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
 
 Reviewer must not block solely because `test-advisor` was not consulted when Developer Notes, acceptance criteria, or nearby tests already prescribe a reasonable test strategy. Block for missing coverage, weak tests, failing validation, unsafe behavior, or explicit hard project gates, not missing advisory evidence.
+
+## Handling test failures
+
+When a test fails, you have exactly two options:
+1. **Fix the code** so the test passes.
+2. **Fix the test** if it's genuinely wrong (outdated assertion, testing removed behavior).
+
+You do NOT have the option to:
+- Claim the failure is "flaky" and move on. If it's flaky, fix the flakiness.
+- Claim "not caused by my changes." If it fails on your branch, it's your problem. Prove it by running the test on `main` if you believe it's pre-existing.
+- Re-run and hope it passes. If it failed once, understand why before re-running.
+- Treat a passing focused check as a substitute for a required hosted check.
+
+A failure your diff did not cause still gets fixed; it is never skipped. Prove it is pre-existing by reproducing it on `main`, then fix it as a separate commit in the same PR when the fix is small. CI is the scarce resource, so do not open another PR for it, and do not file a follow-up issue. If the fix is not small, stop and report the reproduction to the owner; do not grow the feature PR into a test-stability project.
+
+## Worktree setup and cleanup
+
+All feature branches use git worktrees. This keeps the main checkout clean and lets multiple agent sessions work on different features concurrently without stepping on each other.
+
+**Starting work:**
+
+1. Create the worktree and branch with the helper script:
+   ```bash
+   scripts/create_worktree <branch-name>
+   ```
+   A new branch starts from the latest `origin/main` (the helper fetches first), so it never starts from a stale local `main`.
+2. Do all work inside the created worktree under `../minga-worktrees/`. The agent's working directory must be set to the worktree, not the main checkout.
+3. The helper clones compatible build caches. See [Worktree build caches](#worktree-build-caches) for what it copies and how to rebuild when it skips the clone.
+4. Run the helper from any Minga checkout, but only when no Mix or Expert command is active in the source checkout, the primary checkout, or target worktree. Cloning build caches while they are being written can produce confusing compile, Dialyzer, or Expert failures.
+5. Zig builds share one local cache outside the worktrees. `mix native.build.support`, `mix zig.lint`, and the Zig benchmarks set `ZIG_LOCAL_CACHE_DIR` to `${XDG_CACHE_HOME:-$HOME/.cache}/minga/zig-local` unless the variable is already set, so a new worktree does not build its own per-worktree Zig cache (about 1.6 GB each before this change). Zig's cache is content-addressed and file-locked, so concurrent builds from different worktrees are safe. Set `ZIG_LOCAL_CACHE_DIR` to use another directory; CI sets it to a directory it caches.
+
+**After the PR is merged:**
+
+1. `scripts/create_worktree` runs `scripts/prune_worktrees --yes --quiet` before it creates a worktree, so finished worktrees are removed automatically. A pruning failure prints a warning and does not stop the new worktree. Set `MINGA_SKIP_PRUNE=1` to skip it.
+2. To clean up by hand, run `scripts/prune_worktrees` (a dry run that prints each worktree and why it would be kept or removed), then `scripts/prune_worktrees --yes`. It removes a worktree only when every pull request for its branch is merged or closed, `git status` shows no uncommitted or untracked files, and its HEAD equals a pull request head or has no commits outside `origin/main` and `origin/<branch>`. It always keeps the primary checkout, the current worktree, locked and detached worktrees, and branches without a pull request. Without an authenticated `gh` it removes nothing. Local branches are kept.
+3. Pull main in the primary checkout: `cd <your-main-checkout> && git pull origin main`
+
+## Worktree build caches
+
+The helper clones `deps/`, `_build/dev`, `_build/test`, and Expert's `.expert/build/` cache into the new worktree when `mix.lock` matches, which keeps first-run Mix commands, Dialyzer, and Expert fast. Other `_build` environments (`prod`, `highlight_bench`, Storyboard builds) are not cloned; a worktree that needs one builds it. The clone is copy-on-write where the filesystem supports it: `cp -cR` on macOS APFS, and `cp -R --reflink=auto` on Linux, which shares blocks on Btrfs, XFS with reflinks, bcachefs, and OpenZFS 2.2+ and falls back to a plain copy on ext4. `rsync` is the last resort. The caches cost almost no disk until a build rewrites them. The helper never hard-links, because builds rewrite files in place and a shared inode would let one worktree corrupt another's build. Incremental Dialyzer PLTs are seeded only from the primary checkout. Each cloned PLT is a private, mutable file in the new worktree; feature worktree caches never flow back into the primary checkout or into other feature worktrees. A stale primary seed remains correct because Dialyzer compares current BEAM hashes and analyzes changed modules, but the first analysis may take longer. The helper intentionally skips Expert's project indexes because they are large and worktree-specific. If the helper skips the clone, run `mix deps.get` and let the worktree rebuild normally.

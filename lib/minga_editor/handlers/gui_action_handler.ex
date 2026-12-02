@@ -343,13 +343,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     route_panel_action_to_extension(state, ext_name, action_name, context)
   end
 
-  defp dispatch_action(state, :agent_approve), do: dispatch_to_active_shell(state, :agent_approve)
-
-  defp dispatch_action(state, :agent_request_changes),
-    do: dispatch_to_active_shell(state, :agent_request_changes)
-
-  defp dispatch_action(state, :agent_dismiss), do: dispatch_to_active_shell(state, :agent_dismiss)
-
   # Agent-chat pin intents (#2654 slice 2). A frontend that owns its transcript
   # scroll locally reports crossing the bottom threshold; the BEAM tracks the
   # pin flag as the authority without moving the offset, so a round-trip
@@ -668,6 +661,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       state
       |> WorkspaceWorkflow.persist_changes(transitioned)
       |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+      |> EditorState.prune_buffer_identities()
     else
       {_refused, state} -> state
     end
@@ -780,7 +774,13 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:focus_window, window_id, generation}) do
     with_target(state, {:window, window_id, generation}, fn {:window, window} ->
-      case WindowFocus.focus_result(state, window.id) do
+      case state |> Commands.FileTree.leave_focus() |> WindowFocus.focus_result(window.id) do
+        {:ok, %{workspace: %{keymap_scope: :git_status}} = focused} ->
+          EditorState.focus_keymap_scope(
+            focused,
+            State.scope_for_content(window.content, :editor)
+          )
+
         {:ok, focused} ->
           focused
 

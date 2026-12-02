@@ -231,7 +231,6 @@ private struct EditorOverlayHost<ExtensionContent: View>: View {
                         }
                     }
                 }
-                .allowsHitTesting(false)
                 .zIndex(10)
             }
 
@@ -463,6 +462,47 @@ private final class TitleBarDragNSView: NSView {
     }
 }
 
+/// The focused-file title occupies space in the existing custom toolbar.
+private struct FocusedFileTitleView: View {
+    let identity: GUIFileIdentity
+    let theme: ThemeColors
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            title(directory: identity.displayDirectory)
+                .fixedSize(horizontal: true, vertical: false)
+            if !identity.qualifier.isEmpty, identity.qualifier != identity.displayDirectory {
+                title(directory: identity.qualifier)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            title(directory: identity.qualifier)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(identity.accessibilityName)
+        .accessibilityIdentifier("workspace-focused-file")
+    }
+
+    private func title(directory: String) -> some View {
+        HStack(spacing: Spacing.xs) {
+            Text(verbatim: identity.basename)
+                .font(Typography.font(.body, weight: .semibold))
+                .foregroundStyle(theme.roleColor(.text))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .anatomyPart("titleBar.basename", text: identity.basename, font: .body)
+            if !directory.isEmpty {
+                Text(verbatim: directory)
+                    .font(Typography.font(.small, weight: .medium))
+                    .foregroundStyle(theme.roleColor(.text))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .anatomyPart("titleBar.directory", text: directory, font: .small)
+            }
+        }
+    }
+}
+
 /// ContentView observes AppState and switches from a placeholder to the
 /// editor surface once the AppDelegate finishes initialization.
 ///
@@ -596,12 +636,13 @@ public struct ContentView<EditorSurface: View>: View {
         let editorInput = gui.editorInput
         let editorOverlayInput = gui.editorOverlayInput
         let windowOverlayInput = gui.windowOverlayInput
+        let focusedFile = gui.focusedFileIdentity
 
         return ZStack {
             ShellFramePresentationHost(metrics: metrics) {
                 VStack(spacing: 0) {
                     UnifiedToolbarHost(input: shellInput) { input in
-                        unifiedToolbar(input)
+                        unifiedToolbar(input, focusedFile: focusedFile)
                     }
                     SidebarSplitLayout(contentMinimum: SidebarSizing.contentMinWidth) {
                         SidebarHost(input: shellInput) { input in
@@ -644,7 +685,7 @@ public struct ContentView<EditorSurface: View>: View {
                 .frameNativeDrawProbe(domain: .windowOverlay, metrics: metrics)
             }
         }
-        .navigationTitle(chrome.title)
+        .navigationTitle(focusedFile?.accessibilityName ?? chrome.title)
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(chrome.backgroundIsDark ? .dark : .light)
     }
@@ -671,7 +712,7 @@ public struct ContentView<EditorSurface: View>: View {
     }
 
     @ViewBuilder
-    private func unifiedToolbar(_ input: ShellHostInput) -> some View {
+    private func unifiedToolbar(_ input: ShellHostInput, focusedFile: GUIFileIdentity?) -> some View {
         let theme = input.currentTheme
         let toolbarHeight = contentHeight
         ZStack(alignment: .bottom) {
@@ -693,7 +734,7 @@ public struct ContentView<EditorSurface: View>: View {
                                 .fill(theme.tabSeparatorFg.opacity(0.4))
                                 .frame(width: 1, height: 16)
 
-                            toolbarTrailingContent(input)
+                            toolbarTrailingContent(input, focusedFile: focusedFile)
                         }
                     }
                 } else {
@@ -703,7 +744,7 @@ public struct ContentView<EditorSurface: View>: View {
                         Color.clear.frame(width: titleBarLeadingPadding)
                     }
 
-                    toolbarTrailingContent(input)
+                    toolbarTrailingContent(input, focusedFile: focusedFile)
                 }
             }
             .frame(height: toolbarHeight)
@@ -726,7 +767,7 @@ public struct ContentView<EditorSurface: View>: View {
 
     /// The workspace header and tab bar, right of the sidebar header or the title bar inset.
     @ViewBuilder
-    private func toolbarTrailingContent(_ input: ShellHostInput) -> some View {
+    private func toolbarTrailingContent(_ input: ShellHostInput, focusedFile: GUIFileIdentity?) -> some View {
         HStack(spacing: 0) {
             if input.workspaceState.shouldShowHeader {
                 WorkspaceHeaderView(
@@ -736,6 +777,20 @@ public struct ContentView<EditorSurface: View>: View {
                 // Ideal width up to 280 pt, compressing before the tabs when the window is narrow.
                 .compressibleIdealWidth(maximum: 280)
                 .layoutPriority(1)
+            }
+
+            if let focusedFile {
+                FocusedFileTitleView(identity: focusedFile, theme: input.currentTheme)
+                    .compressibleIdealWidth(maximum: 220)
+                    .padding(.horizontal, Spacing.xs)
+            } else if chrome.title != "Minga" {
+                Text(verbatim: chrome.title)
+                    .font(Typography.font(.body, weight: .semibold))
+                    .foregroundStyle(input.currentTheme.roleColor(.text))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, Spacing.xs)
+                    .accessibilityIdentifier("workspace-semantic-title")
             }
 
             if !input.tabBarState.displayTabs.isEmpty {
@@ -836,20 +891,6 @@ public struct ContentView<EditorSurface: View>: View {
         metrics: GUIFramePresentationMetrics
     ) -> some View {
         VStack(spacing: 0) {
-            if input.agentContextBarState.visible {
-                AgentContextBar(
-                    state: input.agentContextBarState,
-                    onReview: { action in
-                        sendAction?(FrontendActionComposition.outbound(action))
-                    }
-                )
-            } else {
-                BreadcrumbBar(
-                    state: input.breadcrumbState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound)
-                )
-            }
-
             if input.searchState.visible {
                 SearchToolbar(
                     searchState: input.searchState,

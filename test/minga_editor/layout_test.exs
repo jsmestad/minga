@@ -231,7 +231,7 @@ defmodule MingaEditor.LayoutTest do
   # ── Splits (shared window-subdivision math) ──────────────────────────────────
 
   describe "compute/1 with vertical split" do
-    test "two windows side by side without per-window modelines" do
+    test "two buffer panes reserve a top label row but no per-window modeline" do
       state = new_state(24, 80) |> with_vsplit()
       layout = Layout.compute(state)
 
@@ -241,13 +241,11 @@ defmodule MingaEditor.LayoutTest do
       refute Map.has_key?(left, :modeline)
       refute Map.has_key?(right, :modeline)
 
-      {_, _, _, left_h} = left.total
-      {_, _, _, left_ch} = left.content
-      assert left_h == left_ch
-
-      {_, _, _, right_h} = right.total
-      {_, _, _, right_ch} = right.content
-      assert right_h == right_ch
+      for pane <- [left, right] do
+        {row, col, width, height} = pane.total
+        assert pane.file_label == {row, col, width, 1}
+        assert pane.content == {row + 1, col, width, height - 1}
+      end
     end
   end
 
@@ -262,7 +260,7 @@ defmodule MingaEditor.LayoutTest do
       refute Map.has_key?(top, :modeline)
 
       assert [sep | _] = layout.horizontal_separators
-      {sep_row, _sep_col, _sep_w, _sep_name} = sep
+      {sep_row, _sep_col, _sep_w} = sep
 
       {tr, _, _, th} = top.total
       assert sep_row == tr + th
@@ -370,7 +368,7 @@ defmodule MingaEditor.LayoutTest do
     window_rects =
       layout.window_layouts
       |> Map.values()
-      |> Enum.map(fn wl -> wl.content end)
+      |> Enum.flat_map(fn wl -> [wl.content | List.wrap(Map.get(wl, :file_label))] end)
       |> Enum.reject(fn {_r, _c, _w, h} -> h == 0 end)
 
     # Native chrome (the GUI minibuffer) renders outside the Metal grid, so its
@@ -396,7 +394,7 @@ defmodule MingaEditor.LayoutTest do
     window_rects =
       layout.window_layouts
       |> Map.values()
-      |> Enum.map(fn wl -> wl.content end)
+      |> Enum.flat_map(fn wl -> [wl.content | List.wrap(Map.get(wl, :file_label))] end)
       |> Enum.reject(fn {_r, _c, _w, h} -> h == 0 end)
 
     all_rects = rects ++ window_rects

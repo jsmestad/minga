@@ -1,14 +1,10 @@
 defmodule MingaEditor.Layout.FooterOverlays do
   @moduledoc "BEAM visibility source for footer-band overlay placement."
 
-  alias MingaEditor.RenderModel.UI.AgentContextBuilder
   alias MingaEditor.RenderPipeline.Input
-  alias MingaEditor.Renderer.RenderWindow
   alias MingaEditor.Shell.Traditional.Observatory
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State.ExtensionSurfaces
-  alias MingaEditor.Window
-  alias MingaEditor.Window.Content
 
   @typedoc "A visible footer overlay: its registry surface id and its band content height."
   @type entry :: {surface_id :: atom(), content_height :: non_neg_integer() | :max}
@@ -22,7 +18,6 @@ defmodule MingaEditor.Layout.FooterOverlays do
       {:notifications, notifications_visible?(state), content_height_notifications(state)},
       {:observatory, observatory_visible?(state), content_height_observatory(state)},
       {:extension_panel, extension_panel_visible?(state), :max},
-      {:agent_context, agent_context_visible?(state), :max},
       {:float_popup, float_popup_visible?(state), :max}
     ]
     |> Enum.filter(fn {_id, visible?, _height} -> visible? end)
@@ -126,26 +121,6 @@ defmodule MingaEditor.Layout.FooterOverlays do
   end
 
   defp float_window_visible?(_state), do: false
-
-  # Native chrome still consumes the activity model.
-  # The compact overlay only belongs over ordinary editors, never over Agent controls.
-  @spec agent_context_visible?(map()) :: boolean()
-  defp agent_context_visible?(%Input{windows: windows} = state) do
-    agent_context_visible?(state, Map.get(windows.map, windows.active))
-  end
-
-  defp agent_context_visible?(%{workspace: %{windows: windows}} = state) do
-    agent_context_visible?(state, Map.get(windows.map, windows.active))
-  end
-
-  @spec agent_context_visible?(map(), Window.t() | RenderWindow.t() | nil) :: boolean()
-  defp agent_context_visible?(_state, %{content: {:subagent_peek, _}}), do: false
-
-  defp agent_context_visible?(state, %{content: content}) do
-    not Content.agent_body?(content) and AgentContextBuilder.visible?(state)
-  end
-
-  defp agent_context_visible?(state, nil), do: AgentContextBuilder.visible?(state)
 
   # Extension panel: any visible extension or semantic panel.
   # Mirrors MingaEditor.RenderModel.UI.ExtensionPanelBuilder.

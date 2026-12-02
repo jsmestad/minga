@@ -37,9 +37,8 @@ public let GUI_COLOR_POPUP_SEL_FG: UInt8 = 0x2A
 public let GUI_COLOR_POPUP_KEY_FG: UInt8 = 0x24
 public let GUI_COLOR_POPUP_GROUP_FG: UInt8 = 0x25
 public let GUI_COLOR_POPUP_DESC_FG: UInt8 = 0x26
-public let GUI_COLOR_BREADCRUMB_BG: UInt8 = 0x27
-public let GUI_COLOR_BREADCRUMB_FG: UInt8 = 0x28
-public let GUI_COLOR_BREADCRUMB_SEPARATOR_FG: UInt8 = 0x29
+/// Shared alternate surface slot used by the terminal frontend.
+public let GUI_COLOR_SURFACE_ALT: UInt8 = 0x27
 public let GUI_COLOR_MODELINE_BAR_BG: UInt8 = 0x30
 public let GUI_COLOR_MODELINE_BAR_FG: UInt8 = 0x31
 public let GUI_COLOR_MODELINE_INFO_BG: UInt8 = 0x32

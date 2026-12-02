@@ -7,26 +7,6 @@ import SwiftUI
 /// ChromeTokens here: the fixture must compile against the pre-migration views.
 @MainActor
 extension PreviewRegistry {
-    static func migrationContextBarPreview() -> some View {
-        let theme = PreviewFixtures.theme()
-        let state = AgentContextBarState(
-            visible: true,
-            task: "Review chrome",
-            dispatchTimestamp: Date(),
-            status: .working,
-            canApprove: true,
-            progress: .init(activeAction: "Checking views", toolCount: 8, fileCount: 3, reviewHint: "Ready to review"),
-            todos: [.init(status: 1, description: "Compare previews")]
-        )
-        return VStack(spacing: 0) {
-            AgentContextBar(state: state, onReview: { _ in })
-            Spacer(minLength: 0)
-        }
-        .background(theme.editorBg)
-        .environment(theme)
-        .preferredColorScheme(.dark)
-    }
-
     static func migrationWorkspaceIconPickerPreview() -> some View {
         let theme = PreviewFixtures.theme()
         return WorkspaceIconPicker(currentIcon: "folder", accentColor: theme.accent, onSelect: { _ in })

@@ -13,6 +13,7 @@ defmodule MingaEditor.Startup do
   alias MingaEditor.Agent.EditPublication
   alias MingaEditor.Agent.UIState
   alias MingaEditor.AgentLifecycle
+  alias MingaEditor.Handlers.Notifications
   alias MingaEditor.Handlers.SessionRestore
   alias Minga.Log
   alias Minga.Config
@@ -23,7 +24,6 @@ defmodule MingaEditor.Startup do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.ExtensionSurfaces
-  alias MingaEditor.State.Feedback
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.Interaction
   alias MingaEditor.State.Parser, as: ParserState
@@ -590,11 +590,14 @@ defmodule MingaEditor.Startup do
     theme = MingaEditor.UI.Theme.get!(theme_name)
     state = state |> EditorState.apply_theme(theme) |> AgentLifecycle.restyle_transcript()
 
-    feedback = Feedback.report_config_load(state.feedback, Config.config_eval_error())
-    state = %{state | feedback: feedback}
+    failure = Config.config_eval_failure()
+    state = Notifications.report_config_load(state, failure)
+
+    shown_error = Minga.Config.LoadFailure.message(failure)
 
     case Config.load_error() do
       nil -> state
+      ^shown_error -> state
       error -> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, error)
     end
   end
