@@ -311,11 +311,9 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
 
   @spec open_buffer(term(), String.t()) :: pid() | nil
   defp open_buffer(state, path) do
-    with {:ok, pid} <- Buffer.pid_for_file(path),
-         true <- BufferRegistry.buffer_tracked?(state, pid) do
-      pid
-    else
-      _not_open -> nil
+    case Buffer.pid_for_file(path) do
+      {:ok, pid} -> if BufferRegistry.buffer_tracked?(state, pid), do: pid
+      :not_found -> nil
     end
   end
 
