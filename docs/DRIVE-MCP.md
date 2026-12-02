@@ -2,19 +2,19 @@
 
 `scripts/minga-drive mcp` is a Model Context Protocol server that lets an agent in any MCP-capable harness drive isolated debug Minga.app instances live. The agent launches an instance, clicks and types in it by naming what's on screen (`filetree/row:lib/ledger`, `picker/item:project_search.ex`), and gets back a capture of what the window shows. It is the live counterpart of the script runner, `scripts/minga-drive run`, and both share one launcher and one socket client, so a step that works in one works in the other.
 
-Each instance is the worktree's debug build with its own private profile and project copy. It takes input in its own window, never the shared pointer or keyboard focus, and it never comes to the front, so you can keep typing while an agent drives one or several instances. Two agents can each run their own server at the same time for the same reason.
+Each instance is a checkout's debug build with its own private profile and project copy. It takes input in its own window, never the shared pointer or keyboard focus, and it never comes to the front, so you can keep typing while an agent drives one or several instances. Two agents can each run their own server at the same time for the same reason.
 
 This server is unrelated to `docs/MCP.md`, which covers Minga's own agent connecting to MCP servers as a client.
 
 ## Add the server to a harness
 
-Run these from the Minga checkout or worktree you want the agent to drive; the server drives the debug app of the checkout its script lives in. The first `launch` builds the debug app and the BEAM, which can take several minutes, so build once beforehand and register the server with `--no-build`:
+Register the server once, from any Minga checkout. It drives its own checkout by default, and `launch` takes a `checkout` to drive any other worktree of the same repository (see [Drive another worktree](#drive-another-worktree)), so one registered server serves every agent and every worktree. The first `launch` of a checkout builds its debug app and BEAM, which can take several minutes, so build once beforehand and register the server with `--no-build`:
 
 ```bash
 scripts/minga-drive run test/drive/open_by_target_name.jsonl   # builds, then proves the driver works
 ```
 
-Without `--no-build`, the server rebuilds at the first launch of each session, which keeps the app current with your edits at the cost of a slow first call. Rebuild with `mix swift.build` (see `macos/AGENTS.md`) after changing Swift code either way.
+Without `--no-build`, the server builds each checkout at its first launch in the session, which keeps the app current with your edits at the cost of a slow first call. Rebuild with `mix swift.build` (see `macos/AGENTS.md`) after changing Swift code either way.
 
 **Claude Code**
 
@@ -55,7 +55,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 
 | Tool | What it does |
 |---|---|
-| `launch` | Starts an instance and waits for its first frame. Optional: `copy` (project path to a repository-relative or absolute file or folder), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`). Returns the instance id. |
+| `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`). Returns the instance id. |
 | `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. |
@@ -65,6 +65,20 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 Input tools wait for the editor to handle the input and present the frame before they return, so the next `capture` or `list_targets` sees the result. Pass `settle: false` to skip that wait.
 
 Give the project copy a marker such as `mix.exs` or `.git`; without one, the file tree and the picker have no project to show.
+
+## Drive another worktree
+
+`launch` runs the server's own checkout unless `checkout` names another worktree of the same repository, as `git worktree list` shows them. It takes any of three forms:
+
+- An absolute path inside the worktree, or one starting with `~`, such as `/Users/me/code/minga-worktrees/feat-thing-4741/lib`.
+- The worktree's branch name, such as `feat/thing-4741`.
+- A ticket number, `4741` or `#4741`, which matches a worktree whose branch or folder name contains it as a whole number.
+
+If nothing matches, or a ticket number matches more than one worktree, `launch` fails and lists the candidates, so the agent can name one by path or branch instead. The reply and `list_instances` show each instance's `checkout`.
+
+The instance then runs entirely from that checkout: the server runs the build steps there (once per checkout per session, and never twice at once for the same checkout), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
+
+The driver itself, the code that talks to an instance's control socket, stays the server's own. That is fine while the socket protocol in the two checkouts agrees. A branch that changes the protocol (`macos/Sources/Driver/`) is driven with `scripts/minga-drive run` from its own worktree, or with a server started from that worktree.
 
 ## Target names
 
@@ -83,4 +97,4 @@ Names come from the window's accessibility tree and the anatomy parts the chrome
 
 ## Output
 
-Each instance writes to `tmp/drive/mcp-<time>-<pid>/instance-<n>/` (or the folder `--out` names): every capture's PNG and JSON, `transcript.jsonl` with every request and reply, `minga.log`, and the editor's own logs. The profile and project copy are deleted when the instance quits.
+Each instance writes to the server's own `tmp/drive/mcp-<time>-<pid>/instance-<n>/`, whatever checkout it runs (or the folder `--out` names): every capture's PNG and JSON, `transcript.jsonl` with every request and reply, `minga.log`, and the editor's own logs. The profile and project copy are deleted when the instance quits.
