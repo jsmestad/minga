@@ -32,7 +32,7 @@ runs:
     # PreviewHost still builds and links on every run. Do not cache DerivedData or the app bundle.
     - name: Restore PreviewHost compiler results
       id: previewhost-cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/previewhost-compiler-cas
         key: previewhost-xcode-cas-v1-${{ runner.arch }}-${{ inputs.xcode-build }}-${{ inputs.source-hash }}
@@ -76,7 +76,7 @@ runs:
     # would be scoped to its temporary branch, so the nightly run on main refreshes this one.
     - name: Save PreviewHost compiler results
       if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.previewhost-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/previewhost-compiler-cas
         key: ${{ steps.previewhost-cache.outputs.cache-primary-key }}
