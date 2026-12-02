@@ -34,6 +34,7 @@ defmodule MingaEditor.Frontend.Manager.State do
             command_observer: nil,
             output_retry_ms: 2,
             output_failure_ms: 50,
+            output_unresponsive_ms: 10_000,
             renderer_exit_timeout_ms: 2_000,
             renderer_env: &MingaEditor.Frontend.TerminalOverrides.launch_env/0
 
@@ -54,6 +55,7 @@ defmodule MingaEditor.Frontend.Manager.State do
           command_observer: ([binary()] -> term()) | nil,
           output_retry_ms: pos_integer(),
           output_failure_ms: non_neg_integer(),
+          output_unresponsive_ms: non_neg_integer(),
           renderer_exit_timeout_ms: non_neg_integer(),
           renderer_env: (-> [{charlist(), charlist()}])
         }

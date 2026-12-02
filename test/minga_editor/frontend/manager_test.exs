@@ -674,7 +674,7 @@ defmodule MingaEditor.Frontend.ManagerTest do
   end
 
   describe "output pressure" do
-    test "a control-only timeout reports once, invalidates its timer, and stops attempts" do
+    test "a control-only interval past the unresponsive budget reports once, invalidates its timer, and stops attempts" do
       name = unique_name()
       attempts = start_supervised!({Agent, fn -> 0 end}, id: make_ref())
 
@@ -687,7 +687,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
         start_connected(name,
           port_commander: commander,
           output_retry_ms: 60_000,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       :ok = Manager.subscribe(name)
@@ -722,7 +723,7 @@ defmodule MingaEditor.Frontend.ManagerTest do
       assert Agent.get(attempts, & &1) == 1
     end
 
-    test "a frame-plus-control timeout fails the transport without requesting a keyframe" do
+    test "a frame-plus-control interval past the unresponsive budget fails the transport without requesting a keyframe" do
       name = unique_name()
       attempts = start_supervised!({Agent, fn -> 0 end}, id: make_ref())
 
@@ -735,7 +736,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
         start_connected(name,
           port_commander: commander,
           output_retry_ms: 60_000,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       :ok = Manager.subscribe(name)
@@ -790,6 +792,159 @@ defmodule MingaEditor.Frontend.ManagerTest do
       assert pressure.total_retained_bytes == 0
     end
 
+    test "a frontend that stops reading past the frame budget keeps its connection and recovers when it catches up" do
+      name = unique_name()
+      parent = self()
+      writable = start_supervised!({Agent, fn -> false end}, id: make_ref())
+
+      commander = fn _port, batch, [:nosuspend] ->
+        admitted? = Agent.get(writable, & &1)
+        if admitted?, do: send(parent, {:stalled_write, batch})
+        admitted?
+      end
+
+      {pid, fake_port} = start_connected(name, port_commander: commander)
+      manager_ref = Process.monitor(pid)
+      :ok = Manager.subscribe(name)
+      mark_ready(name, pid, fake_port)
+      title = Protocol.encode_set_title("busy frontend")
+
+      log =
+        capture_log(fn ->
+          assert :unwritable = Manager.send_render_commands(name, frame_commands(11, 0, 1))
+          assert :unwritable = Manager.send_commands(name, [title])
+          assert :unwritable = Manager.send_render_commands(name, frame_commands(12, 11, 1))
+
+          # The frontend stays unwritable well past the 50 ms frame budget while real retry timers run, then
+          # catches up.
+          Process.send_after(self(), :frontend_caught_up, 150)
+          assert_receive :frontend_caught_up, 1_000
+          Agent.update(writable, fn _ -> true end)
+
+          # The retained control is delivered, not treated as a dead transport, and the stale frames give way to
+          # a keyframe.
+          assert_receive {:stalled_write, ^title}, 2_000
+          assert_receive {:minga_input, {:request_keyframe, 0, 1}}, 1_000
+        end)
+
+      refute log =~ "Frontend output transport remained unwritable"
+      refute_received {:DOWN, ^manager_ref, :process, ^pid, _reason}
+      assert Manager.ready?(name)
+      assert Manager.output_pressure(name).total_retained_bytes == 0
+
+      keyframe = frame_commands(13, 0, 2)
+      keyframe_batch = IO.iodata_to_binary(keyframe)
+      assert :accepted = Manager.send_render_commands(name, keyframe)
+      assert_receive {:stalled_write, ^keyframe_batch}
+    end
+
+    test "file location actions held through a stall are all delivered in the order they were made" do
+      name = unique_name()
+      parent = self()
+      writable = start_supervised!({Agent, fn -> false end}, id: make_ref())
+
+      commander = fn _port, batch, [:nosuspend] ->
+        admitted? = Agent.get(writable, & &1)
+        if admitted?, do: send(parent, {:action_write, batch})
+        admitted?
+      end
+
+      {pid, fake_port} =
+        start_connected(name, port_commander: commander, output_retry_ms: 60_000)
+
+      mark_ready(name, pid, fake_port)
+      reveal = Protocol.encode_file_location_action(:reveal, "/project/lib/a.ex")
+      terminal = Protocol.encode_file_location_action(:terminal, "/project/lib")
+      second_reveal = Protocol.encode_file_location_action(:reveal, "/project/lib/b.ex")
+
+      for action <- [reveal, terminal, second_reveal] do
+        assert :unwritable = Manager.send_commands(name, [action])
+      end
+
+      assert Manager.output_pressure(name).control_batches == 3
+      Agent.update(writable, fn _ -> true end)
+      send(pid, {:retry_frontend_output, :sys.get_state(pid).output_pressure.retry_token})
+
+      assert_receive {:action_write, first}
+      assert_receive {:action_write, second}
+      assert_receive {:action_write, third}
+      assert [first, second, third] == [reveal, terminal, second_reveal]
+      assert Manager.output_pressure(name).control_batches == 0
+    end
+
+    test "a presentation operation is written now or reported unwritable, never delivered later" do
+      name = unique_name()
+      parent = self()
+      writable = start_supervised!({Agent, fn -> false end}, id: make_ref())
+
+      commander = fn _port, batch, [:nosuspend] ->
+        admitted? = Agent.get(writable, & &1)
+        send(parent, {:presentation_write, admitted?, batch})
+        admitted?
+      end
+
+      {pid, fake_port} =
+        start_connected(name, port_commander: commander, output_retry_ms: 60_000)
+
+      mark_ready(name, pid, fake_port)
+      operation = presentation_operation(17)
+
+      # Unwritable now: the caller tells the IPC client the operation failed, so nothing is kept for later.
+      assert :unwritable = Manager.send_commands(name, [operation])
+      assert_received {:presentation_write, false, ^operation}
+      assert Manager.output_pressure(name).control_batches == 0
+
+      # Behind waiting output it is refused without a write, so it never jumps ahead of earlier output.
+      title = Protocol.encode_set_title("waiting")
+      assert :unwritable = Manager.send_commands(name, [title])
+      assert_received {:presentation_write, false, ^title}
+      later = presentation_operation(18)
+      assert :unwritable = Manager.send_commands(name, [later])
+      refute_received {:presentation_write, _, ^later}
+
+      Agent.update(writable, fn _ -> true end)
+      send(pid, {:retry_frontend_output, :sys.get_state(pid).output_pressure.retry_token})
+      assert_receive {:presentation_write, true, ^title}
+      assert Manager.output_pressure(name).control_batches == 0
+      refute_received {:presentation_write, true, ^operation}
+      refute_received {:presentation_write, true, ^later}
+
+      # Once the transport is writable it is written at once.
+      assert :accepted = Manager.send_commands(name, [operation])
+      assert_received {:presentation_write, true, ^operation}
+    end
+
+    test "a closed pipe still ends the connection at once while controls wait out a stall" do
+      name = unique_name()
+
+      {pid, fake_port} =
+        start_connected(name, port_commander: fn _port, _batch, _opts -> false end)
+
+      mark_ready(name, pid, fake_port)
+
+      assert :unwritable = Manager.send_commands(name, [Protocol.encode_set_title("title")])
+      assert Manager.output_pressure(name).control_batches == 1
+
+      send(pid, {fake_port, :eof})
+
+      refute Manager.ready?(name)
+      assert Manager.output_pressure(name).total_retained_bytes == 0
+      assert :disconnected = Manager.send_lifecycle_command(name, Protocol.encode_set_title("x"))
+
+      other = unique_name()
+
+      {other_pid, other_port} =
+        start_connected(other, port_commander: fn _port, _batch, _opts -> false end)
+
+      other_ref = Process.monitor(other_pid)
+      assert :unwritable = Manager.send_commands(other, [Protocol.encode_set_title("title")])
+
+      capture_log(fn ->
+        send(other_pid, {:EXIT, other_port, :epipe})
+        assert_receive {:DOWN, ^other_ref, :process, ^other_pid, :epipe}
+      end)
+    end
+
     test "temporary control pressure drains before the failure budget" do
       name = unique_name()
 
@@ -834,7 +989,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
         start_connected(name,
           port_commander: commander,
           output_retry_ms: 60_000,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       :ok = Manager.subscribe(name)
@@ -866,7 +1022,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
         start_connected(name,
           port_commander: commander,
           output_retry_ms: 60_000,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       assert :unwritable = Manager.send_commands(name, [Protocol.encode_set_title("title")])
@@ -899,7 +1056,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
         start_connected(name,
           port_commander: commander,
           output_retry_ms: 60_000,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       assert :unwritable = Manager.send_commands(name, [Protocol.encode_set_title("title")])
@@ -1244,7 +1402,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
          port_opener: opener,
          port_commander: commander,
          output_retry_ms: 60_000,
-         output_failure_ms: 0}
+         output_failure_ms: 0,
+         output_unresponsive_ms: 0}
 
       probe_child = %{
         id: :transport_failure_probe,
@@ -1305,7 +1464,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
          port_opener: opener,
          port_commander: fn _port, _batch, [:nosuspend] -> false end,
          output_retry_ms: 60_000,
-         output_failure_ms: 0}
+         output_failure_ms: 0,
+         output_unresponsive_ms: 0}
 
       {:ok, supervisor} =
         Supervisor.start_link([manager_child],
@@ -1345,7 +1505,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
           port_opener: opener,
           port_commander: fn _port, _batch, [:nosuspend] -> false end,
           output_retry_ms: 1,
-          output_failure_ms: 0
+          output_failure_ms: 0,
+          output_unresponsive_ms: 0
         )
 
       :unwritable =
@@ -1613,6 +1774,11 @@ defmodule MingaEditor.Frontend.ManagerTest do
       <<0x70, payload::binary>>,
       Protocol.encode_commit_frame(frame_seq)
     ]
+  end
+
+  defp presentation_operation(operation_id) do
+    <<Minga.Protocol.Opcodes.presentation_operation(), operation_id::unsigned-64, 18::unsigned-64,
+      3::16, 44::32, 1>>
   end
 
   defp unique_integer, do: System.unique_integer([:positive])
