@@ -1,0 +1,27 @@
+# Source files this model describes, one glob per line, relative to the repository root. A change to any of them runs this model in CI. "*" also matches "/" (Python fnmatch), so "dir/**" covers every file below dir.
+docs/PROTOCOL.md
+lib/minga_editor.ex
+lib/minga_editor/supervisor.ex
+lib/minga_editor/renderer.ex
+lib/minga_editor/renderer/server.ex
+lib/minga_editor/renderer/state.ex
+lib/minga_editor/renderer/caches.ex
+lib/minga_editor/renderer/ack_lease.ex
+lib/minga_editor/renderer/ack_handler.ex
+lib/minga_editor/renderer/frame_attempt.ex
+lib/minga_editor/renderer/frame_handler.ex
+lib/minga_editor/renderer/recovery_handler.ex
+lib/minga_editor/renderer/recovery_decision.ex
+lib/minga_editor/frontend/emit.ex
+lib/minga_editor/frontend/manager.ex
+lib/minga_editor/frontend/manager/output_handler.ex
+lib/minga_editor/frontend/manager/output_pressure.ex
+lib/minga_editor/frontend/manager/pending_frame.ex
+macos/Sources/Renderer/CommandDispatcher.swift
+macos/Sources/Renderer/PreparedFrameTransaction.swift
+macos/Sources/MingaApp.swift
+macos/Sources/ContentView.swift
+macos/Sources/Views/Editor/EditorNSView.swift
+go/tui/internal/ui/model.go
+go/tui/internal/protocol/commands.go
+go/tui/internal/protocol/events.go

@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Runs the TLA+ protocol models under specs/ with TLC. See docs/agents/protocol-models.md.
+#
+#   scripts/tlc <protocol>                 check specs/<protocol>/<Name>.cfg, which must pass
+#   scripts/tlc <protocol> --bugs          check every specs/<protocol>/bugs/*.cfg, each of which must fail with a violation
+#   scripts/tlc <protocol> --config <cfg>  check one other config, such as a design under review
+#   scripts/tlc --all                      the main config and the bug configs of every protocol
+#   scripts/tlc --models <protocol>...     the main config and the bug configs of the named protocols
+#
+# It needs only Java 11 or newer. The pinned tla2tools.jar is downloaded once into ${XDG_CACHE_HOME:-$HOME/.cache}/minga/tla/ and verified against its SHA-256. TLC's state directory goes in a temporary directory, so nothing is written into the repository. Set TLC_WORKERS to change the worker count (default: auto) and TLC_JAVA_OPTS to pass JVM options.
+set -euo pipefail
+
+TLA_VERSION="1.7.4"
+TLA_SHA256="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SPECS="$ROOT/specs"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/minga/tla"
+JAR="$CACHE_DIR/tla2tools-${TLA_VERSION}.jar"
+WORKERS="${TLC_WORKERS:-auto}"
+read -r -a JAVA_OPTS <<<"${TLC_JAVA_OPTS:--XX:+UseParallelGC}"
+
+usage() {
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+ensure_jar() {
+  command -v java >/dev/null 2>&1 || { echo "scripts/tlc: java is not installed" >&2; exit 2; }
+  if [[ -f "$JAR" && "$(sha256 "$JAR")" == "$TLA_SHA256" ]]; then
+    return
+  fi
+  mkdir -p "$CACHE_DIR"
+  local partial="$JAR.partial.$$"
+  echo "Downloading tla2tools.jar ${TLA_VERSION}" >&2
+  curl -fsSL --retry 3 -o "$partial" "$TLA_URL"
+  local actual
+  actual="$(sha256 "$partial")"
+  if [[ "$actual" != "$TLA_SHA256" ]]; then
+    rm -f "$partial"
+    echo "scripts/tlc: tla2tools.jar checksum mismatch: expected $TLA_SHA256, got $actual" >&2
+    exit 2
+  fi
+  mv "$partial" "$JAR"
+}
+
+# The model's main module: the one .tla file whose .cfg sits next to it.
+main_module() {
+  local dir="$1" cfg
+  for cfg in "$dir"/*.cfg; do
+    [[ -f "${cfg%.cfg}.tla" ]] && { basename "${cfg%.cfg}"; return; }
+  done
+  echo "scripts/tlc: $dir has no <Name>.tla with a matching <Name>.cfg" >&2
+  exit 2
+}
+
+# Fails when a committed PlusCal translation no longer matches its algorithm.
+check_pluscal() {
+  local dir="$1" tla tmp
+  for tla in "$dir"/*.tla; do
+    grep -Eq -- '--(fair[[:space:]]+)?algorithm' "$tla" || continue
+    tmp="$(mktemp -d)"
+    cp "$tla" "$tmp/"
+    if ! (cd "$tmp" && java -cp "$JAR" pcal.trans -nocfg "$(basename "$tla")" >"$tmp/pcal.log" 2>&1); then
+      cat "$tmp/pcal.log" >&2
+      echo "FAIL ${tla#"$ROOT"/}: the PlusCal translator failed" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    if ! diff -u "$tla" "$tmp/$(basename "$tla")" >&2; then
+      echo "FAIL ${tla#"$ROOT"/}: the committed TLA+ translation is stale; run the PlusCal translator and commit it" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
+    rm -rf "$tmp"
+  done
+}
+
+# Runs TLC on one config. Prints TLC's output and returns TLC's exit status.
+run_tlc() {
+  local dir="$1" module="$2" cfg="$3" meta status
+  meta="$(mktemp -d)"
+  status=0
+  (cd "$dir" && java "${JAVA_OPTS[@]}" -cp "$JAR" tlc2.TLC -workers "$WORKERS" -metadir "$meta" -lncheck final \
+    -config "$cfg" "$module.tla") || status=$?
+  rm -rf "$meta"
+  return "$status"
+}
+
+check_main() {
+  local protocol="$1" dir="$SPECS/$1" module start
+  module="$(main_module "$dir")"
+  check_pluscal "$dir"
+  echo "=== $protocol: $module.cfg must pass"
+  start=$SECONDS
+  if run_tlc "$dir" "$module" "$dir/$module.cfg"; then
+    echo "PASS $protocol/$module.cfg ($((SECONDS - start)) s)"
+  else
+    echo "FAIL $protocol/$module.cfg ($((SECONDS - start)) s)"
+    return 1
+  fi
+}
+
+check_config() {
+  local protocol="$1" cfg="$2" dir="$SPECS/$1" module
+  module="$(main_module "$dir")"
+  [[ -f "$cfg" ]] || { echo "scripts/tlc: no config $cfg" >&2; exit 2; }
+  check_pluscal "$dir"
+  run_tlc "$dir" "$module" "$(cd "$(dirname "$cfg")" && pwd)/$(basename "$cfg")"
+}
+
+# TLC exits 12 for a safety (invariant or action property) violation and 13 for a liveness violation. Any other status, including success and parse or configuration errors, means the bug config did not catch its bug.
+check_bugs() {
+  local protocol="$1" dir="$SPECS/$1" module cfg status log failed=0 start
+  module="$(main_module "$dir")"
+  check_pluscal "$dir"
+  shopt -s nullglob
+  local bugs=("$dir"/bugs/*.cfg)
+  shopt -u nullglob
+  if [[ ${#bugs[@]} -eq 0 ]]; then
+    echo "=== $protocol: no bug configs"
+    return 0
+  fi
+  for cfg in "${bugs[@]}"; do
+    echo "=== $protocol: bugs/$(basename "$cfg") must fail with a violation"
+    log="$(mktemp)"
+    start=$SECONDS
+    status=0
+    run_tlc "$dir" "$module" "$cfg" >"$log" 2>&1 || status=$?
+    grep -E '^Error: (Invariant|Action property|Temporal properties|The following behavior)|is violated' "$log" | head -3 || true
+    if [[ $status -eq 12 || $status -eq 13 ]]; then
+      echo "PASS bugs/$(basename "$cfg") fails as required ($((SECONDS - start)) s)"
+    else
+      cat "$log"
+      echo "FAIL bugs/$(basename "$cfg"): expected a violation, TLC exited $status"
+      failed=1
+    fi
+    rm -f "$log"
+  done
+  return "$failed"
+}
+
+protocols() {
+  local dir
+  for dir in "$SPECS"/*/; do
+    basename "$dir"
+  done
+}
+
+[[ $# -ge 1 ]] || usage
+
+if [[ "$1" == "--all" ]]; then
+  [[ $# -eq 1 ]] || usage
+  ensure_jar
+  failed=0
+  for protocol in $(protocols); do
+    check_main "$protocol" || failed=1
+    check_bugs "$protocol" || failed=1
+  done
+  exit "$failed"
+fi
+
+require_protocol() {
+  [[ "$1" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && -d "$SPECS/$1" ]] || {
+    echo "scripts/tlc: no model at specs/$1" >&2
+    exit 2
+  }
+}
+
+if [[ "$1" == "--models" ]]; then
+  shift
+  [[ $# -ge 1 ]] || usage
+  for protocol in "$@"; do require_protocol "$protocol"; done
+  ensure_jar
+  failed=0
+  for protocol in "$@"; do
+    check_main "$protocol" || failed=1
+    check_bugs "$protocol" || failed=1
+  done
+  exit "$failed"
+fi
+
+protocol="$1"
+shift
+require_protocol "$protocol"
+ensure_jar
+
+case "${1:-}" in
+  "") [[ $# -eq 0 ]] || usage; check_main "$protocol" ;;
+  --bugs) [[ $# -eq 1 ]] || usage; check_bugs "$protocol" ;;
+  --config) [[ $# -eq 2 ]] || usage; check_config "$protocol" "$2" ;;
+  *) usage ;;
+esac
