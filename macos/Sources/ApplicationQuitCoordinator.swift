@@ -26,7 +26,8 @@ enum ApplicationTerminationPolicy {
 /// The coordinator tracks protocol closure, process exit, and request identity.
 /// Dirty-buffer inventory and every save or discard decision remain authoritative on the BEAM.
 ///
-/// AppKit waits in `terminateLater` while the core answers. When something is at stake the core answers Needs decision and asks in
+/// AppKit waits in `terminateLater` while the core answers. If the core exits before the quit completes, the quit goes ahead: the
+/// unsaved text lived in the core, so nothing is left to protect. When something is at stake the core answers Needs decision and asks in
 /// its own quit prompt, in the editor window. AppKit's modal termination loop does not let SwiftUI update that window, so the
 /// coordinator releases AppKit (`replyToAppKit(false)`) and keeps waiting for the outcome; if the core then quits, the coordinator
 /// quits the application itself (`quitApplication`).
@@ -126,11 +127,10 @@ final class ApplicationQuitCoordinator {
 
         switch response.outcome {
         case .needsDecision where coreExited:
-            cancel(
-                requestID: response.requestID,
-                connectionID: expectedConnectionID,
-                message: "The editor core exited before a quit decision could be sent. Quit was cancelled."
-            )
+            // The core is already gone, and the unsaved text it asked about went with it, so there is nothing left to decide.
+            state = .idle
+            finish(approved: true)
+            return .approvedTermination
 
         case .needsDecision:
             guard case let .awaitingResponse(activeRequestID, activeConnectionID) = state,
@@ -182,16 +182,15 @@ final class ApplicationQuitCoordinator {
             // Process termination and reader delivery use independent queues. Drain the final response before deciding whether quit was approved.
             return .awaitingConfirmation
 
-        case .awaitingResponse(let requestID, let expectedConnectionID),
-             .awaitingDecision(let requestID, let expectedConnectionID):
-            cancel(
-                requestID: requestID,
-                connectionID: expectedConnectionID,
-                message: "The editor core disconnected before it confirmed quit. Quit was cancelled."
-            )
-            return .cancelledTermination
+        case .awaitingResponse(_, let expectedConnectionID) where expectedConnectionID == connectionID,
+             .awaitingDecision(_, let expectedConnectionID) where expectedConnectionID == connectionID:
+            // The core exited before it answered, or while its quit prompt showed. Its unsaved text went with it, so nothing is
+            // left to protect: the quit goes ahead rather than leaving a window that can no longer save or quit.
+            state = .idle
+            finish(approved: true)
+            return .approvedTermination
 
-        case .idle, .proceeding:
+        case .idle, .proceeding, .awaitingResponse, .awaitingDecision:
             return .noPendingQuit
         }
     }

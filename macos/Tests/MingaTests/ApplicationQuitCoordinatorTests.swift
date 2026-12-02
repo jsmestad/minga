@@ -136,7 +136,7 @@ struct ApplicationQuitCoordinatorTests {
         #expect(quits == 0)
     }
 
-    @Test("core exit while the quit prompt shows cancels without a second AppKit reply")
+    @Test("core exit while the quit prompt shows quits the app, since nothing is left to protect")
     @MainActor func earlyCoreExitWhilePromptShows() {
         var replies: [Bool] = []
         var quits = 0
@@ -152,10 +152,28 @@ struct ApplicationQuitCoordinatorTests {
         #expect(coordinator.begin() == .pending)
         coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
 
-        #expect(coordinator.coreDidExit() == .cancelledTermination)
+        #expect(coordinator.coreDidExit() == .approvedTermination)
         #expect(replies == [false])
-        #expect(quits == 0)
-        #expect(failures.count == 1)
+        #expect(quits == 1)
+        #expect(failures.isEmpty)
+
+        // The app is quitting; a later Quit starts nothing new that could hold it.
+        #expect(coordinator.coreDidExit() == .noPendingQuit)
+        #expect(quits == 1)
+    }
+
+    @Test("Needs decision that arrives after the core exited quits instead of asking")
+    @MainActor func needsDecisionAfterCoreExit() {
+        var replies: [Bool] = []
+        var failures: [String] = []
+        let coordinator = makeCoordinator(replies: { replies.append($0) }, failures: { failures.append($0) })
+
+        #expect(coordinator.begin() == .pending)
+        #expect(coordinator.coreDidExit() == .awaitingConfirmation)
+        #expect(coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1)) == .approvedTermination)
+        #expect(replies == [true])
+        #expect(failures.isEmpty)
+        #expect(coordinator.state == .idle)
     }
 
     @Test("save failure is visible, cancels once, and preserves failure detail")
@@ -251,14 +269,16 @@ struct ApplicationQuitCoordinatorTests {
         #expect(replies == [true])
     }
 
-    @Test("process exit without approval cancels once ordered EOF proves no response remains")
+    @Test("process exit without approval quits once ordered EOF proves no response remains")
     @MainActor func exitWithoutApproval() {
         var replies: [Bool] = []
-        let coordinator = makeCoordinator(replies: { replies.append($0) })
+        var failures: [String] = []
+        let coordinator = makeCoordinator(replies: { replies.append($0) }, failures: { failures.append($0) })
         #expect(coordinator.begin() == .pending)
         #expect(coordinator.coreDidExit() == .awaitingConfirmation)
-        #expect(coordinator.transportDidDisconnect() == .cancelledTermination)
-        #expect(replies == [false])
+        #expect(coordinator.transportDidDisconnect() == .approvedTermination)
+        #expect(replies == [true])
+        #expect(failures.isEmpty)
     }
 
     @Test("live process transport failure cancels only at the recovery deadline")
