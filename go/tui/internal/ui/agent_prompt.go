@@ -86,7 +86,9 @@ func (m Model) renderAgentComposerWithLimit(chat protocol.AgentChat, width, budg
 		return nil
 	}
 	p := m.palette()
-	bg := p.AgentInputSurface()
+	// Everything inside the frame is the editor background, the colour the terminal shows behind the prompt's text.
+	// Only the border changes with the mode.
+	bg := m.editorBackground()
 	border := lipgloss.NewStyle().Foreground(p.AgentInputBorder()).Background(bg)
 	base := lipgloss.NewStyle().Background(bg).Width(max(width, 1))
 	lines := make([]string, 0, placement.height)

@@ -761,9 +761,6 @@ func (m Model) renderRow(window protocol.WindowContent, row protocol.WindowRow, 
 
 func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow, sourceRowIndex int, contentRowIndex int, width int, cursorline bool, cursorlineBG uint32, hover []protocol.DocumentHighlight, diagnostic string) string {
 	base := m.editorStyle().Width(width)
-	if window.ID == protocol.AgentPromptWindowID {
-		base = base.Background(m.palette().AgentInputSurface())
-	}
 	if cursorline && cursorlineBG != 0 {
 		base = base.Background(lipgloss.Color(fmt.Sprintf("#%06X", cursorlineBG)))
 	}
@@ -782,9 +779,6 @@ func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow
 		}
 		span := spanAt(row.Spans, uint16(col))
 		style := m.styleForEditorSpan(span)
-		if window.ID == protocol.AgentPromptWindowID && span.BG == 0 {
-			style = style.Background(m.palette().AgentInputSurface())
-		}
 		if cursorline && span.BG == 0 && cursorlineBG != 0 {
 			style = style.Background(lipgloss.Color(fmt.Sprintf("#%06X", cursorlineBG)))
 		}

@@ -680,10 +680,6 @@ func (p palette) FocusBorder(quiet color.Color) color.Color {
 	return p.Accent()
 }
 
-func (p palette) AgentInputSurface() color.Color {
-	return p.slotOr(themeAgentInputBG, themeEditorBG)
-}
-
 func (p palette) AgentInputPlaceholder() color.Color {
 	return p.slotOr(themeAgentInputPlaceholder, themeTabInactiveFG)
 }
