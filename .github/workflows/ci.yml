@@ -963,7 +963,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: getminga/minga-git-extended
-          ref: 763b979504be60726ae09a01a519025cd08a6504
+          ref: e944138f537ec1bd41aa3d979223694903635031
           path: git-extended-checkout
           persist-credentials: false
 
