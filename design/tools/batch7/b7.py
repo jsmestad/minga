@@ -95,7 +95,7 @@ rows="".join(mrow(n,t,bg="rgba(255,255,255,0.03)" if n==239 else "",numcol="#ece
 compact=pop(psec(diag("Error","elixir",f'{mono("Retry.after_ms/2")} is undefined. Did you mean {mono("after_ms/1")}?'),border=False)
  +psec(mono('@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()','#8fc7ff',11.5))
  +psec('<span style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</span>')
- +afoot(("More","K"),("Actions","g.")),292,66,420)
+ +afoot(("Actions","g.")),292,66,420)
 m1=macwin(area(rows,compact)+modeline(file="retry.ex",right="Elixir",pos="239:32"),title="retry.ex",path="lib/minga_agent",w=684,h=360)
 mid=(psec(f'{mono("Retry.after_ms(headers)","#ecebe8")}<div style="margin-top:3px">{mono("@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()","#8fc7ff",11.5)}</div>')
  +psec('<div style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</div><div style="margin-top:8px;font-weight:700;color:#ecebe8;font-size:12px">Examples</div><div style="margin-top:4px;padding:6px 8px;background:#1e1f24;border-radius:5px">'+mono('iex&gt; Retry.after_ms([{"retry-after", "40"}])<br>40_000')+'</div><div style="margin-top:8px;font-size:12px"><span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">lib/minga_agent/retry.ex:88</span>  <span style="color:#7a7c85">·</span>  <span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">hexdocs: Retry.after_ms/1</span></div>'))
@@ -120,7 +120,7 @@ def f1(d):
     d.put(5,2,"@spec after_ms([{String.t(), String.t()}])",G.FN); d.put(6,4,":: non_neg_integer()",G.FN)
     d.put(7,2,"─"*(d.w-4),"#3a3c44")
     d.put(8,2,"Reads the Retry-After header as ms.",G.CODE)
-tpop(g1,3,14,11,46,[("Retry.after_ms/2",G.TXT,"b")],None,f1,bottom_right=tfoot(("More","K"),("Actions","g.")))
+tpop(g1,3,14,11,46,[("Retry.after_ms/2",G.TXT,"b")],None,f1,bottom_right=tfoot(("Actions","g.")))
 tmode(g1,TH-2,"NORMAL",[(" retry.ex ",G.TXT,"#30313a","b"),(" E 1 ",G.RED,"#3a2328","b")]," 239:32 ")
 g2=tcodegrid(62,TH,dim=True)
 def f2(d):

@@ -291,6 +291,26 @@ defmodule MingaEditor.HoverPopupTest do
     end
   end
 
+  describe "enter_runs_open?/1" do
+    test "is false without an Open action, and while a focused popup's selected link takes Enter" do
+      plain = Builder.new("x", 1, 1)
+      refute HoverPopup.enter_runs_open?(plain)
+      refute HoverPopup.enter_runs_open?(HoverPopup.focus(plain))
+
+      lines = MingaAgent.Markdown.parse("[Guide](https://example.com/guide)")
+
+      focused =
+        "initial"
+        |> Builder.new(1, 1)
+        |> HoverPopup.resolve_code(lines)
+        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0})
+        |> HoverPopup.focus()
+
+      assert HoverPopup.enter_runs_open?(focused)
+      refute HoverPopup.enter_runs_open?(HoverPopup.select_link(focused, :next))
+    end
+  end
+
   describe "open_action_key/1" do
     test "names Enter only where Enter runs the Open action" do
       unfocused =

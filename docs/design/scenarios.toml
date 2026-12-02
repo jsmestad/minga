@@ -860,8 +860,8 @@ status = "designed"
 boards = { macos = "Batch7_hover_code.dc.html", tui = "Batch7_hover_code.dc.html" }
 transient = true
 exits = [
-  { key = "K", click = "More", to = "code.hover.focused" },
   { key = "g.", click = "Actions", to = "minga.act_menu" },
+  { key = "K", click = "", to = "code.hover.focused", keyboard_only = "focuses the hover for copying and links" },
   { key = "esc", click = "move the pointer away", to = "edit.plain" },
 ]
 notes = "A pointer hover stays open while the pointer is inside it. The footer leads to the act menu rather than repeating its actions."

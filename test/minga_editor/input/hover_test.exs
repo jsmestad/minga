@@ -67,6 +67,30 @@ defmodule MingaEditor.Input.HoverTest do
     end
   end
 
+  describe "Enter and the footer's Open key" do
+    test "Enter runs Open exactly when the popup's Open action shows the Enter key" do
+      unfocused =
+        HoverPopup.new("Documentation", 10, 20) |> HoverPopup.with_open_action(:open_messages)
+
+      for popup <- [unfocused, HoverPopup.focus(unfocused)] do
+        state = HoverPopupWorkflow.show(base_state(), popup)
+        runs_open? = HoverPopup.enter_runs_open?(popup)
+
+        assert HoverPopup.open_action_key(popup) == "↩" == runs_open?
+
+        case Hover.handle_key(state, 13, @none) do
+          {:handled, updated} ->
+            assert runs_open?
+            assert updated == HoverPopupWorkflow.activate_open(state)
+
+          {:passthrough, updated} ->
+            refute runs_open?
+            assert Runtime.state(updated.shell_runtime).hover_popup == nil
+        end
+      end
+    end
+  end
+
   describe "handle_key/3 with focused hover" do
     test "j scrolls down" do
       state = state_with_hover(focused: true)
