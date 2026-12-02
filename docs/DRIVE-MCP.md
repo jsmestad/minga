@@ -16,6 +16,8 @@ scripts/minga-drive run test/drive/open_by_target_name.jsonl   # builds, then pr
 
 Because every launch builds, an instance launched after you change Swift or Elixir code runs the changed app, even when the server has been running for a long time. Register the server with `--no-build` only if you rebuild yourself, with `mix swift.build` (see `macos/AGENTS.md`), after each change; otherwise a launch runs whatever was built last.
 
+Relaunching a checkout rebuilds it, so quit the older instances of that checkout first; a build under a running instance replaces the app it runs from.
+
 **Claude Code**
 
 ```bash
@@ -59,7 +61,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
-| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. |
+| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | The window PNG as an image, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position. Files stay in the instance's output folder. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 
