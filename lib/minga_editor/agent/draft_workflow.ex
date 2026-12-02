@@ -1540,7 +1540,12 @@ defmodule MingaEditor.Agent.DraftWorkflow do
     do: UIState.install_queue(ui, QueueSurface.begin_edit(ui.queue, ref))
 
   @spec recall_not_ready(UIState.t(), recall_scope()) :: {term(), UIState.t()}
-  defp recall_not_ready(ui, :all), do: {:recall_not_ready, ui}
+  # A recall that cannot start yet says so only when something is queued. A Session error recalls
+  # the queue on every refusal; with nothing queued it has nothing to report, and the refusal's own
+  # line stays.
+  defp recall_not_ready(ui, :all) do
+    if QueueSurface.empty?(ui.queue), do: {:unchanged, ui}, else: {:recall_not_ready, ui}
+  end
 
   defp recall_not_ready(ui, {:one, _identity}),
     do: {{:queue_recall_refused, :recall_not_ready}, ui}

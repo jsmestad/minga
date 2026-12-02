@@ -362,8 +362,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   defp dispatch(state, %Drawers{}, command, row) when is_map_key(@decisions, command),
     do: answer(state, row, Map.fetch!(@decisions, command))
 
-  defp dispatch(state, %Drawers{}, :tasks_show_diff, row),
-    do: show_for(state, row, :needs_you, {:diff, row}, "This task is not asking anything")
+  defp dispatch(state, %Drawers{}, :tasks_show_diff, row), do: show_diff(state, row)
 
   defp dispatch(state, %Drawers{}, :tasks_output, row),
     do: show_if_task(state, row, {:output, row})
@@ -442,14 +441,17 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   # ── Views ────────────────────────────────────────────────────────────────
 
-  @spec show_for(EditorState.t(), String.t() | nil, Entry.state(), Drawers.view(), String.t()) ::
-          EditorState.t()
-  defp show_for(state, row, wanted, view, refusal) do
+  # A task that waits for you to save a file needs you without asking anything here, so it has no diff.
+  @spec show_diff(EditorState.t(), String.t() | nil) :: EditorState.t()
+  defp show_diff(state, row) do
     case entry(state, row) do
+      %Entry{approval: nil, question: nil} ->
+        NoticeWorkflow.publish(state, "This task is not asking anything")
+
       %Entry{} = entry ->
-        if Entry.state(entry) == wanted,
-          do: show(state, view),
-          else: NoticeWorkflow.publish(state, refusal)
+        if Entry.state(entry) == :needs_you,
+          do: show(state, {:diff, row}),
+          else: NoticeWorkflow.publish(state, "This task is not asking anything")
 
       nil ->
         state

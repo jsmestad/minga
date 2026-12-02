@@ -31,9 +31,10 @@ defmodule MingaEditor.FocusOwner do
   defp modal(_shell_state), do: :none
 
   # The quit confirmation reserves input before the shell's overlay handlers.
-  defp overlay_owner(_tag, _modal, %{session: %{pending_quit: kind}})
-       when kind in [:quit, :quit_all],
-       do: {:editor_view, :prompt, 0}
+  defp overlay_owner(_tag, _modal, %{
+         session: %{pending_quit: %MingaEditor.State.QuitPrompt{generation: generation}}
+       }),
+       do: {:editor_view, :prompt, generation}
 
   # Conflict precedes both inline overlays in Input.overlay_handlers/0.
   defp overlay_owner(:conflict, _modal, _state), do: {:editor_view, :conflict, 0}

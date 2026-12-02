@@ -1131,6 +1131,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp apply_semantic_target(state, %Target{}, :accept, {:prompt, generation, id}),
     do: MingaEditor.PromptUI.activate(state, generation, id)
 
+  defp apply_semantic_target(state, %Target{}, :accept, {:quit_prompt, choice}),
+    do: Commands.execute(state, MingaEditor.State.QuitPrompt.command(choice))
+
   defp apply_semantic_target(state, %Target{} = _target, :accept, {:command_completion, label}) do
     mode_state = CommandState.replace_input(state.workspace.editing.mode_state, label)
 

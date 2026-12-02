@@ -821,7 +821,7 @@ defmodule Minga.Test.EditorCase do
   end
 
   @doc "Returns the pending quit mode (:quit | :quit_all | nil)."
-  @spec pending_quit(editor_ctx()) :: :quit | :quit_all | nil
+  @spec pending_quit(editor_ctx()) :: MingaEditor.State.QuitPrompt.t() | nil
   def pending_quit(%{editor: editor}) do
     get_editor_state(editor).session.pending_quit
   end

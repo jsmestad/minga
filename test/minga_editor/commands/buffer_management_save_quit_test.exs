@@ -16,6 +16,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
   alias MingaEditor.Frontend.Protocol
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Frontend, as: FrontendState
+  alias MingaEditor.State.QuitPrompt
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab.Context, as: TabContext
@@ -69,7 +70,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     refute_received {:shutdown, 0}
   end
 
-  test "confirmed last Agent tab quit waits for a running file tree operation" do
+  test "last Agent tab quit waits for a running file tree operation" do
     ctx = start_editor("")
     file_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
     state = put_inactive_agent_tab(ctx, "Agent")
@@ -90,19 +91,16 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert {:ok, _, :running} = MingaEditor.FileTree.Mutation.schedule(editor_state(ctx), effect)
     assert_receive {:effect_started, :file_tree_busy, worker, []}
 
-    confirm_quit = fn state ->
-      session = MingaEditor.State.Session.request_quit(state.session, :quit)
-      BufferManagement.execute(%{state | session: session}, :confirm_quit_yes)
-    end
+    quit = fn state -> BufferManagement.execute(state, :quit) end
 
-    :sys.replace_state(ctx.editor, confirm_quit)
+    :sys.replace_state(ctx.editor, quit)
     assert notice_message(ctx) =~ "File tree operation in progress"
     assert editor_state(ctx).shell_runtime.state.tab_bar.active_id == agent_tab
     refute_received {:shutdown, 0}
 
     send(worker, {:release_effect, :file_tree_busy})
     assert_receive {:effect_applied, :file_tree_busy, {:completed, []}}
-    :sys.replace_state(ctx.editor, confirm_quit)
+    :sys.replace_state(ctx.editor, quit)
     assert_receive {:shutdown, 0}
   end
 
@@ -199,6 +197,36 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     refute_received {:shutdown, 0}
 
     send(ctx.editor, {:lsp_format_timeout, ref})
+    :sys.get_state(ctx.editor)
+
+    assert_receive {:shutdown, 0}
+    assert File.read!(path) == " editedfile"
+  end
+
+  test "the quit prompt's s formats on save like :w and the native Quit before it saves and quits",
+       %{
+         tmp_dir: root
+       } do
+    path = Path.join(root, "quit-prompt-format.txt")
+    File.write!(path, "file")
+    ctx = start_editor("file", file_path: path)
+    buffer = active_buffer(ctx)
+    client = fake_lsp_client(self())
+    Minga.LSP.SyncServer.put_clients(buffer, [client])
+    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+
+    assert {:ok, _previous} = BufferProcess.set_option(buffer, :format_on_save, true)
+    :ok = Buffer.insert_text(buffer, " edited")
+
+    send_keys_sync(ctx, "<Space>qq")
+    assert %QuitPrompt{origin: :editor, unsaved: 1} = pending_quit(ctx)
+    send_keys_sync(ctx, "s")
+
+    assert_receive {:format_request, ref, _caller}
+    assert File.read!(path) == "file"
+    refute_received {:shutdown, 0}
+
+    send(ctx.editor, {:lsp_response, ref, {:ok, []}})
     :sys.get_state(ctx.editor)
 
     assert_receive {:shutdown, 0}
@@ -514,10 +542,12 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     state = BufferManagement.handle_application_quit_request(state, 11)
     assert state.session.application_quit == {:awaiting_decision, 11}
+    assert %QuitPrompt{origin: {:application, 11}, unsaved: 1} = state.session.pending_quit
     refute_received {:shutdown, 0}
 
-    state = BufferManagement.handle_application_quit_decision(state, 11, :cancel)
+    state = BufferManagement.execute(state, :quit_prompt_cancel)
     assert state.session.application_quit == :idle
+    assert state.session.pending_quit == nil
     assert Buffer.dirty?(buffer)
     assert Buffer.content(buffer) == " changeddraft"
     refute_received {:shutdown, 0}
@@ -541,33 +571,35 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     refute_received {:shutdown, 0}
   end
 
-  test "native quit waits for needs-decision response admission under temporary backpressure" do
+  test "native quit shows the quit prompt only once Needs decision is delivered under backpressure" do
     ctx = start_editor("draft")
     buffer = active_buffer(ctx)
     :ok = Buffer.insert_text(buffer, " changed")
-    port = lifecycle_port(self(), [:unwritable, :accepted])
+    port = lifecycle_port(self(), [:unwritable, :accepted, :accepted])
     state = install_lifecycle_port(editor_state(ctx), port)
 
     state = BufferManagement.handle_application_quit_request(state, 31)
 
     assert state.session.application_quit == {:responding, 31, :inventory, :needs_decision}
-    assert_receive {:lifecycle_attempt, :unwritable, <<0x1A, _::binary>>}
-    refute_received {:shutdown, 0}
 
+    # The prompt waits until the frontend has Needs decision, so no answer can arrive before the request waits for it.
+    assert state.session.pending_quit == nil
+    assert_receive {:lifecycle_attempt, :unwritable, <<0x1A, _::binary>>}
     assert_receive {:retry_application_quit_response, 31, :needs_decision, 1, "", ""}
 
     state =
-      BufferManagement.retry_application_quit_response(
-        state,
-        31,
-        :needs_decision,
-        1,
-        "",
-        ""
-      )
+      BufferManagement.retry_application_quit_response(state, 31, :needs_decision, 1, "", "")
 
     assert state.session.application_quit == {:awaiting_decision, 31}
     assert_receive {:lifecycle_attempt, :accepted, <<0x1A, _::binary>>}
+    assert %QuitPrompt{origin: {:application, 31}} = state.session.pending_quit
+
+    state = BufferManagement.execute(state, :quit_prompt_cancel)
+
+    assert state.session.pending_quit == nil
+    assert state.session.application_quit == :idle
+    assert_receive {:lifecycle_attempt, :accepted, <<0x1A, _::binary>>}
+    assert Buffer.dirty?(buffer)
     refute_received {:shutdown, 0}
   end
 
@@ -597,13 +629,14 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       )
 
     assert state.session.application_quit == {:awaiting_decision, 32}
+    assert %QuitPrompt{origin: {:application, 32}, unsaved: 1} = state.session.pending_quit
 
     assert_receive {:lifecycle_attempt, :accepted,
                     <<0x1A, _payload_size::16, 32::32, 0, _::binary>>}
 
     refute_received {:shutdown, 0}
 
-    state = BufferManagement.handle_application_quit_decision(state, 32, :discard)
+    state = BufferManagement.execute(state, :quit_prompt_discard)
 
     assert state.session.application_quit == {:proceeding, 32}
     assert_received {:shutdown, 0}
@@ -624,7 +657,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert state.session.application_quit == {:awaiting_decision, 38}
     assert_receive {:lifecycle_attempt, :accepted, <<0x1A, _::binary>>}
 
-    state = BufferManagement.handle_application_quit_decision(state, 38, :save)
+    state = BufferManagement.execute(state, :quit_prompt_save)
     assert state.session.application_quit == {:responding, 38, :save, :proceeding}
     assert_receive {:lifecycle_attempt, :unwritable, <<0x1A, _::binary>>}
     refute_received {:shutdown, 0}
@@ -663,7 +696,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     state = BufferManagement.handle_application_quit_request(state, 39)
     assert_receive {:lifecycle_attempt, :accepted, <<0x1A, _::binary>>}
-    state = BufferManagement.handle_application_quit_decision(state, 39, :discard)
+    state = BufferManagement.execute(state, :quit_prompt_discard)
 
     assert state.session.application_quit == {:responding, 39, :discard, :proceeding}
     assert_receive {:lifecycle_attempt, :unwritable, <<0x1A, _::binary>>}
@@ -689,13 +722,15 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert_received {:shutdown, 0}
   end
 
-  test "disconnected transport cancels needs-decision and proceeding without shutdown" do
+  test "disconnected transport cancels without a prompt, and cancels a clean quit, without shutdown" do
     dirty_ctx = start_editor("draft")
     dirty_buffer = active_buffer(dirty_ctx)
     :ok = Buffer.insert_text(dirty_buffer, " changed")
     dirty_state = install_lifecycle_port(editor_state(dirty_ctx), nil)
 
     dirty_state = BufferManagement.handle_application_quit_request(dirty_state, 33)
+    assert dirty_state.session.pending_quit == nil
+    dirty_state = BufferManagement.execute(dirty_state, :quit_prompt_discard)
 
     assert dirty_state.session.application_quit == :idle
     assert state_notice_message(dirty_state) =~ "frontend communication is unavailable"
@@ -969,7 +1004,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     result = BufferManagement.execute(state, :quit_all)
 
-    assert state_notice_message(result) == "Modified buffers exist. Really quit? (y/n)"
+    assert %QuitPrompt{origin: :editor, unsaved: 1, working: []} = result.session.pending_quit
     refute_received {:shutdown, 0}
   end
 
@@ -991,7 +1026,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     state =
       state
       |> BufferManagement.execute(:quit_all)
-      |> BufferManagement.execute(:confirm_quit_yes)
+      |> BufferManagement.execute(:quit_prompt_discard)
 
     assert %EditorState{} = state
 
@@ -1035,6 +1070,183 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     assert %EditorState{} = result
     refute_received {:shutdown, 0}
+  end
+
+  describe "quit prompt" do
+    test "SPC q q, :qa and :q on the last tab quit at once when nothing is at stake" do
+      for command <- [:quit_all, :quit] do
+        ctx = start_editor("clean")
+
+        state = BufferManagement.execute(editor_state(ctx), command)
+
+        assert state.session.pending_quit == nil
+        assert_received {:shutdown, 0}
+      end
+    end
+
+    test ":q with another tab open closes the tab without asking, even with unsaved text", %{
+      tmp_dir: root
+    } do
+      other_path = Path.join(root, "other.txt")
+      File.write!(other_path, "other")
+      ctx = start_editor("draft")
+      :ok = Buffer.insert_text(active_buffer(ctx), " changed")
+      {:ok, other} = BufferProcess.start_link(file_path: other_path)
+      _state = put_inactive_file_tab(ctx, other, "other.txt")
+      tabs_before = length(tab_labels(ctx))
+
+      state = BufferManagement.execute(editor_state(ctx), :quit)
+
+      assert state.session.pending_quit == nil
+      assert length(TabBar.visible_file_tabs(state.shell_runtime.state.tab_bar)) < tabs_before
+      refute_received {:shutdown, 0}
+    end
+
+    test "s saves every unsaved file, then quits", %{tmp_dir: root} do
+      path = Path.join(root, "save.txt")
+      other_path = Path.join(root, "other.txt")
+      File.write!(path, "original")
+      File.write!(other_path, "other")
+      ctx = start_editor("original", file_path: path)
+      :ok = Buffer.insert_text(active_buffer(ctx), "saved ")
+      {:ok, other} = BufferProcess.start_link(file_path: other_path)
+      :ok = Buffer.insert_text(other, "also ")
+      state = put_inactive_file_tab(ctx, other, "other.txt")
+
+      state = BufferManagement.execute(state, :quit_all)
+      assert %QuitPrompt{origin: :editor, unsaved: 2} = state.session.pending_quit
+      refute_received {:shutdown, 0}
+
+      state = MingaEditor.Input.Router.route_key(state, ?s, 0)
+
+      assert state.session.pending_quit == nil
+      assert File.read!(path) == "saved original"
+      assert File.read!(other_path) == "also other"
+      assert_received {:shutdown, 0}
+    end
+
+    test "s cancels the quit and says why when a file cannot be saved" do
+      ctx = start_editor("")
+      send_ex_sync(ctx, "new")
+      :ok = Buffer.insert_text(active_buffer(ctx), "untitled")
+
+      state =
+        editor_state(ctx)
+        |> BufferManagement.execute(:quit_all)
+        |> MingaEditor.Input.Router.route_key(?s, 0)
+
+      assert state.session.pending_quit == nil
+      assert state_notice_message(state) =~ "Quit cancelled:"
+      assert state_notice_message(state) =~ "Use :w <filename> before quitting"
+      assert Buffer.dirty?(active_buffer(ctx))
+      refute_received {:shutdown, 0}
+    end
+
+    test "d drops your unsaved edits and quits", %{tmp_dir: root} do
+      path = Path.join(root, "discard.txt")
+      File.write!(path, "original")
+      ctx = start_editor("original", file_path: path)
+      :ok = Buffer.insert_text(active_buffer(ctx), "dropped ")
+
+      state =
+        editor_state(ctx)
+        |> BufferManagement.execute(:quit)
+        |> MingaEditor.Input.Router.route_key(?d, 0)
+
+      assert state.session.pending_quit == nil
+      assert File.read!(path) == "original"
+      assert_received {:shutdown, 0}
+    end
+
+    test "esc cancels and keeps everything; other keys do nothing", %{tmp_dir: root} do
+      path = Path.join(root, "cancel.txt")
+      File.write!(path, "original")
+      ctx = start_editor("original", file_path: path)
+      buffer = active_buffer(ctx)
+      :ok = Buffer.insert_text(buffer, "kept ")
+
+      state = BufferManagement.execute(editor_state(ctx), :quit_all)
+      prompt = state.session.pending_quit
+
+      for key <- [?y, ?n, ?q, ?x] do
+        assert MingaEditor.Input.Router.route_key(state, key, 0).session.pending_quit == prompt
+      end
+
+      assert MingaEditor.Input.Router.route_key(state, ?s, 0x02).session.pending_quit == prompt
+
+      state = MingaEditor.Input.Router.route_key(state, 27, 0)
+
+      assert state.session.pending_quit == nil
+      assert Buffer.content(buffer) == "kept original"
+      assert Buffer.dirty?(buffer)
+      refute_received {:shutdown, 0}
+    end
+
+    test "each answer is a choice a click resolves, only for the prompt that offered it" do
+      ctx = start_editor("draft")
+      :ok = Buffer.insert_text(active_buffer(ctx), " changed")
+      state = BufferManagement.execute(editor_state(ctx), :quit_all)
+      %QuitPrompt{generation: generation} = state.session.pending_quit
+
+      target = fn generation, id ->
+        %MingaEditor.Target{
+          surface: :command_completion,
+          intent: :accept,
+          generation: generation,
+          item_id: id
+        }
+      end
+
+      assert MingaEditor.FocusOwner.derive(state).generation == generation
+
+      for {id, choice} <- [
+            {"Save all and quit", :save},
+            {"Discard and quit", :discard},
+            {"Cancel", :cancel}
+          ] do
+        assert MingaEditor.Target.resolve(state, target.(generation, id)) ==
+                 {:ok, {:quit_prompt, choice}}
+      end
+
+      assert MingaEditor.Target.resolve(state, target.(generation + 1, "Cancel")) ==
+               {:error, :stale_generation}
+
+      :sys.replace_state(ctx.editor, fn _ -> state end)
+      send(ctx.editor, {:minga_input, {:gui_action, target.(generation + 1, "Discard and quit")}})
+      assert %QuitPrompt{} = pending_quit(ctx)
+
+      send(ctx.editor, {:minga_input, {:gui_action, target.(generation, "Cancel")}})
+      assert pending_quit(ctx) == nil
+      refute_received {:shutdown, 0}
+    end
+
+    test "Minga working asks even with nothing unsaved, and names the task" do
+      ctx = start_editor("clean")
+
+      :sys.replace_state(ctx.editor, fn state ->
+        {tb, workspace} =
+          TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Fix the parser")
+
+        install_tab_bar(state, TabBar.set_workspace_agent_status(tb, workspace.id, :thinking))
+      end)
+
+      state = BufferManagement.execute(editor_state(ctx), :quit_all)
+
+      assert %QuitPrompt{unsaved: 0, working: ["Fix the parser"]} = state.session.pending_quit
+
+      assert QuitPrompt.question(state.session.pending_quit) =~
+               "Minga is working on Fix the parser"
+
+      refute_received {:shutdown, 0}
+
+      native = BufferManagement.handle_application_quit_request(editor_state(ctx), 40)
+
+      assert %QuitPrompt{origin: {:application, 40}, working: ["Fix the parser"]} =
+               native.session.pending_quit
+
+      _state = MingaEditor.Input.Router.route_key(state, ?d, 0)
+      assert_received {:shutdown, 0}
+    end
   end
 
   describe "staged agent edits quit guard" do

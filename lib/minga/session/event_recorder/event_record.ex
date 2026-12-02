@@ -35,6 +35,7 @@ defmodule Minga.Session.EventRecorder.EventRecord do
   @spec encode_source(Minga.Buffer.EditSource.t()) :: String.t()
   def encode_source(:user), do: "user"
   def encode_source(:formatter), do: "formatter"
+  def encode_source(:save_transform), do: "save_transform"
   def encode_source(:unknown), do: "unknown"
 
   def encode_source({:agent, session_pid, tool_call_id}) do

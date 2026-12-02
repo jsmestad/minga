@@ -221,7 +221,7 @@ Use the archive that matches your OS and CPU. The launcher maps `--cookie-file`,
 
 ## Marketing site and staging previews (Cloudflare Workers Static Assets)
 
-The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated by `python3 scripts/check_site_links.py _site --expect-noindex`. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` runs this build and link check on every pull request touching site, docs, assets, or ExDoc configuration, publishes PR previews via `wrangler preview`, and deploys `main` via `wrangler deploy` when repository secrets are available. Forked pull requests skip deployment cleanly while still running the full build and link checks.
+The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assemble into `_site/` via `scripts/build_site.sh` and are validated by `python3 scripts/check_site_links.py _site`, which also fails if anything would stop search engines listing the site: an `X-Robots-Tag: noindex` header in `_headers`, a `robots.txt` that disallows the whole site or lacks the sitemap line, or a `noindex` robots meta tag on a site page. `wrangler.jsonc` configures Cloudflare Workers Static Assets to serve `_site/` directly with `_headers` and `_redirects` support and no Worker runtime script. `.github/workflows/site.yml` runs this build and link check on every pull request touching site, docs, assets, or ExDoc configuration, publishes PR previews via `wrangler preview`, and deploys `main` via `wrangler deploy` when repository secrets are available. Forked pull requests skip deployment cleanly while still running the full build and link checks.
 
 ### One-time Cloudflare Workers setup
 
@@ -231,13 +231,13 @@ Do not connect `getminga/minga` directly to Cloudflare's Git build UI, because C
 2. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions repository secrets on `getminga/minga`.
 3. The first `main` deployment (`wrangler deploy`) creates the `mingacode-site` Worker automatically; no manual dashboard app creation is needed.
 
-Until v0.1.0 launches, Cloudflare Workers deployments stay on `*.workers.dev` with crawler opt-out enforced in `site/_headers` (`X-Robots-Tag: noindex, nofollow`), `site/robots.txt` (`Disallow: /`), and `<meta name="robots" content="noindex, nofollow">` in site HTML. The existing GitHub Pages job in `.github/workflows/ci.yml` keeps serving `https://getminga.github.io/minga/` without interruption during pre-release.
+The site is open to search engines: `site/robots.txt` allows crawling and points at `https://mingacode.dev/sitemap.xml`, and no header or page asks crawlers to skip it. Until the cutover below attaches `mingacode.dev`, Cloudflare Workers deployments are served on `*.workers.dev`. The existing GitHub Pages job in `.github/workflows/ci.yml` keeps serving `https://getminga.github.io/minga/` without interruption during pre-release.
 
 ### v0.1.0 launch cutover checklist (`mingacode.dev`)
 
 Perform this cutover only after explicit v0.1.0 release approval and publication:
 
 1. Attach `mingacode.dev` as the primary custom domain on the `mingacode-site` Worker, configure `mingacode.com` to 301-redirect to `https://mingacode.dev/` (preserving path), and verify TLS issuance on both domains.
-2. Remove `X-Robots-Tag: noindex, nofollow` from `site/_headers`, remove `<meta name="robots" content="noindex, nofollow">` from `site/` HTML pages, update `site/robots.txt` to allow crawling, and drop `--expect-noindex` from `.github/workflows/site.yml`.
+2. Done in #4766: the site no longer asks search engines to skip it, `site/robots.txt` allows crawling and lists the sitemap, and `scripts/check_site_links.py` keeps it that way.
 3. Verify `https://mingacode.dev/`, `https://mingacode.dev/docs/`, and legacy redirects (`/getting-started.html` and `/docs/getting-started.html` -> `/getting-started`) return expected status codes and assets.
 4. Replace the legacy GitHub Pages artifact in `.github/workflows/ci.yml` with a redirect stub pointing `https://getminga.github.io/minga/` to `https://mingacode.dev/docs/`.

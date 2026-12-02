@@ -120,8 +120,9 @@ final class DriverSession {
         case .capture(let path):
             return try await DriverCapture.write(editor: editor, window: try requireWindow(), to: path)
         case .quit:
-            // Reply first; the app quits on a later turn of the main queue.
-            DispatchQueue.main.async { [quit] in quit() }
+            // Reply first; the app quits on a later run loop turn. Not from a main queue block: a quit that waits in
+            // terminateLater for Minga's quit prompt would then block the main queue, and later actions could not answer it.
+            MainRunLoopAction { [quit] in quit() }.enqueue()
             return [:]
         }
     }

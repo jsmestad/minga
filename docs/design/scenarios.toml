@@ -100,7 +100,7 @@ exits = [
   { key = "SPC f f (planned)", click = "Switch file (planned)", to = "files.switcher" },
   { key = "SPC ,", click = "Switch file", to = "files.switcher" },
   { key = "SPC h T", click = "Tutorial", to = "settings.tutorial" },
-  { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
+  { key = "SPC q q (with unsaved files or Minga working)", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
 ]
 notes = "The cold-start scenario for reachability. *home* outside a project lists recent projects, numbered; 1 to 9 open one (restored session when it has one, otherwise its project home). A resting view: q does nothing."
 
@@ -368,7 +368,7 @@ exits = [
   { key = "SPC h l", click = "mode pill › Help › Keystroke history (macOS: also the menu bar)", to = "settings.keystroke_history" },
   { key = "SPC o b", click = "mode pill › Open › BEAM observatory (macOS: also the menu bar)", to = "settings.observatory" },
   { key = "⌘,", click = "Minga › Settings…", to = "settings.panel" },
-  { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
+  { key = "SPC q q (with unsaved files or Minga working)", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
   { key = "]e (with diagnostics in this file)", click = "click an underlined diagnostic", to = "code.diagnostics.in_file" },
   { key = "SPC a S t", click = "mode pill › Minga › Session › Thinking level (macOS: also the menu bar)", to = "minga.thinking_picker" },
   { key = "SPC a S k", click = "mode pill › Minga › Session › Minga's checklist (macOS: also the menu bar)", to = "minga.checklist" },
@@ -1243,6 +1243,24 @@ exits = [
   { key = "esc", click = "", to = "edit.plain", keyboard_only = "q has the click (drawer close); esc is the keyboard twin" },
 ]
 notes = "Rows show one action each by state: r Retry on waiting and failed rows, o Output, i Inspect, ↩ Review on done rows; those exits are listed on minga.tasks.list, where such a row is selected. Closing returns to the file the drawer opened over. This standalone scenario starts in plain editing; the approval journey starts while Minga edits the file. Empty state: see minga.tasks.empty."
+
+[[scenario]]
+id = "minga.tasks.waiting_for_save"
+journey = "minga"
+title = "Tasks drawer with a task waiting for you to save a file"
+surfaces = ["editor", "drawer:tasks", "modeline"]
+states = ["needs_you"]
+frontends = ["macos", "tui"]
+status = "existing-only"
+transient = true
+reached_by = "Minga edits a file whose buffer has your unsaved edits"
+exits = [
+  { key = "x y", click = "Stop › y stop", to = "minga.tasks.list", note = "stopping drops the waiting edit at once; the edit is not made" },
+  { key = "↩ on a task with a conversation in this window", click = "row title", to = "minga.conversation" },
+  { key = "q", click = "drawer close", to = "edit.plain" },
+  { key = "esc", click = "", to = "edit.plain", keyboard_only = "q has the click (drawer close); esc is the keyboard twin" },
+]
+notes = "ADR-0012 decisions 4 and 13. The row says Needs you · Waiting for you to save lib/ledger.ex and the modeline says Needs you, as for an approval, but there is nothing to answer here: the task continues on its own when the file saves (auto-save or :w), so its actions are Open conversation and Stop. The same words are the edit's partial result in the conversation."
 
 [[scenario]]
 id = "minga.review.buffer"

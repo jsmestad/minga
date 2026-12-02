@@ -25,6 +25,8 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
     {"↩", "Open conversation"}
   ]
 
+  @save_wait_actions [{"↩", "Open conversation"}, {"x", "Stop"}]
+
   # Each state offers its one relevant action (docs/design/surfaces.md, "Tasks").
   @state_actions %{
     working: [{"i", "Inspect"}, {"↩", "Open"}],
@@ -217,7 +219,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
       words: fit(Entry.words(entry, now)),
       age: age(now - entry.changed_at),
       detail: detail(state, entry, selected?),
-      actions: actions(state),
+      actions: actions(state, entry),
       selected?: selected?
     }
   end
@@ -269,9 +271,11 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
 
   defp detail(_state, _entry, _selected?), do: []
 
-  @spec actions(Entry.state() | nil) :: [TasksDrawer.hint()]
-  defp actions(:needs_you), do: @approval_actions
-  defp actions(state), do: Map.get(@state_actions, state, [])
+  # A task that waits for you to save a file asks nothing to answer here: you save the file, or stop the task.
+  @spec actions(Entry.state() | nil, Entry.t()) :: [TasksDrawer.hint()]
+  defp actions(:needs_you, %Entry{approval: nil, question: nil}), do: @save_wait_actions
+  defp actions(:needs_you, _entry), do: @approval_actions
+  defp actions(state, _entry), do: Map.get(@state_actions, state, [])
 
   @spec counts(Tasks.t()) :: [TasksDrawer.count()]
   # Needs-you first, like the rows, then the design tokens' state order.

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/generated"
@@ -34,9 +35,14 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		overlays = append(overlays, output)
 	}
 	overlays = append(overlays, m.floatingOverlayLayers()...)
+	indexed := m.colorProfile == colorprofile.ANSI256 || m.colorProfile == colorprofile.ANSI
 	if covers && len(overlays) == 0 && menu == nil && frameFastPath {
-		// Content that fills every cell hides the background layer, so composing the two would only parse and re-encode
-		// the same cells. View runs after every message, and the compositor was most of its cost.
+		// Full-width content hides the background layer. Only indexed color needs to inspect those cells before output.
+		if indexed {
+			canvas := lipgloss.NewCanvas(m.width, m.height)
+			uv.NewStyledString(content).Draw(canvas, canvas.Bounds())
+			content = m.renderFrameCanvas(canvas, indexed)
+		}
 		return content, nil, gutterHitsShown(m.gutterHits, strings.Split(content, "\n"))
 	}
 	layers := append([]*lipgloss.Layer{
@@ -44,7 +50,7 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		lipgloss.NewLayer(content).X(0).Y(0).Z(1),
 	}, overlays...)
 	compositor := lipgloss.NewCompositor(layers...)
-	if menu == nil && len(m.gutterHits) == 0 {
+	if menu == nil && len(m.gutterHits) == 0 && !indexed {
 		return compositor.Render(), layers[2:], nil
 	}
 	if menu != nil {
@@ -52,7 +58,7 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		dimActMenuBackdrop(canvas, m.palette().Text(), m.palette().Role(generated.ColorRoleTextMuted), m.editorBackground())
 		x, y := menu.GetX(), menu.GetY()
 		menu.Draw(canvas, image.Rect(x, y, x+menu.Width(), y+menu.Height()))
-		return canvas.Render(), append(layers[2:], menu), nil
+		return m.renderFrameCanvas(canvas, indexed), append(layers[2:], menu), nil
 	}
 	size := compositor.Bounds().Size()
 	canvas := lipgloss.NewCanvas(size.X, size.Y).Compose(compositor)
@@ -71,7 +77,30 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 			break
 		}
 	}
-	return canvas.Render(), layers[2:], hits
+	return m.renderFrameCanvas(canvas, indexed), layers[2:], hits
+}
+
+func (m Model) renderFrameCanvas(canvas *lipgloss.Canvas, indexed bool) string {
+	if indexed {
+		// Terminal-wide RGB defaults bypass Bubble Tea's cell color profile, and not every terminal accepts them.
+		// Fill missing colors as cell styles so whitespace and text use the same palette, including custom ANSI colors.
+		fg, bg := m.palette().Text(), m.editorBackground()
+		for y := range canvas.Height() {
+			for x := range canvas.Width() {
+				cell := canvas.CellAt(x, y)
+				if cell.Width == 0 {
+					continue
+				}
+				if cell.Style.Bg == nil {
+					cell.Style.Bg = bg
+				}
+				if cell.Style.Fg == nil {
+					cell.Style.Fg = fg
+				}
+			}
+		}
+	}
+	return canvas.Render()
 }
 
 // Tint composed cells instead of replacing them with an opaque layer, toward

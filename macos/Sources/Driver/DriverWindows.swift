@@ -5,7 +5,7 @@ import AppKit
 enum DriverWindowKind: String, Equatable, Sendable {
     /// The editor window itself.
     case editor
-    /// An `NSAlert` shown as a sheet, such as the quit prompt.
+    /// An `NSAlert` shown as a sheet.
     case alert
     /// Any other attached sheet, such as a save panel.
     case sheet

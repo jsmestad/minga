@@ -96,16 +96,6 @@ defmodule Minga.Buffer.MingaWriteTest do
       refute_received {:minga_event, :buffer_saved, _}
     end
 
-    test "refuses while the buffer has your unsaved edits, and writes nothing", ctx do
-      buffer = start_buffer(ctx)
-      user_edit(buffer, {0, 0}, 3, "ONE")
-
-      assert {:error, :unsaved_edits} = mutate(buffer, ctx.path, {:edit, [{"two", "TWO"}]})
-      assert File.read!(ctx.path) == "one\ntwo\nthree\n"
-      assert Buffer.content(buffer) == "ONE\ntwo\nthree\n"
-      assert Buffer.dirty?(buffer)
-    end
-
     test "refuses while the buffer holds recovered text nobody restored or discarded", ctx do
       buffer = start_buffer(ctx)
 

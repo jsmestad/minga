@@ -198,7 +198,7 @@ defmodule MingaEditor.Effects.ExternalFormat do
   end
 
   defp replace_if_current(%ExternalFormatResult{} = result) do
-    Buffer.replace_content_if_version(result.buffer, result.version, result.content, :user)
+    Buffer.replace_content_if_version(result.buffer, result.version, result.content, :formatter)
   catch
     :exit, _reason -> {:error, :not_alive}
   end

@@ -615,7 +615,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var desktopAgentNotifications: DesktopAgentNotifications?
     /// Mirrors the leader keymap into the menu bar (docs/design/surfaces.md, Mouse).
     private var applicationQuitCoordinator: ApplicationQuitCoordinator?
-    private var applicationQuitAlert: NSAlert?
+    /// Set once the editor core approved a quit that AppKit no longer waits for, so the app's own terminate goes through.
+    private var coreApprovedQuit = false
+    private var farewellStarted = false
     private var activeFilePanel: NSSavePanel?
     private var inputRejectionAlert: NSAlert?
     private var coreConnectionIsLive = false
@@ -724,7 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             manager.onNormalExit = { [weak self] in
                 guard let self, self.beamManager?.isShuttingDown != true else { return }
-                NSApp.terminate(nil)
+                self.sayFarewell { NSApp.terminate(nil) }
             }
             manager.start(onStartupFailure: { [weak self] in self?.presentStartupProcessFailure($0) })
             if let input = manager.readHandle, let output = manager.writeHandle {
@@ -814,17 +816,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sendRequest: { [weak self] requestID in
                 self?.encoder?.send(.applicationQuitRequest(requestID: requestID)).wasAccepted ?? false
             },
-            sendDecision: { [weak self] requestID, decision in
-                self?.encoder?.send(.applicationQuitDecision(requestID: requestID, decision: decision.rawValue)).wasAccepted ?? false
+            replyToAppKit: { [weak self] approved in
+                guard approved, let self else {
+                    NSApp.reply(toApplicationShouldTerminate: approved)
+                    return
+                }
+                self.sayFarewell { NSApp.reply(toApplicationShouldTerminate: true) }
             },
-            presentDecision: { [weak self] dirtyCount, completion in
-                self?.presentApplicationQuitDecision(dirtyCount: dirtyCount, completion: completion)
-            },
-            dismissDecision: { [weak self] in
-                self?.dismissApplicationQuitDecision()
-            },
-            replyToAppKit: { approved in
-                NSApp.reply(toApplicationShouldTerminate: approved)
+            quitApplication: { [weak self] in
+                self?.coreApprovedQuit = true
+                guard let self else { return NSApp.terminate(nil) }
+                self.sayFarewell { NSApp.terminate(nil) }
             },
             presentFailure: { [weak self] message in
                 self?.presentApplicationQuitFailure(message)
@@ -840,7 +842,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             retireConnection: { [weak self] in self?.retireProtocolConnection() },
             presentTransportFailure: { [weak self] message in self?.presentTerminalTransportFailure(message: message) },
             presentCoreStopped: { [weak self] in self?.presentEditorCoreStoppedRecovery() },
-            terminateApplication: { NSApp.terminate(nil) }
+            terminateApplication: { [weak self] in
+                guard let self else { return NSApp.terminate(nil) }
+                self.sayFarewell { NSApp.terminate(nil) }
+            }
         )
         self.coreLifecycle = lifecycle
         disp.onApplicationQuitResponse = { [weak lifecycle] response in
@@ -1088,7 +1093,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if coreLifecycle?.startupHasTimedOut == true { return .terminateNow }
+        if coreLifecycle?.startupHasTimedOut == true || coreApprovedQuit { return .terminateNow }
         let coreIsLive = coreConnectionIsLive
             && (beamManager.map { !$0.isShuttingDown && $0.hasLiveProcess } ?? true)
         return ApplicationTerminationPolicy.reply(
@@ -1098,49 +1103,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func presentApplicationQuitDecision(
-        dirtyCount: UInt16,
-        completion: @escaping (ApplicationQuitDecision) -> Void
-    ) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = dirtyCount == 1
-            ? "Save changes before quitting Minga?"
-            : "Save changes in \(dirtyCount) buffers before quitting Minga?"
-        alert.informativeText = "The editor core will save every modified buffer before Minga quits."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Discard")
-        let cancelButton = alert.addButton(withTitle: "Cancel")
-        cancelButton.keyEquivalent = "\u{1b}"
-        applicationQuitAlert = alert
 
-        let resolve: (NSApplication.ModalResponse) -> Void = { [weak self, weak alert] response in
-            if let self, let alert, self.applicationQuitAlert === alert {
-                self.applicationQuitAlert = nil
-            }
-            switch response {
-            case .alertFirstButtonReturn: completion(.save)
-            case .alertSecondButtonReturn: completion(.discard)
-            default: completion(.cancel)
-            }
+    /// The farewell (docs/design/surfaces.md, "Quitting"): after the editor core has quit, the modeline says "Ciao." while the window fades, then `finish` closes the app.
+    /// Reduce Motion keeps the line and skips the fade. The delays use the native run loop so they also run inside AppKit's terminateLater wait.
+    private func sayFarewell(then finish: @escaping @MainActor @Sendable () -> Void) {
+        guard !farewellStarted, let window = editorNSView?.window, window.isVisible else {
+            finish()
+            return
         }
-
-        if let window = editorNSView?.window {
-            alert.beginSheetModal(for: window, completionHandler: resolve)
-        } else {
-            resolve(alert.runModal())
+        farewellStarted = true
+        let statusBar = appState.gui.statusBarState
+        statusBar.message = Voice.farewell
+        statusBar.messageActions = []
+        let fade: TimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.3
+        Self.afterDelay(0.45) {
+            if fade > 0 {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = fade
+                    window.animator().alphaValue = 0
+                }
+            }
+            Self.afterDelay(fade, finish)
         }
     }
 
-    private func dismissApplicationQuitDecision() {
-        guard let alert = applicationQuitAlert else { return }
-        applicationQuitAlert = nil
-
-        if let sheetParent = alert.window.sheetParent {
-            sheetParent.endSheet(alert.window, returnCode: .abort)
-        } else {
-            NSApp.abortModal()
-            alert.window.orderOut(nil)
+    private nonisolated static func afterDelay(_ delay: TimeInterval, _ action: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+            MainRunLoopAction(action).enqueue()
         }
     }
 
@@ -1255,6 +1244,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func configureEditorWindow(_ window: NSWindow) {
+        // The close button quits the way ⌘Q does, so the editor core's quit prompt shows in this window instead of after it has closed.
+        if let closeButton = window.standardWindowButton(.closeButton) {
+            closeButton.target = NSApp
+            closeButton.action = #selector(NSApplication.terminate(_:))
+        }
         guard appState.usesDevelopmentProfile, profileEditorWindow !== window else { return }
         profileEditorWindow = window
         window.isRestorable = false

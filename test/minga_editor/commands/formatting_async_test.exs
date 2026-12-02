@@ -66,6 +66,9 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
     {new_state, outcome} = ExternalFormat.apply(state, Outcome.completed(request, result))
 
     assert Buffer.content(buffer) == "HELLO WORLD\n"
+
+    # Recorded under its own source, so a reject can tell it from your typing (ADR-0012 decision 11).
+    assert Minga.Buffer.Process.last_undo_source(buffer) == :formatter
     assert feedback(new_state).message == "Formatted"
     assert feedback(new_state).status == :success
     assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(new_state) == nil
@@ -271,7 +274,7 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
     buffer =
       spawn(fn ->
         receive do
-          {:"$gen_call", from, {:replace_content_if_version, 0, "FORMATTED\n", :user}} ->
+          {:"$gen_call", from, {:replace_content_if_version, 0, "FORMATTED\n", :formatter}} ->
             GenServer.reply(from, {:ok, 1})
         end
       end)
@@ -326,7 +329,8 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
 
     assert_receive {:trace, ^task_pid, :send,
                     {:"$gen_call", {_from, _tag},
-                     {:replace_content_if_version, ^version, "FORMATTED\n", :user}}, ^buffer},
+                     {:replace_content_if_version, ^version, "FORMATTED\n", :formatter}},
+                    ^buffer},
                    @effect_timeout
 
     insert_tag = make_ref()
@@ -345,6 +349,9 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
     assert feedback(new_state).status == :success
     assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(new_state) == nil
     assert match?({:completed, _result}, outcome.value)
+    # The format is its own undo step, apart from the typing that followed it.
+    assert :ok = Buffer.undo(buffer)
+    assert Buffer.content(buffer) == "FORMATTED\n"
     assert :ok = Buffer.undo(buffer)
     assert Buffer.content(buffer) == "hello world\n"
   end

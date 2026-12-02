@@ -23,7 +23,7 @@ runs:
     # Restore compiler results only. Build and link fresh apps, bundles and test plans.
     - name: Restore Xcode compiler results
       id: compiler-cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/swift-compiler-cas
         key: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode-build }}-${{ hashFiles('macos/**', '!macos/DerivedData/**', '!macos/Minga.xcodeproj/**', 'docs/protocol_schema.toml') }}
@@ -52,34 +52,12 @@ runs:
       shell: bash
       run: scripts/check_macos_release_optimization
 
-    - name: Build
-      env:
-        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+    - name: Build BEAM for native helper tests
+      id: native-helper-beam
       shell: bash
       run: |
-        cd macos
-        TIMEFORMAT='[timing] Packaged IPC native app build: %3Rs'
-        time xcodebuild build \
-          -scheme Minga \
-          -configuration Debug \
-          -derivedDataPath DerivedData \
-          -showBuildTimingSummary \
-          CODE_SIGNING_ALLOWED=NO || exit $?
-
-    - name: Test real packaged IPC helper against BEAM server
-      shell: bash
-      run: |
-        set -euo pipefail
-        HELPER="$PWD/macos/DerivedData/Build/Products/Debug/Minga.app/Contents/Resources/bin/minga-ipc"
-        test -x "$HELPER"
-        "$HELPER" nonce | grep -E '^[0-9a-f-]{36}$'
-        export MINGA_IPC_HELPER="$HELPER"
-        TIMEFORMAT='[timing] Packaged IPC BEAM build: %3Rs'
-        time MIX_ENV=test mix compile || exit $?
-        TIMEFORMAT='[timing] Packaged IPC execution: %3Rs'
-        time MIX_ENV=test mix test --no-compile \
-          test/macos/native_ipc_helper_integration_test.exs \
-          --include macos_ipc_helper || exit $?
+        TIMEFORMAT='[timing] Native helper BEAM build: %3Rs'
+        time env MIX_ENV=test mix compile || exit $?
 
     - uses: mlugg/setup-zig@v2
       with:
@@ -110,6 +88,7 @@ runs:
     # Timing, inverse mutations, and a second warm run live in swift-evidence.yml.
     # The canonical unit runner still executes all Metal and production-view regressions here.
     - name: Test native units and Metal conformance
+      id: native-units
       env:
         XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
       shell: bash
@@ -123,6 +102,37 @@ runs:
         overwrite: ${{ github.run_attempt != '1' }}
         path: macos-unit-evidence/
         if-no-files-found: error
+
+    # MingaUnitTests already builds and signs the shipping app with its packaged helper.
+    - name: Build the packaged IPC app when native units did not pass
+      id: ipc-app-fallback
+      if: ${{ !cancelled() && steps.native-helper-beam.outcome == 'success' && steps.native-units.outcome != 'success' }}
+      env:
+        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+      shell: bash
+      run: |
+        cd macos || exit
+        TIMEFORMAT='[timing] Packaged IPC fallback app build: %3Rs'
+        time xcodebuild build \
+          -scheme Minga \
+          -configuration Debug \
+          -derivedDataPath DerivedData \
+          -showBuildTimingSummary \
+          CODE_SIGNING_ALLOWED=NO || exit $?
+
+    - name: Test real packaged IPC helper against BEAM server
+      if: ${{ !cancelled() && (steps.native-units.outcome == 'success' || steps.ipc-app-fallback.outcome == 'success') }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        HELPER="$PWD/macos/DerivedData/Build/Products/Debug/Minga.app/Contents/Resources/bin/minga-ipc"
+        test -x "$HELPER"
+        "$HELPER" nonce | grep -E '^[0-9a-f-]{36}$'
+        export MINGA_IPC_HELPER="$HELPER"
+        TIMEFORMAT='[timing] Packaged IPC execution: %3Rs'
+        time env MIX_ENV=test mix test --no-compile \
+          test/macos/native_ipc_helper_integration_test.exs \
+          --include macos_ipc_helper || exit $?
 
     - name: Prove recovery generation policy reaches native commits
       if: inputs.recovery == 'true'
@@ -142,7 +152,7 @@ runs:
 
     - name: Save Xcode compiler results
       if: steps.compiler-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/swift-compiler-cas
         key: ${{ steps.compiler-cache.outputs.cache-primary-key }}

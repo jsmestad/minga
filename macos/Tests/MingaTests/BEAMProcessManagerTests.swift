@@ -390,8 +390,6 @@ struct BEAMProcessManagerTerminationTests {
         var recoveryPresented = false
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}
@@ -420,8 +418,6 @@ struct BEAMProcessManagerTerminationTests {
         var replies: [Bool] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}

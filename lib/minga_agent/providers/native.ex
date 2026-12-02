@@ -3136,12 +3136,27 @@ defmodule MingaAgent.Providers.Native do
 
   @spec tool_context_with_call_metadata(ToolContext.t(), map(), pid(), Request.t()) ::
           ToolContext.t()
-  defp tool_context_with_call_metadata(
-         %ToolContext{} = context,
-         %{name: "shell"} = tool_call,
-         provider_pid,
-         request
-       ) do
+  defp tool_context_with_call_metadata(%ToolContext{} = context, tool_call, provider_pid, request) do
+    # A file edit that waits for the user to save shows it as the call's partial result (ADR-0012, decision 4).
+    save_wait_callback = fn path, buffer ->
+      send_agent_event(provider_pid, request, %Event.ToolWaitingForSave{
+        tool_call_id: tool_call.id,
+        name: tool_call.name,
+        path: path,
+        buffer: buffer
+      })
+    end
+
+    metadata =
+      context.metadata
+      |> Map.put(:save_wait_callback, save_wait_callback)
+      |> put_shell_output_callback(tool_call, provider_pid, request)
+
+    %{context | metadata: metadata}
+  end
+
+  @spec put_shell_output_callback(map(), map(), pid(), Request.t()) :: map()
+  defp put_shell_output_callback(metadata, %{name: "shell"} = tool_call, provider_pid, request) do
     shell_output_callback = fn chunk ->
       send_agent_event(provider_pid, request, %Event.ToolUpdate{
         tool_call_id: tool_call.id,
@@ -3150,19 +3165,10 @@ defmodule MingaAgent.Providers.Native do
       })
     end
 
-    %{
-      context
-      | metadata: Map.put(context.metadata, :shell_output_callback, shell_output_callback)
-    }
+    Map.put(metadata, :shell_output_callback, shell_output_callback)
   end
 
-  defp tool_context_with_call_metadata(
-         %ToolContext{} = context,
-         _tool_call,
-         _provider_pid,
-         _request
-       ),
-       do: context
+  defp put_shell_output_callback(metadata, _tool_call, _provider_pid, _request), do: metadata
 
   # One ordinary read must leave Apple room for the rest of a read-then-edit turn.
   @apple_tool_result_bytes 2_048

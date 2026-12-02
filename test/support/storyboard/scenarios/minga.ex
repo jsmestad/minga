@@ -310,7 +310,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Entry.built("minga.tasks.needs_you",
         start: [tasks: @asking_tasks],
         reach: "1 SPC a a",
-        recognize: &tasks_selected?(&1, :needs_you),
+        recognize: &(tasks_selected?(&1, :needs_you) and not tasks_waiting_for_save?(&1)),
         checks: [
           Check.new(
             "the drawer has the keyboard and lists needs-you first",
@@ -322,6 +322,23 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           ),
           Check.new("subagents sit beneath their task as a tree", &assert_tasks_tree/1),
           Check.new("the header counts each state", &assert_tasks_counts/1),
+          Check.new("the modeline says Needs you", &assert_state(&1, :modeline, :needs_you))
+        ]
+      ),
+      Entry.built("minga.tasks.waiting_for_save",
+        start: [tasks: [{"Record refunds in the ledger", :waiting_for_save}]],
+        reach: "1 SPC a a",
+        recognize: &tasks_waiting_for_save?/1,
+        checks: [
+          Check.new("the drawer has the keyboard", &assert_tasks_drawer/1),
+          Check.new("the task needs you and says which file to save", fn model ->
+            selected = Minga.RenderModel.UI.TasksDrawer.selected(model.ui.tasks_drawer)
+
+            assert %{state: :needs_you, words: words, actions: actions} = selected
+            assert words =~ "Waiting for you to save lib/ledger.ex"
+            assert actions == [{"↩", "Open conversation"}, {"x", "Stop"}]
+            model
+          end),
           Check.new("the modeline says Needs you", &assert_state(&1, :modeline, :needs_you))
         ]
       ),
@@ -766,6 +783,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       %{state: ^state} -> true
       _other -> false
     end
+  end
+
+  @doc "True when the tasks drawer's selected task needs you because an edit waits for you to save a file."
+  @spec tasks_waiting_for_save?(Model.t()) :: boolean()
+  def tasks_waiting_for_save?(%Model{} = model) do
+    tasks_selected?(model, :needs_you) and
+      Minga.RenderModel.UI.TasksDrawer.selected(model.ui.tasks_drawer).words =~
+        "Waiting for you to save"
   end
 
   @doc "True when the drawer lists at least one task, none needs you, and the selected one is not working."

@@ -48,12 +48,14 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   @enforce_keys @fields
   # Drawer and project home models are derived from editor-owned state at capture time.
+  # The quit prompt rides beside them so the minibuffer can show it.
   defstruct @fields ++
               [
                 home_tasks: [],
                 tasks_drawer: nil,
                 diagnostics_drawer: nil,
-                output_drawer: nil
+                output_drawer: nil,
+                quit_prompt: nil
               ]
 
   @type t :: %__MODULE__{
@@ -91,7 +93,8 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           home_tasks: [MingaEditor.State.Launchpad.task()],
           tasks_drawer: Minga.RenderModel.UI.TasksDrawer.t() | nil,
           diagnostics_drawer: Minga.RenderModel.UI.DiagnosticsDrawer.t() | nil,
-          output_drawer: OutputDrawer.t() | nil
+          output_drawer: OutputDrawer.t() | nil,
+          quit_prompt: MingaEditor.State.QuitPrompt.t() | nil
         }
 
   @spec from_editor_state(EditorState.t()) :: t()
@@ -135,7 +138,8 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       home_tasks: home_tasks(state),
       tasks_drawer: tasks_drawer(state, focus_owner.surface == :tasks),
       diagnostics_drawer: diagnostics_drawer(state, focus_owner.surface == :diagnostics),
-      output_drawer: output_drawer(state)
+      output_drawer: output_drawer(state),
+      quit_prompt: state.session.pending_quit
     }
   end
 

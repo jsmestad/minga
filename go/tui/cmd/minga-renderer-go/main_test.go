@@ -252,6 +252,15 @@ func TestRendererRestoresTerminalOnEveryExitPath(t *testing.T) {
 			if !bytes.Contains(output[enter:], []byte(ansi.ShowCursor)) {
 				t.Fatalf("%s left the cursor hidden: %q", path, output)
 			}
+			// Only the BEAM's orderly quit says goodbye, and it says it after the restore so it stays in the scrollback.
+			restored := enter + bytes.Index(output[enter:], []byte(ansi.ResetModeAltScreenSaveCursor))
+			farewell := bytes.Index(output, []byte(generated.VoiceFarewell))
+			switch {
+			case path == "renderer_shutdown" && farewell < restored:
+				t.Fatalf("renderer_shutdown did not print %q after restoring the terminal: %q", generated.VoiceFarewell, output)
+			case path != "renderer_shutdown" && farewell >= 0:
+				t.Fatalf("%s printed the farewell: %q", path, output)
+			}
 		})
 	}
 }
@@ -313,6 +322,7 @@ func runExitPathHelper(path string) {
 		if err != nil {
 			fail(err)
 		}
+		sayFarewell(tty, model)
 	case <-time.After(10 * time.Second):
 		fail(fmt.Errorf("session did not end after %s", path))
 	}

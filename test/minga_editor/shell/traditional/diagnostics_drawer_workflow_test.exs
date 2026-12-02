@@ -105,17 +105,22 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflowTest do
   end
 
   test "a queued row click cannot leave the quit confirmation or move the cursor", ctx do
-    confirming = Commands.execute(ctx.opened, :quit)
-    assert confirming.session.pending_quit == :quit
+    prompt = MingaEditor.State.QuitPrompt.at_stake(:editor, 1, [])
+
+    confirming = %{
+      ctx.opened
+      | session: MingaEditor.State.Session.request_quit(ctx.opened.session, prompt)
+    }
+
     assert FocusOwner.derive(confirming).surface == :prompt
 
     after_click = DiagnosticsDrawerWorkflow.click(confirming, ctx.offer, {:visit, ctx.row})
 
     assert Buffer.cursor(ctx.buffer) == {0, 0}
-    assert after_click.session.pending_quit == :quit
+    assert after_click.session.pending_quit == prompt
     assert FrameIntent.from_editor_state(after_click).diagnostics_drawer.offer == ctx.offer
 
-    canceled = Router.route_key(after_click, ?n, 0)
+    canceled = Router.route_key(after_click, 27, 0)
     assert FocusOwner.derive(canceled).surface == :diagnostics
   end
 

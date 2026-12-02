@@ -457,18 +457,23 @@ defmodule MingaAgent.Tools do
           {:ok, String.t() | MingaAgent.Tool.FileMutationResult.t()} | {:error, String.t()}
   defp mutate_file(context, args, operation) do
     path = resolve_and_validate_path!(context.project_root, args["path"])
+    shown = Path.relative_to(path, context.project_root)
 
     expected =
       if args["expected_revision"] == "absent", do: :absent, else: args["expected_revision"]
 
-    case ToolRouter.conditional_mutate(context.router_context, path, expected, operation) do
+    on_wait = fn buffer -> report_save_wait(context, shown, buffer) end
+
+    case ToolRouter.conditional_mutate(context.router_context, path, expected, operation,
+           on_wait: on_wait
+         ) do
       {:ok, %Minga.Buffer.FileMutation.Receipt{} = receipt} ->
         text =
           maybe_append_diagnostics(
             path,
             append_workspace_context(
               context.router_context,
-              "committed one atomic file mutation to #{path}"
+              committed_text(path, shown, operation, receipt)
             )
           )
 
@@ -481,12 +486,61 @@ defmodule MingaAgent.Tools do
         end
 
       {:error, reason} ->
-        {:error, mutation_refusal(path, operation, reason)}
+        {:error, mutation_refusal(path, shown, operation, reason)}
     end
   end
 
-  @spec mutation_refusal(String.t(), Minga.Buffer.FileMutation.operation(), term()) :: String.t()
-  defp mutation_refusal(path, operation, reason) do
+  # The wait for your save is the tool call's partial result, which you see; Minga sees only the final result
+  # (ADR-0012, decisions 4 and 13).
+  @spec report_save_wait(Context.t(), String.t(), pid()) :: :ok
+  defp report_save_wait(context, shown, buffer) do
+    case Map.get(context.metadata, :save_wait_callback) do
+      callback when is_function(callback, 2) -> callback.(shown, buffer)
+      nil -> :ok
+    end
+
+    :ok
+  end
+
+  @spec committed_text(
+          String.t(),
+          String.t(),
+          Minga.Buffer.FileMutation.operation(),
+          Minga.Buffer.FileMutation.Receipt.t()
+        ) :: String.t()
+  defp committed_text(_path, shown, :delete, %{waited?: true}),
+    do: "Waited for the user to save #{shown}, then deleted it."
+
+  defp committed_text(_path, shown, _operation, %{waited?: true}),
+    do: "Waited for the user to save #{shown}, then made the edit."
+
+  defp committed_text(path, _shown, _operation, _receipt),
+    do: "committed one atomic file mutation to #{path}"
+
+  # How a wait for the user's save ended without the edit (ADR-0012, decision 13).
+  @spec wait_refusal(
+          String.t(),
+          :changed_while_waiting | :stopped_while_waiting | :buffer_stopped
+        ) ::
+          String.t()
+  defp wait_refusal(shown, :changed_while_waiting),
+    do:
+      "#{shown} changed while you waited for the user to save it, so your edit was not made. Read the file again before editing it."
+
+  defp wait_refusal(shown, :stopped_while_waiting),
+    do: "Stopped while waiting for the user to save #{shown}; the edit was not made."
+
+  defp wait_refusal(shown, :buffer_stopped),
+    do:
+      "#{shown} was closed while you waited for the user to save it, so your edit was not made. Read the file again before editing it."
+
+  @spec mutation_refusal(String.t(), String.t(), Minga.Buffer.FileMutation.operation(), term()) ::
+          String.t()
+  defp mutation_refusal(_path, shown, _operation, reason)
+       when reason in [:changed_while_waiting, :stopped_while_waiting, :buffer_stopped],
+       do: wait_refusal(shown, reason)
+
+  defp mutation_refusal(path, _shown, operation, reason) do
     case reason do
       :stale_revision ->
         "stale revision for #{path}; read the file again"
@@ -496,9 +550,6 @@ defmodule MingaAgent.Tools do
 
       :recovered_unsaved_text ->
         "#{path} has recovered unsaved text the user has not restored or discarded. Your edit was not made. Ask the user to restore or discard it with SPC q u."
-
-      :unsaved_edits ->
-        "#{path} has unsaved edits from the user. Your edit was not made. Ask the user to save the file, then read it again."
 
       :file_changed ->
         "#{path} changed on disk while your edit was being written, so it was not made. Read the file again before editing it."
