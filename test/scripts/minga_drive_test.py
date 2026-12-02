@@ -1,10 +1,13 @@
 import importlib.machinery
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
+import time
 import unittest
 
 
@@ -166,6 +169,135 @@ class CheckoutLaunchTest(unittest.TestCase):
         self.assertEqual((driven.project / "mix.exs").read_text(), "from the other checkout")
         driven.stop(force=True)
 
+
+class TeardownTest(unittest.TestCase):
+    """Stopping an instance ends the app it launched, even when the app outlives the BEAM and ignores the quit request and SIGTERM."""
+
+    # A stand-in for `bin/lib/minga-mac`: it starts an "app" that answers the driver socket and, once the app is asked to quit, exits like a core that vanished mid-quit.
+    LAUNCHER = textwrap.dedent("""\
+        #!{python}
+        import os, subprocess, sys, time
+        app = subprocess.Popen([{python!r}, {app!r}, {quitting!r}], start_new_session={app_own_session})
+        open({record!r}, "w").write(str(app.pid))
+        while {leader_exits} and not os.path.exists({quitting!r}):
+            time.sleep(0.05)
+        sys.exit(0) if {leader_exits} else app.wait()
+        """)
+    # The "app": accepts the driver socket, says ok to quit without quitting, and ignores SIGTERM like an app stuck on a modal alert.
+    APP = textwrap.dedent("""\
+        import json, os, signal, socket, sys, time
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(os.environ["MINGA_DRIVER_SOCKET"])
+        server.listen(1)
+        connection, _ = server.accept()
+        reader = connection.makefile("r")
+        for line in reader:
+            if json.loads(line).get("action") == "quit":
+                open(sys.argv[1], "w").close()
+            connection.sendall((json.dumps({{"ok": True}}) + "\\n").encode())
+        time.sleep(600)
+        """)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "checkout"
+        (self.root / "bin" / "lib").mkdir(parents=True)
+        self.record = self.base / "app.pid"
+
+    def launcher(self, app_own_session, leader_exits):
+        app = self.base / "app.py"
+        if not app.exists():
+            app.write_text(self.APP.format())
+        launcher = self.root / "bin" / "lib" / "minga-mac"
+        launcher.write_text(self.LAUNCHER.format(python=sys.executable, app=str(app), record=str(self.record), quitting=str(self.base / "quitting"),
+                                                 app_own_session=app_own_session, leader_exits=leader_exits))
+        launcher.chmod(0o700)
+
+    def driven(self):
+        driven = drive.Driven(self.base / "workspace", self.base / "out", 10, self.root)
+        driven.QUIT_GRACE = 0.5
+        driven.TERM_GRACE = 0.5
+        # The stub answers every request with ok, so the first frame and the quit both look done.
+        driven.start({})
+        app = int(self.record.read_text())
+        self.addCleanup(self.kill, app)
+        return driven, app
+
+    @staticmethod
+    def kill(pid):
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+
+    @staticmethod
+    def exists(pid):
+        return subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+
+    def assert_ends(self, driven, app, force=False):
+        start = time.monotonic()
+        driven.stop(force=force)
+        self.assertFalse(self.exists(app), "the app outlived stop")
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertFalse(driven.workspace.exists())
+
+    def test_an_app_outside_the_launchers_group_is_found_from_the_socket_and_killed(self):
+        self.launcher(app_own_session=True, leader_exits=True)
+        driven, app = self.driven()
+        self.assertEqual(driven.app.pid, app)
+        self.assert_ends(driven, app)
+
+    def test_an_app_left_in_the_group_after_its_leader_exits_is_swept(self):
+        self.launcher(app_own_session=False, leader_exits=True)
+        driven, app = self.driven()
+        # Without the socket's pid or the environment scan, only the group sweep can reach the app.
+        driven.app = None
+        original = drive.processes_with_env
+        drive.processes_with_env = lambda name, value: []
+        self.addCleanup(setattr, drive, "processes_with_env", original)
+        self.assert_ends(driven, app)
+
+    def test_force_and_repeated_stops_end_the_app_once(self):
+        self.launcher(app_own_session=True, leader_exits=False)
+        driven, app = self.driven()
+        stoppers = [threading.Thread(target=driven.stop, kwargs={"force": True}) for _ in range(3)]
+        for stopper in stoppers:
+            stopper.start()
+        for stopper in stoppers:
+            stopper.join()
+        self.assertFalse(self.exists(app))
+        driven.stop()
+
+    def test_an_app_stopped_before_it_connects_is_found_by_its_environment(self):
+        self.launcher(app_own_session=True, leader_exits=False)
+        (self.base / "app.py").write_text("import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(600)\n")
+        driven = drive.Driven(self.base / "workspace", self.base / "out", 30, self.root)
+        driven.TERM_GRACE = 0.5
+        failures = []
+        starter = threading.Thread(target=lambda: self.capture_failure(driven.start, failures))
+        starter.start()
+        self.assertTrue(drive.wait_until(lambda: self.record.exists() and self.record.read_text(), 10))
+        app = int(self.record.read_text())
+        self.addCleanup(self.kill, app)
+        self.assert_ends(driven, app, force=True)
+        starter.join()
+        self.assertEqual(len(failures), 1)
+
+    @staticmethod
+    def capture_failure(function, failures):
+        try:
+            function({})
+        except Exception as error:  # noqa: BLE001
+            failures.append(error)
+
+    def test_a_reused_pid_is_never_signalled(self):
+        app = drive.AppProcess(os.getpid())
+        app.started = "a different process"
+        self.assertFalse(app.alive())
+        app.signal(9)
 
 if __name__ == "__main__":
     unittest.main()

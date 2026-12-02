@@ -32,6 +32,7 @@ import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -373,9 +374,14 @@ class Driven:
         self.log = None
         self.quit_sent = False
         self.stopped = False
+        # The app's own process: the BEAM starts it as its frontend, so it is not the launcher, and it can outlive the BEAM.
+        self.app = None
         self.lock = threading.Lock()
         # Orders start's Popen against stop, so an instance stopped mid-launch never starts a process nobody stops.
         self.life = threading.Lock()
+        # Lets one caller tear the instance down while any other caller waits for that to finish.
+        self.teardown = threading.Lock()
+        self.ended = False
 
     def start(self, launch):
         """Builds the project copy, starts the instance and waits for its first frame, then sizes the window when launch gives a width and height. Returns the first frame's reply."""
@@ -413,6 +419,8 @@ class Driven:
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
             )
         self.connection = self._connect()
+        # The process on the other end of the driver socket is the app, so its pid comes from the socket rather than a guess.
+        self.app = AppProcess.of_peer(self.connection)
         self.reader = self.connection.makefile("r")
         first = self.send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
         if not first.get("ok"):
@@ -460,11 +468,18 @@ class Driven:
         return self.process is not None and self.process.poll() is None
 
     def stop(self, force=False):
-        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs."""
+        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs.
+
+        The launcher (`mix minga`, the BEAM) and the app are separate processes, and the app can outlive the BEAM, so stop ends both: it asks the app to quit, waits up to QUIT_GRACE seconds for every process to exit, then sends SIGTERM and, after TERM_GRACE seconds, SIGKILL to the app and to the launcher's whole process group, which it sweeps even after the launcher itself has exited."""
         with self.life:
             self.stopped = True
-        if force and self.running():
-            os.killpg(self.process.pid, signal.SIGTERM)
+        with self.teardown:
+            if self.ended:
+                return
+            self._end(force)
+            self.ended = True
+
+    def _end(self, force):
         if not force and self.connection is not None and not self.quit_sent and self.running():
             try:
                 self.send({"action": "quit"}, 10)
@@ -474,15 +489,7 @@ class Driven:
             self.connection.close()
             self.connection = None
         if self.process is not None:
-            try:
-                self.process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGTERM)
-                try:
-                    self.process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                    self.process.wait()
+            self._end_processes(0 if force else self.QUIT_GRACE)
         for handle in (self.transcript, self.log):
             if handle is not None:
                 handle.close()
@@ -494,6 +501,33 @@ class Driven:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(log, target)
         shutil.rmtree(self.workspace, ignore_errors=True)
+
+    QUIT_GRACE = 20
+    TERM_GRACE = 5
+
+    def _strays(self):
+        """The instance's processes outside the launcher's process group that are still running: the app, which the BEAM starts in a session of its own, and anything else carrying this instance's driver socket in its environment. The environment finds an app that never connected, such as one stopped mid-launch."""
+        found = {self.app.pid: self.app} if self.app is not None else {}
+        for pid in processes_with_env("MINGA_DRIVER_SOCKET", str(self.socket_path)):
+            found.setdefault(pid, AppProcess(pid))
+        return [app for app in found.values() if app.alive()]
+
+    def _alive(self):
+        """Whether any process of the instance is still running: the launcher, its process group or a stray."""
+        self.process.poll()
+        return self.process.returncode is None or group_alive(self.process.pid) or bool(self._strays())
+
+    def _end_processes(self, grace):
+        if wait_until(lambda: not self._alive(), grace):
+            return
+        for signum, wait in ((signal.SIGTERM, self.TERM_GRACE), (signal.SIGKILL, self.TERM_GRACE)):
+            for stray in self._strays():
+                stray.signal(signum)
+            signal_group(self.process.pid, signum)
+            if wait_until(lambda: not self._alive(), wait):
+                return
+        self.process.poll()
+        print(f"minga-drive: instance in {self.workspace} still has a process after SIGKILL", file=sys.stderr)
 
     def _connect(self):
         deadline = time.monotonic() + self.timeout
@@ -509,6 +543,93 @@ class Driven:
                     connection.close()
             time.sleep(0.1)
         raise TimeoutError(f"no driver socket after {self.timeout:.0f} s")
+
+
+class AppProcess:
+    """A process the driver did not start itself, identified by pid and start time so a reused pid is never signalled."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.started = process_start(pid)
+
+    @classmethod
+    def of_peer(cls, connection):
+        """The process on the other end of a connected Unix socket, or None when the system does not say."""
+        try:
+            if sys.platform == "darwin":
+                # LOCAL_PEERPID (0x002) at level SOL_LOCAL (0).
+                pid = connection.getsockopt(0, 0x002)
+            else:
+                # SO_PEERCRED's struct ucred starts with the pid.
+                pid = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+        except (OSError, AttributeError):
+            return None
+        app = cls(pid) if pid > 0 else None
+        return app if app is not None and app.started is not None else None
+
+    def alive(self):
+        return self.started is not None and process_start(self.pid) == self.started
+
+    def signal(self, signum):
+        if self.alive():
+            try:
+                os.kill(self.pid, signum)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def process_start(pid):
+    """When process `pid` started, as `ps` reports it, or None when there is no such process."""
+    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
+
+
+def processes_with_env(name, value):
+    """The pids of this user's processes whose environment sets `name` to `value`. macOS's `ps` shows the environment of processes the user owns, except platform binaries, which is enough for the app and the BEAM; Linux has /proc."""
+    token = f"{name}={value}"
+    pids = []
+    if sys.platform != "darwin":
+        for environ in Path("/proc").glob("[0-9]*/environ"):
+            try:
+                if token.encode() in environ.read_bytes().split(b"\0"):
+                    pids.append(int(environ.parent.name))
+            except OSError:
+                pass
+    else:
+        result = subprocess.run(["ps", "-xwwE", "-o", "pid=,command="], capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            pid, _, rest = line.strip().partition(" ")
+            if pid.isdigit() and token in rest.split():
+                pids.append(int(pid))
+    return [pid for pid in pids if pid != os.getpid()]
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def signal_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def wait_until(condition, seconds):
+    """Polls `condition` until it holds or `seconds` pass; returns whether it held."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if condition():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
 
 
 # ── Scripts ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -583,8 +704,17 @@ def run_script(path, instances, out_root, timeout):
         start = time.monotonic()
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                thread.join()
+        except BaseException:
+            # Ctrl-C, SIGTERM or SIGHUP: end every instance now, so no app outlives the runner, then let the runs finish.
+            stoppers = [threading.Thread(target=run.driven.stop, kwargs={"force": True}) for run in runs]
+            for stopper in stoppers:
+                stopper.start()
+            for thread in stoppers + threads:
+                thread.join()
+            raise
         elapsed = time.monotonic() - start
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
@@ -938,15 +1068,20 @@ class McpServer:
         shutil.rmtree(self.workspace, ignore_errors=True)
 
 
+def install_exit_signals():
+    """Turns SIGTERM and SIGHUP into SystemExit in the main thread, so the exit paths that stop instances run."""
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+
+
 def serve_mcp(args):
     out = (args.out or ROOT / "tmp" / "drive" / f"mcp-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
     server = McpServer(out, args.timeout, build_first=not args.no_build)
 
-    def stop(signum, frame):
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    install_exit_signals()
     try:
         server.serve(sys.stdin, sys.stdout)
     except KeyboardInterrupt:
@@ -983,9 +1118,13 @@ def main(argv):
     except (OSError, ScriptError) as error:
         print(f"minga-drive: {error}", file=sys.stderr)
         return 2
+    install_exit_signals()
     ok = True
-    for script in args.scripts:
-        ok = run_script(script, args.instances, args.out.resolve(), args.timeout) and ok
+    try:
+        for script in args.scripts:
+            ok = run_script(script, args.instances, args.out.resolve(), args.timeout) and ok
+    except KeyboardInterrupt:
+        return 130
     return 0 if ok else 1
 
 
