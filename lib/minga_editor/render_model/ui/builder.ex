@@ -36,6 +36,10 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.RenderModel.UI.ThemeBuilder
   alias MingaEditor.RenderModel.UI.WhichKeyBuilder
   alias MingaEditor.RenderModel.UI.WorkspacesBuilder
+  alias MingaEditor.Renderer.RenderWindow
+  alias MingaEditor.State.Windows
+  alias MingaEditor.UI.Popup.Active, as: PopupActive
+  alias MingaEditor.Window
   alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.UI.WhichKey.Counts, as: WhichKeyCounts
   alias MingaEditor.State.FileTree, as: FileTreeState
@@ -154,8 +158,10 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   defp build_focus_owner(%Context{intent: %{frame: %{focus_owner: owner}}}), do: owner
 
   @spec active_buffer_path(Context.t()) :: String.t() | nil
-  defp active_buffer_path(%Context{workspace: %{buffers: %{active: buf}}}) when is_pid(buf) do
-    Buffer.file_path(buf)
+  defp active_buffer_path(%Context{workspace: %{buffers: %{active: buf}}, windows: windows})
+       when is_pid(buf) do
+    Buffer.file_path(buf) ||
+      popup_origin_path(Windows.active_struct(windows), windows.map, map_size(windows.map))
   rescue
     _ -> nil
   catch
@@ -163,6 +169,29 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   end
 
   defp active_buffer_path(_ctx), do: nil
+
+  # A generated page does not replace the file breadcrumb. Follow the opener rather than whichever split is first.
+  @spec popup_origin_path(
+          RenderWindow.t() | nil,
+          %{Window.id() => RenderWindow.t()},
+          non_neg_integer()
+        ) ::
+          String.t() | nil
+  defp popup_origin_path(
+         %RenderWindow{popup_meta: %PopupActive{previous_active: id}},
+         windows,
+         hops
+       )
+       when hops > 0 do
+    with %RenderWindow{content: content} = origin <- Map.get(windows, id),
+         buf when is_pid(buf) <- Window.Content.buffer_pid(content) do
+      Buffer.file_path(buf) || popup_origin_path(origin, windows, hops - 1)
+    else
+      _ -> nil
+    end
+  end
+
+  defp popup_origin_path(_window, _windows, _hops), do: nil
 
   defp file_tree_root(%Context{workspace: %{file_tree: %FileTreeState{} = file_tree}}),
     do: file_tree |> FileTreeState.tree() |> file_tree_tree_root()
