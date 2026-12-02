@@ -1,0 +1,18 @@
+# #4666: a 1,000-event trackpad scroll sent with no pacing must leave the window running, at the end of the file and back at the top.
+# A frontend that falls behind reading output is back-pressure; the editor must not restart the window (frontend_output_transport_failure).
+{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "config": ["set :lsp_auto_start, false"], "width": 1000, "height": 700}
+{"action": "key", "keys": "gg"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "top"}
+{"action": "assert", "capture": "top", "that": "topLine", "op": "==", "value": 0}
+{"action": "scroll", "lines": 1000, "intervalMs": 0}
+{"action": "waitFrame"}
+{"action": "capture", "name": "bottom"}
+{"action": "assert", "capture": "bottom", "that": "showsLastLine"}
+{"action": "assert", "capture": "bottom", "that": "showsEnd"}
+{"action": "assert", "capture": "bottom", "that": "rowsMatchFile"}
+{"action": "scroll", "lines": -1000, "intervalMs": 0}
+{"action": "waitFrame"}
+{"action": "capture", "name": "back"}
+{"action": "assert", "capture": "back", "that": "topLine", "op": "==", "value": 0}
+{"action": "assert", "capture": "back", "that": "rowsMatchFile"}
