@@ -244,6 +244,16 @@ defmodule Minga.Project do
           {Root.t(), WorkspaceSnapshot.activation_id(), [String.t()]} | nil
   def recent_file_candidates(server), do: GenServer.call(server, :recent_file_candidates)
 
+  @doc """
+  Returns the current project's recently opened files with the time of each one's last visit (relative path and Unix seconds, most recent first).
+
+  A file whose visit time is not known has `nil`.
+  """
+  @spec recent_visits(GenServer.server()) :: [{String.t(), non_neg_integer() | nil}]
+  def recent_visits(server \\ __MODULE__) do
+    GenServer.call(server, :recent_visits)
+  end
+
   @doc "Returns frecency scores for files in the current project (relative path => score)."
   @spec frecency_scores(GenServer.server()) :: %{String.t() => non_neg_integer()}
   def frecency_scores(server \\ __MODULE__) do
@@ -387,6 +397,22 @@ defmodule Minga.Project do
   end
 
   def handle_call(:recent_file_candidates, _from, state), do: {:reply, nil, state}
+
+  def handle_call(:recent_visits, _from, %{workspace: nil} = state) do
+    {:reply, [], state}
+  end
+
+  def handle_call(:recent_visits, _from, state) do
+    root = workspace_path(state.workspace)
+    accesses = Map.get(state.frecency_events, root, %{})
+
+    visits =
+      for path <- Map.get(state.recent_files, root, []) do
+        {path, accesses |> Map.get(path, []) |> List.first()}
+      end
+
+    {:reply, visits, state}
+  end
 
   def handle_call(:frecency_scores, _from, %{workspace: nil} = state) do
     {:reply, %{}, state}

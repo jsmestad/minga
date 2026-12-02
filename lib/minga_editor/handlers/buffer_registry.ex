@@ -453,6 +453,87 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     if conversation_in_front?(state), do: nil, else: find_buffer_by_path(state, path)
   end
 
+  @doc """
+  Shows the file at `abs_path` in the focused window of the current tab, without creating or switching tabs.
+
+  This is how a file opens into a split: the tab keeps its windows, and the focused one shows the file. A file that has no buffer yet gets one.
+  """
+  @spec open_path_in_focused_window(state(), String.t()) :: state()
+  def open_path_in_focused_window(state, abs_path) do
+    case file_tab_for_path_in_active_workspace(state, abs_path) do
+      %Tab{} = tab ->
+        open_tab_buffer_in_active_window(state, tab, abs_path)
+
+      nil ->
+        case Commands.start_buffer(abs_path, state.interaction.options_server,
+               events_registry: state.extension_surfaces.events_registry
+             ) do
+          {:ok, pid} ->
+            register_buffer_in_active_window(state, pid, abs_path)
+
+          {:error, :binary_file} ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "Cannot open binary file: #{Path.basename(abs_path)}"
+            )
+
+          {:error, _reason} ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "Could not open #{abs_path}"
+            )
+        end
+    end
+  end
+
+  @spec open_tab_buffer_in_active_window(state(), Tab.t(), String.t()) :: state()
+  defp open_tab_buffer_in_active_window(state, tab, abs_path) do
+    case tab_active_buffer(tab) do
+      pid when is_pid(pid) ->
+        show_buffer_in_active_window(state, pid)
+
+      nil ->
+        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Could not open #{abs_path}")
+    end
+  end
+
+  @spec show_buffer_in_active_window(state(), pid()) :: state()
+  defp show_buffer_in_active_window(state, pid) when is_pid(pid) do
+    buffers =
+      case Enum.find_index(state.workspace.buffers.list, &(&1 == pid)) do
+        nil -> Buffers.add(state.workspace.buffers, pid)
+        idx -> Buffers.switch_to(state.workspace.buffers, idx)
+      end
+
+    MingaEditor.BufferActivation.activate(state, buffers, notify_shell?: false)
+  end
+
+  @spec tab_active_buffer(Tab.t()) :: pid() | nil
+  defp tab_active_buffer(%Tab{context: context}) when is_map(context) do
+    case TabContext.to_workspace_map(context) do
+      %{buffers: %Buffers{active: pid}} when is_pid(pid) -> pid
+      _ -> nil
+    end
+  end
+
+  @spec register_buffer_in_active_window(state(), pid(), String.t()) :: state()
+  defp register_buffer_in_active_window(state, buffer_pid, file_path) do
+    buffers = Buffers.add(state.workspace.buffers, buffer_pid)
+
+    state =
+      state
+      |> MingaEditor.BufferActivation.activate(buffers, notify_shell?: false)
+      |> monitor_buffer(buffer_pid)
+
+    Minga.Log.info(:editor, "Opened: #{file_path}")
+
+    if state.frontend.backend != :headless do
+      Process.send_after(self(), :request_code_lens_and_inlay_hints, 800)
+    end
+
+    state
+  end
+
   @doc "Returns the first live local buffer whose path matches."
   @spec find_buffer_by_path(state() | map(), String.t()) :: pid() | nil
   def find_buffer_by_path(%{workspace: %{buffers: %{list: buffers}}}, file_path) do

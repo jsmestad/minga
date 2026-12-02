@@ -208,8 +208,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .fileTreeDrop(let sourcePaths, _, let targetID, _, let targetPath, _, _, _):
             return fileTreeDropPayloadError(sourcePaths: sourcePaths, targetId: targetID, targetPath: targetPath)
                 .map(OutboundActionRejection.invalidPayload)
-        case .sidebarAction(let sidebarID, let kind, let action):
-            return firstOversizedString(in: [sidebarID, kind, action], limit: Int(UInt16.max))
         case .extensionAction(let extensionID, let action, _):
             return firstOversizedString(in: [extensionID, action], limit: Int(UInt16.max))
         case .systemWillUnmount(let volumePath):
@@ -438,7 +436,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .fileTreeRefresh: encodeFileTreeRefresh()
         case .semanticItemActivate(let surface, let intent, let generation, let itemID): encodeSemanticItemActivate(surface: surface, intent: intent, generation: generation, itemID: itemID)
         case .togglePanel(let panel): encodeTogglePanel(panel: panel)
-        case .sidebarAction(let sidebarID, let kind, let action): encodeSidebarAction(sidebarId: sidebarID, kind: kind, action: action)
         case .extensionAction(let extensionID, let action, let payload): encodeExtensionAction(extensionID: extensionID, action: action, payload: payload)
         case .newTab: encodeNewTab()
         case .systemWillSleep: encodeSystemWillSleep()
@@ -1169,15 +1166,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[0] = OP_GUI_ACTION
         buf[1] = GUI_ACTION_TOGGLE_PANEL
         buf[2] = panel
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: sidebar_action. Layout: opcode(1) + action_type(1) + id + kind + action.
-    private func encodeSidebarAction(sidebarId: String, kind: String, action: String) {
-        var buf = Data([OP_GUI_ACTION, GUI_ACTION_SIDEBAR_ACTION])
-        appendString16(&buf, sidebarId)
-        appendString16(&buf, kind)
-        appendString16(&buf, action)
         writeFrame(buf)
     }
 

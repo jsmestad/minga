@@ -109,7 +109,6 @@ enum DriverTargets {
 
     /// Container identifiers that name the surface of the elements inside them.
     static let surfaces: [String: String] = [
-        "activity-bar": "activitybar",
         "file-tree": "filetree",
         "sidebar": "sidebar",
         "workspace-header": "workspace",

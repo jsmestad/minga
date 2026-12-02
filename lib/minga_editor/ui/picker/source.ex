@@ -142,7 +142,7 @@ defmodule MingaEditor.UI.Picker.Source do
   @doc """
   Whether selecting an item shows it in the focused window, as switching buffers does.
 
-  Defaults to `false`. When `true`, the picker binds `⌃V` to open the highlighted item in a vertical split: the picker closes, the window splits, `on_select/2` shows the item in the focused window, and the other window keeps what it showed. A source whose selection opens a new tab must not set it, or the split would stay behind in the old tab.
+  Defaults to `false`. When `true`, the picker binds `⌃V` to open the highlighted item in a vertical split: the picker closes, the window splits, `on_open_split/2` (or `on_select/2` without it) shows the item in the focused window, and the other window keeps what it showed. A source whose selection opens a new tab must not set it, or the split would stay behind in the old tab.
   """
   @callback opens_in_window?() :: boolean()
 
@@ -200,7 +200,23 @@ defmodule MingaEditor.UI.Picker.Source do
   """
   @callback empty(Empty.request()) :: Empty.t() | nil
 
+  @doc """
+  The absolute path of the file an item stands for, so `⌃T` can pin or unpin it. `nil` for a row that is not a file.
+
+  A source without this callback has nothing to pin.
+  """
+  @callback pin_path(Picker.item()) :: String.t() | nil
+
+  @doc """
+  Shows the item in the focused window of the current tab, after `⌃V` has split the window.
+
+  A source implements it when its `on_select/2` would open the item somewhere else, such as a new tab. Without it, `⌃V` calls `on_select/2`.
+  """
+  @callback on_open_split(Picker.item(), MingaEditor.State.t()) :: MingaEditor.State.t()
+
   @optional_callbacks [
+    pin_path: 1,
+    on_open_split: 2,
     on_cancel: 1,
     preview?: 0,
     live_preview?: 0,
@@ -320,6 +336,29 @@ defmodule MingaEditor.UI.Picker.Source do
     if offers_next_steps?(module) do
       invoke_value(module, :empty, [request], source, &(is_nil(&1) or is_struct(&1, Empty)), nil)
     end
+  end
+
+  @doc "Returns whether a source has files to pin, so the picker binds `⌃T` (`pin_path/1`)."
+  @spec pins?(module()) :: boolean()
+  def pins?(module), do: exported?(module, :pin_path, 1)
+
+  @doc "Returns the path `⌃T` pins for an item, or nil when the source or the row has no file to pin."
+  @spec pin_path(module(), Picker.item()) :: String.t() | nil
+  def pin_path(module, item) do
+    if exported?(module, :pin_path, 1), do: module.pin_path(item)
+  end
+
+  @doc "Shows an item in the window `⌃V` split: the source's `on_open_split/2`, or `on_select/2` for a source without one."
+  @spec on_open_split(
+          module(),
+          Picker.item(),
+          MingaEditor.State.t(),
+          ContributionCleanup.contribution_source() | nil
+        ) :: MingaEditor.State.t()
+  def on_open_split(module, item, state, source \\ nil) do
+    if exported?(module, :on_open_split, 2),
+      do: module.on_open_split(item, state),
+      else: on_select(module, item, state, source)
   end
 
   @doc "Returns whether a source completes the highlighted item into the query."

@@ -130,6 +130,7 @@ defmodule MingaEditor.Input.WhichKeyMouseTest do
   test "when its picker closes without a key, the picker's keys close with it" do
     ctx = start_editor("hello")
     send_gui_action(ctx, {:execute_command, "buffer_list"})
+    await_picker_fetch(ctx)
     send_gui_action(ctx, {:execute_command, "which_key_open"})
     assert shown_path(ctx) == "Picker"
 

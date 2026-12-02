@@ -864,6 +864,10 @@ func DecodePickerItem(data []byte, offset int, windowEnd int) (PickerItem, int, 
 	if err != nil {
 		return PickerItem{}, offset, err
 	}
+	subgroup, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PickerItem{}, offset, err
+	}
 	return PickerItem{
 		IconColor:      iconColor,
 		Flags:          flags,
@@ -875,6 +879,7 @@ func DecodePickerItem(data []byte, offset int, windowEnd int) (PickerItem, int, 
 		Status:         status,
 		StatusTone:     statusTone,
 		Group:          group,
+		Subgroup:       subgroup,
 	}, pos, nil
 }
 

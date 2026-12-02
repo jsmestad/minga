@@ -31,7 +31,9 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFileTreeTest do
   } do
     ctx = focused_tree_editor(dir)
 
-    send_keys_sync(ctx, "<SPC>ff")
+    # Queue all three keys before the editor reads the first: the space opens a 200 ms retract window,
+    # and a key that arrives after it (a slow test process) would find the space already real.
+    send_keys_async(ctx, "<SPC>ff")
 
     assert picker_open?(ctx)
     assert buffer_content(ctx) == "focus"

@@ -265,6 +265,9 @@ public struct PickerOverlay: View {
                                 if let header = Self.sectionHeader(state.items, at: item.id) {
                                     PickerSectionHeader(title: header)
                                 }
+                                if let subheader = Self.subgroupHeader(state.items, at: item.id) {
+                                    PickerSubgroupHeader(title: subheader)
+                                }
                                 Button {
                                     activate(item)
                                 } label: {
@@ -347,6 +350,21 @@ public struct PickerOverlay: View {
         item.stacksDescription ? stackedItemHeight : itemHeight
     }
 
+    /// The subgroup to name in a sub-header above `items[index]`, or nil. A sub-header goes above an item whose subgroup is not empty and differs from the previous item's, or whose group changed.
+    static func subgroupHeader(_ items: [PickerItem], at index: Int) -> String? {
+        guard items.indices.contains(index) else { return nil }
+        let item = items[index]
+        if item.subgroup.isEmpty { return nil }
+        if index > 0 && items[index - 1].group == item.group && items[index - 1].subgroup == item.subgroup { return nil }
+        return item.subgroup
+    }
+
+    /// The height of the headers drawn above `items[index]`: its section header, its subgroup sub-header, both or neither.
+    static func headerHeight(_ items: [PickerItem], at index: Int) -> CGFloat {
+        (sectionHeader(items, at: index) == nil ? 0 : sectionHeaderHeight)
+            + (subgroupHeader(items, at: index) == nil ? 0 : sectionHeaderHeight)
+    }
+
     /// The group to name in a section header above `items[index]`, or nil. A header goes above an item whose group is not empty and differs from the previous item's.
     static func sectionHeader(_ items: [PickerItem], at index: Int) -> String? {
         guard index >= 0, index < items.count else { return nil }
@@ -407,17 +425,14 @@ public struct PickerOverlay: View {
 
     /// The height one row takes in the list, with the section header drawn above it.
     private static func rowCost(_ items: [PickerItem], at index: Int) -> CGFloat {
-        rowHeight(items[index]) + (sectionHeader(items, at: index) == nil ? 0 : sectionHeaderHeight)
+        rowHeight(items[index]) + headerHeight(items, at: index)
     }
 
     /// The unclipped height of every row and section header, which bounds the scrolling list.
     static func listContentHeight(_ items: [PickerItem]) -> CGFloat {
         var height: CGFloat = 0
         for index in items.indices {
-            height += rowHeight(items[index])
-            if sectionHeader(items, at: index) != nil {
-                height += sectionHeaderHeight
-            }
+            height += rowHeight(items[index]) + headerHeight(items, at: index)
         }
         return height
     }
@@ -495,6 +510,30 @@ private struct PickerSectionHeader: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Spacing.md)
+        .padding(.top, Spacing.xs)
+        .frame(height: PickerOverlay.sectionHeaderHeight, alignment: .bottomLeading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A non-selectable row that names a sub-section inside the section above it, such as one Minga task's files under Changed. It is quieter than a section header: regular weight and indented.
+private struct PickerSubgroupHeader: View {
+    let title: String
+
+    @Environment(\.themeColors) private var theme
+
+    var body: some View {
+        HStack(spacing: Spacing.sm) {
+            Text(title)
+                .font(Typography.font(.small))
+                .foregroundStyle(theme.popupFg.opacity(0.5))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Spacing.md + Spacing.lg)
+        .padding(.trailing, Spacing.md)
         .padding(.top, Spacing.xs)
         .frame(height: PickerOverlay.sectionHeaderHeight, alignment: .bottomLeading)
         .accessibilityElement(children: .combine)

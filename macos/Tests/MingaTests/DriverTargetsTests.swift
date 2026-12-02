@@ -11,12 +11,12 @@ import Testing
 struct DriverTargetsTests {
     private static let bounds = CGRect(x: 0, y: 0, width: 1000, height: 700)
 
-    /// 0 window root, 1 activity bar, 2 its Files button, 3 a file tree row, 4 a picker item, 5 and 6 two buttons with one label, 7 a panel covering the row's centre, 8 the picker item's inner label.
+    /// 0 window root, 1 sidebar, 2 its Refresh button, 3 a file tree row, 4 a picker item, 5 and 6 two buttons with one label, 7 a panel covering the row's centre, 8 the picker item's inner label.
     private func nodes() -> [DriverNode] {
         [
             DriverNode(parent: nil, role: "AXGroup", label: "", frame: Self.bounds),
-            DriverNode(parent: 0, role: "AXGroup", label: "", identifier: "activity-bar", frame: CGRect(x: 0, y: 40, width: 32, height: 600)),
-            DriverNode(parent: 1, role: "AXButton", label: "File Tree", identifier: "folder", frame: CGRect(x: 2, y: 44, width: 28, height: 28)),
+            DriverNode(parent: 0, role: "AXGroup", label: "", identifier: "sidebar", frame: CGRect(x: 0, y: 40, width: 32, height: 600)),
+            DriverNode(parent: 1, role: "AXButton", label: "Refresh", identifier: "refresh", frame: CGRect(x: 2, y: 44, width: 28, height: 28)),
             DriverNode(parent: 0, role: "AXButton", label: "Folder: ledger", identifier: "filetree-row-lib/ledger",
                        frame: CGRect(x: 32, y: 62, width: 240, height: 22)),
             DriverNode(parent: 0, role: "AXButton", label: "project_search.ex", identifier: "picker-choice-23-2",
@@ -41,7 +41,7 @@ struct DriverTargetsTests {
         let listed = targets()
         #expect(try target("filetree/row:lib/ledger", in: listed).frame == CGRect(x: 32, y: 62, width: 240, height: 22))
         #expect(try target("picker/item:project_search.ex", in: listed).node == 4)
-        #expect(try target("activitybar/button:File Tree", in: listed).node == 2)
+        #expect(try target("sidebar/button:Refresh", in: listed).node == 2)
         // The picker item's own inner button is part of the item, not a second target.
         #expect(listed.filter { $0.label == "project_search.ex" }.count == 1)
     }
