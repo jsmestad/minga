@@ -71,6 +71,18 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			continue
 		}
 		hasGeometry = true
+		if label := m.windowLabelRect(window); label.Width > 0 {
+			// Align the ink to the committed text column. The whole reserved row
+			// (including this gutter-width inset) remains a focus target.
+			col := max(label.X, m.layout.grid.X+int(window.Geometry.TextRect.Col))
+			width := label.Width - (col - label.X)
+			if width > 0 {
+				row := label.Y - m.layout.body.Y
+				line := m.renderWindowLabel(window.FileIdentity, width)
+				segmentsByRow[row] = append(segmentsByRow[row], semanticLineSegment{col: col - m.layout.body.X, text: line})
+				maxRow = max(maxRow, row+1)
+			}
+		}
 		rendered := m.renderWindowRowsWithHits(window, m.layout.body.X+placement.col, m.layout.body.Y+placement.row, gutterHits)
 		for rowOffset, line := range rendered {
 			row := placement.row + rowOffset
@@ -102,11 +114,10 @@ type semanticLineSegment struct {
 }
 
 type semanticWindowPlacement struct {
-	row     int
-	col     int
-	wireCol int
-	width   int
-	height  int
+	row    int
+	col    int
+	width  int
+	height int
 }
 
 func composeSemanticLine(segments []semanticLineSegment) string {
@@ -123,8 +134,7 @@ func composeSemanticLine(segments []semanticLineSegment) string {
 	return builder.String()
 }
 
-// Pane rectangles use primary-grid columns. Translate them before composing
-// their rows beside the local sidebar.
+// Pane rectangles use grid-local coordinates. Clip them to the visible body.
 func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticWindowPlacement, bool) {
 	if !window.GeometrySet {
 		return semanticWindowPlacement{}, false
@@ -136,28 +146,9 @@ func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticW
 	if rect == (protocol.Rect{}) {
 		return semanticWindowPlacement{}, false
 	}
-	wireCol := int(rect.Col)
-	col, width := m.semanticBodyColumns(wireCol, int(rect.Width))
-	return semanticWindowPlacement{
-		row:     int(rect.Row),
-		col:     col,
-		wireCol: wireCol,
-		width:   width,
-		height:  int(rect.Height),
-	}, true
-}
-
-func (m Model) semanticBodyColumns(col, width int) (int, int) {
-	left := m.layout.body.X
-	if col >= left {
-		return col - left, width
-	}
-	// Keep the local offset of a pane that starts behind the sidebar. Where
-	// it fits, stop at the authored edge so it cannot push the next pane.
-	if width > left {
-		width -= left
-	}
-	return col, width
+	screen := m.layout.body.screenRect(rect)
+	row, col := int(rect.Row), int(rect.Col)
+	return semanticWindowPlacement{row: row, col: col, width: screen.Width, height: screen.Height}, true
 }
 
 func (m Model) leftChromeWidth(sidebar *protocol.Sidebar, hasMetadata bool) int {
@@ -277,11 +268,15 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		cursor.row = uint32(store.shownLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
+	if width == 0 || height == 0 {
+		return nil
+	}
 	sourceStart := m.presentationSourceStart(window, height)
 	width, margin, sb := m.windowRowComposition(window, width, height, sourceStart)
 	gutterWidth := gutterRenderWidth(gutter)
 	hasSidebar := m.layout.body.X > 0
-	clipGutter := hasSidebar && gutterWidth >= width
+	contentWidth := m.windowTextWidth(width, gutter)
+	clipGutter := contentWidth == 0
 	blankMargin, marginPrefix := "", ""
 	if margin > 0 && !sb.active {
 		blankMargin = lipgloss.NewStyle().Background(m.editorBackground()).Render(strings.Repeat(" ", margin))
@@ -315,7 +310,6 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			m.renderWork.decorationVisits++
 		}
 	}
-	contentWidth := windowTextWidth(width, gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
 	resident := m.windowResident(window)
 	// sourceStart and overscanBefore are visible ranks; each painted row also carries its store index.
@@ -604,15 +598,9 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 func (m Model) windowRenderDimensions(window protocol.WindowContent, hasGutter bool, gutter protocol.Gutter) (width int, height int) {
 	height = m.windowVisibleRowCount(window)
 	availableRows := m.bodyHeight()
-	width = m.width
+	width = m.layout.body.Width
 	if placement, ok := m.semanticWindowPlacement(window); ok {
-		if placement.width > 0 {
-			width = placement.width
-		}
-		if placement.height > 0 {
-			availableRows = max(availableRows-placement.row, 0)
-			height = placement.height
-		}
+		return placement.width, placement.height
 	} else if window.GeometrySet && window.Geometry.ViewportRows > 0 {
 		height = int(window.Geometry.ViewportRows)
 	} else if hasGutter && gutter.ContentHeight > 0 {
@@ -644,8 +632,12 @@ func (m Model) windowRowComposition(window protocol.WindowContent, paneWidth, vi
 	return paneWidth - margin, margin, sb
 }
 
-func windowTextWidth(rowWidth int, gutter protocol.Gutter) int {
-	return max(rowWidth-gutterRenderWidth(gutter), 1)
+func (m Model) windowTextWidth(rowWidth int, gutter protocol.Gutter) int {
+	width := rowWidth - gutterRenderWidth(gutter)
+	if m.layout.body.X > 0 {
+		return max(width, 0)
+	}
+	return max(width, 1)
 }
 
 func presentationVisibleRows(window protocol.WindowContent) int {
@@ -774,9 +766,6 @@ func (m Model) renderRow(window protocol.WindowContent, row protocol.WindowRow, 
 
 func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow, sourceRowIndex int, contentRowIndex int, width int, cursorline bool, cursorlineBG uint32, hover []protocol.DocumentHighlight, diagnostic string) string {
 	base := m.editorStyle().Width(width)
-	if window.ID == protocol.AgentPromptWindowID {
-		base = base.Background(m.palette().AgentInputSurface())
-	}
 	if cursorline && cursorlineBG != 0 {
 		base = base.Background(lipgloss.Color(fmt.Sprintf("#%06X", cursorlineBG)))
 	}
@@ -795,9 +784,6 @@ func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow
 		}
 		span := spanAt(row.Spans, uint16(col))
 		style := m.styleForEditorSpan(span)
-		if window.ID == protocol.AgentPromptWindowID && span.BG == 0 {
-			style = style.Background(m.palette().AgentInputSurface())
-		}
 		if cursorline && span.BG == 0 && cursorlineBG != 0 {
 			style = style.Background(lipgloss.Color(fmt.Sprintf("#%06X", cursorlineBG)))
 		}
@@ -1090,27 +1076,27 @@ func (m Model) withSplitSeparators(lines []string) []string {
 	if splits.Color != 0 {
 		style = style.Foreground(lipgloss.Color(fmt.Sprintf("#%06X", splits.Color)))
 	}
+	verticalCell, horizontalCell := style.Render("│"), style.Render("─")
 	for _, vertical := range splits.Verticals {
 		startRow, endRow := int(vertical.StartRow), int(vertical.EndRow)
-		col := int(vertical.Col) - m.layout.body.X
-		if col < 0 {
+		col := int(vertical.Col)
+		if col >= m.layout.body.Width {
 			continue
 		}
 		for row := max(startRow, 0); row <= endRow && row < len(out); row++ {
 			out[row] = extendVisibleWidth(out[row], col+1)
-			out[row] = replaceVisibleCell(out[row], col, style.Render("│"))
+			out[row] = replaceVisibleCell(out[row], col, verticalCell)
 		}
 	}
 	for _, horizontal := range splits.Horizontals {
-		row, col := int(horizontal.Row), int(horizontal.Col)-m.layout.body.X
-		if row >= len(out) {
+		row, col := int(horizontal.Row), int(horizontal.Col)
+		if row >= len(out) || col >= m.layout.body.Width {
 			continue
 		}
-		text := horizontalSeparatorText(int(horizontal.Width), horizontal.Filename)
-		for offset, part := range splitGraphemes(text) {
-			partWidth := max(displayWidth(part), 1)
-			out[row] = extendVisibleWidth(out[row], col+offset+partWidth)
-			out[row] = replaceVisibleCell(out[row], col+offset, style.Render(part))
+		end := min(col+int(horizontal.Width), m.layout.body.Width)
+		out[row] = extendVisibleWidth(out[row], end)
+		for cell := col; cell < end; cell++ {
+			out[row] = replaceVisibleCell(out[row], cell, horizontalCell)
 		}
 	}
 	return out
@@ -1194,30 +1180,6 @@ func ansiSequenceEnd(value string, start int) int {
 		return len(value)
 	}
 	return min(start+2, len(value))
-}
-
-func horizontalSeparatorText(width int, filename string) string {
-	if width <= 0 {
-		return ""
-	}
-	line := strings.Repeat("─", width)
-	label := strings.TrimSpace(filename)
-	if label == "" || width < 4 {
-		return line
-	}
-	label = "╴" + label + "╶"
-	if displayWidth(label) > width {
-		label = fit(label, width)
-	}
-	start := max((width-displayWidth(label))/2, 0)
-	parts := splitGraphemes(line)
-	for offset, part := range splitGraphemes(label) {
-		if start+offset >= len(parts) {
-			break
-		}
-		parts[start+offset] = part
-	}
-	return strings.Join(parts, "")
 }
 
 func splitGraphemes(value string) []string {

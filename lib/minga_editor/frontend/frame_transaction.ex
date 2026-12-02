@@ -24,7 +24,7 @@ defmodule MingaEditor.Frontend.FrameTransaction do
     Opcodes.gui_file_location_action()
   ]
 
-  @retired_frame_body_opcodes [0x12, 0x13, 0x14, 0x1A]
+  @retired_frame_body_opcodes [0x12, 0x13, 0x14, 0x1A, 0x88]
 
   @type frame_seq :: non_neg_integer()
   @type state :: :outside | {:inside, frame_seq()}

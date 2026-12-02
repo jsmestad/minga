@@ -517,6 +517,26 @@ defmodule MingaEditor.MouseTest do
       assert {:split, :vertical, _left, _right, 0} = state.workspace.windows.tree
       assert state.workspace.editing.mode == :normal
     end
+
+    test "dragging a horizontal divider moves the next pane label with its content" do
+      {state, _buffer} = start_mouse_state("hello world", width: 80, height: 24)
+      state = Movement.execute(state, :split_horizontal)
+      %{horizontal_separators: [{row, col, _width}]} = Layout.get(state)
+      active = state.workspace.windows.active
+      [bottom] = Map.keys(state.workspace.windows.map) -- [active]
+
+      state = mouse(state, row, col, :left, :press)
+      state = mouse(state, row + 2, col, :left, :drag)
+      state = mouse(state, row + 2, col, :left, :release)
+
+      layout = Layout.get(state)
+      assert layout.horizontal_separators == [{row + 2, col, 80}]
+      assert layout.window_layouts[bottom].file_label == {row + 3, col, 80, 1}
+      assert {content_row, ^col, 80, _height} = layout.window_layouts[bottom].content
+      assert content_row == row + 4
+      assert state.workspace.windows.active == active
+      refute MouseState.resizing?(state.workspace.mouse)
+    end
   end
 
   describe "active drag release cleanup" do

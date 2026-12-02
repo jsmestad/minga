@@ -179,10 +179,16 @@ func keyModifiers(key tea.Key) byte {
 	return mods
 }
 
-// mousePacket translates the physical pointer row into the primary grid shared
-// with the BEAM. Locally rendered header chrome is handled before this route.
+// mousePacket translates the physical pointer into the primary grid shared
+// with the BEAM. Locally rendered chrome is handled before this route.
 func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	mouse := msg.Mouse()
+	if _, isPress := msg.(tea.MouseClickMsg); isPress &&
+		!m.floatingOverlayContains(mouse.X, mouse.Y) && m.windowLabelContains(mouse.X, mouse.Y) {
+		// Only the displayed view may focus a label. Never fall back to a raw
+		// document click when the new model places a label here.
+		return nil, false
+	}
 	// Sticky hover (#2629): free pointer motion inside the hover popup's rect is
 	// not forwarded, so the BEAM never sees motion over the popup and cannot
 	// dismiss it. Wheel, press, and drag still forward (wheel scrolls the popup
@@ -191,27 +197,23 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		m.mouseInHoverPopup(mouse.X, mouse.Y) {
 		return nil, false
 	}
-	_, row := m.layout.grid.Translate(mouse.X, mouse.Y)
-	if !isWheelButton(mouse.Button) && row < 0 {
-		// Header-region policy: a PRESS on an unrouted header pixel must not
-		// become a phantom row-0 buffer click, so it is suppressed. Drag,
-		// motion, and release events are forwarded clamped to row 0 instead:
-		// an upward drag keeps extending at the top visible line, and a
-		// release over the header still terminates the BEAM's drag state
-		// (suppressing it latched dragging until the next press).
+	col, row := m.layout.grid.Translate(mouse.X, mouse.Y)
+	if !isWheelButton(mouse.Button) && (row < 0 || col < 0) {
+		// Unrouted presses outside the grid must not become buffer clicks.
+		// Releases and drags still need to reach the BEAM if the pointer
+		// crosses the header or sidebar while resizing a divider.
 		if _, isPress := msg.(tea.MouseClickMsg); isPress {
 			return nil, false
 		}
 	}
-	if _, isPress := msg.(tea.MouseClickMsg); isPress &&
-		m.layout.leftPane.Contains(mouse.X, mouse.Y) && !m.floatingOverlayContains(mouse.X, mouse.Y) {
-		return nil, false // Unrouted panel presses are not editor-grid coordinates.
+	row = max(row, 0)
+	// Placed overlays own authored grid cells, not the scrolled editor below.
+	if !m.floatingOverlayContains(mouse.X, mouse.Y) {
+		row, col = m.normalizePresentationMouse(row, col)
 	}
-	row, col := m.normalizePresentationMouse(max(row, 0), mouse.X)
 	return mouseGridPacket(msg, row, col), true
 }
 
-// Overlay fallbacks use the primary grid directly, without editor scroll offsets.
 func mouseGridPacket(msg tea.MouseMsg, row, col int) []byte {
 	mouse := msg.Mouse()
 	button := byte(3)
@@ -230,6 +232,7 @@ func mouseGridPacket(msg tea.MouseMsg, row, col int) []byte {
 	}
 	switch msg.(type) {
 	case tea.MouseReleaseMsg:
+		col = max(col, 0)
 		eventType = protocol.MouseRelease
 	case tea.MouseMotionMsg:
 		// DECSET 1003 reports both free and held-button motion. Only the
@@ -238,15 +241,14 @@ func mouseGridPacket(msg tea.MouseMsg, row, col int) []byte {
 			eventType = protocol.MouseMotion
 		} else {
 			eventType = protocol.MouseDrag
+			col = max(col, 0)
 		}
 	}
 	return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1)
 }
 
 func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
-	leftChrome := m.layout.leftPane.Width
-	bodyCol := col - leftChrome
-	windowID, ok := m.presentationScrollWindowAtBody(bodyCol, row)
+	windowID, ok := m.presentationScrollWindowAtBody(col, row)
 	if !ok {
 		return row, col
 	}
@@ -265,8 +267,8 @@ func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
 		rowOffset = bounds.top(rowOffset) - bounds.anchor
 	}
 	normalizedRow := clampInt(row+rowOffset, placement.row, placement.row+placement.height-1)
-	normalizedBodyCol := clampInt(bodyCol+m.presentationColumnOffset(scroll.colOffset), placement.col, placement.col+placement.width-1)
-	return normalizedRow, normalizedBodyCol + leftChrome
+	normalizedCol := clampInt(col+m.presentationColumnOffset(scroll.colOffset), placement.col, placement.col+placement.width-1)
+	return normalizedRow, normalizedCol
 }
 
 func clampInt(value int, low int, high int) int {

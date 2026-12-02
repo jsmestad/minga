@@ -31,4 +31,4 @@ The script regenerates every board, themes it, and writes the standalone copy he
 
 When a board changes a rule, change the rule in [`docs/design/`](../../docs/design/README.md) in the same pull request. `python3 design/tools/storyboard/check.py` fails when a scenario names a board that is not in this folder, and when a designed scenario has no board for a frontend it lists.
 
-Boards are structural references: which parts a surface has, their order and their words. Nobody measures them; measurements come from [`docs/design/anatomy.md`](../../docs/design/anatomy.md), and the real renders of each scenario, not the boards, are the diff baselines (see [storyboard.md](../../docs/design/storyboard.md#renders-and-baselines)).
+Boards show which parts a surface has, their order and their words. Compare their structure with the frames from [a local Storyboard run](../../docs/design/storyboard.md#run-storyboard-on-a-mac). The audit measures the rendered frames against [`docs/design/anatomy.md`](../../docs/design/anatomy.md).

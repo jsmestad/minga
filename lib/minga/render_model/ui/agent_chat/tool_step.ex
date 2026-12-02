@@ -60,18 +60,6 @@ defmodule Minga.RenderModel.UI.AgentChat.ToolStep do
   end
 
   @doc """
-  The sentence for a call that waits for your approval, in the same words as its step: "Asking to write notes.txt".
-
-  The activity card shows it while the approval is open, so the card names the call the way the conversation will.
-  """
-  @spec asking(String.t(), map()) :: String.t()
-  def asking(name, args) when is_binary(name) and is_map(args) do
-    name = String.trim(name)
-    {_gerund, _past, infinitive} = verbs(name)
-    join("Asking to " <> infinitive, target(name, args))
-  end
-
-  @doc """
   The question an approval card asks, in the decision's own words: "Write notes.txt?", "Run `mix test`?".
 
   It is the card's headline on both frontends (`docs/design/terminal.md` asks an approval the same way: "Run mix ecto.reset?"), so the card names what you are deciding, never the tool.

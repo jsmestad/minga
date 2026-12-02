@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """Decides whether a push to main only lands commits the merge queue already tested, so main's CI can skip the suite.
 
-The merge queue builds each queued pull request as a commit on a gh-readonly-queue/main/... branch, runs CI on it as
-a merge_group event, and fast-forwards main to those exact commits once their runs pass. Such a push adds nothing CI
-has not seen, and the merge_group run already recorded the commit's storyboard renders. A push is queue-tested only
-when every commit it adds to main's first-parent history has a successful merge_group CI run that recorded those
-renders, and the push changes neither the toolchain (.tool-versions) nor the project and dependency set (mix.exs,
-mix.lock), whose Dialyzer cache only main's full run saves. Anything else, including a push this
-script cannot judge (an API error, a rewritten history, a merge group run still finishing after the wait), gets the
-full run.
+The merge queue runs CI on temporary gh-readonly-queue/main/ branches and fast-forwards main to those exact commits. Every commit added to main's first-parent history must have a successful latest merge_group CI attempt and an attested passing CI gate for that attempt.
+The push must also leave the toolchain (.tool-versions) and the project and dependency set (mix.exs, mix.lock) unchanged because only main's full run saves their Dialyzer cache.
+Main runs the full suite whenever evidence is missing, including when the latest merge group attempt is still in progress.
 
 Usage, from the repository root, in CI only:
 
@@ -23,17 +18,14 @@ import fnmatch
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/ci.yml"
 QUEUE_BRANCH = "gh-readonly-queue/main/"
-BASELINE_ARTIFACT = "storyboard-baselines"
+CI_GATE_ATTESTATION = "Attest CI gate for release coverage"
 # The queue merges at most five entries per push; a longer push did not come from it alone.
 MAX_COMMITS = 20
-# The queue reports a group's checks before GitHub marks the run completed; wait that out, then run the suite.
-COMPLETION_WAIT_SECONDS = 180
 ZERO_SHA = "0" * 40
 
 # The toolchain, the project (mix.exs sets the PLT app list) and the dependency set. Every branch restores the Dialyzer PLT built from them from main's cache scope,
@@ -85,37 +77,43 @@ def cache_inputs_changed(before, head):
                   if any(fnmatch.fnmatchcase(path, pattern) for pattern in CACHE_INPUTS))
 
 
-def queue_runs(repo, sha):
-    """This repository's merge_group CI runs for exactly this commit, newest first."""
-    data = gh_api(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&event=merge_group&per_page=20")
-    runs = [run for run in data.get("workflow_runs", [])
-            if run.get("head_sha") == sha and run.get("event") == "merge_group" and run.get("path") == WORKFLOW
-            and (run.get("head_branch") or "").startswith(QUEUE_BRANCH)
-            and (run.get("head_repository") or {}).get("id") == (run.get("repository") or {}).get("id")]
-    return sorted(runs, key=lambda run: run["id"], reverse=True)
+def latest_queue_run(repo, sha):
+    """This repository's newest merge_group CI run for exactly this commit, regardless of result."""
+    data = gh_api(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&event=merge_group&per_page=100")
+    if data["total_count"] != len(data["workflow_runs"]):
+        raise Undecided(f"the merge queue's CI runs for {sha[:12]} span multiple pages")
+    runs = []
+    for run in data["workflow_runs"]:
+        repository_id = (run.get("repository") or {}).get("id")
+        if (run.get("head_sha") == sha and run.get("event") == "merge_group" and run.get("path") == WORKFLOW
+                and (run.get("head_branch") or "").startswith(QUEUE_BRANCH) and repository_id
+                and (run.get("head_repository") or {}).get("id") == repository_id):
+            runs.append(run)
+    return max(runs, key=lambda run: run["id"], default=None)
 
 
-def passing_queue_run(repo, sha, wait_seconds, sleep, clock):
-    """The newest successful merge_group run for sha. Waits while one is still finishing, since the queue merges as
-    soon as the required checks pass."""
-    deadline = clock() + wait_seconds
-    while True:
-        runs = queue_runs(repo, sha)
-        passed = [run for run in runs if run.get("status") == "completed" and run.get("conclusion") == "success"]
-        if passed:
-            return passed[0]
-        if not any(run.get("status") != "completed" for run in runs) or clock() >= deadline:
-            return None
-        print(f"waiting for the merge queue's CI run of {sha[:12]} to finish", flush=True)
-        sleep(15)
+def succeeded(entry):
+    return entry.get("status") == "completed" and entry.get("conclusion") == "success"
 
 
-def recorded_baseline(repo, run):
-    data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
-    return any(not artifact.get("expired") for artifact in data.get("artifacts", []))
+def passed_ci_gate(repo, run):
+    run_id = run["id"]
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or attempt < 1:
+        return False
+    data = gh_api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    gates = [job for job in data["jobs"] if job.get("name") == "CI gate"]
+    if data["total_count"] != len(data["jobs"]) or len(gates) != 1:
+        return False
+    gate = gates[0]
+    if (gate.get("run_id") != run_id or gate.get("run_attempt") != attempt
+            or gate.get("head_sha") != run["head_sha"] or not succeeded(gate)):
+        return False
+    attestations = [step for step in gate.get("steps", []) if step.get("name") == CI_GATE_ATTESTATION]
+    return len(attestations) == 1 and succeeded(attestations[0])
 
 
-def decide(repo, before, head, wait_seconds=COMPLETION_WAIT_SECONDS, sleep=time.sleep, clock=time.monotonic):
+def decide(repo, before, head):
     """(tested, reason, runs): whether every commit of the push was tested by the merge queue, why, and the runs."""
     try:
         commits, reason = pushed_commits(before, head)
@@ -126,11 +124,11 @@ def decide(repo, before, head, wait_seconds=COMPLETION_WAIT_SECONDS, sleep=time.
             return False, f"the push changes {', '.join(changed)}, whose Dialyzer cache only main's full run saves", []
         runs = []
         for sha in commits:
-            run = passing_queue_run(repo, sha, wait_seconds, sleep, clock)
-            if run is None:
-                return False, f"{sha[:12]} has no successful merge queue CI run", []
-            if not recorded_baseline(repo, run):
-                return False, f"the merge queue's CI run of {sha[:12]} recorded no {BASELINE_ARTIFACT}", []
+            run = latest_queue_run(repo, sha)
+            if run is None or not succeeded(run):
+                return False, f"{sha[:12]} has no successful latest merge queue CI run", []
+            if not passed_ci_gate(repo, run):
+                return False, f"the latest merge queue CI attempt for {sha[:12]} did not pass CI gate", []
             runs.append(run)
         noun = "commit" if len(commits) == 1 else "commits"
         return True, f"the merge queue tested all {len(commits)} pushed {noun}", runs
@@ -150,7 +148,7 @@ def main(argv=None):
     tested, reason, runs = decide(args.repo, args.before, args.head)
     print(f"{'Skip' if tested else 'Run'} the suite on main for {args.head[:12]}: {reason}")
     for run in runs:
-        print(f"  {run['head_sha'][:12]}: {run.get('html_url', run['id'])}")
+        print(f"  {run['head_sha'][:12]}: {run.get('html_url', run['id'])}, attempt {run['run_attempt']}")
     if args.github_output:
         with args.github_output.open("a") as handle:
             handle.write(f"tested={'true' if tested else 'false'}\n")

@@ -53,12 +53,18 @@ defmodule MingaEditor.Session.ChromeState do
   ]
   defstruct @enforce_keys
 
-  @doc "Builds the workspace chrome projection from current editor state."
+  @doc "Builds workspace chrome, optionally skipping tab presentation for summary-only callers."
   @spec from_editor_state(map()) :: t()
-  def from_editor_state(state) do
+  @spec from_editor_state(map(), include_tabs?: boolean()) :: t()
+  def from_editor_state(state, opts \\ []) do
     tb = tab_bar(state)
     active_workspace_id = active_workspace_id(tb)
-    visible_tabs = visible_tabs(state, tb, active_workspace_id)
+
+    visible_tabs =
+      if Keyword.get(opts, :include_tabs?, true),
+        do: visible_tabs(state, tb, active_workspace_id),
+        else: []
+
     workspaces = workspace_summaries(state, tb, active_workspace_id)
 
     %__MODULE__{

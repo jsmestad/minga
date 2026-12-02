@@ -18,16 +18,8 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
   import MingaEditor.RenderPipeline.TestHelpers
 
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Mode.CommandState
   alias Minga.SystemObserver.ProcessSnapshot
   alias Minga.SystemObserver.TreeNode
-  alias MingaEditor.Agent.DiffReview
-  alias MingaAgent.ToolApproval.Preview, as: ApprovalPreview
-  alias MingaAgent.ToolApproval.Public
-  alias MingaAgent.ToolApproval.Target
-  alias MingaEditor.Agent.Events, as: AgentEvents
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.FocusTree
   alias MingaEditor.Handlers.Notifications, as: NotificationHandlers
   alias MingaEditor.Frontend.Emit.Context
@@ -37,16 +29,12 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
   alias MingaEditor.Layout.SurfaceRegistry
   alias MingaEditor.Observatory.Data, as: ObservatoryData
   alias MingaEditor.Agent.SemanticUI.Registry, as: SemanticUIRegistry
-  alias MingaEditor.RenderModel.UI.AgentContextBuilder
   alias MingaEditor.RenderModel.UI.ExtensionOverlayBuilder
   alias MingaEditor.RenderModel.UI.ExtensionPanelBuilder
   alias MingaEditor.RenderPipeline.Input
-  alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.State.Feedback
-  alias MingaEditor.State.Windows
   alias MingaEditor.UI.Notification
-  alias MingaEditor.Window
 
   defp with_notifications(state) do
     note =
@@ -90,22 +78,6 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
 
   defp surface_entries(:extension_panel, ctx), do: ExtensionPanelBuilder.build(ctx).panels
   defp surface_entries(:extension_overlay, ctx), do: ExtensionOverlayBuilder.build(ctx).entries
-
-  defp with_agent_context(state) do
-    approval =
-      Public.new(
-        Target.new("footer-fixture", "admitted-request", "tc1"),
-        "shell",
-        %{},
-        ApprovalPreview.new(:args, "", [])
-      )
-
-    frontend = %{state.frontend | backend: :gui}
-
-    state
-    |> Map.put(:frontend, frontend)
-    |> AgentEvents.dispatch(self(), {:approval_pending, approval})
-  end
 
   # The last row a footer band may cover: the editor area ends directly above the
   # terminal status row and minibuffer, which every band must leave visible.
@@ -258,115 +230,6 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
       render_input = Input.from_editor_state(state)
 
       assert SurfaceRegistry.rect_for(render_input, :observatory) == {row, 0, 80, height}
-    end
-
-    test "pending approval alone places the agent context band" do
-      state = with_agent_context(base_state(rows: 24, cols: 80))
-
-      assert MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state).pending_approval !=
-               nil
-
-      assert state.workspace.agent_ui.view.activity.todos == []
-      assert state.workspace.agent_ui.view.activity.tool_count == 0
-
-      {row, _col, _width, height} = SurfaceRegistry.rect_for(state, :agent_context)
-      ids = state |> SurfaceRegistry.placements() |> Enum.map(& &1.surface_id)
-
-      assert :agent_context in ids
-      assert height > 0
-      assert row + height == band_floor(state)
-    end
-
-    test "the agent context band leaves the terminal status row and command line visible" do
-      normal = with_agent_context(base_state(rows: 24, cols: 80))
-
-      command = %{
-        normal
-        | workspace:
-            SessionState.transition_mode(normal.workspace, :command, CommandState.new(""))
-      }
-
-      for state <- [normal, command] do
-        {minibuffer_row, _col, _width, _height} = Layout.get(state).minibuffer
-        status_row = band_floor(state)
-        {row, _col, _width, height} = SurfaceRegistry.rect_for(state, :agent_context)
-
-        assert row + height == status_row
-        refute SurfaceRegistry.within?(state, :agent_context, status_row, 0)
-        refute SurfaceRegistry.within?(state, :agent_context, minibuffer_row, 0)
-      end
-
-      # The visible command line takes its own row below the status row.
-      assert band_floor(command) == band_floor(normal) - 1
-    end
-
-    test "full Agent bodies retain activity data without a compact context overlay covering their controls" do
-      for body <- [:chat, :review] do
-        state = with_agent_context(base_state(rows: 24, cols: 80))
-        id = state.workspace.windows.active
-        window = Window.new_agent_chat(id, 24, 80)
-        windows = Windows.replace_window(state.workspace.windows, id, window)
-
-        ui =
-          case body do
-            :chat ->
-              UIState.set_focus(state.workspace.agent_ui, :chat)
-
-            :review ->
-              state.workspace.agent_ui
-              |> UIState.replace_preview(
-                Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
-              )
-              |> UIState.set_focus(:file_viewer)
-          end
-
-        workspace =
-          state.workspace
-          |> SessionState.set_windows(windows)
-          |> SessionState.set_agent_ui(ui)
-
-        state = %{state | workspace: workspace}
-
-        expected_content =
-          if body == :chat, do: {:agent_chat, :semantic}, else: {:agent_review, :semantic}
-
-        assert state.workspace.windows.map[id].content == expected_content
-        assert AgentContextBuilder.build(Context.from_editor_state(state)).visible
-
-        for input <- [state, Input.from_editor_state(state)] do
-          assert SurfaceRegistry.rect_for(input, :agent_context) == nil
-        end
-      end
-    end
-
-    test "compact Agent context cannot cover the active subagent composer" do
-      state = with_agent_context(base_state(rows: 24, cols: 80))
-      windows = state.workspace.windows
-      parent = windows.active
-      {peek, windows} = Windows.allocate_id(windows)
-      {:ok, tree} = MingaEditor.WindowTree.split(windows.tree, parent, :vertical, peek)
-      chat = Window.new_agent_chat(parent, 24, 80)
-
-      child =
-        Window.new_subagent_peek(
-          peek,
-          {parent, {"task", {"request", "checkpoint", "call"}}},
-          chat.viewport
-        )
-
-      windows =
-        windows
-        |> Windows.replace_window(parent, chat)
-        |> Windows.set_tree(tree)
-        |> Windows.add_window(child)
-        |> Windows.set_active(peek)
-
-      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
-      assert AgentContextBuilder.build(Context.from_editor_state(state)).visible
-
-      for input <- [state, Input.from_editor_state(state)] do
-        assert SurfaceRegistry.rect_for(input, :agent_context) == nil
-      end
     end
 
     test "no footer overlay is placed when none is visible" do

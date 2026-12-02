@@ -89,7 +89,7 @@ func testThemeCommand() protocol.Command {
 		themePopupSelFG:       0xF7FAFF,
 		themePopupDescFG:      0x747B93,
 		themePopupKeyFG:       0xF7FAFF,
-		themeBreadcrumbBG:     0x232634,
+		themeSurfaceAlt:       0x232634,
 		themeModelineBG:       0x222536,
 		themeModelineFG:       0xAEB7D0,
 		themeAccent:           0x7DB7FF,
@@ -695,20 +695,29 @@ func TestFooterFallbackRendersFileIcon(t *testing.T) {
 	}
 }
 
-func TestHeaderRendersBreadcrumbWithTabs(t *testing.T) {
+func TestHeaderUsesTitleOnlyWhenSemanticHeaderIsAbsent(t *testing.T) {
 	model := New(120, 24, nil)
+	if got := strings.TrimSpace(ansi.Strip(model.headerLines()[0])); got != "Minga" {
+		t.Fatalf("startup header = %q, want Minga", got)
+	}
+	const title = "Minga — lib/minga/main.ex"
+	model = applyTo(t, model, protocol.Command{Kind: protocol.CommandSetTitle, Title: title})
+	if got := strings.TrimSpace(ansi.Strip(model.headerLines()[0])); got != title {
+		t.Fatalf("fallback header = %q, want %q", got, title)
+	}
+
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiTabBar: {
 			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Icon: "󰈙", Label: "main.ex", Active: true}}},
 		},
-		generated.OPGuiBreadcrumb: {
-			Breadcrumb: protocol.Breadcrumb{Segments: []string{"lib", "minga", "main.ex"}},
-		},
 	}
 
-	header := ansi.Strip(strings.Join(model.headerLines(), "\n"))
-	if !strings.Contains(header, "▌ 󰈙 main.ex") || !strings.Contains(header, "lib ❯ minga ❯ main.ex") {
-		t.Fatalf("wide header should render active tab accent and breadcrumbs together: %q", header)
+	lines := model.headerLines()
+	if len(lines) != 1 || !strings.Contains(ansi.Strip(lines[0]), "▌ 󰈙 main.ex") || strings.Contains(ansi.Strip(lines[0]), title) {
+		t.Fatalf("wide terminal should render a single tab row instead of the title: %q", lines)
+	}
+	if got := model.View().WindowTitle; got != title {
+		t.Fatalf("terminal window title = %q, want %q", got, title)
 	}
 }
 
@@ -723,23 +732,6 @@ func TestHeaderTruncatesLongTabLabels(t *testing.T) {
 	header := ansi.Strip(strings.Join(model.headerLines(), "\n"))
 	if !strings.Contains(header, "signature_help_builder_…") || strings.Contains(header, "signature_help_builder_test.exs") {
 		t.Fatalf("header should truncate long tab labels, got %q", header)
-	}
-}
-
-func TestHeaderHidesBreadcrumbsAtNarrowWidth(t *testing.T) {
-	model := New(80, 24, nil)
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiTabBar: {
-			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{Icon: "󰈙", Label: "main.ex", Active: true}}},
-		},
-		generated.OPGuiBreadcrumb: {
-			Breadcrumb: protocol.Breadcrumb{Segments: []string{"lib", "minga", "main.ex"}},
-		},
-	}
-
-	header := ansi.Strip(strings.Join(model.headerLines(), "\n"))
-	if strings.Contains(header, "lib ❯ minga") {
-		t.Fatalf("narrow header should not spend a row on breadcrumbs: %q", header)
 	}
 }
 
@@ -1789,19 +1781,15 @@ func TestAgentChatShortcutTogglesLatestToolBlockIgnoresZeroID(t *testing.T) {
 	}
 }
 
-func TestAgentAnimationCueChangesAcrossFrames(t *testing.T) {
+func TestAgentAnimationRequiresAnimatedTranscriptContent(t *testing.T) {
 	model := animatedModel(80, 24)
-	model.agent.animationFrame = 0
-	first := ansi.Strip(model.renderAgentStatusBadge(1))
-	model.agent.animationFrame = 1
-	second := ansi.Strip(model.renderAgentStatusBadge(1))
-	if first == second {
-		t.Fatalf("thinking status badge should animate across frames: %q", first)
-	}
 	chat := protocol.AgentChat{Visible: true, Status: 1}
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiAgentChat: {AgentChat: chat}}
+	if model.agentAnimating(chat) {
+		t.Fatal("a working status with no animated transcript content should not schedule redraws")
+	}
+	model.transcript = testTranscriptWithMessages([]protocol.AgentChatMessage{{ID: 1, Kind: agentKindThinking, Text: "working"}})
 	if !model.agentAnimating(chat) {
-		t.Fatalf("visible thinking agent should animate")
+		t.Fatal("a live thinking entry should still animate")
 	}
 }
 
@@ -1826,6 +1814,9 @@ func TestAgentChatVisibleRendersAsMainBody(t *testing.T) {
 	if !strings.Contains(body, "󰚩 Agent") || !strings.Contains(body, "Session") || !strings.Contains(body, "Ask Minga") || !strings.Contains(body, "Minga is ready") || !strings.Contains(body, "/explain") || !strings.Contains(body, "Explain this file") {
 		t.Fatalf("agent chat should render in main body: %q", body)
 	}
+	if strings.Contains(bodyLines[0], "Idle") || !strings.Contains(bodyLines[0], "History") {
+		t.Fatalf("conversation header should keep its controls without repeating status: %q", bodyLines[0])
+	}
 	if strings.Contains(body, "~") {
 		t.Fatalf("agent chat body should not show editor tilde filler: %q", body)
 	}
@@ -1842,18 +1833,15 @@ func TestAgentChatVisibleRendersAsMainBody(t *testing.T) {
 	}
 }
 
-func TestOverlayLinesRenderRemainingSemanticSurfaces(t *testing.T) {
-	// Every overlay surface is registry-placed now (#2281): a surface renders only
-	// when the BEAM emits its placement, so each case provides one.
-	model := New(60, 12, nil)
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiAgentContext: {AgentContext: protocol.AgentContext{Visible: true, Task: "Review diff", Status: 3, CanApprove: true, Progress: protocol.AgentProgress{ActiveAction: "Running shell", ToolCount: 2, FileCount: 1, ReviewHint: "Review: approve or reject changes"}, Todos: []protocol.AgentTodo{{Status: 1, Description: "Inspect files"}}}}}
-	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDAgentContext, Z: 260, HitKind: 8},
+func TestAgentChatLeavesWorkingStatusToModeline(t *testing.T) {
+	for _, width := range []int{80, 120} {
+		model := New(uint16(width), 24, nil)
+		chat := protocol.AgentChat{Visible: true, Status: 1, ModelName: "test:model", ThinkingLevel: "medium"}
+		body := ansi.Strip(strings.Join(model.renderAgentChatPanelWithLimit(chat, width, 20), "\n"))
+		if strings.Contains(body, "Working") || !strings.Contains(body, "History") || !strings.Contains(body, "thinking medium") {
+			t.Fatalf("%d columns: keep conversation controls and settings, without duplicating the modeline state: %q", width, body)
+		}
 	}
-	if got := strings.Join(model.overlayLines(), "\n"); !strings.Contains(got, generated.StateNeedsYou.Token().Word) || !strings.Contains(got, "Review diff") {
-		t.Fatalf("agent context overlay missing content: %q", got)
-	}
-
 }
 
 func TestSplitSeparatorsRenderOnContent(t *testing.T) {
@@ -1870,10 +1858,10 @@ func TestSplitSeparatorsRenderOnContent(t *testing.T) {
 
 func TestSplitSeparatorsRenderOnBlankRow(t *testing.T) {
 	model := New(24, 6, nil)
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiSplitSeparators: {Splits: protocol.SplitSeparators{Horizontals: []protocol.HorizontalSeparator{{Row: 0, Col: 0, Width: 16, Filename: "main.ex"}}}}}
+	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiSplitSeparators: {Splits: protocol.SplitSeparators{Horizontals: []protocol.HorizontalSeparator{{Row: 0, Col: 0, Width: 16}}}}}
 	lines := model.withSplitSeparators([]string{"", ""})
-	if !strings.Contains(ansi.Strip(lines[0]), "main.ex") || !strings.Contains(ansi.Strip(lines[0]), "─") {
-		t.Fatalf("horizontal separator should render on blank row: %q", lines[0])
+	if ansi.Strip(lines[0]) != strings.Repeat("─", 16) {
+		t.Fatalf("horizontal divider should occupy exactly its committed width: %q", lines[0])
 	}
 }
 
@@ -1883,8 +1871,8 @@ func TestSplitSeparatorsUseGridRowsBesideFileTree(t *testing.T) {
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}},
 		generated.OPGuiSplitSeparators: {Splits: protocol.SplitSeparators{
-			Verticals:   []protocol.VerticalSeparator{{Col: 25, StartRow: 0, EndRow: 1}},
-			Horizontals: []protocol.HorizontalSeparator{{Row: 1, Col: 0, Width: 26}},
+			Verticals:   []protocol.VerticalSeparator{{Col: 1, StartRow: 0, EndRow: 1}},
+			Horizontals: []protocol.HorizontalSeparator{{Row: 1, Col: 0, Width: 2}},
 		}},
 	}
 	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "body-0"}, {Text: "body-1"}, {Text: "body-2"}}})
@@ -1900,10 +1888,10 @@ func TestSplitSeparatorsUseGridRowsBesideFileTree(t *testing.T) {
 	}
 	afterTree := lines[1][strings.Index(lines[1], "│")+len("│"):]
 	if got := visibleIndex(afterTree, "│"); got != 1 {
-		t.Fatalf("split separator should stay at primary-grid column 25, got %d cells after the tree in %q", got, lines[1])
+		t.Fatalf("split separator should stay at primary-grid column 1, got %d cells after the tree in %q", got, lines[1])
 	}
 	if got := visibleIndex(lines[2], "─"); got != 24 {
-		t.Fatalf("horizontal separator should be clipped at the tree edge, got %d in %q", got, lines[2])
+		t.Fatalf("grid column zero should land at column 24, just after the tree border, got %d in %q", got, lines[2])
 	}
 }
 
@@ -2058,20 +2046,20 @@ func TestSemanticWindowsRespectProtocolFileTreeWidth(t *testing.T) {
 	}
 }
 
-func TestSemanticWindowsKeepPrimaryGridOffsetsWithFileTree(t *testing.T) {
+func TestSemanticWindowsUseGridColumnAndRowBesideFileTree(t *testing.T) {
 	model := New(90, 8, nil)
 	model.title = "Header"
 	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 36, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}}}
 	model.layout = model.computeLayout()
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 1, Col: 37, Width: 8, Height: 1}}})
+	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 1, Col: 12, Width: 8, Height: 1}}})
 	model.viewport.SetContent(model.content())
 
 	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
 	if len(lines) < 3 {
 		t.Fatalf("semantic window should render with primary-grid placement: %+v", lines)
 	}
-	if got := visibleIndex(lines[2], "pane"); got != 37 {
-		t.Fatalf("grid row 1, column 37 should appear on screen row 2 at column 37, got %d in %q", got, lines[2])
+	if got := visibleIndex(lines[2], "pane"); got != 48 {
+		t.Fatalf("grid row 1, col 12 should appear at screen row 2, col 48 beside the tree, got col %d in %q", got, lines[2])
 	}
 	if strings.Contains(lines[1], "pane") {
 		t.Fatalf("pane must not shift up into grid row 0: %+v", lines[:3])
@@ -2774,11 +2762,12 @@ func TestSemanticDeltaClearsStaleOverlaysAndCursorline(t *testing.T) {
 
 func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	out := make(chan []byte, 16)
-	model := New(60, 12, out)
+	model := New(120, 12, out)
 	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiStatusBar: {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
-		generated.OPGuiTabBar:    {Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 41, Icon: "󰈙", Label: "one.ex"}, {ID: 42, Icon: "󰈙", Label: "two.ex", Active: true}}}},
-		generated.OPGuiFileTree:  {Tree: protocol.FileTree{Visible: true, Generation: 9, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}, {ID: "row-1", Name: "row-1"}}}},
+		generated.OPGuiStatusBar:  {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
+		generated.OPGuiTabBar:     {Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 41, Icon: "󰈙", Label: "one.ex"}, {ID: 42, Icon: "󰈙", Label: "two.ex", Active: true}}}},
+		generated.OPGuiFileTree:   {Tree: protocol.FileTree{Visible: true, Generation: 9, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}, {ID: "row-1", Name: "row-1"}}}},
+		generated.OPGuiWorkspaces: {Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files"}, {ID: 2, Label: "Agent"}}}},
 	}
 	model.layout = model.computeLayout()
 	model.viewport.SetHeight(model.layout.body.Height)
@@ -2795,12 +2784,18 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	}
 
 	tabZone := waitForZone(t, model, zoneIDTab(42))
+	if tabZone.StartY != 1 {
+		t.Fatalf("tab hit zone row = %d, want 1 below workspaces", tabZone.StartY)
+	}
 	cmd, ok = model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: tabZone.StartX + 1, Y: tabZone.StartY}))
 	if !ok || !bytes.Equal(cmd, protocol.EncodeGUISelectTab(42)) {
 		t.Fatalf("tab click should route select-tab packet, ok=%v packet=%v", ok, cmd)
 	}
 
 	rowZone := waitForZone(t, model, zoneIDFileTreeRow(0))
+	if rowZone.StartY != 2 {
+		t.Fatalf("first tree hit zone row = %d, want 2 below workspaces and tabs", rowZone.StartY)
+	}
 	_, _ = updateFromPublishedView(model, shown, clickAt(rowZone))
 	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("row-0")))
 	if _, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: rowZone.EndX + 10, Y: rowZone.EndY + 10})); ok {
@@ -3318,6 +3313,49 @@ func TestFloatPopupDismissAbsentWhenContentFillsBand(t *testing.T) {
 	}
 }
 
+func TestFloatPopupFitsItsPlacedWidthBesideFileTree(t *testing.T) {
+	const width, treeWidth = 80, 24
+	const adjacent = "outside popup"
+	rect := generated.Rect{Row: 12, Col: 4, Width: 28, Height: 5}
+	popupRight := treeWidth + int(rect.Col+rect.Width)
+	line := strings.Repeat("1234567890", 8)
+	underlay := strings.Repeat(" ", popupRight-treeWidth) + adjacent + strings.Repeat(" ", width-popupRight-len(adjacent)-1) + "!"
+	window := windowRowsCommand(1, underlay)
+	window.Window.GeometrySet = true
+	window.Window.Geometry.ContentRect = protocol.Rect{Row: rect.Row + rect.Height - 1, Width: width - treeWidth, Height: 1}
+	model := applyTo(t, New(width, 24, nil), frame(window,
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode: generated.OPGuiFileTree, Tree: protocol.FileTree{Visible: true, Width: treeWidth},
+		}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode: generated.OPGuiFloatPopup, Float: protocol.FloatPopup{Visible: true, Title: "Popup details", Lines: []string{line}},
+		}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode:     generated.OPGuiSurfaceLayout,
+			Placements: []generated.SurfacePlacement{{SurfaceID: surfaceIDFloatPopup, Rect: rect, Z: 270}},
+		}})...)
+	gridY := model.layout.grid.Y
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	rendered := lines[gridY+int(rect.Row+rect.Height)-1]
+	if visibleIndex(rendered, line[:rect.Width]) != treeWidth+int(rect.Col) ||
+		visibleIndex(rendered, adjacent) != popupRight || visibleIndex(rendered, "!") != width-1 {
+		t.Fatalf("float must paint inside its translated band without covering adjacent text: %q", rendered)
+	}
+	for _, tc := range []struct {
+		x, y    int
+		dismiss bool
+	}{
+		{popupRight - 1, gridY + int(rect.Row), true},
+		{popupRight, gridY + int(rect.Row), false},
+		{popupRight - 1, gridY + int(rect.Row+rect.Height) - 1, false},
+	} {
+		packet, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: tc.x, Y: tc.y}))
+		if ok != tc.dismiss || (ok && !bytes.Equal(packet, protocol.EncodeGUIFloatPopupDismiss())) {
+			t.Fatalf("float at (%d,%d) sent %x (handled=%t), want dismiss=%t", tc.x, tc.y, packet, ok, tc.dismiss)
+		}
+	}
+}
+
 func TestCompletionRendersDocumentationPreviewWhenPresent(t *testing.T) {
 	model := New(60, 24, nil)
 	completion := protocol.Completion{
@@ -3605,18 +3643,17 @@ func TestGitSidebarContainsMaskedAndNonTargetPressesButNotWheel(t *testing.T) {
 	entry := protocol.GitStatusEntry{Path: "lib/covered.ex", Section: 1}
 	git := protocol.GitStatus{PanelID: 23, Entries: []protocol.GitStatusEntry{entry}}
 	model.chrome = gitSidebarChrome(git)
-	model.chrome[generated.OPGuiHoverPopup] = protocol.ChromePayload{Hover: protocol.HoverPopup{
-		Visible: true, Lines: []protocol.RichLine{{Segments: []protocol.RichSegment{{Text: "doc"}}}},
-	}}
-	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDHoverPopup, Rect: generated.Rect{Row: 2, Width: 13, Height: 1}, Z: 290},
-	}
 	model = applyTo(t, model)
+	y := renderedGitRow(t, model.View(), entry.Path)
+	// BEAM-placed hover starts inside the narrower editor grid. A native
+	// modal can still mask the displayed sidebar's target.
+	model.chrome[generated.OPGuiWhichKey] = protocol.ChromePayload{Which: protocol.WhichKey{
+		Visible: true, Path: "SPC", Entries: []generated.WhichKeyEntry{{Key: "f", Label: "file"}},
+	}}
 	shown := model.View()
-	y := renderedGitRow(t, shown, "Hover 1:1")
 	drainOutboundPackets(out)
 
-	// Padding inside the visible hover masks the underlying Git row too.
+	// Even a visible Git row is masked by the modal's pointer ownership.
 	click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 12, Y: y})
 	updated, _ := updateFromPublishedView(model, shown, click)
 	model = updated.(Model)
@@ -3626,17 +3663,16 @@ func TestGitSidebarContainsMaskedAndNonTargetPressesButNotWheel(t *testing.T) {
 	wheel := tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown, X: click.X, Y: y})
 	updated, _ = updateFromPublishedView(model, shown, wheel)
 	model = updated.(Model)
-	wantWheel := protocol.EncodeMouseEvent(int16(y-model.layout.grid.Y), int16(click.X), 0x41, 0, 0, 1)
+	wantWheel := protocol.EncodeMouseEvent(int16(y-model.layout.grid.Y), int16(click.X-model.layout.grid.X), 0x41, 0, 0, 1)
 	if packets := drainOutboundPackets(out); len(packets) != 1 || !bytes.Equal(packets[0], wantWheel) {
 		t.Fatalf("masked wheel changed routing: %x, want %x", packets, wantWheel)
 	}
 
-	delete(model.chrome, generated.OPGuiHoverPopup)
-	model.surfacePlacements = nil
+	delete(model.chrome, generated.OPGuiWhichKey)
 	model = applyTo(t, model)
 	pending := model.View()
 	if got := renderedGitRow(t, pending, entry.Path); got != y {
-		t.Fatalf("hover must cover the row used for the test: entry at %d, hover at %d", got, y)
+		t.Fatalf("sidebar row moved when the modal closed: got %d, want %d", got, y)
 	}
 	drainOutboundPackets(out)
 	updated, _ = updateFromPublishedView(model, shown, click)
@@ -3867,6 +3903,41 @@ func TestBottomPanelWheelOutsidePanelFallsThrough(t *testing.T) {
 	case <-out:
 	default:
 		t.Fatalf("wheel outside bottom panel should fall through to editor mouse packet")
+	}
+}
+
+func TestBottomPanelMessagesReachThePlacedRightEdgeBesideFileTree(t *testing.T) {
+	const width, treeWidth = 80, 24
+	_, panel := bottomPanelTestModel(10, nil)
+	rect := generated.Rect{Row: 12, Width: width - treeWidth, Height: 5}
+	model := applyTo(t, New(width, 24, nil), frame(
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode: generated.OPGuiFileTree, Tree: protocol.FileTree{Visible: true, Width: treeWidth},
+		}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode: generated.OPGuiBottomPanel, Bottom: panel,
+		}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode:     generated.OPGuiSurfaceLayout,
+			Placements: []generated.SurfacePlacement{{SurfaceID: surfaceIDBottomPanel, Rect: rect, Z: 200}},
+		}})...)
+	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
+	y := model.layout.grid.Y + int(rect.Row)
+	header := lines[y]
+	const count = "10 messages"
+	if visibleIndex(header, "Messages") != treeWidth+1 || visibleIndex(header, count) != width-len(count) || displayWidth(header) != width {
+		t.Fatalf("Messages must keep its title and right-aligned count inside the placed band: %q", header)
+	}
+	if !strings.Contains(lines[y+1], "msg-") {
+		t.Fatalf("Messages body did not render below its header: %q", lines[y+1])
+	}
+	wheel := tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelUp, X: treeWidth - 1, Y: y + 1})
+	if updated, handled := model.localMouse(wheel); handled || updated.bottomPanelScrollback != 0 {
+		t.Fatalf("wheel beside Messages should not affect its scrollback")
+	}
+	wheel.X = width - 1
+	if updated, handled := model.localMouse(wheel); !handled || updated.bottomPanelScrollback == 0 {
+		t.Fatalf("wheel at the last Messages cell should affect its scrollback")
 	}
 }
 

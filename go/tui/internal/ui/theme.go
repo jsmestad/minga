@@ -42,9 +42,7 @@ const (
 	themePopupKeyFG            byte = 0x24
 	themePopupGroupFG          byte = 0x25
 	themePopupDescFG           byte = 0x26
-	themeBreadcrumbBG          byte = 0x27
-	themeBreadcrumbFG          byte = 0x28
-	themeBreadcrumbSepFG       byte = 0x29
+	themeSurfaceAlt            byte = 0x27
 	themePopupSelFG            byte = 0x2A
 	themeModelineBG            byte = 0x30
 	themeModelineFG            byte = 0x31
@@ -99,7 +97,7 @@ var requiredThemeSlots = append([]byte{
 	0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A,
 	0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
 	0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-	0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A,
+	0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2A,
 	0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A,
 	0x40,
 	0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x5B,
@@ -155,9 +153,7 @@ func bootstrapPalette() palette {
 		themePopupKeyFG:            0xFFFFFF,
 		themePopupGroupFG:          0xFFFFFF,
 		themePopupDescFG:           0xFFFFFF,
-		themeBreadcrumbBG:          0x000000,
-		themeBreadcrumbFG:          0xCCCCCC,
-		themeBreadcrumbSepFG:       0x666666,
+		themeSurfaceAlt:            0x000000,
 		themePopupSelFG:            0xFFFFFF,
 		themeModelineBG:            0x000000,
 		themeModelineFG:            0xFFFFFF,
@@ -251,7 +247,7 @@ func (p palette) Surface() color.Color {
 }
 
 func (p palette) SurfaceAlt() color.Color {
-	return p.slot(themeBreadcrumbBG)
+	return p.slot(themeSurfaceAlt)
 }
 
 func (p palette) Text() color.Color {
@@ -290,7 +286,7 @@ func (p palette) SearchMatch(current bool) color.Color {
 	if current {
 		return p.slot(themeTreeSelectBG)
 	}
-	return p.slot(themeBreadcrumbBG)
+	return p.slot(themeSurfaceAlt)
 }
 
 func (p palette) DocumentHighlight(kind byte) color.Color {
@@ -441,7 +437,7 @@ func (p palette) PopupSelectionText() color.Color {
 }
 
 func (p palette) PopupChrome() color.Color {
-	return p.slot(themeBreadcrumbBG)
+	return p.slot(themeSurfaceAlt)
 }
 
 func (p palette) PopupMutedText() color.Color {
@@ -540,16 +536,6 @@ func (p palette) TabCloseHover() color.Color {
 	return p.slotOr(themeTabCloseHoverFG, themeDiagnosticError)
 }
 
-// --- Breadcrumb ---
-
-func (p palette) BreadcrumbText() color.Color {
-	return p.slotOr(themeBreadcrumbFG, themeModelineFG)
-}
-
-func (p palette) BreadcrumbSeparator() color.Color {
-	return p.slotOr(themeBreadcrumbSepFG, themeTabInactiveFG)
-}
-
 // --- Modeline / Status ---
 
 func (p palette) ModelineInfo() color.Color {
@@ -603,10 +589,6 @@ func (p palette) GitDeleted() color.Color {
 }
 
 // --- Agent status badges ---
-
-func (p palette) AgentStatusIdle() color.Color {
-	return p.slotOr(themeAgentStatusIdle, themeTabInactiveFG)
-}
 
 func (p palette) AgentStatusWorking() color.Color {
 	return p.slotOr(themeAgentStatusWorking, themeAccent)
@@ -678,10 +660,6 @@ func (p palette) FocusBorder(quiet color.Color) color.Color {
 		return quiet
 	}
 	return p.Accent()
-}
-
-func (p palette) AgentInputSurface() color.Color {
-	return p.slotOr(themeAgentInputBG, themeEditorBG)
 }
 
 func (p palette) AgentInputPlaceholder() color.Color {

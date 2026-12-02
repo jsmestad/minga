@@ -53,7 +53,7 @@ defmodule Minga.Test.Storyboard.Explorer do
           way_out: :ok | {:stranded, String.t()} | :not_checked
         }
 
-  @typedoc "One key path to press, with the command the keymap binds it to (nil for a prefix or a designed exit)."
+  @typedoc "One key path to press, with the associated command when needed to identify a binding or a skipped action."
   @type probe :: {String.t(), term()}
 
   @doc "Commands the explorer does not run, with the reason."
@@ -222,9 +222,21 @@ defmodule Minga.Test.Storyboard.Explorer do
   @spec exit_probes(Entry.t()) :: [probe()]
   defp exit_probes(%Entry{id: id}) do
     for exit <- id |> Inventory.fetch!() |> Inventory.exits(),
-        {:ok, _steps} <- [Keys.parse(Map.get(exit, "key", ""))],
-        do: {String.trim(exit["key"]), nil}
+        {:ok, steps} <- [Keys.parse(Map.get(exit, "key", ""))],
+        do: {String.trim(exit["key"]), exit_leader_command(steps)}
   end
+
+  @spec exit_leader_command([Keys.step()]) :: atom() | nil
+  defp exit_leader_command([{:key, 32, 0} | rest]) do
+    keys = for {:key, codepoint, modifiers} <- rest, do: {codepoint, modifiers}
+
+    case Bindings.lookup_sequence(Defaults.leader_trie(), keys) do
+      {:command, command, _description} when is_map_key(@skipped, command) -> command
+      _other -> nil
+    end
+  end
+
+  defp exit_leader_command(_steps), do: nil
 
   @spec normal_bindings() :: [{[Keys.step()], term()}]
   defp normal_bindings do

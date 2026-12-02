@@ -136,7 +136,7 @@ func sidebarHover(model Model) Model {
 	return model
 }
 
-func TestPublishedSidebarForwardsOrdinaryHoverBody(t *testing.T) {
+func TestPublishedHoverBesideSidebarForwardsOrdinaryBody(t *testing.T) {
 	for _, name := range []string{"file tree", "extension"} {
 		t.Run(name, func(t *testing.T) {
 			out := make(chan []byte, 16)
@@ -149,16 +149,14 @@ func TestPublishedSidebarForwardsOrdinaryHoverBody(t *testing.T) {
 			shown := model.View()
 			x, y := actMenuCell(t, shown, "plain hover body")
 			click := tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft, Mod: tea.ModShift}
-			if !model.layout.leftPane.Contains(x, y) {
-				t.Fatal("hover must overlap the sidebar")
-			}
-			if name == "file tree" && !waitForZone(t, model, zoneIDFileTreeRow(1)).InBounds(click) {
-				t.Fatal("ordinary hover text must cover an actionable tree row")
+			if x < model.layout.grid.X || model.layout.leftPane.Contains(x, y) {
+				t.Fatal("hover must paint in the fitted grid, not in the sidebar")
 			}
 			drainOutboundPackets(out)
 
 			model = updateSidebarPointer(model, shown, click)
-			assertSidebarPointerPackets(t, out, protocol.EncodeMouseEvent(int16(y-model.layout.grid.Y), int16(x), 0, protocol.ModShift, protocol.MousePress, 1))
+			col, row := model.layout.grid.Translate(x, y)
+			assertSidebarPointerPackets(t, out, protocol.EncodeMouseEvent(int16(row), int16(col), 0, protocol.ModShift, protocol.MousePress, 1))
 			if model.mouseDrag != nil || model.textDrag != nil {
 				t.Fatal("focusing hover armed a drag below it")
 			}
@@ -177,15 +175,12 @@ func TestPublishedSidebarDropUsesDisplayedTarget(t *testing.T) {
 	for _, covered := range []bool{false, true} {
 		name := "unflushed replacement"
 		if covered {
-			name = "hover above target"
+			name = "new modal before release"
 		}
 		t.Run(name, func(t *testing.T) {
 			out := make(chan []byte, 16)
 			model := fileTreeDragModel(t)
 			model.out = out
-			if covered {
-				model = applyTo(t, sidebarHover(model))
-			}
 			shown := model.View()
 			origin := waitForZone(t, model, zoneIDFileTreeRow(2))
 			target := waitForZone(t, model, zoneIDFileTreeRow(0))
@@ -199,10 +194,14 @@ func TestPublishedSidebarDropUsesDisplayedTarget(t *testing.T) {
 			chrome.Tree.Rows = slices.Clone(chrome.Tree.Rows)
 			chrome.Tree.Rows[0] = protocol.FileTreeRow{ID: "/p/replacement", Path: "replacement", PathHash: 123, Name: "replacement"}
 			model.chrome[generated.OPGuiFileTree] = chrome
-			delete(model.chrome, generated.OPGuiHoverPopup)
-			model.surfacePlacements = nil
-			model = applyTo(t, model)
+			if covered {
+				modal := pickerChrome(2, 0)
+				model = applyTo(t, model, frame(protocol.Command{Kind: protocol.CommandChrome, Chrome: modal})...)
+			} else {
+				model = applyTo(t, model)
+			}
 			_ = model.View()
+			drainOutboundPackets(out)
 			model = updateSidebarPointer(model, shown, releaseAt(target))
 			if covered {
 				assertSidebarPointerPackets(t, out)

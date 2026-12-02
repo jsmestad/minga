@@ -39,8 +39,28 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= narrowWindowWidth)
         #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
         #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
-        #expect(minimumWidth(AgentContextBar(state: gui.agentContextBarState, onReview: { _ in })) <= narrowWindowWidth)
         #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= narrowWindowWidth)
+    }
+
+    @Test("The editor regains the search toolbar's height when search closes")
+    func editorReclaimsSearchToolbarHeight() throws {
+        let gui = agentWorkspaceGUI()
+        let windowWidth: CGFloat = 900
+        let chatHeight = try editorColumnFrame(gui, windowWidth: windowWidth).height
+
+        gui.agentChatState.hide()
+        let restingHeight = try editorColumnFrame(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: true, matchCount: 1, currentIndex: 1, flags: 0,
+                               query: "editor", sessionID: 1, acknowledgedEditSeq: 0)
+        let searchHeight = try editorColumnFrame(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: false, matchCount: 0, currentIndex: 0, flags: 0,
+                               query: "", sessionID: 1, acknowledgedEditSeq: 0)
+        let restoredHeight = try editorColumnFrame(gui, windowWidth: windowWidth).height
+
+        #expect(searchHeight > 0)
+        #expect(searchHeight < restingHeight)
+        #expect(restoredHeight == restingHeight)
+        #expect(chatHeight == restingHeight)
     }
 
     @Test("A wide workspace header keeps its ideal width up to 280 points")
@@ -80,7 +100,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         ))
         let body = minimumWidth(NativeSidebarBody(input: gui.shellInput, item: item, sendAction: nil, frameProbe: nil))
 
-        #expect(header <= SidebarSizing.narrowMinWidth + SidebarSizing.resizeHandleWidth, "header minimum width \(header)")
+        #expect(header <= SidebarSizing.narrowMinWidth, "header minimum width \(header)")
         #expect(body <= SidebarSizing.narrowMinWidth, "body minimum width \(body)")
     }
 
@@ -120,7 +140,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         // `ViewThatFits` keeps the first row whose ideal width fits, and the full row reports its truncated minimum as its ideal.
         let fullRow = width(header.fixedSize(horizontal: true, vertical: false), offered: 1)
 
-        #expect(fullRow <= SidebarSizing.defaultWidth + SidebarSizing.resizeHandleWidth, "full header row width \(fullRow)")
+        #expect(fullRow <= SidebarSizing.defaultWidth, "full header row width \(fullRow)")
     }
 
     @Test("The narrow tab bar menu dispatches both split commands",
@@ -164,8 +184,8 @@ struct AgentWorkspaceNarrowLayoutTests {
         let editor = try editorColumnFrame(gui, windowWidth: narrowWindowWidth)
 
         #expect(editor.width >= SidebarSizing.contentMinWidth, "Agent pane width \(editor.width)")
-        // The BEAM said the sidebar is open, so its body and resize handle still take space.
-        #expect(editor.minX >= SidebarSizing.narrowMinWidth + SidebarSizing.resizeHandleWidth)
+        // The BEAM said the sidebar is open, so it stays presented, only narrower.
+        #expect(editor.minX >= SidebarSizing.narrowMinWidth)
         #expect(editor.maxX == narrowWindowWidth)
     }
 
@@ -174,12 +194,48 @@ struct AgentWorkspaceNarrowLayoutTests {
     func wideWindowKeepsSidebarWidth(windowWidth: CGFloat) throws {
         let gui = agentWorkspaceGUI()
         showFileTreeSidebar(gui)
-        let fullSidebar = SidebarSizing.defaultWidth + SidebarSizing.resizeHandleWidth
 
         let editor = try editorColumnFrame(gui, windowWidth: windowWidth)
 
-        #expect(editor.minX == fullSidebar)
-        #expect(editor.width == windowWidth - fullSidebar)
+        // The resize handle overlays the boundary, so it takes no width from the content.
+        #expect(editor.minX == SidebarSizing.defaultWidth)
+        #expect(editor.width == windowWidth - SidebarSizing.defaultWidth)
+    }
+
+    @Test("The sidebar column is exactly the sidebar's width, with nothing between the tree and the content (#4682)")
+    func sidebarColumnHasNoHandleGap() throws {
+        let gui = agentWorkspaceGUI()
+        showFileTreeSidebar(gui)
+        let active = try #require(gui.sidebarHostState.activeSidebar)
+        let container = SidebarContainer(input: gui.shellInput, activeSidebar: active, sendAction: nil, sidebarWidth: .constant(SidebarSizing.defaultWidth))
+
+        #expect(width(container, offered: 2000) == SidebarSizing.defaultWidth)
+        // The header's sidebar section uses the same minimum, so the two rows narrow together and stay aligned.
+        #expect(minimumWidth(container) == SidebarSizing.narrowMinWidth)
+    }
+
+    @Test("The half of the resize handle over the editor takes the pointer from the AppKit editor surface (#4682)")
+    func resizeHandleWinsOverEditorSurface() {
+        let gui = GUIState()
+        showFileTreeSidebar(gui)
+        let marker = NSView()
+        let root = contentView(gui, editorSurface: PlatformSurface(view: marker)).environment(\.themeColors, PreviewFixtures.theme())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let boundary = SidebarSizing.defaultWidth
+        // The view AppKit sends a click at `x` to is the editor surface or a container SwiftUI wraps it in.
+        let hitsEditor = { (x: CGFloat) -> Bool in
+            guard let hit = host.hitTest(host.convert(NSPoint(x: x, y: 350), to: host.superview)) else { return false }
+            return hit === marker || (hit !== host && marker.isDescendant(of: hit))
+        }
+
+        // Well inside the editor the AppKit surface takes the click, so the probe sees it...
+        #expect(hitsEditor(boundary + 20))
+        // ...but within the handle's half over the editor, SwiftUI's handle does.
+        #expect(!hitsEditor(boundary + SidebarSizing.resizeHandleWidth / 2 - 1))
+        #expect(!hitsEditor(boundary + 1))
     }
 
     @Test("The sidebar column yields width only below its ideal plus the content minimum")
@@ -297,4 +353,10 @@ struct AgentWorkspaceNarrowLayoutTests {
 @MainActor
 private final class EditorFrameProbe {
     var frame: CGRect?
+}
+
+private struct PlatformSurface: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

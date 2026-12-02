@@ -92,6 +92,14 @@ type PaneGeometry struct {
 // HitRegion is a type alias for the generated hit region structure.
 type HitRegion = generated.HitRegion
 
+const HitRegionWindowLabel byte = 7
+
+const (
+	FileIdentityFocused byte = 1 << iota
+	FileIdentityModified
+	FileIdentityLabelVisible
+)
+
 func decodeSelection(section []byte, window *WindowContent) {
 	window.SelectionSet = true
 	if len(section) < 1 || section[0] == 0 {

@@ -847,12 +847,6 @@ public final class AgentChatState {
     /// Active completion popup for @-mention or /slash commands. Nil when no popup is showing.
     public var promptCompletion: Wire.PromptCompletion?
 
-    public var statusLabel: String {
-        if question != nil { return "Waiting for your answer" }
-        return status.label
-    }
-
-    public var isThinking: Bool { question == nil && status.isWorking }
     public var hasActiveTurn: Bool { status.hasActiveTurn }
 
     /// The model name after the provider the BEAM puts before the first `:` of `model`.

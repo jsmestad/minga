@@ -125,6 +125,7 @@ func fileTreeDragModel(t *testing.T) Model {
 		}}},
 	}
 	model.layout = model.computeLayout()
+	model.reportedGrid = model.layout.gridSize()
 	model.viewport.SetContent(model.content())
 	_ = model.View()
 	return model

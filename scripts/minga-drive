@@ -4,20 +4,29 @@
     scripts/minga-drive run SCRIPT [SCRIPT ...] [--instances N] [--out DIR] [--no-build]
     scripts/minga-drive mcp [--out DIR] [--no-build]
 
-Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own project copy, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
+Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own project copy, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
 
 `run` plays scripts. A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
 
     {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
-        Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
+        Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false". An optional "agent" gives the instance a scripted stand-in agent: a list of turns, or the path of a JSON file holding one, relative to the checkout; see AGENT below.
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
+    {"action": "assert", "that": "exited", "message": "..."}
+        Holds once the app has quit by itself, such as after a click on a quit prompt's Discard; it waits for the app to exit, up to the run's timeout.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
 
-`mcp` serves the same instances to an agent over the Model Context Protocol on stdio, with tools to launch, act, list targets, capture and quit. `docs/DRIVE-MCP.md` explains how to add it to Claude Code, pi, omp and Codex.
+An alert, sheet or popover over the editor window is part of the window: its controls are targets such as "alert/button:Cancel", pointer actions over it go to its own window, keys go to an open sheet (or a popover that takes the keyboard), and capture draws it in place. A key with Command held goes to the menu bar first, as a keyboard's does, so "<D-q>" asks to quit. Keys after it in the same action go one at a time to whatever is key then; Quit's prompt appears only once the editor core answers, so send keys for it in a later action, after waitFrame.
+
+    {"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}}
+        Presses at "from" (a target, x and y, or row and col), moves with the button held to "to" (the same forms) or by "by" (dx and dy in window points), and releases there. Optional: "button", "modifiers", "steps" (mouse-dragged events, default 10) and "intervalMs" between them (default 8). A split divider is the target editor/divider:vertical or editor/divider:horizontal.
+
+`run` drives the checkout this script lives in. `mcp` serves the same instances to an agent over the Model Context Protocol on stdio, with tools to launch, act, list targets, capture and quit; its launch takes a "checkout" (a path inside a worktree, a branch name or a ticket number), so one server drives any worktree of the repository. `docs/DRIVE-MCP.md` explains how to add it to Claude Code, pi, omp and Codex.
+
+AGENT: with "agent", the instance's agent sessions use the stand-in model `minga-drive:stand-in`, which replies and edits files from the script with no network or credentials. Its edits are real tool calls, so approvals, review and Tasks behave as they do for a real model. Each turn answers one prompt, in order: {"reply": "text shown when the prompt arrives", "edits": [...], "done": "text shown after the edits"}, every field optional. An edit is {"create": PATH, "text": ...}, {"write": PATH, "text": ...} (replace the whole file), {"edit": PATH, "old": ..., "new": ...} (replace text that occurs once) or {"delete": PATH}, with project paths, one edit per file per turn. A script the editor cannot parse stops the instance at startup, and its minga.log says why.
 
 Output: DIR/<script>/instance-<n>/ (or the MCP server's folder, instance-<n>/) holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). `run` exits 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
 """
@@ -27,9 +36,12 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -44,7 +56,6 @@ INHERITED = {
     "ELIXIR_MAKE_CACHE_DIR", "GOCACHE", "GOMODCACHE", "GOPATH", "GOROOT", "GOTOOLCHAIN", "ZIG_GLOBAL_CACHE_DIR",
     "ERL_FLAGS",
 }
-APP = ROOT / "macos" / "DerivedData" / "Build" / "Products" / "Debug" / "Minga.app"
 
 ASSERTIONS = """
 ASSERTIONS read the active editor pane of a capture's JSON (`editor.active`):
@@ -115,10 +126,14 @@ def instance_env(profile, socket_path):
     return env
 
 
-def build():
-    """Builds the debug app and the BEAM once, so instances start without racing to build."""
+def app_path(root):
+    """The debug Minga.app that `build` makes in the checkout at `root`."""
+    return root / "macos" / "DerivedData" / "Build" / "Products" / "Debug" / "Minga.app"
+
+
+def build_steps():
     arch = os.uname().machine
-    steps = [
+    return [
         # A fresh worktree has no generated protocol sources, and the Xcode project lists them.
         ["mix", "protocol.gen"],
         ["make", "xcodegen-generate", "native.support"],
@@ -126,13 +141,72 @@ def build():
          "-derivedDataPath", "macos/DerivedData", "-destination", f"platform=macOS,arch={arch}", "build"],
         ["mix", "compile"],
     ]
-    for step in steps:
+
+
+def build(root):
+    """Builds the debug app and the BEAM of the checkout at `root` once, so instances start without racing to build."""
+    for step in build_steps():
         # Progress goes to stderr: under `mcp`, stdout carries the protocol.
-        print("minga-drive: " + " ".join(step), file=sys.stderr, flush=True)
-        result = subprocess.run(step, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(f"minga-drive: ({root}) " + " ".join(step), file=sys.stderr, flush=True)
+        result = subprocess.run(step, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode != 0:
             sys.stderr.write(result.stdout[-4000:])
-            raise ScriptError(f"build step failed: {' '.join(step)}")
+            raise ScriptError(f"build step failed in {root}: {' '.join(step)}")
+
+
+def check_built(root):
+    """Raises ScriptError, saying how to build it, when the checkout at `root` has no debug app."""
+    app = app_path(root)
+    if not (app / "Contents" / "MacOS" / "Minga").exists():
+        steps = " && ".join(shlex.join(step) for step in build_steps())
+        raise ScriptError(f"the debug app is not built: {app}. Build it with: cd {shlex.quote(str(root))} && {steps}")
+
+
+# ── Checkouts ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def worktrees(root):
+    """Every checkout of the repository that `root` belongs to, from `git worktree list`, as (path, branch) pairs. The branch is None for a detached HEAD; bare entries and worktrees whose folder is gone are left out."""
+    result = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ScriptError(f"git worktree list failed in {root}: {result.stderr.strip()}")
+    found = []
+    for block in result.stdout.strip().split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        if "worktree" not in fields or "bare" in fields:
+            continue
+        path = Path(fields["worktree"]).resolve()
+        if path.is_dir():
+            found.append((path, fields.get("branch", "").removeprefix("refs/heads/") or None))
+    return found
+
+
+def resolve_checkout(spec, root=ROOT):
+    """The root of the checkout `spec` names, among the worktrees of `root`'s repository: an absolute path (or one starting with ~) inside a worktree, a branch name, or a ticket number (`4741` or `#4741`) that appears as a whole number in exactly one worktree's branch or folder name. None means `root` itself. Raises ScriptError, listing the candidates, when nothing or more than one checkout matches."""
+    if spec is None:
+        return root
+    if not isinstance(spec, str) or not spec.strip():
+        raise ScriptError("launch: \"checkout\" is a path inside a worktree, a branch name or a ticket number")
+    spec = spec.strip()
+    trees = worktrees(root)
+    if spec.startswith(("/", "~")):
+        place = Path(spec).expanduser().resolve()
+        # The innermost worktree holding the path, should one worktree sit inside another.
+        holding = sorted((path for path, _ in trees if place.is_relative_to(path)), key=lambda path: len(path.parts))
+        matches = holding[-1:]
+    else:
+        matches = [path for path, branch in trees if branch == spec]
+        if not matches and re.fullmatch(r"#?\d+", spec):
+            number = re.compile(rf"(?<!\d){spec.lstrip('#')}(?!\d)")
+            matches = [path for path, branch in trees if number.search(path.name) or number.search(branch or "")]
+    if len(matches) == 1:
+        return matches[0]
+    branches = dict(trees)
+    listed = matches or [path for path, _ in trees]
+    candidates = "\n".join(f"  {path} ({branches[path] or 'detached HEAD'})" for path in listed)
+    if matches:
+        raise ScriptError(f"checkout {spec!r} matches {len(matches)} worktrees; name one by path or branch:\n{candidates}")
+    raise ScriptError(f"checkout {spec!r} matches no worktree; give a path inside one, a branch name or a ticket number. The worktrees:\n{candidates}")
 
 
 # ── Assertions ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -265,7 +339,7 @@ def inside(project, path):
 
 def check_launch(launch):
     """Raises ScriptError when a launch spec is malformed; scripts and the MCP server take the same spec."""
-    known = {"action", "copy", "files", "open", "width", "height", "config"}
+    known = {"action", "copy", "files", "open", "width", "height", "config", "agent"}
     unknown = set(launch) - known
     if unknown:
         raise ScriptError(f"launch: unknown fields {sorted(unknown)}; it takes {sorted(known - {'action'})}")
@@ -287,14 +361,17 @@ def check_launch(launch):
     config = launch.get("config", [])
     if not isinstance(config, list) or not all(isinstance(line, str) for line in config):
         raise ScriptError("launch: \"config\" is a list of config.exs lines")
+    if "agent" in launch and not isinstance(launch["agent"], (list, str)):
+        raise ScriptError("launch: \"agent\" is a list of turns or the path of a JSON file holding one")
 
 
 class Driven:
     """One isolated Minga.app instance and its driver socket. Scripts (`run`) and the MCP server (`mcp`) both drive instances through this class, so they launch and talk to an instance the same way.
 
-    The instance gets its own project copy and private profile under `workspace`, and writes its log, transcript and captures to `out`. `send` is safe to call from several threads; requests to one instance go one at a time, in order."""
+    The instance runs the debug build of the checkout at `root`, gets its own project copy and private profile under `workspace`, and writes its log, transcript and captures to `out`. `send` is safe to call from several threads; requests to one instance go one at a time, in order."""
 
-    def __init__(self, workspace, out, timeout):
+    def __init__(self, workspace, out, timeout, root=ROOT):
+        self.root = Path(root)
         self.workspace = Path(workspace)
         self.out = Path(out)
         self.timeout = timeout
@@ -308,9 +385,14 @@ class Driven:
         self.log = None
         self.quit_sent = False
         self.stopped = False
+        # The app's own process: the BEAM starts it as its frontend, so it is not the launcher, and it can outlive the BEAM.
+        self.app = None
         self.lock = threading.Lock()
         # Orders start's Popen against stop, so an instance stopped mid-launch never starts a process nobody stops.
         self.life = threading.Lock()
+        # Lets one caller tear the instance down while any other caller waits for that to finish.
+        self.teardown = threading.Lock()
+        self.ended = False
 
     def start(self, launch):
         """Builds the project copy, starts the instance and waits for its first frame, then sizes the window when launch gives a width and height. Returns the first frame's reply."""
@@ -318,7 +400,7 @@ class Driven:
         self.out.mkdir(parents=True, exist_ok=True)
         self.project.mkdir(parents=True)
         for dest, source in launch.get("copy", {}).items():
-            origin = Path(source) if Path(source).is_absolute() else ROOT / source
+            origin = Path(source) if Path(source).is_absolute() else self.root / source
             target = inside(self.project, self.project / dest)
             target.parent.mkdir(parents=True, exist_ok=True)
             if origin.is_dir():
@@ -334,20 +416,33 @@ class Driven:
             if not self.opened.is_file():
                 raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
-        if launch.get("config"):
+        config_lines = list(launch.get("config", []))
+        if "agent" in launch:
+            # The script stays outside the project copy, so the agent's own tools never see it.
+            turns = launch["agent"]
+            if isinstance(turns, str):
+                path = Path(turns).expanduser()
+                turns = json.loads((path if path.is_absolute() else self.root / path).read_text())
+            script = self.workspace / "agent.json"
+            script.write_text(json.dumps(turns))
+            env["MINGA_DRIVE_AGENT_SCRIPT"] = str(script)
+            config_lines.insert(0, 'set :agent_model, "minga-drive:stand-in"')
+        if config_lines:
             config = Path(env["XDG_CONFIG_HOME"]) / "minga" / "config.exs"
             config.parent.mkdir(mode=0o700, exist_ok=True)
-            config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
+            config.write_text("use Minga.Config\n\n" + "\n".join(config_lines) + "\n")
         self.log = open(self.out / "minga.log", "wb")
         self.transcript = open(self.out / "transcript.jsonl", "w")
         with self.life:
             if self.stopped:
                 raise RuntimeError("the instance was stopped while it launched")
             self.process = subprocess.Popen(
-                [str(ROOT / "bin" / "lib" / "minga-mac"), str(self.opened or self.project)], cwd=self.project, env=env,
+                [str(self.root / "bin" / "lib" / "minga-mac"), str(self.opened or self.project)], cwd=self.project, env=env,
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
             )
         self.connection = self._connect()
+        # The process on the other end of the driver socket is the app, so its pid comes from the socket rather than a guess.
+        self.app = AppProcess.of_peer(self.connection)
         self.reader = self.connection.makefile("r")
         first = self.send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
         if not first.get("ok"):
@@ -394,12 +489,29 @@ class Driven:
     def running(self):
         return self.process is not None and self.process.poll() is None
 
+    def exited(self):
+        """None once the app has quit by itself, otherwise why not. Waits for it up to the timeout."""
+        if self.process is None:
+            return "the app never started"
+        try:
+            status = self.process.wait(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            return f"the app is still running {self.timeout:.0f} s later"
+        return None if status == 0 else f"the app exited with status {status}"
+
     def stop(self, force=False):
-        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs."""
+        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs.
+
+        The launcher (`mix minga`, the BEAM) and the app are separate processes, and the app can outlive the BEAM, so stop ends both: it asks the app to quit, waits up to QUIT_GRACE seconds for every process to exit, then sends SIGTERM and, after TERM_GRACE seconds, SIGKILL to the app and to the launcher's whole process group, which it sweeps even after the launcher itself has exited."""
         with self.life:
             self.stopped = True
-        if force and self.running():
-            os.killpg(self.process.pid, signal.SIGTERM)
+        with self.teardown:
+            if self.ended:
+                return
+            self._end(force)
+            self.ended = True
+
+    def _end(self, force):
         if not force and self.connection is not None and not self.quit_sent and self.running():
             try:
                 self.send({"action": "quit"}, 10)
@@ -409,15 +521,7 @@ class Driven:
             self.connection.close()
             self.connection = None
         if self.process is not None:
-            try:
-                self.process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGTERM)
-                try:
-                    self.process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                    self.process.wait()
+            self._end_processes(0 if force else self.QUIT_GRACE)
         for handle in (self.transcript, self.log):
             if handle is not None:
                 handle.close()
@@ -429,6 +533,33 @@ class Driven:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(log, target)
         shutil.rmtree(self.workspace, ignore_errors=True)
+
+    QUIT_GRACE = 20
+    TERM_GRACE = 5
+
+    def _strays(self):
+        """The instance's processes outside the launcher's process group that are still running: the app, which the BEAM starts in a session of its own, and anything else carrying this instance's driver socket in its environment. The environment finds an app that never connected, such as one stopped mid-launch."""
+        found = {self.app.pid: self.app} if self.app is not None else {}
+        for pid in processes_with_env("MINGA_DRIVER_SOCKET", str(self.socket_path)):
+            found.setdefault(pid, AppProcess(pid))
+        return [app for app in found.values() if app.alive()]
+
+    def _alive(self):
+        """Whether any process of the instance is still running: the launcher, its process group or a stray."""
+        self.process.poll()
+        return self.process.returncode is None or group_alive(self.process.pid) or bool(self._strays())
+
+    def _end_processes(self, grace):
+        if wait_until(lambda: not self._alive(), grace):
+            return
+        for signum, wait in ((signal.SIGTERM, self.TERM_GRACE), (signal.SIGKILL, self.TERM_GRACE)):
+            for stray in self._strays():
+                stray.signal(signum)
+            signal_group(self.process.pid, signum)
+            if wait_until(lambda: not self._alive(), wait):
+                return
+        self.process.poll()
+        print(f"minga-drive: instance in {self.workspace} still has a process after SIGKILL", file=sys.stderr)
 
     def _connect(self):
         deadline = time.monotonic() + self.timeout
@@ -444,6 +575,93 @@ class Driven:
                     connection.close()
             time.sleep(0.1)
         raise TimeoutError(f"no driver socket after {self.timeout:.0f} s")
+
+
+class AppProcess:
+    """A process the driver did not start itself, identified by pid and start time so a reused pid is never signalled."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.started = process_start(pid)
+
+    @classmethod
+    def of_peer(cls, connection):
+        """The process on the other end of a connected Unix socket, or None when the system does not say."""
+        try:
+            if sys.platform == "darwin":
+                # LOCAL_PEERPID (0x002) at level SOL_LOCAL (0).
+                pid = connection.getsockopt(0, 0x002)
+            else:
+                # SO_PEERCRED's struct ucred starts with the pid.
+                pid = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+        except (OSError, AttributeError):
+            return None
+        app = cls(pid) if pid > 0 else None
+        return app if app is not None and app.started is not None else None
+
+    def alive(self):
+        return self.started is not None and process_start(self.pid) == self.started
+
+    def signal(self, signum):
+        if self.alive():
+            try:
+                os.kill(self.pid, signum)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def process_start(pid):
+    """When process `pid` started, as `ps` reports it, or None when there is no such process."""
+    result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
+
+
+def processes_with_env(name, value):
+    """The pids of this user's processes whose environment sets `name` to `value`. macOS's `ps` shows the environment of processes the user owns, except platform binaries, which is enough for the app and the BEAM; Linux has /proc."""
+    token = f"{name}={value}"
+    pids = []
+    if sys.platform != "darwin":
+        for environ in Path("/proc").glob("[0-9]*/environ"):
+            try:
+                if token.encode() in environ.read_bytes().split(b"\0"):
+                    pids.append(int(environ.parent.name))
+            except OSError:
+                pass
+    else:
+        result = subprocess.run(["ps", "-xwwE", "-o", "pid=,command="], capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            pid, _, rest = line.strip().partition(" ")
+            if pid.isdigit() and token in rest.split():
+                pids.append(int(pid))
+    return [pid for pid in pids if pid != os.getpid()]
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def signal_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def wait_until(condition, seconds):
+    """Polls `condition` until it holds or `seconds` pass; returns whether it held."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if condition():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
 
 
 # ── Scripts ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -485,7 +703,7 @@ class Instance:
             where = f"{self.script_name}:{number}"
             if kind == "assert":
                 self.assertions += 1
-                problem = check(action, captures, file_lines)
+                problem = driven.exited() if action.get("that") == "exited" else check(action, captures, file_lines)
                 driven.note({"assert": action, "problem": problem})
                 if problem is None:
                     self.passed += 1
@@ -516,10 +734,19 @@ def run_script(path, instances, out_root, timeout):
         runs = [Instance(number, name, actions, workspace, out_dir, timeout) for number in range(1, instances + 1)]
         threads = [threading.Thread(target=run.run) for run in runs]
         start = time.monotonic()
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        except BaseException:
+            # Ctrl-C, SIGTERM or SIGHUP: end every instance now, so no app outlives the runner, then let the runs finish.
+            stoppers = [threading.Thread(target=run.driven.stop, kwargs={"force": True}) for run in runs]
+            for stopper in stoppers:
+                stopper.start()
+            for thread in stoppers + [thread for thread in threads if thread.ident is not None]:
+                thread.join()
+            raise
         elapsed = time.monotonic() - start
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
@@ -539,13 +766,17 @@ def run_script(path, instances, out_root, timeout):
 # `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "resize"}
+INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
 
 MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
 
-A session: launch (returns an instance id), list_targets, then click, hover or scroll with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
+A session: launch (returns an instance id), list_targets, then click, hover, scroll or drag with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
 
-Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre."""
+Launch runs the server's own checkout unless "checkout" names another worktree of the repository: a path inside it, its branch name, or a ticket number in its branch or folder name. Instances from different checkouts can run at once.
+
+Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
+
+An alert, sheet or popover is listed, clicked and captured like the rest of the window: its buttons read alert/button:Cancel or popover/button:..., and while an alert or sheet is open, everything under it is covered. A split divider is editor/divider:vertical or editor/divider:horizontal, which drag moves."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -565,17 +796,20 @@ def mcp_tools():
 
     return [
         tool("launch", "Start an isolated Minga.app instance with its own profile and project copy, and wait for its first frame. Returns the instance id.", {
+            "checkout": {"type": "string",
+                         "description": "The worktree whose debug build to run: an absolute path inside it, its branch name, or a ticket number in its branch or folder name. Default: the server's own checkout."},
             "copy": {"type": "object", "additionalProperties": {"type": "string"},
-                     "description": "Project path -> file or directory to copy there, relative to the Minga repository or absolute. Include a project marker such as mix.exs or .git so the file tree and picker see a project."},
+                     "description": "Project path -> file or directory to copy there, relative to the checkout or absolute. Include a project marker such as mix.exs or .git so the file tree and picker see a project."},
             "files": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Project path -> file contents."},
             "open": {"type": "string", "description": "Project path of the file to open; without it the instance opens the project directory."},
             "width": {"type": "number", "description": "Window content width in points, with height."},
             "height": {"type": "number", "description": "Window content height in points, with width."},
             "config": {"type": "array", "items": {"type": "string"}, "description": "Lines for the instance's config.exs, such as \"set :lsp_auto_start, false\"."},
+            "agent": {"type": ["array", "string"], "description": "A scripted stand-in agent for the instance's agent sessions: a list of turns, or the path of a JSON file holding one, relative to the checkout or absolute. Each turn answers one prompt: {\"reply\": text, \"edits\": [{\"create\"|\"write\": path, \"text\": ...} | {\"edit\": path, \"old\": ..., \"new\": ...} | {\"delete\": path}], \"done\": text}. The edits are real tool calls, so approvals and review behave as for a real model."},
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
-        tool("list_instances", "List the running instances with their project and output folders.", {}),
-        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin). Every listed name works as a target.", {
+        tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
+        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin), including the buttons of an open alert, sheet or popover; `windows` lists those overlay windows. Every listed name works as a target.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also list covered targets, each with what covers it."},
         }, ["instance"]),
@@ -589,6 +823,17 @@ def mcp_tools():
         tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
         }, ["instance"]),
+        tool("drag", "Press at a target, point or editor cell, move with the button held to another (to) or by an offset (by), and release, with real mouse events through Minga's own hit testing. Drag editor/divider:vertical to resize a split.", {
+            **INSTANCE_SCHEMA,
+            "from": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the press lands: target, x and y, or row and col."},
+            "to": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the release lands, in the same forms; instead of by."},
+            "by": {"type": "object", "properties": {"dx": {"type": "number"}, "dy": {"type": "number"}},
+                   "description": "Window points from the press to the release; instead of to."},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
+            "steps": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Mouse-dragged events along the way (default 10)."},
+            **SETTLE_SCHEMA,
+        }, ["instance", "from"]),
         tool("scroll", "Scroll by whole rows with a trackpad or mouse-wheel gesture over a target, a point or the active pane.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA,
             "lines": {"type": "integer", "description": "Rows to scroll; positive scrolls toward the end."},
@@ -596,7 +841,7 @@ def mcp_tools():
             "momentumLines": {"type": "integer", "description": "Rows of trackpad momentum after the fingers lift."},
             **SETTLE_SCHEMA,
         }, ["instance", "lines"]),
-        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"), text, wheel, scroll, click, hover, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
+        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"; a Command key such as \"<D-q>\" goes to the menu bar first), text, wheel, scroll, click, hover, drag, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
             **INSTANCE_SCHEMA,
             "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
             **SETTLE_SCHEMA,
@@ -622,7 +867,8 @@ class McpServer:
         self.captures = 0
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
-        self.build_lock = threading.Lock()
+        # One lock per checkout, so two launches for one checkout never build it at once.
+        self.build_locks = {}
         self.closing = False
         self.launching = set()
         self.workspace = Path(tempfile.mkdtemp(prefix="minga-drive-mcp-", dir="/tmp"))
@@ -702,7 +948,7 @@ class McpServer:
         name, arguments = params.get("name"), params.get("arguments") or {}
         tools = {"launch": self.tool_launch, "quit": self.tool_quit, "list_instances": self.tool_list_instances,
                  "list_targets": self.tool_list_targets, "click": self.tool_click, "hover": self.tool_hover,
-                 "scroll": self.tool_scroll, "act": self.tool_act, "capture": self.tool_capture}
+                 "scroll": self.tool_scroll, "drag": self.tool_drag, "act": self.tool_act, "capture": self.tool_capture}
         if name not in tools:
             raise ValueError(f"unknown tool {name!r}")
         if not isinstance(arguments, dict):
@@ -715,13 +961,15 @@ class McpServer:
     # Tools
 
     def tool_launch(self, arguments):
-        self.ensure_built()
+        arguments = dict(arguments)
+        root = resolve_checkout(arguments.pop("checkout", None))
+        self.ensure_built(root)
         with self.lock:
             if self.closing:
                 raise ToolError("the server is shutting down")
             instance = str(self.next_instance)
             self.next_instance += 1
-            driven = Driven(self.workspace / f"instance-{instance}", self.out_root / f"instance-{instance}", self.timeout)
+            driven = Driven(self.workspace / f"instance-{instance}", self.out_root / f"instance-{instance}", self.timeout, root)
             # Known to shutdown before its process exists, so a server closing mid-launch stops it too.
             self.launching.add(driven)
         try:
@@ -741,8 +989,8 @@ class McpServer:
         if closing:
             driven.stop()
             raise ToolError("the server is shutting down")
-        return self.reply({"ok": True, "instance": instance, "project": str(driven.project), "output": str(driven.out),
-                           "frameSeq": first.get("frameSeq")})
+        return self.reply({"ok": True, "instance": instance, "checkout": str(root), "project": str(driven.project),
+                           "output": str(driven.out), "frameSeq": first.get("frameSeq")})
 
     def tool_quit(self, arguments):
         key = arguments.get("instance")
@@ -755,8 +1003,8 @@ class McpServer:
 
     def tool_list_instances(self, arguments):
         with self.lock:
-            listed = [{"instance": key, "project": str(value.project), "output": str(value.out), "running": value.running()}
-                      for key, value in self.instances.items()]
+            listed = [{"instance": key, "checkout": str(value.root), "project": str(value.project), "output": str(value.out),
+                       "running": value.running()} for key, value in self.instances.items()]
         return self.reply({"ok": True, "instances": listed})
 
     def tool_list_targets(self, arguments):
@@ -778,6 +1026,13 @@ class McpServer:
     def tool_scroll(self, arguments):
         request = {"action": "scroll", "lines": arguments.get("lines"), **self.position(arguments)}
         for key in ("device", "momentumLines"):
+            if key in arguments:
+                request[key] = arguments[key]
+        return self.drive(arguments, request)
+
+    def tool_drag(self, arguments):
+        request = {"action": "drag"}
+        for key in ("from", "to", "by", "button", "modifiers", "steps"):
             if key in arguments:
                 request[key] = arguments[key]
         return self.drive(arguments, request)
@@ -843,13 +1098,16 @@ class McpServer:
         text = reply.get("error") if error and reply.get("error") else json.dumps(reply)
         return {"content": [{"type": "text", "text": text}], "isError": error}
 
-    def ensure_built(self):
-        with self.build_lock:
+    def ensure_built(self, root):
+        """Builds the checkout at every launch, unless the server runs with --no-build, then checks that its debug app exists.
+
+        The build steps are incremental, so a launch after a Swift or Elixir edit runs the edited app, and a launch with nothing changed costs little. Two launches of one checkout build one after the other, never at once."""
+        with self.lock:
+            lock = self.build_locks.setdefault(root, threading.Lock())
+        with lock:
             if self.build_first:
-                build()
-                self.build_first = False
-            if not (APP / "Contents" / "MacOS" / "Minga").exists():
-                raise ToolError(f"the debug app is not built: {APP}")
+                build(root)
+        check_built(root)
 
     def shutdown(self):
         with self.lock:
@@ -863,15 +1121,22 @@ class McpServer:
         shutil.rmtree(self.workspace, ignore_errors=True)
 
 
+def install_exit_signals():
+    """Turns SIGTERM and SIGHUP into SystemExit in the main thread, so the exit paths that stop instances run. Only the first one counts: a later signal would cut that teardown short and leave an app running."""
+    def stop(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+
+
 def serve_mcp(args):
     out = (args.out or ROOT / "tmp" / "drive" / f"mcp-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
     server = McpServer(out, args.timeout, build_first=not args.no_build)
 
-    def stop(signum, frame):
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    install_exit_signals()
     try:
         server.serve(sys.stdin, sys.stdout)
     except KeyboardInterrupt:
@@ -892,7 +1157,7 @@ def main(argv):
     mcp = commands.add_parser("mcp", help="serve the Model Context Protocol on stdio, for agents to drive instances live")
     mcp.add_argument("--out", type=Path, default=None,
                      help="folder for each instance's captures and logs (default tmp/drive/mcp-<time>-<pid>)")
-    mcp.add_argument("--no-build", action="store_true", help="use the existing debug app and BEAM build at the first launch")
+    mcp.add_argument("--no-build", action="store_true", help="use each checkout's existing debug app and BEAM build instead of building it at every launch")
     mcp.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
     args = parser.parse_args(argv)
     if args.command == "mcp":
@@ -903,15 +1168,18 @@ def main(argv):
         for script in args.scripts:
             parse_script(script)
         if not args.no_build:
-            build()
-        if not (APP / "Contents" / "MacOS" / "Minga").exists():
-            raise ScriptError(f"the debug app is not built: {APP}")
+            build(ROOT)
+        check_built(ROOT)
     except (OSError, ScriptError) as error:
         print(f"minga-drive: {error}", file=sys.stderr)
         return 2
+    install_exit_signals()
     ok = True
-    for script in args.scripts:
-        ok = run_script(script, args.instances, args.out.resolve(), args.timeout) and ok
+    try:
+        for script in args.scripts:
+            ok = run_script(script, args.instances, args.out.resolve(), args.timeout) and ok
+    except KeyboardInterrupt:
+        return 130
     return 0 if ok else 1
 
 

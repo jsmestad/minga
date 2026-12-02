@@ -134,6 +134,53 @@ struct DriverTargetsTests {
         }
     }
 
+    @Test("a button in an alert or popover window names that window as its surface, and an open alert covers the window under it (#4742)")
+    func overlayWindows() throws {
+        var nodes = nodes()
+        // The alert's window root names its kind, as `DriverAccessibility.tree` sets it for a window over the editor.
+        let alertFrame = CGRect(x: 400, y: 250, width: 260, height: 220)
+        nodes.append(DriverNode(parent: nil, role: "AXGroup", label: "", frame: alertFrame, surface: "alert"))
+        let alertRoot = nodes.count - 1
+        nodes.append(DriverNode(parent: alertRoot, role: "AXButton", label: "Cancel", frame: CGRect(x: 415, y: 430, width: 230, height: 30)))
+        nodes.append(DriverNode(parent: nil, role: "AXGroup", label: "", frame: CGRect(x: 40, y: 40, width: 200, height: 100), surface: "popover"))
+        nodes.append(DriverNode(parent: nodes.count - 1, role: "AXButton", label: "Star", frame: CGRect(x: 50, y: 50, width: 30, height: 30)))
+        let listed = DriverTargets.resolve(nodes: nodes, parts: [], bounds: Self.bounds)
+        let cancel = try target("alert/button:Cancel", in: listed)
+        #expect(try target("popover/button:Star", in: listed).label == "Star")
+
+        let modals = [DriverModal(panel: alertFrame, description: "the open alert, which takes every click until it closes")]
+        try DriverTargets.checkReachable(cancel, hit: cancel.node, nodes: nodes, targets: listed, bounds: Self.bounds, modals: modals)
+        // A target under the alert's own background is covered by the alert.
+        let open = try target("window/button:Open#1", in: listed)
+        #expect(throws: DriverTargetError.covered(name: "window/button:Open#1", by: "the open alert")) {
+            try DriverTargets.checkReachable(open, hit: alertRoot, nodes: nodes, targets: listed, bounds: Self.bounds)
+        }
+        let row = try target("filetree/row:lib/ledger", in: listed)
+        #expect(throws: DriverTargetError.covered(name: "filetree/row:lib/ledger", by: "the open alert, which takes every click until it closes")) {
+            try DriverTargets.checkReachable(row, hit: 3, nodes: nodes, targets: listed, bounds: Self.bounds, modals: modals)
+        }
+    }
+
+    @Test("a split divider is a target the editor draws, reached through the editor's own pane elements (#4742)")
+    func dividers() throws {
+        var nodes = nodes()
+        nodes.append(DriverNode(parent: 0, role: "AXGroup", label: "report.ex, pane 1", identifier: "minga.editor.1",
+                                frame: CGRect(x: 600, y: 200, width: 150, height: 300)))
+        let pane = nodes.count - 1
+        let divider = DriverDivider(frame: CGRect(x: 748.75, y: 200, width: 2.5, height: 300), vertical: true)
+        let flat = DriverDivider(frame: CGRect(x: 600, y: 520, width: 300, height: 2.5), vertical: false)
+        let listed = DriverTargets.resolve(nodes: nodes, parts: [], bounds: Self.bounds, dividers: [divider, flat])
+        let vertical = try target("editor/divider:vertical", in: listed)
+        #expect(vertical.frame == divider.frame && vertical.node == nil)
+        #expect(try target("editor/divider:horizontal", in: listed).frame == flat.frame)
+        // The pane element under the divider's centre is the editor's own, so it does not cover the divider.
+        try DriverTargets.checkReachable(vertical, hit: pane, nodes: nodes, targets: listed, bounds: Self.bounds)
+        // Another surface's element over the divider does.
+        #expect(throws: DriverTargetError.covered(name: "editor/divider:vertical", by: "picker/item:project_search.ex")) {
+            try DriverTargets.checkReachable(vertical, hit: 4, nodes: nodes, targets: listed, bounds: Self.bounds)
+        }
+    }
+
     @Test("pointer actions take a target in place of a position, and hover and targets parse")
     func parsing() throws {
         #expect(try DriverCommand.parse(line: #"{"action":"click","target":"filetree/row:lib/ledger"}"#)

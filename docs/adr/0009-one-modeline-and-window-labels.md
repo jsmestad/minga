@@ -1,6 +1,6 @@
 # ADR-0009: One modeline follows focus, and windows are labelled only when there are several
 
-**Status:** Accepted (2026-11-27). Clarifies [ADR-0006](0006-the-spine.md) decisions 1 and 2. The one-modeline half describes what both frontends do today; the window label is not implemented.
+**Status:** Accepted (2026-11-27). Clarifies [ADR-0006](0006-the-spine.md) decisions 1 and 2.
 
 ## Decision
 
@@ -34,7 +34,7 @@ It keeps the Spine's rule that state is said once, and it closes the gap with th
 
 - `docs/design/surfaces.md` changes: the sentence about each split's modeline is replaced, and the label is described next to the title bar.
 - `docs/design/anatomy.md` gains the label's metrics when it is built: one row at the row pitch, the leading inset of the text.
-- The BEAM owns the label as part of the window's semantic model, so both frontends show the same name. The frontend that owns row fit reports one row fewer for a labelled window (ADR-0001).
+- The frontend reports the physical grid fit once (ADR-0001). The BEAM divides that grid into panes and reserves the label's first row before laying out buffer text. The frontend does not subtract it a second time. The label stays fixed while the text scrolls.
 - Opening the first split moves text down by one row in the window that was already there, and closing the last split moves it back. The change happens on a key you pressed.
 - Designs that put a segment "in the modeline" need no change: there is one, and it follows focus. The run drawer design relies on this.
 - A buffer drawer has a header and no label, so opening or closing one never adds or removes a label row in a file window.

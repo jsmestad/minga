@@ -179,11 +179,12 @@ defmodule Minga.Mode.Normal do
 
   # SPC pressed while already in leader mode: if the current node has a
   # space binding, execute it (enables SPC SPC); otherwise cancel and restart.
+  # Close which-key before the selected command opens its own surface.
   def handle_key({@space, 0}, %ModeState{leader_node: node} = state) when is_map(node) do
     case Bindings.lookup(node, {@space, 0}) do
       {:command, command} ->
         new_state = %{state | leader_node: nil, leader_keys: [], leader_stack: []}
-        execute_discarding_count([command, :leader_cancel], new_state)
+        execute_discarding_count([:leader_cancel, command], new_state)
 
       {:prefix, sub_node} ->
         execute_discarding_count(
@@ -241,11 +242,11 @@ defmodule Minga.Mode.Normal do
 
       {:command, command} when command in [:keep_minga_change, :reject_minga_change] ->
         new_state = %{state | leader_node: nil, leader_keys: [], leader_stack: []}
-        execute_discarding_count([{command, state.count}, :leader_cancel], new_state)
+        execute_discarding_count([:leader_cancel, {command, state.count}], new_state)
 
       {:command, command} ->
         new_state = %{state | leader_node: nil, leader_keys: [], leader_stack: []}
-        execute_discarding_count([command, :leader_cancel], new_state)
+        execute_discarding_count([:leader_cancel, command], new_state)
     end
   end
 

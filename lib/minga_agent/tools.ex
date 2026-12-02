@@ -480,25 +480,40 @@ defmodule MingaAgent.Tools do
             {:ok, MingaAgent.Tool.FileMutationResult.new(path, receipt, text)}
         end
 
-      {:error, :stale_revision} ->
-        {:error, "stale revision for #{path}; read the file again"}
-
-      {:error, :revision_required} ->
-        {:error, "stale revision: expected_revision is required for #{path}"}
-
-      {:error, {:edit_failed, index, :empty_edit}} ->
-        {:error,
-         "edit #{index} failed for #{path}: old_text and new_text are both empty, so the edit changes nothing; no edits committed"}
-
-      {:error, {:edit_failed, index, reason}} ->
-        {:error, "edit #{index} failed for #{path}: #{inspect(reason)}; no edits committed"}
-
-      {:error, :enoent} when is_tuple(operation) and elem(operation, 0) == :edit ->
-        {:error,
-         "#{path} does not exist; edit_file only changes existing files. Use write_file with mode=create and expected_revision=absent to create it"}
-
       {:error, reason} ->
-        {:error, "file mutation rejected for #{path}: #{inspect(reason)}"}
+        {:error, mutation_refusal(path, operation, reason)}
+    end
+  end
+
+  @spec mutation_refusal(String.t(), Minga.Buffer.FileMutation.operation(), term()) :: String.t()
+  defp mutation_refusal(path, operation, reason) do
+    case reason do
+      :stale_revision ->
+        "stale revision for #{path}; read the file again"
+
+      :revision_required ->
+        "stale revision: expected_revision is required for #{path}"
+
+      :recovered_unsaved_text ->
+        "#{path} has recovered unsaved text the user has not restored or discarded. Your edit was not made. Ask the user to restore or discard it with SPC q u."
+
+      :unsaved_edits ->
+        "#{path} has unsaved edits from the user. Your edit was not made. Ask the user to save the file, then read it again."
+
+      :file_changed ->
+        "#{path} changed on disk while your edit was being written, so it was not made. Read the file again before editing it."
+
+      {:edit_failed, index, :empty_edit} ->
+        "edit #{index} failed for #{path}: old_text and new_text are both empty, so the edit changes nothing; no edits committed"
+
+      {:edit_failed, index, reason} ->
+        "edit #{index} failed for #{path}: #{inspect(reason)}; no edits committed"
+
+      :enoent when is_tuple(operation) and elem(operation, 0) == :edit ->
+        "#{path} does not exist; edit_file only changes existing files. Use write_file with mode=create and expected_revision=absent to create it"
+
+      reason ->
+        "file mutation rejected for #{path}: #{inspect(reason)}"
     end
   end
 

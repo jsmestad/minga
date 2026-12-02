@@ -1,6 +1,6 @@
 # Design board generators
 
-These scripts generate the design boards in [`design/boards/`](../boards/README.md): the macOS and terminal UI screens referenced by [`docs/design/`](../../docs/design/README.md) and [ADR-0006](../../docs/adr/0006-the-spine.md). They are not part of the build and nothing in `lib/`, `macos/` or `go/` depends on them. CI runs two of them in the site workflow: `site_check.py` and `storyboard/check.py --final`.
+These scripts generate the design boards in [`design/boards/`](../boards/README.md): the macOS and terminal UI screens referenced by [`docs/design/`](../../docs/design/README.md) and [ADR-0006](../../docs/adr/0006-the-spine.md). They are not part of the build and nothing in `lib/`, `macos/` or `go/` depends on them. CI runs `site_check.py` in the site workflow. The inventory checker runs with [the local Storyboard check](../../docs/design/storyboard.md#run-storyboard-on-a-mac).
 
 ## Rebuild the boards
 
@@ -36,7 +36,7 @@ OUT_DIR=/tmp/minga-out python3 edit.py
 | `actbrand/` | The act menu designs. `dira.py` holds the Direction A menu helpers, shared by batch 7 and the mouse boards; `ab.py` draws the comparison. |
 | `mouse/`, `mousevid/` | The seven mouse patterns: `mouse.py` draws stills, `vid.py` draws CSS animations of them. `snap.sh` captures frames from an animation with headless Chrome. |
 | `retheme/` | `retheme.py THEME IN OUT` maps the dark generator palette onto Catppuccin Frappé or Latte by colour role. |
-| `storyboard/` | The storyboard inventory tools, which read [`docs/design/scenarios.toml`](../../docs/design/scenarios.toml): `check.py` (flow invariants, and that every designed scenario has a board per frontend), `inventory.py` (the inventory board) and `flowmap.py` (the flow map). `renders.py` draws the built scenarios on both frontends, diffs them against their baselines and builds the storyboard page. Run them from the repository root. See [storyboard.md](../../docs/design/storyboard.md#running-the-inventory-checks). |
+| `storyboard/` | The storyboard inventory tools, which read [`docs/design/scenarios.toml`](../../docs/design/scenarios.toml): `check.py` (flow invariants, and that every designed scenario has a board per frontend), `inventory.py` (the inventory board) and `flowmap.py` (the flow map). `renders.py` draws the built scenarios on both frontends. Run `scripts/check_storyboard` from the repository root on a Mac to check the inventory, render both frontends and audit the frames. See [storyboard.md](../../docs/design/storyboard.md#run-storyboard-on-a-mac). |
 | `export_boards.py`, `rebuild_boards.sh` | The publish step described above. |
 | `site_check.py` | The marketing site check. It reads `site/*.html` and fails when the copy drifts from the shipped keymap, [`docs/design/keys.md`](../../docs/design/keys.md), the six state words, the voice, the Twist placement or the default theme. Text inside `data-status="planned"` is a claim about the design; everything else is a claim about today's build. `site_retired_keys.txt` lists keys the site must never teach, and `site_claims.toml` ties feature phrases to the code that proves them. Run `python3 design/tools/site_check.py` from the repository root. See [The site check](#the-site-check). |
 

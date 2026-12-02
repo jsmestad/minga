@@ -81,6 +81,94 @@ defmodule Minga.Config.LoaderTest do
       assert Options.get(test_options_server(), :line_numbers) == :relative
     end
 
+    test "a broken global config reports the exact file and line until it reloads" do
+      {directory, config_home, cleanup} = make_config_dir("use Minga.Config\n\n)\n")
+      on_exit(cleanup)
+      config = Path.join(directory, "config.exs")
+      loader = start_supervised!({Loader, name: nil, config_home: config_home})
+
+      assert %Minga.Config.LoadFailure{path: ^config, line: 3, message: message} =
+               Loader.config_eval_failure(loader)
+
+      assert message =~ "Config syntax error"
+
+      File.write!(config, "use Minga.Config\nextension :recovery_fixture, path: \"fixture\"\n")
+
+      assert {:rejected, "Extension declarations changed; restart Minga before config reload"} =
+               Loader.reload_outcome(loader, :same)
+
+      assert %{path: ^config, line: 3} = Loader.config_eval_failure(loader)
+
+      File.write!(config, "use Minga.Config\n\n\n\n)\n")
+
+      assert {:evaluated, {:error, _}, %{path: ^config, line: 5}, _} =
+               Loader.reload_outcome(loader, :same)
+
+      File.rm!(config)
+
+      assert {:evaluated, {:error, _}, %{path: ^config, line: nil, detail: detail}, _} =
+               Loader.reload_outcome(loader, :same)
+
+      assert detail == "File not found. Minga uses defaults."
+
+      File.write!(config, "use Minga.Config\n")
+      assert :ok = Loader.reload(loader)
+      assert Loader.config_eval_failure(loader) == nil
+    end
+
+    test "an imported config syntax error points to the imported source" do
+      script = ~s|Code.eval_file(Path.join(__DIR__, "extra.exs"))|
+      {directory, config_home, cleanup} = make_config_dir(script)
+      on_exit(cleanup)
+      source = Path.join(directory, "extra.exs")
+      File.write!(source, "\n)\n")
+
+      loader = start_supervised!({Loader, name: nil, config_home: config_home})
+      assert %{path: ^source, line: 2} = Loader.config_eval_failure(loader)
+    end
+
+    test "an exception in a nested .ex config function points to that function" do
+      script = ~s|Code.eval_file(Path.join(__DIR__, "extra.ex"))|
+      {directory, config_home, cleanup} = make_config_dir(script)
+      on_exit(cleanup)
+      source = Path.join(directory, "extra.ex")
+
+      File.write!(source, """
+      defmodule Minga.Config.LoaderTest.ImportedFailure do
+        def fail, do: raise("nested config failure")
+      end
+
+      Minga.Config.LoaderTest.ImportedFailure.fail()
+      """)
+
+      loader = start_supervised!({Loader, name: nil, config_home: config_home})
+
+      assert %{path: ^source, line: 2, detail: "nested config failure"} =
+               Loader.config_eval_failure(loader)
+    end
+
+    test "a helper called after its config file returns still points to the helper" do
+      {directory, config_home, cleanup} =
+        make_config_dir("""
+        Code.eval_file(Path.join(__DIR__, "helper.ex"))
+        Minga.Config.LoaderTest.DeferredFailure.fail()
+        """)
+
+      on_exit(cleanup)
+      source = Path.join(directory, "helper.ex")
+
+      File.write!(source, """
+      defmodule Minga.Config.LoaderTest.DeferredFailure do
+        def fail, do: raise("config helper failure")
+      end
+      """)
+
+      loader = start_supervised!({Loader, name: nil, config_home: config_home})
+
+      assert %{path: ^source, line: 2, detail: "config helper failure"} =
+               Loader.config_eval_failure(loader)
+    end
+
     test "saved bindings get one install notice per missing extracted extension" do
       ExtRegistry.reset()
       on_exit(&ExtRegistry.reset/0)

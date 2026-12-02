@@ -24,6 +24,12 @@ on:
       run_attempt:
         description: "Producing preparation attempt (reruns are new generations)"
         required: true
+      coverage_run_id:
+        description: "Qualifying push CI run ID (for event-driven rolling builds)"
+        required: false
+      coverage_attempt:
+        description: "Qualifying push CI attempt (for event-driven rolling builds)"
+        required: false
 
 permissions:
   contents: read
@@ -41,7 +47,10 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/release_candidate.py
+          fetch-depth: 0
+          sparse-checkout: |
+            scripts/release_candidate.py
+            scripts/release_ci_coverage.py
           sparse-checkout-cone-mode: false
 
       - name: Acquire immutable API context and raw ZIP bytes
@@ -53,6 +62,8 @@ jobs:
           EXPECTED_WORKFLOW: ${{ inputs.workflow_sha }}
           EXPECTED_RUN: ${{ inputs.run_id }}
           EXPECTED_ATTEMPT: ${{ inputs.run_attempt }}
+          COVERAGE_RUN: ${{ inputs.coverage_run_id }}
+          COVERAGE_ATTEMPT: ${{ inputs.coverage_attempt }}
           MANIFEST_ID: ${{ inputs.manifest_artifact_id }}
           MANIFEST_SHA: ${{ inputs.manifest_sha256 }}
         shell: bash
@@ -67,6 +78,7 @@ jobs:
           import sys
           sys.path.insert(0, "scripts")
           import release_candidate
+          import release_ci_coverage
 
           def api(path):
               return json.loads(subprocess.check_output(["gh", "api", path]))
@@ -95,7 +107,7 @@ jobs:
           run = api(f"{root}/actions/runs/{run_id}/attempts/{attempt}")
           check(run["repository"]["full_name"] == repository, "Wrong producing repository")
           check(run["id"] == run_id and run["run_attempt"] == attempt, "Wrong producing generation")
-          check(run["event"] in ("workflow_dispatch", "push") and run["head_branch"] == "main", "Wrong preparation provenance")
+          check(run["event"] in ("workflow_dispatch", "push", "workflow_run") and run["head_branch"] == "main", "Wrong preparation provenance")
           check(run["path"] == ".github/workflows/release.yml" and run["head_sha"] == workflow, "Wrong producing workflow revision")
           check(run["status"] == "completed" and run["conclusion"] == "success", "Preparation generation is incomplete/failed")
           context = {
@@ -109,10 +121,26 @@ jobs:
               check(source == workflow, "Rolling candidate must build the exact main push")
               check(context["version"].endswith(f'-dev.{run["run_number"]}'), "Wrong rolling build number")
               context["channel"] = "homebrew"
+          if run["event"] == "workflow_run":
+              for key in ("COVERAGE_RUN", "COVERAGE_ATTEMPT"):
+                  check(re.fullmatch(r"[1-9][0-9]*", os.environ[key]), "Expected qualifying CI run and attempt")
+              coverage_id = int(os.environ["COVERAGE_RUN"])
+              coverage_attempt = int(os.environ["COVERAGE_ATTEMPT"])
+              release_ci_coverage.require_coverage(repository, source, coverage_id, coverage_attempt)
+              generation = release_ci_coverage.source_generation(source)
+              check(context["version"].endswith(f"-dev.{generation}"), "Wrong rolling source generation")
+              context["channel"] = "homebrew"
+              context["coverage"] = {"run_id": coverage_id, "run_attempt": coverage_attempt}
+          else:
+              check(not os.environ["COVERAGE_RUN"] and not os.environ["COVERAGE_ATTEMPT"], "Unexpected qualifying CI handle")
           Path("context.json").write_text(json.dumps(context))
           with Path("source.tool-versions").open("wb") as output:
               subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
                               f"{root}/contents/.tool-versions?ref={source}"], stdout=output, check=True)
+          if "coverage" in context:
+              with Path("source.runtime-pins.json").open("wb") as output:
+                  subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                                  f"{root}/contents/scripts/release_erts_sources.json?ref={source}"], stdout=output, check=True)
           prefix = f"candidate-{run_id}-{attempt}-"
           artifacts = []
           page = 1
@@ -148,7 +176,7 @@ jobs:
           set -euo pipefail
           python3 scripts/release_candidate.py verify \
             --context context.json --artifacts artifacts.json --downloads downloads \
-            --source-tool-versions source.tool-versions \
+            --source-tool-versions source.tool-versions --source-runtime-pins source.runtime-pins.json \
             --manifest-artifact-id "$MANIFEST_ID" --manifest-sha256 "$MANIFEST_SHA" \
             --receipt receipt.json
           python3 - <<'PY'

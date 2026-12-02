@@ -63,6 +63,36 @@ enum DriverEvents {
         return (down, up)
     }
 
+    /// The pointer's positions through a drag: the press point, then `steps` points evenly spaced along the line, the last on `to`.
+    static func dragPath(from: CGPoint, to: CGPoint, steps: Int) -> [CGPoint] {
+        let count = max(steps, 1)
+        return [from] + (1...count).map { step in
+            let t = CGFloat(step) / CGFloat(count)
+            return CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+        }
+    }
+
+    /// A press at the first location, a mouse-dragged event at each later one, and a release at the last, for the drag's button and modifiers.
+    static func dragEvents(_ drag: DriverDrag, locations: [NSPoint], windowNumber: Int, timestamp: TimeInterval) -> [NSEvent]? {
+        guard let first = locations.first, let last = locations.last, locations.count >= 2 else { return nil }
+        let types: (down: NSEvent.EventType, dragged: NSEvent.EventType, up: NSEvent.EventType) = switch drag.button {
+        case .left: (.leftMouseDown, .leftMouseDragged, .leftMouseUp)
+        case .right: (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
+        case .middle: (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
+        }
+        let flags = modifierFlags(drag.modifiers)
+        let plan = [(types.down, first, 1.0)] + locations.dropFirst().map { (types.dragged, $0, 1.0) } + [(types.up, last, 0.0)]
+        var events: [NSEvent] = []
+        for (number, (type, location, pressure)) in plan.enumerated() {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: flags, timestamp: timestamp, windowNumber: windowNumber,
+                context: nil, eventNumber: number, clickCount: 1, pressure: Float(pressure)
+            ) else { return nil }
+            events.append(event)
+        }
+        return events
+    }
+
     /// The trackpad events of one gesture: began, one changed event per row, ended, then an optional momentum tail. Positive `lines` scroll toward the end of the buffer, which a trackpad reports as negative deltas.
     static func gesture(_ gesture: DriverScrollGesture, rowHeight: CGFloat) -> [DriverWheel] {
         let direction: Double = gesture.lines > 0 ? -1 : 1

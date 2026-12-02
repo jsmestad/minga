@@ -23,8 +23,8 @@ func (r uiRect) Translate(x, y int) (int, int) {
 }
 
 // uiLayout describes one frame's regions in absolute screen coordinates.
-// The primary grid starts below the local header and still includes the
-// BEAM-authored footer and timeline reservations.
+// The primary grid starts below the local header and beside local left chrome.
+// Its rows still include the BEAM-authored footer and timeline reservations.
 type uiLayout struct {
 	header   uiRect
 	grid     uiRect
@@ -41,7 +41,10 @@ func (m Model) computeLayout() uiLayout {
 	height := max(m.height, 1)
 
 	headerHeight := min(m.headerChrome().height(), height)
-	grid := uiRect{Y: headerHeight, Width: width, Height: height - headerHeight}
+	sidebars, hasSidebarMetadata := m.chrome[generated.OPGuiSidebars]
+	sidebar := selectedSidebar(sidebars.Sidebars)
+	leftPaneWidth := m.leftChromeWidth(sidebar, hasSidebarMetadata)
+	grid := uiRect{X: leftPaneWidth, Y: headerHeight, Width: width - leftPaneWidth, Height: height - headerHeight}
 	footerHeight := min(m.footerRows(), grid.Height)
 	footerY := height - footerHeight
 	bodyBottom := footerY
@@ -73,18 +76,15 @@ func (m Model) computeLayout() uiLayout {
 	}
 	bodyHeight := max(bodyBottom-headerHeight, 0)
 
-	sidebars, hasSidebarMetadata := m.chrome[generated.OPGuiSidebars]
-	sidebar := selectedSidebar(sidebars.Sidebars)
-	leftPaneWidth := m.leftChromeWidth(sidebar, hasSidebarMetadata)
 	headerLeft := 0
-	if leftPaneWidth > 0 && (sidebar == nil || sidebar.SemanticKind == "file_tree") {
+	if sidebar == nil || sidebar.SemanticKind == "file_tree" {
 		headerLeft = leftPaneWidth
 	}
 
 	return uiLayout{
-		header:   uiRect{X: headerLeft, Y: 0, Width: width - headerLeft, Height: headerHeight},
+		header:   uiRect{X: headerLeft, Width: width - headerLeft, Height: headerHeight},
 		grid:     grid,
-		body:     uiRect{X: leftPaneWidth, Y: headerHeight, Width: max(width-leftPaneWidth, 1), Height: bodyHeight},
+		body:     uiRect{X: grid.X, Y: grid.Y, Width: grid.Width, Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},
 		timeline: timeline,
 		drawer:   drawer,

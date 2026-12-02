@@ -177,8 +177,6 @@ enum PreviewRegistry {
         case "LatencyHUDEmpty":
             latencyHUDEmptyPreview()
         // BEGIN chrome migration preview cases
-        case "AgentContextBar":
-            migrationContextBarPreview()
         case "WorkspaceIconPicker":
             migrationWorkspaceIconPickerPreview()
         case "WorkspaceHeaderView":
@@ -317,7 +315,7 @@ enum PreviewRegistry {
     }
     @ViewBuilder
     private static func workspaceChromePreview(empty: Bool, longName: Bool = false) -> some View {
-        if let appState = productionPreviewAppState(agentVisible: false) {
+        if let appState = productionPreviewAppState(agentVisible: false, showsFileTitle: !empty) {
             let tabs: [Wire.WorkspaceTabEntry] = empty ? [] : [
                 Wire.WorkspaceTabEntry(id: 41, workspaceId: 7, kind: 0, flags: 1, pathHash: 41, tintColorRGB: 0, icon: "", label: "editor.ex", path: "/tmp/editor.ex"),
                 Wire.WorkspaceTabEntry(id: 42, workspaceId: 7, kind: 0, flags: 0, pathHash: 42, tintColorRGB: 0, icon: "", label: "buffer.ex", path: "/tmp/buffer.ex")
@@ -353,9 +351,16 @@ enum PreviewRegistry {
     /// Alias for the preview mode enum moved to PreviewFixtures.
     typealias PreviewMode = PreviewFixtures.PreviewMode
 
-    private static func productionPreviewAppState(agentVisible: Bool, mode: PreviewMode = .normal) -> AppState? {
+    private static func productionPreviewAppState(agentVisible: Bool, mode: PreviewMode = .normal,
+                                                  showsFileTitle: Bool = true) -> AppState? {
         let appState = AppState()
-        appState.windowTitle = "Minga"
+        if agentVisible {
+            appState.windowTitle = "Agent — Minga"
+        } else if !showsFileTitle {
+            appState.windowTitle = "Home — Minga"
+        } else {
+            appState.windowTitle = "Minga"
+        }
         appState.windowBgIsDark = true
         appState.trafficLightMidY = 14
 
@@ -367,7 +372,6 @@ enum PreviewRegistry {
         PreviewFixtures.populateGitStatus(appState.gui.gitStatusState)
         appState.gui.gitStatusState.hide()
         PreviewFixtures.populateTabBar(appState.gui.tabBarState)
-        appState.gui.breadcrumbState.update(segments: ["lib", "minga", "editor.ex"])
         appState.gui.statusBarState.update(from: PreviewFixtures.statusBarUpdate(agentVisible: agentVisible, mode: mode, motionFrozen: agentVisible))
 
         if agentVisible {
@@ -391,13 +395,14 @@ enum PreviewRegistry {
             PreviewFixtures.populateCompletion(appState.gui.completionState)
         }
 
-        guard let editorNSView = previewEditorNSView(appState: appState, encoder: encoder) else { return nil }
+        guard let editorNSView = previewEditorNSView(appState: appState, encoder: encoder, showsFileTitle: showsFileTitle) else { return nil }
         appState.editorNSView = editorNSView
         captureAppState = appState
         return appState
     }
 
-    static func previewEditorNSView(appState: AppState, encoder: OutboundActionEncoding) -> EditorNSView? {
+    static func previewEditorNSView(appState: AppState, encoder: OutboundActionEncoding,
+                                   showsFileTitle: Bool = true) -> EditorNSView? {
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         let fontManager = FontManager(name: "Menlo", size: 13, scale: scale)
         guard let renderer = CoreTextMetalRenderer() else { return nil }
@@ -408,7 +413,7 @@ enum PreviewRegistry {
             applicationEffectSink: { _ in }
         )
         dispatcher.fontManager = fontManager
-        populateEditorFrame(dispatcher: dispatcher, guiState: appState.gui)
+        populateEditorFrame(dispatcher: dispatcher, guiState: appState.gui, showsFileTitle: showsFileTitle)
 
         guard dispatcher.committedEditorSnapshot != nil else {
             fputs("error: production preview editor keyframe was rejected\n", stderr)
@@ -424,7 +429,7 @@ enum PreviewRegistry {
         return nsView
     }
 
-    private static func populateEditorFrame(dispatcher: CommandDispatcher, guiState: GUIState) {
+    private static func populateEditorFrame(dispatcher: CommandDispatcher, guiState: GUIState, showsFileTitle: Bool) {
         if guiState.agentChatState.visible {
             populatePromptFrame(dispatcher: dispatcher, state: guiState.agentChatState)
             return
@@ -471,7 +476,8 @@ enum PreviewRegistry {
             // Current-line band on the cursor row. The renderer reads the
             // per-window cursorline (CoreTextMetalRenderer drawWindowedContent),
             // not frameState, so it must be set here to render.
-            cursorline: GUICursorline(row: 5, bg: 0x2C323C)
+            cursorline: GUICursorline(row: 5, bg: 0x2C323C),
+            fileIdentity: showsFileTitle ? GUIFileIdentity(basename: "editor.ex", directory: "lib/minga", isFocused: true) : nil
         ) else { return }
         commitPreviewEditorFrame(
             dispatcher: dispatcher,
@@ -663,7 +669,6 @@ enum PreviewRegistry {
         PreviewFixtures.populateGitStatus(appState.gui.gitStatusState)
         appState.gui.gitStatusState.hide()
         PreviewFixtures.populateTabBar(appState.gui.tabBarState)
-        appState.gui.breadcrumbState.update(segments: ["lib", "minga", "editor.ex"])
         appState.gui.statusBarState.update(from: PreviewFixtures.statusBarUpdate(agentVisible: false))
 
         guard let editorNSView = previewDiagnosticsEditorNSView(appState: appState, encoder: encoder) else { return nil }

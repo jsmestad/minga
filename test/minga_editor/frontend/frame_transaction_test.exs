@@ -61,6 +61,15 @@ defmodule MingaEditor.Frontend.FrameTransactionTest do
              ])
   end
 
+  test "rejects the retired 0x88 command inside a frame" do
+    assert {:error, {:retired_render_command, 0x88}} =
+             FrameTransaction.validate([
+               Protocol.encode_begin_frame(12, 0),
+               <<0x88, 13::16, 0::104>>,
+               Protocol.encode_commit_frame(12)
+             ])
+  end
+
   test "rejects a mismatched frame commit" do
     assert {:error, {:commit_seq_mismatch, 12, 13}} =
              FrameTransaction.validate([

@@ -97,15 +97,6 @@ func (m Model) windowGutter(windowID uint16) (protocol.Gutter, bool) {
 	return protocol.Gutter{}, false
 }
 
-func (m Model) breadcrumb() (protocol.Breadcrumb, bool) {
-	for _, payload := range m.chrome {
-		if len(payload.Breadcrumb.Segments) > 0 {
-			return payload.Breadcrumb, true
-		}
-	}
-	return protocol.Breadcrumb{}, false
-}
-
 // agentMessageTotal returns the BEAM-owned message total for the Agent chat
 // (the status bar agent section). The resident transcript holds only a suffix
 // once the cap is exceeded, so its length is not the conversation total.
@@ -232,15 +223,6 @@ func (m Model) observatory() (protocol.Observatory, bool) {
 	}
 	payload := m.chrome[generated.OPGuiObservatory]
 	return payload.Observatory, payload.Observatory.Visible || len(payload.Observatory.Nodes) > 0
-}
-
-func (m Model) agentContext() (protocol.AgentContext, bool) {
-	for _, payload := range m.chrome {
-		if payload.AgentContext.Visible || payload.AgentContext.Task != "" {
-			return payload.AgentContext, true
-		}
-	}
-	return protocol.AgentContext{}, false
 }
 
 func (m Model) agentChat() (protocol.AgentChat, bool) {

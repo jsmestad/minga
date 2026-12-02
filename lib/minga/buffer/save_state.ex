@@ -90,6 +90,19 @@ defmodule Minga.Buffer.SaveState do
     }
   end
 
+  @doc "Records the current version as the save point of a file that no longer exists, so a later missing file is no change."
+  @spec mark_deleted(t()) :: t()
+  def mark_deleted(%__MODULE__{} = save_state) do
+    %{
+      save_state
+      | dirty: false,
+        saved_version: save_state.version,
+        mtime: nil,
+        file_size: nil,
+        file_hash: nil
+    }
+  end
+
   @doc "Accepts replacement content as a new saved baseline and allocates a unique revision."
   @spec accept_saved_content(t(), metadata(), String.t()) :: t()
   def accept_saved_content(%__MODULE__{} = save_state, {mtime, file_size}, content) do

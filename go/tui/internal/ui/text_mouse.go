@@ -21,6 +21,7 @@ type editorTextTarget struct {
 	scrollX        int8
 	scrollY        int8
 	onFill         bool
+	onClippedPane  bool
 }
 
 func isEditorTextDragContinuation(msg tea.MouseMsg) bool {
@@ -63,6 +64,11 @@ func (m Model) handleEditorTextMouse(msg tea.MouseMsg) (Model, []byte, bool) {
 		if capturedWindowID != 0 || target.onFill {
 			// Captured drags and wrapped EOF fill must not fall through to
 			// legacy coordinates, which could pick a different source row.
+			return m, nil, true
+		}
+		if target.onClippedPane && (eventType == protocol.MousePress || eventType == protocol.MouseMotion) {
+			// No text is painted here. Keep uncaptured drag and release events
+			// flowing to the BEAM, which may own a split divider drag.
 			return m, nil, true
 		}
 		return m, nil, false
@@ -147,10 +153,6 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	if !ok {
 		return editorTextTarget{}, false
 	}
-	presentationID, ok := m.textPresentations[windowID]
-	if !ok || presentationID == 0 {
-		return editorTextTarget{}, false
-	}
 	placement, ok := m.semanticWindowPlacement(window)
 	if !ok {
 		return editorTextTarget{}, false
@@ -164,7 +166,14 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	sourceStart := m.presentationSourceStart(window, height)
 	width, _, _ = m.windowRowComposition(window, width, height, sourceStart)
 	gutterWidth := gutterRenderWidth(gutter)
-	contentWidth := windowTextWidth(width, gutter)
+	contentWidth := m.windowTextWidth(width, gutter)
+	if contentWidth == 0 {
+		return editorTextTarget{onClippedPane: true}, false
+	}
+	presentationID, ok := m.textPresentations[windowID]
+	if !ok || presentationID == 0 {
+		return editorTextTarget{}, false
+	}
 	textStart := placement.col + gutterWidth
 	textEnd := textStart + contentWidth
 	if capturedWindowID == 0 && (bodyX < textStart || bodyX >= textEnd || bodyY < placement.row || bodyY >= placement.row+height) {
