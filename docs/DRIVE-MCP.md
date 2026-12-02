@@ -82,7 +82,7 @@ The driver itself, the code that talks to an instance's control socket, stays th
 
 ## A scripted stand-in agent
 
-Live checks of conversations, Tasks and review need an agent that answers on cue. Give `launch` (or a script's launch line) an `agent`, and the instance's agent sessions use the stand-in model `minga-drive:stand-in`, which plays the script with no network and no credentials. `agent` is a list of turns, or the path of a JSON file holding that list, relative to the checkout or absolute.
+Live checks of conversations, Tasks and review need an agent that answers on cue. Give `launch` (or a script's launch line) an `agent`, and the instance's agent sessions use the stand-in model `minga-drive:stand-in`, which plays the script with no network and no credentials. `agent` is a list of turns, or the path of a JSON file holding that list, relative to the checkout, absolute, or starting with `~`.
 
 Each turn answers one prompt in a conversation, in order: the first prompt gets the first turn, the second prompt the second. Every field is optional:
 
@@ -104,6 +104,7 @@ Each turn answers one prompt in a conversation, in order: the first prompt gets 
 - `reply` shows when the prompt arrives, and `done` after the edits have run.
 - `edit` replaces text that occurs exactly once in the file, `write` replaces the whole file, `create` makes a new file, and `delete` removes one. Paths are project paths, and each file takes at most one edit per turn.
 - A prompt past the end of the script gets a reply saying so.
+- `write`, `edit` and `delete` need the whole file in one `read_file` result to get its revision, so a file too large for one read is refused, the same as for a real model.
 
 The stand-in edits the way a model does: it reads each file it changes with `read_file`, then calls `write_file`, `edit_file` or `delete_file` with the revision that read reported (a `create` needs no read). Minga's own agent loop runs those calls, so they ask for approval under your `:agent_tool_approval` setting, and they show in the conversation, the Tasks drawer and review exactly as a real model's edits do. Add `"set :agent_tool_approval, :none"` to `config` to skip the approvals.
 

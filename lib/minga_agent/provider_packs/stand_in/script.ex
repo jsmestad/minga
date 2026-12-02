@@ -186,7 +186,8 @@ defmodule MingaAgent.ProviderPacks.StandIn.Script do
   end
 
   @spec first_calls(non_neg_integer(), turn()) :: [Event.t()]
-  defp first_calls(_index, %{edits: []}), do: [{:finish, :stop}]
+  defp first_calls(_index, %{edits: [], done: done}),
+    do: done |> text_events() |> then_finish(:stop)
 
   defp first_calls(index, %{edits: edits} = turn) do
     reads =

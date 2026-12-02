@@ -408,7 +408,8 @@ class Driven:
             # The script stays outside the project copy, so the agent's own tools never see it.
             turns = launch["agent"]
             if isinstance(turns, str):
-                turns = json.loads((Path(turns) if Path(turns).is_absolute() else self.root / turns).read_text())
+                path = Path(turns).expanduser()
+                turns = json.loads((path if path.is_absolute() else self.root / path).read_text())
             script = self.workspace / "agent.json"
             script.write_text(json.dumps(turns))
             env["MINGA_DRIVE_AGENT_SCRIPT"] = str(script)

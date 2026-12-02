@@ -80,6 +80,15 @@ defmodule MingaAgent.ProviderPacks.StandIn.ScriptTest do
       assert [{:text, "Hello."}, {:finish, :stop}] = Script.respond(script, [user("hi")])
     end
 
+    test "a turn with no edits still shows its done text" do
+      script = parse!([%{"reply" => "A", "done" => "B"}, %{"done" => "only done"}])
+
+      assert [{:text, "A"}, {:text, "B"}, {:finish, :stop}] = Script.respond(script, [user("hi")])
+
+      history = [user("one"), %Message{role: :assistant, content: [{:text, "A"}]}, user("two")]
+      assert [{:text, "only done"}, {:finish, :stop}] = Script.respond(script, history)
+    end
+
     test "each prompt in a conversation plays the next turn" do
       script = parse!([%{"reply" => "first"}, %{"reply" => "second"}])
 

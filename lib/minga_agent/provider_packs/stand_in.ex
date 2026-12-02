@@ -4,7 +4,7 @@ defmodule MingaAgent.ProviderPacks.StandIn do
 
   When the driver socket (`MINGA_DRIVER_SOCKET`) is set and `MINGA_DRIVE_AGENT_SCRIPT` names a script file, this process reads the script, owns it, and registers the `minga-drive` model route as `{:bundle, :stand_in_agent}`. A session on the `minga-drive:stand-in` model then gets its replies and file edits from the script (`MingaAgent.ProviderPacks.StandIn.Script` describes the format) through Minga's own native loop, so tool calls, approvals, review records and Tasks behave as they do with a real model, with no network or credentials.
 
-  Only builds with `config :minga, stand_in_agent: true` (dev and test) can start it; a release ignores the variables. Without them it does not start. A script that cannot be read or parsed stops startup, so a driven instance fails loudly and its log says why.
+  Only builds with `config :minga, stand_in_agent: true` can start it, and only `config/dev.exs` sets it, so a release or a test run ignores the variables; tests start it with `enabled?: true`. Without them it does not start. A script that cannot be read or parsed stops startup, so a driven instance fails loudly and its log says why.
   """
 
   use GenServer
