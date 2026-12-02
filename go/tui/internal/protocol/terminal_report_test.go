@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/terminal"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
 func TestEncodeFrontendForeground(t *testing.T) {

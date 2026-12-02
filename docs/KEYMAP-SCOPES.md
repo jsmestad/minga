@@ -189,7 +189,7 @@ Scope trie bindings are unified under the scope system. Dedicated modal, sub-sta
 
 ## Relationship to future work
 
-- **Minor modes** ([#216](https://github.com/jsmestad/minga/issues/216)): Toggleable keymap layers (like Emacs minor modes) can be added on top of scopes without restructuring anything. The resolution order will gain a new layer between user overrides and scope bindings.
+- **Minor modes** ([#216](https://github.com/getminga/minga/issues/216)): Toggleable keymap layers (like Emacs minor modes) can be added on top of scopes without restructuring anything. The resolution order will gain a new layer between user overrides and scope bindings.
 
 ## Key files
 

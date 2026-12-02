@@ -11,11 +11,11 @@ import subprocess
 import sys
 
 
-REPO = "jsmestad/minga"
+REPO = "getminga/minga"
 API = f"repos/{REPO}"
 RELEASES = f"{API}/releases"
 DRAFT_QUERY = """query($tag: String!) {
-  repository(owner: "jsmestad", name: "minga") {
+  repository(owner: "getminga", name: "minga") {
     release(tagName: $tag) { databaseId }
   }
 }"""

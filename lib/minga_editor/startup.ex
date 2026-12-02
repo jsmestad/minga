@@ -332,7 +332,7 @@ defmodule MingaEditor.Startup do
     case Minga.Git.root_for(project_root) do
       {:ok, _root} ->
         Minga.API.message(
-          ~s(GitExtended is opt-in. Add `extension :minga_git_extended, git: "https://github.com/jsmestad/minga-git-extended"` to config.exs and restart.)
+          ~s(GitExtended is opt-in. Add `extension :minga_git_extended, git: "https://github.com/getminga/minga-git-extended"` to config.exs and restart.)
         )
 
       :not_git ->

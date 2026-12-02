@@ -28,7 +28,7 @@ The job keeps the tested packages and a record of its packaging tool versions (`
 
 ### Release assets and the AUR
 
-After all artifacts pass the release checks and byte verification, a protected `main` push publishes a versioned GitHub prerelease without making it the latest stable release. It carries eight assets: the Apple Silicon TUI archive and DMG, both Linux archives, and the `.deb` and `.rpm` for each Linux architecture. The publisher uses the built-in GitHub token to publish and the existing `HOMEBREW_TAP_TOKEN` to advance the formula and cask together. The tap token needs Contents write access to `jsmestad/homebrew-minga`. GitHub can reject tagging an older commit if workflow files have changed since that commit. If that happens, publish a newer qualified build or configure an optional `HOMEBREW_RELEASE_TOKEN` with Contents and Workflows write access scoped to `jsmestad/minga`. No Cloudflare account is needed.
+After all artifacts pass the release checks and byte verification, a protected `main` push publishes a versioned GitHub prerelease without making it the latest stable release. It carries eight assets: the Apple Silicon TUI archive and DMG, both Linux archives, and the `.deb` and `.rpm` for each Linux architecture. The publisher uses the built-in GitHub token to publish and the existing `HOMEBREW_TAP_TOKEN` to advance the formula and cask together. The tap token needs Contents write access to `getminga/homebrew-minga`. GitHub can reject tagging an older commit if workflow files have changed since that commit. If that happens, publish a newer qualified build or configure an optional `HOMEBREW_RELEASE_TOKEN` with Contents and Workflows write access scoped to `getminga/minga`. No Cloudflare account is needed.
 
 After the release is public, the `publish-aur` job updates the `minga-bin` AUR package. It trusts only the public release: it renders the PKGBUILD with `scripts/render-aur-pkgbuild` from the published asset digests, builds and installs it on Arch from the public download URLs, checks `minga --version`, and then pushes `PKGBUILD` and `.SRCINFO` to `ssh://aur@aur.archlinux.org/minga-bin.git`. It skips the push when the AUR already has the same or a newer `pkgver`. The job needs the `AUR_SSH_PRIVATE_KEY` repository secret, the private half of an SSH key registered on the AUR account that maintains `minga-bin`. Without the secret, the job skips with a notice. If the AUR does not accept the key yet, the job skips with a warning; any other SSH failure fails the job. The rest of the release is unaffected either way. New AUR accounts are currently restricted, so the secret holds a deploy key that no account has registered yet; until one does, Arch users install from the pacman repository below. When signups reopen, register an account, add the key's public half (`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKncazJvqFH1zWhOf5OUUJY0eaPmBgUWyJ5WgcXsuwdJ`) under **My Account → SSH Public Key**, and the next release creates `minga-bin`. The workflow pins the AUR's Ed25519 host key, verified against the fingerprints on the AUR home page.
 
@@ -56,8 +56,8 @@ The preparation workflow builds a full reviewed source SHA from protected-main h
 For the current version, start a build from the latest protected main:
 
 ```bash
-SOURCE_SHA=$(gh api repos/jsmestad/minga/commits/main --jq .sha)
-gh workflow run release.yml --repo jsmestad/minga --ref main -f source_sha="$SOURCE_SHA" -f version=0.1.0
+SOURCE_SHA=$(gh api repos/getminga/minga/commits/main --jq .sha)
+gh workflow run release.yml --repo getminga/minga --ref main -f source_sha="$SOURCE_SHA" -f version=0.1.0
 ```
 
 Open the exact run you started and retain its run ID and attempt. Do not select an artifact by a mutable name or assume the latest run is the one you approved. The successful preparation summary lists the source SHA, producing workflow revision, run/attempt, manifest artifact ID, manifest-file SHA256 and final asset checksums.
@@ -132,7 +132,7 @@ A failed build can retain sanitized `diagnostic-only-*` artifacts. They are not 
 Use the values recorded for the successful preparation, not values inferred from the manifest itself. Set `MANIFEST_ID`, `MANIFEST_SHA`, `SOURCE_SHA`, `VERSION`, `WORKFLOW_SHA`, `PREPARATION_RUN` and `PREPARATION_ATTEMPT` to that recorded candidate, then start the independent rehearsal:
 
 ```bash
-gh workflow run verify-release-candidate.yml --repo jsmestad/minga --ref main -f manifest_artifact_id="$MANIFEST_ID" -f manifest_sha256="$MANIFEST_SHA" -f source_sha="$SOURCE_SHA" -f version="$VERSION" -f workflow_sha="$WORKFLOW_SHA" -f run_id="$PREPARATION_RUN" -f run_attempt="$PREPARATION_ATTEMPT"
+gh workflow run verify-release-candidate.yml --repo getminga/minga --ref main -f manifest_artifact_id="$MANIFEST_ID" -f manifest_sha256="$MANIFEST_SHA" -f source_sha="$SOURCE_SHA" -f version="$VERSION" -f workflow_sha="$WORKFLOW_SHA" -f run_id="$PREPARATION_RUN" -f run_attempt="$PREPARATION_ATTEMPT"
 ```
 
 The rehearsal uses trusted protected-main verifier code and read-only API access. It checks the producing workflow/run/attempt through GitHub, reads the toolchain pins from the verified source revision, downloads by immutable artifact ID, and validates the expected context, raw ZIP digests, safe inventory, final-byte hashes and checksum file. It does not build, sign, repackage or execute the candidate. A successful run retains a `candidate-verification-<run>-<attempt>` receipt containing the exact handle, context, payload hashes and checks performed.
@@ -140,7 +140,7 @@ The rehearsal uses trusted protected-main verifier code and read-only API access
 For a local download, take `PAYLOAD_ID`, `PAYLOAD_NAME`, `ZIP_DIGEST` and `PAYLOAD_SHA` from that verified manifest. Work in a fresh directory and verify the received archive before unpacking:
 
 ```bash
-gh api "repos/jsmestad/minga/actions/artifacts/$PAYLOAD_ID/zip" > candidate-payload.zip
+gh api "repos/getminga/minga/actions/artifacts/$PAYLOAD_ID/zip" > candidate-payload.zip
 printf '%s  candidate-payload.zip\n' "${ZIP_DIGEST#sha256:}" | shasum -a 256 -c -
 mkdir candidate-payload
 unzip -j candidate-payload.zip "$PAYLOAD_NAME" "$PAYLOAD_NAME.build.json" -d candidate-payload
@@ -155,7 +155,7 @@ The local-only `scripts/release_candidate.py` also supports the workflow's `chec
 
 Package smoke commands run with a private home, XDG directories, and temporary directory so they do not use the runner's Minga profile. The signed DMG smoke probes a private IPC directory when the packaged helper supports it. For older packages, the workflow checks nonce generation and argument rejection without probing the installed endpoint.
 
-Before promoting a stable candidate, qualify the exact unchanged candidate from clean user state without a development checkout or build caches. Retain the full runtime/recovery, Swift GUI and Go TUI interaction, programmability/X0 and installed-distribution evidence required by [the v0.1.0 plan](https://github.com/jsmestad/minga/issues/3542). Verify the actual minimum supported OS and every architecture-specific package. Development-build evidence is not installed-package evidence.
+Before promoting a stable candidate, qualify the exact unchanged candidate from clean user state without a development checkout or build caches. Retain the full runtime/recovery, Swift GUI and Go TUI interaction, programmability/X0 and installed-distribution evidence required by [the v0.1.0 plan](https://github.com/getminga/minga/issues/3542). Verify the actual minimum supported OS and every architecture-specific package. Development-build evidence is not installed-package evidence.
 
 Stable release approval must name the exact source, candidate handle, run/attempt, asset hashes and immutable qualification evidence. Expired assets require a new prepared generation and new qualification/approval, not an implicit rebuild. Stable preparation does not publish. Tags do not start a replacement build or publication path.
 
@@ -223,13 +223,13 @@ The combined marketing site (`site/`) and ExDoc documentation (`/docs/`) assembl
 
 ### One-time Cloudflare Workers setup
 
-Do not connect `jsmestad/minga` directly to Cloudflare's Git build UI, because Cloudflare's build image does not ship the pinned Elixir/OTP toolchain needed for `mix docs`. GitHub Actions builds `_site/` and uploads static assets directly:
+Do not connect `getminga/minga` directly to Cloudflare's Git build UI, because Cloudflare's build image does not ship the pinned Elixir/OTP toolchain needed for `mix docs`. GitHub Actions builds `_site/` and uploads static assets directly:
 
 1. Create a Cloudflare API token using the **Edit Cloudflare Workers** template (or scoped to `Account -> Workers Scripts -> Edit` and `Account -> Account Settings -> Read`).
-2. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions repository secrets on `jsmestad/minga`.
+2. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions repository secrets on `getminga/minga`.
 3. The first `main` deployment (`wrangler deploy`) creates the `mingacode-site` Worker automatically; no manual dashboard app creation is needed.
 
-Until v0.1.0 launches, Cloudflare Workers deployments stay on `*.workers.dev` with crawler opt-out enforced in `site/_headers` (`X-Robots-Tag: noindex, nofollow`), `site/robots.txt` (`Disallow: /`), and `<meta name="robots" content="noindex, nofollow">` in site HTML. The existing GitHub Pages job in `.github/workflows/ci.yml` keeps serving `https://jsmestad.github.io/minga/` without interruption during pre-release.
+Until v0.1.0 launches, Cloudflare Workers deployments stay on `*.workers.dev` with crawler opt-out enforced in `site/_headers` (`X-Robots-Tag: noindex, nofollow`), `site/robots.txt` (`Disallow: /`), and `<meta name="robots" content="noindex, nofollow">` in site HTML. The existing GitHub Pages job in `.github/workflows/ci.yml` keeps serving `https://getminga.github.io/minga/` without interruption during pre-release.
 
 ### v0.1.0 launch cutover checklist (`mingacode.dev`)
 
@@ -238,4 +238,4 @@ Perform this cutover only after explicit v0.1.0 release approval and publication
 1. Attach `mingacode.dev` as the primary custom domain on the `mingacode-site` Worker, configure `mingacode.com` to 301-redirect to `https://mingacode.dev/` (preserving path), and verify TLS issuance on both domains.
 2. Remove `X-Robots-Tag: noindex, nofollow` from `site/_headers`, remove `<meta name="robots" content="noindex, nofollow">` from `site/` HTML pages, update `site/robots.txt` to allow crawling, and drop `--expect-noindex` from `.github/workflows/site.yml`.
 3. Verify `https://mingacode.dev/`, `https://mingacode.dev/docs/`, and legacy redirects (`/getting-started.html` and `/docs/getting-started.html` -> `/getting-started`) return expected status codes and assets.
-4. Replace the legacy GitHub Pages artifact in `.github/workflows/ci.yml` with a redirect stub pointing `https://jsmestad.github.io/minga/` to `https://mingacode.dev/docs/`.
+4. Replace the legacy GitHub Pages artifact in `.github/workflows/ci.yml` with a redirect stub pointing `https://getminga.github.io/minga/` to `https://mingacode.dev/docs/`.

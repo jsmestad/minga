@@ -35,13 +35,13 @@ class RenderAurPkgbuildTest(unittest.TestCase):
             "arch=('x86_64' 'aarch64')", "provides=('minga')", "conflicts=('minga')",
             f"sha256sums=('{DIGESTS['LICENSE']}' '{DIGESTS['desktop']}' '{DIGESTS['icon']}')",
             f"sha256sums_x86_64=('{X86_64}')", f"sha256sums_aarch64=('{AARCH64}')",
-            f'source=("LICENSE-$_release::https://raw.githubusercontent.com/jsmestad/minga/{SHA}/LICENSE"',
-            f'        "minga-$_release.desktop::https://raw.githubusercontent.com/jsmestad/minga/{SHA}/packaging/linux/minga.desktop"',
-            f'        "minga-$_release.png::https://raw.githubusercontent.com/jsmestad/minga/{SHA}/packaging/linux/minga.png")',
+            f'source=("LICENSE-$_release::https://raw.githubusercontent.com/getminga/minga/{SHA}/LICENSE"',
+            f'        "minga-$_release.desktop::https://raw.githubusercontent.com/getminga/minga/{SHA}/packaging/linux/minga.desktop"',
+            f'        "minga-$_release.png::https://raw.githubusercontent.com/getminga/minga/{SHA}/packaging/linux/minga.png")',
             '  install -Dm644 "minga-$_release.desktop" "$pkgdir/usr/share/applications/minga.desktop"',
             '  install -Dm644 "minga-$_release.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/minga.png"',
-            'source_x86_64=("https://github.com/jsmestad/minga/releases/download/v$_release/minga_${_release}_linux_x86_64.tar.gz")',
-            'source_aarch64=("https://github.com/jsmestad/minga/releases/download/v$_release/minga_${_release}_linux_aarch64.tar.gz")',
+            'source_x86_64=("https://github.com/getminga/minga/releases/download/v$_release/minga_${_release}_linux_x86_64.tar.gz")',
+            'source_aarch64=("https://github.com/getminga/minga/releases/download/v$_release/minga_${_release}_linux_aarch64.tar.gz")',
         ):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", pkgbuild)

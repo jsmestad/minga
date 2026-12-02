@@ -113,6 +113,23 @@ defmodule MingaEditor.Mouse.BufferScroll do
     end
   end
 
+  @doc """
+  The row layout a scroll of this unwrapped pane moves by, or nil when it moves by visible lines or wraps.
+
+  It is the layout of a resident pane whose rows and visible lines differ beyond its own folds: virtual lines or closed
+  decoration folds. Page motions use it so the view and the cursor move by the same rows.
+  """
+  @spec row_layout(State.t(), Window.t(), pid()) :: RowLayout.t() | nil
+  def row_layout(state, window, buffer) do
+    if Buffer.get_option(buffer, :wrap) == true do
+      nil
+    else
+      source = Buffer.render_snapshot(buffer, 0, 0)
+      decorations = BufferDecorations.compose(state, buffer, source.decorations)
+      resident_layout(window, buffer, decorations, source)
+    end
+  end
+
   # The row layout of a resident pane whose rows and visible lines differ beyond its own folds, or nil.
   @spec resident_layout(Window.t(), pid(), Decorations.t(), RenderSnapshot.t()) ::
           RowLayout.t() | nil
@@ -128,18 +145,19 @@ defmodule MingaEditor.Mouse.BufferScroll do
   defp advance_logical(window, source, delta) do
     # A closed fold shows one row for all the lines it covers.
     rows = MingaEditor.FoldMap.visible_line_count(window.fold_map, source.line_count)
-    {Window.scroll_viewport(window, delta, rows), source.cursor}
+    {Window.scroll_buffer_viewport(window, delta, rows), source.cursor}
   end
 
   @spec advance_rows(Window.t(), RowLayout.t(), RenderSnapshot.t(), integer()) ::
           {Window.t(), Buffer.position()}
   defp advance_rows(window, layout, source, delta) do
     viewport = window.viewport
-    bottom = max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0)
+    total = RowLayout.total_rows(layout)
+    bottom_page = max(total - Viewport.content_rows(viewport), 0)
     rank = RowLayout.top_rank(layout, viewport, window.fold_map)
-    target = (rank + delta) |> max(0) |> min(bottom)
+    target = (rank + delta) |> max(0) |> min(Viewport.last_scroll_top(total))
     viewport = RowLayout.put_top_rank(layout, viewport, window.fold_map, target)
-    {install_viewport(window, viewport, delta, target >= bottom), source.cursor}
+    {install_viewport(window, viewport, delta, target >= bottom_page), source.cursor}
   end
 
   # True when rows and visible lines differ beyond the window's own folds, and the pane is not windowed by a block.

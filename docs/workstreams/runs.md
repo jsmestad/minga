@@ -1,6 +1,6 @@
 # Runs workstream
 
-**Status:** Not started. The design is [docs/design/runs.md](../design/runs.md). The decisions are [ADR-0010](../adr/0010-runs.md) and [ADR-0011](../adr/0011-buffer-drawers.md), both Accepted on 2026-11-28. Epic: [#4385](https://github.com/jsmestad/minga/issues/4385). Filed so far: Spike A [#4386](https://github.com/jsmestad/minga/issues/4386), Spike B [#4387](https://github.com/jsmestad/minga/issues/4387), S0 [#4388](https://github.com/jsmestad/minga/issues/4388), S1 [#4389](https://github.com/jsmestad/minga/issues/4389). S2 to S6 are not ticketed.
+**Status:** Not started. The design is [docs/design/runs.md](../design/runs.md). The decisions are [ADR-0010](../adr/0010-runs.md) and [ADR-0011](../adr/0011-buffer-drawers.md), both Accepted on 2026-11-28. Epic: [#4385](https://github.com/getminga/minga/issues/4385). Filed so far: Spike A [#4386](https://github.com/getminga/minga/issues/4386), Spike B [#4387](https://github.com/getminga/minga/issues/4387), S0 [#4388](https://github.com/getminga/minga/issues/4388), S1 [#4389](https://github.com/getminga/minga/issues/4389). S2 to S6 are not ticketed.
 
 This page is the plan: what has to be decided, what has to be proven before code is built on it, and the slices in order. Each slice ships complete. None leaves a foundation the next one has to rework.
 
@@ -8,7 +8,7 @@ This page is the plan: what has to be decided, what has to be proven before code
 
 | After | You get | Can you stop using an outside terminal for tests? |
 |---|---|---|
-| R | Two edits in different places of a buffer, landing in one frame, re-send only their own rows. [#4397](https://github.com/jsmestad/minga/issues/4397) | n/a |
+| R | Two edits in different places of a buffer, landing in one frame, re-send only their own rows. [#4397](https://github.com/getminga/minga/issues/4397) | n/a |
 | S0 | Folded and decorated buffers scroll locally like plain ones | n/a |
 | S1 | `:!` and test keys open a drawer under your file with coloured, foldable, stoppable output. Your window is never taken | No: there is no jump from the file to an error |
 | S2 | A run segment in the modeline, `SPC c c` to run, `SPC c C` to rerun, a stop list, `SPC ~` to hide the drawer | No |
@@ -43,7 +43,7 @@ Agreed with the session running the Spine epic (#4027) on 2026-11-28.
 - **Order:** R, then S0, then S1. Before S0 a folded window kept up only because it took the windowed path. S0 made it resident, so S0 before R would have moved `*run*` onto the path that froze.
 - **Done when:** `bench/run_buffer_stream.exs` (branch `spike/run-buffer-throughput-4387`) without `RUN_BENCH_SERIAL` shows every flush carried by a row delta, no frame over 16 ms p95 and the Editor mailbox bounded, for scenarios B and C at 50,000 rows; and frame time is measured on both real frontends, which Spike B did not do.
 - **If it cannot be done inside the row-delta path:** one buffer per run, and the design returns to review.
-- Ticket: [#4397](https://github.com/jsmestad/minga/issues/4397). It changes rendering code the Spine shares, so it needs the same coordination as S0 ([#4388](https://github.com/jsmestad/minga/issues/4388)).
+- Ticket: [#4397](https://github.com/getminga/minga/issues/4397). It changes rendering code the Spine shares, so it needs the same coordination as S0 ([#4388](https://github.com/getminga/minga/issues/4388)).
 
 ## Decisions needed before S1
 
@@ -63,7 +63,7 @@ Two assumptions carry the design. Each gets a spike with a written result before
 
 ### Spike A: the PTY helper (blocks S1)
 
-**Done.** Result and tables: [#4386](https://github.com/jsmestad/minga/issues/4386). Recommendation: build `minga-run` as designed, with the command in a background process group of a session whose controlling terminal is the PTY, and with a settings change ending the run as well as a read. The questions below are kept as the record of what was asked.
+**Done.** Result and tables: [#4386](https://github.com/getminga/minga/issues/4386). Recommendation: build `minga-run` as designed, with the command in a background process group of a session whose controlling terminal is the PTY, and with a settings change ending the run as well as a read. The questions below are kept as the record of what was asked.
 
 Build the smallest `minga-run`: allocate a PTY for stdout and stderr, give the child `/dev/null` as stdin, own the process group, report exit.
 
@@ -79,7 +79,7 @@ Done when: a table of those commands with what each printed and how each ended, 
 
 ### Spike B: an interleaved, folding buffer in the resident store (blocks S1, informs S0)
 
-**Done on the BEAM side; frame time on the real frontends not run.** Result and tables: [#4387](https://github.com/jsmestad/minga/issues/4387). As the store is today, two runs streaming into one buffer freeze the view, because edits that land in one frame are merged into one bounding range. With one frame per edit the same workload costs 2.5 ms and 4 rows per frame. Recommendation: keep one buffer per project, after the resident delta path fetches one range per edit. The questions below are kept as the record of what was asked.
+**Done on the BEAM side; frame time on the real frontends not run.** Result and tables: [#4387](https://github.com/getminga/minga/issues/4387). As the store is today, two runs streaming into one buffer freeze the view, because edits that land in one frame are merged into one bounding range. With one frame per edit the same workload costs 2.5 ms and 4 rows per frame. Recommendation: keep one buffer per project, after the resident delta path fetches one range per edit. The questions below are kept as the record of what was asked.
 
 `*run*` is not append-only: an older running block grows above newer ones, and eviction deletes in the middle.
 

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue runs every required check on the queued group: the base revision merged with each pull request ahead
+  # of this one and this one. Queued groups follow the pull request rules, judged against merge_group.base_sha.
+  merge_group:
   schedule:
     - cron: '41 7 * * *'
 
@@ -11,7 +14,8 @@ permissions:
   contents: read
 
 # Pull request runs cancel their superseded run. Every commit on main runs to completion in its own group, so a
-# breaking merge is always caught by its own run instead of being cancelled by the next merge.
+# breaking merge is always caught by its own run instead of being cancelled by the next merge. Each merge group has its
+# own gh-readonly-queue ref, so a queued group never cancels another.
 concurrency:
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || (github.ref == 'refs/heads/main' && format('main-{0}', github.sha)) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -19,7 +23,9 @@ concurrency:
 env:
   MIX_ENV: test
   # Remove when #4614 restores native tooltip OCR. Never quarantine its repair PR.
-  STORYBOARD_TOOLTIP_ARG: ${{ github.event.pull_request.number != 4614 && '--quarantine-native-tooltip' || '' }}
+  STORYBOARD_TOOLTIP_ARG: >-
+    ${{ (github.event.pull_request.number == 4614 || contains(github.event.merge_group.head_ref || '', '/pr-4614-'))
+      && '' || '--quarantine-native-tooltip' }}
 
 jobs:
   # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
@@ -48,6 +54,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           python3 - <<'PY'
           import fnmatch
@@ -220,6 +227,12 @@ jobs:
                   raise SystemExit("Expected the tested PR merge commit to have two parents")
               # Chrome builds this same first parent as its baseline.
               changed = changed_paths(parents[0])
+          elif event == "merge_group":
+              # Every pull request in the group, ahead of this one included, against the main revision the queue built on.
+              base = os.environ["MERGE_GROUP_BASE_SHA"]
+              if not commit_exists(base):
+                  raise SystemExit(f"Merge group base {base!r} is not in this checkout")
+              changed = changed_paths(base)
           elif event == "push":
               before = os.environ["BEFORE_SHA"]
               changed = changed_paths(before) if commit_exists(before) else None
@@ -239,7 +252,7 @@ jobs:
               "macos_render": required(STORYBOARD),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
-              "capture_required": event == "pull_request" and required(CHROME),
+              "capture_required": event in ("pull_request", "merge_group") and required(CHROME),
           }
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as github_output:
@@ -342,8 +355,8 @@ jobs:
             exit 1
           fi
       - name: Reject ignored and legacy generated protocol paths
-        if: github.event_name == 'pull_request'
-        run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha }}"
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
       - name: Check generated production conformance corpus
         id: conformance
         run: |
@@ -542,7 +555,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
-            --ref "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+            --ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}"
 
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
       # a macOS transcript differs from the one main's renders were drawn from, or a macOS-only input changed.
@@ -551,7 +564,7 @@ jobs:
         run: |
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends tui \
             --baseline "$RUNNER_TEMP/baseline" --github-output "$GITHUB_OUTPUT" \
-            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+            --base "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}"
 
       - name: Select native replay from source and transcript changes
         id: macos-selection
@@ -580,7 +593,7 @@ jobs:
     needs: [storyboard, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
         !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_selected == 'true' }}
     runs-on: xcode-27
@@ -619,7 +632,7 @@ jobs:
     needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
     # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
         !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
     runs-on: xcode-27
@@ -636,7 +649,7 @@ jobs:
 
   chrome-preview-gate:
     name: Chrome preview gate
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     permissions: {}
     needs: [changes, evidence]
@@ -656,6 +669,8 @@ jobs:
     # passes when each changed scenario is listed with a reason under "Render changes" in its description, a one-frontend
     # change says why, and its renders change only when it touches a UI path. Missing renders, crashes and layout-audit
     # findings always fail. Main's run records its renders as the next baseline. Visual review never blocks here.
+    # A merge group is judged by the same rules against the descriptions of every pull request in the group, because its
+    # renders carry the changes of the pull requests queued ahead of this one too.
     name: Storyboard renders
     needs: [changes, storyboard, storyboard-macos]
     if: ${{ !cancelled() }}
@@ -668,7 +683,7 @@ jobs:
       # The sticky comment that links the before-and-after page.
       pull-requests: write
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -721,6 +736,16 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
+          echo "DESCRIPTION=--description=$RUNNER_TEMP/description.md" >> "$GITHUB_ENV"
+
+      # A merge group event carries no description, so read the current one of every pull request in the group.
+      - name: Read the descriptions of the pull requests in the merge group
+        if: github.event_name == 'merge_group'
+        env:
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          python3 design/tools/storyboard/renders.py describe-merge-group --base "$BASE_SHA" --head-ref "$HEAD_REF" \
+            --dest "$RUNNER_TEMP/description.md"
           echo "DESCRIPTION=--description=$RUNNER_TEMP/description.md" >> "$GITHUB_ENV"
 
       - name: Compare every frame with main's renders and judge the pull request rules
@@ -777,15 +802,16 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --diff-status "$DIFF" --audit-status "$AUDIT"
 
       # Main records whenever every render exists, even with an audit finding, so the next pull request compares with
-      # what main really draws. A frontend this run did not draw keeps the previous frames.
+      # what main really draws. A frontend this run did not draw keeps the previous frames. A merge group never records:
+      # main's push run for the merged revision does.
       - name: Record this run's renders as main's baseline
-        if: github.event_name != 'pull_request' && steps.diff.outputs.status == '0'
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.diff.outputs.status == '0'
         run: |
           python3 design/tools/storyboard/renders.py record --out "$RUNNER_TEMP/storyboard" --baseline "$RUNNER_TEMP/baseline" \
             --dest "$RUNNER_TEMP/next-baseline" --commit "$GITHUB_SHA" --frontends "$FRONTENDS"
 
       - name: Publish main's baseline
-        if: github.event_name != 'pull_request' && steps.diff.outputs.status == '0'
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.diff.outputs.status == '0'
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-baselines
@@ -842,7 +868,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: jsmestad/minga-git-extended
+          repository: getminga/minga-git-extended
           ref: 763b979504be60726ae09a01a519025cd08a6504
           path: git-extended-checkout
           persist-credentials: false
@@ -888,12 +914,17 @@ jobs:
         run: python3 -m unittest discover -s test/scripts -p keystroke_latency_runner_test.py
 
       - name: Record and compare keystroke latency rounds
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           HEAD_REF=$(git rev-parse HEAD)
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             BASE_SHA=$(git merge-base origin/main "$HEAD_REF")
             echo "Merge-base: $BASE_SHA"
             bash scripts/bench_keystroke_latency_ab "$BASE_SHA" "$HEAD_REF"
+          elif [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+            echo "Merge group base: $MERGE_GROUP_BASE_SHA"
+            bash scripts/bench_keystroke_latency_ab "$MERGE_GROUP_BASE_SHA" "$HEAD_REF"
           else
             bash scripts/bench_keystroke_latency_ab --head-only "$HEAD_REF"
           fi
@@ -1006,7 +1037,7 @@ jobs:
     needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
         !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
     runs-on: xcode-27
@@ -1051,7 +1082,7 @@ jobs:
     needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
         !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
     runs-on: xcode-27
@@ -1208,7 +1239,7 @@ jobs:
     needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
         !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: xcode-27
@@ -1256,14 +1287,15 @@ jobs:
 
           needs = json.loads(os.environ["NEEDS_JSON"])
           changes = needs["changes"]
-          pull_request = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+          # Pull requests and merge groups both require the Chrome preview decision.
+          reviewed_change = os.environ["GITHUB_EVENT_NAME"] in ("pull_request", "merge_group")
 
           decisions = changes.get("outputs", {})
           native_valid = decisions.get("native_detection") == "success"
           no_swift = native_valid and decisions.get("swift") == "false"
           no_release = native_valid and decisions.get("release") == "false"
           skippable = {
-              "chrome-preview-gate": not pull_request,
+              "chrome-preview-gate": not reviewed_change,
               "swift-tests": no_swift,
               "swift-integration": no_swift,
               "release-prerequisites": no_release,
