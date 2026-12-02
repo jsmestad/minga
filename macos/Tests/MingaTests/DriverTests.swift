@@ -456,35 +456,65 @@ struct DriverHandlerTests {
         drainQueuedMouseUps()
     }
 
-    @Test("a click on a control in a child window presses it there and queues the release for the control's own tracking loop (#4742)")
-    func childWindowClick() async throws {
+    @Test("a press on a view that tracks it in a loop of its own goes to the child window with its release already queued, so the view never waits for one (#4742)",
+          arguments: ["button", "text view"])
+    func childWindowClick(view kind: String) async throws {
         let mounted = try mount()
         defer { mounted.window.close() }
         let origin = mounted.window.frame.origin
         let overlay = RecordingPopoverWindow(contentRect: NSRect(x: origin.x + 40, y: origin.y + 40, width: 200, height: 100),
                                              styleMask: [.borderless], backing: .buffered, defer: false)
         overlay.isReleasedWhenClosed = false
-        let button = NSButton(title: "Apply", target: nil, action: nil)
-        button.frame = NSRect(x: 20, y: 20, width: 100, height: 30)
-        overlay.contentView?.addSubview(button)
+        // A text view, such as a save sheet's field editor, reads a press's drags and release from the queue as a control does.
+        let pressed: NSView = kind == "button" ? NSButton(title: "Apply", target: nil, action: nil) : NSTextView()
+        pressed.frame = NSRect(x: 20, y: 20, width: 100, height: 30)
+        overlay.contentView?.addSubview(pressed)
         mounted.window.addChildWindow(overlay, ordered: .above)
         defer { mounted.window.removeChildWindow(overlay); overlay.close() }
 
-        let listed = try reply(await mounted.controller.handle(line: #"{"action":"targets"}"#))
-        let names = (listed["targets"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        #expect(names.contains("popover/button:Apply"), "\(names)")
+        let request: String
+        if kind == "button" {
+            let listed = try reply(await mounted.controller.handle(line: #"{"action":"targets"}"#))
+            let names = (listed["targets"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            #expect(names.contains("popover/button:Apply"), "\(names)")
+            request = #"{"action":"click","target":"popover/button:Apply"}"#
+        } else {
+            let frame = DriverWindows.frame(of: overlay, in: mounted.window)
+            request = #"{"action":"click","x":\#(frame.minX + 70),"y":\#(frame.minY + 65)}"#
+        }
 
         let before = mounted.spy.actions.count
-        let clicked = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"popover/button:Apply"}"#))
+        let clicked = try reply(await mounted.controller.handle(line: request))
         #expect(clicked["ok"] as? Bool == true, "\(clicked)")
         let down = try #require(overlay.received.first, "the press went to the child window")
         #expect(down.type == .leftMouseDown && overlay.received.count == 1, "\(overlay.received)")
         let content = try #require(overlay.contentView)
-        #expect(content.hitTest(content.superview?.convert(down.locationInWindow, from: nil) ?? down.locationInWindow) === button)
+        #expect(content.hitTest(content.superview?.convert(down.locationInWindow, from: nil) ?? down.locationInWindow) === pressed)
         let release = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
         #expect(release?.windowNumber == overlay.windowNumber && release?.locationInWindow == down.locationInWindow,
-                "the release waits on the queue, where an AppKit control's tracking loop reads it")
+                "the release waits on the queue, where the view's tracking loop reads it")
         #expect(mounted.spy.actions.count == before, "the editor under the child window got nothing")
+    }
+
+    @Test("keys deferred after a Command key go one run loop turn each, so a key after one that opens a modal loop is sent inside that loop (#4742)")
+    func deferredKeysInTurns() async {
+        let sent = SentLog()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DriverSession.sendInTurns(["<D-q>", "<Esc>", "j"]) { key in
+                sent.items.append(sent.promptOpen ? "\(key) to the prompt" : key)
+                if key == "<D-q>" {
+                    // Stands in for Quit's save prompt: a modal loop that runs until a later key answers it. The deadline only stops a broken build from hanging the run.
+                    sent.promptOpen = true
+                    let deadline = Date().addingTimeInterval(30)
+                    while sent.promptOpen, Date() < deadline {
+                        RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.01))
+                    }
+                }
+                if key == "<Esc>" { sent.promptOpen = false }
+                if key == "j" { done.resume() }
+            }
+        }
+        #expect(sent.items == ["<D-q>", "<Esc> to the prompt", "j"])
     }
 
     /// Takes any release the driver queued for a control that never read it, so no later test's tracking loop sees it.
@@ -509,4 +539,11 @@ private final class RecordingPopoverWindow: NSWindow {
     private(set) var received: [NSEvent] = []
 
     override func sendEvent(_ event: NSEvent) { received.append(event) }
+}
+
+/// The keys a deferred-send test saw, in order.
+@MainActor
+private final class SentLog {
+    var items: [String] = []
+    var promptOpen = false
 }
