@@ -1514,9 +1514,10 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         do: counts,
         else: measure.(first_line, needed)
 
-    # Stopping at the bottom row may move the view back up to a page, but only when the measured lines reach the end.
+    # After a jump down, stopping at the bottom row may move the view back up to a page above the fetched lines, but
+    # only when they reach the end. From the anchor it stops at or below the anchor, so the fetched lines suffice.
     base =
-      if (delta > 0 or from == :above) and first_line + tuple_size(counts) >= line_count,
+      if from == :above and first_line + tuple_size(counts) >= line_count,
         do: max(first_line - visible_rows, 0),
         else: first_line
 

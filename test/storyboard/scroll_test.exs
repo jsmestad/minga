@@ -298,7 +298,7 @@ defmodule Minga.Storyboard.ScrollTest do
       session: session
     } do
       # Each ⌃d and each half-page wheel scroll commit the same view, down to the last visual row at the top.
-      final =
+      {final, by_wheel} =
         Enum.reduce_while(1..30, {session, fresh_narrow()}, fn step, {by_keys, by_wheel} ->
           by_keys = Session.press(by_keys, "⌃d")
           by_wheel = Session.wheel(by_wheel, @half_page)
@@ -314,12 +314,23 @@ defmodule Minga.Storyboard.ScrollTest do
           assert line in Enum.map(keys.visible, & &1.line),
                  "⌃d number #{step} left the cursor off screen"
 
-          if match?([_], keys.visible), do: {:halt, by_keys}, else: {:cont, {by_keys, by_wheel}}
+          if match?([_], keys.visible),
+            do: {:halt, {by_keys, by_wheel}},
+            else: {:cont, {by_keys, by_wheel}}
         end)
 
-      assert %Session{} = final
+      Session.stop(by_wheel)
       assert [%{line: @last_line}] = Session.presented(final).visible
       assert cursor(final) == {@last_line, 0}
+    end
+
+    test "zt on the last line brings it to the top, past the end of the file", %{session: session} do
+      session = Session.press(session, "G z t")
+      presented = Session.presented(session)
+
+      assert presented.top == @last_line
+      assert [%{line: @last_line}] = presented.visible
+      assert cursor(session) == {@last_line, 0}
     end
 
     test "G after a wheel scroll past the end keeps the view past the end", %{session: session} do

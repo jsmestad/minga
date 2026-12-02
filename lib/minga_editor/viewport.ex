@@ -740,29 +740,28 @@ defmodule MingaEditor.Viewport do
   @doc """
   Centers the viewport on the given cursor line (`zz` in vim).
 
-  Returns the updated viewport.
+  Like Neovim, it may scroll past the end of the file, as far as `last_scroll_top/1`.
   """
   @spec center_on(t(), non_neg_integer(), non_neg_integer()) :: t()
   def center_on(%__MODULE__{} = vp, cursor_line, total_lines) do
     visible = content_rows(vp)
     target_top = cursor_line - div(visible, 2)
-    max_top = max(total_lines - visible, 0)
-    new_top = min(max(target_top, 0), max_top)
+    new_top = min(max(target_top, 0), last_scroll_top(total_lines))
     put_top(vp, new_top)
   end
 
   @doc """
   Scrolls so the cursor line is at the top of the viewport (`zt` in vim).
 
-  Respects scroll_margin by placing the cursor `margin` lines from the top.
+  Respects scroll_margin by placing the cursor `margin` lines from the top. Like Neovim, it may scroll past the end
+  of the file, as far as `last_scroll_top/1`.
   """
   @spec top_on(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) :: t()
   def top_on(%__MODULE__{} = vp, cursor_line, total_lines, margin \\ 0) do
     visible = content_rows(vp)
     effective_margin = min(margin, div(visible - 1, 2))
     target_top = max(cursor_line - effective_margin, 0)
-    max_top = max(total_lines - visible, 0)
-    new_top = min(target_top, max_top)
+    new_top = min(target_top, last_scroll_top(total_lines))
     put_top(vp, new_top)
   end
 
