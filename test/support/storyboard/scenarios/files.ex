@@ -16,6 +16,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
     [
       Entry.built("files.switcher",
         start: [
+          minga: {:thinking, :in_file},
           file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex"],
           # Your unsaved edit in another open file, seeded so it does not race the file opening.
           review_neighbor:
@@ -123,17 +124,22 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
           {:gui_action, {:execute_command, "which_key_open"}},
           {:gui_action, {:which_key_press, "SPC", ?\s, 0}}
         ],
-        recognize: &(Model.open?(&1, :picker) and &1.picker_title =~ ~r/find file/i)
+        recognize:
+          &(Model.open?(&1, :picker) and not Model.open?(&1, :act_menu) and
+              &1.picker_title =~ ~r/find file/i)
       )
     ]
   end
 
   @sections ["Pinned", "Changed", "Recent"]
+  @ctrl MingaEditor.Input.mod_ctrl()
 
-  # The switcher is the Find file picker whose rows have its sections; SPC SPC lists the project's files without them.
   @spec switcher?(Model.t()) :: boolean()
-  defp switcher?(%Model{ui: %{picker: %{visible?: true, items: items}}} = model) do
-    model.picker_title =~ ~r/find file/i and Enum.any?(items, &section?(&1.group))
+  # The switcher is the Find file picker that binds ⌃V to open the highlighted file in a split; SPC SPC's Find file does not.
+  # It stays recognized without rows (no project and nothing open), but not under its own act menu or its no-match state.
+  defp switcher?(%Model{ui: %{picker: %{visible?: true, empty: nil, keys: keys}}} = model) do
+    model.picker_title =~ ~r/find file/i and not Model.open?(model, :act_menu) and
+      Enum.any?(keys, &match?(%{codepoint: ?v, modifiers: @ctrl}, &1))
   end
 
   defp switcher?(%Model{}), do: false
