@@ -537,6 +537,8 @@ test "the walk clones regular files with their mode, or reports that the file sy
 
     try scratch.mkdir("source");
     try scratch.write("source/index.js", "original\n", 0o755);
+    var source_file = try scratch.path("source/index.js");
+    const source_mode = (try lstat(&source_file)).mode;
 
     var source = try scratch.path("source");
     var target = try scratch.path("target");
@@ -550,8 +552,8 @@ test "the walk clones regular files with their mode, or reports that the file sy
     var buffer: [64]u8 = undefined;
     try std.testing.expectEqualStrings("original\n", try scratch.read("target/index.js", &buffer));
 
-    var file = try scratch.path("target/index.js");
-    try std.testing.expectEqual(@as(c.mode_t, 0o755), (try lstat(&file)).mode);
+    var target_file = try scratch.path("target/index.js");
+    try std.testing.expectEqual(source_mode, (try lstat(&target_file)).mode);
 }
 
 test "a relative link that leaves the source is unsupported, and an internal one still clones" {

@@ -276,15 +276,17 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   defp build_preview_for_item(
          ctx,
          _source,
-         %Picker.Item{id: %ProjectFileCandidate{} = candidate}
+         %Picker.Item{id: %ProjectFileCandidate{} = candidate, meta: meta}
        ) do
-    abs_path =
-      case ProjectFileCandidate.resolve(candidate) do
-        {:ok, path} -> path
-        {:error, _reason} -> nil
-      end
+    case ProjectFileCandidate.resolve(candidate) do
+      {:ok, path} ->
+        if Map.has_key?(meta, :conversation_origin),
+          do: read_file_preview(path, ctx),
+          else: build_file_preview(ctx, path)
 
-    build_file_preview(ctx, abs_path)
+      {:error, _reason} ->
+        nil
+    end
   end
 
   defp build_preview_for_item(_ctx, FileSource, %Picker.Item{}), do: nil

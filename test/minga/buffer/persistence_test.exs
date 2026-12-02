@@ -20,6 +20,13 @@ defmodule Minga.Buffer.PersistenceTest do
     assert Persistence.load_content(:local, path, "ignored") == {:ok, "", path, {nil, nil}}
   end
 
+  test "load_content rejects a missing file when the caller requires an existing one",
+       %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "missing.txt")
+
+    assert Persistence.load_content(:local, path, "", false) == {:error, :enoent}
+  end
+
   test "write creates parent directories and read returns the written content", %{
     tmp_dir: tmp_dir
   } do

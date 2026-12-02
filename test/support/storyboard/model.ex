@@ -5,6 +5,8 @@ defmodule Minga.Test.Storyboard.Model do
   `from_ui/1` is pure: it takes the `Minga.RenderModel.UI` that the render pipeline hands both frontends and derives the modeline segment order, the open transient surfaces, the focus owner, which-key entries and the echo line. Nothing here reads pixels or cells, so classification compares semantic models only.
 
   The raw `ui` stays on the struct for checks that need a field the summary does not carry.
+
+  `window` holds the focused buffer window's cursor and committed viewport when the session renders (`observe_window/2`); navigation checks read it. A session without rendering has no committed viewport, so it is `nil` there.
   """
 
   alias Minga.RenderModel.UI
@@ -62,6 +64,23 @@ defmodule Minga.Test.Storyboard.Model do
           status: atom()
         }
 
+  @typedoc """
+  The focused buffer window as the last committed frame shows it.
+
+  `cursor` is the buffer cursor as a 0-indexed `{line, byte_col}`. `top` is the first line the viewport shows and `row_offset` the wrapped row of that line it starts at; `left` is the first display column. `rows` is the number of rows the window shows and `text_cols` the columns its text area has. `lines` is the buffer's line count. `shown` lists the buffer lines of the rows a frontend paints, top to bottom (a closed fold shows its first line only), and `last_line_shown?` is true when the bottom of the buffer is among them.
+  """
+  @type window :: %{
+          cursor: {non_neg_integer(), non_neg_integer()},
+          top: non_neg_integer(),
+          row_offset: non_neg_integer(),
+          left: non_neg_integer(),
+          rows: pos_integer(),
+          text_cols: pos_integer(),
+          lines: pos_integer(),
+          shown: [non_neg_integer()],
+          last_line_shown?: boolean()
+        }
+
   @type t :: %__MODULE__{
           ui: UI.t(),
           conversation: conversation() | nil,
@@ -76,7 +95,8 @@ defmodule Minga.Test.Storyboard.Model do
           picker_title: String.t() | nil,
           minibuffer_prompt: String.t() | nil,
           help_text: String.t() | nil,
-          review_text: String.t() | nil
+          review_text: String.t() | nil,
+          window: window() | nil
         }
 
   @enforce_keys [:ui]
@@ -91,6 +111,7 @@ defmodule Minga.Test.Storyboard.Model do
     :help_text,
     :review_text,
     :minibuffer_prompt,
+    :window,
     mode: :normal,
     pending_keys: "",
     modeline: [],
@@ -187,6 +208,10 @@ defmodule Minga.Test.Storyboard.Model do
   @doc "Keeps the text of the focused generated Help page for scenario identification."
   @spec observe_help(t(), String.t() | nil) :: t()
   def observe_help(%__MODULE__{} = model, text), do: %{model | help_text: text}
+
+  @doc "Adds the focused buffer window's cursor and committed viewport, or `nil` when there is none to observe."
+  @spec observe_window(t(), window() | nil) :: t()
+  def observe_window(%__MODULE__{} = model, window), do: %{model | window: window}
 
   @doc "The title of the empty state an open picker shows instead of results, or `nil`."
   @spec picker_empty_title(t()) :: String.t() | nil

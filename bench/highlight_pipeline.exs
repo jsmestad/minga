@@ -1,3 +1,5 @@
+# Zig builds share the project-wide local cache owned by the Mix Zig compiler.
+Code.require_file("../mix/compilers/minga_zig.ex", __DIR__)
 Code.require_file("fixtures/highlight_fixtures.exs", __DIR__)
 
 defmodule Minga.Bench.HighlightPipeline do
@@ -215,7 +217,11 @@ defmodule Minga.Bench.HighlightPipeline do
 
     IO.puts("Building ReleaseSafe parser and highlight benchmark: zig #{Enum.join(args, " ")}")
 
-    case System.cmd("zig", args, cd: Path.join(@root, "zig"), stderr_to_stdout: true) do
+    case System.cmd("zig", args,
+           cd: Path.join(@root, "zig"),
+           env: Mix.Tasks.Compile.MingaZig.zig_env(),
+           stderr_to_stdout: true
+         ) do
       {_output, 0} -> :ok
       {output, status} -> raise "zig build failed (#{status}):\n#{output}"
     end

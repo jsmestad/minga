@@ -12,10 +12,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/jsmestad/minga/go/tui/internal/port"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
-	"github.com/jsmestad/minga/go/tui/internal/terminal"
-	"github.com/jsmestad/minga/go/tui/internal/ui"
+	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/terminal"
+	"github.com/getminga/minga/go/tui/internal/ui"
 )
 
 func main() {

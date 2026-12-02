@@ -1795,6 +1795,9 @@ pub const Highlighter = struct {
     /// Matches that merely overlap the range, such as an enclosing definition, are filtered by their start like any other.
     pub fn findTextobjectTarget(self: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?TextobjectTarget {
         if (count == 0 or kind >= TEXTOBJ_TYPE_COUNT) return null;
+        // Nothing starts before the document's first point. The range would also end at (0, 0), which tree-sitter reads
+        // as the end of the document.
+        if (direction == .prev and row == 0 and col == 0) return null;
         self.ensureTextobjects();
         const queries = self.textobjects orelse return null;
         const point: c.TSPoint = .{ .row = row, .column = col };
@@ -2691,6 +2694,10 @@ pub const Highlighter = struct {
         // A grammar built for another runtime ABI cannot be parsed with; refuse it here so the caller is told
         // the load failed, instead of reporting success and failing every later parse.
         if (!languageAbiSupported(c.ts_language_abi_version(lang))) return error.IncompatibleLanguageVersion;
+        // The runtime walks a grammar's symbols with a 16-bit `TSSymbol` counter bounded by the grammar's 32-bit
+        // symbol count (`ts_lookahead_iterator__next`, run by error recovery and query compilation). A count past the
+        // counter's range would wrap it and never end the walk, so such a grammar is refused before any parse uses it.
+        if (!languageSymbolsFit(c.ts_language_symbol_count(lang))) return error.TooManySymbols;
 
         try self.registerDynamicLanguage(name, lang);
     }
@@ -2712,6 +2719,12 @@ pub const Highlighter = struct {
         try self.languages.put(self.allocator, owned, lang);
     }
 };
+
+/// Returns whether every symbol of a grammar with `count` symbols fits the runtime's 16-bit `TSSymbol`, so a walk over
+/// its symbols ends.
+fn languageSymbolsFit(count: u32) bool {
+    return count <= std.math.maxInt(c.TSSymbol);
+}
 
 /// Returns whether this tree-sitter runtime can parse with a grammar of the given ABI version.
 fn languageAbiSupported(abi: u32) bool {
@@ -3357,7 +3370,6 @@ extern fn tree_sitter_r() ?*const c.TSLanguage;
 extern fn tree_sitter_dart() ?*const c.TSLanguage;
 extern fn tree_sitter_make() ?*const c.TSLanguage;
 extern fn tree_sitter_diff() ?*const c.TSLanguage;
-extern fn tree_sitter_elisp() ?*const c.TSLanguage;
 extern fn tree_sitter_clojure() ?*const c.TSLanguage;
 extern fn tree_sitter_objc() ?*const c.TSLanguage;
 extern fn tree_sitter_sql() ?*const c.TSLanguage;
@@ -3441,7 +3453,6 @@ pub const builtin_grammars = [_]BuiltinGrammar{
     .{ .name = "dart", .func = tree_sitter_dart, .query = ql("dart"), .fold_query = qlFold("dart"), .indent_query = qlIndent("dart"), .textobject_query = qlTextobj("dart") },
     .{ .name = "make", .func = tree_sitter_make, .query = ql("make"), .fold_query = qlFold("make") },
     .{ .name = "diff", .func = tree_sitter_diff, .query = ql("diff"), .fold_query = qlFold("diff") },
-    .{ .name = "elisp", .func = tree_sitter_elisp, .query = ql("elisp"), .tags_query = qlTags("elisp") },
     .{ .name = "clojure", .func = tree_sitter_clojure, .query = ql("clojure") },
     .{ .name = "objc", .func = tree_sitter_objc, .query = ql("objc") },
     .{ .name = "sql", .func = tree_sitter_sql, .query = ql("sql"), .fold_query = qlFold("sql"), .indent_query = qlIndent("sql"), .textobject_query = qlTextobj("sql") },
@@ -3851,6 +3862,25 @@ test "highlighter: only grammar ABI versions this runtime supports are accepted"
     try std.testing.expect(languageAbiSupported(c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION));
     try std.testing.expect(languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION));
     try std.testing.expect(!languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION + 1));
+}
+
+test "highlighter: only grammars whose symbols fit a 16-bit symbol are accepted" {
+    try std.testing.expect(languageSymbolsFit(0));
+    try std.testing.expect(languageSymbolsFit(std.math.maxInt(u16)));
+    try std.testing.expect(!languageSymbolsFit(@as(u32, std.math.maxInt(u16)) + 1));
+    try std.testing.expect(!languageSymbolsFit(std.math.maxInt(u32)));
+}
+
+test "highlighter: every bundled grammar's symbols fit a 16-bit symbol" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    var languages = hl.languages.iterator();
+    var checked: usize = 0;
+    while (languages.next()) |entry| : (checked += 1) {
+        errdefer std.debug.print("{s} has {d} symbols\n", .{ entry.key_ptr.*, c.ts_language_symbol_count(entry.value_ptr.*) });
+        try std.testing.expect(languageSymbolsFit(c.ts_language_symbol_count(entry.value_ptr.*)));
+    }
+    try std.testing.expect(checked > 0);
 }
 
 test "highlighter: requests at the largest row and column answer without a result" {

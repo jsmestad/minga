@@ -58,13 +58,13 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
       waiting: p.overlay1,
       group: p.lavender
     }
-    |> Map.merge(contrast_fixes(name))
+    |> Map.merge(palette_overrides(name))
     |> Palette.new()
   end
 
-  # Latte is the light flavour, where several Catppuccin hues miss the contrast targets in docs/design/themes.md against `base`. These darker values keep each hue and reach 3:1 for glyphs (needs_you, warning, waiting, done) and 4.5:1 for group labels on popups.
-  @spec contrast_fixes(atom()) :: map()
-  defp contrast_fixes(:catppuccin_latte) do
+  # Latte is the light flavour. It uses darker values of the same hues for needs_you, warning, waiting, done and group.
+  @spec palette_overrides(atom()) :: map()
+  defp palette_overrides(:catppuccin_latte) do
     %{
       needs_you: 0xD35400,
       warning: 0xA86D10,
@@ -74,17 +74,15 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
     }
   end
 
-  defp contrast_fixes(_name), do: %{}
+  defp palette_overrides(_name), do: %{}
 
   @spec variant(atom()) :: Palette.variant()
   defp variant(:catppuccin_latte), do: :light
   defp variant(_name), do: :dark
 
-  # Line numbers are secondary text, so they need 4.5:1 against `base`.
-  # overlay2 reaches it on the dark flavours and subtext1 on Latte.
-  # Latte's popup and pane borders also move to overlay2 to reach 3:1.
-  # The fold mark uses the line-number colour: overlay1 misses the 3:1 glyph target on Latte's `base` and on
-  # Frappé's cursor line, where the open-fold mark is drawn.
+  # Line numbers use overlay2 on the dark flavours and subtext1 on Latte.
+  # Latte's popup and pane borders also use overlay2.
+  # The fold mark uses the line-number colour.
   # Severity roles also paint text in the modeline and over the terminal cursor line.
   @spec overrides(atom(), map()) :: map()
   defp overrides(:catppuccin_latte, p) do

@@ -87,9 +87,28 @@ defmodule MingaEditor.Commands.Agent do
   def toggle_agent_split(state) do
     state = ShellWorkflow.ensure_available(state)
 
-    case MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) do
-      :agent ->
+    case Runtime.active_tab(state.shell_runtime) do
+      %Tab{kind: :agent} ->
         return_to_editor(state)
+
+      %Tab{group_id: 0, payload: %Tab.File{conversation_return: {_, _, _} = target}} = file ->
+        case TabWorkflow.resolve_conversation(state, target) do
+          {:ok, tab_id} ->
+            state |> reveal_agent_view(tab_id) |> scope_focus_input()
+
+          {:error, :conversation_temporarily_unavailable} ->
+            NoticeWorkflow.publish(
+              state,
+              "Conversation temporarily unavailable. Try SPC a v again."
+            )
+
+          {:error, :conversation_unavailable} ->
+            state
+            |> TabWorkflow.retire_conversation_return(file)
+            |> NoticeWorkflow.publish(
+              "Conversation is no longer available. Press SPC a v again to open a conversation."
+            )
+        end
 
       _ ->
         CatalogStartup.continue(state, {:toggle, catalog_destination(state)})
@@ -1786,42 +1805,39 @@ defmodule MingaEditor.Commands.Agent do
   @spec new_ready_session(state()) :: state()
   defp new_ready_session(state) do
     thinking_level = state.workspace.agent_ui.panel.thinking_level
-    from_home = home_return_target(state)
+    return_target = new_task_return_target(state)
 
     state
     |> measured_agent_tab_switch()
-    |> reset_agent_state_for_new_session(thinking_level)
-    |> remember_home(from_home)
+    |> reset_agent_state_for_new_session(thinking_level, return_target)
     |> AgentSession.start_agent_session(recover_interrupted_work?: false)
     # The person took the step the read-only card offers, by key or by click.
     |> MingaEditor.Handlers.Notifications.dismiss_conversation_read_only()
     |> scope_focus_input()
   end
 
-  # A task started from the project home (no tab active) returns there when it is left, even with file tabs behind it.
-  @spec home_return_target(state()) :: UIState.View.return_target() | nil
-  defp home_return_target(state) do
-    case active_tab_id(state) do
+  @spec new_task_return_target(state()) :: UIState.View.return_target() | nil
+  defp new_task_return_target(state) do
+    case Runtime.active_tab(state.shell_runtime) do
       nil -> build_return_target(state)
-      _tab -> nil
+      %Tab{kind: :file, group_id: 0} -> build_return_target(state)
+      _inside_task -> nil
     end
   end
 
-  @spec remember_home(state(), UIState.View.return_target() | nil) :: state()
-  defp remember_home(state, nil), do: state
-
-  defp remember_home(state, return_target),
-    do: update_agent_ui(state, &UIState.set_return_target(&1, return_target))
-
-  @spec reset_agent_state_for_new_session(state(), String.t() | nil) :: state()
-  defp reset_agent_state_for_new_session(state, thinking_level) do
+  @spec reset_agent_state_for_new_session(
+          state(),
+          String.t() | nil,
+          UIState.View.return_target() | nil
+        ) :: state()
+  defp reset_agent_state_for_new_session(state, thinking_level, return_target) do
     state = TraditionalWorkflow.install_agent_state(state, %AgentState{})
 
     agent_ui =
       UIState.new()
       |> UIState.set_thinking_level(thinking_level)
       |> UIState.toggle()
-      |> UIState.activate(state.workspace.windows, state.workspace.file_tree)
+      |> UIState.activate(state.workspace.windows, state.workspace.file_tree, return_target)
       |> retain_arrived_composer(state.workspace.agent_ui.panel.prompt_buffer)
 
     TraditionalWorkflow.install_agent_ui(state, agent_ui)

@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	devicons "github.com/epilande/go-devicons"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 type uiIcon struct {
@@ -25,8 +25,8 @@ func tabIcon(tab protocol.Tab) uiIcon {
 func fileTreeIcon(row protocol.FileTreeRow, selected bool) uiIcon {
 	if strings.TrimSpace(row.Icon) != "" {
 		// The BEAM sends the glyph plus a per-row icon color resolved from the
-		// active theme's icon palette. Preserve it on unselected rows only so
-		// selected rows keep the selection contrast.
+		// active theme's icon palette. Preserve it on unselected rows only;
+		// selected rows draw in the selection's text colour.
 		color := iconColorHex(row.IconColor)
 		if selected {
 			color = ""

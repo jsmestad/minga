@@ -199,12 +199,27 @@ defmodule Minga.Test.Storyboard.Journeys do
   @spec review_start() :: keyword()
   defp review_start, do: Registry.fetch!("minga.review.buffer").start
 
-  @spec review_neighbor() :: {Path.t(), String.t(), list()}
+  # The neighbor sorts before the start file, so the review opens on it first.
+  @spec review_neighbor() :: {Path.t(), [Session.review_edit()]}
   defp review_neighbor do
-    {"lib/neighbor.ex", "defmodule Neighbor do\n  def a, do: 1\n  def b, do: 2\nend\n",
+    neighbor = "lib/ledger.ex"
+
+    {neighbor,
      [
-       {{1, 13}, 1, "3", Minga.Buffer.EditSource.minga("plan-limit", "other-a")},
-       {{2, 13}, 1, "4", Minga.Buffer.EditSource.minga("plan-limit", "other-b")}
+       Session.fixture_edit(
+         neighbor,
+         2,
+         "Plain-text accounting",
+         "Plain-text, double-entry accounting",
+         Minga.Buffer.EditSource.minga("plan-limit", "summary")
+       ),
+       Session.fixture_edit(
+         neighbor,
+         4,
+         "before a close",
+         "before every month-end close",
+         Minga.Buffer.EditSource.minga("plan-limit", "close")
+       )
      ]}
   end
 

@@ -1052,11 +1052,12 @@ defmodule MingaEditor.Agent.DraftWorkflow do
           UIState.t(),
           ({:ok, TurnExecution.content()} | {:error, String.t()} -> term())
         ) :: :ok
-  def read_mentions_off_editor(%State{effect_scheduler: scheduler}, text, ui, reply)
+  def read_mentions_off_editor(%State{effect_scheduler: scheduler} = state, text, ui, reply)
       when scheduler != nil do
     editor = self()
     selection = shown_model_selection(ui)
-    read = fn -> send(editor, reply.(safe_resolve_mentions(text, selection))) end
+    project = state.interaction.project_server
+    read = fn -> send(editor, reply.(safe_resolve_mentions(project, text, selection))) end
 
     case Task.Supervisor.start_child(EffectScheduler.task_supervisor(scheduler), read) do
       {:ok, _worker} -> :ok
@@ -1066,15 +1067,18 @@ defmodule MingaEditor.Agent.DraftWorkflow do
     :ok
   end
 
-  def read_mentions_off_editor(_state, text, ui, reply) do
-    send(self(), reply.(safe_resolve_mentions(text, shown_model_selection(ui))))
+  def read_mentions_off_editor(%State{} = state, text, ui, reply) do
+    result =
+      safe_resolve_mentions(state.interaction.project_server, text, shown_model_selection(ui))
+
+    send(self(), reply.(result))
     :ok
   end
 
-  @spec safe_resolve_mentions(String.t(), MingaAgent.ModelSelection.t() | nil) ::
+  @spec safe_resolve_mentions(GenServer.server(), String.t(), MingaAgent.ModelSelection.t() | nil) ::
           {:ok, TurnExecution.content()} | {:error, String.t()}
-  defp safe_resolve_mentions(text, selection) do
-    MingaAgent.FileMention.resolve_prompt(text, Minga.Project.workspace_root(),
+  defp safe_resolve_mentions(project, text, selection) do
+    MingaAgent.FileMention.resolve_prompt(text, Minga.Project.workspace_root(project),
       model_selection: selection
     )
   rescue
@@ -2209,6 +2213,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
          {:ok, restored} <- PromptBuffer.restore_draft(UIState.detach_prompt_buffer(ui), draft) do
       restored_buffer = restored.panel.prompt_buffer
       GenServer.stop(buffer, :normal)
+      restored = UIState.preserve_hydrated_prompt_owner(restored, ui)
 
       {:ok, restored, DraftSave.restore_buffer(save, restored_buffer),
        Buffer.inspection_marker(restored_buffer)}

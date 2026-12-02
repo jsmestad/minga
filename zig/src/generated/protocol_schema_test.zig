@@ -26,6 +26,7 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x1E), opcodes.OP_EDITOR_TEXT_EVENT);
     try std.testing.expectEqual(@as(u8, 0x1F), opcodes.OP_TEXT_PRESENTATION_STATE);
     try std.testing.expectEqual(@as(u8, 0x12), opcodes.OP_HORIZONTAL_PAN);
+    try std.testing.expectEqual(@as(u8, 0x5E), opcodes.OP_INPUT_BARRIER);
     try std.testing.expectEqual(@as(u8, 0x60), opcodes.OP_LOG_MESSAGE);
     try std.testing.expectEqual(@as(u8, 0x62), opcodes.OP_TERMINAL_REPORT);
     try std.testing.expectEqual(@as(u8, 0x10), opcodes.OP_BEGIN_FRAME);
@@ -261,6 +262,7 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_EDITOR_TEXT_EVENT, protocol.OP_EDITOR_TEXT_EVENT);
     try std.testing.expectEqual(opcodes.OP_TEXT_PRESENTATION_STATE, protocol.OP_TEXT_PRESENTATION_STATE);
     try std.testing.expectEqual(opcodes.OP_HORIZONTAL_PAN, protocol.OP_HORIZONTAL_PAN);
+    try std.testing.expectEqual(opcodes.OP_INPUT_BARRIER, protocol.OP_INPUT_BARRIER);
     try std.testing.expectEqual(opcodes.OP_LOG_MESSAGE, protocol.OP_LOG_MESSAGE);
     try std.testing.expectEqual(opcodes.OP_TERMINAL_REPORT, protocol.OP_TERMINAL_REPORT);
     try std.testing.expectEqual(opcodes.OP_BEGIN_FRAME, protocol.OP_BEGIN_FRAME);
@@ -497,6 +499,7 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_EDITOR_TEXT_EVENT")) @compileError("missing OP_EDITOR_TEXT_EVENT");
         if (!@hasDecl(protocol, "OP_TEXT_PRESENTATION_STATE")) @compileError("missing OP_TEXT_PRESENTATION_STATE");
         if (!@hasDecl(protocol, "OP_HORIZONTAL_PAN")) @compileError("missing OP_HORIZONTAL_PAN");
+        if (!@hasDecl(protocol, "OP_INPUT_BARRIER")) @compileError("missing OP_INPUT_BARRIER");
         if (!@hasDecl(protocol, "OP_LOG_MESSAGE")) @compileError("missing OP_LOG_MESSAGE");
         if (!@hasDecl(protocol, "OP_TERMINAL_REPORT")) @compileError("missing OP_TERMINAL_REPORT");
         if (!@hasDecl(protocol, "OP_BEGIN_FRAME")) @compileError("missing OP_BEGIN_FRAME");

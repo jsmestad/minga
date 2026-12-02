@@ -92,6 +92,16 @@ All project commands live under the `SPC p` prefix. These bindings are aligned w
 
 `SPC f f` and `SPC s p` are also project-aware. They scope to the detected project root instead of the working directory.
 
+### Open a project file from a conversation
+
+Press `SPC p f` in the conversation and choose a file. The picker shows the directory for each result, so you can tell apart files such as `apps/api/config/settings.txt` and `apps/web/config/settings.txt`. Confirming the choice opens the file in the ordinary project editor. If the file is in an ordinary editor split, Minga prefers that pane over a separate single-pane tab and keeps your unsaved changes and the other pane.
+
+Press `SPC a v` in Normal mode from that file to return to the same conversation and its unsent draft. This does not start a session or send the draft. If the conversation was closed or replaced, Minga tells you it is no longer available rather than opening another one. Press `SPC a v` again to open a conversation.
+
+Previewing or canceling the picker leaves you in the conversation, as does a file that cannot be opened. The picker opens the local file, not the task's unpublished changes. To inspect those changes, use [task review](AGENTIC-KEYMAP.md#in-the-task-review).
+
+This picker only opens files listed for the directory project you started from. To create a file, return to the project editor and use its file finder.
+
 ## Recent files
 
 Every file you open gets recorded in a per-project recent files list. `SPC p r` shows this list with the most recently opened file at the top. Recent files are scoped per project, so switching projects shows a different list.

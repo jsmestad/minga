@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	xansi "github.com/charmbracelet/x/ansi"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func TestPaletteResolvesDesignTokenRolesFromThemeSlots(t *testing.T) {
@@ -115,5 +116,31 @@ func TestAgentContextCardKeepsListTitleColourWithoutRoleSlot(t *testing.T) {
 	plain := strings.Join(model.charmList("Agent context", []componentItem{{title: "Idle", description: "Review diff"}}, 0, model.maxOverlayHeight(), true), "\n")
 	if themed != plain {
 		t.Fatalf("a missing waiting role should keep the list title colour:\n%q\nwant\n%q", themed, plain)
+	}
+}
+
+func TestAgentProgressSummaryJoinsOnlyPresentParts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		progress protocol.AgentProgress
+		want     string
+	}{
+		{"idle agent has no active action", protocol.AgentProgress{FileCount: 1}, "0 tools / 1 file"},
+		{"running agent names its action", protocol.AgentProgress{ToolCount: 2, FileCount: 3, ActiveAction: "Running shell"}, "2 tools / 3 files / Running shell"},
+		{"action alone keeps the counts", protocol.AgentProgress{ActiveAction: "Reading"}, "0 tools / 0 files / Reading"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentProgressSummary(tc.progress); got != tc.want {
+				t.Fatalf("agentProgressSummary = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentContextCardHasNoDanglingProgressSeparator(t *testing.T) {
+	model := New(60, 30, nil)
+	rendered := xansi.Strip(strings.Join(model.renderAgentContext(protocol.AgentContext{Visible: true, Task: "Review diff", Progress: protocol.AgentProgress{FileCount: 1}}), "\n"))
+	if !strings.Contains(rendered, "0 tools / 1 file") || strings.Contains(rendered, "1 file /") {
+		t.Fatalf("progress line should end at its last present part: %q", rendered)
 	}
 }

@@ -20,6 +20,11 @@ private let appStartupLogger = Logger(subsystem: PortLogger.subsystem, category:
 private let fontRegistrationLogger = Logger(subsystem: PortLogger.subsystem, category: "Fonts")
 private let appProbeLogger = Logger(subsystem: PortLogger.subsystem, category: "Probes")
 
+#if DEBUG
+/// The debug control socket path for a driven instance (#4656), or nil for a normal launch.
+private let driverSocketPath = ProcessInfo.processInfo.environment[DriverSocket.environmentKey].flatMap { $0.isEmpty ? nil : $0 }
+#endif
+
 /// Default font settings.
 private let defaultFontName = "Menlo"
 private let defaultFontSize: CGFloat = 13.0
@@ -637,6 +642,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+#if DEBUG
+        // A driven instance (#4656) records anatomy parts from the first view it builds, so every capture can export them.
+        if driverSocketPath != nil { AnatomyPartRecorder.shared = AnatomyPartRecorder() }
+#endif
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         desktopAgentNotifications = DesktopAgentNotifications(
             openEditor: {
@@ -732,7 +741,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Register as a regular GUI app so macOS routes keyboard events to us.
         NSApp.setActivationPolicy(.regular)
+#if DEBUG
+        // A driven instance never asks for focus; the user keeps the keyboard while scripts run.
+        if driverSocketPath == nil { NSApp.activate() }
+#else
         NSApp.activate()
+#endif
         scheduleEditorWindowLaunchFallback()
 
         // Initial backing scale for Retina rendering. The window does not exist yet, so NSScreen.main is the only safe source here. EditorNSView.viewDidMoveToWindow/viewDidChangeBackingProperties corrects this if the window lands on another display.
@@ -867,6 +881,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.editorNSView = nsView
         appState.editorNSView = nsView
+#if DEBUG
+        startDriverSocketIfRequested(editor: nsView)
+#endif
         observeWorkspaceLifecycleNotifications()
         os_signpost(.event, log: startupLog, name: "EditorViewCreated")
 
@@ -900,6 +917,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             connectProtocol(readHandle: handles.input, writeHandle: handles.output)
         }
     }
+
+#if DEBUG
+    /// Opens the debug control socket when `MINGA_DRIVER_SOCKET` names one (#4656). The window then presents while covered, so `minga-drive` can run many instances side by side without any of them on top.
+    private func startDriverSocketIfRequested(editor: EditorNSView) {
+        guard let path = driverSocketPath else { return }
+        editor.presentsWhileOccluded = true
+        editor.focusPolicy.activatesApplication = false
+        let controller = DriverController(session: DriverSession(editor: editor, quit: { NSApp.terminate(nil) }))
+        do {
+            try DriverSocket.start(path: path) { line in await controller.handle(line: line) }
+        } catch {
+            PortLogger.report(.error, "Driver socket could not listen", to: appStartupLogger, privateDetail: "\(path): \(error)")
+        }
+    }
+#endif
 
     /// Requests the editor window on a later main-queue turn, after AppKit has had its chance to open the launch window.
     ///

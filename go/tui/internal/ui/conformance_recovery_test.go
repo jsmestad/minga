@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 type conformanceCommitted struct {
@@ -143,6 +143,9 @@ func applyRecoveryFrame(t *testing.T, model *Model, out chan []byte, i int, step
 		if got != want {
 			t.Fatalf("step %d: pane_rects = %+v, want %+v", i, got, want)
 		}
+	}
+	if step.Expect.WindowRows != nil && len(model.windows) != len(step.Expect.WindowRows) {
+		t.Fatalf("step %d: committed %d panes, want %d", i, len(model.windows), len(step.Expect.WindowRows))
 	}
 	for key, want := range step.Expect.WindowRows {
 		id, err := strconv.ParseUint(key, 10, 16)

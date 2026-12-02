@@ -5,11 +5,11 @@ Two marks make Minga look like Minga. Both come from the band in the app icon. F
 - **The twist** says where Minga's work is in your text.
 - **The orbit** says what Minga is doing.
 
-Use the exact shapes in [`marks/`](https://github.com/jsmestad/minga/tree/main/docs/design/marks). Do not redraw them by hand; drift starts there.
+Use the exact shapes in [`marks/`](https://github.com/getminga/minga/tree/main/docs/design/marks). Do not redraw them by hand; drift starts there.
 
 ## Colour roles
 
-Each colour is a theme role, and each role means one thing. Themes choose the values; they never change the meanings. The full list of roles, where each lives in `MingaEditor.UI.Theme`, and how the reference themes fill them is in [themes.md](themes.md). The hex values below are examples from the default theme, Catppuccin Frappé. The SVGs in [`marks/`](https://github.com/jsmestad/minga/tree/main/docs/design/marks) carry the design canvas's placeholder colours; a frontend takes the shapes from them and the colours from the theme.
+Each colour is a theme role, and each role means one thing. Themes choose the values; they never change the meanings. The full list of roles, where each lives in `MingaEditor.UI.Theme`, and how the reference themes fill them is in [themes.md](themes.md). The hex values below are examples from the default theme, Catppuccin Frappé. The SVGs in [`marks/`](https://github.com/getminga/minga/tree/main/docs/design/marks) carry the design canvas's placeholder colours; a frontend takes the shapes from them and the colours from the theme.
 
 | Role | Means | catppuccin_frappe (default) |
 |---|---|---|
@@ -88,7 +88,7 @@ A closed fold should still read as code, and you should see at a glance where it
 37
 ```
 
-The board [`Fold_Capsule`](https://github.com/jsmestad/minga/blob/main/design/boards/Fold_Capsule.dc.html) is the picture of this design on both frontends, with its motion and a table of every value and the code that owns it; start a change to folds there.
+The board [`Fold_Capsule`](https://github.com/getminga/minga/blob/main/design/boards/Fold_Capsule.dc.html) is the picture of this design on both frontends, with its motion and a table of every value and the code that owns it; start a change to folds there.
 
 - **The capsule.** One unpainted cell after the line's text, then a midline ellipsis `⋯` with one padding cell on each side, on a tint: muted text (`text_muted`) mixed over the editor background at 30%. The ellipsis is primary text, and both frontends draw it as that glyph. On macOS the tint is a pill 0.62 of the row tall with fully rounded ends; in the terminal it is a tinted three-cell block. A decoration fold (an agent block, a collapsed region) has no line text, so its row starts with the capsule.
 - **Hover on macOS.** While the pointer is over the pill, the pill lightens to muted text mixed over the editor background at 48%, and the pointer becomes a pointing hand. The frontend derives that tint from the pill's own colour and the background, so no theme slot or wire field carries it. Hover is local to the frontend: it ends when the pointer leaves the pill and when a fold starts to move, and a click still opens the fold through the BEAM as before. The terminal has no hover.

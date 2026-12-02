@@ -338,6 +338,8 @@ The render path reads the latest snapshot from the registry. Do not provide `ren
 
 Actions route back through the editor action pipeline. A sidebar action handler receives `(state, action, context)` and returns the new editor state. This is the path for keyboard, mouse, and native GUI sidebar intents, so interactive sidebars can update editor state synchronously through public APIs instead of relying only on fire-and-forget messages to extension processes.
 
+Users can find your sidebar with `SPC o s` or **Open → Sidebars**, even when it is hidden. Selecting it sends `"activate"` to show or focus it. Selecting it while it is the active sidebar sends `"toggle"` to close it. You do not need to register a separate command or binding.
+
 Sidebar ids are globally stable strings. Duplicate ids from different sources are rejected, and source cleanup removes only sidebars owned by the stopped extension.
 
 ---
@@ -476,7 +478,7 @@ option :heading_bullets, :string_list,
 **User configuration** (in `config.exs`, grouped under the extension):
 
 ```elixir
-extension :minga_org, git: "https://github.com/jsmestad/minga-org",
+extension :minga_org, git: "https://github.com/getminga/minga-org",
   conceal: false,
   pretty_bullets: true,
   heading_bullets: ["•", "◦"]
@@ -1152,4 +1154,4 @@ for {_mode, _keys, _cmd, _desc, opts} <- Keybindings.binding_definitions() do
 end
 ```
 
-See [minga-org](https://github.com/jsmestad/minga-org) for a complete real-world example of this architecture.
+See [minga-org](https://github.com/getminga/minga-org) for a complete real-world example of this architecture.

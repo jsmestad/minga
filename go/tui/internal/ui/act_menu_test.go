@@ -11,8 +11,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func reviewActMenuFixture() generated.GuiActMenuFields {
@@ -382,4 +382,53 @@ func actMenuCell(t *testing.T, view tea.View, text string) (int, int) {
 	}
 	t.Fatalf("text %q is not on the published terminal grid", text)
 	return 0, 0
+}
+
+// caretActMenuModel is a 40x24 TUI whose window text starts on grid row textRow, with a local scroll that shows the
+// resident cursor, and the review menu anchored to the caret.
+func caretActMenuModel(t *testing.T, textRow uint16) Model {
+	t.Helper()
+	model, window := residentSemanticFixture(t)
+	model.width, model.height = 40, 24
+	window.Geometry.ContentRect.Row, window.Geometry.TextRect.Row = textRow, textRow
+	window.Geometry.ContentRect.Width, window.Geometry.TextRect.Width = 40, 40
+	model.windows[7] = window
+	model.localPresentation.scrolls[7] = presentationScroll{contentEpoch: 9, layoutGeneration: 1, rowOffset: 3}
+	model.layout = model.computeLayout()
+	menu := reviewActMenuFixture()
+	menu.AnchorRow, menu.AnchorColumn = actMenuCaret, actMenuCaret
+	model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{Opcode: generated.OPGuiActMenu, ActMenu: menu}
+	return model
+}
+
+func TestCaretActMenuOpensBelowTheCaretWhenItFits(t *testing.T) {
+	model := caretActMenuModel(t, 0)
+	cursor := model.residentCursor()
+	_, shown := model.floatingActMenu()
+	if cursor == nil || shown.box.Y != cursor.Y+1 {
+		t.Fatalf("a caret menu with room below did not open on the row under the caret: caret %+v, menu %+v", cursor, shown.box)
+	}
+}
+
+func TestCaretActMenuNearTheFooterOpensAboveTheCaret(t *testing.T) {
+	model := caretActMenuModel(t, 16)
+	cursor := model.residentCursor()
+	_, shown := model.floatingActMenu()
+	if cursor == nil {
+		t.Fatal("the fixture has no caret on screen")
+	}
+	if shown.box.Y+shown.box.Height != cursor.Y {
+		t.Fatalf("a caret menu without room below did not open just above the caret: caret %+v, menu %+v", cursor, shown.box)
+	}
+	if footer := model.layout.footer; shown.box.Y+shown.box.Height > footer.Y {
+		t.Fatalf("the menu covers the modeline: menu %+v, footer %+v", shown.box, footer)
+	}
+}
+
+func TestActMenuOnAShortScreenStopsAboveTheModeline(t *testing.T) {
+	model := applyTo(t, New(40, 10, nil), frame(actMenuCommand(reviewActMenuFixture()))...)
+	_, shown := model.floatingActMenu()
+	if footer := model.layout.footer; footer.Height == 0 || shown.box.Y+shown.box.Height > footer.Y {
+		t.Fatalf("the menu covers the modeline: menu %+v, footer %+v", shown.box, footer)
+	}
 }

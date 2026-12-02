@@ -60,6 +60,14 @@ defmodule MingaEditor.WindowTest do
       assert %RenderCache{} = resized.render_cache
     end
 
+    test "a resize keeps the scrolled top line and does not record a scroll" do
+      window = make_window() |> Window.scroll_viewport(40, 100) |> Window.mark_scroll_echo()
+      resized = Window.resize(window, 36, 120)
+
+      assert {resized.viewport.top, resized.viewport.rows, resized.viewport.cols} == {40, 36, 120}
+      assert resized.scroll_echo_anchor == window.scroll_echo_anchor
+    end
+
     test "scrolling and authoritative scroll markers remain editor-owned" do
       window = make_window() |> Window.scroll_viewport(5, 100) |> Window.mark_scroll_echo()
       marked = Window.mark_authoritative_scroll(window)

@@ -145,6 +145,7 @@ defmodule MingaAgent.Session do
           event_log_server: GenServer.server(),
           event_log_failure: event_log_failure() | nil,
           provider: ProviderLifecycle.t(),
+          prefix_preview_timeout: timeout(),
           credentials_configured_fn: credentials_configured_fn() | nil,
           credentials_snapshot_fn: credentials_snapshot_fn(),
           credential_readiness: Credentials.readiness(),
@@ -1699,6 +1700,7 @@ defmodule MingaAgent.Session do
       event_log_server: Keyword.get(opts, :event_log_server, EventLog),
       event_log_failure: nil,
       provider: provider,
+      prefix_preview_timeout: 5_000,
       credentials_configured_fn: credentials_configured_fn,
       credentials_snapshot_fn: credentials_snapshot_fn,
       credential_readiness: credential_readiness,
@@ -10254,7 +10256,9 @@ defmodule MingaAgent.Session do
         do: {:with_questions, preview_operation},
         else: preview_operation
 
-    case preview_native_prefix(provider_pid, preview_operation, wait) do
+    timeout = state.prefix_preview_timeout
+
+    case preview_native_prefix(provider_pid, preview_operation, wait, timeout) do
       {:ok, candidate, token, result} ->
         commit_native_prefix_preview(state, operation, candidate, token, result)
 
@@ -10317,12 +10321,12 @@ defmodule MingaAgent.Session do
   # counting. The count is not stopped when the wait ends, so the next ask finds its result.
   @prefix_count_wait 3_000
 
-  @spec preview_native_prefix(pid(), term(), :wait | :defer) :: term()
-  defp preview_native_prefix(provider, operation, wait) do
+  @spec preview_native_prefix(pid(), term(), :wait | :defer, timeout()) :: term()
+  defp preview_native_prefix(provider, operation, wait, timeout) do
     token = make_ref()
 
     try do
-      case GenServer.call(provider, {:preview_prefix, token, operation}) do
+      case GenServer.call(provider, {:preview_prefix, token, operation}, timeout) do
         {:pending, ^token} when wait == :wait -> await_native_prefix(provider, token)
         reply -> reply
       end

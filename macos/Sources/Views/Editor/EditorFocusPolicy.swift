@@ -13,6 +13,10 @@ final class EditorFocusPolicy: EditorFocusControlling {
 
     private weak var editorView: NSView?
     private weak var attachedWindow: NSWindow?
+#if DEBUG
+    /// Cleared for an instance the debug control socket drives (#4656): it never activates itself or takes the key window, so the user keeps the keyboard.
+    var activatesApplication = true
+#endif
     private let focusDiagnosticLog = EditorFocusDiagnosticLog()
     private var firstResponderTask: Task<Void, Never>?
     private var windowUpdateTask: Task<Void, Never>?
@@ -262,8 +266,7 @@ final class EditorFocusPolicy: EditorFocusControlling {
     /// Activates the window without overriding the owner named by the BEAM.
     func requestAccessibilityFocus() -> Bool {
         guard let window = attachedWindow else { return false }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        activateAndOrderFront(window)
         applyDecodedOwner()
         return NSApp.isActive && window.isKeyWindow && decodedResponderHasFocus()
     }
@@ -282,13 +285,20 @@ final class EditorFocusPolicy: EditorFocusControlling {
             return false
         }
         presentationFocusRequested = true
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        activateAndOrderFront(window)
         applyDecodedOwner()
         reconcileRequestedPresentationFocus()
         let result = presentationFocusReady()
         recordFocusDiagnostic(point: "presentation-focus-result", requestResult: result)
         return result
+    }
+
+    private func activateAndOrderFront(_ window: NSWindow) {
+#if DEBUG
+        guard activatesApplication else { return }
+#endif
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Verifies the named responder postcondition required by a native open receipt.

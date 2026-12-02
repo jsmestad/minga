@@ -458,6 +458,171 @@ exits = [
 ]
 notes = "Exists as a semantic surface (edit_timeline_builder); Spine placement undecided."
 
+[[scenario]]
+id = "edit.nav.half_page_down"
+journey = "edit"
+title = "⌃d: half a window down"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.half_page_up"
+journey = "edit"
+title = "⌃u: half a window up"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.page_down"
+journey = "edit"
+title = "⌃f: a window down"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.page_up"
+journey = "edit"
+title = "⌃b: a window up"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.last_line"
+journey = "edit"
+title = "G: the last line of the file"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.first_line"
+journey = "edit"
+title = "g g: the first line of the file"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.center"
+journey = "edit"
+title = "z z: the cursor line in the middle of the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.cursor_top"
+journey = "edit"
+title = "z t: the cursor line at the top of the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.cursor_bottom"
+journey = "edit"
+title = "z b: the cursor line at the bottom of the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.margin_bottom"
+journey = "edit"
+title = "j into the bottom scroll margin"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.margin_top"
+journey = "edit"
+title = "k into the top scroll margin"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.long_line_end"
+journey = "edit"
+title = "$ on a 342-column line: scrolled right"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.folded_half_page"
+journey = "edit"
+title = "⌃d through a file with closed folds"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.matching_pair"
+journey = "edit"
+title = "% to a closing brace below the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.jump_list"
+journey = "edit"
+title = "⌃o and ⌃i back to an off-screen jump"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
 # ---- search ----------------------------------------------------------------
 
 [[scenario]]
@@ -609,6 +774,28 @@ exits = [
   { key = "↩", click = "row", to = "edit.plain" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
+
+[[scenario]]
+id = "search.buffer.next_offscreen"
+journey = "search"
+title = "n wraps to a match above the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain after a buffer search: the match lands outside the window and the cursor must come into view. Checked by the storyboard factory (test/support/storyboard/scenarios/navigation.ex)."
+
+[[scenario]]
+id = "search.buffer.previous_offscreen"
+journey = "search"
+title = "N back to a match below the window"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain after a buffer search: the match lands outside the window and the cursor must come into view. Checked by the storyboard factory (test/support/storyboard/scenarios/navigation.ex)."
 
 # ---- code ------------------------------------------------------------------
 
@@ -861,6 +1048,17 @@ exits = [
   { key = "SPC a ?", click = "Ask Minga to fix", to = "minga.inline_ask" },
 ]
 notes = "Overlaps the terminal command blocks; decide whether test runs go through the built-in terminal."
+
+[[scenario]]
+id = "code.diagnostics.offscreen"
+journey = "code"
+title = "] e to a diagnostic below the window"
+surfaces = ["editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "code.diagnostics.in_file with the next diagnostic outside the window: ] e must bring its line into view. Checked by the storyboard factory (test/support/storyboard/scenarios/navigation.ex)."
 
 # ---- git -------------------------------------------------------------------
 
@@ -1842,6 +2040,26 @@ frontends = ["macos", "tui"]
 status = "removed"
 exits = []
 notes = "SPC b b opens the same switcher as SPC , (files.switcher)."
+
+[[scenario]]
+id = "files.project_find.list_end"
+journey = "files"
+title = "SPC SPC in a large project, scrolled to the last match"
+surfaces = ["picker"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+notes = "files.project_find with more matches than fit: ⌃k from the first match wraps to the last one the picker offers. Esc closes it as in files.project_find. Checked by the storyboard factory (test/support/storyboard/scenarios/navigation.ex)."
+
+[[scenario]]
+id = "files.tree.list_end"
+journey = "files"
+title = "File tree longer than the window, scrolled to its last row"
+surfaces = ["sidebar:file_tree"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+notes = "files.tree with more rows than the window shows: G selects the last row. q closes it as in files.tree. Checked by the storyboard factory (test/support/storyboard/scenarios/navigation.ex)."
 
 # ---- windows ---------------------------------------------------------------
 

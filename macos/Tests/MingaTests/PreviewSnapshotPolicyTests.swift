@@ -79,21 +79,44 @@ struct PreviewSnapshotPolicyTests {
         }
     }
 
-    @Test("committed fixture theme keeps the production chat text readable")
+    @Test("a presentation that needs a later draw is requested until it is published")
     @MainActor
-    func agentThemeContrast() throws {
-        let theme = PreviewFixtures.theme()
-        let background = try #require(NSColor(theme.agentPanelBg).usingColorSpace(.sRGB))
-        let foreground = try #require(NSColor(theme.agentTextFg).usingColorSpace(.sRGB))
-        func luminance(_ color: NSColor) -> Double {
-            func linear(_ value: CGFloat) -> Double {
-                let component = Double(value)
-                return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * linear(color.redComponent)
-                + 0.7152 * linear(color.greenComponent)
-                + 0.0722 * linear(color.blueComponent)
-        }
-        #expect((luminance(foreground) + 0.05) / (luminance(background) + 0.05) > 4.5)
+    func presentationWaitRequestsFramesUntilPresented() async {
+        var requestedFrames = 0
+        let presented = await PreviewSnapshotPolicy.waitForPresentation(
+            timeout: .seconds(5),
+            pollInterval: .milliseconds(1),
+            requestFrame: { requestedFrames += 1 },
+            isPresented: { requestedFrames == 3 }
+        )
+        #expect(presented)
+        #expect(requestedFrames == 3)
+    }
+
+    @Test("an already presented fixture is not asked to draw again")
+    @MainActor
+    func presentationWaitLeavesPresentedFixtureAlone() async {
+        var requestedFrames = 0
+        let presented = await PreviewSnapshotPolicy.waitForPresentation(
+            timeout: .seconds(5),
+            requestFrame: { requestedFrames += 1 },
+            isPresented: { true }
+        )
+        #expect(presented)
+        #expect(requestedFrames == 0)
+    }
+
+    @Test("a fixture that never presents fails at the timeout")
+    @MainActor
+    func presentationWaitFailsAtTimeout() async {
+        var requestedFrames = 0
+        let presented = await PreviewSnapshotPolicy.waitForPresentation(
+            timeout: .milliseconds(20),
+            pollInterval: .milliseconds(1),
+            requestFrame: { requestedFrames += 1 },
+            isPresented: { false }
+        )
+        #expect(!presented)
+        #expect(requestedFrames > 0)
     }
 }

@@ -62,6 +62,11 @@ defmodule MingaEditor.Extension.Sidebar.Entry do
   @spec git_status_id() :: String.t()
   def git_status_id, do: @git_status_id
 
+  @doc "Returns whether this registration has a sidebar action."
+  @spec actionable?(t()) :: boolean()
+  def actionable?(%__MODULE__{id: @git_status_id}), do: true
+  def actionable?(%__MODULE__{action_handler: handler}), do: not is_nil(handler)
+
   @doc "Creates the sidebar entry for the active Git Status provider."
   @spec git_status(source()) :: t()
   def git_status(source) do

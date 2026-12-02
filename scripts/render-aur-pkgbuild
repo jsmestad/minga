@@ -13,7 +13,7 @@ import re
 import shutil
 import sys
 
-REPOSITORY = "jsmestad/minga"
+REPOSITORY = "getminga/minga"
 CHECKOUT = Path(__file__).resolve().parents[1]
 # Files the PKGBUILD downloads from the source commit: checkout path -> makepkg source name format.
 SOURCE_FILES = {

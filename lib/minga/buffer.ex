@@ -29,6 +29,7 @@ defmodule Minga.Buffer do
   @type boundary :: BufferProcess.boundary()
   @type save_intent :: SaveIntent.t()
   @type listing_info :: BufferProcess.listing_info()
+  @type local_file_visit :: BufferProcess.local_file_visit()
 
   # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -44,17 +45,35 @@ defmodule Minga.Buffer do
   @spec open(t(), String.t()) :: :ok | {:error, term()}
   defdelegate open(server, file_path), to: BufferProcess
 
-  @doc "Look up a buffer process by its file path. Returns `:not_found` if no buffer has that file open."
+  @doc "Looks up a local buffer by its expanded file path, or returns `:not_found`."
   @spec pid_for_path(String.t()) :: {:ok, pid()} | :not_found
   defdelegate pid_for_path(path), to: BufferProcess
 
   @doc """
-  Looks up an open buffer visiting the same file as `path`, following symlinks.
+  Looks up an open local buffer visiting the same file as `path`, following symlinks.
 
   `pid_for_path/1` matches the name a buffer was opened with. This function matches the file: a buffer opened through a symlink is found by the real path, and the reverse. Use it when a caller must select the one buffer that owns a file's content, such as agent staging. Returns `:not_found` if no buffer visits that file.
   """
   @spec pid_for_file(String.t()) :: {:ok, pid()} | :not_found
   defdelegate pid_for_file(path), to: BufferProcess
+
+  @doc "Returns the local file buffers registered for a canonical local file identity."
+  @spec local_file_pids(String.t()) :: [pid()]
+  defdelegate local_file_pids(path), to: BufferProcess
+
+  @doc "Checks the exact local backing file and captures its registry entry without changing it."
+  @spec validate_local_file_navigation(t(), String.t()) ::
+          {:ok, String.t(), local_file_visit()} | {:error, :file_changed | :buffer_unavailable}
+  defdelegate validate_local_file_navigation(server, identity), to: BufferProcess
+
+  @doc "Checks the captured local visit without calling the buffer or the filesystem."
+  @spec local_file_visit_current?(pid(), local_file_visit()) :: boolean()
+  defdelegate local_file_visit_current?(buffer, visit), to: BufferProcess
+
+  @doc "Restores the accepted pane cursor without waiting on the buffer."
+  @spec restore_local_file_navigation_cursor(pid(), String.t(), position()) :: :ok
+  defdelegate restore_local_file_navigation_cursor(buffer, backing_path, cursor),
+    to: BufferProcess
 
   @doc "Returns the identity of the file at `path`, the same for every spelling of it. Reads the file system."
   @spec file_identity(String.t()) :: String.t()
@@ -98,27 +117,71 @@ defmodule Minga.Buffer do
   def acquire_file(path, events_registry, opts)
       when is_binary(path) do
     abs_path = Path.expand(path)
-    options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
-
-    history_attribution =
-      Keyword.get(opts, :history_attribution, :active_workspace)
 
     case pid_for_path(abs_path) do
       {:ok, pid} ->
         {:ok, pid, :existing}
 
       :not_found ->
-        if File.exists?(abs_path) or Keyword.get(opts, :allow_missing, false) do
-          start_buffer_for_path(
-            abs_path,
-            events_registry,
-            options_server,
-            history_attribution,
-            Keyword.take(opts, [:swap_dir])
-          )
-        else
-          {:error, :enoent}
-        end
+        acquire_new_file(abs_path, events_registry, opts)
+    end
+  end
+
+  @doc """
+  Stages a buffer for an existing local file without announcing a new open.
+
+  The caller publishes a new buffer only if it accepts or retains it; an
+  already-open buffer is unchanged.
+  """
+  @spec stage_existing_file(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  def stage_existing_file(path, events_registry, opts) when is_binary(path) do
+    options_server = Keyword.fetch!(opts, :options_server)
+    buffer_opts = [allow_missing: false] ++ Keyword.take(opts, [:swap_dir])
+
+    case pid_for_path(path) do
+      {:ok, pid} ->
+        {:ok, pid, :existing}
+
+      :not_found ->
+        start_buffer_for_path(path, events_registry, options_server, buffer_opts)
+    end
+  end
+
+  @doc "Announces a newly opened file buffer to its lifecycle subscribers."
+  @spec publish_file_opened(
+          pid(),
+          String.t(),
+          Minga.Events.BufferEvent.history_attribution(),
+          Minga.Events.registry()
+        ) :: :ok
+  def publish_file_opened(pid, path, history_attribution, events_registry) do
+    Minga.Events.broadcast(
+      :buffer_opened,
+      %Minga.Events.BufferEvent{
+        buffer: pid,
+        path: path,
+        history_attribution: history_attribution
+      },
+      events_registry
+    )
+  end
+
+  @spec acquire_new_file(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :started} | {:error, term()}
+  defp acquire_new_file(path, events_registry, opts) do
+    if File.exists?(path) or Keyword.get(opts, :allow_missing, false) do
+      options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
+      history_attribution = Keyword.get(opts, :history_attribution, :active_workspace)
+      buffer_opts = Keyword.take(opts, [:swap_dir])
+
+      with {:ok, pid, :started} = started <-
+             start_buffer_for_path(path, events_registry, options_server, buffer_opts) do
+        publish_file_opened(pid, path, history_attribution, events_registry)
+        started
+      end
+    else
+      {:error, :enoent}
     end
   end
 
@@ -126,15 +189,13 @@ defmodule Minga.Buffer do
           String.t(),
           Minga.Events.registry(),
           Minga.Config.Options.server(),
-          Minga.Events.BufferEvent.history_attribution(),
           keyword()
         ) :: {:ok, pid(), :started} | {:error, term()}
   defp start_buffer_for_path(
          abs_path,
          events_registry,
          options_server,
-         history_attribution,
-         swap_opts
+         buffer_opts
        ) do
     case DynamicSupervisor.start_child(
            Minga.Buffer.Supervisor,
@@ -143,19 +204,9 @@ defmodule Minga.Buffer do
               file_path: abs_path,
               events_registry: events_registry,
               options_server: options_server
-            ] ++ swap_opts}
+            ] ++ buffer_opts}
          ) do
       {:ok, pid} ->
-        Minga.Events.broadcast(
-          :buffer_opened,
-          %Minga.Events.BufferEvent{
-            buffer: pid,
-            path: abs_path,
-            history_attribution: history_attribution
-          },
-          events_registry
-        )
-
         {:ok, pid, :started}
 
       {:error, reason} ->
@@ -705,6 +756,17 @@ defmodule Minga.Buffer do
           {:ok, Document.position()} | :unavailable
   defdelegate move_to_review_unit(server, unit), to: BufferProcess
 
+  @doc "Moves to a still-pending unit in its exact local backing file and returns the placed cursor."
+  @spec move_to_local_review_unit(
+          t(),
+          Minga.Buffer.UndoHistory.review_location(),
+          String.t(),
+          timeout()
+        ) ::
+          {:ok, Document.position()}
+          | {:error, :review_source_unavailable | :review_source_timeout}
+  defdelegate move_to_local_review_unit(server, unit, path, timeout \\ 5_000), to: BufferProcess
+
   @doc "Requests Keep without waiting for Git or checkpoint publication."
   @spec request_keep(t(), BufferProcess.review_target()) :: :gen_server.request_id()
   defdelegate request_keep(server, target), to: BufferProcess
@@ -774,7 +836,7 @@ defmodule Minga.Buffer do
   defdelegate save_as_if_version(server, expected_version, target, opts \\ []), to: BufferProcess
 
   @doc """
-  Saves all dirty file-backed buffers to disk.
+  Saves all dirty buffers registered for local files to disk.
 
   Enumerates the Buffer.Registry, filters for dirty buffers, and saves each one.
   Read-only buffers and save failures are logged as warnings but do not block
@@ -988,6 +1050,10 @@ defmodule Minga.Buffer do
   @spec batch_decorations(t(), (Minga.Core.Decorations.t() -> Minga.Core.Decorations.t())) ::
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
+
+  @doc "Opens all buffer-owned decoration folds that would hide this line."
+  @spec open_decoration_folds_at(t(), non_neg_integer()) :: :ok
+  defdelegate open_decoration_folds_at(server, line), to: BufferProcess
 
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok

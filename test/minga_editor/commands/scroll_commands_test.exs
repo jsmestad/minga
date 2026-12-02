@@ -128,14 +128,15 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
       assert BufferProcess.cursor(buffer) == original_cursor
     end
 
-    test "does not scroll past end of file" do
+    test "scrolls past the end of the file until the last line is the top row, as in Vim" do
       buf = start_buffer("a\nb\nc")
       BufferProcess.move_to(buf, {2, 0})
       state = build_state(buf)
 
-      state = Movement.execute(state, :scroll_down_line)
+      state = Enum.reduce(1..4, state, fn _, acc -> Movement.execute(acc, :scroll_down_line) end)
 
-      assert active_viewport(state).top == 0
+      assert active_viewport(state).top == 2
+      assert BufferProcess.cursor(buf) == {2, 0}
     end
 
     test "wrapped scroll nudges the cursor when it would leave the viewport" do

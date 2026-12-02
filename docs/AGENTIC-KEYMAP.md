@@ -131,6 +131,9 @@ Help pages open below the current pane. Press `q`, `Esc`, or `SPC b d` in Help t
 | `SPC o p` | Show or hide the file tree |
 | `SPC o r` | Reveal this file in the file tree |
 | `SPC o b` | Open the BEAM observatory |
+| `SPC o s` | Find and open a sidebar, or close the active sidebar |
+
+Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a sidebar name, then press Enter or click its row. Hidden sidebars from enabled extensions appear in the list. Select the active sidebar again to close it.
 
 **Minga (`SPC a`)**
 
@@ -323,16 +326,22 @@ The cumulative file comparison in the agent view is read-only. Use the task revi
 | `y` / `n` | Keep or reject the selected change |
 | `=` | Show or hide its inline diff |
 | `]h` / `[h` | Move to the next or previous change |
-| `↩` | Jump to the change in its file, or return to the conversation once all changes are decided |
+| `↩` | Jump to the selected change without deciding it, or return to the conversation once all changes are decided |
 | `Y` | Keep all pending changes after confirmation |
 | `q` | Close the review and return to the file |
 | `Esc` | Dismiss the inline diff if it is open, otherwise close the review |
+
+If you opened the review from a conversation, `↩` on a pending local change takes you to the ordinary editor. It focuses the file's existing split if one is open. Press `SPC a v` to return to the conversation and its draft. If you opened the review from a file, `↩` jumps to the change beside the review instead.
+
+A jump from a conversation opens any folds covering the change. Window folds open only in the destination pane. Buffer decoration folds open in every pane showing that buffer.
 
 Use `:Minga review` to also put the unreviewed changes in the shared quickfix list. After you close the review, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
 
 ## In the agent view
 
 You are here after `SPC a v`. The agent view shows your conversation with the agent, the files it changed, and the composer where you write to it. The conversation is for reading, so single letters are commands instead of text. Press `?` at any time for the keys that apply right now.
+
+To edit a local project file without losing your place, use [Find file in project](PROJECTS.md#open-a-project-file-from-a-conversation) (`SPC p f`). From the file, `SPC a v` returns to this conversation and its draft.
 
 ### Reading the conversation
 
@@ -655,4 +664,4 @@ Minga does not ship a built-in terminal pane yet. The keys planned for one are i
 
 ## Keeping this page honest
 
-A key belongs on this page only when it works in the build you can install. The [design keymap](design/keys.md) is the plan: it lists where keys are going, and some of its rows are not built. The same pull request that ships a key, moves one or removes one updates this reference. If a key here does something else on your machine, that is a bug in Minga or in this page; please [report it](https://github.com/jsmestad/minga/issues).
+A key belongs on this page only when it works in the build you can install. The [design keymap](design/keys.md) is the plan: it lists where keys are going, and some of its rows are not built. The same pull request that ships a key, moves one or removes one updates this reference. If a key here does something else on your machine, that is a bug in Minga or in this page; please [report it](https://github.com/getminga/minga/issues).
