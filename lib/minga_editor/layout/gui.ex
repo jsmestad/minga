@@ -14,6 +14,7 @@ defmodule MingaEditor.Layout.GUI do
   alias MingaEditor.MinibufferData
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Window
   alias MingaEditor.Window.Content
 
   @timeline_rows 3
@@ -42,6 +43,8 @@ defmodule MingaEditor.Layout.GUI do
   Terminal rows describe the full screen.
   Reserve one status row, a second row for a visible minibuffer, and a fixed three-row Agent timeline while an Agent body is active.
   File count never changes that reservation.
+
+  Labelled buffer panes reserve their first row within the allocated editor area.
   """
   @spec compute(EditorState.t() | RenderInput.t()) :: Layout.t()
   def compute(state) do
@@ -77,10 +80,12 @@ defmodule MingaEditor.Layout.GUI do
 
     {window_layouts, horizontal_separators} =
       if MingaEditor.State.Windows.split?(windows) do
-        Layout.compute_window_layouts_with_separators(windows.tree, editor_area, windows.map)
+        Layout.compute_window_layouts_with_separators(windows.tree, editor_area)
       else
         {%{windows.active => Layout.subdivide_window(editor_area)}, []}
       end
+
+    window_layouts = reserve_file_labels(window_layouts, windows.map)
 
     %Layout{
       terminal: terminal,
@@ -96,6 +101,30 @@ defmodule MingaEditor.Layout.GUI do
       diagnostics_drawer: if(drawer_kind == :diagnostics, do: drawer),
       minibuffer: minibuffer
     }
+  end
+
+  @spec reserve_file_labels(%{Window.id() => Layout.window_layout()}, map()) ::
+          %{Window.id() => Layout.window_layout()}
+  defp reserve_file_labels(layouts, _windows) when map_size(layouts) < 2, do: layouts
+
+  defp reserve_file_labels(layouts, windows) do
+    # Headered drawers are separate surfaces, not leaves in the editor split tree.
+    # Keep at least one document row in a pane squeezed by a very short grid.
+    eligible =
+      for {id, %{total: {_row, _col, width, height}}} <- layouts,
+          width > 0 and height > 1,
+          match?(%{content: {:buffer, pid}} when is_pid(pid), Map.get(windows, id)),
+          do: id
+
+    case eligible do
+      [_, _ | _] ->
+        Enum.reduce(eligible, layouts, fn id, acc ->
+          Map.update!(acc, id, &Layout.reserve_file_label/1)
+        end)
+
+      _ ->
+        layouts
+    end
   end
 
   @spec terminal_editor_height(EditorState.t() | RenderInput.t()) :: pos_integer()

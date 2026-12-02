@@ -50,30 +50,6 @@ struct SemanticProtocolTypesTests {
         #expect(ToolCallStatus(rawValue: 255).rawValue == 255)
     }
 
-    @Test("Context-card statuses preserve future values")
-    func cardStatuses() {
-        let known: [(UInt8, CardStatus)] = [
-            (0, .idle),
-            (1, .working),
-            (2, .iterating),
-            (3, .needsYou),
-            (4, .done),
-            (5, .errored),
-            (6, .stopped)
-        ]
-
-        for (rawValue, expected) in known {
-            let status = CardStatus(rawValue: rawValue)
-            #expect(status == expected)
-            #expect(status.rawValue == rawValue)
-        }
-
-        let unknown = CardStatus(rawValue: 0xFD)
-        #expect(unknown == .unknown(rawValue: 0xFD))
-        #expect(unknown.rawValue == 0xFD)
-        #expect(unknown.label == "Idle")
-    }
-
     @Test("Editor modes preserve known and future values")
     func editorModes() {
         let editorModes: [(UInt8, EditorMode)] = [

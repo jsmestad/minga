@@ -325,8 +325,7 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
              .fileTreeRefresh, .togglePanel, .newTab, .systemWillSleep,
              .systemDidWake, .powerThermalState, .commandCopy, .commandCut,
              .panelDismiss, .panelResize, .agentToolToggle,
-             .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .agentApprove,
-             .agentRequestChanges, .agentDismiss, .chatScrolledAwayFromBottom,
+             .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
              .chatReturnedToBottom, .scrollToLine, .scrollToVisualRank, .foldToggleAtLine, .focusWindow,
              .configQuery, .fontSizeAdjust, .searchFocus, .searchNext, .agentStartRemedy,
              .searchPrevious, .searchDismiss, .agentNotificationOpen:
@@ -556,9 +555,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .whichKeyBack(let path): encodeWhichKeyBack(path: path)
         case .spaceLeaderRetract(let codepoint, let modifiers): encodeSpaceLeaderRetract(codepoint: codepoint, modifiers: modifiers)
         case .findPasteboardSearch(let text, let direction): encodeFindPasteboardSearch(text: text, direction: direction)
-        case .agentApprove: encodeAgentApprove()
-        case .agentRequestChanges: encodeAgentRequestChanges()
-        case .agentDismiss: encodeAgentDismiss()
         case .chatScrolledAwayFromBottom: encodeChatScrolledAwayFromBottom()
         case .chatReturnedToBottom: encodeChatReturnedToBottom()
         case .agentPromptFit(let windowID, let generation, let columns, let maxRows):
@@ -1453,30 +1449,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         writeU64(&buf, 2, target.panelID)
         appendString16(&buf, target.path)
         buf.append(target.section)
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: agent_approve. Layout: opcode(1) + action_type(1).
-    private func encodeAgentApprove() {
-        var buf = Data(count: 2)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_AGENT_APPROVE
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: agent_request_changes. Layout: opcode(1) + action_type(1).
-    private func encodeAgentRequestChanges() {
-        var buf = Data(count: 2)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_AGENT_REQUEST_CHANGES
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: agent_dismiss. Layout: opcode(1) + action_type(1).
-    private func encodeAgentDismiss() {
-        var buf = Data(count: 2)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_AGENT_DISMISS
         writeFrame(buf)
     }
 

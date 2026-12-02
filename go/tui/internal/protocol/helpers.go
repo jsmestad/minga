@@ -123,8 +123,6 @@ func opcodeName(opcode byte) string {
 		return "notifications"
 	case generated.OPGuiTheme:
 		return "theme"
-	case generated.OPGuiBreadcrumb:
-		return "breadcrumb"
 	case generated.OPGuiGitStatus:
 		return "git"
 	case generated.OPGuiSearchState:
@@ -141,8 +139,6 @@ func opcodeName(opcode byte) string {
 		return "extension overlay"
 	case generated.OPGuiObservatory:
 		return "observatory"
-	case generated.OPGuiAgentContext:
-		return "agent context"
 	case generated.OPGuiAgentChat:
 		return "agent chat"
 	case generated.OPGuiAgentHelp:

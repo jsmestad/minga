@@ -11,6 +11,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   File-tree or LSP failures retain their existing domain reporting policy.
   """
 
+  alias MingaEditor.BufferFileIdentity
   alias MingaEditor.Extension.EventWorkflow
   alias MingaEditor.Extension.GitDiff
   alias MingaEditor.FileTree.Freshness, as: FileTreeFreshness
@@ -24,6 +25,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.UI.Highlight
 
@@ -55,6 +57,18 @@ defmodule MingaEditor.Handlers.FileEventHandler do
 
   def handle(state, {:minga_event, :buffer_saved, %Minga.Events.BufferEvent{buffer: buf}}) do
     handle_buffer_saved(state, buf)
+  end
+
+  def handle(
+        state,
+        {:minga_event, :buffer_path_changed, %Minga.Events.BufferEvent{buffer: buf, path: path}}
+      ) do
+    if BufferLifecycle.monitored?(state.buffer_lifecycle, buf) do
+      next = BufferFileIdentity.rebind(state, buf, path)
+      if next == state, do: {state, []}, else: {next, [{:render, 16}]}
+    else
+      {state, []}
+    end
   end
 
   def handle(
@@ -177,7 +191,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     new_state =
       state
       |> FileTreeFreshness.refresh_git_status_from_cache()
-      |> MingaEditor.BufferFileIdentity.rebind(saved_buf, saved_path)
+      |> BufferFileIdentity.rebind(saved_buf, saved_path)
       |> GitDiff.refresh_saved(saved_buf)
       |> dispatch_extension_buffer_saved(saved_buf)
 

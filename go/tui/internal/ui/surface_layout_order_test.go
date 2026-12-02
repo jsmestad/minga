@@ -47,8 +47,8 @@ func TestOverlayPrecedenceFollowsPlacementZ(t *testing.T) {
 	// precedence is sorted placement data, not an if-ladder.
 	model := completionAndBottomPanelModel()
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDCompletionMenu, Z: 10, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 20, HitKind: 7},
+		{SurfaceID: surfaceIDCompletionMenu, Rect: generated.Rect{Row: 10, Col: 4, Width: 36, Height: 1}, Z: 10, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 20, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -61,22 +61,16 @@ func TestOverlayPrecedenceFollowsPlacementZ(t *testing.T) {
 }
 
 func TestOverlayPlacedSurfaceBeatsUnplacedSurface(t *testing.T) {
-	// A registry-placed surface (completion, overlay band z=301) outranks an
-	// unplaced transitional surface (agent context, order 260), preserving the old
-	// chain where completion sat on top. Orders share one band scale now, so the
-	// placement z must be in the overlay band to win, as the live registry emits.
-	model := New(80, 16, nil)
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiCompletion:   {Opcode: generated.OPGuiCompletion, Complete: protocol.Completion{Visible: true, Items: []protocol.CompletionItem{{Label: "Enum.map"}}}},
-		generated.OPGuiAgentContext: {Opcode: generated.OPGuiAgentContext, AgentContext: protocol.AgentContext{Visible: true, Task: "Review diff", Status: 1}},
-	}
+	// A visible bottom panel without a BEAM placement does not compete for
+	// the overlay slot.
+	model := completionAndBottomPanelModel()
 	model.surfacePlacements = []generated.SurfacePlacement{
 		{SurfaceID: surfaceIDCompletionMenu, Rect: generated.Rect{Row: 1, Col: 1, Width: 20, Height: 1}, Z: 301, HitKind: 8},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
-	if !strings.Contains(got, "Enum.map") || strings.Contains(got, "Review diff") {
-		t.Fatalf("placed completion should beat unplaced agent context, got %q", got)
+	if !strings.Contains(got, "Enum.map") || strings.Contains(got, "panel-msg") {
+		t.Fatalf("placed completion should beat the unplaced bottom panel, got %q", got)
 	}
 }
 
@@ -129,8 +123,8 @@ func TestOverlayHoverOrdersByEmittedPlacementZ(t *testing.T) {
 		},
 	}
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDHoverPopup, Z: 290, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 295, HitKind: 7},
+		{SurfaceID: surfaceIDHoverPopup, Rect: generated.Rect{Row: 10, Col: 4, Width: 36, Height: 3}, Z: 290, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 295, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -159,8 +153,8 @@ func TestOverlaySignatureHelpOrdersByEmittedPlacementZ(t *testing.T) {
 		},
 	}
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDSignatureHelp, Z: 180, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 200, HitKind: 7},
+		{SurfaceID: surfaceIDSignatureHelp, Rect: generated.Rect{Row: 10, Col: 4, Width: 40, Height: 3}, Z: 180, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 200, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -293,13 +287,6 @@ func TestPromotedFooterOverlaysRenderAtPlacementRect(t *testing.T) {
 			z:         270,
 			chrome:    map[byte]protocol.ChromePayload{generated.OPGuiFloatPopup: {Float: protocol.FloatPopup{Visible: true, Title: "Inspect", Lines: []string{"pid <0.1.0>"}}}},
 			needle:    "Inspect",
-		},
-		{
-			name:      "agent context",
-			surfaceID: surfaceIDAgentContext,
-			z:         260,
-			chrome:    map[byte]protocol.ChromePayload{generated.OPGuiAgentContext: {AgentContext: protocol.AgentContext{Visible: true, Task: "Review diff", Status: 1}}},
-			needle:    "Review diff",
 		},
 		{
 			name:      "extension panel",

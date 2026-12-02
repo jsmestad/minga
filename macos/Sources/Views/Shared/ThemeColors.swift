@@ -77,11 +77,6 @@ public final class ThemeColors {
     public var popupGroupFg: Color = color(0xFFFFFF)
     public var popupDescFg: Color = color(0xFFFFFF)
 
-    // ── Breadcrumb ──
-    public var breadcrumbBg: Color = color(0x000000)
-    public var breadcrumbFg: Color = color(0xFFFFFF)
-    public var breadcrumbSeparatorFg: Color = color(0x666666)
-
     // ── Modeline / status bar ──
     public var modelineBarBg: Color = color(0x000000)
     public var modelineBarFg: Color = color(0xFFFFFF)
@@ -273,9 +268,6 @@ public final class ThemeColors {
         case GUI_COLOR_POPUP_KEY_FG: popupKeyFg = c
         case GUI_COLOR_POPUP_GROUP_FG: popupGroupFg = c
         case GUI_COLOR_POPUP_DESC_FG: popupDescFg = c
-        case GUI_COLOR_BREADCRUMB_BG: breadcrumbBg = c
-        case GUI_COLOR_BREADCRUMB_FG: breadcrumbFg = c
-        case GUI_COLOR_BREADCRUMB_SEPARATOR_FG: breadcrumbSeparatorFg = c
         case GUI_COLOR_MODELINE_BAR_BG: modelineBarBg = c
         case GUI_COLOR_MODELINE_BAR_FG: modelineBarFg = c
         case GUI_COLOR_MODELINE_INFO_BG: modelineInfoBg = c

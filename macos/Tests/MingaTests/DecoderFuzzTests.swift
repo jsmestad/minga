@@ -171,16 +171,6 @@ private func randomGuiCompletion() -> Data {
     return data
 }
 
-/// Builds a valid gui_breadcrumb payload.
-private func randomGuiBreadcrumb() -> Data {
-    let count = UInt8.random(in: 0...5)
-    var data = Data([OP_GUI_BREADCRUMB, count])
-    for _ in 0..<count {
-        data.append(randomString16Field(maxLen: 20))
-    }
-    return data
-}
-
 /// Builds a valid gui_gutter_sep payload.
 private func randomGuiGutterSep() -> Data {
     var data = Data([OP_GUI_GUTTER_SEP])
@@ -265,16 +255,6 @@ struct DecoderFuzzVariableLengthTests {
             let (cmd, size) = try decodeCommand(data: data, offset: 0)
             #expect(size == data.count)
             guard case .guiCompletion = cmd else { Issue.record("Expected .guiCompletion"); return }
-        }
-    }
-
-    @Test("gui_breadcrumb with random segments never crashes")
-    func fuzzGuiBreadcrumb() throws {
-        for _ in 0..<fuzzIterations {
-            let data = randomGuiBreadcrumb()
-            let (cmd, size) = try decodeCommand(data: data, offset: 0)
-            #expect(size == data.count)
-            guard case .guiBreadcrumb = cmd else { Issue.record("Expected .guiBreadcrumb"); return }
         }
     }
 }

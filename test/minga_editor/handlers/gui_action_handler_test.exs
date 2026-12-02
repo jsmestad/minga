@@ -43,6 +43,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Workspace.Persistence, as: WorkspacePersistence
   alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
@@ -52,6 +53,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias Minga.Popup.Rule
   alias Minga.Project.FileTree, as: ProjectFileTree
   alias MingaEditor.WorkspaceWorkflow
+  alias MingaEditor.WindowTree
 
   setup do
     table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
@@ -429,6 +431,75 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
     refute focused.shell_runtime.state.bottom_panel.focused
     assert focused.workspace.windows.active == state.workspace.windows.active
+  end
+
+  @tag :tmp_dir
+  test "admitted pane focus leaves the visible file tree, but stale focus does not", %{
+    sidebar_registry: table,
+    tmp_dir: root
+  } do
+    state = base_state(table)
+    other = Window.new(2, state.workspace.buffers.active, 24, 40)
+    {:ok, tree} = WindowTree.split(state.workspace.windows.tree, 1, :vertical, other.id)
+
+    windows = state.workspace.windows |> Windows.add_window(other) |> Windows.set_tree(tree)
+    tree = ProjectFileTree.new(root) |> ProjectFileTree.put_entries([])
+    file_tree = FileTreeState.open(state.workspace.file_tree, tree, nil)
+
+    workspace =
+      state.workspace
+      |> SessionState.set_windows(windows)
+      |> SessionState.set_file_tree(file_tree)
+
+    state = Commands.FileTree.focus_tree(%{state | workspace: workspace})
+    assert state.workspace.keymap_scope == :file_tree
+    assert FileTreeState.focused?(state.workspace.file_tree)
+
+    for id <- [1, 2] do
+      generation = Window.accessibility_generation(Map.fetch!(windows.map, id))
+      stale = GuiActionHandler.dispatch(state, {:focus_window, id, generation + 1})
+      assert stale.workspace.windows.active == 1
+      assert stale.workspace.keymap_scope == :file_tree
+      assert FileTreeState.focused?(stale.workspace.file_tree)
+
+      focused = GuiActionHandler.dispatch(state, {:focus_window, id, generation})
+      assert focused.workspace.windows.active == id
+      assert focused.workspace.keymap_scope == :editor
+      assert FileTreeState.visible?(focused.workspace.file_tree)
+      refute FileTreeState.focused?(focused.workspace.file_tree)
+    end
+  end
+
+  @tag :tmp_dir
+  test "a pane label returns the keyboard to its pane without closing Git Status", %{
+    sidebar_registry: table,
+    tmp_dir: root
+  } do
+    state = base_state(table)
+    other = Window.new(2, state.workspace.buffers.active, 24, 40)
+    {:ok, tree} = WindowTree.split(state.workspace.windows.tree, 1, :vertical, other.id)
+    windows = state.workspace.windows |> Windows.add_window(other) |> Windows.set_tree(tree)
+
+    state =
+      %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      |> SidebarWorkflow.replace_git_status(GitStatusPanel.new(%{git_root: root, entries: []}))
+      |> GuiActionHandler.dispatch({:sidebar_action, "git_status", "git_status", "activate"})
+
+    panel = SidebarWorkflow.git_status_panel(state)
+    assert state.workspace.keymap_scope == :git_status
+
+    for id <- [1, 2] do
+      generation = Window.accessibility_generation(Map.fetch!(windows.map, id))
+      stale = GuiActionHandler.dispatch(state, {:focus_window, id, generation + 1})
+      assert stale.workspace.windows.active == 1
+      assert stale.workspace.keymap_scope == :git_status
+
+      focused = GuiActionHandler.dispatch(state, {:focus_window, id, generation})
+      assert focused.workspace.windows.active == id
+      assert SidebarWorkflow.git_status_panel(focused) == panel
+      assert {:passthrough, _} = MingaEditor.Input.GitStatus.handle_key(focused, ?j, 0)
+      assert focused.workspace.keymap_scope == :editor
+    end
   end
 
   test "queued accessibility focus cannot target replacement content", %{sidebar_registry: table} do

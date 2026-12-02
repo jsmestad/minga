@@ -45,7 +45,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     assert TraditionalState.agent(state.shell_runtime.state).runtime.status == :thinking
     refute state.workspace.agent_ui.panel.scroll.pinned
     assert state.workspace.agent_ui.panel.scroll.offset == 7
-    assert state.workspace.agent_ui.view.activity.started_at
+    assert state.workspace.agent_ui.view.activity.active_action == "Thinking"
     assert RenderCorrelation.scheduled?(state.render.render_correlation)
   end
 
