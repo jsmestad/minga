@@ -723,10 +723,28 @@ jobs:
           build=$(awk '/^Build version / {print $3}' <<< "$version")
           test -n "$build"
           printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
+          macos_build=$(sw_vers -buildVersion)
+          test -n "$macos_build"
+          printf 'macos-build=%s\n' "$macos_build" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-macos-beam
-      - name: Fetch BEAM dependencies for both checks
+      - name: Restore compiled macOS test dependencies
+        id: macos-test-deps
+        uses: actions/cache/restore@v6
+        with: &macos-test-deps-cache
+          path: |
+            deps
+            _build/test/lib
+          key: beam-test-deps-macos-v1-${{ runner.arch }}-${{ steps.xcode.outputs.macos-build }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('.tool-versions', 'mix.exs', 'mix.lock', 'config/**/*.exs') }}
+      - name: Load or compile test dependencies for both Swift checks
         id: beam-deps
-        run: mix deps.get
+        run: |
+          mix deps.get
+          mix deps.loadpaths
+      # Save before compiling Minga, so only dependencies enter the shared cache.
+      - name: Save compiled macOS test dependencies
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.macos-test-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: *macos-test-deps-cache
       - name: Require Linux corpus verification for this checkout
         env:
           CHECKED_SHA: ${{ needs.test.outputs.conformance_sha }}
@@ -741,6 +759,7 @@ jobs:
         uses: ./.github/actions/swift-correctness
         with:
           xcode-build: ${{ steps.xcode.outputs.build }}
+          macos-build: ${{ steps.xcode.outputs.macos-build }}
           recovery: ${{ needs.changes.outputs.recovery }}
       # Reuse the BEAM build, but verify the protocol even if correctness failed.
       - name: Swift protocol integration
