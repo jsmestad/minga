@@ -76,8 +76,14 @@ func (m Model) computeLayout() uiLayout {
 	}
 	bodyHeight := max(bodyBottom-headerHeight, 0)
 
+	// Only the File Tree paints a column beside the header rows; other sidebars start below them.
+	headerLeft := 0
+	if sidebar == nil || sidebar.SemanticKind == "file_tree" {
+		headerLeft = grid.X
+	}
+
 	return uiLayout{
-		header:   uiRect{X: grid.X, Width: grid.Width, Height: headerHeight},
+		header:   uiRect{X: headerLeft, Width: width - headerLeft, Height: headerHeight},
 		grid:     grid,
 		body:     uiRect{X: grid.X, Y: grid.Y, Width: grid.Width, Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},

@@ -31,6 +31,7 @@ struct AgentWorkspaceNarrowLayoutTests {
 
     @Test("Each Agent pane element fits a 420 point window with the sidebar closed")
     func paneElementsFitNarrowWindow() {
+        let pane = narrowWindowWidth
         let gui = agentWorkspaceGUI()
         let chat = gui.agentChatState
 

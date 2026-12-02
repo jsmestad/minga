@@ -95,3 +95,22 @@ func TestSidebarKeepsSplitGridCoordinates(t *testing.T) {
 		})
 	}
 }
+
+func TestHeaderTabsStayClickableBesideEverySidebar(t *testing.T) {
+	for _, kind := range []string{"file_tree", "git_status", "deployments"} {
+		t.Run(kind, func(t *testing.T) {
+			model := New(100, 12, nil)
+			model = applyTo(t, model, frame(
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiSidebars, Sidebars: protocol.Sidebars{ActiveID: "panel", Items: []protocol.Sidebar{{ID: "panel", SemanticKind: kind, DisplayName: "Panel", Visible: true, PreferredWidth: 30}}}}},
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiFileTree, Tree: protocol.FileTree{Visible: true, Width: 30}}},
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiGitStatus, Git: protocol.GitStatus{PanelID: 9}}},
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiTabBar, Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 41, Label: "one.ex", Active: true}}}}},
+			)...)
+			model.View()
+			zone := waitForZone(t, model, zoneIDTab(41))
+			if packet, ok := model.semanticMousePacket(clickAt(zone)); !ok || packet == nil {
+				t.Fatalf("tab at %+v must route with header %+v, ok=%v packet=%x", zone, model.layout.header, ok, packet)
+			}
+		})
+	}
+}
