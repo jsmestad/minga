@@ -678,7 +678,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_selected == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -717,7 +718,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success' &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -1138,7 +1140,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
     runs-on: xcode-27
     # Leave room for shared setup and cleanup outside the two step timeouts.
@@ -1183,7 +1186,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -1344,7 +1348,8 @@ jobs:
     # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' ||
-        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
+        needs.test.result == 'success' && needs.lint.result == 'success' && needs.dialyzer.result == 'success' &&
+        needs.test-zig.result == 'success' && needs.conformance.result == 'success' && needs.keystroke-latency-baseline.result == 'success') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
