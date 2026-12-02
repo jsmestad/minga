@@ -195,15 +195,19 @@ defmodule MingaEditor.ProjectHomeTest do
     end
   end
 
-  test "quitting from the home still warns about a modified file behind it", ctx do
+  test "quitting from the home asks about a modified file behind it", ctx do
     editor = open_home(ctx)
     send_keys_sync(editor, "1")
-    Minga.Buffer.insert_text(editor_state(editor).workspace.buffers.active, "edited ")
+    buffer = editor_state(editor).workspace.buffers.active
+    Minga.Buffer.insert_text(buffer, "edited ")
     send_keys_sync(editor, "<Space>ph")
 
     send_keys_sync(editor, ":q<CR>")
 
-    assert notice_message(editor) =~ "Modified buffers exist"
+    assert %MingaEditor.State.QuitPrompt{origin: :editor, unsaved: 1} =
+             editor_state(editor).session.pending_quit
+
+    assert Minga.Buffer.dirty?(buffer)
   end
 
   test "the session saved from the home keeps the splits of the tab behind it", ctx do
