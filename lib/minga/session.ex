@@ -180,6 +180,10 @@ defmodule Minga.Session do
   @spec waiting_unsaved_text(keyword()) :: [waiting_unsaved_text()]
   defdelegate waiting_unsaved_text(opts \\ []), to: Minga.Session.Swap.Recovery, as: :waiting
 
+  @doc "Counts the files whose review marks cannot come back after a restart, and leaves their changes untracked. See `Minga.Session.Swap.Recovery.lost_review_marks/1`."
+  @spec lost_review_marks(keyword()) :: non_neg_integer()
+  defdelegate lost_review_marks(opts \\ []), to: Minga.Session.Swap.Recovery
+
   @doc """
   Deletes a swap file because the user decided against its text. This cannot be undone.
 

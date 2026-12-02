@@ -5,9 +5,11 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Events
+  alias Minga.Buffer.ControllableFileSystem
+  alias Minga.Session.ControllableSwapBackend
+  alias Minga.Session.LegacySwapRecord
   alias Minga.Session.Swap
   alias Minga.Session.Swap.Recovery
-  alias Minga.Session.ControllableSwapBackend
   alias MingaAgent.Session, as: AgentSession
 
   @moduletag :tmp_dir
@@ -81,6 +83,177 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     assert {:ok, [_]} = Buffer.decide_review(reopened, target, :reject)
     assert Buffer.content(reopened) == "before\nother\n"
     assert File.read!(ctx.path) == "AFTER\nother\n"
+  end
+
+  describe "review text in the record" do
+    test "the record keeps the saved text while Minga's change is unreviewed, and only the digest after Keep",
+         ctx do
+      buffer = start_buffer(ctx)
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      assert :ok = Buffer.save(buffer)
+
+      assert {:ok,
+              %{kind: :clean, review: %{text: "AFTER\nother\n", unreviewed: true, pending: nil}},
+              ""} =
+               Swap.read(swap_path(ctx))
+
+      assert {:ok, target, @task, 1} = Buffer.prepare_review(buffer, :latest)
+      assert :ok = Buffer.decide_review(buffer, target, :keep)
+
+      assert {:ok, %{kind: :clean, review: %{saved: {_, _}, text: nil, unreviewed: false}}, ""} =
+               Swap.read(swap_path(ctx))
+    end
+
+    test "a file changed outside Minga keeps the author of its unchanged lines and the change becomes untracked",
+         ctx do
+      File.write!(ctx.path, "before\nother\nlast\n")
+      buffer = start_buffer(ctx)
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      replace(buffer, {2, 0}, 4, "LAST", @second)
+      assert :ok = Buffer.save(buffer)
+      assert :ok = GenServer.stop(buffer)
+
+      # A formatter or `git checkout` in a terminal rewrites the middle line and Minga's last line.
+      File.write!(ctx.path, "AFTER\nchanged outside\nlast again\n")
+
+      reopened = start_buffer(ctx)
+      assert Buffer.content(reopened) == "AFTER\nchanged outside\nlast again\n"
+      refute Buffer.dirty?(reopened)
+      assert Buffer.author_at(reopened, {0, 0}) == @task
+      refute Buffer.author_at(reopened, {1, 0}) == @task
+      refute Buffer.author_at(reopened, {2, 0}) == @task
+
+      # Only the unchanged Minga line is left to review, and rejecting it keeps the outside change.
+      assert {:ok, target, @task, 1} = Buffer.prepare_review(reopened, {:at_byte, 0})
+      assert {:ok, [_]} = Buffer.decide_review(reopened, target, :reject)
+      assert Buffer.content(reopened) == "before\nchanged outside\nlast again\n"
+    end
+
+    test "a run that stopped between the file write and the promotion finds the pending checkpoint",
+         ctx do
+      buffer = controlled_buffer(ctx)
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      save = Task.async(fn -> Buffer.save(buffer) end)
+      release_prepare(buffer, ctx.path, "AFTER\nother\n", :ok)
+      release_prepare(buffer, ctx.path, "", {:ok, [publish: {:error, :disk_full}]})
+      assert :ok = Task.await(save)
+      assert File.read!(ctx.path) == "AFTER\nother\n"
+
+      assert {:ok,
+              %{kind: :dirty, review: %{pending: %{text: "AFTER\nother\n", unreviewed: true}}},
+              "AFTER\nother\n"} = Swap.read(swap_path(ctx))
+
+      monitor = Process.monitor(buffer)
+      Process.exit(buffer, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^buffer, :killed}
+
+      reopened = start_buffer(ctx)
+      assert Buffer.content(reopened) == "AFTER\nother\n"
+      refute Buffer.dirty?(reopened)
+      assert Buffer.author_at(reopened, {0, 0}) == @task
+      assert {:ok, _target, @task, 1} = Buffer.prepare_review(reopened, :latest)
+      assert {:ok, %{kind: :clean, review: %{pending: nil}}, ""} = Swap.read(swap_path(ctx))
+    end
+
+    test "a save that clears the last unreviewed change still writes its checkpoint as pending first",
+         ctx do
+      buffer = controlled_buffer(ctx)
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      save = Task.async(fn -> Buffer.save(buffer) end)
+      release_prepare(buffer, ctx.path, "AFTER\nother\n", :ok)
+      release_prepare(buffer, ctx.path, "", :ok)
+      assert :ok = Task.await(save)
+
+      assert {:ok, target, @task, 1} = Buffer.prepare_review(buffer, :latest)
+      decision = Task.async(fn -> Buffer.decide_review(buffer, target, :reject) end)
+      release_prepare(buffer, ctx.path, "before\nother\n", :ok)
+      assert {:ok, [_]} = Task.await(decision)
+
+      # Nothing is unreviewed now, but the committed checkpoint still is, so the save stages the new one first.
+      save = Task.async(fn -> Buffer.save(buffer) end)
+      release_prepare(buffer, ctx.path, "before\nother\n", :ok)
+      release_prepare(buffer, ctx.path, "", :ok)
+      assert :ok = Task.await(save)
+
+      assert {:ok, %{kind: :clean, review: %{text: nil, unreviewed: false}}, ""} =
+               Swap.read(swap_path(ctx))
+    end
+
+    test "a failed file write drops the pending checkpoint and leaves the buffer as it was",
+         ctx do
+      buffer =
+        start_buffer(ctx,
+          swap_backend: ControllableSwapBackend,
+          swap_backend_options: [controller: self()],
+          persistence_file_system: ControllableFileSystem,
+          persistence_file_system_options: [fail_at: :open_permissions]
+        )
+
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      version = Buffer.version(buffer)
+      assert {:ok, before_save, @task, 1} = Buffer.prepare_review(buffer, :latest)
+
+      save = Task.async(fn -> Buffer.save(buffer) end)
+      release_prepare(buffer, ctx.path, "AFTER\nother\n", :ok)
+      assert {:error, {:injected, :open_permissions}} = Task.await(save)
+      assert {:ok, %{review: %{pending: %{}}}, _} = Swap.read(swap_path(ctx))
+
+      assert File.read!(ctx.path) == "before\nother\n"
+      assert Buffer.dirty?(buffer)
+      assert Buffer.version(buffer) == version
+      assert {:ok, ^before_save, @task, 1} = Buffer.prepare_review(buffer, :latest)
+
+      # The record goes back to the unsaved text without the pending checkpoint.
+      path = ctx.path
+      send(buffer, :write_swap)
+      assert_receive {:swap_prepare, worker, generation, ^path, "AFTER\nother\n"}
+      send(worker, {:swap_prepare_result, generation, :ok})
+      assert_receive {:swap_published, ^buffer, ^worker, ^generation, ^path, _content, :ok}
+
+      assert {:ok, %{kind: :dirty, review: %{pending: nil}}, "AFTER\nother\n"} =
+               Swap.read(swap_path(ctx))
+    end
+
+    test "a digest-only record written before review text existed still restores its marks",
+         ctx do
+      buffer = start_buffer(ctx)
+      replace(buffer, {0, 0}, 6, "AFTER", @first)
+      assert :ok = Buffer.save(buffer)
+      assert :ok = GenServer.stop(buffer)
+
+      # Rewrite the record byte for byte in the old layout: the committed digest and snapshot, nothing else.
+      assert {:ok, %{revision: revision, review: %{saved: saved}}, ""} = Swap.read(swap_path(ctx))
+
+      LegacySwapRecord.write(ctx.path,
+        swap_dir: ctx.swap_dir,
+        os_pid: Swap.os_pid(),
+        kind: :clean,
+        saved: saved,
+        revision: revision
+      )
+
+      assert {:ok, %{review: %{text: nil, unreviewed: false}}, ""} = Swap.read(swap_path(ctx))
+
+      reopened = start_buffer(ctx)
+      assert Buffer.author_at(reopened, {0, 0}) == @task
+      assert {:ok, _target, @task, 1} = Buffer.prepare_review(reopened, :latest)
+      assert :ok = GenServer.stop(reopened)
+
+      # As before, a digest-only record restores nothing once the file changed outside Minga.
+      File.write!(ctx.path, "AFTER\nchanged\n")
+
+      LegacySwapRecord.write(ctx.path,
+        swap_dir: ctx.swap_dir,
+        os_pid: Swap.os_pid(),
+        kind: :clean,
+        saved: saved,
+        revision: revision
+      )
+
+      changed = start_buffer(ctx)
+      assert Buffer.content(changed) == "AFTER\nchanged\n"
+      assert :empty = Buffer.prepare_review(changed, :latest)
+    end
   end
 
   test "restored disjoint spans and the EOF deletion prepare precise decisions", ctx do
@@ -298,6 +471,9 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     replace(buffer, {0, 0}, 5, "NEWER", :user)
 
     save = Task.async(fn -> Buffer.save(buffer) end)
+    # Both the pending checkpoint before the file write and its promotion after it fail.
+    assert_receive {:swap_prepare, ^buffer, generation, ^path, "NEWER\nother\n"}
+    send(buffer, {:swap_prepare_result, generation, {:ok, [publish: {:error, :disk_full}]}})
     assert_receive {:swap_prepare, ^buffer, generation, ^path, ""}
     send(buffer, {:swap_prepare_result, generation, {:ok, [publish: {:error, :disk_full}]}})
     assert :ok = Task.await(save)
@@ -436,6 +612,9 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     assert File.exists?(old_swap)
 
     save = Task.async(fn -> Buffer.save(target) end)
+
+    # The save writes its pending checkpoint with the unsaved text first, then promotes it after the file write.
+    release_prepare(target, ctx.path, bytes, :ok)
     release_prepare(target, ctx.path, "", :ok)
     assert :ok = Task.await(save)
     refute File.exists?(old_swap)
@@ -446,6 +625,7 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     buffer = controlled_buffer(ctx)
     replace(buffer, {0, 0}, 6, "AFTER", @first)
     save = Task.async(fn -> Buffer.save(buffer) end)
+    release_prepare(buffer, ctx.path, "AFTER\nother\n", :ok)
     release_prepare(buffer, ctx.path, "", :ok)
     assert :ok = Task.await(save)
 

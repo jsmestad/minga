@@ -1,6 +1,7 @@
 defmodule Minga.Session.SwapTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Session.LegacySwapRecord
   alias Minga.Session.Swap
   alias Minga.Session.Swap.Prepared
 
@@ -93,7 +94,9 @@ defmodule Minga.Session.SwapTest do
       assert :ok = Swap.write(path, "unsaved", opts)
       swap_path = Swap.swap_path(path, opts)
 
-      assert {:ok, %{path: ^path, kind: :dirty, review: ^review, revision: {17, 29, stamp}},
+      expected = Map.merge(review, %{text: nil, unreviewed: false, pending: nil})
+
+      assert {:ok, %{path: ^path, kind: :dirty, review: ^expected, revision: {17, 29, stamp}},
               "unsaved"} =
                Swap.read(swap_path)
 
@@ -114,8 +117,136 @@ defmodule Minga.Session.SwapTest do
 
       assert {:error, :invalid_review} = Swap.write(path, "must not replace disk", opts)
 
-      assert {:ok, %{kind: :clean, review: ^review, revision: {17, 31, _}}, ""} =
+      expected = Map.merge(review, %{text: nil, unreviewed: false, pending: nil})
+
+      assert {:ok, %{kind: :clean, review: ^expected, revision: {17, 31, _}}, ""} =
                Swap.read(swap_path)
+    end
+
+    test "a record written in the format before review text reads back with no text or pending checkpoint",
+         %{tmp_dir: tmp_dir} do
+      path = "/tmp/legacy.txt"
+      saved = {:crypto.hash(:sha256, "on disk"), "saved review"}
+
+      swap_path =
+        LegacySwapRecord.write(path,
+          swap_dir: tmp_dir,
+          os_pid: 99_999,
+          kind: :clean,
+          saved: saved,
+          revision: {3, 4, 5}
+        )
+
+      assert {:ok, %{kind: :clean, revision: {3, 4, 5}, review: review}, ""} =
+               Swap.read(swap_path)
+
+      assert review == %{
+               kind: :clean,
+               dirty: nil,
+               saved: saved,
+               text: nil,
+               unreviewed: false,
+               pending: nil
+             }
+
+      dirty_path =
+        LegacySwapRecord.write("/tmp/legacy-dirty.txt",
+          swap_dir: tmp_dir,
+          os_pid: 99_999,
+          kind: :dirty,
+          content: "unsaved",
+          dirty: "dirty review",
+          saved: saved,
+          disk_base: :crypto.hash(:sha256, "on disk")
+        )
+
+      assert {:ok, %{kind: :dirty, review: %{dirty: "dirty review", saved: ^saved, pending: nil}},
+              "unsaved"} = Swap.read(dirty_path)
+    end
+
+    test "a clean record keeps the committed text, the unreviewed flag and a pending checkpoint",
+         %{tmp_dir: tmp_dir} do
+      path = "/tmp/review.txt"
+      committed = {:crypto.hash(:sha256, "old text"), "committed review"}
+
+      pending = %{
+        saved: {:crypto.hash(:sha256, "new text"), "pending review"},
+        text: "new text",
+        unreviewed: true
+      }
+
+      review = %{
+        kind: :clean,
+        dirty: nil,
+        saved: committed,
+        text: "old text",
+        unreviewed: true,
+        pending: pending
+      }
+
+      opts = [incarnation: 17, generation: 33, review: review] ++ swap_opts(tmp_dir)
+      assert :ok = Swap.write(path, "", opts)
+      assert {:ok, %{kind: :clean, review: ^review}, ""} = Swap.read(Swap.swap_path(path, opts))
+    end
+
+    test "a clean record may hold only a pending checkpoint", %{tmp_dir: tmp_dir} do
+      path = "/tmp/first-save.txt"
+
+      pending = %{
+        saved: {:crypto.hash(:sha256, "first"), "pending review"},
+        text: nil,
+        unreviewed: false
+      }
+
+      review = %{
+        kind: :clean,
+        dirty: nil,
+        saved: nil,
+        text: nil,
+        unreviewed: false,
+        pending: pending
+      }
+
+      opts = [incarnation: 17, generation: 34, review: review] ++ swap_opts(tmp_dir)
+      assert :ok = Swap.write(path, "", opts)
+      assert {:ok, %{review: ^review}, ""} = Swap.read(Swap.swap_path(path, opts))
+    end
+
+    test "a pending checkpoint for the unsaved text points at the record's content instead of a second copy",
+         %{tmp_dir: tmp_dir} do
+      path = "/tmp/save.txt"
+      unsaved = String.duplicate("unsaved line\n", 200)
+
+      pending = %{
+        saved: {:crypto.hash(:sha256, unsaved), "pending review"},
+        text: unsaved,
+        unreviewed: true
+      }
+
+      review = %{
+        kind: :dirty,
+        dirty: "dirty review",
+        saved: {:crypto.hash(:sha256, "old"), "committed review"},
+        text: "old",
+        unreviewed: true,
+        pending: pending
+      }
+
+      opts = [incarnation: 17, generation: 35, review: review] ++ swap_opts(tmp_dir)
+      assert :ok = Swap.write(path, unsaved, opts)
+      swap_path = Swap.swap_path(path, opts)
+      assert {:ok, %{review: ^review}, ^unsaved} = Swap.read(swap_path)
+      assert File.stat!(swap_path).size < 2 * byte_size(unsaved)
+    end
+
+    test "review text is kept only while unreviewed and up to 64 MiB" do
+      assert Swap.review_text("text", true) == "text"
+      assert Swap.review_text("text", false) == nil
+      limit = Swap.max_text_bytes()
+      assert limit == 64 * 1024 * 1024
+      at_limit = :binary.copy("a", limit)
+      assert Swap.review_text(at_limit, true) == at_limit
+      assert Swap.review_text(at_limit <> "a", true) == nil
     end
 
     test "atomic write leaves no .tmp file", %{tmp_dir: tmp_dir} do
