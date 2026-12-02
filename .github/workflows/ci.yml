@@ -35,7 +35,7 @@ jobs:
       release: ${{ steps.classify.outputs.release }}
       tla_models: ${{ steps.classify.outputs.tla_models }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -255,7 +255,7 @@ jobs:
       # does not depend on the runner's ambient unpinned Go toolchain.
       MINGA_SKIP_GO_TUI_BUILD: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
         with:
@@ -272,7 +272,7 @@ jobs:
       - &restore-linux-test-deps
         name: Restore compiled Linux test dependencies
         id: linux-test-deps
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with: &linux-test-deps-cache
           path: |
             deps
@@ -309,7 +309,7 @@ jobs:
     outputs:
       conformance_sha: ${{ steps.conformance.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -328,7 +328,7 @@ jobs:
       # Only the main-branch test job writes this cache, before any Minga code is compiled.
       - name: Save compiled Linux test dependencies
         if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with: *linux-test-deps-cache
 
       - name: Reject stale or uncommitted generated sources
@@ -371,7 +371,7 @@ jobs:
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: erlef/setup-beam@v1
@@ -498,7 +498,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Keep the workspace root free of mix.exs while setup-beam installs Hex.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: sdk-checkout
           sparse-checkout: sdk
@@ -526,12 +526,12 @@ jobs:
         run: mix hex.build
 
       # Keep the isolated SDK checkout and test GitExtended against the full candidate host.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: candidate-host
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: getminga/minga-git-extended
           ref: e944138f537ec1bd41aa3d979223694903635031
@@ -557,7 +557,7 @@ jobs:
     # large enough to stabilize it. Absolute ceilings remain catastrophic sanity
     # bounds. If base cannot be measured, it records a HEAD sanity-only trend.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Need the merge-base revision available to bench the base side.
           fetch-depth: 0
@@ -569,7 +569,7 @@ jobs:
 
       # Each revision owns its compiled dependencies and app. Only share Hex package downloads.
       - name: Cache Hex package downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.hex/packages
           key: keystroke-hex-${{ hashFiles('mix.lock') }}
@@ -604,7 +604,7 @@ jobs:
     name: Neovim Conformance
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
         with:
@@ -635,7 +635,7 @@ jobs:
     name: Test (Zig)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: mlugg/setup-zig@v2
         with:
@@ -651,7 +651,7 @@ jobs:
     name: Test (Go TUI)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v5
         with:
@@ -709,7 +709,7 @@ jobs:
       integration: ${{ steps.integration.outcome }}
     steps:
       - &macos-checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - &verify-xcode-27
@@ -826,7 +826,7 @@ jobs:
     env:
       MIX_ENV: dev
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
         with:
@@ -836,7 +836,7 @@ jobs:
       # Separate cache from test jobs: dialyzer needs _build/dev, not _build/test.
       # mix.exs also sets the PLT app list; an exact cache hit cannot save a repaired PLT.
       - name: Cache deps & PLT
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
@@ -894,7 +894,7 @@ jobs:
     outputs: &release-prerequisites-linux-outputs
       run_attempt: ${{ steps.record-attempt.outputs.run_attempt }}
     steps: &release-prerequisites-linux-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -952,7 +952,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -962,7 +962,7 @@ jobs:
           java-version: '21'
 
       - name: Cache tla2tools.jar
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/minga/tla
           key: tla2tools-${{ hashFiles('scripts/tlc') }}
@@ -1102,7 +1102,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
         with:
@@ -1110,7 +1110,7 @@ jobs:
           version-type: strict
 
       - name: Cache deps
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             deps
