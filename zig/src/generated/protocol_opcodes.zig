@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 67;
+pub const PROTOCOL_VERSION: u16 = 68;
 
 // Input
 
@@ -27,6 +27,7 @@ pub const OP_NATIVE_PRESENTATION_OBSERVATION: u8 = 0x1D;
 pub const OP_EDITOR_TEXT_EVENT: u8 = 0x1E;
 pub const OP_TEXT_PRESENTATION_STATE: u8 = 0x1F;
 pub const OP_HORIZONTAL_PAN: u8 = 0x12;
+pub const OP_INPUT_BARRIER: u8 = 0x5E;
 pub const OP_LOG_MESSAGE: u8 = 0x60;
 pub const OP_TERMINAL_REPORT: u8 = 0x62;
 pub const OP_FRONTEND_FOREGROUND: u8 = 0x13;

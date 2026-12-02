@@ -391,6 +391,8 @@ A Port is an OS-level process boundary. A frontend can crash completely, and the
 
 A frontend also says two things about itself after `ready`, each once: whether it is in the foreground (`frontend_foreground`: the terminal's window focus, or the macOS app's active state) and, for the terminal, which features its host terminal has (`terminal_report`). `Frontend.Manager` keeps the last of each for the connection and replays them after `ready` to a subscriber that registers late, so an Editor that restarts learns them again. The Editor keeps them on `MingaEditor.State.Frontend` and broadcasts `:frontend_foreground_changed` on each change; code below the editor layer subscribes to that event instead of asking the Editor. See [`PROTOCOL.md`](PROTOCOL.md#0x13-frontend_foreground).
 
+A frontend that drives itself can ask when the BEAM has caught up with its input. It sends `input_barrier` with an input correlation sequence; the Editor handles it after every earlier event, because port events reach the Editor in the order the frontend wrote them, and renders a frame whose `commit_frame` echoes the sequence. The macOS debug driver's `waitFrame` (`scripts/minga-drive`, #4656) waits for that frame. See [`PROTOCOL.md`](PROTOCOL.md#0x5e-input_barrier).
+
 ---
 
 ## The Port Protocol
@@ -489,7 +491,9 @@ Review reserves a stable one-column presentation margin without changing fronten
 
 The changed-file timeline stays mounted while an Agent chat or Review body is active, including before the first file arrives. The BEAM assigns a fixed three-row terminal band above status and any visible minibuffer; native chrome reserves its fixed height outside the reported content grid. File count never changes this allocation. Full Agent bodies omit the compact agent-context overlay placement while retaining its semantic activity data for native chrome.
 
-Agent Help is an independent `Minga.RenderModel.UI.AgentHelp` value encoded through `gui_agent_help` (`0xAB`), so hiding Chat during Review does not remove Help. It overlays the fitted pane without changing editor row allocation or focus ownership. Frontends retain only discardable Help presentation scroll. When any pane leaves the complete composed window model, Emit sends the existing base-zero keyframe to retire its content, geometry, cursor and accessibility together; ordinary deltas still retain omitted panes.
+Agent Help is an independent `Minga.RenderModel.UI.AgentHelp` value encoded through `gui_agent_help` (`0xAB`), so hiding Chat during Review does not remove Help. It overlays the fitted pane without changing editor row allocation or focus ownership. Frontends retain only discardable Help presentation scroll.
+
+Ordinary deltas retain omitted panes. To retire a pane's content, geometry, cursor and accessibility together, the render pipeline checks which panes will actually emit before building resident buffer models. If a pane was removed, the pipeline selects a base-zero keyframe up front, so the remaining panes supply full rows even when their text did not change.
 
 #### Resident-store history
 

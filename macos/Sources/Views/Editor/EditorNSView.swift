@@ -1332,7 +1332,11 @@ final class EditorNSView: MTKView {
 
     private func presentationPreflightDiscardReason() -> LatencyRecorder.DiscardReason? {
         let hidden = isHiddenOrHasHiddenAncestor || window?.isVisible == false || window?.isMiniaturized == true
-        let occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+        var occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+#if DEBUG
+        // A driven instance (#4656) draws while other windows cover it, so a capture never waits on the screen.
+        if presentsWhileOccluded { occluded = false }
+#endif
         return PresentationSamplePreflight.discardReason(
             screenAsleep: isScreenAsleep, hidden: hidden, occluded: occluded
         )
@@ -2471,6 +2475,25 @@ final class EditorNSView: MTKView {
     }
 
 #if DEBUG
+    /// Set by the debug control socket (#4656): draw and present while other windows cover this one.
+    var presentsWhileOccluded = false
+
+    /// The row height the editor scrolls by: the cell height times the committed line spacing.
+    var scrollRowHeightForDriver: CGFloat { effectiveCellHeight }
+
+    /// True while a local presentation animation still moves the drawn rows: a trackpad settle, an elastic edge spring-back, a horizontal settle or a fold opening or closing.
+    var presentationIsAnimatingForDriver: Bool {
+        scrollSettleAnimator.isActive || scrollElasticAnimator.isActive || scrollHorizontalAnimator.isActive
+            || foldTransition != nil
+    }
+
+    /// Sends an input barrier after the input already sent and returns its sequence, or nil when the BEAM is not connected. The sequence comes from the key-press counter, so frames order it with key input; it is not a keystroke, so it records no latency sample.
+    func sendInputBarrierForDriver() -> UInt32? {
+        let sequence = dispatcher.latency.stamp()
+        dispatcher.latency.discard(seq: sequence, reason: .superseded)
+        return encoder.send(.inputBarrier(sequence: sequence)).wasAccepted ? sequence : nil
+    }
+
     struct InteractionSnapshot {
         let hasMarkedText: Bool
         let markedRange: NSRange

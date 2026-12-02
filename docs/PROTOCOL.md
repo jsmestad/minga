@@ -122,6 +122,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x1F` | text_presentation_state | 12 | Ordered active/discarded text presentation lifetime |
 | `0x05` | capabilities_updated | 9 or 23 | Updated versioned capabilities after async detection |
 | `0x13` | frontend_foreground | 2 | Whether the frontend is in the foreground: terminal window focus, or the macOS app's active state |
+| `0x5E` | input_barrier | 5 | Ask for a frame that echoes this input correlation sequence once every earlier event is handled |
 | `0x62` | terminal_report | 4 + 3 per feature | The terminal frontend's snapshot of its host terminal's features |
 | `0x08` | request_keyframe | 9 | Ask the BEAM to start a fresh recovery generation (last_good_frame_seq + failed generation) |
 | `0x09` | scroll_batch | 6 | Pane-targeted vertical wheel or trackpad displacement |
@@ -1191,6 +1192,17 @@ foreground:  u8    (1 = in the foreground, 0 = in the background)
 The terminal frontend turns on focus reporting (mode 1004) and sends the event when the terminal reports that its window got or lost the focus. macOS sends it once after `ready` and whenever the app becomes active or resigns. This is not keyboard focus inside the editor, which is `gui_focus_owner`.
 
 The BEAM keeps `:foreground`, `:background` or `:unknown` (`MingaEditor.State.Frontend.foreground/1`). It is `:unknown` until a frontend reports and again after every `ready`, and a terminal without focus reporting never reports. A reader matches all three values. For anything that would interrupt the user, `:unknown` counts as the foreground: a notification that is not sent is the safe side. The "needs you" alert (`0x61`) follows this rule. The Editor broadcasts `:frontend_foreground_changed` (`Minga.Events.FrontendForegroundChangedEvent`) on every change, so code below the editor layer subscribes instead of asking the Editor.
+
+### `0x5E` input_barrier
+
+Asks the BEAM to say when it has handled everything the frontend sent before. A frontend that drives itself, such as the macOS debug driver (`scripts/minga-drive`, #4656), sends it after a batch of input and waits for the frame it asks for.
+
+```
+opcode:     u8  = 0x5E
+input_seq:  u32   (nonzero input correlation sequence, from the same counter as key_press)
+```
+
+Frontend events reach the Editor in the order the frontend wrote them, so the Editor handles the barrier after every earlier event. It correlates `input_seq` as a key press does and renders, so the next `commit_frame` echoes `input_seq`, even when nothing changed on screen. A frame that echoes the sequence is the first frame that reflects all of the earlier input. The barrier changes no editor state.
 
 ### `0x62` terminal_report
 
