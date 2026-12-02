@@ -374,6 +374,33 @@ def recorded_for(repo, sha):
     return None
 
 
+def backfilled_for(repo, sha):
+    """Recover only the exact base, from a successful main dispatch of the recovery workflow."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None
+    name = f"storyboard-baseline-backfill-{sha}"
+    data = gh_api(f"repos/{repo}/actions/artifacts?name={name}&per_page=100")
+    for artifact in sorted(data.get("artifacts", []), key=lambda item: item["created_at"], reverse=True):
+        run_ref = artifact.get("workflow_run") or {}
+        run_id = run_ref.get("id")
+        repo_id = run_ref.get("repository_id")
+        if (artifact.get("name") != name or artifact.get("expired") is not False
+                or not repo_id or run_ref.get("head_repository_id") != repo_id or run_ref.get("head_branch") != MAIN_BRANCH
+                or type(run_id) is not int or run_id < 1):
+            continue
+        run = gh_api(f"repos/{repo}/actions/runs/{run_id}")
+        producer = run.get("head_sha")
+        if (run.get("id") == run_id and run.get("path") == ".github/workflows/storyboard-backfill.yml"
+                and run.get("event") == "workflow_dispatch" and run.get("head_branch") == MAIN_BRANCH
+                and run.get("status") == "completed" and run.get("conclusion") == "success"
+                and (run.get("repository") or {}).get("id") == repo_id
+                and (run.get("head_repository") or {}).get("id") == repo_id
+                and producer == run_ref.get("head_sha")
+                and producer in (git("rev-list", "--first-parent", "refs/remotes/origin/main") or "").split()):
+            return artifact
+    return None
+
+
 def has_committed_baselines(sha):
     return git("cat-file", "-e", f"{sha}:{LEGACY_BASELINES}") is not None
 
@@ -416,12 +443,15 @@ def find_baseline(ref, repo):
         artifact = recorded_for(repo, base)
         if artifact is not None:
             return {"commit": base, "source": "artifact", "artifact": artifact}
+        artifact = backfilled_for(repo, base)
+        if artifact is not None:
+            return {"commit": base, "source": "backfill", "artifact": artifact}
     for sha in commits:
         if sha in recorded:
             return {"commit": sha, "source": "artifact", "artifact": recorded[sha]}
         if has_committed_baselines(sha):
             return {"commit": sha, "source": "git"}
-    raise Failure(f"no recorded storyboard baseline in the last {len(commits)} commits of {ref}")
+    raise Failure(f"no recorded storyboard baseline in the last {len(commits)} commits of {ref}; run storyboard-backfill.yml for the exact base if its CI cannot record one")
 
 
 def cmd_baseline(args):
@@ -430,7 +460,7 @@ def cmd_baseline(args):
     if args.require_compatible:
         commit = found["commit"]
         if commit != ref and paths_between(commit, ref) != []:
-            raise Failure(f"no compatible storyboard baseline for {ref}; wait for its CI to record one and rerun Storyboard (Elixir)")
+            raise Failure(f"no compatible storyboard baseline for {ref}; let CI record one or run storyboard-backfill.yml for this exact SHA (docs/design/storyboard.md)")
         if found["source"] == "artifact":
             artifact = found["artifact"]
             recording_id = (artifact.get("workflow_run") or {}).get("id")
@@ -445,10 +475,10 @@ def cmd_baseline(args):
     else:
         download_baseline(args.repo, found["artifact"], dest)
     info = load_baseline_info(dest)
-    if found["source"] == "artifact" and info.get("commit") != found["commit"]:
+    if found["source"] != "git" and info.get("commit") != found["commit"]:
         raise Failure(f"{BASELINE_ARTIFACT} {found['artifact']['id']} declares the wrong source commit")
     info.update(commit=found["commit"], source=found["source"], ref=ref)
-    if found["source"] == "artifact":
+    if found["source"] != "git":
         info["run"] = found["artifact"]["workflow_run"]["id"]
     (dest / "baseline.json").write_text(json.dumps(info, indent=2) + "\n")
     exact = found["commit"] == ref
@@ -725,7 +755,18 @@ def cmd_record(args):
     dest = args.dest
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(out / "renders", dest)
+    renders = out / "renders"
+    if args.verify_sidecars:
+        for scenario in manifest["scenarios"]:
+            if scenario["status"] != "built":
+                continue
+            directory = renders / scenario["id"]
+            for frontend, suffix, sidecar in (("tui", ".txt", ".parts.json"), ("macos", ".json", ".png")):
+                for frame in render_files(directory, frontend):
+                    path = directory / (frame.removesuffix(suffix) + sidecar)
+                    if not path.is_file() or path.stat().st_size == 0:
+                        raise Failure(f"missing render sidecar {scenario['id']}/{path.name}")
+    shutil.copytree(renders, dest)
     carried = [frontend for frontend in FRONTENDS if frontend not in drawn]
     if carried and not args.baseline.is_dir():
         raise Failure(f"{', '.join(carried)} not drawn and there is no previous baseline to keep the frames from")
@@ -1193,6 +1234,7 @@ def main(argv=None):
     record.add_argument("--dest", type=Path, required=True)
     record.add_argument("--commit", required=True)
     record.add_argument("--frontends", default="tui,macos", help="the frontends this run drew")
+    record.add_argument("--verify-sidecars", action="store_true", help="require the audit export or image for every rendered frame")
     group = add("describe-merge-group")
     group.add_argument("--base", required=True, help="the merge group's base revision")
     group.add_argument("--head-ref", required=True, help="the merge group's gh-readonly-queue head ref")
