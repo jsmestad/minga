@@ -121,7 +121,7 @@ defmodule MingaAgent.Tools.WriteFileTest do
   end
 
   @tag route: :buffer
-  test "replacement can be reverted without writing the disk file", ctx do
+  test "replacement is written through the buffer and can be reverted in it", ctx do
     {:ok, buffer} = Buffer.pid_for_path(ctx.path)
 
     assert {:ok, _} =
@@ -133,8 +133,8 @@ defmodule MingaAgent.Tools.WriteFileTest do
              })
 
     assert Buffer.content(buffer) == ""
-    assert Buffer.dirty?(buffer)
-    assert File.read!(ctx.path) == "original"
+    refute Buffer.dirty?(buffer)
+    assert File.read!(ctx.path) == ""
     assert {:ok, 1} = Buffer.undo_agent_session(buffer)
     assert Buffer.content(buffer) == "original"
   end
