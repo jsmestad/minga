@@ -22,7 +22,8 @@ When you change the model, keep the action table at the top of the `.tla` file p
 
 ```bash
 scripts/tlc frame-protocol            # the main config, which must pass
-scripts/tlc frame-protocol --bugs     # every reintroduced historical bug, each of which must fail
+scripts/tlc frame-protocol --bugs     # every reintroduced historical bug, each of which must fail as its expect line says
+scripts/tlc frame-protocol --findings # every known problem in today's design, the same way
 scripts/tlc frame-protocol --config specs/frame-protocol/variants/back-pressure-4695.cfg
 scripts/tlc --all                     # both, for every model under specs/
 scripts/tlc --models frame-protocol   # both, for the named models
@@ -36,8 +37,11 @@ CI runs the "TLA+ models" job on Linux. It checks a model when anything in its `
 
 - Each model lives in `specs/<protocol>/`, where `<protocol>` is a lowercase, hyphenated name. The main module is `<Name>.tla`, and `<Name>.cfg` next to it describes today's design and must pass.
 - `specs/<protocol>/sources.txt` lists the source files the model describes, one glob per line, relative to the repository root, with `#` comments. The globs follow Python's `fnmatch`, where `*` also matches `/`, so `dir/**` covers everything below `dir`. Keep it in step with the action table in the `.tla` file: every file the table names belongs in the list.
-- Each reintroduced historical bug is a `specs/<protocol>/bugs/<bug-name>.cfg`, usually named after its issue (`3274-renderer-restart-reuses-generation.cfg`). It sets the constants that switch the bug back on in the model. TLC must fail on it with an invariant, action property or temporal property violation. `scripts/tlc --bugs` fails if a bug config passes or fails for any other reason, such as a parse or configuration error, so a bug config cannot silently stop testing anything.
-- A config for a design that is still in review, or one that shows a finding the owner has not decided on, goes in `variants/` or `findings/`. CI does not run those; `scripts/tlc <protocol> --config <file>` does.
+- `bugs/` holds reintroduced historical bugs, one `specs/<protocol>/bugs/<bug-name>.cfg` each, usually named after its issue (`3274-renderer-restart-reuses-generation.cfg`). It sets the constants that switch the bug back on in the model.
+- `findings/` holds known problems in today's design that the model found and the owner has not fixed yet, one `specs/<protocol>/findings/<name>.cfg` each. They are expected to fail until the problem is fixed.
+- Every config in `bugs/` and `findings/` carries a line `\* expect: <InvariantOrPropertyName>`, naming the one invariant or property it must violate. `scripts/tlc` runs both folders (`--bugs`, `--findings`, and as part of `--models` and `--all`) and fails a config that has no expect line, passes, or fails for any other reason, such as a different property, a parse error or a configuration error. So a bug config cannot quietly start failing for the wrong reason. TLC does not name the temporal property it violated (for example `Progress`), so a config that expects one must list only that property under `PROPERTIES`.
+- A finding that starts passing fails CI with a message that the problem looks fixed. When that happens, move its rule into the main config (switch the fixed behavior on there) and delete the finding.
+- `variants/` holds configs for a design that is still in review, such as an open pull request's rule. CI does not run them; `scripts/tlc <protocol> --config <file>` does.
 - PlusCal is fine. Commit the translated TLA+ alongside the algorithm. `scripts/tlc` runs the PlusCal translator on a temporary copy and fails if the committed translation is stale.
 
 ## How to read a counterexample

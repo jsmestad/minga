@@ -2,10 +2,11 @@
 # Runs the TLA+ protocol models under specs/ with TLC. See docs/agents/protocol-models.md.
 #
 #   scripts/tlc <protocol>                 check specs/<protocol>/<Name>.cfg, which must pass
-#   scripts/tlc <protocol> --bugs          check every specs/<protocol>/bugs/*.cfg, each of which must fail with a violation
+#   scripts/tlc <protocol> --bugs          check every specs/<protocol>/bugs/*.cfg; each must violate what its expect line names
+#   scripts/tlc <protocol> --findings      the same for specs/<protocol>/findings/*.cfg, known problems in today's design
 #   scripts/tlc <protocol> --config <cfg>  check one other config, such as a design under review
-#   scripts/tlc --all                      the main config and the bug configs of every protocol
-#   scripts/tlc --models <protocol>...     the main config and the bug configs of the named protocols
+#   scripts/tlc --all                      the main, bug and finding configs of every protocol
+#   scripts/tlc --models <protocol>...     the main, bug and finding configs of the named protocols
 #
 # It needs only Java 11 or newer. The pinned tla2tools.jar is downloaded once into ${XDG_CACHE_HOME:-$HOME/.cache}/minga/tla/ and verified against its SHA-256. TLC's state directory goes in a temporary directory, so nothing is written into the repository. Set TLC_WORKERS to change the worker count (default: auto) and TLC_JAVA_OPTS to pass JVM options.
 set -euo pipefail
@@ -22,7 +23,7 @@ WORKERS="${TLC_WORKERS:-auto}"
 read -r -a JAVA_OPTS <<<"${TLC_JAVA_OPTS:--XX:+UseParallelGC}"
 
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -118,30 +119,71 @@ check_config() {
   run_tlc "$dir" "$module" "$(cd "$(dirname "$cfg")" && pwd)/$(basename "$cfg")"
 }
 
-# TLC exits 12 for a safety (invariant or action property) violation and 13 for a liveness violation. Any other status, including success and parse or configuration errors, means the bug config did not catch its bug.
-check_bugs() {
-  local protocol="$1" dir="$SPECS/$1" module cfg status log failed=0 start
+# The property a bug or finding config must violate, from its "\* expect: <Name>" line.
+expected_violation() {
+  sed -n 's/^\\\* expect: *\([A-Za-z_][A-Za-z0-9_]*\).*$/\1/p' "$1" | head -1
+}
+
+# The names a config lists under PROPERTY or PROPERTIES.
+config_properties() {
+  awk '
+    /^[[:space:]]*(PROPERTY|PROPERTIES)([[:space:]]|$)/ { on = 1; sub(/^[[:space:]]*PROPERT(Y|IES)/, ""); }
+    /^[[:space:]]*(SPECIFICATION|INIT|NEXT|CONSTANT|CONSTANTS|INVARIANT|INVARIANTS|CHECK_DEADLOCK|SYMMETRY|VIEW|CONSTRAINT|CONSTRAINTS|ACTION_CONSTRAINT|ACTION_CONSTRAINTS|ALIAS|POSTCONDITION)([[:space:]]|$)/ { on = 0 }
+    on { gsub(/\\\*.*/, ""); n = split($0, words, /[[:space:]]+/); for (i = 1; i <= n; i++) if (words[i] != "") print words[i] }
+  ' "$1"
+}
+
+# Checks every config in specs/<protocol>/<folder>/. Each must fail by violating exactly the invariant or property its expect line names. bugs/ holds reintroduced historical bugs; findings/ holds known problems in today's design.
+#
+# TLC names a violated invariant or action property. It does not name a violated temporal property such as Progress, so a config that expects one must list only that property under PROPERTIES.
+check_expected() {
+  local protocol="$1" folder="$2" dir="$SPECS/$1" module cfg name expect status log actual failed=0 start
   module="$(main_module "$dir")"
   check_pluscal "$dir"
   shopt -s nullglob
-  local bugs=("$dir"/bugs/*.cfg)
+  local configs=("$dir/$folder"/*.cfg)
   shopt -u nullglob
-  if [[ ${#bugs[@]} -eq 0 ]]; then
-    echo "=== $protocol: no bug configs"
+  if [[ ${#configs[@]} -eq 0 ]]; then
+    echo "=== $protocol: no $folder configs"
     return 0
   fi
-  for cfg in "${bugs[@]}"; do
-    echo "=== $protocol: bugs/$(basename "$cfg") must fail with a violation"
+  for cfg in "${configs[@]}"; do
+    name="$folder/$(basename "$cfg")"
+    expect="$(expected_violation "$cfg")"
+    if [[ -z "$expect" ]]; then
+      echo "FAIL $name: it has no '\\* expect: <InvariantOrPropertyName>' line"
+      failed=1
+      continue
+    fi
+    echo "=== $protocol: $name must violate $expect"
     log="$(mktemp)"
     start=$SECONDS
     status=0
     run_tlc "$dir" "$module" "$cfg" >"$log" 2>&1 || status=$?
-    grep -E '^Error: (Invariant|Action property|Temporal properties|The following behavior)|is violated' "$log" | head -3 || true
+    actual=""
     if [[ $status -eq 12 || $status -eq 13 ]]; then
-      echo "PASS bugs/$(basename "$cfg") fails as required ($((SECONDS - start)) s)"
+      actual="$(sed -E -n 's/^Error: (Invariant|Action property) ([A-Za-z0-9_]+) is violated.*/\2/p' "$log" | head -1)"
+      if [[ -z "$actual" && $status -eq 13 ]]; then
+        if [[ "$(config_properties "$cfg")" != "$expect" ]]; then
+          echo "FAIL $name: TLC does not name the temporal property it violated, so a config expecting $expect must list only $expect under PROPERTIES"
+          failed=1
+          rm -f "$log"
+          continue
+        fi
+        actual="$expect"
+      fi
+    fi
+    if [[ -n "$actual" && "$actual" == "$expect" ]]; then
+      echo "PASS $name violates $expect as required ($((SECONDS - start)) s)"
+    elif [[ $status -eq 0 && "$folder" == findings ]]; then
+      echo "FAIL $name passes: the problem it records looks fixed. Move its rule into the main config and delete the finding."
+      failed=1
+    elif [[ $status -eq 0 ]]; then
+      echo "FAIL $name passes: the model no longer catches this bug."
+      failed=1
     else
       cat "$log"
-      echo "FAIL bugs/$(basename "$cfg"): expected a violation, TLC exited $status"
+      echo "FAIL $name: expected a violation of $expect, but TLC exited $status${actual:+ after violating $actual}"
       failed=1
     fi
     rm -f "$log"
@@ -164,7 +206,8 @@ if [[ "$1" == "--all" ]]; then
   failed=0
   for protocol in $(protocols); do
     check_main "$protocol" || failed=1
-    check_bugs "$protocol" || failed=1
+    check_expected "$protocol" bugs || failed=1
+    check_expected "$protocol" findings || failed=1
   done
   exit "$failed"
 fi
@@ -184,7 +227,8 @@ if [[ "$1" == "--models" ]]; then
   failed=0
   for protocol in "$@"; do
     check_main "$protocol" || failed=1
-    check_bugs "$protocol" || failed=1
+    check_expected "$protocol" bugs || failed=1
+    check_expected "$protocol" findings || failed=1
   done
   exit "$failed"
 fi
@@ -196,7 +240,8 @@ ensure_jar
 
 case "${1:-}" in
   "") [[ $# -eq 0 ]] || usage; check_main "$protocol" ;;
-  --bugs) [[ $# -eq 1 ]] || usage; check_bugs "$protocol" ;;
+  --bugs) [[ $# -eq 1 ]] || usage; check_expected "$protocol" bugs ;;
+  --findings) [[ $# -eq 1 ]] || usage; check_expected "$protocol" findings ;;
   --config) [[ $# -eq 2 ]] || usage; check_config "$protocol" "$2" ;;
   *) usage ;;
 esac
