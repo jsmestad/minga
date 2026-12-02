@@ -136,13 +136,21 @@ struct ProtocolSchemaSwiftTests {
     @Test("GUI chrome opcode constants match schema")
     func guiChromeOpcodes() throws {
         let schema = try loadSchema()
-        try expectOpcodes(schema, "gui_chrome", [("gui_tab_bar", OP_GUI_TAB_BAR), ("gui_which_key", OP_GUI_WHICH_KEY), ("gui_completion", OP_GUI_COMPLETION), ("gui_theme", OP_GUI_THEME), ("gui_breadcrumb", OP_GUI_BREADCRUMB), ("gui_status_bar", OP_GUI_STATUS_BAR), ("gui_picker", OP_GUI_PICKER), ("gui_agent_chat", OP_GUI_AGENT_CHAT), ("gui_gutter_sep", OP_GUI_GUTTER_SEP), ("gui_cursorline", OP_GUI_CURSORLINE), ("gui_gutter", OP_GUI_GUTTER), ("gui_bottom_panel", OP_GUI_BOTTOM_PANEL), ("gui_picker_preview", OP_GUI_PICKER_PREVIEW), ("gui_minibuffer", OP_GUI_MINIBUFFER), ("clipboard_write", OP_CLIPBOARD_WRITE), ("gui_indent_guides", OP_GUI_INDENT_GUIDES), ("gui_line_spacing", OP_GUI_LINE_SPACING), ("gui_file_tree", OP_GUI_FILE_TREE), ("gui_file_tree_selection", OP_GUI_FILE_TREE_SELECTION), ("gui_cursor_animation", OP_GUI_CURSOR_ANIMATION)])
+        try expectOpcodes(schema, "gui_chrome", [("gui_tab_bar", OP_GUI_TAB_BAR), ("gui_which_key", OP_GUI_WHICH_KEY), ("gui_completion", OP_GUI_COMPLETION), ("gui_theme", OP_GUI_THEME), ("gui_status_bar", OP_GUI_STATUS_BAR), ("gui_picker", OP_GUI_PICKER), ("gui_agent_chat", OP_GUI_AGENT_CHAT), ("gui_gutter_sep", OP_GUI_GUTTER_SEP), ("gui_cursorline", OP_GUI_CURSORLINE), ("gui_gutter", OP_GUI_GUTTER), ("gui_bottom_panel", OP_GUI_BOTTOM_PANEL), ("gui_picker_preview", OP_GUI_PICKER_PREVIEW), ("gui_minibuffer", OP_GUI_MINIBUFFER), ("clipboard_write", OP_CLIPBOARD_WRITE), ("gui_indent_guides", OP_GUI_INDENT_GUIDES), ("gui_line_spacing", OP_GUI_LINE_SPACING), ("gui_file_tree", OP_GUI_FILE_TREE), ("gui_file_tree_selection", OP_GUI_FILE_TREE_SELECTION), ("gui_cursor_animation", OP_GUI_CURSOR_ANIMATION)])
+    }
+
+    @Test("Retired render opcode 0x75 does not retire the separate GUI action")
+    func retiredFileBreadcrumbOpcodePreservesContinueAction() throws {
+        let schema = try loadSchema()
+        #expect(!schema.opcodes.values.contains { $0.values.contains(0x75) })
+        #expect(schema.guiActions["agent_continue_turn"] == 0x75)
+        #expect(GUI_ACTION_AGENT_CONTINUE_TURN == 0x75)
     }
 
     @Test("GUI semantic opcodes match schema")
     func guiSemanticOpcodes() throws {
         let schema = try loadSchema()
-        try expectOpcodes(schema, "gui_semantic", [("gui_window_content", OP_GUI_WINDOW_CONTENT), ("gui_hover_popup", OP_GUI_HOVER_POPUP), ("gui_signature_help", OP_GUI_SIGNATURE_HELP), ("gui_float_popup", OP_GUI_FLOAT_POPUP), ("gui_split_separators", OP_GUI_SPLIT_SEPARATORS), ("gui_git_status", OP_GUI_GIT_STATUS), ("gui_workspaces", OP_GUI_WORKSPACES), ("gui_notifications", OP_GUI_NOTIFICATIONS), ("gui_agent_context", OP_GUI_AGENT_CONTEXT), ("gui_hover_action", OP_GUI_HOVER_ACTION), ("gui_config_state", OP_GUI_CONFIG_STATE), ("gui_observatory", OP_GUI_OBSERVATORY), ("gui_edit_timeline", OP_GUI_EDIT_TIMELINE), ("gui_extension_overlay", OP_GUI_EXTENSION_OVERLAY), ("gui_extension_panel", OP_GUI_EXTENSION_PANEL), ("gui_search_state", OP_GUI_SEARCH_STATE), ("gui_sidebars", OP_GUI_SIDEBARS), ("gui_window_overlay_delta", OP_GUI_WINDOW_OVERLAY_DELTA), ("gui_window_viewport_delta", OP_GUI_WINDOW_VIEWPORT_DELTA), ("gui_window_rows_delta", OP_GUI_WINDOW_ROWS_DELTA), ("gui_surface_layout", OP_GUI_SURFACE_LAYOUT)])
+        try expectOpcodes(schema, "gui_semantic", [("gui_window_content", OP_GUI_WINDOW_CONTENT), ("gui_hover_popup", OP_GUI_HOVER_POPUP), ("gui_signature_help", OP_GUI_SIGNATURE_HELP), ("gui_float_popup", OP_GUI_FLOAT_POPUP), ("gui_split_separators", OP_GUI_SPLIT_SEPARATORS), ("gui_git_status", OP_GUI_GIT_STATUS), ("gui_workspaces", OP_GUI_WORKSPACES), ("gui_notifications", OP_GUI_NOTIFICATIONS), ("gui_hover_action", OP_GUI_HOVER_ACTION), ("gui_config_state", OP_GUI_CONFIG_STATE), ("gui_observatory", OP_GUI_OBSERVATORY), ("gui_edit_timeline", OP_GUI_EDIT_TIMELINE), ("gui_extension_overlay", OP_GUI_EXTENSION_OVERLAY), ("gui_extension_panel", OP_GUI_EXTENSION_PANEL), ("gui_search_state", OP_GUI_SEARCH_STATE), ("gui_sidebars", OP_GUI_SIDEBARS), ("gui_window_overlay_delta", OP_GUI_WINDOW_OVERLAY_DELTA), ("gui_window_viewport_delta", OP_GUI_WINDOW_VIEWPORT_DELTA), ("gui_window_rows_delta", OP_GUI_WINDOW_ROWS_DELTA), ("gui_surface_layout", OP_GUI_SURFACE_LAYOUT)])
         try expectOpcodes(schema, "gui_semantic", [("gui_request", OP_GUI_REQUEST)])
     }
 
@@ -162,8 +170,7 @@ struct ProtocolSchemaSwiftTests {
             ("git_open_file", GUI_ACTION_GIT_OPEN_FILE), ("workspace_rename", GUI_ACTION_WORKSPACE_RENAME),
             ("workspace_set_icon", GUI_ACTION_WORKSPACE_SET_ICON), ("workspace_close", GUI_ACTION_WORKSPACE_CLOSE),
             ("space_leader_chord", GUI_ACTION_SPACE_LEADER_CHORD), ("space_leader_retract", GUI_ACTION_SPACE_LEADER_RETRACT),
-            ("find_pasteboard_search", GUI_ACTION_FIND_PASTEBOARD_SEARCH), ("agent_approve", GUI_ACTION_AGENT_APPROVE),
-            ("agent_request_changes", GUI_ACTION_AGENT_REQUEST_CHANGES), ("agent_dismiss", GUI_ACTION_AGENT_DISMISS),
+            ("find_pasteboard_search", GUI_ACTION_FIND_PASTEBOARD_SEARCH),
             ("file_tree_edit_confirm", GUI_ACTION_FILE_TREE_EDIT_CONFIRM), ("file_tree_edit_cancel", GUI_ACTION_FILE_TREE_EDIT_CANCEL),
             ("scroll_to_line", GUI_ACTION_SCROLL_TO_LINE), ("system_will_sleep", GUI_ACTION_SYSTEM_WILL_SLEEP),
             ("system_did_wake", GUI_ACTION_SYSTEM_DID_WAKE), ("cmd_copy", GUI_ACTION_CMD_COPY),
@@ -194,5 +201,12 @@ struct ProtocolSchemaSwiftTests {
             ("scroll_to_visual_rank", GUI_ACTION_SCROLL_TO_VISUAL_RANK),
             ("agent_read_retained_output", GUI_ACTION_AGENT_READ_RETAINED_OUTPUT)
         ])
+    }
+
+    @Test("Retired agent context action bytes stay unassigned")
+    func retiredAgentContextActions() throws {
+        let schema = try loadSchema()
+        let retired: Set<UInt8> = [0x29, 0x2A, 0x2B]
+        #expect(retired.isDisjoint(with: schema.guiActions.values))
     }
 }

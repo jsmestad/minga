@@ -36,11 +36,31 @@ struct AgentWorkspaceNarrowLayoutTests {
 
         #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= narrowWindowWidth)
         chat.model = "Claude (subscription):claude-haiku-4-5"
-        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= narrowWindowWidth)
-        #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
-        #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
-        #expect(minimumWidth(AgentContextBar(state: gui.agentContextBarState, onReview: { _ in })) <= narrowWindowWidth)
-        #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= narrowWindowWidth)
+        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= pane)
+        #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
+        #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
+        #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= pane)
+    }
+
+    @Test("The editor regains the search toolbar's height when search closes")
+    func editorReclaimsSearchToolbarHeight() {
+        let gui = agentWorkspaceGUI()
+        let windowWidth: CGFloat = 900
+        let chatHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+
+        gui.agentChatState.hide()
+        let restingHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: true, matchCount: 1, currentIndex: 1, flags: 0,
+                               query: "editor", sessionID: 1, acknowledgedEditSeq: 0)
+        let searchHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: false, matchCount: 0, currentIndex: 0, flags: 0,
+                               query: "", sessionID: 1, acknowledgedEditSeq: 0)
+        let restoredHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+
+        #expect(searchHeight > 0)
+        #expect(searchHeight < restingHeight)
+        #expect(restoredHeight == restingHeight)
+        #expect(chatHeight == restingHeight)
     }
 
     @Test("A wide workspace header keeps its ideal width up to 280 points")
@@ -262,6 +282,10 @@ struct AgentWorkspaceNarrowLayoutTests {
                 order: 10, visible: true, focused: true, preferredWidth: 30, badgeCount: nil
             )
         ])
+    }
+
+    private func editorColumnSize(_ gui: GUIState, windowWidth: CGFloat) -> CGSize {
+        (try? editorColumnFrame(gui, windowWidth: windowWidth))?.size ?? .zero
     }
 
     /// Lays out the shell and returns the editor column's frame relative to the shell.

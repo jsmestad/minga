@@ -10,6 +10,11 @@ How Minga tests are written, layered, and synchronized. `AGENTS.md` keeps the sh
 - **Edge cases always tested**: empty state, boundaries, unicode
 - **Screen snapshot tests**: follow `docs/recipes/update-snapshots.md` after intentional UI changes and review every baseline diff before committing.
 
+- **Test the public promise at the cheapest layer that proves it:** a pure function first, then a single GenServer, then `EditorCase` input wiring, then rendered output.
+- **New test files use `async: true`.** Every `async: false` needs a comment on the line above that names the global resource that forces serialization.
+- **No `Process.sleep/1` and no `Process.alive?/1` assertions.** Synchronize with `:sys.get_state/1`, `Process.monitor/1` plus `assert_receive {:DOWN, ...}`, or `Minga.Events` subscriptions. Do not assert on `:sys.get_state` fields when an `EditorCase` query helper exists.
+- **Async tests must not spawn OS processes.** Use backend stubs such as `Minga.Git.Stub`.
+
 ### Sandi Metz-style test boundaries
 
 Write tests against the public promise of the object at the cheapest useful layer. A good test should answer four questions before it asserts anything: what behavior is promised, who relies on that behavior, what is the cheapest layer that proves it, and would this fail after a refactor that kept the public behavior unchanged?

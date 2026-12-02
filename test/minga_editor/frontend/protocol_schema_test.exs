@@ -150,7 +150,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_which_key: 0x72,
       gui_completion: 0x73,
       gui_theme: 0x74,
-      gui_breadcrumb: 0x75,
       gui_status_bar: 0x76,
       gui_picker: 0x77,
       gui_agent_chat: 0x78,
@@ -181,7 +180,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_git_status: 0x85,
       gui_agent_transcript: 0x86,
       gui_request: 0x87,
-      gui_agent_context: 0x88,
       gui_hover_action: 0x96,
       gui_config_state: 0x97,
       gui_workspaces: 0x98,
@@ -239,9 +237,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       space_leader_chord: 0x22,
       space_leader_retract: 0x23,
       find_pasteboard_search: 0x24,
-      agent_approve: 0x29,
-      agent_request_changes: 0x2A,
-      agent_dismiss: 0x2B,
       file_tree_edit_confirm: 0x2D,
       file_tree_edit_cancel: 0x2E,
       scroll_to_line: 0x2F,
@@ -313,6 +308,14 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       act_menu_target: 0x7A,
       diagnostics_drawer_action: 0x7B
     )
+  end
+
+  test "retired GUI opcode slots stay unassigned", %{schema: schema} do
+    refute Enum.any?(schema["opcodes"], fn opcode ->
+             opcode["direction"] == "beam_to_frontend" and opcode["value"] in [0x75, 0x88]
+           end)
+
+    refute Enum.any?(schema["gui_actions"], &(&1["value"] in 0x29..0x2B))
   end
 
   test "every enum has a repr, a resolvable default, and unique in-range values", %{

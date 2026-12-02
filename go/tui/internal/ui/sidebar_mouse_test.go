@@ -136,82 +136,30 @@ func sidebarHover(model Model) Model {
 	return model
 }
 
-func TestPublishedSidebarForwardsOrdinaryHoverBody(t *testing.T) {
-	for _, name := range []string{"file tree", "extension"} {
-		t.Run(name, func(t *testing.T) {
-			out := make(chan []byte, 16)
-			model := fileTreeDragModel(t)
-			model.out = out
-			if name == "extension" {
-				model.chrome[generated.OPGuiSidebars] = sidebarExtensionChrome()
-			}
-			model = applyTo(t, sidebarHover(model))
-			shown := model.View()
-			x, y := actMenuCell(t, shown, "plain hover body")
-			click := tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft, Mod: tea.ModShift}
-			if !model.layout.leftPane.Contains(x, y) {
-				t.Fatal("hover must overlap the sidebar")
-			}
-			if name == "file tree" && !waitForZone(t, model, zoneIDFileTreeRow(1)).InBounds(click) {
-				t.Fatal("ordinary hover text must cover an actionable tree row")
-			}
-			drainOutboundPackets(out)
-
-			model = updateSidebarPointer(model, shown, click)
-			assertSidebarPointerPackets(t, out, protocol.EncodeMouseEvent(int16(y-model.layout.grid.Y), int16(x), 0, protocol.ModShift, protocol.MousePress, 1))
-			if model.mouseDrag != nil || model.textDrag != nil {
-				t.Fatal("focusing hover armed a drag below it")
-			}
-
-			delete(model.chrome, generated.OPGuiHoverPopup)
-			model.surfacePlacements = nil
-			model = applyTo(t, model)
-			_ = model.View() // No raw fallback into the newly exposed content.
-			updateSidebarPointer(model, shown, click)
-			assertSidebarPointerPackets(t, out)
-		})
-	}
-}
-
 func TestPublishedSidebarDropUsesDisplayedTarget(t *testing.T) {
-	for _, covered := range []bool{false, true} {
-		name := "unflushed replacement"
-		if covered {
-			name = "hover above target"
-		}
-		t.Run(name, func(t *testing.T) {
-			out := make(chan []byte, 16)
-			model := fileTreeDragModel(t)
-			model.out = out
-			if covered {
-				model = applyTo(t, sidebarHover(model))
-			}
-			shown := model.View()
-			origin := waitForZone(t, model, zoneIDFileTreeRow(2))
-			target := waitForZone(t, model, zoneIDFileTreeRow(0))
-			drainOutboundPackets(out)
-			model = updateSidebarPointer(model, shown, clickAt(origin))
-			assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 7, []byte("/p/b.ex")))
-			model = updateSidebarPointer(model, shown, dragAt(target))
-			assertSidebarPointerPackets(t, out)
+	out := make(chan []byte, 16)
+	model := fileTreeDragModel(t)
+	model.out = out
+	model = applyTo(t, model)
+	shown := model.View()
+	origin := waitForZone(t, model, zoneIDFileTreeRow(2))
+	target := waitForZone(t, model, zoneIDFileTreeRow(0))
+	drainOutboundPackets(out)
+	model = updateSidebarPointer(model, shown, clickAt(origin))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 7, []byte("/p/b.ex")))
+	model = updateSidebarPointer(model, shown, dragAt(target))
+	assertSidebarPointerPackets(t, out)
 
-			chrome := model.chrome[generated.OPGuiFileTree]
-			chrome.Tree.Rows = slices.Clone(chrome.Tree.Rows)
-			chrome.Tree.Rows[0] = protocol.FileTreeRow{ID: "/p/replacement", Path: "replacement", PathHash: 123, Name: "replacement"}
-			model.chrome[generated.OPGuiFileTree] = chrome
-			delete(model.chrome, generated.OPGuiHoverPopup)
-			model.surfacePlacements = nil
-			model = applyTo(t, model)
-			_ = model.View()
-			model = updateSidebarPointer(model, shown, releaseAt(target))
-			if covered {
-				assertSidebarPointerPackets(t, out)
-			} else {
-				assertSidebarPointerPackets(t, out, protocol.EncodeGUIFileTreeDrop(0, 0x11111111, true, 0, "/p/src", "src", []string{"b.ex"}, 7))
-			}
-			if model.mouseDrag != nil {
-				t.Fatal("release did not finish the File Tree drag")
-			}
-		})
+	chrome := model.chrome[generated.OPGuiFileTree]
+	chrome.Tree.Rows = slices.Clone(chrome.Tree.Rows)
+	chrome.Tree.Rows[0] = protocol.FileTreeRow{ID: "/p/replacement", Path: "replacement", PathHash: 123, Name: "replacement"}
+	model.chrome[generated.OPGuiFileTree] = chrome
+	model = applyTo(t, model)
+	_ = model.View()
+	drainOutboundPackets(out)
+	model = updateSidebarPointer(model, shown, releaseAt(target))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUIFileTreeDrop(0, 0x11111111, true, 0, "/p/src", "src", []string{"b.ex"}, 7))
+	if model.mouseDrag != nil {
+		t.Fatal("release did not finish the File Tree drag")
 	}
 }

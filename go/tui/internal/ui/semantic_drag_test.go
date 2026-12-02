@@ -171,7 +171,9 @@ func TestChromeDragRejectsReplacedFileTreeGeneration(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := fileTreeDragModel(t)
 	model.out = out
+	model = applyTo(t, model)
 	shown := model.View()
+	drainOutboundPackets(out)
 	origin := waitForZone(t, model, zoneIDFileTreeRow(1))
 	target := waitForZone(t, model, zoneIDFileTreeRow(0))
 	model = updateSidebarPointer(model, shown, clickAt(origin))
@@ -184,6 +186,7 @@ func TestChromeDragRejectsReplacedFileTreeGeneration(t *testing.T) {
 	model.chrome[generated.OPGuiFileTree] = chrome
 	model = applyTo(t, model)
 	_ = model.View() // Compose the replacement, but release on the displayed generation.
+	drainOutboundPackets(out)
 	model = updateSidebarPointer(model, shown, releaseAt(target))
 	assertSidebarPointerPackets(t, out)
 	if model.mouseDrag != nil {

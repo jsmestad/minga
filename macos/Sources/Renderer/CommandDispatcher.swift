@@ -362,7 +362,7 @@ final class CommandDispatcher {
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A,
         0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
         0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A,
+        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, GUI_COLOR_SURFACE_ALT, 0x2A,
         0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A,
         0x40,
         0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x5B,
@@ -732,6 +732,9 @@ final class CommandDispatcher {
         if let snapshot = transaction.editorSnapshot {
             frameState = snapshot.frameState
             committedEditorSnapshot = snapshot
+            if guiState.presentFocusedFile(snapshot.focusedFileIdentity) {
+                finalImpact.formUnion(.shell)
+            }
             gridFitReservesGutter = snapshot.gutterCol > 0
             textPresentationLeases.commit(snapshot)
             operationReadiness.observeCommitted(snapshot)
@@ -1225,11 +1228,6 @@ final class CommandDispatcher {
             guiState.workspaceState.install(snapshot)
             guiState.tabBarState.install(snapshot)
 
-
-        case .guiAgentContext(let visible, let task, let dispatchTimestamp, let status, let canApprove, let progress, let todos):
-            guiState.agentContextBarState.update(visible: visible, task: task, dispatchTimestamp: dispatchTimestamp,
-                                                  status: status, canApprove: canApprove, progress: progress, todos: todos)
-
         case .guiIndentGuides:
             // Indent guides are owned by the committed snapshot's surfaces; the
             // freeze builds them from staged state and publication never mirrors
@@ -1286,9 +1284,6 @@ final class CommandDispatcher {
             } else {
                 guiState.whichKeyState.hide()
             }
-
-        case .guiBreadcrumb(let segments):
-            guiState.breadcrumbState.update(segments: segments)
 
         case .guiStatusBar(let update):
             guiState.statusBarState.update(from: update)

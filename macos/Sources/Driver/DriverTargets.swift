@@ -11,12 +11,21 @@ struct DriverNode: Equatable, Sendable {
     var value: String = ""
     var identifier: String = ""
     var frame: CGRect
+    /// The surface this element and everything inside it belong to, when the element says so itself: the root element of an alert, sheet or popover window (#4742).
+    var surface: String?
 }
 
 /// An open overlay that takes every click outside `panel`.
 struct DriverModal: Equatable, Sendable {
     let panel: CGRect
     let description: String
+}
+
+/// A split divider the editor draws between panes, which a pointer drags to resize the split (#4742).
+struct DriverDivider: Equatable, Sendable {
+    /// The divider's hit band in window points, top-left origin.
+    let frame: CGRect
+    let vertical: Bool
 }
 
 /// Something on screen that an action can name instead of a position (#4664).
@@ -31,6 +40,8 @@ struct DriverTarget: Equatable, Sendable {
     let frame: CGRect
     /// The accessibility node the target is, or nil for an anatomy part that is not an element of its own.
     let node: Int?
+    /// The surface whose elements draw this target, so landing on one of them reaches it: a split divider is drawn by the editor between its panes (#4742).
+    var host: String?
 
     var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
@@ -122,7 +133,8 @@ enum DriverTargets {
     // MARK: - Listing
 
     /// Every target whose centre is in the window, covered or not, in visual order. `list_targets` shows the ones a pointer reaches (`DriverTargets.listed`); naming the others fails with what covers them.
-    static func resolve(nodes: [DriverNode], parts: [AnatomyPartFrame], bounds: CGRect) -> [DriverTarget] {
+    static func resolve(nodes: [DriverNode], parts: [AnatomyPartFrame], bounds: CGRect,
+                        dividers: [DriverDivider] = []) -> [DriverTarget] {
         let partNames = Set(parts.map(\.name))
         var drafts: [Draft] = []
         for (index, node) in nodes.enumerated() {
@@ -135,6 +147,10 @@ enum DriverTargets {
             if drafts.contains(where: { $0.node != nil && $0.frame.insetBy(dx: -0.5, dy: -0.5).contains(center) }) { continue }
             guard let (surface, role) = partName(part.name), let label = clean(part.text ?? ""), !label.isEmpty else { continue }
             drafts.append(Draft(surface: surface, role: role ?? "part", label: label, frame: part.frame, node: nil))
+        }
+        for divider in dividers where visible(divider.frame, in: bounds) {
+            drafts.append(Draft(surface: "editor", role: "divider", label: divider.vertical ? "vertical" : "horizontal",
+                                frame: divider.frame, node: nil, host: "editor"))
         }
         return named(drafts)
     }
@@ -168,8 +184,13 @@ enum DriverTargets {
         } else {
             let hitFrame = nodes[hit].frame
             if target.frame.insetBy(dx: -0.5, dy: -0.5).contains(hitFrame) { return }
-            let insideAnotherTarget = targets.contains { $0.node.map(hitChain.contains) ?? false }
-            if hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(target.frame), !insideAnotherTarget { return }
+            let covering = targets.filter { $0.node.map(hitChain.contains) ?? false }
+            if hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(target.frame), covering.isEmpty { return }
+            // A target its host draws (a divider between editor panes) is reached through the host's own elements, or a container that holds its centre.
+            if let host = target.host {
+                if !covering.isEmpty, covering.allSatisfy({ $0.surface == host }) { return }
+                if covering.isEmpty, hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(target.center) { return }
+            }
         }
         throw DriverTargetError.covered(name: target.name, by: describe(hit, nodes: nodes, targets: targets))
     }
@@ -201,6 +222,7 @@ enum DriverTargets {
         let label: String
         let frame: CGRect
         let node: Int?
+        var host: String?
         var base: String { "\(surface)/\(role):\(label)" }
     }
 
@@ -251,6 +273,7 @@ enum DriverTargets {
             if let surface = surfaces[identifier] { return surface }
             if let rule = rule(for: identifier) { return rule.surface }
             if partNames.contains(identifier), let (surface, _) = partName(identifier) { return surface }
+            if let surface = nodes[ancestor].surface { return surface }
         }
         return "window"
     }
@@ -279,7 +302,7 @@ enum DriverTargets {
                 name += "#\(seen[draft.base]!)"
             }
             return DriverTarget(name: name, surface: draft.surface, role: draft.role, label: draft.label,
-                                frame: draft.frame, node: draft.node)
+                                frame: draft.frame, node: draft.node, host: draft.host)
         }
     }
 
@@ -299,6 +322,8 @@ enum DriverTargets {
     private static func describe(_ hit: Int, nodes: [DriverNode], targets: [DriverTarget]) -> String {
         let chain = ancestors(of: hit, in: nodes)
         if let covering = targets.first(where: { $0.node.map(chain.contains) ?? false }) { return covering.name }
+        // Anything else in an alert, sheet or popover window (its text, its background) reads as that window.
+        if let surface = chain.lazy.compactMap({ nodes[$0].surface }).first { return "the open \(surface)" }
         let node = nodes[hit]
         // A static text says what it is through its value; a long one is cut to its first words.
         let text = clean(node.label) ?? clean(node.value) ?? ""

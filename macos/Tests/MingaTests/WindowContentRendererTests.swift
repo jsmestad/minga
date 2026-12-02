@@ -5,6 +5,8 @@
 
 import MingaUI
 import Testing
+import AppKit
+import CoreText
 import Foundation
 import Metal
 import MingaProtocol
@@ -376,8 +378,6 @@ struct WindowContentFrameMetricsTests {
             1: Wire.WindowGutter(windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 2, isActive: true, contentWidth: 40, cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 2, entries: [Wire.GutterEntry(bufLine: 0, displayType: .normal, signType: .diagError)]),
             2: Wire.WindowGutter(windowId: 2, contentRow: 0, contentCol: 40, contentHeight: 2, isActive: false, contentWidth: 40, cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 2, entries: [Wire.GutterEntry(bufLine: 0, displayType: .normal, signType: .annotation, signFg: 0xFFFFFF, signText: "●")])
         ]
-        var metadata = EditorSnapshotMetadata()
-        metadata.horizontalSeparators = [Wire.HorizontalSeparator(row: 1, col: 0, width: 80, filename: "split.ex")]
         frameState.gutterSeparatorColor = 0x334455
 
         let leftGutter = try #require(gutters[1])
@@ -400,12 +400,50 @@ struct WindowContentFrameMetricsTests {
 
         let demand = CoreTextMetalRenderer.atlasSlotDemand(
             frameState: frameState,
-            metadata: metadata,
             preparedSurfaces: [preparedSurface(leftSurface), preparedSurface(rightSurface)]
         )
 
-        // Two rows, an inline annotation, two line numbers, one text sign and one separator, plus slack. Diagnostic shapes do not use atlas slots.
-        #expect(demand == 2 + 1 + 2 + 1 + 1 + 32)
+        // Two rows, an inline annotation, two line numbers and one text sign, plus slack.
+        #expect(demand == 2 + 1 + 2 + 1 + 32)
+    }
+
+    @Test("Compact duplicate labels keep the distinguishing directory and modified dot")
+    @MainActor func compactFileLabelKeepsDistinguishingDirectory() {
+        let font = CTFontCreateWithName("Menlo" as CFString, 13, nil)
+        func reference(_ text: String) -> CTLine {
+            CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        }
+        func glyphs(_ line: CTLine) -> [CGGlyph] {
+            guard let runs = CTLineGetGlyphRuns(line) as NSArray as? [CTRun] else {
+                Issue.record("CoreText line did not contain glyph runs")
+                return []
+            }
+            return runs.flatMap { run -> [CGGlyph] in
+                var result = [CGGlyph](repeating: 0, count: CTRunGetGlyphCount(run))
+                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &result)
+                return result
+            }
+        }
+        // A full parent fits in a wide pane without repeating the basename.
+        let wide = reference("● config.ex  services/platform/api/src")
+        let api = reference("● config.ex  api/src")
+        let web = reference("config.ex  web/src")
+        let width = ceil(CTLineGetTypographicBounds(api, nil, nil, nil))
+        let left = GUIFileIdentity(basename: "config.ex", directory: "services/platform/api/src",
+                                   qualifier: "api/src", isFocused: true, isModified: true, showsLabel: true)
+        let right = GUIFileIdentity(basename: "config.ex", directory: "services/platform/web/src",
+                                    qualifier: "web/src", isFocused: false, showsLabel: true)
+        let external = GUIFileIdentity(basename: "config.ex", directory: "", qualifier: "web/src", isFocused: false)
+        for (identity, expected) in [(left, api), (right, web), (external, web)] {
+            let line = WindowContentRenderer.fileLabelLine(
+                identity, width: width, nameFont: font, directoryFont: font, primary: .white, secondary: .gray
+            )
+            #expect(glyphs(line) == glyphs(expected))
+        }
+        let full = WindowContentRenderer.fileLabelLine(
+            left, width: 1_000, nameFont: font, directoryFont: font, primary: .white, secondary: .gray
+        )
+        #expect(glyphs(full) == glyphs(wide))
     }
 
     @Test("Atlas slot demand ignores retained rows outside the visible pane")

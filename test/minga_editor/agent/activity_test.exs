@@ -23,38 +23,21 @@ defmodule MingaEditor.Agent.ActivityTest do
   end
 
   describe "turn projection" do
-    test "tracks tool and file progress while preserving todos" do
+    test "finish_turn clears the live tool while preserving the plan and the task's last file" do
       todo = %TodoItem{id: "1", description: "Inspect files", status: :in_progress}
-      started_at = ~U[2026-06-23 12:00:00Z]
+      author = Activity.task_author("task-1")
 
       activity =
         Activity.new()
         |> Activity.set_todos([todo])
-        |> Activity.start_turn(started_at)
-        |> Activity.start_tool("call-1", "shell", %{"command" => "mix test"})
-        |> Activity.record_file(nil, "lib/a.ex", "/p/lib/a.ex")
-        |> Activity.record_file(nil, "lib/a.ex", "/p/lib/a.ex")
-        |> Activity.record_file(nil, "lib/b.ex", "/p/lib/b.ex")
-
-      assert activity.todos == [todo]
-      assert activity.started_at == started_at
-      # The card says what the conversation's step says, never the tool's name.
-      assert activity.active_action == "Running `mix test`"
-      assert activity.tool_count == 1
-      assert Activity.file_count(activity) == 2
-    end
-
-    test "finish_turn clears live action but keeps the summary counters" do
-      activity =
-        Activity.new()
         |> Activity.start_tool("call-1", "read_file", %{"path" => "lib/a.ex"})
-        |> Activity.record_file(nil, "lib/a.ex", "/p/lib/a.ex")
+        |> Activity.record_file(author, "lib/a.ex", "/p/lib/a.ex")
         |> Activity.finish_turn()
 
-      assert activity.started_at == nil
+      assert Activity.active_tool_name(activity) == nil
       assert activity.active_action == ""
-      assert activity.tool_count == 1
-      assert Activity.file_count(activity) == 1
+      assert Activity.progress(activity) == {1, 1}
+      assert Activity.current_file(activity, author) == {"/p/lib/a.ex", "lib/a.ex"}
     end
 
     test "restored concurrent calls with the same name retire separately" do
@@ -91,7 +74,7 @@ defmodule MingaEditor.Agent.ActivityTest do
             {:plan, running, running},
             {:approval_waiting, running, running}
           ] do
-        assert strip_time(Activity.apply_status(from, status)) == strip_time(expected),
+        assert Activity.apply_status(from, status) == expected,
                "#{status} from #{inspect(from.active_action)}"
       end
     end
@@ -103,6 +86,4 @@ defmodule MingaEditor.Agent.ActivityTest do
       assert next.tool_count == 0
     end
   end
-
-  defp strip_time(activity), do: %{activity | started_at: activity.started_at && :set}
 end

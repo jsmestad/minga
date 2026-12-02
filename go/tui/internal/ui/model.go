@@ -545,18 +545,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if (hit.claimed || (press && (click.Button == tea.MouseLeft || click.Button == tea.MouseRight))) && hit.publicationChanged() {
 			break // The press could belong to either side of the terminal write.
 		}
-		if hit.claimed && !hit.maskedGit && !hit.sidebarModal && hit.sidebarOverlay.surfaceID == 0 {
+		if hit.claimed && !hit.maskedGit && !hit.sidebarModal {
 			if hit.fileTreeRow != nil {
 				m.mouseDrag = hit.fileTreeRow.dragOrigin()
 			}
 			if hit.packet != nil {
 				m.send(hit.packet)
-			}
-			break
-		}
-		if hit.sidebarOverlay.surfaceID != 0 {
-			if packet := m.sidebarOverlayMousePacket(hit.sidebarOverlay, msg); packet != nil {
-				m.send(packet)
 			}
 			break
 		}
@@ -991,19 +985,8 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		if col >= textWidth {
 			continue
 		}
-		x := int(window.Geometry.TextRect.Col) + col
-		if body := m.layout.body; body.X > 0 {
-			if width <= gutterRenderWidth(gutter) {
-				continue
-			}
-			if placement, ok := m.semanticWindowPlacement(window); ok {
-				x += body.X + placement.col - placement.wireCol
-			}
-			if x < body.X || x >= body.X+body.Width {
-				continue
-			}
-		}
-		y := m.layout.grid.Y + int(window.Geometry.TextRect.Row) + (row - start)
+		x := m.layout.body.X + int(window.Geometry.TextRect.Col) + col
+		y := m.layout.body.Y + int(window.Geometry.TextRect.Row) + (row - start)
 		if y < m.layout.body.Y || y >= m.layout.body.Y+m.layout.body.Height {
 			continue
 		}
@@ -1929,6 +1912,10 @@ func mergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowConte
 	if delta.AccessibilitySet {
 		window.AccessibilityGeneration = delta.AccessibilityGeneration
 		window.AccessibilitySet = true
+	}
+	if delta.FileIdentitySet {
+		window.FileIdentity = delta.FileIdentity
+		window.FileIdentitySet = true
 	}
 	rowsChanged := delta.Rows != nil || delta.RowSplicesSet
 	if !rowsChanged {

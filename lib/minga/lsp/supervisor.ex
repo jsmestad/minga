@@ -18,6 +18,7 @@ defmodule Minga.LSP.Supervisor do
 
   use DynamicSupervisor
 
+  alias Minga.Events
   alias Minga.LSP.Client
   alias Minga.LSP.ServerRegistry
 
@@ -226,6 +227,13 @@ defmodule Minga.LSP.Supervisor do
           Minga.Log.error(
             :lsp,
             "Failed to start LSP client #{server_config.name}: #{inspect(reason)}"
+          )
+
+          Events.LspStatusEvent.publish(
+            {server_config.name, root_path},
+            :crashed,
+            Keyword.get(opts, :events_registry, Events.default_registry()),
+            {:start_failed, reason}
           )
 
           {:error, reason}

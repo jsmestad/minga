@@ -131,7 +131,7 @@ func (m Model) localMouse(msg tea.MouseMsg) (Model, bool) {
 		return m, true
 	}
 	panel, ok := m.bottomPanel()
-	if !ok || !panel.Visible || !m.mouseInBottomPanel(mouse.Y) {
+	if !ok || !panel.Visible || !m.mouseInBottomPanel(mouse.X, mouse.Y) {
 		return m, false
 	}
 	if mouse.Button == tea.MouseWheelUp {
@@ -271,14 +271,11 @@ func (m Model) mouseInHoverPopup(x int, y int) bool {
 	return ok && rect.Contains(x, y)
 }
 
-func (m Model) mouseInBottomPanel(y int) bool {
-	// The bottom panel is composited at its BEAM placement rect now (#2281), not
-	// footer-appended, so its on-screen band comes from the placement, not from a
-	// footer line count. Use the placement rect's row span when present; fall back
-	// to the locally computed panel height when no placement was emitted (older
-	// BEAM) so frontend scroll still works.
+func (m Model) mouseInBottomPanel(x, y int) bool {
+	// The placed band can start beside a sidebar or occupy less than the
+	// fitted grid. Only the band itself receives Messages scrollback.
 	if rect, ok := m.surfaceScreenRect(surfaceIDBottomPanel); ok {
-		return y >= rect.Y && y < rect.Y+rect.Height
+		return rect.Contains(x, y)
 	}
 	panel, ok := m.bottomPanel()
 	if !ok || !panel.Visible {
@@ -580,7 +577,6 @@ type presentedMouseClick struct {
 	maskedGit      bool
 	openSidebarHit bool // The published sidebar was not covered by a modal.
 	sidebarModal   bool
-	sidebarOverlay sidebarOverlayHit
 	fileTreeRow    *fileTreeRowHit
 	epoch          *atomic.Uint64
 	observedEpoch  uint64
@@ -631,7 +627,8 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	diagnostics, diagnosticsStamp := m.presentedDiagnosticsHandler(layers)
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
-	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil {
+	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
+	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -658,10 +655,19 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 				return nil
 			}
 		}
-		if ok && click.Button == tea.MouseLeft {
-			if hover != nil {
-				hover(click)
+		if ok && click.Button == tea.MouseLeft && hover != nil {
+			hover(click)
+		}
+		// An uncovered label owns this press ahead of Diagnostics' outside
+		// dismissal. The exact focus action blurs the drawer without closing it.
+		if ok && !claim.claimed && windowLabel != nil {
+			if packet, hit := windowLabel(click); hit {
+				claim.claimed = true
+				claim.packet = packet
+				return nil
 			}
+		}
+		if ok && click.Button == tea.MouseLeft {
 			if !claim.claimed && diagnostics != nil {
 				diagnostics(click)
 			}
@@ -687,7 +693,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ sidebarStamp
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ sidebarStamp ^ labelStamp
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
@@ -695,7 +701,7 @@ func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) 
 	if !ok || winner.surfaceID != surfaceIDHoverPopup {
 		return nil
 	}
-	gridY, hoverZ := m.layout.grid.Y, winner.order+2
+	grid, hoverZ := m.layout.grid, winner.order+2
 	return func(msg tea.MouseMsg) []byte {
 		mouse := msg.Mouse()
 		delta, horizontal := wheelScroll(mouse)
@@ -716,7 +722,8 @@ func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) 
 		if delta > 0 {
 			button = 0x41
 		}
-		return protocol.EncodeMouseEvent(int16(mouse.Y-gridY), int16(mouse.X), button, keyModToProtocol(mouse.Mod), protocol.MousePress, 1)
+		col, row := grid.Translate(mouse.X, mouse.Y)
+		return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), protocol.MousePress, 1)
 	}
 }
 
@@ -788,7 +795,7 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 		}
 	}
 	// Do not capture Model: its maps may already hold the next commit.
-	gridY, drawer := m.layout.grid.Y, m.layout.drawer
+	grid, drawer := m.layout.grid, m.layout.drawer
 	return func(click tea.MouseClickMsg) ([]byte, bool) {
 		layerZ := 1 // Main body content.
 		switch {
@@ -811,7 +818,8 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 				continue
 			}
 			if hit.head.Unit != 0 {
-				return protocol.EncodeGUIReviewRibbonAct(hit.window, hit.revision, hit.head, uint16(click.Y-gridY), uint16(click.X)), true
+				col, row := grid.Translate(click.X, click.Y)
+				return protocol.EncodeGUIReviewRibbonAct(hit.window, hit.revision, hit.head, uint16(row), uint16(col)), true
 			}
 			if hit.authored {
 				if click.Button == tea.MouseRight {
@@ -858,35 +866,6 @@ type fileTreeRowHit struct {
 	directory  bool
 }
 
-type sidebarOverlayHit struct {
-	surfaceID uint16
-	box       uiRect
-}
-
-// The painted overlay owns the press, but raw coordinates can only be sent
-// when the current BEAM placement can still route them to that surface.
-func (m Model) sidebarOverlayMousePacket(hit sidebarOverlayHit, msg tea.MouseMsg) []byte {
-	if m.actMenu().Visible == 1 || m.pickerVisible() || m.whichKeyVisible() {
-		return nil // A pending modal can no longer route this raw press to the painted overlay.
-	}
-	winner, visible := m.overlayWinner()
-	if !visible || winner.surfaceID != hit.surfaceID {
-		return nil
-	}
-	box, ok := m.surfaceScreenRect(hit.surfaceID)
-	if !ok || box != hit.box {
-		return nil
-	}
-	mouse := msg.Mouse()
-	if mouse.Button == tea.MouseLeft && hit.surfaceID != surfaceIDHoverPopup {
-		if packet, handled := m.overlayMousePacket(msg); handled {
-			return packet
-		}
-	}
-	col, row := m.layout.grid.Translate(mouse.X, mouse.Y)
-	return mouseGridPacket(msg, row, col)
-}
-
 var sidebarHitSeed = maphash.MakeSeed()
 
 // Capture only scanned tree rows, not the potentially much larger tree. The
@@ -897,14 +876,7 @@ func (m Model) presentedSidebarHandler(layers []*lipgloss.Layer) (func(tea.Mouse
 		return nil, 0
 	}
 	modal := m.pickerVisible() || m.whichKeyVisible()
-	var overlay sidebarOverlayHit
-	if !modal {
-		if winner, ok := m.overlayWinner(); ok {
-			rect, _ := m.surfaceScreenRect(winner.surfaceID)
-			overlay = sidebarOverlayHit{surfaceID: winner.surfaceID, box: rect}
-		}
-	}
-	stamp := maphash.Comparable(sidebarHitSeed, box) ^ maphash.Comparable(sidebarHitSeed, overlay)
+	stamp := maphash.Comparable(sidebarHitSeed, box)
 	var rows []fileTreeRowHit
 	type emptyAction struct {
 		box     uiRect
@@ -957,16 +929,10 @@ func (m Model) presentedSidebarHandler(layers []*lipgloss.Layer) (func(tea.Mouse
 			claim.sidebarModal = press
 			return // Update still runs its picker and which-key routes for modal presses.
 		}
-		if overlay.box.Contains(mouse.X, mouse.Y) {
-			if press {
-				claim.sidebarOverlay = overlay
-			}
-			return
-		}
 		for _, layer := range layers {
 			rect := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
 			if rect.Contains(mouse.X, mouse.Y) {
-				return // Paint outside the authored overlay rect has no raw target.
+				return // Paint over the sidebar has no raw target.
 			}
 		}
 		for i := range rows {

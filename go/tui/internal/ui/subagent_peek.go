@@ -270,13 +270,9 @@ func (m Model) parentAgentBody() uiRect {
 }
 
 func (m Model) peekBodyRect(rect generated.Rect) uiRect {
-	col, width := m.semanticBodyColumns(int(rect.Col), int(rect.Width))
-	row := int(rect.Row)
-	return uiRect{
-		X: col, Y: row,
-		Width:  max(min(width, m.layout.body.Width-col), 0),
-		Height: max(min(int(rect.Height), m.bodyHeight()-row), 0),
-	}
+	col, row := int(rect.Col), int(rect.Row)
+	screen := m.layout.body.screenRect(rect)
+	return uiRect{X: col, Y: row, Width: screen.Width, Height: screen.Height}
 }
 
 func (m Model) renderAgentPeekSplit(chat protocol.AgentChat, pane generated.SubagentPeekPane) []string {
@@ -453,11 +449,9 @@ func (m *Model) scrollSubagentPeek(msg tea.MouseMsg, rows int) bool {
 	if len(panes) == 0 {
 		return false
 	}
-	r := panes[0].PeekRect
-	col, _ := m.semanticBodyColumns(int(r.Col), int(r.Width))
-	x, y := m.layout.body.Translate(msg.Mouse().X, msg.Mouse().Y)
-	x, y = x-col, y-int(r.Row)
-	if x < 0 || x >= int(r.Width) || y < 0 || y >= int(r.Height) {
+	box := m.layout.body.screenRect(panes[0].PeekRect)
+	mouse := msg.Mouse()
+	if !box.Contains(mouse.X, mouse.Y) {
 		return false
 	}
 	for _, detail := range [...]struct {
@@ -465,11 +459,11 @@ func (m *Model) scrollSubagentPeek(msg tea.MouseMsg, rows int) bool {
 		offset     *int
 		rows       int
 	}{
-		{peekBriefScrollZone, panes[0].Brief, &m.peekBriefOffset, max(int(r.Height)/3-4, 1)},
-		{peekResultScrollZone, panes[0].Result, &m.peekResultOffset, max(int(r.Height)/4, 1)},
+		{peekBriefScrollZone, panes[0].Brief, &m.peekBriefOffset, max(box.Height/3-4, 1)},
+		{peekResultScrollZone, panes[0].Result, &m.peekResultOffset, max(box.Height/4, 1)},
 	} {
 		if m.zones != nil && m.zones.Get(detail.zone).InBounds(msg) {
-			last := max(len(wrapText(detail.body, int(r.Width)))-detail.rows, 0)
+			last := max(len(wrapText(detail.body, box.Width))-detail.rows, 0)
 			*detail.offset = min(max(*detail.offset+rows, 0), last)
 			return true
 		}

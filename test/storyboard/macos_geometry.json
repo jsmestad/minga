@@ -1,39 +1,29 @@
 {
-  "about": "The editor grid the macOS frontend reports at each storyboard window size, with its default chrome. The macOS storyboard renderer checks its own row fit (GridFit) against these numbers and fails with the measured grid when they differ. See docs/design/storyboard.md, \"Renders and baselines\". `chrome_grid` maps the grid-changing chrome open at a scenario's reached frame, joined with \"+\" (for example \"tasks_drawer+minibuffer\"), to the grid the window reports then; `cols` defaults to the window's columns. The project home (`empty_state`) draws no tab bar or breadcrumb, so its grid is larger.",
+  "about": "The editor grid the macOS frontend reports at each storyboard window size, with its default chrome. The macOS storyboard renderer checks its own row fit (GridFit) against these numbers and fails with the measured grid when they differ. See docs/design/storyboard.md, \"Renders and baselines\". `chrome_grid` maps the grid-changing chrome open at a scenario's reached frame, joined with \"+\" (for example \"tasks_drawer+minibuffer\"), to the grid the window reports then; `cols` defaults to the window's columns. The project home (`empty_state`) has a wider grid than the file editor.",
   "prompt_note": "A prompt fit records the measured aperture columns and the number of rows the BEAM uses, up to eight. PreviewHost checks that the aperture can accommodate that many rows.",
   "windows": [
     {
       "width": 1440,
       "height": 900,
       "cols": 181,
-      "rows": 43,
+      "rows": 45,
       "chrome_grid": {
         "file_tree": {
           "cols": 149,
-          "rows": 43
+          "rows": 45
         },
         "git_status": {
           "cols": 149,
-          "rows": 43
+          "rows": 45
         },
         "agent_chat": {
           "cols": 183,
           "rows": 44,
           "prompt": {"cols": 177, "rows": 8}
         },
-        "agent_chat+agent_activity": {
-          "cols": 183,
-          "rows": 42,
-          "prompt": {"cols": 177, "rows": 8}
-        },
         "agent_chat+subagent_peek": {
           "cols": 183,
-          "rows": 43,
-          "prompt": {"cols": 84, "rows": 8}
-        },
-        "agent_chat+subagent_peek+agent_activity": {
-          "cols": 183,
-          "rows": 43,
+          "rows": 45,
           "prompt": {"cols": 84, "rows": 8}
         },
         "empty_state": {
@@ -44,7 +34,7 @@
           "rows": 45
         },
         "minibuffer": {
-          "rows": 39
+          "rows": 40
         },
         "task_review": {
           "rows": 45
@@ -52,28 +42,19 @@
         "minibuffer+task_review": {
           "rows": 40
         },
-        "agent_activity+task_review": {
-          "rows": 43
-        },
-        "minibuffer+agent_activity+task_review": {
-          "rows": 39
-        },
         "tasks_drawer": {
-          "rows": 31
+          "rows": 32
         },
         "diagnostics_drawer": {
-          "rows": 31
+          "rows": 32
         },
-        "tasks_drawer+agent_activity": {
-          "rows": 31
-        },
-        "tasks_drawer+agent_chat+agent_activity": {
+        "tasks_drawer+agent_chat": {
           "cols": 183,
-          "rows": 30,
+          "rows": 31,
           "prompt": {"cols": 177, "rows": 8}
         },
         "tasks_drawer+minibuffer": {
-          "rows": 26
+          "rows": 28
         }
       }
     },
@@ -81,7 +62,7 @@
       "width": 480,
       "height": 800,
       "cols": 58,
-      "rows": 38
+      "rows": 40
     }
   ]
 }

@@ -132,10 +132,6 @@ func chromeFrameScenarios() []chromeFrameScenario {
 		{"tabs", func(m Model) []string {
 			return one(m.renderTabs(protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Label: "main.go", Active: true, Dirty: true}, {ID: 2, Label: "render_chrome.go"}, {ID: 3, Label: "Untitled-1", Ephemeral: true}}}, m.width))
 		}},
-		{"breadcrumb", func(m Model) []string {
-			m.chrome[generated.OPGuiGitStatus] = protocol.ChromePayload{Opcode: generated.OPGuiGitStatus, Git: protocol.GitStatus{Branch: "main", Ahead: 1, Entries: []protocol.GitStatusEntry{{Path: "a.go"}}}}
-			return one(m.renderBreadcrumb(protocol.Breadcrumb{Segments: []string{"go", "tui", "render_chrome.go"}}, m.width))
-		}},
 		{"git_status_panel", func(m Model) []string {
 			git := protocol.GitStatus{Branch: "main", Entries: []protocol.GitStatusEntry{{Section: 0, Path: "lib/a.ex"}, {Section: 1, Path: "lib/b.ex"}, {Section: 2, Path: "new.txt"}}}
 			style := m.panelStyle()
@@ -174,7 +170,7 @@ func chromeFrameScenarios() []chromeFrameScenario {
 		}},
 		{"bottom_panel", func(m Model) []string {
 			m.bottomPanelScrollback = 2
-			return m.renderBottomPanel(protocol.BottomPanel{Visible: true, HeightPercent: 30, Messages: []protocol.PanelMessage{{ID: 1, Level: 1, Text: "LSP: elixir-ls connected"}, {ID: 2, Level: 3, Text: "format failed"}}})
+			return m.renderBottomPanel(protocol.BottomPanel{Visible: true, HeightPercent: 30, Messages: []protocol.PanelMessage{{ID: 1, Level: 1, Text: "LSP: elixir-ls connected"}, {ID: 2, Level: 3, Text: "format failed"}}}, m.width)
 		}},
 		{"observatory", func(m Model) []string {
 			return m.renderObservatory(protocol.Observatory{Visible: true, Count: 2, Nodes: []protocol.ObservatoryNode{{PID: "<0.1.0>", Name: "Minga.Supervisor"}, {PID: "<0.2.0>", Name: "Minga.Buffer", Depth: 2}}})

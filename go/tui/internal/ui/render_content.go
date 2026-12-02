@@ -71,6 +71,18 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			continue
 		}
 		hasGeometry = true
+		if label := m.windowLabelRect(window); label.Width > 0 {
+			// Align the ink to the committed text column. The whole reserved row
+			// (including this gutter-width inset) remains a focus target.
+			col := max(label.X, m.layout.grid.X+int(window.Geometry.TextRect.Col))
+			width := label.Width - (col - label.X)
+			if width > 0 {
+				row := label.Y - m.layout.body.Y
+				line := m.renderWindowLabel(window.FileIdentity, width)
+				segmentsByRow[row] = append(segmentsByRow[row], semanticLineSegment{col: col - m.layout.body.X, text: line})
+				maxRow = max(maxRow, row+1)
+			}
+		}
 		rendered := m.renderWindowRowsWithHits(window, m.layout.body.X+placement.col, m.layout.body.Y+placement.row, gutterHits)
 		for rowOffset, line := range rendered {
 			row := placement.row + rowOffset
@@ -102,11 +114,10 @@ type semanticLineSegment struct {
 }
 
 type semanticWindowPlacement struct {
-	row     int
-	col     int
-	wireCol int
-	width   int
-	height  int
+	row    int
+	col    int
+	width  int
+	height int
 }
 
 func composeSemanticLine(segments []semanticLineSegment) string {
@@ -123,8 +134,6 @@ func composeSemanticLine(segments []semanticLineSegment) string {
 	return builder.String()
 }
 
-// Pane rectangles use primary-grid columns. Translate them before composing
-// their rows beside the local sidebar.
 func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticWindowPlacement, bool) {
 	if !window.GeometrySet {
 		return semanticWindowPlacement{}, false
@@ -136,28 +145,9 @@ func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticW
 	if rect == (protocol.Rect{}) {
 		return semanticWindowPlacement{}, false
 	}
-	wireCol := int(rect.Col)
-	col, width := m.semanticBodyColumns(wireCol, int(rect.Width))
-	return semanticWindowPlacement{
-		row:     int(rect.Row),
-		col:     col,
-		wireCol: wireCol,
-		width:   width,
-		height:  int(rect.Height),
-	}, true
-}
-
-func (m Model) semanticBodyColumns(col, width int) (int, int) {
-	left := m.layout.body.X
-	if col >= left {
-		return col - left, width
-	}
-	// Keep the local offset of a pane that starts behind the sidebar. Where
-	// it fits, stop at the authored edge so it cannot push the next pane.
-	if width > left {
-		width -= left
-	}
-	return col, width
+	screen := m.layout.body.screenRect(rect)
+	row, col := int(rect.Row), int(rect.Col)
+	return semanticWindowPlacement{row: row, col: col, width: screen.Width, height: screen.Height}, true
 }
 
 func (m Model) leftChromeWidth(sidebar *protocol.Sidebar, hasMetadata bool) int {
@@ -277,11 +267,11 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		cursor.row = uint32(store.shownLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
+	if width == 0 || height == 0 {
+		return nil
+	}
 	sourceStart := m.presentationSourceStart(window, height)
 	width, margin, sb := m.windowRowComposition(window, width, height, sourceStart)
-	gutterWidth := gutterRenderWidth(gutter)
-	hasSidebar := m.layout.body.X > 0
-	clipGutter := hasSidebar && gutterWidth >= width
 	blankMargin, marginPrefix := "", ""
 	if margin > 0 && !sb.active {
 		blankMargin = lipgloss.NewStyle().Background(m.editorBackground()).Render(strings.Repeat(" ", margin))
@@ -297,10 +287,6 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	// returned when it is byte-identical to a fresh compose (AC 4). The cache is
 	// a pointer field, so this value-receiver method still mutates its counters.
 	context := m.windowContextFingerprint(window, width, gutter, hasGutter)
-	if clipGutter {
-		// Do not reuse an unclipped row of the same width after the sidebar opens.
-		context = ^context
-	}
 	// The cache map is rebuilt fresh each frame: the builder reads hits from the
 	// prior map and writes every row it touches (hit or miss) into a new map,
 	// committed at the end. This keeps the window's map at the rendered row count
@@ -316,6 +302,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 	}
 	contentWidth := windowTextWidth(width, gutter)
+	gutterWidth := gutterRenderWidth(gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
 	resident := m.windowResident(window)
 	// sourceStart and overscanBefore are visible ranks; each painted row also carries its store index.
@@ -344,22 +331,20 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			}
 			// During a fold reveal each target names the row painted here, so a press acts on the row the user saw.
 			if gutterHits != nil {
-				if twist.ink != 0 && (!hasSidebar || gutterWidth <= width) {
+				if twist.ink != 0 {
 					*gutterHits = append(*gutterHits, gutterActHit{
 						x: x + gutterWidth - 1, y: y + rowIndex, glyph: gutterTwistVariant(twist.ink).Token().Glyph,
 						window: window.ID, revision: gutter.Authorship.Revision, head: twist.head, authored: true,
 					})
 				}
-				foldCol := gutterFoldCell(gutter)
-				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" &&
-					(!hasSidebar || foldCol < width) {
+				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" {
 					// An open fold off the cursor row keeps its click target on the blank cell its mark leaves.
 					glyph := gutterFoldMark(entry, cursor)
 					if glyph == "" {
 						glyph = " "
 					}
 					*gutterHits = append(*gutterHits, gutterActHit{
-						x: x + foldCol, y: y + rowIndex, glyph: glyph,
+						x: x + gutterFoldCell(gutter), y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
 					})
 				}
@@ -411,18 +396,13 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
 		}
 
-		var line string
-		if clipGutter {
-			line = fitStyled(gutterText, width)
+		var content string
+		if hasRow {
+			content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover, diagnostic)
 		} else {
-			var content string
-			if hasRow {
-				content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover, diagnostic)
-			} else {
-				content = m.renderTildeRow(contentWidth, cursorline, cursorlineBG)
-			}
-			line = lipgloss.JoinHorizontal(lipgloss.Top, gutterText, content)
+			content = m.renderTildeRow(contentWidth, cursorline, cursorlineBG)
 		}
+		line := lipgloss.JoinHorizontal(lipgloss.Top, gutterText, content)
 		if cacheable {
 			m.lineCache.misses++
 			m.renderWork.rowsComposed++
@@ -604,15 +584,9 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 func (m Model) windowRenderDimensions(window protocol.WindowContent, hasGutter bool, gutter protocol.Gutter) (width int, height int) {
 	height = m.windowVisibleRowCount(window)
 	availableRows := m.bodyHeight()
-	width = m.width
+	width = m.layout.body.Width
 	if placement, ok := m.semanticWindowPlacement(window); ok {
-		if placement.width > 0 {
-			width = placement.width
-		}
-		if placement.height > 0 {
-			availableRows = max(availableRows-placement.row, 0)
-			height = placement.height
-		}
+		return placement.width, placement.height
 	} else if window.GeometrySet && window.Geometry.ViewportRows > 0 {
 		height = int(window.Geometry.ViewportRows)
 	} else if hasGutter && gutter.ContentHeight > 0 {
@@ -1090,27 +1064,27 @@ func (m Model) withSplitSeparators(lines []string) []string {
 	if splits.Color != 0 {
 		style = style.Foreground(lipgloss.Color(fmt.Sprintf("#%06X", splits.Color)))
 	}
+	verticalCell, horizontalCell := style.Render("│"), style.Render("─")
 	for _, vertical := range splits.Verticals {
 		startRow, endRow := int(vertical.StartRow), int(vertical.EndRow)
-		col := int(vertical.Col) - m.layout.body.X
-		if col < 0 {
+		col := int(vertical.Col)
+		if col >= m.layout.body.Width {
 			continue
 		}
 		for row := max(startRow, 0); row <= endRow && row < len(out); row++ {
 			out[row] = extendVisibleWidth(out[row], col+1)
-			out[row] = replaceVisibleCell(out[row], col, style.Render("│"))
+			out[row] = replaceVisibleCell(out[row], col, verticalCell)
 		}
 	}
 	for _, horizontal := range splits.Horizontals {
-		row, col := int(horizontal.Row), int(horizontal.Col)-m.layout.body.X
-		if row >= len(out) {
+		row, col := int(horizontal.Row), int(horizontal.Col)
+		if row >= len(out) || col >= m.layout.body.Width {
 			continue
 		}
-		text := horizontalSeparatorText(int(horizontal.Width), horizontal.Filename)
-		for offset, part := range splitGraphemes(text) {
-			partWidth := max(displayWidth(part), 1)
-			out[row] = extendVisibleWidth(out[row], col+offset+partWidth)
-			out[row] = replaceVisibleCell(out[row], col+offset, style.Render(part))
+		end := min(col+int(horizontal.Width), m.layout.body.Width)
+		out[row] = extendVisibleWidth(out[row], end)
+		for cell := col; cell < end; cell++ {
+			out[row] = replaceVisibleCell(out[row], cell, horizontalCell)
 		}
 	}
 	return out
@@ -1194,30 +1168,6 @@ func ansiSequenceEnd(value string, start int) int {
 		return len(value)
 	}
 	return min(start+2, len(value))
-}
-
-func horizontalSeparatorText(width int, filename string) string {
-	if width <= 0 {
-		return ""
-	}
-	line := strings.Repeat("─", width)
-	label := strings.TrimSpace(filename)
-	if label == "" || width < 4 {
-		return line
-	}
-	label = "╴" + label + "╶"
-	if displayWidth(label) > width {
-		label = fit(label, width)
-	}
-	start := max((width-displayWidth(label))/2, 0)
-	parts := splitGraphemes(line)
-	for offset, part := range splitGraphemes(label) {
-		if start+offset >= len(parts) {
-			break
-		}
-		parts[start+offset] = part
-	}
-	return strings.Join(parts, "")
 }
 
 func splitGraphemes(value string) []string {

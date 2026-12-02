@@ -13,7 +13,7 @@ defmodule MingaEditor.RenderModel.UI.BuilderTest do
       assert function_exported?(Builder, :build_ui, 1)
     end
 
-    test "returns a UI struct with theme, breadcrumb, and notifications populated" do
+    test "returns a UI struct with theme, notifications, search and Git status populated" do
       ctx = build_minimal_context()
       {ui, _ctx} = Builder.build_ui(ctx)
 
@@ -21,8 +21,6 @@ defmodule MingaEditor.RenderModel.UI.BuilderTest do
       assert %Minga.RenderModel.UI.Theme{} = ui.theme
       assert ui.theme.name == ctx.intent.frame.theme.name
       assert is_list(ui.theme.color_slots)
-      assert %Minga.RenderModel.UI.Breadcrumb{} = ui.breadcrumb
-      assert ui.breadcrumb.segments == []
       assert %Minga.RenderModel.UI.Notifications{} = ui.notifications
       assert ui.notifications.items == []
       assert %Minga.RenderModel.UI.SearchState{} = ui.search_state

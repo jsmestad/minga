@@ -28,11 +28,8 @@ env:
       && '' || '--quarantine-native-tooltip' }}
 
 jobs:
-  # A push the merge queue fast-forwarded main to lands only commits whose merge_group run already passed every job here
-  # and recorded their storyboard renders, so main's run skips the suite and keeps the docs deploy and the dependency
-  # cache main saves for every branch. Every other push (an admin bypass, a direct push, a .tool-versions, mix.exs or
-  # mix.lock change, or one this job cannot judge) runs it all. Skipped on other events; each root job runs unless this reports
-  # tested=true, so a failure here is a full run.
+  # Reuse the merge queue's positive CI gate and Storyboard baseline for each exact commit in the push.
+  # Any unproved push runs the full suite on main. Docs deploy and the dependency cache also run on queue-tested pushes.
   queue-tested:
     name: Detect a merge-queue-tested push
     if: github.event_name == 'push'
@@ -42,7 +39,8 @@ jobs:
       contents: read
       actions: read
     outputs:
-      tested: ${{ steps.detect.outputs.tested }}
+      tested: ${{ steps.detect.outcome == 'success' && steps.detect.outputs.tested || 'false' }}
+      run_attempt: ${{ steps.detect.outputs.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,8 +56,9 @@ jobs:
         run: |
           python3 scripts/queue_tested_push.py --repo "$GITHUB_REPOSITORY" --before "$BEFORE_SHA" --head "$GITHUB_SHA" \
             --github-output "$GITHUB_OUTPUT"
+          printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-  # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
+  # Classify the revision CI actually tests. An unproved push exercises the full integrated tree.
   changes:
     name: Detect affected jobs
     needs: queue-tested
@@ -69,6 +68,7 @@ jobs:
       contents: read
     outputs:
       native_detection: ${{ steps.classify.outcome }}
+      full_suite: ${{ steps.classify.outputs.full_suite }}
       swift: ${{ steps.classify.outputs.swift }}
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       macos_render: ${{ steps.classify.outputs.macos_render }}
@@ -87,7 +87,6 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           python3 - <<'PY'
@@ -284,10 +283,7 @@ jobs:
               if not commit_exists(base):
                   raise SystemExit(f"Merge group base {base!r} is not in this checkout")
               changed = changed_paths(base)
-          elif event == "push":
-              before = os.environ["BEFORE_SHA"]
-              changed = changed_paths(before) if commit_exists(before) else None
-          elif event == "schedule":
+          elif event in ("push", "schedule"):
               changed = None
           else:
               raise SystemExit(f"Unsupported CI event: {event}")
@@ -295,12 +291,14 @@ jobs:
           def required(patterns):
               return changed is None or affected(changed, patterns)
 
+          # Re-enable the dedicated Swift benchmarks after the Spine migration (#4027).
+          swift_performance_enabled = False
           recovery = required(RECOVERY)
           decisions = {
-              # Keep native correctness on every commit that lands on main; only the expensive proofs are selective there.
-              # A queued commit gets it in its merge group, because main's run of a queue-tested push skips the suite.
-              "swift": event in ("push", "merge_group") or recovery or required(SWIFT),
-              "swift_performance": required(SWIFT_PERFORMANCE),
+              "full_suite": changed is None,
+              # Queue-tested pushes get native correctness in their merge group.
+              "swift": event == "merge_group" or recovery or required(SWIFT),
+              "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "macos_render": required(STORYBOARD),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
@@ -363,6 +361,9 @@ jobs:
 
       - name: Check development profile isolation
         run: python3 -m unittest discover -s test/scripts -p dev_profile_test.py
+
+      - name: Check the drive server's checkout resolution
+        run: python3 -m unittest discover -s test/scripts -p minga_drive_test.py
 
       - name: Check the merge-queue push detector
         run: python3 -m unittest discover -s test/scripts -p queue_tested_push_test.py
@@ -604,11 +605,20 @@ jobs:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     outputs:
       macos_selected: ${{ steps.macos-selection.outputs.required }}
+      baseline_artifact_id: ${{ steps.baseline.outputs.artifact-id }}
+      baseline_artifact_digest: ${{ steps.baseline.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           # The render diff compares with main's renders for the base revision and judges base...HEAD.
           fetch-depth: 0
+
+      - name: Resolve a compatible baseline for this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
+            --ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}" --require-compatible
 
       - uses: erlef/setup-beam@v1
         with:
@@ -632,15 +642,6 @@ jobs:
       - name: Run the storyboard suite, record transcripts, and draw the TUI frames
         run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
 
-      # The newest renders main has recorded on the base revision's history. Never waits: if main has not recorded the
-      # base revision yet and changed a UI path since the one it uses, macOS draws to be safe.
-      - name: Fetch main's renders for the base revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
-            --ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}"
-
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
       # a macOS transcript differs from the one main's renders were drawn from, or a macOS-only input changed.
       - name: Diff the TUI frames against main's renders
@@ -663,6 +664,15 @@ jobs:
           else
             echo 'required=false' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Pin the baseline used to select native replay
+        id: baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-comparison-baseline-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload transcripts and TUI frames
         uses: actions/upload-artifact@v4
@@ -761,8 +771,7 @@ jobs:
     needs: [queue-tested, changes, storyboard, storyboard-macos]
     if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    # The run that recorded the base revision (the merge queue's or main's) usually finished first; the wait covers the rest.
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -812,8 +821,12 @@ jobs:
           name: storyboard-macos
           path: ${{ runner.temp }}/storyboard/renders
 
-      - name: Fetch main's renders for the base revision
-        run: python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" --ref "$BASE_SHA" --wait 45
+      - name: Verify the pinned baseline used to select native replay
+        env:
+          BASELINE_ID: ${{ needs.storyboard.outputs.baseline_artifact_id }}
+          BASELINE_DIGEST: ${{ needs.storyboard.outputs.baseline_artifact_digest }}
+        run: |
+          python3 design/tools/storyboard/renders.py pinned-baseline --ref "$BASE_SHA" --dest "$RUNNER_TEMP/baseline" --artifact-id "$BASELINE_ID" --digest "$BASELINE_DIGEST"
 
       # The current description, not the one in the event payload, so rerunning this job picks up an edit.
       - name: Read the pull request description
@@ -1089,10 +1102,8 @@ jobs:
 
   test-go-tui:
     name: Test (Go TUI)
-    needs: [queue-tested, test]
-    if: >-
-      ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' &&
-        (github.event_name == 'push' || needs.test.result == 'success') }}
+    needs: queue-tested
+    if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1311,20 +1322,19 @@ jobs:
           # Analysis peaks near the 16 GB of RAM (#3869); the added swap absorbs the excess and the guard counts RAM plus free swap.
           MEMORY_GUARD_MIN_AVAILABLE_MB: "768"
 
-  release-prerequisites:
-    name: Native release prerequisites (${{ matrix.runner }})
+  # Separate jobs keep a selective rerun from masking an unfinished Linux architecture behind a single matrix result.
+  release-prerequisites-linux-x64:
+    name: Native release prerequisites (ubuntu-24.04)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
-    runs-on: ${{ matrix.runner }}
+    if: &release-prerequisites-linux-required ${{ !cancelled() && needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
     # The Linux x86_64 runner also builds package repositories and installs from them in four containers.
     timeout-minutes: 30
-    permissions:
+    permissions: &release-prerequisites-linux-permissions
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    steps:
+    outputs: &release-prerequisites-linux-outputs
+      run_attempt: ${{ steps.record-attempt.outputs.run_attempt }}
+    steps: &release-prerequisites-linux-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -1340,6 +1350,20 @@ jobs:
         run: test/scripts/package_repos_e2e.sh
       - name: Verify Homebrew promotion without publication credentials
         run: python3 -B -m unittest discover -s test/scripts -p '*homebrew*test.py'
+      - name: Record successful native prerequisites
+        id: record-attempt
+        run: &record-ci-attempt |
+          printf 'run_attempt=%s\n' "${GITHUB_RUN_ATTEMPT:?}" >> "$GITHUB_OUTPUT"
+
+  release-prerequisites-linux-arm64:
+    name: Native release prerequisites (ubuntu-24.04-arm)
+    needs: changes
+    if: *release-prerequisites-linux-required
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions: *release-prerequisites-linux-permissions
+    outputs: *release-prerequisites-linux-outputs
+    steps: *release-prerequisites-linux-steps
 
   release-prerequisites-macos:
     # Retain the existing check name; it no longer describes the worker's runner label.
@@ -1420,6 +1444,8 @@ jobs:
     if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     permissions: {}
+    outputs:
+      run_attempt: ${{ steps.release-coverage-attestation.outputs.run_attempt }}
     # Swift and Storyboard aggregate their own lanes; docs deploys only on main.
     needs:
       - queue-tested
@@ -1438,7 +1464,8 @@ jobs:
       - swift-tests
       - swift-integration
       - dialyzer
-      - release-prerequisites
+      - release-prerequisites-linux-x64
+      - release-prerequisites-linux-arm64
       - release-prerequisites-macos
       - tla-models
     steps:
@@ -1456,7 +1483,8 @@ jobs:
           needs.pop("queue-tested", None)
           changes = needs["changes"]
           # Pull requests and merge groups both require the Chrome preview decision.
-          reviewed_change = os.environ["GITHUB_EVENT_NAME"] in ("pull_request", "merge_group")
+          event = os.environ["GITHUB_EVENT_NAME"]
+          reviewed_change = event in ("pull_request", "merge_group")
 
           decisions = changes.get("outputs", {})
           native_valid = decisions.get("native_detection") == "success"
@@ -1464,11 +1492,12 @@ jobs:
           no_release = native_valid and decisions.get("release") == "false"
           # GitHub leaves an empty job output out of `needs`, so a run with no TLA+ model to check has no tla_models key.
           no_tla = native_valid and decisions.get("tla_models", "") == ""
+          linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
               "chrome-preview-gate": not reviewed_change,
               "swift-tests": no_swift,
               "swift-integration": no_swift,
-              "release-prerequisites": no_release,
+              **dict.fromkeys(linux_release_jobs, no_release),
               "release-prerequisites-macos": no_release,
               "tla-models": no_tla,
           }
@@ -1478,11 +1507,48 @@ jobs:
               if details.get("result") != "success"
               and not (details.get("result") == "skipped" and skippable.get(job, False))
           }
+          if not no_release and event in ("push", "merge_group"):
+              attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+              for job in linux_release_jobs:
+                  if needs[job].get("outputs", {}).get("run_attempt") != attempt:
+                      failed.setdefault(job, "missing success for this attempt. Select Re-run all jobs.")
           if not needs or failed:
               print(f"CI gate failed: {json.dumps(failed, sort_keys=True)}")
               sys.exit(1)
           print("Every substantive CI job succeeded.")
           PY
+
+      # The queue detector looks for this exact step name in GitHub's jobs API.
+      - name: Attest CI gate for release coverage
+        id: release-coverage-attestation
+        run: *record-ci-attempt
+
+  # A selective rerun can inherit successful dependencies and their outputs from an earlier attempt.
+  release-coverage:
+    name: Release coverage
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected }}
+    needs: [queue-tested, changes, ci-gate]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require queue proof or full CI on main
+        env:
+          QUEUE_RESULT: ${{ needs.queue-tested.result }}
+          QUEUE_TESTED: ${{ needs.queue-tested.outputs.tested }}
+          QUEUE_ATTEMPT: ${{ needs.queue-tested.outputs.run_attempt }}
+          CI_GATE_RESULT: ${{ needs.ci-gate.result }}
+          CI_GATE_ATTEMPT: ${{ needs.ci-gate.outputs.run_attempt }}
+          FULL_SUITE: ${{ needs.changes.outputs.full_suite }}
+        run: |
+          : "${GITHUB_RUN_ATTEMPT:?}"
+          if [[ "$QUEUE_RESULT" == success && "$QUEUE_TESTED" == true && "$QUEUE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Merge queue CI covered every pushed commit."
+          elif [[ "$CI_GATE_RESULT" == success && "$FULL_SUITE" == true && "$CI_GATE_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Full main CI covered the pushed revision."
+          else
+            echo "::error::This attempt needs merge queue proof or a passing full CI run. Fix any failing checks and select Re-run all jobs."
+            exit 1
+          fi
 
   # Every branch restores this cache from main's scope, and a merge queue run's cache is scoped to its temporary branch.
   # A queue-tested push skips the job that saves it, so this saves it when the push changed its key (mix.exs, config).

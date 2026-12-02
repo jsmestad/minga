@@ -740,7 +740,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     env = %{ctx: ctx, manager: manager, fixture: fixture}
 
     # The first parse, then a cursor move so the window lays out with the wrap setting.
-    events = settle(env, current_sequence(env))
+    events = settle_first_parse(env)
     keys(env, "gg")
     sync_editor(ctx.editor)
     events = events ++ Enum.reverse(collect_available([]))
@@ -1123,6 +1123,23 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     _ = BufferProcess.sync_revision(env.ctx.buffer)
     sync_editor(env.ctx.editor)
     Enum.reverse(collect_available(events))
+  end
+
+  # The first parse can finish before this process subscribed above, and then its publication never reaches this
+  # mailbox. The buffer answers the syntax call only after any earlier publication, so reading it after subscribing
+  # settles the question: either the parse already settled on the current sequence, or its publication arrives later.
+  defp settle_first_parse(env) do
+    sequence = current_sequence(env)
+
+    case completed_sequence(BufferProcess.syntax(env.ctx.buffer)) do
+      parsed when is_integer(parsed) and parsed >= sequence ->
+        _ = BufferProcess.sync_revision(env.ctx.buffer)
+        sync_editor(env.ctx.editor)
+        Enum.reverse(collect_available([{:parse_complete, System.monotonic_time(), parsed}]))
+
+      _not_yet ->
+        settle(env, sequence)
+    end
   end
 
   defp collect_until_parsed(env, sequence, deadline, acc) do

@@ -87,7 +87,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x72), opcodes.OP_GUI_WHICH_KEY);
     try std.testing.expectEqual(@as(u8, 0x73), opcodes.OP_GUI_COMPLETION);
     try std.testing.expectEqual(@as(u8, 0x74), opcodes.OP_GUI_THEME);
-    try std.testing.expectEqual(@as(u8, 0x75), opcodes.OP_GUI_BREADCRUMB);
     try std.testing.expectEqual(@as(u8, 0x76), opcodes.OP_GUI_STATUS_BAR);
     try std.testing.expectEqual(@as(u8, 0x77), opcodes.OP_GUI_PICKER);
     try std.testing.expectEqual(@as(u8, 0x78), opcodes.OP_GUI_AGENT_CHAT);
@@ -111,7 +110,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x85), opcodes.OP_GUI_GIT_STATUS);
     try std.testing.expectEqual(@as(u8, 0x86), opcodes.OP_GUI_AGENT_TRANSCRIPT);
     try std.testing.expectEqual(@as(u8, 0x87), opcodes.OP_GUI_REQUEST);
-    try std.testing.expectEqual(@as(u8, 0x88), opcodes.OP_GUI_AGENT_CONTEXT);
     try std.testing.expectEqual(@as(u8, 0x96), opcodes.OP_GUI_HOVER_ACTION);
     try std.testing.expectEqual(@as(u8, 0x97), opcodes.OP_GUI_CONFIG_STATE);
     try std.testing.expectEqual(@as(u8, 0xAD), opcodes.OP_GUI_MENU_BAR);
@@ -166,9 +164,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x22), opcodes.GUI_ACTION_SPACE_LEADER_CHORD);
     try std.testing.expectEqual(@as(u8, 0x23), opcodes.GUI_ACTION_SPACE_LEADER_RETRACT);
     try std.testing.expectEqual(@as(u8, 0x24), opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH);
-    try std.testing.expectEqual(@as(u8, 0x29), opcodes.GUI_ACTION_AGENT_APPROVE);
-    try std.testing.expectEqual(@as(u8, 0x2A), opcodes.GUI_ACTION_AGENT_REQUEST_CHANGES);
-    try std.testing.expectEqual(@as(u8, 0x2B), opcodes.GUI_ACTION_AGENT_DISMISS);
     try std.testing.expectEqual(@as(u8, 0x2D), opcodes.GUI_ACTION_FILE_TREE_EDIT_CONFIRM);
     try std.testing.expectEqual(@as(u8, 0x2E), opcodes.GUI_ACTION_FILE_TREE_EDIT_CANCEL);
     try std.testing.expectEqual(@as(u8, 0x2F), opcodes.GUI_ACTION_SCROLL_TO_LINE);
@@ -322,7 +317,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_GUI_WHICH_KEY, protocol.OP_GUI_WHICH_KEY);
     try std.testing.expectEqual(opcodes.OP_GUI_COMPLETION, protocol.OP_GUI_COMPLETION);
     try std.testing.expectEqual(opcodes.OP_GUI_THEME, protocol.OP_GUI_THEME);
-    try std.testing.expectEqual(opcodes.OP_GUI_BREADCRUMB, protocol.OP_GUI_BREADCRUMB);
     try std.testing.expectEqual(opcodes.OP_GUI_STATUS_BAR, protocol.OP_GUI_STATUS_BAR);
     try std.testing.expectEqual(opcodes.OP_GUI_PICKER, protocol.OP_GUI_PICKER);
     try std.testing.expectEqual(opcodes.OP_GUI_AGENT_CHAT, protocol.OP_GUI_AGENT_CHAT);
@@ -346,7 +340,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_GUI_GIT_STATUS, protocol.OP_GUI_GIT_STATUS);
     try std.testing.expectEqual(opcodes.OP_GUI_AGENT_TRANSCRIPT, protocol.OP_GUI_AGENT_TRANSCRIPT);
     try std.testing.expectEqual(opcodes.OP_GUI_REQUEST, protocol.OP_GUI_REQUEST);
-    try std.testing.expectEqual(opcodes.OP_GUI_AGENT_CONTEXT, protocol.OP_GUI_AGENT_CONTEXT);
     try std.testing.expectEqual(opcodes.OP_GUI_HOVER_ACTION, protocol.OP_GUI_HOVER_ACTION);
     try std.testing.expectEqual(opcodes.OP_GUI_CONFIG_STATE, protocol.OP_GUI_CONFIG_STATE);
     try std.testing.expectEqual(opcodes.OP_GUI_MENU_BAR, protocol.OP_GUI_MENU_BAR);
@@ -401,9 +394,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_SPACE_LEADER_CHORD, protocol.GUI_ACTION_SPACE_LEADER_CHORD);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SPACE_LEADER_RETRACT, protocol.GUI_ACTION_SPACE_LEADER_RETRACT);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH, protocol.GUI_ACTION_FIND_PASTEBOARD_SEARCH);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_APPROVE, protocol.GUI_ACTION_AGENT_APPROVE);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_REQUEST_CHANGES, protocol.GUI_ACTION_AGENT_REQUEST_CHANGES);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_DISMISS, protocol.GUI_ACTION_AGENT_DISMISS);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FILE_TREE_EDIT_CONFIRM, protocol.GUI_ACTION_FILE_TREE_EDIT_CONFIRM);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FILE_TREE_EDIT_CANCEL, protocol.GUI_ACTION_FILE_TREE_EDIT_CANCEL);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SCROLL_TO_LINE, protocol.GUI_ACTION_SCROLL_TO_LINE);
@@ -558,7 +548,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_GUI_WHICH_KEY")) @compileError("missing OP_GUI_WHICH_KEY");
         if (!@hasDecl(protocol, "OP_GUI_COMPLETION")) @compileError("missing OP_GUI_COMPLETION");
         if (!@hasDecl(protocol, "OP_GUI_THEME")) @compileError("missing OP_GUI_THEME");
-        if (!@hasDecl(protocol, "OP_GUI_BREADCRUMB")) @compileError("missing OP_GUI_BREADCRUMB");
         if (!@hasDecl(protocol, "OP_GUI_STATUS_BAR")) @compileError("missing OP_GUI_STATUS_BAR");
         if (!@hasDecl(protocol, "OP_GUI_PICKER")) @compileError("missing OP_GUI_PICKER");
         if (!@hasDecl(protocol, "OP_GUI_AGENT_CHAT")) @compileError("missing OP_GUI_AGENT_CHAT");
@@ -582,7 +571,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_GUI_GIT_STATUS")) @compileError("missing OP_GUI_GIT_STATUS");
         if (!@hasDecl(protocol, "OP_GUI_AGENT_TRANSCRIPT")) @compileError("missing OP_GUI_AGENT_TRANSCRIPT");
         if (!@hasDecl(protocol, "OP_GUI_REQUEST")) @compileError("missing OP_GUI_REQUEST");
-        if (!@hasDecl(protocol, "OP_GUI_AGENT_CONTEXT")) @compileError("missing OP_GUI_AGENT_CONTEXT");
         if (!@hasDecl(protocol, "OP_GUI_HOVER_ACTION")) @compileError("missing OP_GUI_HOVER_ACTION");
         if (!@hasDecl(protocol, "OP_GUI_CONFIG_STATE")) @compileError("missing OP_GUI_CONFIG_STATE");
         if (!@hasDecl(protocol, "OP_GUI_MENU_BAR")) @compileError("missing OP_GUI_MENU_BAR");
@@ -637,9 +625,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_SPACE_LEADER_CHORD")) @compileError("missing GUI_ACTION_SPACE_LEADER_CHORD");
         if (!@hasDecl(protocol, "GUI_ACTION_SPACE_LEADER_RETRACT")) @compileError("missing GUI_ACTION_SPACE_LEADER_RETRACT");
         if (!@hasDecl(protocol, "GUI_ACTION_FIND_PASTEBOARD_SEARCH")) @compileError("missing GUI_ACTION_FIND_PASTEBOARD_SEARCH");
-        if (!@hasDecl(protocol, "GUI_ACTION_AGENT_APPROVE")) @compileError("missing GUI_ACTION_AGENT_APPROVE");
-        if (!@hasDecl(protocol, "GUI_ACTION_AGENT_REQUEST_CHANGES")) @compileError("missing GUI_ACTION_AGENT_REQUEST_CHANGES");
-        if (!@hasDecl(protocol, "GUI_ACTION_AGENT_DISMISS")) @compileError("missing GUI_ACTION_AGENT_DISMISS");
         if (!@hasDecl(protocol, "GUI_ACTION_FILE_TREE_EDIT_CONFIRM")) @compileError("missing GUI_ACTION_FILE_TREE_EDIT_CONFIRM");
         if (!@hasDecl(protocol, "GUI_ACTION_FILE_TREE_EDIT_CANCEL")) @compileError("missing GUI_ACTION_FILE_TREE_EDIT_CANCEL");
         if (!@hasDecl(protocol, "GUI_ACTION_SCROLL_TO_LINE")) @compileError("missing GUI_ACTION_SCROLL_TO_LINE");
