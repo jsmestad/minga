@@ -1633,7 +1633,7 @@ struct GUIGutterDecoderTests {
         // Entry 2
         appendU32(&entries, 9); entries.append(1); entries.append(0); appendU32(&entries, 14) // foldStart, none, fold end
         // Entry 3
-        appendU32(&entries, 10); entries.append(3); entries.append(4); appendU32(&entries, UInt32.max) // wrapContinuation, diagError, no fold range
+        appendU32(&entries, 10); entries.append(3); entries.append(2); appendU32(&entries, UInt32.max) // wrapContinuation, gitModified, no fold range
         // Entry 4
         appendU32(&entries, 11); entries.append(5); entries.append(9); appendU32(&entries, UInt32.max) // blank, gitRemoved, no fold range
 
@@ -1667,7 +1667,7 @@ struct GUIGutterDecoderTests {
         #expect(decodedEntries[1].displayType == .foldStart)
         #expect(decodedEntries[1].foldEndLine == 14)
         #expect(decodedEntries[2].displayType == .wrapContinuation)
-        #expect(decodedEntries[2].signType == .diagError)
+        #expect(decodedEntries[2].signType == .gitModified)
         #expect(decodedEntries[3].displayType == .blank)
         #expect(decodedEntries[3].signType == .gitRemoved)
     }
@@ -1714,7 +1714,7 @@ struct GUIGutterDecoderTests {
     func decodeResidentGutterTransitions() throws {
         let replacement = try decodeCommand(
             data: residentGutterData(epoch: 7, lineCount: 100, retain: false, overrides: [
-                Wire.GutterEntry(bufLine: 42, displayType: .foldStart, signType: .diagWarning)
+                Wire.GutterEntry(bufLine: 42, displayType: .foldStart, signType: .gitModified)
             ]),
             offset: 0
         ).0
@@ -1728,7 +1728,7 @@ struct GUIGutterDecoderTests {
         #expect(entries[0].displayType == .normal)
         #expect(entries[0].signType == .none)
         #expect(entries[42].displayType == .foldStart)
-        #expect(entries[42].signType == .diagWarning)
+        #expect(entries[42].signType == .gitModified)
 
         let retain = try decodeCommand(
             data: residentGutterData(epoch: 7, lineCount: 100, retain: true),
@@ -1765,6 +1765,50 @@ struct GUIGutterDecoderTests {
                     _ = try decodeCommand(data: data, offset: 0)
                 }
             }
+        }
+    }
+
+    @Test("The diagnostic overview decodes in chunks and is retained only by the committed revision")
+    func decodeDiagnosticOverview() throws {
+        func header(_ revision: UInt8, retain: Bool) -> (UInt8, Data) {
+            (0x0A, Data([0, 0, 0, 0, 0, 0, 0, revision, retain ? 1 : 0]))
+        }
+        func marks(_ pairs: [(UInt8, UInt8)]) -> (UInt8, Data) {
+            var body = Data([0, UInt8(pairs.count)])
+            for (line, severity) in pairs { body.append(contentsOf: [0, 0, 0, line, severity]) }
+            return (0x0B, body)
+        }
+        func decode(_ sections: [(UInt8, Data)]) throws -> Wire.WindowGutterUpdate {
+            var data = residentGutterData(epoch: 7, lineCount: 100, retain: false, overrides: [])
+            data[1] += UInt8(sections.count)
+            for (id, section) in sections { data.append(contentsOf: buildSectionData(id, section)) }
+            guard case .guiGutter(let update) = try decodeCommand(data: data, offset: 0).0 else {
+                throw ProtocolDecodeError.malformed
+            }
+            return update
+        }
+
+        let snapshot = try decode([header(9, retain: false), marks([(3, 0), (40, 1)]), marks([(99, 3)])])
+        let first = try #require(snapshot.resolved(reusing: nil))
+        #expect(first.diagnosticOverview == Wire.DiagnosticOverview(revision: 9, marks: [
+            .init(line: 3, severity: .error), .init(line: 40, severity: .warning), .init(line: 99, severity: .hint),
+        ]))
+
+        let retained = try #require(try decode([header(9, retain: true)]).resolved(reusing: first))
+        #expect(retained.diagnosticOverview == first.diagnosticOverview)
+        #expect(try decode([header(8, retain: true)]).resolved(reusing: first) == nil)
+        #expect(try decode([header(9, retain: true)]).resolved(reusing: nil) == nil)
+        #expect(try decode([]).resolved(reusing: first)?.diagnosticOverview == nil)
+
+        for malformed in [
+            [header(9, retain: false)],
+            [header(9, retain: true), marks([(3, 0)])],
+            [marks([(3, 0)])],
+            [header(0, retain: false), marks([])],
+            [header(9, retain: false), marks([(8, 0)]), marks([(8, 1)])],
+            [header(9, retain: false), marks([(3, 4)])],
+        ] {
+            #expect(throws: ProtocolDecodeError.self) { _ = try decode(malformed) }
         }
     }
 

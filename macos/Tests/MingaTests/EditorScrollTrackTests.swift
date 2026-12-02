@@ -35,6 +35,26 @@ struct EditorScrollTrackTests {
         )
     }
 
+    @Test("the diagnostic overview spans the whole track and keeps the most severe of overlapping marks")
+    func overviewMarksSpanTheTrack() throws {
+        let surface = try unwrappedSurface(top: 40)
+        let metrics = try #require(EditorScrollTrack.metrics(surface: surface, localTransform: nil, rowPitch: 10))
+        let overview = Wire.DiagnosticOverview(revision: 1, marks: [
+            .init(line: 0, severity: .hint), .init(line: 1, severity: .error),
+            .init(line: 50, severity: .warning), .init(line: 99, severity: .info),
+        ])
+        let marks = EditorScrollTrack.overviewMarks(overview, viewHeight: 100, metrics: metrics) {
+            EditorScrollTrack.trackPosition(ofSourceLine: $0, in: surface.content, metrics: metrics)
+        }
+        #expect(marks == [
+            .init(y: 0, severity: .error),
+            .init(y: 50, severity: .warning),
+            .init(y: 98, severity: .info),
+        ])
+        // A publication older than an edit can name a line past the end; it takes the last line.
+        #expect(EditorScrollTrack.trackPosition(ofSourceLine: 500, in: surface.content, metrics: metrics) == 99)
+    }
+
     @Test("active surface viewport and local transform produce one thumb metric")
     func surfaceMetricsIncludeLocalScroll() throws {
         let surface = try unwrappedSurface(top: 40)

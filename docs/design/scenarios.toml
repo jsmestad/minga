@@ -817,7 +817,7 @@ exits = [
   { key = "SPC c x", click = "modeline diagnostics segment", to = "code.diagnostics.list" },
   { key = "SPC c a", click = "hover › Fix", to = "code.actions" },
 ]
-notes = "The macOS board predates the V4.1 modeline; redraw during the storyboard."
+notes = "The macOS board predates the V4.1 modeline; redraw during the storyboard. The board's severity bars in the sign column predate #4460: diagnostics never take the gutter, and macOS marks them on the scrollbar instead (marks.md, Diagnostics)."
 
 [[scenario]]
 id = "code.completion"

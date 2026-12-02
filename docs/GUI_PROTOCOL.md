@@ -470,7 +470,7 @@ status is a short status chip (at most 24 display columns), such as a model row'
 status_tone is the chip's tone: 0 none (no chip), 1 ready, 2 warn, 3 error, 4 checking, 5 neutral. Frontends map the tone to their own colors and also show it as text or a glyph, never by color alone.
 Row layout: a row with a non-empty status always shows the chip. It keeps the start of its description (macOS stacks the description on a second line; the terminal shortens the description's end). A row without a status keeps today's inline layout and keeps the end of a long description, because paths matter most at their end.
 group is the section the item belongs to, such as a model's route ("ChatGPT"). It is empty when the item has no section. A frontend draws a section header row before an item whose group is not empty and differs from the previous item's group, and before the first drawn item when its group is not empty (so a scrolled list still names the section at its top). Headers are presentation only: they are not items, they have no activation_id, and selection, keyboard movement, clicks, scroll-to-selection and the "N/M" count address items only. The BEAM sends the items of one group next to each other, so each group has one header; a group with no matching item has no header. Pickers whose items have no group render exactly as before.
-subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 69). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
+subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 74). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
 match_positions is a list of uint16 character indices for highlighting matched characters.
 has_preview indicates whether the picker source supports preview (triggers split layout).
 filtered_count and total_count enable "X/Y" display in the search field.
@@ -697,6 +697,8 @@ Structured gutter data for line numbers, signs, and authorship. Each editor pane
 | 0x07 | Authored regions added | region_count:u16 + authored regions, repeated as needed |
 | 0x08 | Authored regions removed | region_count:u16 + authored regions, repeated as needed |
 | 0x09 | Cursor diagnostic | message:string16, present only when the active window has a cursor-line diagnostic |
+| 0x0A | Diagnostic overview | revision:u64, retain:u8; present only when the document has diagnostics (protocol_version 74) |
+| 0x0B | Diagnostic overview marks | mark_count:u16 + marks, each line:u32 + severity:u8, repeated as needed |
 
 ```
 opcode(1) + window_id(2) + content_row(2) + content_col(2) + content_height(2) + is_active(1) + content_width(2)
@@ -725,6 +727,8 @@ The scrollbar uses pane viewport geometry plus the frontend's local scroll trans
 
 The cursor diagnostic updates independently of retained signs and authorship. Its message is one line of UTF-8 (at most 4096 bytes, no control characters) and applies to `cursor_line` in the same active gutter command. In a resident gutter, that line must be below `line_count`. Omitting section `0x09` clears the message, even when `retain_overrides = 1`. The frontend draws it after the last text segment of that source line or its visible fold header, clipped to the pane. It does not put the message into the resident text or move the cursor.
 
+The diagnostic overview is the whole document's diagnostics for the native scrollbar, in windowed and resident panes alike: one mark per source line where a diagnostic starts, with the most severe severity there (0 error, 1 warning, 2 info, 3 hint), in strictly ascending line order across all `0x0B` chunks. `revision` is the diagnostics publication the marks come from and is never zero. `retain = 0` replaces the window's committed overview and requires at least one `0x0B` section; `retain = 1` carries none and keeps the committed overview of the same window and revision, which producers send only after the frame that carried the snapshot was acknowledged. A retain that names another revision, or a window with no committed overview, rejects the frame. Omitting `0x0A` clears the overview. A mark's line can lie past the current line count when the publication predates an edit; the frontend places it on the last line. The Go TUI validates these sections and draws nothing from them: the terminal keeps underlines, `]e` / `[e` and the Diagnostics drawer instead.
+
 Line number style values:
 | Value | Style |
 |-------|-------|
@@ -750,14 +754,10 @@ Sign type values:
 | 1 | git added |
 | 2 | git modified |
 | 3 | git deleted |
-| 4 | diagnostic error |
-| 5 | diagnostic warning |
-| 6 | diagnostic info |
-| 7 | diagnostic hint |
 | 8 | annotation |
 | 9 | git removed |
 
-Diagnostics take priority over git signs (same line shows only the highest-priority sign). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
+Values 4 to 7 and 10 were diagnostic signs; protocol_version 74 retired them, because diagnostics never take the sign column (`docs/design/marks.md`, "Diagnostics"). They are underlines in the text and marks on the native scrollbar (sections `0x0A` and `0x0B`). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
 
 This opcode carries the authoritative semantic line-number, sign, and fold-entry path. The BEAM builds and encodes that model and retains shared gutter geometry helpers; the macOS GUI and Go TUI render the entries directly, with no gutter cell draws emitted.
 

@@ -1112,7 +1112,7 @@ defmodule Minga.Integration.GUIProtocolTest do
           entries: [
             %GutterEntry{buf_line: 8, display_type: :normal, sign_type: :git_added},
             %GutterEntry{buf_line: 9, display_type: :fold_start, sign_type: :none},
-            %GutterEntry{buf_line: 10, display_type: :wrap_continuation, sign_type: :diag_error}
+            %GutterEntry{buf_line: 10, display_type: :wrap_continuation, sign_type: :git_added}
           ]
         }
       }
@@ -1143,7 +1143,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert e2["display_type"] == 1
       assert e2["fold_end_line"] == nil
       assert e3["display_type"] == 3
-      assert e3["sign_type"] == 4
+      assert e3["sign_type"] == 1
     end
 
     test "the adapter rejects a cursor diagnostic above the wire byte limit" do
@@ -1167,7 +1167,7 @@ defmodule Minga.Integration.GUIProtocolTest do
 
       model =
         resident_window(300, 7, [
-          %GutterEntry{buf_line: 120, display_type: :normal, sign_type: :diag_error}
+          %GutterEntry{buf_line: 120, display_type: :normal, sign_type: :git_added}
         ])
         |> then(fn window ->
           %{
@@ -1182,7 +1182,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert replaced["content_epoch"] == 7
       assert replaced["line_count"] == 300
       assert replaced["retain_overrides"] == false
-      assert [%{"buf_line" => 120, "sign_type" => 4}] = replaced["entries"]
+      assert [%{"buf_line" => 120, "sign_type" => 1}] = replaced["entries"]
       assert replaced["cursor_line"] == 120
       assert replaced["cursor_diagnostic"] == "Expert: undefined"
 

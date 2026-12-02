@@ -532,6 +532,24 @@ func DecodeGutterEntry(data []byte, offset int, windowEnd int) (GutterEntry, int
 	}, pos, nil
 }
 
+func DecodeGutterDiagnosticMark(data []byte, offset int, windowEnd int) (GutterDiagnosticMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "line"); err != nil {
+		return GutterDiagnosticMark{}, offset, err
+	}
+	line := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "severity"); err != nil {
+		return GutterDiagnosticMark{}, offset, err
+	}
+	severity := data[pos]
+	pos++
+	return GutterDiagnosticMark{
+		Line:     line,
+		Severity: severity,
+	}, pos, nil
+}
+
 func DecodeGutterAuthoredRegion(data []byte, offset int, windowEnd int) (GutterAuthoredRegion, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "role"); err != nil {
@@ -1995,6 +2013,46 @@ func DecodeGuiGutterCursorDiagnostic(data []byte, offset int, windowEnd int) (Gu
 	return GuiGutterCursorDiagnostic{
 		Message: message,
 	}, pos, nil
+}
+
+func DecodeGuiGutterDiagnosticOverview(data []byte, offset int, windowEnd int) (GuiGutterDiagnosticOverview, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "revision"); err != nil {
+		return GuiGutterDiagnosticOverview{}, offset, err
+	}
+	revision := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "retain"); err != nil {
+		return GuiGutterDiagnosticOverview{}, offset, err
+	}
+	retain := data[pos]
+	pos++
+	return GuiGutterDiagnosticOverview{
+		Revision: revision,
+		Retain:   retain,
+	}, pos, nil
+}
+
+func DecodeGuiGutterDiagnosticOverviewMarks(data []byte, offset int, windowEnd int) ([]GutterDiagnosticMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+2, "diagnostic_overview_marks count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU16(data, pos))
+	pos += 2
+	if err := decodeRequireWindow(windowEnd, pos+count*5, "diagnostic_overview_marks"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]GutterDiagnosticMark, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeGutterDiagnosticMark(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Section decoders for gui_picker

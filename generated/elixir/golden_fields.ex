@@ -30,6 +30,8 @@ defmodule Minga.Protocol.GoldenFields do
     "GuiGutterAuthorshipRemoved" => [{"authorship_removed", "AuthorshipRemoved", {:array, {:struct, [{"role", "Role", :scalar}, {"unit", "Unit", :scalar}, {"first_line", "FirstLine", :scalar}, {"first_column", "FirstColumn", :scalar}, {"last_line", "LastLine", :scalar}]}}}],
     "GuiGutterConfig" => [{"cursor_line", "CursorLine", :scalar}, {"line_number_style", "LineNumberStyle", :scalar}, {"line_number_width", "LineNumberWidth", :scalar}, {"sign_col_width", "SignColWidth", :scalar}],
     "GuiGutterCursorDiagnostic" => [{"message", "Message", :string}],
+    "GuiGutterDiagnosticOverview" => [{"revision", "Revision", :scalar}, {"retain", "Retain", :scalar}],
+    "GuiGutterDiagnosticOverviewMarks" => [{"diagnostic_overview_marks", "DiagnosticOverviewMarks", {:array, {:struct, [{"line", "Line", :scalar}, {"severity", "Severity", :scalar}]}}}],
     "GuiGutterEntries" => [{"entries", "Entries", {:array, {:struct, [{"buf_line", "BufLine", :scalar}, {"display_type", "DisplayType", :scalar}, {"sign_type", "SignType", :scalar}, {"fold_end_line", "FoldEndLine", :scalar}, {"sign_fg", "SignFG", :scalar}, {"sign_text", "SignText", :string}]}}}],
     "GuiGutterResident" => [{"content_epoch", "ContentEpoch", :scalar}, {"line_count", "LineCount", :scalar}, {"retain_overrides", "RetainOverrides", :scalar}],
     "GuiGutterResidentOverrides" => [{"resident_overrides", "ResidentOverrides", {:array, {:struct, [{"buf_line", "BufLine", :scalar}, {"display_type", "DisplayType", :scalar}, {"sign_type", "SignType", :scalar}, {"fold_end_line", "FoldEndLine", :scalar}, {"sign_fg", "SignFG", :scalar}, {"sign_text", "SignText", :string}]}}}],

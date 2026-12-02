@@ -13,7 +13,7 @@ defmodule Minga.Frontend.Adapter.GUI.ResidentGutterTest do
 
   test "resident overrides are retained only after acknowledgement and replaced on identity changes" do
     model =
-      window(300, 7, [%GutterEntry{buf_line: 120, display_type: :normal, sign_type: :diag_error}])
+      window(300, 7, [%GutterEntry{buf_line: 120, display_type: :normal, sign_type: :git_added}])
 
     {first, caches} = GUI.encode_windows([model], Caches.new())
     assert resident_header(first) == {7, 300, 0}
@@ -65,6 +65,54 @@ defmodule Minga.Frontend.Adapter.GUI.ResidentGutterTest do
       end
 
     assert lines == Enum.to_list(0..9_999)
+  end
+
+  test "the diagnostic overview is retained by revision only after acknowledgement" do
+    marks = [{3, :error}, {40, :warning}, {41, :info}, {299, :hint}]
+    model = with_overview(window(300, 7, []), {11, marks})
+
+    {first, caches} = GUI.encode_windows([model], Caches.new())
+    assert overview(first) == {11, 0, [{3, 0}, {40, 1}, {41, 2}, {299, 3}]}
+
+    {unacknowledged, caches} = GUI.encode_windows([model], caches)
+    assert {11, 0, [_, _, _, _]} = overview(unacknowledged)
+
+    caches = Caches.acknowledge_pending_window_deltas(caches)
+    moved = %{model | gutter: %{model.gutter | cursor_line: 50}}
+    {retained, caches} = GUI.encode_windows([moved], caches)
+    assert overview(retained) == {11, 1, []}
+
+    republished = with_overview(moved, {12, marks})
+    {replaced, caches} = GUI.encode_windows([republished], caches)
+    assert {12, 0, [_, _, _, _]} = overview(replaced)
+
+    caches = Caches.acknowledge_pending_window_deltas(caches)
+    {cleared, caches} = GUI.encode_windows([with_overview(moved, nil)], caches)
+    assert overview(cleared) == nil
+
+    caches = Caches.acknowledge_pending_window_deltas(caches)
+    {restored, _caches} = GUI.encode_windows([republished], caches)
+    assert {12, 0, [_, _, _, _]} = overview(restored)
+
+    {recovered, _caches} = GUI.encode_windows([republished], Caches.new())
+    assert {12, 0, [_, _, _, _]} = overview(recovered)
+  end
+
+  test "windowed gutters carry the overview too, in bounded chunks" do
+    marks = for line <- 0..29_999, do: {line, :warning}
+
+    windowed = %{
+      window(20, 1, [])
+      | row_store_mode: :windowed,
+        gutter: %{window(20, 1, []).gutter | entries: []}
+    }
+
+    commands = WindowEncoder.encode_frame_metadata(with_overview(windowed, {5, marks}))
+    chunks = for {0x0B, payload} <- gutter_sections(commands), do: payload
+    assert [_, _, _] = chunks
+    assert Enum.all?(chunks, &(byte_size(&1) <= 65_535))
+    assert {5, 0, decoded} = overview(commands)
+    assert decoded == for(line <- 0..29_999, do: {line, 1})
   end
 
   test "acknowledged resident deltas keep reference candidates separate from complete snapshots" do
@@ -125,6 +173,24 @@ defmodule Minga.Frontend.Adapter.GUI.ResidentGutterTest do
         entries: %ResidentRows{content_epoch: epoch, line_count: count, overrides: overrides}
       }
     }
+  end
+
+  defp with_overview(window, overview),
+    do: %{window | gutter: %{window.gutter | diagnostic_overview: overview}}
+
+  defp overview(commands) do
+    case Enum.filter(gutter_sections(commands), &(elem(&1, 0) == 0x0A)) do
+      [] ->
+        nil
+
+      [{0x0A, <<revision::64, retain::8>>}] ->
+        marks =
+          for {0x0B, <<_count::16, encoded::binary>>} <- gutter_sections(commands),
+              <<line::32, severity::8 <- encoded>>,
+              do: {line, severity}
+
+        {revision, retain, marks}
+    end
   end
 
   defp resident_header(commands) do

@@ -104,6 +104,59 @@ enum EditorScrollTrack {
         return scroll.overscanStartLine == 0 && scroll.overscanEndLine >= totalLines
     }
 
+    /// One severity mark on the track: its top in view points and the most severe diagnostic it stands for.
+    struct OverviewMark: Equatable {
+        let y: CGFloat
+        let severity: GUIDiagnosticSeverity
+    }
+
+    /// Height of one overview mark in view points. Marks closer than this share one mark, which keeps the most severe.
+    static let overviewMarkHeight: CGFloat = 2.0
+
+    /// The track position of a source line in the same coordinate as the thumb: the line itself for a windowed pane,
+    /// the visible rank of the row that shows it in an unwrapped resident store (a closed fold's header for a line it
+    /// hides), or the rank of its first row in a wrapped resident store. A line past the document's end, from a
+    /// publication that predates an edit, takes the last line.
+    static func trackPosition(ofSourceLine line: UInt32, in content: GUIWindowContent, metrics: Metrics) -> Int? {
+        let lastLine = content.rowStore.mode.isResident ? max(content.rowStore.sourceLineCount - 1, 0) : Int.max
+        let clamped = min(Int(line), lastLine)
+        switch metrics.coordinate {
+        case .logicalLine:
+            return min(clamped, Int(metrics.totalRows) - 1)
+        case .residentRow:
+            guard let shown = content.shownCountRow(ofSourceLine: clamped) else { return nil }
+            return content.hiddenRows.visibleRank(ofStoreIndex: shown.storeIndex)
+        case .visualRank:
+            return content.rowStore.group(containingSourceLine: clamped)?.firstRank
+        }
+    }
+
+    /// Places the document's diagnostics on a track `viewHeight` tall, merging marks that would overlap.
+    ///
+    /// The whole document maps onto the whole track, so a mark sits where the thumb's top would be to show its line
+    /// at the top of the window. `position` gives a source line's track position (see `trackPosition`).
+    static func overviewMarks(
+        _ overview: Wire.DiagnosticOverview,
+        viewHeight: CGFloat,
+        metrics: Metrics,
+        position: (UInt32) -> Int?
+    ) -> [OverviewMark] {
+        guard metrics.totalRows > 0, viewHeight > overviewMarkHeight else { return [] }
+        let buckets = Int(viewHeight / overviewMarkHeight)
+        var severest = [UInt8](repeating: UInt8.max, count: buckets)
+        for mark in overview.marks {
+            guard let rank = position(mark.line) else { continue }
+            let fraction = min(max(CGFloat(rank) / CGFloat(metrics.totalRows), 0), 1)
+            let bucket = min(Int(fraction * CGFloat(buckets)), buckets - 1)
+            severest[bucket] = min(severest[bucket], mark.severity.rawValue)
+        }
+        return severest.enumerated().compactMap { bucket, raw in
+            GUIDiagnosticSeverity(rawValue: raw).map {
+                OverviewMark(y: CGFloat(bucket) * overviewMarkHeight, severity: $0)
+            }
+        }
+    }
+
     /// Returns true when the editor should intercept a right-edge click for these metrics.
     static func shouldCaptureTrackClick(
         metrics: Metrics,

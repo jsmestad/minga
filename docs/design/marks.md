@@ -73,7 +73,7 @@ The orbit appears only while Minga is moving. When Minga stops, the orbit goes a
 
 ## The gutter
 
-One layout everywhere, left to right: line number, sign column (8 pt, diagnostics only), authorship column (10 pt). The authorship column replaces a separate git gutter and answers one question: who wrote this line, and is it settled?
+One layout everywhere, left to right: line number, sign column (8 pt), authorship column (10 pt). The sign column holds Git signs and extension icons; diagnostics never take it (see [Diagnostics](#diagnostics)). The authorship column replaces a separate git gutter and answers one question: who wrote this line, and is it settled?
 
 - Your uncommitted lines: one thin strand in the you role (1.5 pt, centred). Deleted lines: a small notch in the same role between lines.
 - Minga's unreviewed lines: the twist ribbon.
@@ -104,11 +104,16 @@ The board [`Fold_Capsule`](https://github.com/getminga/minga/blob/main/design/bo
 
 The failure role means failure, so only errors use it.
 
-| Severity | Underline | Sign column | TUI sign |
-|---|---|---|---|
-| Error | curly, failure role | solid bar in the failure role, 3 × 12 pt, radius 1.5 | `E` in the failure role |
-| Warning | dotted, warning role at 70% | hollow bar, 1.5 pt outline | `W` in the warning role |
-| Info, hint | faint dotted, secondary text colour | none | none |
+Diagnostics mark the text, never the left gutter, so they never hide a Git or authorship mark on the same line. Each one is an underline on its exact range. On macOS every diagnostic in the file also has a mark on the scrollbar, so you can see where a long file's problems are without scrolling to them.
+
+| Severity | Underline | Scrollbar mark (macOS) |
+|---|---|---|
+| Error | curly, failure role | failure role |
+| Warning | dotted, warning role at 70% | warning role at 70% |
+| Info, hint | faint dotted, secondary text colour | secondary text colour at 55% |
+
+- **The scrollbar marks.** One mark, 6 × 2 pt with round ends, for each line where a diagnostic starts, placed where that line sits in the whole file: the top of the track is the first line and the bottom the last. Marks that would overlap merge into one in the most severe colour. A line a closed fold hides marks the fold's header. The marks stay on the track when the thumb fades, are drawn under the thumb while it shows, and appear only when the file is longer than the window. They follow the publication, so they are the same in a windowed pane and a pane that holds every row.
+- **The terminal** has no scrollbar marks: it keeps the underlines, `]e` / `[e` and the Diagnostics drawer (`SPC c x`), whose rows name each severity with `E`, `W`, `I` or `H` in its role.
 
 The message for the line under the cursor appears as quiet italic text after the code, prefixed by its source ("elixir:", "credo:"). Other lines stay clean. See [surfaces](surfaces.md#diagnostics) for the list, hover and Minga's part.
 

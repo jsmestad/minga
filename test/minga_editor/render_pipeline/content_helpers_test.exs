@@ -24,7 +24,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
   end
 
   describe "context_fingerprint/2" do
-    test "ignores a message-only diagnostic republication but follows gutter signs" do
+    test "ignores a message-only diagnostic republication but follows the overview" do
       ctx = %Context{viewport: Viewport.new(20, 80), gutter_w: 4, content_w: 76}
 
       published = fn revision, message, severity ->
@@ -52,14 +52,14 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
           true
         )
 
-      resigned =
+      downgraded =
         ContentHelpers.context_fingerprint(
           %{ctx | diagnostics: published.(3, "new", :warning)},
           true
         )
 
       assert reworded == before_fp
-      refute resigned == before_fp
+      refute downgraded == before_fp
     end
 
     test "changes when syntax highlight spans arrive" do

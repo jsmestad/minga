@@ -82,6 +82,12 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiGutterCursorDiagnostic":
 		v, n, err := DecodeGuiGutterCursorDiagnostic(payload, 0, len(payload))
 		return v, n, err
+	case "GuiGutterDiagnosticOverview":
+		v, n, err := DecodeGuiGutterDiagnosticOverview(payload, 0, len(payload))
+		return v, n, err
+	case "GuiGutterDiagnosticOverviewMarks":
+		v, n, err := DecodeGuiGutterDiagnosticOverviewMarks(payload, 0, len(payload))
+		return v, n, err
 	case "GuiGutterEntries":
 		v, n, err := DecodeGuiGutterEntries(payload, 0, len(payload))
 		return v, n, err

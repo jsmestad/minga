@@ -31,7 +31,7 @@ struct QuadInstance {
 };
 
 // Shared with QuadPaint in CoreTextMetalRenderer.swift.
-enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign, Capsule, FoldMark };
+enum QuadPaint : uint { Solid, Wave, Dots, Capsule, FoldMark };
 
 /// Inset in points between the fold mark's farthest corner and the edges of its quad, so the anti-aliased edge is never cut.
 constant float foldTriangleInset = 1.0;
@@ -171,20 +171,13 @@ fragment float4 ct_bg_fragment(
         } else if (in.paint == Dots) {
             float dotX = fmod(point.x, 3.0) - 1.5;
             distance = length(float2(dotX, point.y - 1.5)) - 0.65;
-        } else if (in.paint == Capsule) {
-            // A pill filling an unclipped quad: its radius is half its shorter side, so a capsule narrowed
+        } else {
+            // Capsule: a pill filling an unclipped quad. Its radius is half its shorter side, so a capsule narrowed
             // below its height while a fold opens stays round instead of losing its ends.
             float2 size = in.quadSize / params.scale;
             float r = min(size.x, size.y) * 0.5;
             float2 d = abs(point - size * 0.5) - (size * 0.5 - float2(r));
             distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
-        } else {
-            float2 halfSize = float2(in.quadSize.x / params.scale * 0.5, 6.0);
-            float2 d = abs(point - halfSize) - (halfSize - 1.5);
-            distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - 1.5;
-            if (in.paint == WarningSign) {
-                distance = max(distance, -distance - 1.5);
-            }
         }
         alpha *= 1.0 - smoothstep(-0.5, 0.5, distance * params.scale);
     }

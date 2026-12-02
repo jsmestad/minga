@@ -739,9 +739,6 @@ enum PreviewRegistry {
         (38...59).map { line in
             let sign: Wire.GutterSignType
             switch line {
-            case 42: sign = .diagError
-            case 43: sign = .diagWarning
-            case 39: sign = .diagInfo
             case 47: sign = .gitModified
             default: sign = .none
             }
