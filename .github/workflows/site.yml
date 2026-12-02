@@ -57,7 +57,7 @@ jobs:
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Fail fast, before the BEAM toolchain installs: the site must match the shipped keymap and docs/design.
       # ci.yml's lint job runs the same check on every change, because code outside this path filter feeds it.
