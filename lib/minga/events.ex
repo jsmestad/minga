@@ -46,6 +46,7 @@ defmodule Minga.Events do
   | `:lsp_status_changed` | `LspStatusEvent` | `name: atom(), status: atom(), uri: String.t() \| nil, failure: term()` |
   | `:lsp_document_synced` | `Minga.LSP.DocumentSyncedEvent` | `context: DocumentContext.t(), semantic_token_legend`; a server's copy of a buffer's document advanced |
   | `:project_rebuilt` | `ProjectRebuiltEvent` | `root: String.t()` |
+  | `:review_index_changed` | `Minga.Session.ReviewIndex.ChangedEvent` | `root: String.t(), count: non_neg_integer()`; a project's list of files with unreviewed Minga changes changed |
   | `:project_rebuild_failed` | `ProjectRebuildFailedEvent` | `root: String.t() \| nil, reason: String.t()` |
   | `:command_done`    | `CommandDoneEvent`    | `name: String.t(), exit_code: non_neg_integer()` |
   | `:log_message`     | `LogMessageEvent`     | `text: String.t(), level: :debug \| :info \| :warning \| :error` |
@@ -464,6 +465,7 @@ defmodule Minga.Events do
           | :tool_update_check_cancelled
           | :tool_missing
           | :project_rebuilt
+          | :review_index_changed
           | :command_done
           | :supervisor_restarted
           | :log_message
@@ -506,6 +508,7 @@ defmodule Minga.Events do
           | ModeEvent.t()
           | ToolMissingEvent.t()
           | ProjectRebuiltEvent.t()
+          | Minga.Session.ReviewIndex.ChangedEvent.t()
           | ProjectRebuildFailedEvent.t()
           | CommandDoneEvent.t()
           | GitStatusEvent.t()
@@ -647,6 +650,7 @@ defmodule Minga.Events do
   @spec broadcast(:mode_changed, ModeEvent.t()) :: :ok
   @spec broadcast(:tool_missing, ToolMissingEvent.t()) :: :ok
   @spec broadcast(:project_rebuilt, ProjectRebuiltEvent.t()) :: :ok
+  @spec broadcast(:review_index_changed, Minga.Session.ReviewIndex.ChangedEvent.t()) :: :ok
   @spec broadcast(:project_rebuild_failed, ProjectRebuildFailedEvent.t()) :: :ok
   @spec broadcast(:command_done, CommandDoneEvent.t()) :: :ok
   @spec broadcast(:git_status_changed, GitStatusEvent.t()) :: :ok

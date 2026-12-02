@@ -73,6 +73,7 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
           optional(:active_background_subagent_label) => String.t() | nil,
           optional(:plan_limit) => MingaEditor.StatusBar.PlanLimit.t() | nil,
           optional(:needs_you_count) => non_neg_integer(),
+          optional(:unreviewed_count) => non_neg_integer(),
           optional(:minga_progress) => {non_neg_integer(), pos_integer()} | nil,
           optional(:minga_file) => String.t() | nil,
           optional(:minga_here?) => boolean(),

@@ -131,21 +131,8 @@ defmodule MingaEditor.Startup do
         _ -> {nil, []}
       end
 
-    # Decide mode FIRST, then create the right window type.
-    {keymap_scope, agentic_state} =
-      startup_view_state(backend, Keyword.get(opts, :view_mode), options_server)
-
     initial_window_id = 1
-
-    {initial_window, agent_state_update} =
-      build_initial_window(
-        keymap_scope,
-        initial_window_id,
-        active_buf,
-        height,
-        width,
-        options_server
-      )
+    initial_window = build_initial_window(initial_window_id, active_buf, height, width)
 
     windows = %{initial_window_id => initial_window}
 
@@ -169,10 +156,9 @@ defmodule MingaEditor.Startup do
           active: initial_window_id,
           next_id: initial_window_id + 1
         },
-        keymap_scope: keymap_scope,
-        agent_ui: agentic_state,
-        launchpad:
-          startup_launchpad(active_buf, keymap_scope, [{:project_root, project_root} | opts])
+        keymap_scope: :editor,
+        agent_ui: UIState.new(),
+        launchpad: startup_launchpad(active_buf, [{:project_root, project_root} | opts])
       }
       |> MingaEditor.Session.State.set_file_tree(file_tree)
 
@@ -250,7 +236,7 @@ defmodule MingaEditor.Startup do
     shell_state =
       MingaEditor.Shell.Traditional.State.install_tab_bar(
         MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        initial_tab_bar(active_buf, keymap_scope, project_root)
+        initial_tab_bar(active_buf, project_root)
       )
 
     state = %{
@@ -259,18 +245,8 @@ defmodule MingaEditor.Startup do
           MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
     }
 
-    state =
-      case agent_state_update do
-        :semantic_agent_window ->
-          state
-
-        :noop ->
-          state
-      end
-
     # Snapshot the fully assembled state into the initial tab's context.
-    # Without this, the first tab starts with an empty context, and
-    # restore_tab_context falls back to file defaults (wrong for agent tabs).
+    # Without this, the first tab starts with an empty context.
     context = MingaEditor.State.Tab.Context.snapshot(state.workspace)
     current_tb = state.shell_runtime.state.tab_bar
     tb = TabBar.update_context(current_tb, current_tb.active_id, context)
@@ -341,63 +317,25 @@ defmodule MingaEditor.Startup do
   end
 
   @doc """
-  Creates the initial window based on the startup mode.
-
-  In agent mode: creates a semantic agent chat window. In editor mode:
-  creates a regular buffer window for the
-  file buffer (or a blank buffer if no file was specified).
-
-  Returns `{window | nil, agent_state_update}` where the update is
-  either `:semantic_agent_window` or `:noop`.
+  Creates the initial editor window: the file buffer when one was given, otherwise the empty-state surface.
   """
-  @spec build_initial_window(atom(), Window.id(), pid() | nil, pos_integer(), pos_integer()) ::
-          {Window.t(), :semantic_agent_window | :noop}
-  @spec build_initial_window(
-          atom(),
-          Window.id(),
-          pid() | nil,
-          pos_integer(),
-          pos_integer(),
-          Options.server()
-        ) :: {Window.t(), :semantic_agent_window | :noop}
-  def build_initial_window(scope, win_id, active_buf, rows, cols) do
-    build_initial_window(
-      scope,
-      win_id,
-      active_buf,
-      rows,
-      cols,
-      Options.default_server()
-    )
-  end
+  @spec build_initial_window(Window.id(), pid() | nil, pos_integer(), pos_integer()) :: Window.t()
+  def build_initial_window(win_id, active_buf, rows, cols) when is_pid(active_buf),
+    do: Window.new(win_id, active_buf, rows, cols)
 
-  def build_initial_window(:agent, win_id, _active_buf, rows, cols, _options_server) do
-    {Window.new_agent_chat(win_id, rows, cols), :semantic_agent_window}
-  end
+  def build_initial_window(win_id, nil, rows, cols),
+    do: Window.new_empty_state(win_id, rows, cols)
 
-  def build_initial_window(_scope, win_id, active_buf, rows, cols, _options_server) do
-    window =
-      if active_buf do
-        Window.new(win_id, active_buf, rows, cols)
-      else
-        Window.new_empty_state(win_id, rows, cols)
-      end
-
-    {window, :noop}
-  end
-
-  # An empty non-agent launch boots into the launchpad; agent view mode has
-  # its own semantic surface, and a file argument shows the buffer.
-  @spec startup_launchpad(pid() | nil, atom(), keyword()) ::
-          MingaEditor.State.Launchpad.t() | nil
-  defp startup_launchpad(nil, scope, opts) when scope != :agent do
+  # An empty launch boots into the launchpad; a file argument shows the buffer.
+  @spec startup_launchpad(pid() | nil, keyword()) :: MingaEditor.State.Launchpad.t() | nil
+  defp startup_launchpad(nil, opts) do
     # `:home` overrides the home's reads, so tests and the storyboard factory start from a known home.
     MingaEditor.State.Launchpad.new(
       Keyword.take(opts, [:project_root]) ++ Keyword.get(opts, :home, [])
     )
   end
 
-  defp startup_launchpad(_active_buf, _scope, _opts), do: nil
+  defp startup_launchpad(_active_buf, _opts), do: nil
 
   @spec subscribe_port(GenServer.server() | nil) :: :ok
   defp subscribe_port(nil), do: :ok
@@ -409,24 +347,15 @@ defmodule MingaEditor.Startup do
   end
 
   @doc """
-  Builds the initial tab bar based on the active buffer and keymap scope.
+  Builds the initial tab bar for the active buffer, with any persisted workspaces restored.
   """
-  @spec initial_tab_bar(pid() | nil, atom(), String.t() | nil) :: TabBar.t()
-  def initial_tab_bar(_active_buf, :agent, project_root) do
-    tabs =
-      TabBar.new(Tab.new_agent(1, "Agent"), project_root)
-      |> restore_persisted_workspaces(project_root)
-
-    {tabs, workspace} = TabBar.add_workspace(tabs, "Agent")
-    TabBar.move_tab_to_workspace(tabs, 1, workspace.id)
-  end
-
-  def initial_tab_bar(nil, _scope, project_root) do
+  @spec initial_tab_bar(pid() | nil, String.t() | nil) :: TabBar.t()
+  def initial_tab_bar(nil, project_root) do
     TabBar.new_empty(project_root)
     |> restore_persisted_workspaces(project_root)
   end
 
-  def initial_tab_bar(active_buf, _scope, project_root) do
+  def initial_tab_bar(active_buf, project_root) do
     file_label =
       try do
         Commands.Helpers.buffer_display_name(active_buf)
@@ -548,12 +477,14 @@ defmodule MingaEditor.Startup do
   end
 
   @doc """
-  Says in `*Messages*` which startup choices no longer do anything: `--editor` and `--no-context`, and `set :startup_view, :agent` (#4057).
+  Says in `*Messages*` which startup flags no longer do anything: `--editor` and `--no-context` (#4057).
+
+  A config that still sets the removed `:startup_view` option gets its note from `Minga.Config.set/2`.
   """
-  @spec announce_retired_startup_choices(Options.server() | nil) :: :ok
-  def announce_retired_startup_choices(options_server) do
+  @spec announce_retired_startup_choices() :: :ok
+  def announce_retired_startup_choices do
     command_line_flags()
-    |> retired_startup_notes(startup_view_option(options_server))
+    |> retired_startup_notes()
     |> Enum.each(&Minga.API.message/1)
   end
 
@@ -565,27 +496,13 @@ defmodule MingaEditor.Startup do
       else: []
   end
 
-  @doc "The `*Messages*` lines for retired startup choices: each ignored flag, and `:startup_view` set to `:agent`."
-  @spec retired_startup_notes([String.t()], atom()) :: [String.t()]
-  def retired_startup_notes(deprecated_flags, startup_view) do
-    flag_notes =
-      for flag <- deprecated_flags,
-          do:
-            "#{flag} is no longer needed and is ignored: Minga opens files and folders in the editor"
-
-    view_notes =
-      if startup_view == :agent,
-        do: [
-          ":startup_view no longer changes where Minga starts; remove `set :startup_view, :agent` from your config"
-        ],
-        else: []
-
-    flag_notes ++ view_notes
+  @doc "The `*Messages*` line for each ignored startup flag."
+  @spec retired_startup_notes([String.t()]) :: [String.t()]
+  def retired_startup_notes(deprecated_flags) do
+    for flag <- deprecated_flags,
+        do:
+          "#{flag} is no longer needed and is ignored: Minga opens files and folders in the editor"
   end
-
-  @spec startup_view_option(Options.server() | nil) :: atom()
-  defp startup_view_option(nil), do: Config.get(:startup_view)
-  defp startup_view_option(options_server), do: Options.get(options_server, :startup_view)
 
   @spec open_failure(term()) :: String.t()
   defp open_failure(:eacces), do: "permission denied"
@@ -635,43 +552,6 @@ defmodule MingaEditor.Startup do
       Minga.Log.warning(:editor, "Startup project root lookup failed: #{inspect(reason)}")
       nil
   end
-
-  @doc """
-  Determines the initial view state based on the frontend backend and config.
-
-  Returns `{keymap_scope, agentic_state}`. Called before window creation
-  so the correct window type can be built in a single pass.
-
-  Minga starts in the editor. Only an explicit `view_mode: :agentic` option (not reachable from the command line) starts in the agent view; the `:startup_view` option no longer changes where Minga starts (#4057).
-  """
-  @spec startup_view_state(EditorState.backend()) :: {atom(), UIState.t()}
-  def startup_view_state(backend) do
-    cli_flags = Minga.CLI.startup_flags()
-    startup_view_state(backend, cli_flags.view_mode, nil)
-  end
-
-  @spec startup_view_state(
-          EditorState.backend(),
-          Minga.CLI.view_mode() | nil,
-          Options.server() | nil
-        ) :: {atom(), UIState.t()}
-  defp startup_view_state(backend, nil, options_server) do
-    cli_flags = Minga.CLI.startup_flags()
-    startup_view_state(backend, cli_flags.view_mode, options_server)
-  end
-
-  defp startup_view_state(_backend, :agentic, _options_server), do: agent_view_state()
-  defp startup_view_state(_backend, _view_mode, _options_server), do: editor_view_state()
-
-  @spec agent_view_state() :: {atom(), UIState.t()}
-  defp agent_view_state do
-    ui = UIState.new()
-    view = MingaEditor.Agent.UIState.View.activate(ui.view, nil, nil)
-    {:agent, UIState.replace_view(ui, view)}
-  end
-
-  @spec editor_view_state() :: {atom(), UIState.t()}
-  defp editor_view_state, do: {:editor, UIState.new()}
 
   @doc """
   Fetches port capabilities, returning defaults if no port manager is configured.

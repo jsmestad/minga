@@ -128,6 +128,20 @@ defmodule MingaEditor.RenderModel.UI.WhichKeyBuilderTest do
     assert minga.count == %{text: "· 1 needs you", tone: :needs_you}
   end
 
+  test "Review shows how many files hold unreviewed Minga changes" do
+    counts = Counts.from_facts(%{unreviewed_count: 3})
+
+    model = WhichKeyBuilder.build(shown([{?a, 0}]), counts: counts)
+
+    assert %{label: "Review" <> _, count: %{text: "· 3", tone: :muted}} =
+             Enum.find(model.entries, &(&1.key == "r"))
+
+    none =
+      WhichKeyBuilder.build(shown([{?a, 0}]), counts: Counts.from_facts(%{unreviewed_count: 0}))
+
+    assert %{count: %{text: ""}} = Enum.find(none.entries, &(&1.key == "r"))
+  end
+
   test "platform keys show only for native GUI frontends" do
     state = shown([{?f, 0}])
 

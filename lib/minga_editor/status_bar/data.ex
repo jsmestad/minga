@@ -24,6 +24,7 @@ defmodule MingaEditor.StatusBar.Data do
   alias Minga.RenderModel.UI.StatusBar.Language, as: StatusLanguage
   alias Minga.RenderModel.UI.StatusBar.Selection, as: StatusSelection
   alias Minga.RenderModel.UI.StatusBar.Workspace, as: StatusWorkspace
+  alias Minga.Session.ReviewIndex
   alias MingaAgent.Session.ConnectionSnapshot
   alias MingaAgent.Session.ConnectionTarget
   alias MingaAgent.StatusCommand
@@ -185,6 +186,7 @@ defmodule MingaEditor.StatusBar.Data do
       merge_conflict_count: merge_conflict_count(buf),
       plan_limit: plan_limit(state),
       needs_you_count: needs_you_count(state, agent_status),
+      unreviewed_count: unreviewed_count(state),
       minga_progress: minga_progress(state),
       minga_file: minga_path,
       minga_here?: minga_here?,
@@ -657,6 +659,7 @@ defmodule MingaEditor.StatusBar.Data do
       merge_conflict_count: common.merge_conflict_count,
       plan_limit: common.plan_limit,
       needs_you_count: common.needs_you_count,
+      unreviewed_count: common.unreviewed_count,
       minga_progress: common.minga_progress,
       minga_file: common.minga_file,
       minga_here?: common.minga_here?,
@@ -685,6 +688,17 @@ defmodule MingaEditor.StatusBar.Data do
   end
 
   defp needs_you_count(_state, agent_status), do: active_needs_you(agent_status)
+
+  # The project's files with unreviewed Minga changes, open or not (ADR-0012, decision 7).
+  @spec unreviewed_count(EditorState.t() | map()) :: non_neg_integer()
+  defp unreviewed_count(%{workspace: %MingaEditor.Session.State{} = workspace}) do
+    case MingaEditor.Session.State.project_root(workspace) do
+      root when is_binary(root) -> ReviewIndex.count(root)
+      nil -> 0
+    end
+  end
+
+  defp unreviewed_count(_state), do: 0
 
   @spec active_needs_you(atom() | nil) :: 0 | 1
   defp active_needs_you(agent_status) do

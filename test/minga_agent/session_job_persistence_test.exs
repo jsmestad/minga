@@ -62,9 +62,16 @@ defmodule MingaAgent.SessionJobPersistenceTest do
     assert_receive {:gate, task}
 
     # The job ends only after the admission was saved, so only the settle's own save records it.
-    assert eventually(fn -> saved_status(ctx, id, record.id) == :running end)
+    flush_save(first)
+    assert saved_status(ctx, id, record.id) == :running
+    :ok = Session.subscribe(first)
+    refute_received {:agent_event, ^first, :messages_changed}
     send(task, :release)
-    assert eventually(fn -> saved_status(ctx, id, record.id) == {:terminal, :failed, 3} end)
+
+    # The settle wakes the idle agent, and its notice turn saves the record before announcing the
+    # notice, so the announcement is the barrier for that save.
+    assert_receive {:agent_event, ^first, :messages_changed}, 5_000
+    assert saved_status(ctx, id, record.id) == {:terminal, :failed, 3}
     stop_session(first)
 
     second = start_persistent_session(ctx)
@@ -107,7 +114,8 @@ defmodule MingaAgent.SessionJobPersistenceTest do
     assert :ok = JobOwner.start_background(owner, record, [observer: self()] ++ job_opts(nil))
     assert_receive {:block_started, _task}
 
-    assert eventually(fn -> saved_status(ctx, id, record.id) == :running end)
+    flush_save(first)
+    assert saved_status(ctx, id, record.id) == :running
     stop_session(first)
 
     second = start_persistent_session(ctx)
@@ -176,6 +184,15 @@ defmodule MingaAgent.SessionJobPersistenceTest do
     assert_receive {:DOWN, ^ref, :process, ^session, :normal}, 5_000
   end
 
+  # Runs the debounced save now instead of polling for it. Each SessionStore read takes the record
+  # lock the save takes, and :global retries a lost lock after a random backoff that doubles up to 8
+  # seconds, so polling the record can hold the save off for longer than any deadline.
+  defp flush_save(session) do
+    send(session, :save_session)
+    _ = :sys.get_state(session)
+    :ok
+  end
+
   defp saved_status(ctx, session_id, job_id) do
     with {:ok, %{job_ledger: ledger}} <-
            SessionStore.load(session_id, ctx.dir, artifact_runtime: ctx.runtime),
@@ -201,32 +218,5 @@ defmodule MingaAgent.SessionJobPersistenceTest do
 
     {:ok, runtime} = ArtifactSupervisor.runtime(opts)
     runtime
-  end
-
-  # Saves are debounced timers and job reports come from other processes, so poll the saved record.
-  # Each read takes the record lock that the Session's save takes, and :global retries a lost lock
-  # after a random backoff whose bound doubles each time. A tight poll can hold off the save for seconds,
-  # so poll sparsely and against a wall-clock deadline.
-  @poll_interval_ms 100
-  @poll_deadline_ms 10_000
-
-  @spec eventually((-> boolean())) :: boolean()
-  defp eventually(fun) do
-    poll_until(fun, System.monotonic_time(:millisecond) + @poll_deadline_ms)
-  end
-
-  @spec poll_until((-> boolean()), integer()) :: boolean()
-  defp poll_until(fun, deadline) do
-    cond do
-      fun.() ->
-        true
-
-      System.monotonic_time(:millisecond) >= deadline ->
-        false
-
-      true ->
-        Process.sleep(@poll_interval_ms)
-        poll_until(fun, deadline)
-    end
   end
 end

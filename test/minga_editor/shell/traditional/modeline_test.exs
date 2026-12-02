@@ -490,18 +490,14 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
     end
 
     test "custom segment renders from registry on declared side" do
-      segment_name = :word_count_modeline_test
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        ModelineSegments.register(segment_name, [side: :right, priority: 50], fn ctx ->
-          {" #{ctx.data.filetype}W ", ctx.info_fg, ctx.bar_bg, [], nil}
-        end)
+      register_segment(table, :word_count_modeline_test, [side: :right, priority: 50], fn ctx ->
+        {" #{ctx.data.filetype}W ", ctx.info_fg, ctx.bar_bg, [], nil}
+      end)
 
-        assert segment_text(segments(@base_data)) =~ "elixirW"
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      %{left: left, right: right} = registry_segments(table)
+      assert segment_text(left ++ right) =~ "elixirW"
     end
 
     test "unknown segment names are ignored" do
@@ -515,21 +511,16 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
 
     test "gui_segments exposes configured custom segment default side" do
       segment_name = :gui_default_side_modeline_test
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        assert :ok =
-                 ModelineSegments.register(segment_name, [side: :left, priority: 50], fn ctx ->
-                   {" LEFTY ", ctx.info_fg, ctx.bar_bg, [], nil}
-                 end)
+      register_segment(table, segment_name, [side: :left, priority: 50], fn ctx ->
+        {" LEFTY ", ctx.info_fg, ctx.bar_bg, [], nil}
+      end)
 
-        segments = Modeline.gui_segments(@base_data)
+      segments = registry_segments(table)
 
-        assert Enum.any?(segments.left, &(&1.id == segment_name and &1.text == " LEFTY "))
-        refute Enum.any?(segments.right, &(&1.text == " LEFTY "))
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      assert Enum.any?(segments.left, &(&1.id == segment_name and &1.text == " LEFTY "))
+      refute Enum.any?(segments.right, &(&1.text == " LEFTY "))
     end
 
     test "explicit segments retain side, order and duplicates ahead of ordered defaults" do
@@ -769,76 +760,57 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
     end
 
     test "custom segments with invalid colors are dropped" do
-      segment_name = :invalid_color_modeline_test
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        assert :ok =
-                 ModelineSegments.register(segment_name, [side: :left], fn _ctx ->
-                   {" BAD_COLOR ", 0x1_000000, -1, [], nil}
-                 end)
+      register_segment(table, :invalid_color_modeline_test, [side: :left], fn _ctx ->
+        {" BAD_COLOR ", 0x1_000000, -1, [], nil}
+      end)
 
-        segments = Modeline.gui_segments(@base_data)
+      segments = registry_segments(table)
 
-        refute String.contains?(segment_text(segments.left), "BAD_COLOR")
-        refute String.contains?(segment_text(segments.right), "BAD_COLOR")
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      refute String.contains?(segment_text(segments.left), "BAD_COLOR")
+      refute String.contains?(segment_text(segments.right), "BAD_COLOR")
     end
 
     test "custom segments with invalid UTF-8 text are dropped" do
-      segment_name = :invalid_utf8_modeline_test
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        assert :ok =
-                 ModelineSegments.register(segment_name, [side: :left], fn ctx ->
-                   {<<" BAD_UTF8 ", 0xFF>>, ctx.info_fg, ctx.bar_bg, [], nil}
-                 end)
+      register_segment(table, :invalid_utf8_modeline_test, [side: :left], fn ctx ->
+        {<<" BAD_UTF8 ", 0xFF>>, ctx.info_fg, ctx.bar_bg, [], nil}
+      end)
 
-        assert %{left: left, right: right} = Modeline.gui_segments(@base_data)
-        refute String.contains?(segment_text(left), "BAD_UTF8")
-        refute String.contains?(segment_text(right), "BAD_UTF8")
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      assert %{left: left, right: right} = registry_segments(table)
+      refute String.contains?(segment_text(left), "BAD_UTF8")
+      refute String.contains?(segment_text(right), "BAD_UTF8")
     end
 
     test "custom segments with malformed opts are dropped" do
-      segment_name = :invalid_opts_modeline_test
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        assert :ok =
-                 ModelineSegments.register(segment_name, [side: :left], fn ctx ->
-                   {" BAD_OPTS ", ctx.info_fg, ctx.bar_bg, [bold: :yes], nil}
-                 end)
+      register_segment(table, :invalid_opts_modeline_test, [side: :left], fn ctx ->
+        {" BAD_OPTS ", ctx.info_fg, ctx.bar_bg, [bold: :yes], nil}
+      end)
 
-        assert %{left: left, right: right} = Modeline.gui_segments(@base_data)
-        refute String.contains?(segment_text(left), "BAD_OPTS")
-        refute String.contains?(segment_text(right), "BAD_OPTS")
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      assert %{left: left, right: right} = registry_segments(table)
+      refute String.contains?(segment_text(left), "BAD_OPTS")
+      refute String.contains?(segment_text(right), "BAD_OPTS")
     end
 
     test "invalid custom segment warnings use stable keys for changing output" do
       segment_name = :dynamic_invalid_output_modeline_test
       counter = :counters.new(1, [])
       warnings_table = Minga.Config.ModelineSegments.Warnings
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
       ModelineSegments.reset_warnings()
 
       try do
-        assert :ok =
-                 ModelineSegments.register(segment_name, [side: :left], fn _ctx ->
-                   :counters.add(counter, 1, 1)
-                   {:bad_output, :counters.get(counter, 1)}
-                 end)
+        register_segment(table, segment_name, [side: :left], fn _ctx ->
+          :counters.add(counter, 1, 1)
+          {:bad_output, :counters.get(counter, 1)}
+        end)
 
-        Modeline.gui_segments(@base_data)
-        Modeline.gui_segments(@base_data)
+        registry_segments(table)
+        registry_segments(table)
 
         warning_keys =
           warnings_table
@@ -848,7 +820,6 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
         assert Enum.count(warning_keys, &(&1 == {:invalid_segment_output, segment_name})) == 1
         refute Enum.any?(warning_keys, &match?({:invalid_segment_output, ^segment_name, _}, &1))
       after
-        ModelineSegments.unregister(segment_name)
         ModelineSegments.reset_warnings()
       end
     end
@@ -857,26 +828,25 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
       segment_name = :failed_extension_modeline_test
       source = {:extension, :failed_modeline}
       failure = {:callback_failed, source, __MODULE__, :render, :throw, :failed}
-      ModelineSegments.unregister(segment_name)
+      table = start_segment_registry()
 
-      try do
-        assert :ok =
-                 ModelineSegments.register(
-                   segment_name,
-                   [side: :left],
-                   fn _ctx ->
-                     {:extension_callback, source, __MODULE__, :render, {:error, failure}}
-                   end,
-                   source
-                 )
+      assert :ok =
+               ModelineSegments.register(
+                 table,
+                 segment_name,
+                 [side: :left],
+                 fn _ctx ->
+                   {:extension_callback, source, __MODULE__, :render, {:error, failure}}
+                 end,
+                 source
+               )
 
-        segments = Modeline.gui_segments(@base_data)
-        refute String.contains?(segment_text(segments.left ++ segments.right), "failed")
-      after
-        ModelineSegments.unregister(segment_name)
-      end
+      segments = registry_segments(table)
+      refute String.contains?(segment_text(segments.left ++ segments.right), "failed")
     end
 
+    # Each failing callback lives in a private registry: in the default one it would fail every editor that renders
+    # a status bar while this test runs, and concurrent tests' first frames would never arrive.
     test "core custom segment raise, throw, and exit failures propagate" do
       failures = [
         {:raise, fn -> raise "boom" end},
@@ -885,27 +855,21 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
       ]
 
       Enum.each(failures, fn {kind, callback} ->
-        segment_name = String.to_atom("#{kind}_modeline_test")
-        ModelineSegments.unregister(segment_name)
+        table = start_segment_registry()
 
-        try do
-          assert :ok =
-                   ModelineSegments.register(segment_name, [side: :left], fn _ctx ->
-                     callback.()
-                   end)
+        register_segment(table, :"#{kind}_modeline_test", [side: :left], fn _ctx ->
+          callback.()
+        end)
 
-          case kind do
-            :raise ->
-              assert_raise RuntimeError, "boom", fn -> Modeline.gui_segments(@base_data) end
+        case kind do
+          :raise ->
+            assert_raise RuntimeError, "boom", fn -> registry_segments(table) end
 
-            :throw ->
-              assert catch_throw(Modeline.gui_segments(@base_data)) == :boom
+          :throw ->
+            assert catch_throw(registry_segments(table)) == :boom
 
-            :exit ->
-              assert catch_exit(Modeline.gui_segments(@base_data)) == :boom
-          end
-        after
-          ModelineSegments.unregister(segment_name)
+          :exit ->
+            assert catch_exit(registry_segments(table)) == :boom
         end
       end)
     end
@@ -949,7 +913,7 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
 
   defp start_segment_registry do
     table = :"modeline_segments_#{System.unique_integer([:positive])}"
-    start_supervised!({ModelineSegments, name: table})
+    start_supervised!({ModelineSegments, name: table}, id: table)
     table
   end
 

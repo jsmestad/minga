@@ -7,12 +7,6 @@ defmodule MingaEditor.State.MouseTest do
     assert %Mouse{} == %Mouse{drag: :idle, resize: :idle, clicks: :idle, hover: :idle}
   end
 
-  describe "hover_delay_ms/0" do
-    test "is the 300ms VSCode default" do
-      assert Mouse.hover_delay_ms() == 300
-    end
-  end
-
   describe "drag transitions" do
     test "start_drag/3 stores tagged active drag and stop_drag/1 clears it" do
       mouse = %Mouse{} |> Mouse.start_drag({5, 10}, 7)

@@ -593,6 +593,54 @@ defmodule MingaEditor.StatusBar.DataTest do
     end
 
     @tag :tmp_dir
+    test "the unreviewed count reads the project's review index, so unopened files count", %{
+      tmp_dir: dir
+    } do
+      root = Path.join(dir, "project")
+      swap_dir = Path.join(dir, "swap")
+      File.mkdir_p!(root)
+      file = Path.join(root, "unopened.ex")
+
+      review = %{
+        kind: :clean,
+        dirty: nil,
+        saved: {:crypto.hash(:sha256, "x"), "review"},
+        text: nil
+      }
+
+      review = Map.merge(review, %{unreviewed: true, pending: nil})
+      write = [swap_dir: swap_dir, os_pid: 99_999, incarnation: 1, generation: 1, review: review]
+      :ok = Minga.Session.Swap.write(file, "", write)
+
+      # A private event bus: the index listens on it, and nothing here broadcasts on the shared one.
+      events = :"status_bar_review_index_#{System.unique_integer([:positive])}"
+      start_supervised!({Minga.Events, name: events})
+
+      {:ok, index} =
+        Minga.Session.ReviewIndex.ensure_started(root,
+          events_registry: events,
+          swap_opts: [swap_dir: swap_dir, pid_alive?: fn _pid -> false end]
+        )
+
+      on_exit(fn ->
+        DynamicSupervisor.terminate_child(Minga.Session.ReviewIndex.Supervisor, index)
+      end)
+
+      # The index reads its records after it starts; this waits for that read.
+      _ = :sys.get_state(index)
+      state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "a")))
+      file_tree = MingaEditor.State.FileTree.set_project_root(state.workspace.file_tree, root)
+      state = %{state | workspace: SessionState.set_file_tree(state.workspace, file_tree)}
+
+      data = Data.from_state(state)
+      assert data.common.unreviewed_count == 1
+      assert Data.to_modeline_data(data).unreviewed_count == 1
+
+      assert Data.from_state(state_with_tab_bar(TabBar.new(Tab.new_file(1, "a")))).common.unreviewed_count ==
+               0
+    end
+
+    @tag :tmp_dir
     test "Minga is here when its file is the active buffer's file, however each path is spelled",
          %{tmp_dir: dir} do
       real = Path.join(dir, "real")
