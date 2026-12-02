@@ -52,7 +52,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
             activation_id: 23,
             status: "Ready · 45%",
             status_tone: :warn,
-            group: "ChatGPT"
+            group: "ChatGPT",
+            subgroup: "Plus"
           }
         ],
         mode_prefix: ">",
@@ -89,12 +90,13 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
       assert <<1::16, "o", 7::32, 11::32>> = sections[0x02]
 
       # Items (0x03): one item, flags 8, icon color, match positions [0, 2], then the status chip
-      # text and tone, then the section group.
+      # text and tone, then the section group and its subgroup.
       <<1::16, icon_color::24, flags::8, label_len::16, label::binary-size(label_len),
         desc_len::16, desc::binary-size(desc_len), ann_len::16, ann::binary-size(ann_len),
         pos_count::8, first_pos::16, second_pos::16, activation_id::32, status_len::16,
         status::binary-size(status_len), status_tone::8, group_len::16,
-        group::binary-size(group_len)>> = sections[0x03]
+        group::binary-size(group_len), subgroup_len::16, subgroup::binary-size(subgroup_len)>> =
+        sections[0x03]
 
       assert icon_color == 0x123456
       assert flags == 8
@@ -102,6 +104,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
       # status_tone warn is 2 (none 0, ready 1, warn 2, error 3, checking 4, neutral 5).
       assert status_tone == 2
       assert group == "ChatGPT"
+      assert subgroup == "Plus"
       assert label == "One"
       assert desc == "First"
       assert ann == "open"
@@ -198,7 +201,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
             activation_id: 1,
             status: "",
             status_tone: :none,
-            group: ""
+            group: "",
+            subgroup: ""
           },
           %{
             icon_color: 0,
@@ -210,7 +214,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
             activation_id: 2,
             status: "",
             status_tone: :none,
-            group: ""
+            group: "",
+            subgroup: ""
           }
         ]
       }
@@ -292,7 +297,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
           activation_id: 1,
           status: "",
           status_tone: :none,
-          group: ""
+          group: "",
+          subgroup: ""
         }
       ]
     }

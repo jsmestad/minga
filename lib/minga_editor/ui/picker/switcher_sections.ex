@@ -5,7 +5,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSections do
   The sections come in this order, and a file appears in the first one that fits it:
 
   1. **Pinned**: the project's pins in slot order. Each row names its key (`SPC 1` to `SPC 4`).
-  2. **Changed**: your open buffers with unsaved edits, then the files with Minga's unreviewed changes, one section per task ("Minga · <task> · <state>"), each row with how many changes it holds. A file with Minga's changes is listed under its task even when it also has unsaved edits, which its row says.
+  2. **Changed**: your open buffers with unsaved edits, then the files with Minga's unreviewed changes under one sub-header per task ("Minga · <task> · <state>", the item's `subgroup`), each row with how many changes it holds. A file with Minga's changes is listed under its task even when it also has unsaved edits, which its row says.
   3. **Recent**: files by last visit, with how long ago, then the open buffers that have no recorded visit.
   4. **Files**: the rest of the project. The header is only set when the list has a row in one of the sections above, so a list of plain project files has no header.
 
@@ -85,7 +85,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSections do
     end
   end
 
-  @doc "The section header of one task's changes: `Minga · <title> · <state>`."
+  @doc "The sub-header of one task's changes inside Changed: `Minga · <title> · <state>`."
   @spec task_group(%{title: String.t(), state: String.t()}) :: String.t()
   def task_group(%{title: title, state: ""}), do: "Minga · #{title}"
   def task_group(%{title: title, state: state}), do: "Minga · #{title} · #{state}"
@@ -111,16 +111,20 @@ defmodule MingaEditor.UI.Picker.SwitcherSections do
     end
   end
 
-  # One section per task. A file two tasks changed is listed once, under the first task.
+  # One sub-header per task inside Changed. A file two tasks changed is listed once, under the first task.
   @spec minga_rows(input(), %{String.t() => buffer()}, MapSet.t(term())) :: [Item.t()]
   defp minga_rows(%{minga: minga} = input, by_path, taken) do
     {rows, _taken} =
       Enum.flat_map_reduce(minga, taken, fn %{task: task, files: files}, taken ->
-        group = task_group(task)
+        subgroup = task_group(task)
 
         rows =
           for {path, count} <- files, not MapSet.member?(taken, {:file, path}) do
-            %{file_row(input, path, group) | annotation: changes(count, Map.get(by_path, path))}
+            %{
+              file_row(input, path, @changed)
+              | annotation: changes(count, Map.get(by_path, path)),
+                subgroup: subgroup
+            }
           end
 
         {rows, MapSet.union(taken, listed_ids(rows))}

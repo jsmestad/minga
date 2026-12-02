@@ -16,7 +16,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
     [
       Entry.built("files.switcher",
         start: [
-          file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex", "lib/retry_three.ex"],
+          file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex"],
+          # Your unsaved edit in another open file, seeded so it does not race the file opening.
+          review_neighbor:
+            {"lib/ledger/workspace/root.ex",
+             [Session.fixture_edit("lib/ledger/workspace/root.ex", 0, "Root", "RootKind", :user)]},
           review_task: [id: "limits", title: "Update the usage limit"],
           review_edits: [
             Session.fixture_edit(
@@ -28,22 +32,22 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
             )
           ]
         ],
-        # Your unsaved edit in one file and two more visited; ⌃T pins one found by name, then backspace clears the query.
+        # Two files visited; ⌃T pins one found by name, then backspace clears the query.
         # Pinning by name keeps the reach independent of how two visits in the same second are ordered.
         reach:
-          "SPC SPC retry_one ↩ i x esc SPC SPC retry_three ↩ SPC SPC retry_two ↩ SPC , retry_two ⌃t" <>
+          "SPC SPC retry_one ↩ SPC SPC retry_two ↩ SPC , retry_two ⌃t" <>
             String.duplicate(" ⌫", 9),
         recognize: &switcher?/1,
         checks: [
           Check.new(
-            "Pinned, Changed and Recent come in that order, Minga's changes under their task",
+            "Pinned, Changed and Recent come in that order, Minga's changes inside Changed under their task",
             fn model ->
               assert switcher_sections(model) == [
-                       {"Pinned", "retry_two.ex", "SPC 1"},
-                       {"Changed", "retry_one.ex", "unsaved"},
-                       {"Minga · Update the usage limit", "project_search.ex",
+                       {"Pinned", nil, "retry_two.ex", "SPC 1"},
+                       {"Changed", nil, "root.ex", "unsaved"},
+                       {"Changed", "Minga · Update the usage limit", "project_search.ex",
                         "1 change · unsaved"},
-                       {"Recent", "retry_three.ex", "now"}
+                       {"Recent", nil, "retry_one.ex", "now"}
                      ]
 
               model
@@ -135,7 +139,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
   defp switcher?(%Model{}), do: false
 
   @spec section?(String.t()) :: boolean()
-  defp section?("Minga · " <> _task), do: true
   defp section?(group), do: group in @sections
 
   # The switcher's no-match counts every file it searched; Find file names the project (`in this project`).
@@ -147,11 +150,13 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
 
   defp switcher_no_match?(%Model{}), do: false
 
-  # The section rows, as {section, file name, annotation}; a row's label leads with its file icon.
-  @spec switcher_sections(Model.t()) :: [{String.t(), String.t(), String.t()}]
+  # The section rows, as {section, task sub-header or nil, file name, annotation}; a row's label leads with its file icon.
+  @spec switcher_sections(Model.t()) :: [{String.t(), String.t() | nil, String.t(), String.t()}]
   defp switcher_sections(%Model{ui: %{picker: %{items: items}}}) do
-    for %{group: group, label: label, annotation: annotation} <- items, section?(group) do
-      {group, label |> String.split(" ", parts: 2) |> List.last(), annotation}
+    for %{group: group, subgroup: subgroup, label: label, annotation: annotation} <- items,
+        section?(group) do
+      {group, if(subgroup != "", do: subgroup),
+       label |> String.split(" ", parts: 2) |> List.last(), annotation}
     end
   end
 

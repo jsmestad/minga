@@ -1056,6 +1056,9 @@ func (m Model) renderPickerList(title string, picker protocol.Picker, height int
 		if headers && pickerStartsSection(picker.Items, index, start) {
 			lines = append(lines, m.renderPickerSectionHeader(item.Group, width))
 		}
+		if headers && pickerStartsSubgroup(picker.Items, index, start) {
+			lines = append(lines, m.renderPickerSubgroupHeader(item.Subgroup, width))
+		}
 		row := m.renderPickerItemRow(title, item, index == selected, activeSlot, picker.Empty != nil, width)
 		if slot := index - start; slot < len(m.zones.picker.items) && item.ActivationID != 0 {
 			m.zones.picker.items[slot] = item.ActivationID

@@ -511,7 +511,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         activation_id: 23,
         status: "",
         status_tone: :none,
-        group: ""
+        group: "",
+        subgroup: ""
       }
 
       <<_opcode, section_count::8, sections_binary::binary>> =
@@ -525,7 +526,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       # status_tone(u8) + group(string16).
       assert items_payload ==
                <<1::16, 0xAA, 0xBB, 0xCC, 0::8, 7::16, "file.ex", 4::16, "desc", 3::16, "ann",
-                 2::8, 1::16, 4::16, 23::32, 0::16, 0::8, 0::16>>
+                 2::8, 1::16, 4::16, 23::32, 0::16, 0::8, 0::16, 0::16>>
     end
 
     test "picker_item lays out marked (bit 1) and active (bit 3) flags, the status chip and the group" do
@@ -540,7 +541,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         activation_id: 0,
         status: "Limit reached",
         status_tone: :error,
-        group: "Claude (subscription)"
+        group: "Claude (subscription)",
+        subgroup: ""
       }
 
       <<_opcode, section_count::8, sections_binary::binary>> =
@@ -549,10 +551,10 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       items_payload = extract_section_payload(sections_binary, section_count, 0x03, 32)
 
       # count(1), icon_color(0), flags(10), label "x", empty desc/ann, 0 positions, status chip with
-      # tone error (3), then the section group.
+      # tone error (3), then the section group and an empty subgroup.
       assert items_payload ==
                <<1::16, 0::24, 10::8, 1::16, "x", 0::16, 0::16, 0::8, 0::32, 13::16,
-                 "Limit reached", 3::8, 21::16, "Claude (subscription)">>
+                 "Limit reached", 3::8, 21::16, "Claude (subscription)", 0::16>>
     end
 
     test "schema models every section the picker encoder emits", %{sections: sections} do
@@ -568,7 +570,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         activation_id: 0,
         status: "",
         status_tone: :none,
-        group: ""
+        group: "",
+        subgroup: ""
       }
 
       <<_opcode, section_count::8, sections_binary::binary>> =

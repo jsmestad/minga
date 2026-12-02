@@ -45,9 +45,13 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
   end
 
   defp rows(overrides), do: overrides |> input() |> SwitcherSections.build()
-  defp summary(items), do: Enum.map(items, &{&1.group, &1.label})
+  defp summary(items), do: Enum.map(items, &{header(&1), &1.label})
 
-  test "sections come in the order pinned, changed, Minga's changes, recent, files" do
+  # The section, and the task sub-header inside it when there is one.
+  defp header(%Item{group: group, subgroup: nil}), do: group
+  defp header(%Item{group: group, subgroup: subgroup}), do: "#{group} / #{subgroup}"
+
+  test "sections come in the order pinned, changed (yours, then Minga's by task), recent, files" do
     items =
       rows(
         pins: ["/p/lib/pinned.ex"],
@@ -60,7 +64,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
     assert summary(items) == [
              {"Pinned", "pinned.ex"},
              {"Changed", "dirty.ex"},
-             {"Minga · Fix the limit · working", "limit.ex"},
+             {"Changed / Minga · Fix the limit · working", "limit.ex"},
              {"Recent", "seen.ex"},
              {"Recent", "open.ex"},
              {"Files", "other.ex"}
@@ -84,8 +88,8 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
     assert summary(items) == [
              {"Pinned", "a.ex"},
              {"Changed", "y.ex"},
-             {"Minga · T · done", "b.ex"},
-             {"Minga · T · done", "m.ex"},
+             {"Changed / Minga · T · done", "b.ex"},
+             {"Changed / Minga · T · done", "m.ex"},
              {"Recent", "c.ex"},
              {"Files", "d.ex"}
            ]
@@ -98,7 +102,8 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
         minga: [task("T", "working", [{"/p/a.ex", 2}])]
       )
 
-    assert {item.group, item.annotation} == {"Minga · T · working", "2 changes · unsaved"}
+    assert {header(item), item.annotation} ==
+             {"Changed / Minga · T · working", "2 changes · unsaved"}
   end
 
   test "pinned rows name their key, in slot order" do
@@ -135,7 +140,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
            ] = items
   end
 
-  test "Minga's changes are grouped under their task, in task order, with how many changes each file holds" do
+  test "Minga's changes are listed under Changed with a sub-header per task, in task order, with how many changes each file holds" do
     items =
       rows(
         minga: [
@@ -145,11 +150,11 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
         ]
       )
 
-    assert Enum.map(items, &{&1.group, &1.label, &1.annotation}) == [
-             {"Minga · Show the plan limit · working", "a.ex", "2 changes"},
-             {"Minga · Show the plan limit · working", "b.ex", "1 change"},
-             {"Minga · Update the docs · done", "c.md", "3 changes"},
-             {"Minga · Not started", "d.ex", "1 change"}
+    assert Enum.map(items, &{header(&1), &1.label, &1.annotation}) == [
+             {"Changed / Minga · Show the plan limit · working", "a.ex", "2 changes"},
+             {"Changed / Minga · Show the plan limit · working", "b.ex", "1 change"},
+             {"Changed / Minga · Update the docs · done", "c.md", "3 changes"},
+             {"Changed / Minga · Not started", "d.ex", "1 change"}
            ]
   end
 
@@ -157,7 +162,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSectionsTest do
     items =
       rows(minga: [task("One", "done", [{"/p/a.ex", 1}]), task("Two", "done", [{"/p/a.ex", 1}])])
 
-    assert summary(items) == [{"Minga · One · done", "a.ex"}]
+    assert summary(items) == [{"Changed / Minga · One · done", "a.ex"}]
   end
 
   test "recent rows show how long ago the file was visited" do

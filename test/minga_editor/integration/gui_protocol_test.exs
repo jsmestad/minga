@@ -1561,7 +1561,8 @@ defmodule Minga.Integration.GUIProtocolTest do
             activation_id: 23,
             status: "",
             status_tone: :none,
-            group: ""
+            group: "",
+            subgroup: ""
           },
           %{
             icon_color: 0,
@@ -1573,7 +1574,8 @@ defmodule Minga.Integration.GUIProtocolTest do
             activation_id: 24,
             status: "Limit reached",
             status_tone: :error,
-            group: "Claude (subscription)"
+            group: "Claude (subscription)",
+            subgroup: "Max"
           }
         ],
         mode_prefix: ">",
@@ -1617,6 +1619,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert item["status"] == ""
       assert item["status_tone"] == 0
       assert item["group"] == ""
+      assert item["subgroup"] == ""
 
       assert model_row["label"] == "Claude Opus 4"
       assert model_row["flags"] == 8
@@ -1625,6 +1628,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       # status_tone error is 3 (none 0, ready 1, warn 2, error 3, checking 4, neutral 5).
       assert model_row["status_tone"] == 3
       assert model_row["group"] == "Claude (subscription)"
+      assert model_row["subgroup"] == "Max"
       refute Map.has_key?(decoded, "empty")
       assert decoded["list_keys"] == false
 
@@ -1654,7 +1658,8 @@ defmodule Minga.Integration.GUIProtocolTest do
             activation_id: 5,
             status: "",
             status_tone: :none,
-            group: ""
+            group: "",
+            subgroup: ""
           }
         ],
         empty: %EmptyList{title: "No projects yet.", why: "Minga remembers folders you open."},

@@ -368,6 +368,22 @@ defmodule MingaEditor.UI.PickerTest do
       assert Enum.map(picker.filtered, & &1.id) == [:sonnet, :opus, :gpt, :opus_api, :connect]
     end
 
+    test "a query keeps a subgroup's items together inside their group" do
+      items = [
+        %Item{id: :mine, label: "limit.ex", group: "Changed"},
+        %Item{id: :t1_a, label: "limit_test.ex", group: "Changed", subgroup: "Task one"},
+        %Item{id: :t2, label: "docs.md", group: "Changed", subgroup: "Task two"},
+        %Item{id: :t1_b, label: "limit_view.ex", group: "Changed", subgroup: "Task one"},
+        %Item{id: :recent, label: "router.ex", group: "Recent"}
+      ]
+
+      picker = Picker.new(items) |> Picker.filter("limit")
+      ids = Enum.map(picker.filtered, & &1.id)
+
+      assert Enum.take(ids, 1) == [:mine]
+      assert Enum.sort(Enum.slice(ids, 1, 2)) == [:t1_a, :t1_b]
+    end
+
     test "an empty query gathers a group's stray items under its first item" do
       [sonnet, opus, gpt | rest] = @grouped
       picker = Picker.new([sonnet, gpt, opus | rest])

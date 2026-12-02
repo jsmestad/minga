@@ -405,6 +405,7 @@ type PickerItem struct {
 	Status         string
 	StatusTone     PickerStatusTone
 	Group          string
+	Subgroup       string
 }
 
 type EmptyListAction struct {

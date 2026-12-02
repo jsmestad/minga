@@ -221,3 +221,50 @@ func TestPickerLocalNavigationMovesFromOneSectionToTheNextItem(t *testing.T) {
 		t.Fatalf("⌃J from the last item of section A should preview the first item of B (index 2), got %d", got)
 	}
 }
+
+func TestPickerItemWindowCountsSubgroupHeaderRows(t *testing.T) {
+	items := []protocol.PickerItem{
+		{ActivationID: 1, Label: "mine.ex", Group: "Changed"},
+		{ActivationID: 2, Label: "limit.ex", Group: "Changed", Subgroup: "Minga · Task one · working"},
+		{ActivationID: 3, Label: "docs.md", Group: "Changed", Subgroup: "Minga · Task two · done"},
+		{ActivationID: 4, Label: "router.ex", Group: "Recent"},
+	}
+	// Changed, mine.ex, Task one, limit.ex, Task two, docs.md, Recent, router.ex.
+	if rows := pickerItemRows(items, 0, 3, true); rows != 8 {
+		t.Fatalf("rows = %d, want 8 (two section headers and two task sub-headers)", rows)
+	}
+	// A list scrolled to the second task item still names its section and its task.
+	if got := pickerHeaderRows(items, 2, 2); got != 2 {
+		t.Fatalf("first drawn subgroup item has %d header rows, want 2", got)
+	}
+}
+
+func TestSwitcherDrawsTaskSubHeadersInsideChanged(t *testing.T) {
+	model := New(100, 40, nil)
+	picker := protocol.Picker{
+		Visible: true,
+		Title:   "Find file",
+		Items: []protocol.PickerItem{
+			{ActivationID: 1, Label: "mine.ex", Group: "Changed", Annotation: "unsaved"},
+			{ActivationID: 2, Label: "limit.ex", Group: "Changed", Subgroup: "Minga · Show the plan limit · working", Annotation: "2 changes"},
+		},
+	}
+	lines := strings.Split(ansi.Strip(model.renderFloatingPicker(picker, protocol.PickerPreview{})), "\n")
+	var body []string
+	for _, line := range lines {
+		if text := strings.TrimSpace(strings.Trim(line, "│╭╮╰╯─")); text != "" {
+			body = append(body, text)
+		}
+	}
+	joined := strings.Join(body, "\n")
+	changed := strings.Index(joined, "Changed")
+	mine := strings.Index(joined, "mine.ex")
+	task := strings.Index(joined, "Minga · Show the plan limit · working")
+	limit := strings.Index(joined, "limit.ex")
+	if changed < 0 || !(changed < mine && mine < task && task < limit) {
+		t.Fatalf("want Changed, mine.ex, the task sub-header, then limit.ex, in order:\n%s", joined)
+	}
+	if strings.Count(joined, "Changed") != 1 {
+		t.Fatalf("Changed is drawn once:\n%s", joined)
+	}
+}

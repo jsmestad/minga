@@ -1,5 +1,5 @@
 defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
-  @moduledoc "The `SPC ,` switcher reads its sections from live buffers: unsaved edits, and Minga's unreviewed changes grouped by task."
+  @moduledoc "The `SPC ,` switcher reads its sections from live buffers: unsaved edits, and Minga's unreviewed changes under Changed, one sub-header per task."
 
   use ExUnit.Case, async: true
 
@@ -43,7 +43,8 @@ defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
   end
 
   defp rows(ctx),
-    do: Enum.map(SwitcherSource.candidates(ctx), &{&1.group, &1.label, &1.annotation})
+    do:
+      Enum.map(SwitcherSource.candidates(ctx), &{&1.group, &1.subgroup, &1.label, &1.annotation})
 
   test "Minga's unreviewed changes are listed under their task with their state", %{root: root} do
     minga = buffer(root, "minga.ex")
@@ -58,9 +59,10 @@ defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
     ctx = context(root, [minga, mine], tasks, [Path.join(root, "pinned.ex")])
 
     assert rows(ctx) == [
-             {"Pinned", "pinned.ex", "SPC 1"},
-             {"Changed", "mine.ex", "unsaved"},
-             {"Minga · Show the plan limit · working", "minga.ex", "1 change · unsaved"}
+             {"Pinned", nil, "pinned.ex", "SPC 1"},
+             {"Changed", nil, "mine.ex", "unsaved"},
+             {"Changed", "Minga · Show the plan limit · working", "minga.ex",
+              "1 change · unsaved"}
            ]
   end
 
@@ -71,6 +73,6 @@ defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
     minga = buffer(root, "minga.ex")
     tasks = [%{id: "other-task", title: "Other", state: "done"}]
 
-    assert rows(context(root, [minga], tasks, [])) == [{"Recent", "minga.ex", nil}]
+    assert rows(context(root, [minga], tasks, [])) == [{"Recent", nil, "minga.ex", nil}]
   end
 end
