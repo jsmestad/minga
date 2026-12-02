@@ -14,6 +14,7 @@ enum DriverCapture {
         let scale = window.backingScaleFactor
         let png = try await pngOfWindow(window, scale: scale)
         let editorState = editorPanes(editor: editor)
+        let scan = DriverTargets.scan(window)
         var object: [String: Any] = [
             "version": 1,
             "frontend": "macos",
@@ -21,7 +22,8 @@ enum DriverCapture {
             "content": ["width": host.bounds.width, "height": host.bounds.height],
             "backing_scale": scale,
             "parts": AnatomyExport.parts(AnatomyPartRecorder.shared?.frames ?? []),
-            "elements": AnatomyExport.elements(of: host, in: window),
+            "elements": elements(scan.tree.nodes),
+            "targets": DriverTargets.listed(scan, in: window).map(\.json),
             "editor": editorState,
         ]
         object["grid"] = ["cols": Int(editor.reportedGrid.cols), "rows": Int(editor.reportedGrid.rows)]
@@ -36,6 +38,31 @@ enum DriverCapture {
         }
         return ["png": base.appendingPathExtension("png").path, "json": base.appendingPathExtension("json").path,
                 "editor": editorState]
+    }
+
+    // MARK: - Accessibility
+
+    /// The elements that say something, in document order, as `AnatomyExport.elements` writes them, plus the identifier and the index of the parent element listed here. SwiftUI's own elements are included (`DriverAccessibility`).
+    static func elements(_ nodes: [DriverNode]) -> [[String: Any]] {
+        var listed: [Int: Int] = [:]
+        var elements: [[String: Any]] = []
+        for (index, node) in nodes.enumerated() {
+            guard node.frame.width > 1, node.frame.height > 1, !(node.label.isEmpty && node.value.isEmpty) else { continue }
+            var entry: [String: Any] = [
+                "role": node.role,
+                "frame": [AnatomyExport.half(node.frame.minX), AnatomyExport.half(node.frame.minY),
+                          AnatomyExport.half(node.frame.width), AnatomyExport.half(node.frame.height)],
+            ]
+            if !node.label.isEmpty { entry["label"] = node.label }
+            if !node.value.isEmpty { entry["value"] = node.value }
+            if !node.identifier.isEmpty { entry["identifier"] = node.identifier }
+            if let parent = DriverTargets.ancestors(of: index, in: nodes).dropFirst().first(where: { listed[$0] != nil }) {
+                entry["parent"] = listed[parent]
+            }
+            listed[index] = elements.count
+            elements.append(entry)
+        }
+        return elements
     }
 
     // MARK: - Editor panes
@@ -56,7 +83,7 @@ enum DriverCapture {
         return state
     }
 
-    /// One pane: where it is scrolled and the rows it shows.
+    /// One pane: the buffer it shows (by the name the editor reads aloud), where it is scrolled and the rows it shows.
     ///
     /// `topRank` is the visible rank on the top row, counting the local scroll offset, so it is fractional mid-gesture. `rows` starts at the first row any part of which shows, one entry per text-area row.
     static func pane(_ surface: PresentedWindowSurface, localOffsetRows: Double, active: Bool) -> [String: Any] {
@@ -74,6 +101,7 @@ enum DriverCapture {
         var pane: [String: Any] = [
             "windowId": Int(surface.windowId),
             "active": active,
+            "buffer": content.accessibilityLabel,
             "store": storeName(content.rowStore.mode),
             "viewport": [
                 "rows": Int(viewport.rows), "cols": Int(viewport.cols),

@@ -42,6 +42,7 @@ public struct ActivityBar: View {
                 .frame(width: 1)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("activity-bar")
     }
 
     @ViewBuilder

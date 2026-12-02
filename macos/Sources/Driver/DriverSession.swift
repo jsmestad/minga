@@ -1,11 +1,12 @@
 #if DEBUG
 import AppKit
 import MingaProtocol
+import ObjectiveC
 import MingaUI
 
 /// Performs `minga-drive` script actions on this instance's own editor window (#4656).
 ///
-/// Input reaches the window through `NSWindow.sendEvent`, so the window's responders, hit tests and scroll handling run as they do for real input, while the shared pointer and keyboard focus stay with the user. Clicks are the one exception: AppKit drops a first click into a window of an inactive app, so a click goes to the view the window hit tests, through that view's own mouse handlers.
+/// Input reaches the window through `NSWindow.sendEvent`, so the window's responders, hit tests and scroll handling run as they do for real input, while the shared pointer and keyboard focus stay with the user. AppKit drops a first click into a window of an inactive app, so the view a click lands on accepts the first mouse. Hover is the one exception: AppKit tracks the real pointer only, so the session delivers tracking-area events itself (`sendHover`).
 @MainActor
 final class DriverSession {
     enum Failure: Error, CustomStringConvertible {
@@ -14,6 +15,7 @@ final class DriverSession {
         case eventUnavailable(String)
         case timeout(String)
         case capture(String)
+        case target(DriverTargetError)
 
         var description: String {
             switch self {
@@ -22,6 +24,7 @@ final class DriverSession {
             case .eventUnavailable(let kind): "AppKit could not build the \(kind) event"
             case .timeout(let detail): detail
             case .capture(let detail): detail
+            case .target(let error): error.description
             }
         }
     }
@@ -29,6 +32,8 @@ final class DriverSession {
     private let editor: EditorNSView
     private let quit: @MainActor () -> Void
     private let clock = ContinuousClock()
+    /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
+    private var hoveredAreas: [NSTrackingArea] = []
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
@@ -57,10 +62,16 @@ final class DriverSession {
                 }
             }
             return ["characters": text.count]
-        case .wheel(let wheel):
+        case .wheel(var wheel):
+            let window = try requireWindow()
+            let aim = try aim(wheel.at, in: window)
+            wheel.at = aim.point
             try sendWheel(wheel)
-            return [:]
-        case .scroll(let gesture):
+            return aim.reply
+        case .scroll(var gesture):
+            // A named target resolves once, before the first event, so a gesture never starts at one place and ends at another.
+            let aim = try aim(gesture.at, in: try requireWindow())
+            gesture.at = aim.point
             let wheels = DriverEvents.gesture(gesture, rowHeight: editor.scrollRowHeightForDriver)
             for (index, wheel) in wheels.enumerated() {
                 if index > 0, gesture.intervalMilliseconds > 0 {
@@ -68,10 +79,26 @@ final class DriverSession {
                 }
                 try sendWheel(wheel)
             }
-            return ["events": wheels.count]
-        case .click(let click):
+            return aim.reply.merging(["events": wheels.count]) { $1 }
+        case .click(var click):
+            let aim = try aim(click.at, in: try requireWindow())
+            if let point = aim.point { click.at = point }
             try sendClick(click)
-            return [:]
+            return aim.reply
+        case .hover(let at):
+            let window = try requireWindow()
+            let aim = try aim(at, in: window)
+            try sendHover(at: windowLocation(aim.point, in: window), in: window)
+            return aim.reply
+        case .targets(let all):
+            let window = try requireWindow()
+            let scan = DriverTargets.scan(window)
+            guard all else { return ["targets": DriverTargets.listed(scan, in: window).map(\.json)] }
+            return ["targets": scan.targets.map { target in
+                var entry = target.json
+                if let problem = DriverTargets.problem(target, scan: scan, in: window) { entry["unreachable"] = problem }
+                return entry
+            }]
         case .resize(let width, let height):
             let window = try requireWindow()
             window.setContentSize(NSSize(width: width, height: height))
@@ -107,27 +134,89 @@ final class DriverSession {
         window.sendEvent(event)
     }
 
+    /// Moves the pointer to `location` (window points, bottom-left origin) as AppKit would: every tracking area the pointer leaves gets `mouseExited`, every one it enters `mouseEntered`, and the areas under it that follow motion `mouseMoved`.
+    ///
+    /// AppKit tracks a real pointer for the key window only, and a driven window is never key, so the session tracks the areas itself.
+    private func sendHover(at location: NSPoint, in window: NSWindow) throws {
+        guard let content = window.contentView else { throw Failure.noWindow }
+        var areas: [NSTrackingArea] = []
+        var views: [NSView] = [content]
+        while let view = views.popLast() {
+            guard !view.isHidden else { continue }
+            let local = view.convert(location, from: nil)
+            for area in view.trackingAreas where (area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect).contains(local) {
+                areas.append(area)
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        let timestamp = uptime
+        func enterExit(_ type: NSEvent.EventType, _ area: NSTrackingArea) -> NSEvent? {
+            NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [], timestamp: timestamp,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0,
+                                   userData: nil)
+        }
+        for area in hoveredAreas where !areas.contains(area) && area.options.contains(.mouseEnteredAndExited) {
+            if let event = enterExit(.mouseExited, area) { (area.owner as? NSResponder)?.mouseExited(with: event) }
+        }
+        for area in areas where !hoveredAreas.contains(area) && area.options.contains(.mouseEnteredAndExited) {
+            if let event = enterExit(.mouseEntered, area) { (area.owner as? NSResponder)?.mouseEntered(with: event) }
+        }
+        hoveredAreas = areas
+        guard let moved = NSEvent.mouseEvent(
+            with: .mouseMoved, location: location, modifierFlags: [], timestamp: timestamp,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+        ) else { throw Failure.eventUnavailable("mouse-moved") }
+        var owners: [ObjectIdentifier] = []
+        for area in areas where area.options.contains(.mouseMoved) {
+            guard let owner = area.owner as? NSResponder, !owners.contains(ObjectIdentifier(owner)) else { continue }
+            owners.append(ObjectIdentifier(owner))
+            owner.mouseMoved(with: moved)
+        }
+    }
+
+    /// Sends a click through `NSWindow.sendEvent`, so the window hit-tests it and SwiftUI's buttons and tap gestures see it as they see a real click.
+    ///
+    /// AppKit hands a click in an inactive window to the view only when the view accepts the first mouse, and most views (SwiftUI's hosting view among them) do not. A driven window stands in for the window the user is working in, so the view the click lands on accepts it (`acceptFirstMouse`).
     private func sendClick(_ click: DriverClick) throws {
         let window = try requireWindow()
         let location = try windowLocation(click.at, in: window)
         guard let content = window.contentView,
-              let target = content.hitTest(content.convert(location, from: nil)) else { throw Failure.noEditorPane }
+              let target = content.hitTest(content.superview?.convert(location, from: nil) ?? location) else {
+            throw Failure.noEditorPane
+        }
+        Self.acceptFirstMouse(target)
         for number in 1...click.count {
             guard let events = DriverEvents.clickEvents(click, clickNumber: number, location: location,
                                                         windowNumber: window.windowNumber, timestamp: uptime) else {
                 throw Failure.eventUnavailable("click")
             }
-            switch click.button {
-            case .left:
-                target.mouseDown(with: events.down)
-                target.mouseUp(with: events.up)
-            case .right:
-                target.rightMouseDown(with: events.down)
-                target.rightMouseUp(with: events.up)
-            case .middle:
-                target.otherMouseDown(with: events.down)
-                target.otherMouseUp(with: events.up)
-            }
+            window.sendEvent(events.down)
+            window.sendEvent(events.up)
+        }
+    }
+
+    private static var firstMouseClasses: Set<ObjectIdentifier> = []
+
+    /// Makes every view of `view`'s class accept the first click into an inactive window, as views do in the active window. Only a driven instance runs this.
+    private static func acceptFirstMouse(_ view: NSView) {
+        guard let viewClass = object_getClass(view), firstMouseClasses.insert(ObjectIdentifier(viewClass)).inserted else { return }
+        let selector = #selector(NSView.acceptsFirstMouse(for:))
+        guard let method = class_getInstanceMethod(viewClass, selector) else { return }
+        let accepts: @convention(block) (NSView, NSEvent?) -> Bool = { _, _ in true }
+        class_replaceMethod(viewClass, selector, imp_implementationWithBlock(accepts), method_getTypeEncoding(method))
+    }
+
+    // MARK: - Targets
+
+    /// Resolves a named target to the window point at its centre, after checking that a pointer there lands on it. Other points pass through unchanged.
+    private func aim(_ point: DriverPoint?, in window: NSWindow) throws -> (point: DriverPoint?, reply: [String: Any]) {
+        guard case .target(let name) = point else { return (point, [:]) }
+        do {
+            let target = try DriverTargets.aim(name, scan: DriverTargets.scan(window), in: window)
+            let center = target.center
+            return (.window(x: center.x, y: center.y), ["target": target.json])
+        } catch let error as DriverTargetError {
+            throw Failure.target(error)
         }
     }
 
@@ -136,6 +225,9 @@ final class DriverSession {
         switch point {
         case .window(let x, let y):
             return NSPoint(x: x, y: window.frame.height - y)
+        case .target(let name):
+            // `aim` resolves every target before an event is built; reaching here is a session bug, so fail loudly.
+            throw Failure.target(.unknown(name: name, near: []))
         case .cell(let row, let col):
             let rect = try activeTextRect()
             let local = NSPoint(
