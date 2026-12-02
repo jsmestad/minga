@@ -55,7 +55,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 
 | Tool | What it does |
 |---|---|
-| `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`). Returns the instance id. |
+| `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`), `agent` (a scripted stand-in agent, below). Returns the instance id. |
 | `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
@@ -80,6 +80,36 @@ If nothing matches, or a ticket number matches more than one worktree, `launch` 
 The instance then runs entirely from that checkout: the server runs the build steps there (at every launch, and never twice at once for the same checkout, so a second launch waits for the first one's build), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
 
 The driver itself, the code that talks to an instance's control socket, stays the server's own. That is fine while the socket protocol in the two checkouts agrees. A branch that changes the protocol (`macos/Sources/Driver/`) is driven with `scripts/minga-drive run` from its own worktree, or with a server started from that worktree.
+
+## A scripted stand-in agent
+
+Live checks of conversations, Tasks and review need an agent that answers on cue. Give `launch` (or a script's launch line) an `agent`, and the instance's agent sessions use the stand-in model `minga-drive:stand-in`, which plays the script with no network and no credentials. `agent` is a list of turns, or the path of a JSON file holding that list, relative to the checkout, absolute, or starting with `~`.
+
+Each turn answers one prompt in a conversation, in order: the first prompt gets the first turn, the second prompt the second. Every field is optional:
+
+```json
+[
+  {
+    "reply": "Giving the notes a title.",
+    "edits": [
+      {"edit": "notes.md", "old": "TODO: fill in the title", "new": "# Stand-in title"},
+      {"create": "lib/hello.ex", "text": "defmodule Hello do\nend\n"},
+      {"write": "README.md", "text": "The whole new file.\n"},
+      {"delete": "lib/unused.ex"}
+    ],
+    "done": "Titled the notes."
+  }
+]
+```
+
+- `reply` shows when the prompt arrives, and `done` after the edits have run.
+- `edit` replaces text that occurs exactly once in the file, `write` replaces the whole file, `create` makes a new file, and `delete` removes one. Paths are project paths, and each file takes at most one edit per turn.
+- A prompt past the end of the script gets a reply saying so.
+- `write`, `edit` and `delete` need the whole file in one `read_file` result to get its revision, so a file too large for one read is refused, the same as for a real model.
+
+The stand-in edits the way a model does: it reads each file it changes with `read_file`, then calls `write_file`, `edit_file` or `delete_file` with the revision that read reported (a `create` needs no read). Minga's own agent loop runs those calls, so they ask for approval under your `:agent_tool_approval` setting, and they show in the conversation, the Tasks drawer and review exactly as a real model's edits do. Add `"set :agent_tool_approval, :none"` to `config` to skip the approvals.
+
+The stand-in exists only in dev builds, and only an instance started with the driver socket and a script runs it; a script the editor cannot parse stops the instance at startup, and its `minga.log` says why. `test/drive/stand_in_agent.jsonl` sends a prompt, approves the edit, publishes it, and captures the file and `*minga-review*`.
 
 ## Target names
 

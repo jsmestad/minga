@@ -13,3 +13,7 @@ config :minga, known_projects_filename: "known-projects-dev"
 # Extension code changes still require a fresh BEAM OS process; production keeps
 # the cache enabled for boot speed.
 config :minga, extension_compile_cache: false
+
+# `scripts/minga-drive` launches dev instances, so only dev builds can run its scripted stand-in agent.
+# It still starts only when the driver socket and an agent script are both set.
+config :minga, stand_in_agent: true

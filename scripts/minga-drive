@@ -9,7 +9,7 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
 `run` plays scripts. A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
 
     {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
-        Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
+        Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false". An optional "agent" gives the instance a scripted stand-in agent: a list of turns, or the path of a JSON file holding one, relative to the checkout; see AGENT below.
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
@@ -23,6 +23,8 @@ An alert, sheet or popover over the editor window is part of the window: its con
         Presses at "from" (a target, x and y, or row and col), moves with the button held to "to" (the same forms) or by "by" (dx and dy in window points), and releases there. Optional: "button", "modifiers", "steps" (mouse-dragged events, default 10) and "intervalMs" between them (default 8). A split divider is the target editor/divider:vertical or editor/divider:horizontal.
 
 `run` drives the checkout this script lives in. `mcp` serves the same instances to an agent over the Model Context Protocol on stdio, with tools to launch, act, list targets, capture and quit; its launch takes a "checkout" (a path inside a worktree, a branch name or a ticket number), so one server drives any worktree of the repository. `docs/DRIVE-MCP.md` explains how to add it to Claude Code, pi, omp and Codex.
+
+AGENT: with "agent", the instance's agent sessions use the stand-in model `minga-drive:stand-in`, which replies and edits files from the script with no network or credentials. Its edits are real tool calls, so approvals, review and Tasks behave as they do for a real model. Each turn answers one prompt, in order: {"reply": "text shown when the prompt arrives", "edits": [...], "done": "text shown after the edits"}, every field optional. An edit is {"create": PATH, "text": ...}, {"write": PATH, "text": ...} (replace the whole file), {"edit": PATH, "old": ..., "new": ...} (replace text that occurs once) or {"delete": PATH}, with project paths, one edit per file per turn. A script the editor cannot parse stops the instance at startup, and its minga.log says why.
 
 Output: DIR/<script>/instance-<n>/ (or the MCP server's folder, instance-<n>/) holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). `run` exits 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
 """
@@ -335,7 +337,7 @@ def inside(project, path):
 
 def check_launch(launch):
     """Raises ScriptError when a launch spec is malformed; scripts and the MCP server take the same spec."""
-    known = {"action", "copy", "files", "open", "width", "height", "config"}
+    known = {"action", "copy", "files", "open", "width", "height", "config", "agent"}
     unknown = set(launch) - known
     if unknown:
         raise ScriptError(f"launch: unknown fields {sorted(unknown)}; it takes {sorted(known - {'action'})}")
@@ -357,6 +359,8 @@ def check_launch(launch):
     config = launch.get("config", [])
     if not isinstance(config, list) or not all(isinstance(line, str) for line in config):
         raise ScriptError("launch: \"config\" is a list of config.exs lines")
+    if "agent" in launch and not isinstance(launch["agent"], (list, str)):
+        raise ScriptError("launch: \"agent\" is a list of turns or the path of a JSON file holding one")
 
 
 class Driven:
@@ -410,10 +414,21 @@ class Driven:
             if not self.opened.is_file():
                 raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
-        if launch.get("config"):
+        config_lines = list(launch.get("config", []))
+        if "agent" in launch:
+            # The script stays outside the project copy, so the agent's own tools never see it.
+            turns = launch["agent"]
+            if isinstance(turns, str):
+                path = Path(turns).expanduser()
+                turns = json.loads((path if path.is_absolute() else self.root / path).read_text())
+            script = self.workspace / "agent.json"
+            script.write_text(json.dumps(turns))
+            env["MINGA_DRIVE_AGENT_SCRIPT"] = str(script)
+            config_lines.insert(0, 'set :agent_model, "minga-drive:stand-in"')
+        if config_lines:
             config = Path(env["XDG_CONFIG_HOME"]) / "minga" / "config.exs"
             config.parent.mkdir(mode=0o700, exist_ok=True)
-            config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
+            config.write_text("use Minga.Config\n\n" + "\n".join(config_lines) + "\n")
         self.log = open(self.out / "minga.log", "wb")
         self.transcript = open(self.out / "transcript.jsonl", "w")
         with self.life:
@@ -778,6 +793,7 @@ def mcp_tools():
             "width": {"type": "number", "description": "Window content width in points, with height."},
             "height": {"type": "number", "description": "Window content height in points, with width."},
             "config": {"type": "array", "items": {"type": "string"}, "description": "Lines for the instance's config.exs, such as \"set :lsp_auto_start, false\"."},
+            "agent": {"type": ["array", "string"], "description": "A scripted stand-in agent for the instance's agent sessions: a list of turns, or the path of a JSON file holding one, relative to the checkout or absolute. Each turn answers one prompt: {\"reply\": text, \"edits\": [{\"create\"|\"write\": path, \"text\": ...} | {\"edit\": path, \"old\": ..., \"new\": ...} | {\"delete\": path}], \"done\": text}. The edits are real tool calls, so approvals and review behave as for a real model."},
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
