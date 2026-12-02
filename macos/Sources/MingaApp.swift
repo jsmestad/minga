@@ -924,6 +924,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let path = driverSocketPath else { return }
         editor.presentsWhileOccluded = true
         editor.focusPolicy.activatesApplication = false
+        // Named targets (#4664) read SwiftUI's accessibility elements, which SwiftUI builds only once accessibility is asked for.
+        DriverAccessibility.enable()
         let controller = DriverController(session: DriverSession(editor: editor, quit: { NSApp.terminate(nil) }))
         do {
             try DriverSocket.start(path: path) { line in await controller.handle(line: line) }

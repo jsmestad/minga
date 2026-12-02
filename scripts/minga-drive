@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""Run one script of user actions against many isolated Minga.app instances at once (#4656).
+"""Drive isolated Minga.app instances: from a script file, or live from an agent over MCP (#4656, #4664).
 
     scripts/minga-drive run SCRIPT [SCRIPT ...] [--instances N] [--out DIR] [--no-build]
+    scripts/minga-drive mcp [--out DIR] [--no-build]
 
-Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own copy of the script's project, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
+Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own project copy, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
 
-A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
+`run` plays scripts. A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
 
     {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
-        Must come first. Builds the project copy from repository files, opens `open` in it, and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
+        Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, resize, waitFrame, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
-Output: DIR/<script>/instance-<n>/ holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). The exit status is 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
+Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
+
+`mcp` serves the same instances to an agent over the Model Context Protocol on stdio, with tools to launch, act, list targets, capture and quit. `docs/DRIVE-MCP.md` explains how to add it to Claude Code, pi, omp and Codex.
+
+Output: DIR/<script>/instance-<n>/ (or the MCP server's folder, instance-<n>/) holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). `run` exits 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
 """
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -42,7 +48,7 @@ APP = ROOT / "macos" / "DerivedData" / "Build" / "Products" / "Debug" / "Minga.a
 
 ASSERTIONS = """
 ASSERTIONS read the active editor pane of a capture's JSON (`editor.active`):
-  "that": a field path such as "topLine", "bottomLine", "topRank", "localOffsetRows", "committed.anchorTop" or "viewport.totalLines", with "op" (==, !=, <, <=, >, >=) and "value": a number, or "$NAME.path" for the same field of an earlier capture, plus an optional "plus" added to it.
+  "that": a field path such as "buffer" (the name of the file it shows), "topLine", "bottomLine", "topRank", "localOffsetRows", "committed.anchorTop" or "viewport.totalLines", with "op" (==, !=, <, <=, >, >=) and "value": a number or text, or "$NAME.path" for the same field of an earlier capture, plus an optional "plus" added to it.
   "that": "rowsMatchFile"   every visible row shows the text of the file line it names, the file being launch's open
   "that": "fillsViewport"   the pane shows a row on every text-area row, no blank rows past the end
   "that": "showsLastLine"   a visible row shows the file's last line
@@ -72,6 +78,10 @@ def parse_script(path):
         raise ScriptError(f"{path}: the first action is launch")
     if any(action["action"] == "launch" for _, action in actions[1:]):
         raise ScriptError(f"{path}: launch appears once")
+    try:
+        check_launch(actions[0][1])
+    except ScriptError as error:
+        raise ScriptError(f"{path}:{actions[0][0]}: {error}") from error
     return actions
 
 
@@ -109,13 +119,16 @@ def build():
     """Builds the debug app and the BEAM once, so instances start without racing to build."""
     arch = os.uname().machine
     steps = [
+        # A fresh worktree has no generated protocol sources, and the Xcode project lists them.
+        ["mix", "protocol.gen"],
         ["make", "xcodegen-generate", "native.support"],
         ["mix", "swift.build", "--", "-project", "macos/Minga.xcodeproj", "-scheme", "Minga", "-configuration", "Debug",
          "-derivedDataPath", "macos/DerivedData", "-destination", f"platform=macOS,arch={arch}", "build"],
         ["mix", "compile"],
     ]
     for step in steps:
-        print("minga-drive: " + " ".join(step), flush=True)
+        # Progress goes to stderr: under `mcp`, stdout carries the protocol.
+        print("minga-drive: " + " ".join(step), file=sys.stderr, flush=True)
         result = subprocess.run(step, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode != 0:
             sys.stderr.write(result.stdout[-4000:])
@@ -236,114 +249,186 @@ def check(action, captures, file_lines):
 # ── One instance ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-class Instance:
-    def __init__(self, number, script_name, actions, workspace, out_dir, timeout):
-        self.number = number
-        self.script_name = script_name
-        self.actions = actions
-        self.workspace = workspace / f"instance-{number}"
-        self.out = out_dir / f"instance-{number}"
-        self.socket_path = workspace / f"{number}.sock"
+def check_project_path(path):
+    """Raises ScriptError unless `path` names a place inside the project copy: relative, with no `..`."""
+    if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ScriptError(f"launch: {path!r} is not a path inside the project")
+
+
+def inside(project, path):
+    """`path` resolved, once it is known to stay inside `project` after symlinks; otherwise ScriptError."""
+    resolved = path.resolve()
+    if not resolved.is_relative_to(project.resolve()):
+        raise ScriptError(f"launch: {path} leaves the project copy")
+    return resolved
+
+
+def check_launch(launch):
+    """Raises ScriptError when a launch spec is malformed; scripts and the MCP server take the same spec."""
+    known = {"action", "copy", "files", "open", "width", "height", "config"}
+    unknown = set(launch) - known
+    if unknown:
+        raise ScriptError(f"launch: unknown fields {sorted(unknown)}; it takes {sorted(known - {'action'})}")
+    for key in ("copy", "files"):
+        entries = launch.get(key, {})
+        if not isinstance(entries, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in entries.items()):
+            raise ScriptError(f"launch: \"{key}\" maps project paths to strings")
+        for dest in entries:
+            check_project_path(dest)
+    if "open" in launch:
+        if not isinstance(launch["open"], str):
+            raise ScriptError("launch: \"open\" is a project path")
+        check_project_path(launch["open"])
+    if ("width" in launch) != ("height" in launch):
+        raise ScriptError("launch: give width and height together")
+    for key in ("width", "height"):
+        if key in launch and (not isinstance(launch[key], (int, float)) or isinstance(launch[key], bool)):
+            raise ScriptError(f"launch: \"{key}\" is a number of points")
+    config = launch.get("config", [])
+    if not isinstance(config, list) or not all(isinstance(line, str) for line in config):
+        raise ScriptError("launch: \"config\" is a list of config.exs lines")
+
+
+class Driven:
+    """One isolated Minga.app instance and its driver socket. Scripts (`run`) and the MCP server (`mcp`) both drive instances through this class, so they launch and talk to an instance the same way.
+
+    The instance gets its own project copy and private profile under `workspace`, and writes its log, transcript and captures to `out`. `send` is safe to call from several threads; requests to one instance go one at a time, in order."""
+
+    def __init__(self, workspace, out, timeout):
+        self.workspace = Path(workspace)
+        self.out = Path(out)
         self.timeout = timeout
-        self.failures = []
-        self.assertions = 0
-        self.passed = 0
-        self.seconds = 0.0
+        self.project = self.workspace / "project"
+        self.socket_path = self.workspace / "driver.sock"
+        self.opened = None
         self.process = None
+        self.connection = None
+        self.reader = None
+        self.transcript = None
+        self.log = None
+        self.quit_sent = False
+        self.stopped = False
+        self.lock = threading.Lock()
+        # Orders start's Popen against stop, so an instance stopped mid-launch never starts a process nobody stops.
+        self.life = threading.Lock()
 
-    def fail(self, message):
-        self.failures.append(message)
-
-    def run(self):
-        start = time.monotonic()
-        try:
-            self._run()
-        except Exception as error:  # noqa: BLE001 - one instance's failure is reported, the others keep running
-            self.fail(f"{type(error).__name__}: {error}")
-        finally:
-            self._stop()
-            self.seconds = time.monotonic() - start
-
-    def _run(self):
+    def start(self, launch):
+        """Builds the project copy, starts the instance and waits for its first frame, then sizes the window when launch gives a width and height. Returns the first frame's reply."""
+        check_launch(launch)
         self.out.mkdir(parents=True, exist_ok=True)
-        launch = self.actions[0][1]
-        project = self.workspace / "project"
-        project.mkdir(parents=True)
+        self.project.mkdir(parents=True)
         for dest, source in launch.get("copy", {}).items():
-            target = project / dest
+            origin = Path(source) if Path(source).is_absolute() else ROOT / source
+            target = inside(self.project, self.project / dest)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / source, target)
-        opened = project / launch["open"]
-        self.file_lines = opened.read_text().split("\n")
+            if origin.is_dir():
+                shutil.copytree(origin, target, dirs_exist_ok=True)
+            else:
+                shutil.copyfile(origin, target)
+        for dest, text in launch.get("files", {}).items():
+            target = inside(self.project, self.project / dest)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        if "open" in launch:
+            self.opened = inside(self.project, self.project / launch["open"])
+            if not self.opened.is_file():
+                raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
         if launch.get("config"):
             config = Path(env["XDG_CONFIG_HOME"]) / "minga" / "config.exs"
             config.parent.mkdir(mode=0o700, exist_ok=True)
             config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
         self.log = open(self.out / "minga.log", "wb")
-        self.process = subprocess.Popen(
-            [str(ROOT / "bin" / "lib" / "minga-mac"), str(opened)], cwd=project, env=env,
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
-        )
         self.transcript = open(self.out / "transcript.jsonl", "w")
-        connection = self._connect()
-        reader = connection.makefile("r")
-        captures = {}
+        with self.life:
+            if self.stopped:
+                raise RuntimeError("the instance was stopped while it launched")
+            self.process = subprocess.Popen(
+                [str(ROOT / "bin" / "lib" / "minga-mac"), str(self.opened or self.project)], cwd=self.project, env=env,
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        self.connection = self._connect()
+        self.reader = self.connection.makefile("r")
+        first = self.send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
+        if not first.get("ok"):
+            raise RuntimeError(f"the first frame never presented: {first.get('error')}")
+        if "width" in launch:
+            sized = self.send({"action": "resize", "width": launch["width"], "height": launch["height"]}, 30)
+            settled = self.send({"action": "waitFrame", "quietMs": 300}, 30)
+            if not (sized.get("ok") and settled.get("ok")):
+                raise RuntimeError(f"the window could not take the launch size: {sized} {settled}")
+            return settled
+        return first
 
-        def send(request, timeout):
-            connection.settimeout(timeout)
-            connection.sendall((json.dumps(request) + "\n").encode())
-            line = reader.readline()
+    def send(self, request, timeout=None):
+        """Sends one action and returns the instance's reply once the action is done."""
+        if timeout is None:
+            timeout = request.get("timeoutMs", 15000) / 1000 + 30
+        with self.lock:
+            if self.connection is None:
+                raise ConnectionError("the instance is not answering (it stopped, or an earlier action timed out); quit it and launch another")
+            self.connection.settimeout(timeout)
+            try:
+                self.connection.sendall((json.dumps(request) + "\n").encode())
+                line = self.reader.readline()
+            except socket.timeout:
+                # A late reply would answer the next request, so the connection is done.
+                self.connection.close()
+                self.connection = None
+                raise TimeoutError(f"the instance did not answer {request.get('action')} within {timeout:.0f} s and is unresponsive; "
+                                   "quit it and launch another") from None
             if not line:
                 raise ConnectionError("the instance closed its socket")
             reply = json.loads(line)
-            self.transcript.write(json.dumps({"request": request, "reply": reply}) + "\n")
-            self.transcript.flush()
+            self.note({"request": request, "reply": reply})
+            if request.get("action") == "quit" and reply.get("ok"):
+                self.quit_sent = True
             return reply
 
-        first = send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
-        if not first.get("ok"):
-            raise RuntimeError(f"the first frame never presented: {first.get('error')}")
-        if "width" in launch and "height" in launch:
-            sized = send({"action": "resize", "width": launch["width"], "height": launch["height"]}, 30)
-            settled = send({"action": "waitFrame", "quietMs": 300}, 30)
-            if not (sized.get("ok") and settled.get("ok")):
-                raise RuntimeError(f"the window could not take the launch size: {sized} {settled}")
+    def note(self, entry):
+        """Adds one line to the transcript."""
+        if self.transcript is not None:
+            self.transcript.write(json.dumps(entry) + "\n")
+            self.transcript.flush()
 
-        quit_sent = False
-        for number, action in self.actions[1:]:
-            kind = action["action"]
-            where = f"{self.script_name}:{number}"
-            if kind == "assert":
-                self.assertions += 1
-                problem = check(action, captures, self.file_lines)
-                self.transcript.write(json.dumps({"assert": action, "problem": problem}) + "\n")
-                if problem is None:
-                    self.passed += 1
-                else:
-                    note = action.get("message")
-                    self.fail(f"{where}: assert {action.get('that')}: {problem}" + (f" ({note})" if note else ""))
-                continue
-            request = dict(action)
-            if kind == "capture":
-                name = request.pop("name", None) or f"capture-{number}"
-                request["path"] = str(self.out / name)
-            wait = action.get("timeoutMs", 15000) / 1000 + 30
-            reply = send(request, wait)
-            if not reply.get("ok"):
-                self.fail(f"{where}: {kind} failed: {reply.get('error')}")
-                break
-            if kind == "capture":
-                captures[name] = reply.get("editor", {})
-            if kind == "quit":
-                quit_sent = True
-                break
-        if not quit_sent:
+    def running(self):
+        return self.process is not None and self.process.poll() is None
+
+    def stop(self, force=False):
+        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs."""
+        with self.life:
+            self.stopped = True
+        if force and self.running():
+            os.killpg(self.process.pid, signal.SIGTERM)
+        if not force and self.connection is not None and not self.quit_sent and self.running():
             try:
-                send({"action": "quit"}, 10)
+                self.send({"action": "quit"}, 10)
             except (OSError, ValueError):
                 pass
-        connection.close()
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+        if self.process is not None:
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                    self.process.wait()
+        for handle in (self.transcript, self.log):
+            if handle is not None:
+                handle.close()
+        self.transcript = self.log = None
+        # The profile goes with the instance; keep the editor's own logs next to the captures.
+        profile = self.workspace / "profile"
+        for log in profile.rglob("*.log") if profile.exists() else []:
+            target = self.out / "profile-logs" / log.relative_to(profile)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(log, target)
+        shutil.rmtree(self.workspace, ignore_errors=True)
 
     def _connect(self):
         deadline = time.monotonic() + self.timeout
@@ -360,26 +445,66 @@ class Instance:
             time.sleep(0.1)
         raise TimeoutError(f"no driver socket after {self.timeout:.0f} s")
 
-    def _stop(self):
-        if self.process is not None:
-            try:
-                self.process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGTERM)
-                try:
-                    self.process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                    self.process.wait()
-        for handle in ("transcript", "log"):
-            if hasattr(self, handle):
-                getattr(self, handle).close()
-        # The profile is deleted with the run; keep the editor's own logs next to the captures.
-        profile = self.workspace / "profile"
-        for log in profile.rglob("*.log") if profile.exists() else []:
-            target = self.out / "profile-logs" / log.relative_to(profile)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(log, target)
+
+# ── Scripts ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class Instance:
+    """One instance playing one script."""
+
+    def __init__(self, number, script_name, actions, workspace, out_dir, timeout):
+        self.number = number
+        self.script_name = script_name
+        self.actions = actions
+        self.driven = Driven(workspace / f"instance-{number}", out_dir / f"instance-{number}", timeout)
+        self.failures = []
+        self.assertions = 0
+        self.passed = 0
+        self.seconds = 0.0
+
+    def fail(self, message):
+        self.failures.append(message)
+
+    def run(self):
+        start = time.monotonic()
+        try:
+            self._run()
+        except Exception as error:  # noqa: BLE001 - one instance's failure is reported, the others keep running
+            self.fail(f"{type(error).__name__}: {error}")
+        finally:
+            self.driven.stop()
+            self.seconds = time.monotonic() - start
+
+    def _run(self):
+        driven = self.driven
+        driven.start(self.actions[0][1])
+        file_lines = driven.opened.read_text().split("\n") if driven.opened else []
+        captures = {}
+        for number, action in self.actions[1:]:
+            kind = action["action"]
+            where = f"{self.script_name}:{number}"
+            if kind == "assert":
+                self.assertions += 1
+                problem = check(action, captures, file_lines)
+                driven.note({"assert": action, "problem": problem})
+                if problem is None:
+                    self.passed += 1
+                else:
+                    note = action.get("message")
+                    self.fail(f"{where}: assert {action.get('that')}: {problem}" + (f" ({note})" if note else ""))
+                continue
+            request = dict(action)
+            if kind == "capture":
+                name = request.pop("name", None) or f"capture-{number}"
+                request["path"] = str(driven.out / name)
+            reply = driven.send(request)
+            if not reply.get("ok"):
+                self.fail(f"{where}: {kind} failed: {reply.get('error')}")
+                break
+            if kind == "capture":
+                captures[name] = reply.get("editor", {})
+            if kind == "quit":
+                break
 
 
 def run_script(path, instances, out_root, timeout):
@@ -409,6 +534,351 @@ def run_script(path, instances, out_root, timeout):
     return not failed
 
 
+# ── MCP server ────────────────────────────────────────────────────────────────────────────────────────────────────
+#
+# `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
+
+MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "resize"}
+
+MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
+
+A session: launch (returns an instance id), list_targets, then click, hover or scroll with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
+
+Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre."""
+
+POSITION_SCHEMA = {
+    "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
+    "x": {"type": "number", "description": "Window points from the left edge, with y; instead of target."},
+    "y": {"type": "number", "description": "Window points from the top edge, with x."},
+    "row": {"type": "integer", "description": "Text-area row of the active editor pane, counted from its top; instead of target."},
+    "col": {"type": "integer", "description": "Display column in that row."},
+}
+INSTANCE_SCHEMA = {"instance": {"type": "string", "description": "The id launch returned."}}
+SETTLE_SCHEMA = {"settle": {"type": "boolean", "description": "Wait until the editor has handled the input and the frame is on screen before returning (default true)."}}
+
+
+def mcp_tools():
+    def tool(name, description, properties, required=()):
+        return {"name": name, "description": description,
+                "inputSchema": {"type": "object", "properties": properties, "required": list(required)}}
+
+    return [
+        tool("launch", "Start an isolated Minga.app instance with its own profile and project copy, and wait for its first frame. Returns the instance id.", {
+            "copy": {"type": "object", "additionalProperties": {"type": "string"},
+                     "description": "Project path -> file or directory to copy there, relative to the Minga repository or absolute. Include a project marker such as mix.exs or .git so the file tree and picker see a project."},
+            "files": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Project path -> file contents."},
+            "open": {"type": "string", "description": "Project path of the file to open; without it the instance opens the project directory."},
+            "width": {"type": "number", "description": "Window content width in points, with height."},
+            "height": {"type": "number", "description": "Window content height in points, with width."},
+            "config": {"type": "array", "items": {"type": "string"}, "description": "Lines for the instance's config.exs, such as \"set :lsp_auto_start, false\"."},
+        }),
+        tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
+        tool("list_instances", "List the running instances with their project and output folders.", {}),
+        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin). Every listed name works as a target.", {
+            **INSTANCE_SCHEMA,
+            "all": {"type": "boolean", "description": "Also list covered targets, each with what covers it."},
+        }, ["instance"]),
+        tool("click", "Click a target, a window point or an editor cell with a real mouse event, through Minga's own hit testing.", {
+            **INSTANCE_SCHEMA, **POSITION_SCHEMA,
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "count": {"type": "integer", "minimum": 1, "maximum": 3, "description": "2 for a double click."},
+            "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
+            **SETTLE_SCHEMA,
+        }, ["instance"]),
+        tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
+            **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
+        }, ["instance"]),
+        tool("scroll", "Scroll by whole rows with a trackpad or mouse-wheel gesture over a target, a point or the active pane.", {
+            **INSTANCE_SCHEMA, **POSITION_SCHEMA,
+            "lines": {"type": "integer", "description": "Rows to scroll; positive scrolls toward the end."},
+            "device": {"type": "string", "enum": ["trackpad", "mouse"]},
+            "momentumLines": {"type": "integer", "description": "Rows of trackpad momentum after the fingers lift."},
+            **SETTLE_SCHEMA,
+        }, ["instance", "lines"]),
+        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"), text, wheel, scroll, click, hover, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
+            **INSTANCE_SCHEMA,
+            "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
+            **SETTLE_SCHEMA,
+        }, ["instance", "action"]),
+        tool("capture", "Capture the window: its PNG, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position.", {
+            **INSTANCE_SCHEMA,
+            "name": {"type": "string", "description": "File name for the capture in the instance's output folder."},
+        }, ["instance"]),
+    ]
+
+
+class ToolError(Exception):
+    """A tool call that cannot be carried out; the agent sees the message as the tool's error result."""
+
+
+class McpServer:
+    def __init__(self, out_root, timeout, build_first):
+        self.out_root = out_root
+        self.timeout = timeout
+        self.build_first = build_first
+        self.instances = {}
+        self.next_instance = 1
+        self.captures = 0
+        self.lock = threading.Lock()
+        self.write_lock = threading.Lock()
+        self.build_lock = threading.Lock()
+        self.closing = False
+        self.launching = set()
+        self.workspace = Path(tempfile.mkdtemp(prefix="minga-drive-mcp-", dir="/tmp"))
+
+    # Transport
+
+    def serve(self, stdin, stdout):
+        self.stdout = stdout
+        workers = []
+        try:
+            for line in stdin:
+                if not line.strip():
+                    continue
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError as error:
+                    self.write({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"parse error: {error}"}})
+                    continue
+                if isinstance(message, dict) and message.get("method") == "tools/call":
+                    # A tool call can wait on an instance for seconds; others go on meanwhile.
+                    worker = threading.Thread(target=self.dispatch, args=(message,), daemon=True)
+                    worker.start()
+                    workers.append(worker)
+                else:
+                    self.dispatch(message)
+        finally:
+            # Stop launches in flight, let other calls finish, then quit every instance, so none outlives the server.
+            with self.lock:
+                self.closing = True
+                launching = list(self.launching)
+            for driven in launching:
+                driven.stop(force=True)
+            for worker in workers:
+                worker.join(timeout=60)
+            self.shutdown()
+
+    def write(self, message):
+        with self.write_lock:
+            self.stdout.write(json.dumps(message) + "\n")
+            self.stdout.flush()
+
+    def dispatch(self, message):
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            self.write({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "not a JSON-RPC 2.0 message"}})
+            return
+        method, request_id = message.get("method"), message.get("id")
+        if method is None:
+            return  # A response to a request this server never sends.
+        handlers = {"initialize": self.initialize, "ping": lambda params: {}, "tools/list": lambda params: {"tools": mcp_tools()},
+                    "tools/call": self.call_tool}
+        if "id" not in message:
+            return  # Notifications (initialized, cancelled) need no answer.
+        handler = handlers.get(method)
+        if handler is None:
+            self.write({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": f"unknown method {method}"}})
+            return
+        try:
+            result = handler(message.get("params") or {})
+        except ValueError as error:
+            self.write({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": str(error)}})
+            return
+        except Exception as error:  # noqa: BLE001 - the client gets the failure, the server keeps serving
+            self.write({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": f"{type(error).__name__}: {error}"}})
+            return
+        self.write({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def initialize(self, params):
+        asked = params.get("protocolVersion")
+        return {
+            "protocolVersion": asked if asked in MCP_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSIONS[0],
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "minga-drive", "version": "1"},
+            "instructions": MCP_INSTRUCTIONS,
+        }
+
+    def call_tool(self, params):
+        name, arguments = params.get("name"), params.get("arguments") or {}
+        tools = {"launch": self.tool_launch, "quit": self.tool_quit, "list_instances": self.tool_list_instances,
+                 "list_targets": self.tool_list_targets, "click": self.tool_click, "hover": self.tool_hover,
+                 "scroll": self.tool_scroll, "act": self.tool_act, "capture": self.tool_capture}
+        if name not in tools:
+            raise ValueError(f"unknown tool {name!r}")
+        if not isinstance(arguments, dict):
+            raise ValueError("arguments is an object")
+        try:
+            return tools[name](arguments)
+        except (ToolError, ScriptError, OSError, RuntimeError, TimeoutError) as error:
+            return {"content": [{"type": "text", "text": str(error)}], "isError": True}
+
+    # Tools
+
+    def tool_launch(self, arguments):
+        self.ensure_built()
+        with self.lock:
+            if self.closing:
+                raise ToolError("the server is shutting down")
+            instance = str(self.next_instance)
+            self.next_instance += 1
+            driven = Driven(self.workspace / f"instance-{instance}", self.out_root / f"instance-{instance}", self.timeout)
+            # Known to shutdown before its process exists, so a server closing mid-launch stops it too.
+            self.launching.add(driven)
+        try:
+            first = driven.start(arguments)
+        except Exception as error:
+            driven.stop(force=True)
+            if self.closing:
+                raise ToolError("the server is shutting down") from error
+            raise
+        finally:
+            with self.lock:
+                self.launching.discard(driven)
+        with self.lock:
+            closing = self.closing
+            if not closing:
+                self.instances[instance] = driven
+        if closing:
+            driven.stop()
+            raise ToolError("the server is shutting down")
+        return self.reply({"ok": True, "instance": instance, "project": str(driven.project), "output": str(driven.out),
+                           "frameSeq": first.get("frameSeq")})
+
+    def tool_quit(self, arguments):
+        key = arguments.get("instance")
+        with self.lock:
+            driven = self.instances.pop(str(key), None) if key is not None else None
+        if driven is None:
+            raise ToolError(f"no instance {key!r}; launch one, or list_instances")
+        driven.stop()
+        return self.reply({"ok": True, "output": str(driven.out)})
+
+    def tool_list_instances(self, arguments):
+        with self.lock:
+            listed = [{"instance": key, "project": str(value.project), "output": str(value.out), "running": value.running()}
+                      for key, value in self.instances.items()]
+        return self.reply({"ok": True, "instances": listed})
+
+    def tool_list_targets(self, arguments):
+        request = {"action": "targets"}
+        if arguments.get("all"):
+            request["all"] = True
+        return self.reply(self.instance(arguments).send(request))
+
+    def tool_click(self, arguments):
+        request = {"action": "click", **self.position(arguments)}
+        for key in ("button", "count", "modifiers"):
+            if key in arguments:
+                request[key] = arguments[key]
+        return self.drive(arguments, request)
+
+    def tool_hover(self, arguments):
+        return self.drive(arguments, {"action": "hover", **self.position(arguments)})
+
+    def tool_scroll(self, arguments):
+        request = {"action": "scroll", "lines": arguments.get("lines"), **self.position(arguments)}
+        for key in ("device", "momentumLines"):
+            if key in arguments:
+                request[key] = arguments[key]
+        return self.drive(arguments, request)
+
+    def tool_act(self, arguments):
+        action = arguments.get("action")
+        if not isinstance(action, dict) or not isinstance(action.get("action"), str):
+            raise ToolError("action is an object with an \"action\" field, such as {\"action\": \"key\", \"keys\": \"gg\"}")
+        kind = action["action"]
+        if kind == "assert":
+            raise ToolError("assert is a script action; read a capture instead")
+        if kind in ("launch", "capture", "quit"):
+            raise ToolError(f"use the {kind} tool for {kind}")
+        return self.drive(arguments, dict(action))
+
+    def tool_capture(self, arguments):
+        driven = self.instance(arguments)
+        with self.lock:
+            self.captures += 1
+            name = arguments.get("name") or f"capture-{self.captures}"
+        if not isinstance(name, str) or "/" in name or name.startswith("."):
+            raise ToolError("name is a plain file name")
+        reply = driven.send({"action": "capture", "path": str(driven.out / name)})
+        if not reply.get("ok"):
+            return self.reply(reply)
+        png = Path(reply["png"]).read_bytes()
+        capture = json.loads(Path(reply["json"]).read_text())
+        capture["files"] = {"png": reply["png"], "json": reply["json"]}
+        return {"content": [
+            {"type": "image", "data": base64.b64encode(png).decode("ascii"), "mimeType": "image/png"},
+            {"type": "text", "text": json.dumps(capture)},
+        ], "isError": False}
+
+    # Helpers
+
+    def instance(self, arguments):
+        key = arguments.get("instance")
+        with self.lock:
+            driven = self.instances.get(str(key)) if key is not None else None
+        if driven is None:
+            raise ToolError(f"no instance {key!r}; launch one, or list_instances")
+        return driven
+
+    @staticmethod
+    def position(arguments):
+        return {key: arguments[key] for key in ("target", "x", "y", "row", "col") if key in arguments}
+
+    def drive(self, arguments, request):
+        """Sends an action and, after input, waits for the editor to settle, so the reply describes the frame the input produced."""
+        driven = self.instance(arguments)
+        reply = driven.send(request)
+        if reply.get("ok") and request["action"] in INPUT_ACTIONS and arguments.get("settle", True):
+            settled = driven.send({"action": "waitFrame"})
+            reply["settled"] = settled
+            if not settled.get("ok"):
+                reply["ok"] = False
+                reply["error"] = f"the action was sent, but the editor did not settle: {settled.get('error')}"
+        return self.reply(reply)
+
+    @staticmethod
+    def reply(reply):
+        error = not reply.get("ok", False)
+        text = reply.get("error") if error and reply.get("error") else json.dumps(reply)
+        return {"content": [{"type": "text", "text": text}], "isError": error}
+
+    def ensure_built(self):
+        with self.build_lock:
+            if self.build_first:
+                build()
+                self.build_first = False
+            if not (APP / "Contents" / "MacOS" / "Minga").exists():
+                raise ToolError(f"the debug app is not built: {APP}")
+
+    def shutdown(self):
+        with self.lock:
+            running = list(self.instances.values())
+            self.instances.clear()
+        threads = [threading.Thread(target=driven.stop) for driven in running]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        shutil.rmtree(self.workspace, ignore_errors=True)
+
+
+def serve_mcp(args):
+    out = (args.out or ROOT / "tmp" / "drive" / f"mcp-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
+    server = McpServer(out, args.timeout, build_first=not args.no_build)
+
+    def stop(signum, frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    try:
+        server.serve(sys.stdin, sys.stdout)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="minga-drive", description=__doc__.split("\n\n")[0],
                                      epilog=ASSERTIONS, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -419,7 +889,14 @@ def main(argv):
     run.add_argument("--out", type=Path, default=ROOT / "tmp" / "drive" / time.strftime("%Y%m%d-%H%M%S"))
     run.add_argument("--no-build", action="store_true", help="use the existing debug app and BEAM build")
     run.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
+    mcp = commands.add_parser("mcp", help="serve the Model Context Protocol on stdio, for agents to drive instances live")
+    mcp.add_argument("--out", type=Path, default=None,
+                     help="folder for each instance's captures and logs (default tmp/drive/mcp-<time>-<pid>)")
+    mcp.add_argument("--no-build", action="store_true", help="use the existing debug app and BEAM build at the first launch")
+    mcp.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
     args = parser.parse_args(argv)
+    if args.command == "mcp":
+        return serve_mcp(args)
     if args.instances < 1:
         parser.error("--instances is at least 1")
     try:

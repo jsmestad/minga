@@ -61,6 +61,8 @@ public struct FileTreeRowView: View {
             .accessibilityValue(accessibilityValueText)
             .accessibilityHint(accessibilityHintText)
             .accessibilityAddTraits(accessibilityTraits)
+            // The project-relative path names the row for automation, such as minga-drive's `filetree/row:lib/ledger` (#4664).
+            .accessibilityIdentifier("filetree-row-\(entry.relPath)")
 
         if entry.isEditing {
             row

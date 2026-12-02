@@ -57,7 +57,7 @@ struct DriverScriptParsingTests {
             (#"{"action":"scroll","lines":0}"#, .invalid("scroll: \"lines\" is 0")),
             (#"{"action":"scroll","lines":3,"device":"mouse","momentumLines":2}"#, .invalid("scroll: a mouse wheel has no momentum")),
             (#"{"action":"click","x":1,"row":2}"#, .invalid("click: give x and y, or row (and col), not a mix")),
-            (#"{"action":"click"}"#, .invalid("click: give x and y (window points) or row and col (editor cells)")),
+            (#"{"action":"click"}"#, .invalid("click: give target, x and y (window points), or row and col (editor cells)")),
             (#"{"action":"wheel"}"#, .invalid("wheel: give dx, dy, phase or momentumPhase")),
             (#"{"action":"wheel","dy":1,"phase":"sideways"}"#, .invalid("wheel: phase \"sideways\" is not a scroll phase")),
             (#"{"action":"resize","width":"wide","height":600}"#, .invalid("resize: \"width\" is a number")),
@@ -316,6 +316,27 @@ struct DriverHandlerTests {
         #expect((runner["error"] as? String)?.contains("runner action") == true)
         let broken = try reply(await mounted.controller.handle(line: "{"))
         #expect(broken["error"] as? String == "the line is not a JSON object")
+    }
+
+    @Test("a click names its target: the window hit-tests a real click there, and a name that matches nothing sends nothing")
+    func clickByTarget() async throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let listed = try reply(await mounted.controller.handle(line: #"{"action":"targets"}"#))
+        let names = (listed["targets"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        let pane = try #require(names.first { $0.hasPrefix("editor/pane:") }, "the editor pane is a target: \(names)")
+
+        let clicked = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"\#(pane)"}"#))
+        #expect(clicked["ok"] as? Bool == true, "\(clicked)")
+        #expect((clicked["target"] as? [String: Any])?["name"] as? String == pane)
+        let clicks = mounted.spy.actions.filter { if case .mouse = $0 { true } else { false } }
+        #expect(!clicks.isEmpty, "the click reached the editor's mouse handlers")
+
+        let before = mounted.spy.actions.count
+        let missing = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"filetree/row:lib/nowhere"}"#))
+        #expect(missing["ok"] as? Bool == false)
+        #expect((missing["error"] as? String)?.hasPrefix("no target named filetree/row:lib/nowhere") == true)
+        #expect(mounted.spy.actions.count == before, "a failed target sends no event")
     }
 
     @Test("the capture's editor state names the presented rows and scroll position")

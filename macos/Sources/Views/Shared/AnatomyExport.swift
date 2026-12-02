@@ -3,7 +3,7 @@ import MingaUI
 
 /// The window facts a macOS render exports next to its PNG: the anatomy parts the chrome tagged and the AppKit accessibility tree, with frames in window points, top-left origin, rounded to half a point.
 ///
-/// The storyboard renderer (`PreviewRegistry+Storyboard.swift`) writes them as the macOS baseline, and the debug control socket (#4656) writes them for each capture of a driven instance, so both describe a window the same way.
+/// The storyboard renderer (`PreviewRegistry+Storyboard.swift`) writes them as the macOS baseline. A driven instance's capture (#4656) writes the same parts, and reads its accessibility tree through `DriverAccessibility`, which also sees SwiftUI's own elements once the instance has asked for accessibility; this walk sees AppKit elements only.
 @MainActor
 enum AnatomyExport {
     /// One entry per tagged part instance. The picker's panel is a container, not a measured part.
