@@ -267,7 +267,6 @@ func (m Model) mouseInHoverPopup(x int, y int) bool {
 	return ok && rect.Contains(x, y)
 }
 
-
 func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	click, ok := msg.(tea.MouseClickMsg)
 	if !ok || click.Button != tea.MouseLeft {

@@ -447,7 +447,6 @@ func (m Model) renderFloat(float protocol.FloatPopup, width int) []string {
 	return lines
 }
 
-
 // visiblePanelCount counts only Visible extension panels, matching what
 // renderExtensionPanels actually draws (it skips !Visible panels) and the BEAM's
 // MingaEditor.Layout.FooterOverlays predicate (Minga.Extension.Panel.visible()).

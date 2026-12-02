@@ -108,7 +108,6 @@ defmodule Minga.Log.MessagesBuffer do
     {:noreply, state}
   end
 
-
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{monitor: ref} = state) do
     :persistent_term.erase(__MODULE__)
     {:stop, {:buffer_down, reason}, state}

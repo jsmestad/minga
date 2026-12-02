@@ -191,7 +191,6 @@ defmodule Minga.DebugLog do
     {:noreply, append_entry(state, format_event(event))}
   end
 
-
   def handle_info(
         {:retry_registry_subscription, token},
         %__MODULE__{registry_retry: {_, token}} = state

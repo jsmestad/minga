@@ -44,7 +44,6 @@ func TestOverlayPlacedSurfaceRendersAtItsPlacement(t *testing.T) {
 	}
 }
 
-
 func TestOverlaySignatureHelpKeepsActiveParameterVisible(t *testing.T) {
 	for _, height := range []uint16{1, 2, 3} {
 		model := New(60, 16, nil)

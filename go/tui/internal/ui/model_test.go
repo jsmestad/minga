@@ -3726,7 +3726,6 @@ func TestHoverRendersTheCommittedScrollOffset(t *testing.T) {
 	}
 }
 
-
 func visibleIndex(value string, needle string) int {
 	index := strings.Index(value, needle)
 	if index < 0 {
