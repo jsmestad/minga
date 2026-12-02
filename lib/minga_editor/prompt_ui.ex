@@ -241,8 +241,10 @@ defmodule MingaEditor.PromptUI do
 
   @spec admit_modal(state(), Prompt.admission()) ::
           :ok | {:error, :modal_busy | :unsupported_shell}
-  defp admit_modal(%EditorState{session: %{pending_quit: kind}}, _admission)
-       when kind in [:quit, :quit_all],
+  defp admit_modal(
+         %EditorState{session: %{pending_quit: %MingaEditor.State.QuitPrompt{}}},
+         _admission
+       ),
        do: {:error, :modal_busy}
 
   defp admit_modal(

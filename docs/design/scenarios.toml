@@ -100,7 +100,7 @@ exits = [
   { key = "SPC f f (planned)", click = "Switch file (planned)", to = "files.switcher" },
   { key = "SPC ,", click = "Switch file", to = "files.switcher" },
   { key = "SPC h T", click = "Tutorial", to = "settings.tutorial" },
-  { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
+  { key = "SPC q q (with unsaved files or Minga working)", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
 ]
 notes = "The cold-start scenario for reachability. *home* outside a project lists recent projects, numbered; 1 to 9 open one (restored session when it has one, otherwise its project home). A resting view: q does nothing."
 
@@ -367,7 +367,7 @@ exits = [
   { key = "SPC h l", click = "mode pill › Help › Keystroke history (macOS: also the menu bar)", to = "settings.keystroke_history" },
   { key = "SPC o b", click = "mode pill › Open › BEAM observatory (macOS: also the menu bar)", to = "settings.observatory" },
   { key = "⌘,", click = "Minga › Settings…", to = "settings.panel" },
-  { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
+  { key = "SPC q q (with unsaved files or Minga working)", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
   { key = "]e (with diagnostics in this file)", click = "click an underlined diagnostic", to = "code.diagnostics.in_file" },
   { key = "SPC a S t", click = "mode pill › Minga › Session › Thinking level (macOS: also the menu bar)", to = "minga.thinking_picker" },
   { key = "SPC a S k", click = "mode pill › Minga › Session › Minga's checklist (macOS: also the menu bar)", to = "minga.checklist" },

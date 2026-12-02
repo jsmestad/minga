@@ -131,9 +131,9 @@ A target action resolves the name against the window as it is when the action ru
 
 ## Alerts, sheets and popovers
 
-An `NSAlert` shown as a sheet, such as the quit prompt, and a SwiftUI popover each open a window of their own over the editor window. The driver treats them as part of the editor window. `list_targets` lists their controls, with frames in the editor window's points, and a `windows` field naming each overlay window. A pointer action lands in the front-most window under its point, so a click on `alert/button:Cancel` presses that button and not the editor underneath. Keys go to the window that would be key: an open sheet or alert, else a popover that takes the keyboard, else the editor. `capture` draws the overlay windows over the editor window where they sit; a part of a popover outside the editor window is cut off.
+An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. The driver treats them as part of the editor window. `list_targets` lists their controls, with frames in the editor window's points, and a `windows` field naming each overlay window. A pointer action lands in the front-most window under its point, so a click on `sheet/button:Cancel` presses that button and not the editor underneath. Keys go to the window that would be key: an open sheet or alert, else a popover that takes the keyboard, else the editor. `capture` draws the overlay windows over the editor window where they sit; a part of a popover outside the editor window is cut off.
 
-While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. To reach the quit prompt, leave a buffer modified (turn auto-save off with `set :auto_save_delay_ms, 0` in `config`, or it saves after a second) and send `<D-q>`; `test/drive/quit_alert_sheet.jsonl` does this.
+While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. `test/drive/open_file_sheet.jsonl` uses `<D-o>` to open the native file panel and clicks Cancel. To drive Minga's own quit prompt instead, see `test/drive/quit_prompt_cancel_discard.jsonl`.
 
 ## Drag
 

@@ -1185,7 +1185,8 @@ defmodule MingaEditor do
 
   def handle_info({:minga_input, {:application_quit_request, request_id}}, state) do
     new_state = Commands.BufferManagement.handle_application_quit_request(state, request_id)
-    {:noreply, new_state}
+    # The quit prompt may now show.
+    {:noreply, Renderer.render_or_async(new_state)}
   end
 
   def handle_info(
@@ -1232,7 +1233,7 @@ defmodule MingaEditor do
     new_state =
       Commands.BufferManagement.handle_application_quit_decision(state, request_id, decision)
 
-    {:noreply, new_state}
+    {:noreply, Renderer.render_or_async(new_state)}
   end
 
   def handle_info(

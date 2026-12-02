@@ -42,10 +42,6 @@ struct EditorCoreLifecycleTests {
             #expect(fixture.quit.begin() == .pending)
         }
         #expect(fixture.events.quitRequests == [1])
-        fixture.lifecycle.receive(ApplicationQuitResponse(requestID: 1, outcome: .needsDecision, dirtyCount: 1, bufferName: "", detail: ""))
-        #expect(fixture.events.dirtyCounts == [1])
-        fixture.events.resolveQuitDecision?(.save)
-        #expect(fixture.events.quitDecisions == [.save])
         fixture.lifecycle.receive(approval)
         fixture.lifecycle.readerDidClose()
         #expect(fixture.events.replies == (late ? [false, true] : [true]))
@@ -169,18 +165,40 @@ struct EditorCoreLifecycleTests {
         #expect(fixture.events.failures.isEmpty)
     }
 
-    @Test("dead core without final approval cancels after the native-modal drain deadline")
+    @Test("dead core without final approval quits after the native-modal drain deadline")
     func missingFinalApprovalDeadline() throws {
         let fixture = Fixture(managed: true)
         let manager = try #require(fixture.manager)
         manager.onTermination = { _ in fixture.lifecycle.coreDidExit() }
         #expect(fixture.quit.begin() == .pending)
         manager.handleTermination(status: 1, reason: .exit)
-        runLifecycleModalLoop(until: { fixture.events.coreStops == 1 })
-        #expect(fixture.events.replies == [false])
+        runLifecycleModalLoop(until: { !fixture.events.replies.isEmpty })
+        #expect(fixture.events.replies == [true])
         #expect(fixture.events.retirements == 1)
-        #expect(fixture.events.coreStops == 1)
-        #expect(manager.exitIntent != .restartScheduled)
+        #expect(fixture.events.coreStops == 0)
+        #expect(manager.exitIntent == .appShutdown)
+    }
+
+    @Test("dev core that dies while its quit prompt shows quits the app instead of stranding it", arguments: [false, true])
+    func devCoreDiesWhilePromptShows(secondQuit: Bool) {
+        let fixture = Fixture(managed: false)
+        #expect(fixture.quit.begin() == .pending)
+        fixture.lifecycle.receive(ApplicationQuitResponse(requestID: 1, outcome: .needsDecision, dirtyCount: 1, bufferName: "", detail: ""))
+        #expect(fixture.events.replies == [false])
+        if secondQuit {
+            // A second Quit while the prompt shows is cancelled at once and leaves the pending quit as it was.
+            #expect(fixture.quit.begin() == .rejected)
+        }
+
+        fixture.lifecycle.readerDidClose()
+        waitPastDeadline()
+
+        #expect(fixture.events.appQuits == 1)
+        #expect(fixture.events.replies == [false])
+        #expect(fixture.events.failures.isEmpty)
+        #expect(fixture.events.coreStops == 0)
+        #expect(fixture.events.retirements == 1)
+        #expect(fixture.quit.state == .idle)
     }
 
     @Test("approved nonzero exit retires the connection and ignores late failures")
@@ -287,11 +305,9 @@ struct EditorCoreLifecycleTests {
         var retirements = 0
         var terminations = 0
         var coreStops = 0
+        var appQuits = 0
         var startupTimeouts = 0
         var quitRequests: [UInt32] = []
-        var dirtyCounts: [UInt16] = []
-        var quitDecisions: [ApplicationQuitDecision] = []
-        var resolveQuitDecision: ((ApplicationQuitDecision) -> Void)?
     }
 
     @MainActor
@@ -308,16 +324,8 @@ struct EditorCoreLifecycleTests {
                     events.quitRequests.append(requestID)
                     return true
                 },
-                sendDecision: { requestID, decision in
-                    #expect(requestID == events.quitRequests.last)
-                    events.quitDecisions.append(decision)
-                    return true
-                },
-                presentDecision: { dirtyCount, resolve in
-                    events.dirtyCounts.append(dirtyCount)
-                    events.resolveQuitDecision = resolve
-                },
                 replyToAppKit: { events.replies.append($0) },
+                quitApplication: { events.appQuits += 1 },
                 presentFailure: { _ in },
                 restoreFocus: {}
             )

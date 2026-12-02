@@ -134,6 +134,33 @@ defmodule MingaEditor.Agent.WorkspaceStatus do
 
   defp shown_last_status(nil, _ui), do: :idle
 
+  @doc """
+  Names the tasks Minga is working on, as the labels of their Agent workspaces.
+
+  A task counts while its status is in the working state of the token table (thinking or running a tool). `ui` is the live Agent UI state of the active workspace. A shell without workspaces names its one live conversation "a task".
+  """
+  @spec working(term(), UIState.t() | nil) :: [String.t()]
+  def working(%TraditionalState{} = shell_state, ui) do
+    live = TraditionalState.agent(shell_state)
+
+    case TraditionalState.tab_bar(shell_state) do
+      %TabBar{workspaces: workspaces} = tab_bar ->
+        active_id = TabBar.active_workspace_id(tab_bar)
+
+        for %Workspace{payload: %WorkspaceAgent{}} = workspace <- workspaces,
+            working_status?(resolve_in(workspace, active_id, live, ui)),
+            do: workspace.label
+
+      nil ->
+        if working_status?(resolve(nil, live, ui)), do: ["a task"], else: []
+    end
+  end
+
+  def working(_shell_state, _ui), do: []
+
+  @spec working_status?(t()) :: boolean()
+  defp working_status?(status), do: Minga.Design.Tokens.agent_status_state(status) == :working
+
   @doc "Returns the live shell presentation cache from a shell state snapshot, or nil for another shell."
   @spec live_agent(term()) :: AgentState.t() | nil
   def live_agent(%TraditionalState{} = shell_state), do: TraditionalState.agent(shell_state)

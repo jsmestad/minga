@@ -200,6 +200,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :notifications,
                :port_manager,
                :presentation_target,
+               :quit_prompt,
                :semantic_token_revisions,
                :semantic_tokens,
                :shell,

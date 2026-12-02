@@ -4366,7 +4366,18 @@ func TestRendererShutdownQuitsTheProgramEvenInsideAnOpenTransaction(t *testing.T
 			if !commandQuits(cmd) {
 				t.Fatal("renderer_shutdown did not quit the program")
 			}
+			if !model.FarewellRequested() {
+				t.Fatal("renderer_shutdown did not ask for the farewell")
+			}
 		})
+	}
+}
+
+func TestOnlyRendererShutdownAsksForTheFarewell(t *testing.T) {
+	model := NewWithTransport(80, 24, make(chan []byte, 8), make(chan struct{}))
+	model.Update(port.PacketMsg{Commands: []protocol.Command{{Kind: protocol.CommandAgentAlert, Size: 18}}})
+	if model.FarewellRequested() {
+		t.Fatal("a session that was not ended by the BEAM asked for the farewell")
 	}
 }
 
