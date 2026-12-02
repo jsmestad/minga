@@ -6,15 +6,15 @@ import ScreenCaptureKit
 
 /// Writes what a driven instance's window shows (#4656): `<path>.png` and `<path>.json`.
 ///
-/// The PNG is the window as the compositor draws it, Metal editor included, captured from this process's own window with ScreenCaptureKit, so it works while other windows cover it and needs no Screen Recording permission. The JSON carries the anatomy parts and accessibility tree the storyboard export carries (`AnatomyExport`), plus the editor panes as the last presented frame drew them: the committed scroll anchor, the local scroll offset, and the text of every visible row with its buffer line.
+/// The PNG is the window as the compositor draws it, Metal editor included, captured from this process's own window with ScreenCaptureKit, so it works while other windows cover it and needs no Screen Recording permission. An alert, sheet or popover over the editor window is captured from its own window and drawn over it where it sits (#4742), so the PNG shows what a user sees; a part of a popover outside the editor window is cut off. The JSON carries the anatomy parts and accessibility tree the storyboard export carries (`AnatomyExport`), plus the editor panes as the last presented frame drew them: the committed scroll anchor, the local scroll offset, and the text of every visible row with its buffer line.
 @MainActor
 enum DriverCapture {
     static func write(editor: EditorNSView, window: NSWindow, to path: String) async throws -> [String: Any] {
         guard let host = window.contentView else { throw DriverSession.Failure.noWindow }
         let scale = window.backingScaleFactor
-        let png = try await pngOfWindow(window, scale: scale)
+        let scan = DriverTargets.scan(editor, in: window)
+        let png = try await png(scan.tree.layers, editor: window, scale: scale)
         let editorState = editorPanes(editor: editor)
-        let scan = DriverTargets.scan(window)
         var object: [String: Any] = [
             "version": 1,
             "frontend": "macos",
@@ -26,6 +26,7 @@ enum DriverCapture {
             "targets": DriverTargets.listed(scan, in: window).map(\.json),
             "warnings": scan.tree.swiftUIProblem.map { [$0] } ?? [],
             "editor": editorState,
+            "windows": windows(scan.tree.layers, editor: window),
         ]
         object["grid"] = ["cols": Int(editor.reportedGrid.cols), "rows": Int(editor.reportedGrid.rows)]
         let json = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
@@ -39,6 +40,15 @@ enum DriverCapture {
         }
         return ["png": base.appendingPathExtension("png").path, "json": base.appendingPathExtension("json").path,
                 "editor": editorState]
+    }
+
+    /// The windows over the editor window, front to back, each with its kind, AppKit class and frame in the editor window's points.
+    static func windows(_ layers: [DriverLayer], editor: NSWindow) -> [[String: Any]] {
+        layers.filter { $0.kind != .editor }.map { layer in
+            let frame = DriverWindows.frame(of: layer.window, in: editor)
+            return ["kind": layer.kind.rawValue, "class": NSStringFromClass(type(of: layer.window)),
+                    "frame": [frame.minX, frame.minY, frame.width, frame.height].map { AnatomyExport.half($0) }]
+        }
     }
 
     // MARK: - Accessibility
@@ -149,15 +159,38 @@ enum DriverCapture {
 
     // MARK: - PNG
 
-    private static func pngOfWindow(_ window: NSWindow, scale: CGFloat) async throws -> Data {
-        let image = try await captureWindow(
-            windowID: CGWindowID(window.windowNumber),
-            width: Int(window.frame.width * scale), height: Int(window.frame.height * scale)
-        )
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+    /// The editor window's image with every window over it drawn in place, back to front.
+    private static func png(_ layers: [DriverLayer], editor: NSWindow, scale: CGFloat) async throws -> Data {
+        var images: [(image: CGImage, frame: CGRect)] = []
+        for layer in layers.reversed() {
+            let window = layer.window
+            let image = try await captureWindow(
+                windowID: CGWindowID(window.windowNumber),
+                width: Int(window.frame.width * scale), height: Int(window.frame.height * scale)
+            )
+            images.append((image, DriverWindows.frame(of: window, in: editor)))
+        }
+        guard let composed = compose(images, size: editor.frame.size, scale: scale),
+              let png = NSBitmapImageRep(cgImage: composed).representation(using: .png, properties: [:]) else {
             throw DriverSession.Failure.capture("PNG encoding failed")
         }
         return png
+    }
+
+    /// Draws images back to front at their frames (editor window points, top-left origin) onto a canvas the editor window's size. The editor window alone comes back as captured.
+    static func compose(_ images: [(image: CGImage, frame: CGRect)], size: CGSize, scale: CGFloat) -> CGImage? {
+        if images.count == 1, let only = images.first { return only.image }
+        let width = Int(size.width * scale), height = Int(size.height * scale)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for (image, frame) in images {
+            // Core Graphics puts the origin at the bottom left.
+            let rect = CGRect(x: frame.minX * scale, y: (size.height - frame.maxY) * scale,
+                              width: frame.width * scale, height: frame.height * scale)
+            context.draw(image, in: rect)
+        }
+        return context.makeImage()
     }
 
     private nonisolated static func captureWindow(windowID: CGWindowID, width: Int, height: Int) async throws -> CGImage {

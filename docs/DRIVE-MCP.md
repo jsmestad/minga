@@ -8,18 +8,18 @@ This server is unrelated to `docs/MCP.md`, which covers Minga's own agent connec
 
 ## Add the server to a harness
 
-Register the server once, from any Minga checkout. It drives its own checkout by default, and `launch` takes a `checkout` to drive any other worktree of the same repository (see [Drive another worktree](#drive-another-worktree)), so one registered server serves every agent and every worktree. The first `launch` of a checkout builds its debug app and BEAM, which can take several minutes, so build once beforehand and register the server with `--no-build`:
+Register the server once, from any Minga checkout. It drives its own checkout by default, and `launch` takes a `checkout` to drive any other worktree of the same repository (see [Drive another worktree](#drive-another-worktree)), so one registered server serves every agent and every worktree. Without `--no-build`, every `launch` runs the checkout's build steps first. The first build of a checkout can take several minutes, so build once beforehand; later builds are incremental and quick when nothing changed:
 
 ```bash
 scripts/minga-drive run test/drive/open_by_target_name.jsonl   # builds, then proves the driver works
 ```
 
-Without `--no-build`, the server builds each checkout at its first launch in the session, which keeps the app current with your edits at the cost of a slow first call. Rebuild with `mix swift.build` (see `macos/AGENTS.md`) after changing Swift code either way.
+Because every launch builds, an instance launched after you change Swift or Elixir code runs the changed app, even when the server has been running for a long time. Register the server with `--no-build` only if you rebuild yourself, with `mix swift.build` (see `macos/AGENTS.md`), after each change; otherwise a launch runs whatever was built last.
 
 **Claude Code**
 
 ```bash
-claude mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp --no-build
+claude mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp
 ```
 
 The entry is local to this checkout by default; `--scope user` makes it available everywhere, and `--scope project` writes it to the checkout's `.mcp.json`.
@@ -27,7 +27,7 @@ The entry is local to this checkout by default; `--scope user` makes it availabl
 **Codex**
 
 ```bash
-codex mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp --no-build
+codex mcp add minga-drive -- "$PWD/scripts/minga-drive" mcp
 ```
 
 Codex stops a tool call after 60 seconds by default, and a cold launch can take longer. In `~/.codex/config.toml`, add `tool_timeout_sec = 300` to the `[mcp_servers.minga-drive]` table that command writes.
@@ -41,7 +41,7 @@ omp reads MCP servers from `.omp/mcp.json` in the project, `~/.omp/agent/mcp.jso
   "mcpServers": {
     "minga-drive": {
       "command": "/absolute/path/to/minga/scripts/minga-drive",
-      "args": ["mcp", "--no-build"]
+      "args": ["mcp"]
     }
   }
 }
@@ -58,7 +58,8 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`). Returns the instance id. |
 | `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
-| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. |
+| `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
+| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. |
 | `capture` | The window PNG as an image, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position. Files stay in the instance's output folder. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 
@@ -76,7 +77,7 @@ Give the project copy a marker such as `mix.exs` or `.git`; without one, the fil
 
 If nothing matches, or a ticket number matches more than one worktree, `launch` fails and lists the candidates, so the agent can name one by path or branch instead. The reply and `list_instances` show each instance's `checkout`.
 
-The instance then runs entirely from that checkout: the server runs the build steps there (once per checkout per session, and never twice at once for the same checkout), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
+The instance then runs entirely from that checkout: the server runs the build steps there (at every launch, and never twice at once for the same checkout, so a second launch waits for the first one's build), starts its `bin/lib/minga-mac`, and uses its `macos/DerivedData` app. With `--no-build`, a checkout without a built app makes `launch` fail with the commands that build it. Instances from different checkouts run side by side, and every other tool finds an instance by its id as before.
 
 The driver itself, the code that talks to an instance's control socket, stays the server's own. That is fine while the socket protocol in the two checkouts agrees. A branch that changes the protocol (`macos/Sources/Driver/`) is driven with `scripts/minga-drive run` from its own worktree, or with a server started from that worktree.
 
@@ -91,7 +92,20 @@ A name is `surface/role:label`. It describes what the thing is, never where it s
 
 When several targets share a name, each gets `#1`, `#2` and so on, top to bottom, then leading to trailing.
 
+- `alert/button:Cancel`, `sheet/button:Open`, `popover/button:Star`: a control in an alert, sheet or popover, which opens a window of its own over the editor window.
+- `editor/divider:vertical`, `editor/divider:horizontal`: a split divider, which `drag` moves to resize the split.
+
 A target action resolves the name against the window as it is when the action runs and sends a real mouse event at the target's centre, through Minga's own hit testing, so mouse bugs stay catchable. If no target has the name, or something else covers the centre (a picker over the file tree, say), the action fails with that reason and sends nothing.
+
+## Alerts, sheets and popovers
+
+An `NSAlert` shown as a sheet, such as the quit prompt, and a SwiftUI popover each open a window of their own over the editor window. The driver treats them as part of the editor window. `list_targets` lists their controls, with frames in the editor window's points, and a `windows` field naming each overlay window. A pointer action lands in the front-most window under its point, so a click on `alert/button:Cancel` presses that button and not the editor underneath. Keys go to the window that would be key: an open sheet or alert, else a popover that takes the keyboard, else the editor. `capture` draws the overlay windows over the editor window where they sit; a part of a popover outside the editor window is cut off.
+
+While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. To reach the quit prompt, leave a buffer modified (turn auto-save off with `set :auto_save_delay_ms, 0` in `config`, or it saves after a second) and send `<D-q>`; `test/drive/quit_alert_sheet.jsonl` does this.
+
+## Drag
+
+`drag` sends a real press, mouse-dragged events and a release, so Minga's own hit testing decides what the press grabs. `test/drive/drag_split_divider.jsonl` drags `editor/divider:vertical` by `{"dx": -200}` to narrow the left pane, then to a point to widen it. Both ends resolve before the first event; the whole drag goes to the window the press lands in, as AppKit sends it.
 
 Names come from the window's accessibility tree and the anatomy parts the chrome tags (`macos/Sources/Driver/DriverTargets.swift`). A view becomes a well-named target by having an accessibility label, and an accessibility identifier when the label alone doesn't say what it is: the file tree row's identifier carries its path. Go TUI instances are not drivable yet.
 

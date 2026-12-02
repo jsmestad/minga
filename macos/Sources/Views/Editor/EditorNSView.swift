@@ -2481,6 +2481,41 @@ final class EditorNSView: MTKView {
     /// The row height the editor scrolls by: the cell height times the committed line spacing.
     var scrollRowHeightForDriver: CGFloat { effectiveCellHeight }
 
+    /// The split dividers of the frame on screen, each as the band (view points) a press inside starts a divider drag from, as `dividerHitState` tests it (#4742).
+    var dividerFramesForDriver: [(frame: CGRect, vertical: Bool)] {
+        guard let snapshot = editorPresentationSnapshot else { return [] }
+        let tolerance = dividerHitHalfTolerance
+        var dividers: [(frame: CGRect, vertical: Bool)] = []
+        func add(_ frame: CGRect, vertical: Bool) {
+            guard !dividers.contains(where: { $0.frame == frame }) else { return }
+            dividers.append((frame, vertical))
+        }
+        for region in snapshot.surfaces.flatMap(\.paneGeometry.hitRegions) where region.kind == .divider {
+            let rect = region.rect
+            if rect.height > rect.width {
+                add(CGRect(x: CGFloat(rect.col) * cellWidth - tolerance, y: CGFloat(rect.row) * effectiveCellHeight,
+                           width: tolerance * 2, height: CGFloat(rect.height) * effectiveCellHeight), vertical: true)
+            } else {
+                add(CGRect(x: CGFloat(rect.col) * cellWidth,
+                           y: (CGFloat(rect.row) + 0.5) * effectiveCellHeight - tolerance,
+                           width: CGFloat(rect.width) * cellWidth, height: tolerance * 2), vertical: false)
+            }
+        }
+        guard dividers.isEmpty else { return dividers }
+        // A frame without divider hit regions still draws its separators, and a press on one starts a drag.
+        for separator in snapshot.metadata.verticalSeparators {
+            add(CGRect(x: CGFloat(separator.col) * cellWidth - tolerance, y: CGFloat(separator.startRow) * effectiveCellHeight,
+                       width: tolerance * 2,
+                       height: CGFloat(Int(separator.endRow) - Int(separator.startRow) + 1) * effectiveCellHeight), vertical: true)
+        }
+        for separator in snapshot.metadata.horizontalSeparators {
+            add(CGRect(x: CGFloat(separator.col) * cellWidth,
+                       y: (CGFloat(separator.row) + 0.5) * effectiveCellHeight - tolerance,
+                       width: CGFloat(separator.width) * cellWidth, height: tolerance * 2), vertical: false)
+        }
+        return dividers
+    }
+
     /// True while a local presentation animation still moves the drawn rows: a trackpad settle, an elastic edge spring-back, a horizontal settle or a fold opening or closing.
     var presentationIsAnimatingForDriver: Bool {
         scrollSettleAnimator.isActive || scrollElasticAnimator.isActive || scrollHorizontalAnimator.isActive
