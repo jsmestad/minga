@@ -22,6 +22,11 @@ Each frontend has its own AGENTS.md with architecture, coding standards, and con
 
 Minga-specific agent skills live in `.agents/skills/`, one folder per skill with a `SKILL.md`. Change a skill in the same PR as the code or workflow it describes. pi, omp and Codex read `.agents/skills/` directly; Claude Code reads `.claude/skills/`, which is a committed symlink to `.agents/skills/`. Do not add harness-specific copies or agent files.
 
+## macOS and Storyboard verification
+
+- **A live macOS check or a reproduced macOS bug:** drive debug instances with `scripts/minga-drive` (see the `minga-snapshot` skill), not computer use.
+- **A change that moves a storyboard render:** list each changed scenario with its reason under `Render changes` in the pull request description, and commit no baseline; `main`'s CI run records the new renders after the merge ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`
+
 ## Tech Stack
 
 - **Elixir 1.20 / OTP 29**: editor core (buffers, modes, commands, orchestration)
@@ -62,7 +67,7 @@ All feature branches use git worktrees. This keeps the main checkout clean and l
    ```
    A new branch starts from the latest `origin/main` (the helper fetches first), so it never starts from a stale local `main`.
 2. Do all work inside the created worktree under `../minga-worktrees/`. The agent's working directory must be set to the worktree, not the main checkout.
-3. The helper clones `deps/`, `_build/dev`, `_build/test`, and Expert's `.expert/build/` cache into the new worktree when `mix.lock` matches, which keeps first-run Mix commands, Dialyzer, and Expert fast. Other `_build` environments (`prod`, `highlight_bench`, Storyboard builds) are not cloned; a worktree that needs one builds it. The clone is copy-on-write where the filesystem supports it: `cp -cR` on macOS APFS, and `cp -R --reflink=auto` on Linux, which shares blocks on Btrfs, XFS with reflinks, bcachefs, and OpenZFS 2.2+ and falls back to a plain copy on ext4. `rsync` is the last resort. The caches cost almost no disk until a build rewrites them. The helper never hard-links, because builds rewrite files in place and a shared inode would let one worktree corrupt another's build. Incremental Dialyzer PLTs are seeded only from the primary checkout. Each cloned PLT is a private, mutable file in the new worktree; feature worktree caches never flow back into the primary checkout or into other feature worktrees. A stale primary seed remains correct because Dialyzer compares current BEAM hashes and analyzes changed modules, but the first analysis may take longer. The helper intentionally skips Expert's project indexes because they are large and worktree-specific. If the helper skips the clone, run `mix deps.get` and let the worktree rebuild normally.
+3. The helper clones compatible build caches. See [Worktree build caches](docs/agents/validation.md#worktree-build-caches) for what it copies and how to rebuild when it skips the clone.
 4. Run the helper from any Minga checkout, but only when no Mix or Expert command is active in the source checkout, the primary checkout, or target worktree. Cloning build caches while they are being written can produce confusing compile, Dialyzer, or Expert failures.
 5. Zig builds share one local cache outside the worktrees. `mix native.build.support`, `mix zig.lint`, and the Zig benchmarks set `ZIG_LOCAL_CACHE_DIR` to `${XDG_CACHE_HOME:-$HOME/.cache}/minga/zig-local` unless the variable is already set, so a new worktree does not build its own per-worktree Zig cache (about 1.6 GB each before this change). Zig's cache is content-addressed and file-locked, so concurrent builds from different worktrees are safe. Set `ZIG_LOCAL_CACHE_DIR` to use another directory; CI sets it to a directory it caches.
 
@@ -347,5 +352,3 @@ When adding chrome data (diagnostic counts, indent info, selection size, etc.), 
 - **New or modified agent tool:** `docs/recipes/new-agent-tool.md`
 - **New render command:** `docs/recipes/new-render-command.md`
 - **New tree-sitter grammar:** `docs/recipes/new-grammar.md`
-- **A live macOS check or a reproduced macOS bug:** drive debug instances with `scripts/minga-drive` (see the `minga-snapshot` skill), not computer use.
-- **A change that moves a storyboard render:** list each changed scenario with its reason under `Render changes` in the pull request description, and commit no baseline; `main`'s CI run records the new renders after the merge ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`
