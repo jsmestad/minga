@@ -4,13 +4,13 @@ What to run before opening a PR, what CI owns, and how acceptance review works. 
 
 ## Local validation and hosted merge gate
 
-**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
+**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Run [Storyboard locally on a Mac](../design/storyboard.md#run-storyboard-on-a-mac) when the change affects a Storyboard scenario or its render. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
 
 In a fresh worktree, run `mix native.build.support` before the first test that needs the parser or native helpers. Rebuild when the native inputs or toolchain change. A test skipped because a binary is missing is not coverage.
 
 **Ordering:** run focused checks, then request acceptance review before starting any optional full local suite. Publish the reviewed candidate so hosted CI can run. `make done` is optional for reproducing integration failures or investigating broader risk, not a prerequisite to review, commit, or push.
 
-**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the existing required checks and applicable frontend and Storyboard proof. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
+**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the applicable local frontend and visual evidence with the PR. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
 
 In a coordinated queue, keep one implementation active. Once a PR is frozen and hosted CI is running, work on an independent ticket in a separate worktree. Wait for prerequisites to merge before starting dependent changes, and do not modify the frozen candidate unless a check or reviewer finds a blocker.
 

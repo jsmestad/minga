@@ -174,7 +174,9 @@ defmodule MingaEditor.Agent.View.PromptRenderWindow do
     {cursor_visual, cursor_visual_col} = PromptProjection.position(projection, cursor)
     token_context = token_context(opts)
 
-    {visual_rows, diagnostic_ranges} = build_visual_rows(visible, at, token_context)
+    # The typed text sits on the editor background, the one background inside the prompt's border (#4681).
+    {visual_rows, diagnostic_ranges} =
+      build_visual_rows(visible, at, ctx.theme.editor.bg, token_context)
 
     # Cursor position relative to the visible window
     display_cursor_row = cursor_visual - scroll
@@ -291,9 +293,13 @@ defmodule MingaEditor.Agent.View.PromptRenderWindow do
     }
   end
 
-  @spec build_visual_rows([PromptProjection.visual_row()], Theme.Agent.t(), token_context()) ::
-          {[Row.t()], [DiagnosticRange.t()]}
-  defp build_visual_rows(visible, at, ctx) do
+  @spec build_visual_rows(
+          [PromptProjection.visual_row()],
+          Theme.Agent.t(),
+          non_neg_integer(),
+          token_context()
+        ) :: {[Row.t()], [DiagnosticRange.t()]}
+  defp build_visual_rows(visible, at, editor_bg, ctx) do
     {rows, {_next_display_row, diagnostics}} =
       visible
       |> Enum.chunk_by(& &1.logical_line)
@@ -305,7 +311,9 @@ defmodule MingaEditor.Agent.View.PromptRenderWindow do
             else: token_ranges(first.offset_map.source_text, first.logical_line, ctx)
 
         Enum.map_reduce(group, acc, fn visual_row, {display_row, diagnostics} ->
-          {row, row_diagnostics} = build_visual_row(visual_row, display_row, at, ranges)
+          {row, row_diagnostics} =
+            build_visual_row(visual_row, display_row, at, editor_bg, ranges)
+
           {row, {display_row + 1, Enum.reverse(row_diagnostics, diagnostics)}}
         end)
       end)
@@ -317,13 +325,14 @@ defmodule MingaEditor.Agent.View.PromptRenderWindow do
           PromptProjection.visual_row(),
           non_neg_integer(),
           Theme.Agent.t(),
+          non_neg_integer(),
           [token_range()]
         ) :: {Row.t(), [DiagnosticRange.t()]}
-  defp build_visual_row(vl, display_row, at, token_ranges) do
+  defp build_visual_row(vl, display_row, at, editor_bg, token_ranges) do
     logical_idx = vl.logical_line
     display_text = vl.text
     fg_color = rgb_to_int(if(vl.pill?, do: at.hint_fg, else: at.text_fg))
-    bg_color = if(vl.pill?, do: paste_pill_bg(at.input_bg), else: rgb_to_int(at.input_bg))
+    bg_color = if(vl.pill?, do: paste_pill_bg(editor_bg), else: rgb_to_int(editor_bg))
     text_width = Unicode.display_width(display_text)
     row_start = vl.start_col
     row_end = vl.end_col
@@ -699,12 +708,12 @@ defmodule MingaEditor.Agent.View.PromptRenderWindow do
   defp cursor_shape_for_mode(_), do: :block
 
   # Computes a subtle highlight background for paste pill indicators.
-  # Lightens the input background by blending toward white (~10%).
+  # Lightens the editor background the prompt sits on by blending toward white (~10%).
   @spec paste_pill_bg(non_neg_integer()) :: non_neg_integer()
-  defp paste_pill_bg(input_bg) do
-    r = Bitwise.band(Bitwise.bsr(input_bg, 16), 0xFF)
-    g = Bitwise.band(Bitwise.bsr(input_bg, 8), 0xFF)
-    b = Bitwise.band(input_bg, 0xFF)
+  defp paste_pill_bg(editor_bg) do
+    r = Bitwise.band(Bitwise.bsr(editor_bg, 16), 0xFF)
+    g = Bitwise.band(Bitwise.bsr(editor_bg, 8), 0xFF)
+    b = Bitwise.band(editor_bg, 0xFF)
     # Lighten by ~10%: blend 90% original + 10% white
     r2 = min(r + div(255 - r, 10), 255)
     g2 = min(g + div(255 - g, 10), 255)

@@ -117,6 +117,7 @@ class ReleaseCandidateTest(unittest.TestCase):
             "--context", str(self.root / "context.json"),
             "--artifacts", str(self.root / "artifacts.json"),
             "--source-tool-versions", str(self.source_tool_versions),
+            "--source-runtime-pins", str(self.root / "source.runtime-pins.json"),
             "--downloads", str(self.downloads), *arguments,
         ], capture_output=True, text=True)
         if success:
@@ -146,6 +147,23 @@ class ReleaseCandidateTest(unittest.TestCase):
         self.entries[filename][1] = (filename + ".build.json", json.dumps(self.builds[filename]).encode())
         self.rezip(filename)
 
+    def test_qualified_rolling_candidate_binds_separate_workflow_source_and_ci_attempt(self):
+        schema = candidate.QUALIFIED_ROLLING_MANIFEST_VERSION
+        manifest = self.prepare_rolling(candidate.MANIFEST_PAYLOADS[schema], schema)
+        self.install_manifest(json.dumps(manifest).encode())
+        self.assertNotEqual(self.context["source_sha"], self.context["workflow_sha"])
+        self.verify(success=True)
+        self.assertEqual(self.manifest["schema_version"], schema)
+
+        self.builds["Minga.dmg"]["toolchains"]["xcode"] = "Xcode 26.2\nBuild version 17D123"
+        self.replace_build("Minga.dmg")
+        self.reject("wrong source Xcode pin")
+        self.builds["Minga.dmg"]["toolchains"]["xcode"] = "Xcode 26.2\nBuild version 17C529"
+        self.replace_build("Minga.dmg")
+
+        self.context["coverage"] = {"run_id": 877, "run_attempt": 4}
+        self.reject("wrong build provenance")
+
     def test_complete_round_trip_emits_exact_handle_and_received_byte_hashes(self):
         self.verify(success=True)
         receipt = json.loads((self.root / "receipt.json").read_text())
@@ -165,13 +183,30 @@ class ReleaseCandidateTest(unittest.TestCase):
 
     def prepare_rolling(self, names, schema):
         """Upload rolling payloads and the checksums a producer of that schema writes."""
-        self.context.update(channel="homebrew", version="0.1.0-dev.10", source_sha=self.context["workflow_sha"])
+        self.context.update(channel="homebrew", version="0.1.0-dev.10")
+        if schema == candidate.QUALIFIED_ROLLING_MANIFEST_VERSION:
+            self.context["coverage"] = {"run_id": 877, "run_attempt": 3}
+            runtime_pins = {
+                "build_python_version": "3.14.9",
+                "otp": {"version": "29.1.3", "erts_version": "17.1.1"},
+                "macos_build_environment": {"xcode_version": "26.2", "xcode_build": "17C529"},
+            }
+            runtime = self.root / "source.runtime-pins.json"
+            runtime.write_text(json.dumps(runtime_pins))
+            self.builds["Minga.dmg"]["toolchains"]["xcode"] = "Xcode 26.2\nBuild version 17C529"
+            for name in set(names) - {"Minga.dmg"}:
+                tools = self.builds[name]["toolchains"]
+                tools.update(python="3.14.9", erts="17.1.1")
+                tools["erts_source"]["erts_version"] = "17.1.1"
+        else:
+            self.context["source_sha"] = self.context["workflow_sha"]
         self.metadata.clear()
         for name in names:
             self.builds[name]["context"] = dict(self.context)
             self.add_artifact(name, [self.entries[name][0], (name + ".build.json", json.dumps(self.builds[name]).encode())])
         artifacts = dict(zip(names, self.metadata))
-        pins = candidate.read_toolchains(self.source_tool_versions)
+        runtime = self.root / "source.runtime-pins.json" if "coverage" in self.context else None
+        pins = candidate.read_source_pins(self.source_tool_versions, runtime)
         checksums = candidate.checksum_bytes(candidate.payload_descriptors(self.context, artifacts, self.downloads, schema, pins))
         self.add_artifact("checksums", [("SHA256SUMS.txt", checksums)])
         artifacts["checksums"] = self.metadata[-1]

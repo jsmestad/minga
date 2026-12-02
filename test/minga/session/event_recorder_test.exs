@@ -68,6 +68,30 @@ defmodule Minga.Session.EventRecorderTest do
       assert event.payload["path"] == "/tmp/test.ex"
     end
 
+    test "records that Minga wrote a saved file, with its task and step", %{
+      recorder: recorder,
+      db_dir: db_dir
+    } do
+      send(
+        recorder,
+        {:minga_event, :buffer_saved,
+         %Events.BufferEvent{
+           buffer: self(),
+           path: "/tmp/minga.ex",
+           author: {:minga, "task", "step"}
+         }}
+      )
+
+      wait_for_processing(recorder)
+
+      db = open_db(db_dir)
+      {:ok, [event]} = Store.events_by_type(db, :buffer_saved)
+      Store.close(db)
+
+      assert event.source == "minga:task:step"
+      assert event.payload["path"] == "/tmp/minga.ex"
+    end
+
     test "records buffer_opened events", %{recorder: recorder, db_dir: db_dir} do
       send(
         recorder,

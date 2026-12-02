@@ -352,8 +352,32 @@ defmodule Minga.Buffer.Process do
   Checks the full source revision and prepares and commits a file mutation in
   the owning callback. A successful mutation is one undo entry attributed to
   `source`, with one patch per changed region; errors leave content, version
-  and undo history unchanged. Buffer creation and deletion require the
-  changeset lifecycle and are not supported here.
+  and undo history unchanged.
+
+  A file buffer also writes its file before it replies (ADR-0012, decision 7), so
+  the change is on disk when the call returns. `{:create, text}` creates the file
+  and `:delete` deletes it; the buffer keeps holding the deleted file, empty,
+  until the deletion is kept or rejected. The write is the buffer's text as it
+  is, with no format on save and no whitespace transforms. In order, inside the
+  one call:
+
+    1. A buffer holding recovered text nobody restored or discarded refuses with
+       `:recovered_unsaved_text`. A buffer with unsaved edits refuses with
+       `:unsaved_edits`.
+    2. The revision is checked against the buffer.
+    3. The file on disk is compared with the last saved text by content digest.
+       When it changed outside Minga, the buffer reloads it as a history edit
+       (`UndoHistory.reload/3`) and tries once more, against the reloaded text
+       (see `FileMutation.rebase/3`). It refuses when the reload fails, or with
+       `:file_changed` when the file changed again. The reload stays either way.
+    4. The next state is computed, history checkpoint included. With a review
+       record, the checkpoint is written as pending; a failed record write
+       refuses and leaves the file alone.
+    5. The file is written atomically (or deleted), then the pending checkpoint
+       becomes the committed one. A failed file write drops the pending checkpoint.
+
+  Any refusal replies with the buffer as it was. A buffer with no file mutates
+  its text only and cannot create or delete.
   """
   @spec conditional_mutate(
           GenServer.server(),
@@ -2061,6 +2085,16 @@ defmodule Minga.Buffer.Process do
     {:reply, {:error, :read_only}, state}
   end
 
+  def handle_call(
+        {:conditional_mutate, expected, operation, identity, source},
+        _from,
+        %{buffer_type: :file, file_path: path} = state
+      )
+      when is_binary(path) do
+    {reply, state} = minga_write(state, {expected, operation, identity}, source)
+    {:reply, reply, state}
+  end
+
   def handle_call({:conditional_mutate, _expected, operation, _identity, _source}, _from, state)
       when operation == :delete or elem(operation, 0) == :create do
     {:reply, {:error, :unsupported_operation}, state}
@@ -2304,49 +2338,8 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:reload, _from, state) do
     case Persistence.read_content(state, state.file_path) do
-      {:ok, text} ->
-        {line, col} = Document.cursor(state.document)
-        new_buf = Document.new(text)
-        line_count = Document.line_count(new_buf)
-        clamped_line = min(line, line_count - 1)
-
-        clamped_col =
-          case Lines.slice(new_buf, clamped_line, 1) do
-            [row] ->
-              # col is a byte offset; clamp to last valid grapheme boundary
-              Unicode.clamp_to_grapheme_boundary(row, min(col, byte_size(row)))
-
-            _ ->
-              0
-          end
-
-        new_buf = Cursor.place(new_buf, {clamped_line, clamped_col})
-        first_line = text |> String.split("\n", parts: 2) |> List.first("")
-        filetype = Language.detect_filetype_from_content(state.file_path, first_line)
-
-        {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
-
-        new_state = %{
-          BufState.accept_saved_content(state, {new_mtime, new_size}, text)
-          | document: new_buf,
-            filetype: filetype,
-            options: reseed_options(state, filetype),
-            undo_history: reload_history(state, new_buf, text),
-            decorations: Decorations.new()
-        }
-
-        new_state =
-          new_state
-          |> checkpoint_saved(text)
-          |> rebuild_conflict_index()
-          |> record_replacement(state)
-
-        defer_content_replaced(new_state)
-        defer_filetype_changed(state, new_state)
-        {:reply, :ok, new_state}
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
+      {:ok, text} -> {:reply, :ok, reload_text(state, text)}
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -3695,6 +3688,333 @@ defmodule Minga.Buffer.Process do
         {:reply, {:error, reason}, state}
     end
   end
+
+  # Takes the file's text as the new saved text.
+  # The difference is a history edit, never a reset (ADR-0012, decision 10).
+  @spec reload_text(state(), binary()) :: state()
+  defp reload_text(state, text) do
+    {line, col} = Document.cursor(state.document)
+    new_buf = Document.new(text)
+    line_count = Document.line_count(new_buf)
+    clamped_line = min(line, line_count - 1)
+
+    clamped_col =
+      case Lines.slice(new_buf, clamped_line, 1) do
+        [row] ->
+          # col is a byte offset; clamp to last valid grapheme boundary
+          Unicode.clamp_to_grapheme_boundary(row, min(col, byte_size(row)))
+
+        _ ->
+          0
+      end
+
+    new_buf = Cursor.place(new_buf, {clamped_line, clamped_col})
+    first_line = text |> String.split("\n", parts: 2) |> List.first("")
+    filetype = Language.detect_filetype_from_content(state.file_path, first_line)
+
+    {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
+
+    new_state = %{
+      BufState.accept_saved_content(state, {new_mtime, new_size}, text)
+      | document: new_buf,
+        filetype: filetype,
+        options: reseed_options(state, filetype),
+        undo_history: reload_history(state, new_buf, text),
+        decorations: Decorations.new()
+    }
+
+    new_state =
+      new_state
+      |> checkpoint_saved(text)
+      |> rebuild_conflict_index()
+      |> record_replacement(state)
+
+    defer_content_replaced(new_state)
+    defer_filetype_changed(state, new_state)
+    new_state
+  end
+
+  # ── Minga's writes (ADR-0012, decisions 3, 7 and 10) ──
+
+  @typep minga_request ::
+           {FileMutation.expectation(), FileMutation.operation(), FileMutation.identity()}
+  @typep minga_reply :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
+  @typep disk_operation :: :replace | :create | :delete
+  @typep disk_result :: {:written, Minga.Buffer.SaveState.metadata()} | :deleted
+
+  # Every check and write happens inside this one call, so no keystroke can land between a check and the write.
+  @spec minga_write(state(), minga_request(), BufState.edit_source()) :: {minga_reply(), state()}
+  defp minga_write(state, {expected, operation, identity}, source) do
+    read = buffer_source(state)
+    generation = mutation_generation(identity, state)
+
+    with :ok <- writable_by_minga(state),
+         {:ok, new, geometry} <-
+           FileMutation.prepare(read, generation, identity, expected, operation) do
+      write_checked(state, {read, operation}, {new, geometry}, source, :first)
+    else
+      {:error, _reason} = error -> {error, state}
+    end
+  end
+
+  # Only you can decide recovered text, so Minga is refused at once (ADR-0012, decision 13).
+  # Until #4716 parks the call, a buffer with your unsaved edits refuses it too.
+  @spec writable_by_minga(state()) :: :ok | {:error, :recovered_unsaved_text | :unsaved_edits}
+  defp writable_by_minga(%{swap: %{held_for_recovery: true}}),
+    do: {:error, :recovered_unsaved_text}
+
+  defp writable_by_minga(state),
+    do: if(BufState.dirty?(state), do: {:error, :unsaved_edits}, else: :ok)
+
+  # The file as this clean buffer holds it: its text, or `:enoent` when the buffer has no saved text on disk.
+  @spec buffer_source(state()) :: FileMutation.source()
+  defp buffer_source(state) do
+    if BufState.file_hash(state) == nil,
+      do: {:error, :enoent},
+      else: {:ok, Document.content(state.document)}
+  end
+
+  @spec write_checked(
+          state(),
+          {FileMutation.source(), FileMutation.operation()},
+          {binary() | :deleted, FileMutation.geometry()},
+          BufState.edit_source(),
+          :first | :retry
+        ) :: {minga_reply(), state()}
+  defp write_checked(state, {read, _operation} = request, prepared, source, attempt) do
+    case disk_state(state) do
+      :same -> commit_minga_write(state, read, prepared, source)
+      {:changed, disk} -> changed_on_disk(state, request, disk, source, attempt)
+      {:error, _reason} = error -> {error, state}
+    end
+  end
+
+  # Compares the file with the last saved text by content digest, not by mtime and size as a save does.
+  @spec disk_state(state()) :: :same | {:changed, FileMutation.source()} | {:error, term()}
+  defp disk_state(state) do
+    saved = BufState.file_hash(state)
+
+    case Persistence.read_content(state, state.file_path) do
+      {:ok, bytes} ->
+        if Persistence.content_fingerprint(bytes) == saved,
+          do: :same,
+          else: {:changed, {:ok, bytes}}
+
+      {:error, :enoent} ->
+        if saved == nil, do: :same, else: {:changed, {:error, :enoent}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  # The file changed outside Minga: take it as a history edit, then try once more against the text now.
+  # The reload stays even when the retry refuses, because it is what the file holds.
+  @spec changed_on_disk(
+          state(),
+          {FileMutation.source(), FileMutation.operation()},
+          FileMutation.source(),
+          BufState.edit_source(),
+          :first | :retry
+        ) :: {minga_reply(), state()}
+  defp changed_on_disk(state, _request, _disk, _source, :retry),
+    do: {{:error, :file_changed}, state}
+
+  defp changed_on_disk(state, {read, operation}, disk, source, :first) do
+    case reloadable(disk) do
+      {:ok, text} ->
+        reloaded = reload_text(state, text)
+        now = buffer_source(reloaded)
+
+        case FileMutation.rebase(read, now, operation) do
+          {:ok, new, geometry} ->
+            write_checked(reloaded, {now, operation}, {new, geometry}, source, :retry)
+
+          {:error, _reason} = error ->
+            {error, reloaded}
+        end
+
+      {:error, _reason} = error ->
+        {error, state}
+    end
+  end
+
+  @spec reloadable(FileMutation.source()) :: {:ok, binary()} | {:error, term()}
+  defp reloadable({:ok, text}) do
+    if Unicode.valid_utf8?(text), do: {:ok, text}, else: {:error, :binary_file}
+  end
+
+  defp reloadable({:error, _reason} = error), do: error
+
+  @spec commit_minga_write(
+          state(),
+          FileMutation.source(),
+          {binary() | :deleted, FileMutation.geometry()},
+          BufState.edit_source()
+        ) :: {minga_reply(), state()}
+  defp commit_minga_write(state, read, {new, geometry}, source) do
+    receipt = FileMutation.Receipt.committed(read, new)
+
+    case disk_operation(read, new) do
+      {content, :replace} when content == elem(read, 1) ->
+        # The file already holds this text, so there is nothing to write.
+        {{:ok, receipt}, state}
+
+      {content, operation} ->
+        base = revoke_swap_writes(state)
+        staged = stage_minga_edit(base, {content, operation}, source, geometry)
+
+        case write_minga_file(staged, base, {content, operation}, source) do
+          {:ok, next} ->
+            broadcast_buffer_saved(next, next.file_path, written_by(source))
+            {{:ok, receipt}, next}
+
+          {:error, reason, previous} ->
+            {{:error, reason}, previous}
+        end
+    end
+  end
+
+  @spec disk_operation(FileMutation.source(), binary() | :deleted) ::
+          {binary(), disk_operation()}
+  defp disk_operation(_read, :deleted), do: {"", :delete}
+  defp disk_operation({:error, :enoent}, content), do: {content, :create}
+  defp disk_operation({:ok, _before}, content), do: {content, :replace}
+
+  # The whole next state, history included, without effects: nothing is broadcast and no timer starts until the
+  # file is written, so a refusal can reply with the buffer exactly as it was.
+  @spec stage_minga_edit(
+          state(),
+          {binary(), disk_operation()},
+          BufState.edit_source(),
+          FileMutation.geometry()
+        ) :: state()
+  defp stage_minga_edit(state, {content, operation}, source, geometry) do
+    document =
+      content
+      |> Document.new()
+      |> Document.move_to(Document.cursor(state.document))
+
+    patches =
+      if unchanged_replacement?(state, document),
+        do: existence_patches(state.document, operation),
+        else: replacement_patches(state.document, document, geometry)
+
+    case patches do
+      [] ->
+        keep_unchanged_content(state, document)
+
+      [_ | _] ->
+        state
+        |> record_replacement(document, source, patches, :direct, geometry)
+        |> BufState.mark_dirty()
+        |> Map.put(:decorations, Decorations.new())
+    end
+  end
+
+  # Creating or deleting an empty file changes no text, but it is still Minga's step to review and reject.
+  # One empty patch records it as one Minga undo entry with no bytes.
+  @spec existence_patches(Document.t(), disk_operation()) :: [UndoPatch.t()]
+  defp existence_patches(_document, :replace), do: []
+
+  defp existence_patches(document, _create_or_delete),
+    do: [UndoPatch.replacement(0, "", "", Document.cursor(document))]
+
+  # With a review record, the checkpoint for the new text is written as pending before the file and promoted after.
+  # A run that stops between the writes finds a checkpoint for whichever text the file holds.
+  # Unlike your save, a failed pending write refuses: Minga's change never reaches disk without its record.
+  @spec write_minga_file(state(), state(), {binary(), disk_operation()}, BufState.edit_source()) ::
+          {:ok, state()} | {:error, term(), state()}
+  defp write_minga_file(staged, base, {content, operation}, source) do
+    if review_swap?(staged) do
+      {next, _saved} = capture_saved_review(staged, content)
+
+      with :ok <- write_pending_minga_record(base, next),
+           {:ok, disk} <- write_disk(base, content, operation) do
+        {:ok, settle_minga_write(next, base, {disk, content}, source, :promote)}
+      else
+        {:error, {:pending_checkpoint_failed, _reason} = reason} ->
+          {:error, reason, base}
+
+        {:error, reason} ->
+          {:error, reason, drop_pending_checkpoint(base)}
+      end
+    else
+      case write_disk(base, content, operation) do
+        {:ok, disk} ->
+          {:ok, settle_minga_write(staged, base, {disk, content}, source, :checkpoint)}
+
+        {:error, reason} ->
+          {:error, reason, base}
+      end
+    end
+  end
+
+  # The buffer was clean, so its record keeps the committed checkpoint and gains the pending one, and no unsaved text.
+  @spec write_pending_minga_record(state(), state()) ::
+          :ok | {:error, {:pending_checkpoint_failed, term()}}
+  defp write_pending_minga_record(base, next) do
+    case write_clean_record(base.file_path, base.swap, SwapState.committed(next.swap)) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:pending_checkpoint_failed, reason}}
+    end
+  end
+
+  @spec write_disk(state(), binary(), disk_operation()) :: {:ok, disk_result()} | {:error, term()}
+  defp write_disk(state, content, :replace),
+    do: written(state, Persistence.write_content(state, state.file_path, content))
+
+  # A file made outside Minga after the disk check is never replaced: the exclusive create fails, as a create
+  # into an existing file does.
+  defp write_disk(state, content, :create) do
+    case Persistence.write_content(state, state.file_path, content, :exclusive_create) do
+      {:error, :eexist} -> {:error, :already_exists}
+      result -> written(state, result)
+    end
+  end
+
+  defp write_disk(state, _content, :delete) do
+    with :ok <- Persistence.delete_content(state, state.file_path), do: {:ok, :deleted}
+  end
+
+  @spec written(state(), :ok | {:error, term()}) :: {:ok, disk_result()} | {:error, term()}
+  defp written(state, :ok),
+    do: {:ok, {:written, Persistence.file_metadata(state, state.file_path)}}
+
+  defp written(_state, {:error, _reason} = error), do: error
+
+  # The file holds the staged text now, so the edit's effects run: change events, the saved point, the record.
+  @spec settle_minga_write(
+          state(),
+          state(),
+          {disk_result(), binary()},
+          BufState.edit_source(),
+          :promote | :checkpoint
+        ) :: state()
+  defp settle_minga_write(next, base, {disk, content}, source, record) do
+    next
+    |> mark_disk_saved(disk, content)
+    |> record_installed(base, EditSource.from_undo_source(source))
+    |> settle_record(record, content)
+    |> finish_saved(content)
+  end
+
+  @spec mark_disk_saved(state(), disk_result(), binary()) :: state()
+  defp mark_disk_saved(state, {:written, metadata}, content),
+    do: BufState.mark_saved(state, metadata, content)
+
+  defp mark_disk_saved(state, :deleted, _content), do: BufState.mark_deleted(state)
+
+  @spec settle_record(state(), :promote | :checkpoint, binary()) :: state()
+  defp settle_record(state, :promote, _content) do
+    saved = state.swap.saved
+
+    state
+    |> revoke_swap_writes()
+    |> publish_saved_checkpoint(saved)
+  end
+
+  defp settle_record(state, :checkpoint, content), do: checkpoint_saved(state, content)
 
   # ── Deferred broadcasts (avoid deadlock in handle_call) ──
 
@@ -6943,14 +7263,20 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec broadcast_buffer_saved(state(), String.t()) :: :ok
-  defp broadcast_buffer_saved(state, path) do
+  @spec broadcast_buffer_saved(state(), String.t(), Events.BufferEvent.author()) :: :ok
+  defp broadcast_buffer_saved(state, path, author \\ :you) do
     Events.broadcast(
       :buffer_saved,
-      %Events.BufferEvent{buffer: self(), path: path},
+      %Events.BufferEvent{buffer: self(), path: path, author: author},
       state.events_registry
     )
   end
+
+  # Who wrote the file in a Minga write: its task and step, or Minga without a task.
+  @spec written_by(BufState.edit_source()) :: Events.BufferEvent.author()
+  defp written_by(source) when Author.is_key(source), do: source
+  defp written_by(:user), do: :you
+  defp written_by(_untasked), do: :minga
 
   @spec broadcast_buffer_path_changed(String.t() | nil, state()) :: :ok
   defp broadcast_buffer_path_changed(path, %{file_path: path}), do: :ok

@@ -898,7 +898,7 @@ func TestCommittedPromptSelectionUsesExclusiveDisplayEndpoints(t *testing.T) {
 				if cell == nil || cell.Content != expected.text || cell.Width != expected.width {
 					t.Fatalf("wrong composed grapheme at %d,%d: %+v, want %q width %d", expected.row, expected.col, cell, expected.text, expected.width)
 				}
-				background := model.palette().AgentInputSurface()
+				background := model.editorBackground()
 				if expected.selected {
 					background = model.palette().Selection()
 				}
@@ -914,6 +914,69 @@ func TestCommittedPromptSelectionUsesExclusiveDisplayEndpoints(t *testing.T) {
 			for _, row := range test.rows {
 				if !strings.Contains(ansi.Strip(view), row) {
 					t.Fatalf("committed grapheme text changed during selection drawing: want %q in %q", row, ansi.Strip(view))
+				}
+			}
+		})
+	}
+}
+
+// The composer is one surface: every cell inside its frame (the mode prefix, the text, the padding and the controls row)
+// has the editor background, in every mode and while a turn runs. Only the border changes with the mode. The test theme
+// gives the agent input a colour of its own, so a cell that still draws it fails.
+func TestAgentComposerHasOneEditorBackgroundInsideItsFrame(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		vimMode byte
+		status  byte
+	}{
+		{"normal mode", 0, 0},
+		{"insert mode", 1, 0},
+		{"while a turn runs", 0, 1},
+		{"insert mode while a turn runs", 1, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := New(80, 20, nil)
+			chat := protocol.AgentChat{Visible: true, Status: test.status, Prompt: "draft", PromptVisibleRows: 2, PromptVimMode: test.vimMode, InputFocused: true}
+			// The BEAM paints the typed text with a span on the editor background (prompt_render_window.ex).
+			const testEditorBG = 0x1E1F2A
+			rows := promptRows("draft", "")
+			rows[0].Spans = []protocol.Span{{StartCol: 0, EndCol: 5, FG: 0xC7D0E8, BG: testEditorBG}}
+			model = commitPrompt(t, model, chat, decodedPromptCommand(t, rows, 0, 0, 0, 0, protocol.Selection{}), 830)
+			p, ok := model.agentPromptPlacement()
+			if !ok || p.border == 0 {
+				t.Fatalf("composer has no framed placement: %+v", p)
+			}
+			editor := model.editorBackground()
+			if !sameColor(editor, lipgloss.Color("#1E1F2A")) {
+				t.Fatalf("the test span must carry the test theme's editor background, got %v", editor)
+			}
+			if sameColor(editor, model.palette().slotOr(themeAgentInputBG, themeEditorBG)) {
+				t.Fatal("the test theme must give the agent input a background distinct from the editor's")
+			}
+			view := model.View()
+			// A cell the frame leaves unstyled shows the terminal's default background, which the TUI sets to the editor's.
+			if !sameColor(view.BackgroundColor, editor) {
+				t.Fatalf("terminal default background %v is not the editor background %v", view.BackgroundColor, editor)
+			}
+			canvas := lipgloss.NewCanvas(model.width, model.height)
+			canvas.Compose(lipgloss.NewLayer(view.Content))
+			left := model.layout.body.X + p.col - p.prefix
+			for y := model.layout.body.Y + p.row; y <= model.layout.body.Y+p.controlsRow; y++ {
+				for x := left; x < left+p.innerWidth; x++ {
+					cell := canvas.CellAt(x, y)
+					if cell == nil || cell.Width == 0 || cell.Style.Bg == nil {
+						continue
+					}
+					if !sameColor(cell.Style.Bg, editor) {
+						r, g, b, _ := cell.Style.Bg.RGBA()
+						t.Fatalf("cell %d,%d %q inside the composer frame has background #%02X%02X%02X, want the editor background", x, y, cell.Content, r>>8, g>>8, b>>8)
+					}
+				}
+			}
+			// The frame's left and right borders sit just outside the checked area.
+			for _, x := range []int{left - 1, left + p.innerWidth} {
+				if cell := canvas.CellAt(x, model.layout.body.Y+p.row); cell == nil || cell.Content != "│" {
+					t.Fatalf("expected the composer border at column %d, got %+v", x, cell)
 				}
 			}
 		})

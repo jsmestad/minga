@@ -77,10 +77,6 @@ def job_response(jobs):
     return {"total_count": len(jobs), "jobs": jobs}
 
 
-def baseline_response(run, expired=False):
-    return {"artifacts": [{"id": run["id"] * 10, "name": "storyboard-baselines", "expired": expired}]}
-
-
 class History(unittest.TestCase):
     """A real repository: main at `before`, then the commits a push adds."""
 
@@ -125,13 +121,10 @@ class DecideTest(History):
         self.runs = runs
         return detector.decide("o/r", self.before, head)
 
-    def with_evidence(self, runs, expired=False, present=True):
+    def with_evidence(self, runs):
         for sha_runs in runs.values():
             for run in sha_runs:
                 self.responses[gate_path(run)] = job_response([queue_gate(run)])
-                self.responses[f"repos/o/r/actions/runs/{run['id']}/artifacts"] = (
-                    baseline_response(run, expired) if present else {"artifacts": []}
-                )
         return runs
 
     def test_a_push_of_one_queue_tested_commit_skips_the_suite(self):
@@ -220,14 +213,6 @@ class DecideTest(History):
             tested, _, _ = self.decide(head, self.with_evidence({head: [run]}))
             self.assertFalse(tested, run)
 
-    def test_a_queue_run_without_a_recorded_baseline_gets_the_full_run(self):
-        head = commit(self.repo, "lib/b.ex")
-        tested, reason, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}, present=False))
-        self.assertFalse(tested)
-        self.assertIn("recorded no storyboard-baselines", reason)
-        tested, _, _ = self.decide(head, self.with_evidence({head: [queue_run(1, head)]}, expired=True))
-        self.assertFalse(tested)
-
     def test_a_change_to_a_cache_input_main_saves_gets_the_full_run(self):
         for path in ("mix.lock", "mix.exs", ".tool-versions"):
             self.before = git(self.repo, "rev-parse", "HEAD")
@@ -308,7 +293,6 @@ class CommandTest(History):
         run = queue_run(7, self.head)
         self.responses[RUNS] = run_response([run])
         self.responses[gate_path(run)] = job_response([queue_gate(run)])
-        self.responses["repos/o/r/actions/runs/7/artifacts"] = baseline_response(run)
         output, stdout = self.run_script()
         self.assertEqual(output, "tested=true\n")
         self.assertIn("Skip the suite on main", stdout)
