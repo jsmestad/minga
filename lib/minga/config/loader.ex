@@ -963,7 +963,7 @@ defmodule Minga.Config.Loader do
       for {name, repo, commands} <- @extracted_extensions,
           Enum.any?(commands, &MapSet.member?(bindings, &1)),
           ExtRegistry.get(name) == :error,
-          do: "extension #{inspect(name)}, git: \"https://github.com/jsmestad/#{repo}\""
+          do: "extension #{inspect(name)}, git: \"https://github.com/getminga/#{repo}\""
 
     case installs do
       [] ->

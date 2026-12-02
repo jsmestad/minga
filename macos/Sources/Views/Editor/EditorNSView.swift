@@ -1332,7 +1332,11 @@ final class EditorNSView: MTKView {
 
     private func presentationPreflightDiscardReason() -> LatencyRecorder.DiscardReason? {
         let hidden = isHiddenOrHasHiddenAncestor || window?.isVisible == false || window?.isMiniaturized == true
-        let occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+        var occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+#if DEBUG
+        // A driven instance (#4656) draws while other windows cover it, so a capture never waits on the screen.
+        if presentsWhileOccluded { occluded = false }
+#endif
         return PresentationSamplePreflight.discardReason(
             screenAsleep: isScreenAsleep, hidden: hidden, occluded: occluded
         )
@@ -2471,6 +2475,25 @@ final class EditorNSView: MTKView {
     }
 
 #if DEBUG
+    /// Set by the debug control socket (#4656): draw and present while other windows cover this one.
+    var presentsWhileOccluded = false
+
+    /// The row height the editor scrolls by: the cell height times the committed line spacing.
+    var scrollRowHeightForDriver: CGFloat { effectiveCellHeight }
+
+    /// True while a local presentation animation still moves the drawn rows: a trackpad settle, an elastic edge spring-back, a horizontal settle or a fold opening or closing.
+    var presentationIsAnimatingForDriver: Bool {
+        scrollSettleAnimator.isActive || scrollElasticAnimator.isActive || scrollHorizontalAnimator.isActive
+            || foldTransition != nil
+    }
+
+    /// Sends an input barrier after the input already sent and returns its sequence, or nil when the BEAM is not connected. The sequence comes from the key-press counter, so frames order it with key input; it is not a keystroke, so it records no latency sample.
+    func sendInputBarrierForDriver() -> UInt32? {
+        let sequence = dispatcher.latency.stamp()
+        dispatcher.latency.discard(seq: sequence, reason: .superseded)
+        return encoder.send(.inputBarrier(sequence: sequence)).wasAccepted ? sequence : nil
+    }
+
     struct InteractionSnapshot {
         let hasMarkedText: Bool
         let markedRange: NSRange
@@ -3239,15 +3262,12 @@ final class EditorNSView: MTKView {
         let payloadAfter: Int
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
-            if visibleRows > 0 {
-                let rawAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
-                if rawAfter > 0 {
-                    payloadAfter = rawAfter
-                } else if let wholeDocument {
-                    payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
-                } else {
-                    payloadAfter = 0
-                }
+            if let wholeDocument {
+                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last row at the top,
+                // from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
+                payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
+            } else if visibleRows > 0 {
+                payloadAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
             } else {
                 payloadAfter = max(0, Int(scrollPresentation.overscanEndLine) - Int(scrollPresentation.visibleEndLine))
             }
@@ -3289,9 +3309,12 @@ final class EditorNSView: MTKView {
            let rank = windowContent.residentAnchorRank, let lastTop = windowContent.residentMaxTop {
             return (rank, lastTop)
         }
-        guard let totalLines = windowContent?.paneGeometry?.viewport.totalLines,
+        guard let windowContent, let totalLines = windowContent.paneGeometry?.viewport.totalLines,
               EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: totalLines) else { return nil }
-        return (Int(scrollPresentation.anchorTop), Int(totalLines) - 1)
+        // Count the payload's rows, as the BEAM counts visible lines: a closed fold is one row, so its hidden lines never
+        // stretch the limit. The last row may come to the top.
+        let top = CoreTextMetalRenderer.presentationOverscanBeforeRows(windowContent)
+        return (top, max(windowContent.presentationRowCount - 1, top))
     }
 
     nonisolated static func presentationScrollBoundaryAvailability(

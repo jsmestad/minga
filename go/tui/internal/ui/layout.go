@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/jsmestad/minga/go/tui/internal/generated"
+import "github.com/getminga/minga/go/tui/internal/generated"
 
 // uiRect describes a rectangular region of the terminal in absolute screen
 // coordinates. A zero-value rect (Width == 0 || Height == 0) means the region

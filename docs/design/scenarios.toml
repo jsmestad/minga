@@ -470,9 +470,31 @@ home = true
 notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
 
 [[scenario]]
+id = "edit.nav.half_page_up"
+journey = "edit"
+title = "⌃u: half a window up"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
 id = "edit.nav.page_down"
 journey = "edit"
 title = "⌃f: a window down"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.page_up"
+journey = "edit"
+title = "⌃b: a window up"
 surfaces = ["title_bar", "editor", "gutter", "modeline"]
 states = []
 frontends = ["macos", "tui"]
@@ -561,6 +583,17 @@ notes = "A navigation state of edit.plain on the realistic fixture file, checked
 id = "edit.nav.long_line_end"
 journey = "edit"
 title = "$ on a 342-column line: scrolled right"
+surfaces = ["title_bar", "editor", "gutter", "modeline"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+home = true
+notes = "A navigation state of edit.plain on the realistic fixture file, checked by the storyboard factory for where the cursor and the committed viewport land (test/support/storyboard/scenarios/navigation.ex). No exits of its own: the keys of edit.plain apply."
+
+[[scenario]]
+id = "edit.nav.folded_half_page"
+journey = "edit"
+title = "⌃d through a file with closed folds"
 surfaces = ["title_bar", "editor", "gutter", "modeline"]
 states = []
 frontends = ["macos", "tui"]

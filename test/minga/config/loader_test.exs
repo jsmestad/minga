@@ -180,7 +180,7 @@ defmodule Minga.Config.LoaderTest do
         bind :normal, "SPC k f", :knowledge_map, "Familiarity"
         bind :normal, "SPC k c", :knowledge_briefing, "Briefing"
         bind :normal, "SPC a z", :adversarial_analyze, "Challenge"
-        extension :minga_adversarial, git: "https://github.com/jsmestad/minga-adversarial"
+        extension :minga_adversarial, git: "https://github.com/getminga/minga-adversarial"
         raise "later config error"
         """)
 
@@ -192,7 +192,7 @@ defmodule Minga.Config.LoaderTest do
 
       assert Loader.migration_notices(pid) ==
                [
-                 ~s(Some configured keybindings need optional extensions. Add to config.exs and restart: extension :minga_knowledge_graph, git: "https://github.com/jsmestad/minga-knowledge-graph")
+                 ~s(Some configured keybindings need optional extensions. Add to config.exs and restart: extension :minga_knowledge_graph, git: "https://github.com/getminga/minga-knowledge-graph")
                ]
     end
 
@@ -242,7 +242,7 @@ defmodule Minga.Config.LoaderTest do
       assert log =~ "extension :git_porcelain is no longer bundled"
 
       assert log =~
-               ~s(extension :minga_git_extended, git: "https://github.com/jsmestad/minga-git-extended")
+               ~s(extension :minga_git_extended, git: "https://github.com/getminga/minga-git-extended")
     end
 
     test "loads the built-in MCP extension and mcp_server DSL" do

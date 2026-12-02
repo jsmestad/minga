@@ -1244,10 +1244,10 @@ This section is the reference for installing, loading and updating extensions fr
 These extensions install only when you opt in. Add the lines you want to `config.exs` and restart Minga:
 
 ```elixir
-extension :minga_adversarial, git: "https://github.com/jsmestad/minga-adversarial"
-extension :minga_knowledge_graph, git: "https://github.com/jsmestad/minga-knowledge-graph"
-extension :minga_ghost_cursors, git: "https://github.com/jsmestad/minga-ghost-cursors"
-extension :minga_git_extended, git: "https://github.com/jsmestad/minga-git-extended"
+extension :minga_adversarial, git: "https://github.com/getminga/minga-adversarial"
+extension :minga_knowledge_graph, git: "https://github.com/getminga/minga-knowledge-graph"
+extension :minga_ghost_cursors, git: "https://github.com/getminga/minga-ghost-cursors"
+extension :minga_git_extended, git: "https://github.com/getminga/minga-git-extended"
 ```
 
 If you used Knowledge Graph before this change, keep the name `:minga_knowledge_graph` to continue using your saved graph. The Git checkout is separate from its data.
@@ -1354,7 +1354,7 @@ Provide one source: `path:`, `git:`, or `hex:`. Extra keyword options (everythin
 
 ```elixir
 # Config options are grouped right in the extension declaration
-extension :minga_org, git: "https://github.com/jsmestad/minga-org",
+extension :minga_org, git: "https://github.com/getminga/minga-org",
   conceal: false,
   pretty_bullets: true,
   heading_bullets: ["•", "◦"]

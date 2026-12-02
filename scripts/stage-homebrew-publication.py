@@ -75,7 +75,7 @@ def main():
     args = parser.parse_args()
     try:
         context = candidate.decode_json(os.environ["CANDIDATE_CONTEXT"].encode())
-        candidate.require(context["repository"] == "jsmestad/minga" and context["source_sha"] == os.environ["GITHUB_SHA"],
+        candidate.require(context["repository"] == "getminga/minga" and context["source_sha"] == os.environ["GITHUB_SHA"],
                           "publisher must use this protected main push")
         manifest_sha = os.environ["MANIFEST_SHA"]
         manifest_id = os.environ["MANIFEST_ID"]

@@ -19,14 +19,14 @@
 
 Minga is a native macOS and terminal code editor built on Elixir and the Erlang VM (BEAM) for editing code alongside parallel AI agents. Your open files, language servers, extensions, MCP servers, and agent sessions each run in isolated BEAM processes behind thin native frontends: a Swift and Metal desktop app on macOS and a Go/Bubble Tea client in the terminal.
 
-> **Status:** Pre-release, building toward v0.1.0 ([roadmap & release gates](https://github.com/jsmestad/minga/issues/3542) · [ADR-0006](docs/adr/0006-the-spine.md) · [ADR-0004](docs/adr/0004-products-are-root-applets-over-a-fixed-engine.md)). Zero files are ever written to your Git repo; try it alongside your current editor with zero lock-in.
+> **Status:** Pre-release, building toward v0.1.0 ([roadmap & release gates](https://github.com/getminga/minga/issues/3542) · [ADR-0006](docs/adr/0006-the-spine.md) · [ADR-0004](docs/adr/0004-products-are-root-applets-over-a-fixed-engine.md)). Zero files are ever written to your Git repo; try it alongside your current editor with zero lock-in.
 
 ## Try it in 60 seconds
 
 **macOS (Apple Silicon, signed and notarized Homebrew prereleases):**
 
 ```bash
-brew install --cask jsmestad/minga/minga-mac && open -a Minga
+brew install --cask getminga/minga/minga-mac && open -a Minga
 ```
 
 **Linux (Arch and Omarchy, Ubuntu 24.04+, Debian 13+, Fedora; x86_64 and ARM64):** add Minga's signed package repository first, using the commands in [Get Started](https://mingacode.dev/getting-started#install). Then install with your package manager:
@@ -90,7 +90,7 @@ Read in this order:
    - **Run agents unattended:** [Hooks](docs/HOOKS.md) · [MCP Servers](docs/MCP.md) · [Remote Agents](docs/REMOTE_AGENTS.md)
    - **Extend Minga:** [Extension API](docs/EXTENSION_API.md)
    - **How it works:** [Architecture](docs/ARCHITECTURE.md) · [Buffer-Aware Agents](docs/BUFFER-AWARE-AGENTS.md) · [Session Recovery](docs/SESSION-RECOVERY.md) · [Keymap Scopes](docs/KEYMAP-SCOPES.md) · [Port Protocol](docs/PROTOCOL.md) · [GUI Protocol](docs/GUI_PROTOCOL.md) · [Go TUI Renderer](docs/CHARM_TUI.md)
-   - **Design and decisions:** [Design System](docs/design/README.md) · [Architecture Decisions (ADRs)](https://github.com/jsmestad/minga/tree/main/docs/adr)
+   - **Design and decisions:** [Design System](docs/design/README.md) · [Architecture Decisions (ADRs)](https://github.com/getminga/minga/tree/main/docs/adr)
 
 Working on Minga itself? [Contributing](CONTRIBUTING.md) is the index for contributor docs: testing, performance gates, releasing, and the step-by-step recipes.
 
