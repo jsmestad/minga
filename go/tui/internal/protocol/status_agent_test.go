@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 func statusPacket(contentKind byte, agent []byte) []byte {

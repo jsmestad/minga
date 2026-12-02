@@ -3,7 +3,7 @@ package protocol
 import (
 	"fmt"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 // decodeSurfaceLayout decodes gui_surface_layout (0xA4, #2268): the BEAM's

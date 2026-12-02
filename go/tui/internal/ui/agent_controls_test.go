@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/port"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func approvalControlTarget(suffix string) protocol.AgentApprovalTarget {

@@ -29,6 +29,9 @@ Usage, from the repository root:
       previous baseline's frames.
   python3 design/tools/storyboard/renders.py comment [--out DIR] --pr N --page URL --run-url URL
       Posts or updates the pull request's one Storyboard renders comment, which links the before-and-after page.
+  python3 design/tools/storyboard/renders.py describe-merge-group --base SHA --head-ref REF --dest FILE
+      Merge queue CI only. Writes the current descriptions of every pull request in the merge group, each under its own
+      heading, so `diff --description FILE` judges the group by the same rules as a pull request.
 
 Baselines are never committed. Main's CI run records its renders as the storyboard-baselines artifact, and a pull
 request compares with the renders of its base commit. Boards are never a diff target.
@@ -61,7 +64,7 @@ DEFAULT_BASELINE = ROOT / "_build" / "storyboard-baseline"
 BASELINE_ARTIFACT = "storyboard-baselines"
 # The committed baseline store before #4663. A commit from before then is its own baseline.
 LEGACY_BASELINES = "test/storyboard/baselines"
-DEFAULT_REPO = os.environ.get("GITHUB_REPOSITORY", "jsmestad/minga")
+DEFAULT_REPO = os.environ.get("GITHUB_REPOSITORY", "getminga/minga")
 
 # The paths that draw the UI. A pull request whose renders change must touch one of them; otherwise the change is an
 # accident (a dependency bump, an LSP fix, a runtime change) and the Storyboard renders job fails. The editor layer is
@@ -750,6 +753,79 @@ def cmd_comment(args):
     return 0
 
 
+# -- merge group -------------------------------------------------------------
+
+# A merge group's head ref: refs/heads/gh-readonly-queue/<branch>/pr-<number>-<base sha>.
+QUEUE_REF = re.compile(r"(?:^|/)gh-readonly-queue/(?P<branch>.+)/pr-(?P<number>\d+)-[0-9a-f]+$")
+
+MERGE_QUEUE_QUERY = """
+query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    mergeQueue(branch: $branch) {
+      entries(first: 100) { nodes { headCommit { oid } pullRequest { number } } }
+    }
+  }
+}
+"""
+
+
+def gh_graphql(query, **variables):
+    command = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for name, value in variables.items():
+        command += ["-F", f"{name}={value}"]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(f"gh api graphql failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def group_commits(base):
+    """The commits the merge queue added on top of base, one or more per pull request in the group."""
+    output = git("rev-list", "--first-parent", f"{base}..HEAD")
+    if output is None:
+        raise Failure(f"cannot list the merge group's commits after {base}")
+    return set(output.split())
+
+
+def merge_group_pull_requests(repo, base, head_ref):
+    """Every pull request whose changes the merge group carries: the one the group was built for, the ones queued ahead
+    of it, and the ones ahead of it that merged while this group ran. A pull request this misses leaves its render
+    changes unlisted, which fails the gate, so a miss is never a silent pass."""
+    match = QUEUE_REF.search(head_ref)
+    if not match:
+        raise Failure(f"{head_ref!r} is not a merge queue ref")
+    numbers = {int(match.group("number"))}
+    commits = group_commits(base)
+    owner, name = repo.split("/", 1)
+    data = gh_graphql(MERGE_QUEUE_QUERY, owner=owner, name=name, branch=match.group("branch"))
+    queue = (((data.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}
+    for entry in queue.get("nodes") or []:
+        if (entry.get("headCommit") or {}).get("oid") in commits and entry.get("pullRequest"):
+            numbers.add(entry["pullRequest"]["number"])
+    # An entry ahead that merged has left the queue; main now holds its merge commit, which this group also carries.
+    for sha in sorted(commits):
+        for pull in gh_api(f"repos/{repo}/commits/{sha}/pulls"):
+            if pull.get("merged_at") and pull.get("merge_commit_sha") in commits:
+                numbers.add(pull["number"])
+    return sorted(numbers)
+
+
+def merge_group_description(repo, numbers):
+    """Each description under its own heading, so a Render changes section never runs on into the next one."""
+    parts = []
+    for number in numbers:
+        body = gh_api(f"repos/{repo}/pulls/{number}").get("body") or ""
+        parts.append(f"# Pull request #{number}\n\n{body.rstrip()}\n")
+    return "\n".join(parts)
+
+
+def cmd_describe_merge_group(args):
+    numbers = merge_group_pull_requests(args.repo, args.base, args.head_ref)
+    args.dest.write_text(merge_group_description(args.repo, numbers))
+    print(f"merge group descriptions: {', '.join(f'#{number}' for number in numbers)}")
+    return 0
+
+
 # -- page --------------------------------------------------------------------
 
 PAGE_CSS = """
@@ -1073,13 +1149,19 @@ def main(argv=None):
     record.add_argument("--dest", type=Path, required=True)
     record.add_argument("--commit", required=True)
     record.add_argument("--frontends", default="tui,macos", help="the frontends this run drew")
+    group = add("describe-merge-group")
+    group.add_argument("--base", required=True, help="the merge group's base revision")
+    group.add_argument("--head-ref", required=True, help="the merge group's gh-readonly-queue head ref")
+    group.add_argument("--dest", type=Path, required=True)
+    group.add_argument("--repo", default=DEFAULT_REPO)
     args = parser.parse_args(argv)
     args.out = args.out.resolve()
     for name in ("baseline", "dest"):
         if isinstance(getattr(args, name, None), Path):
             setattr(args, name, getattr(args, name).resolve())
     handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "diff": cmd_diff,
-                "page": cmd_page, "record": cmd_record, "comment": cmd_comment}
+                "page": cmd_page, "record": cmd_record, "comment": cmd_comment,
+                "describe-merge-group": cmd_describe_merge_group}
     try:
         return handlers[args.command](args) or 0
     except Failure as error:

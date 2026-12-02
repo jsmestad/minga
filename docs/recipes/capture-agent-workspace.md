@@ -2,7 +2,7 @@
 
 Use fixture stills to inspect layout, and a real native session to prove input and state ownership. Neither replaces the other. A readable PreviewHost image cannot prove that keyboard or mouse input reached the BEAM, and a headless session cannot prove what the native window displayed.
 
-Both channels gate acceptance of macOS agent-workspace UI work, not the start of focused repairs. The [Go renderer capture track](https://github.com/jsmestad/minga/issues/3445) proves terminal output separately; it does not replace either native channel.
+Both channels gate acceptance of macOS agent-workspace UI work, not the start of focused repairs. The [Go renderer capture track](https://github.com/getminga/minga/issues/3445) proves terminal output separately; it does not replace either native channel.
 
 To exercise setup, live work, recovery, and review in one disposable project on both frontends, use the [Agent working-day scenario](agent-working-day.md).
 

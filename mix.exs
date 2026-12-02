@@ -47,7 +47,7 @@ defmodule Minga.MixProject do
 
       # Docs
       name: "Minga",
-      source_url: "https://github.com/jsmestad/minga",
+      source_url: "https://github.com/getminga/minga",
       homepage_url: docs_homepage_url(),
       docs: docs()
     ]
@@ -269,7 +269,7 @@ defmodule Minga.MixProject do
           <a href="#{prefix}/architecture">Architecture</a>
           <a href="#{prefix}/extending">Extending</a>
           <a href="#{docs_href}" aria-current="page">Reference</a>
-          <a href="https://github.com/jsmestad/minga">GitHub</a>
+          <a href="https://github.com/getminga/minga">GitHub</a>
         </nav>
         <div class="minga-topbar-controls">
           <button type="button" class="minga-theme-btn" data-minga-theme-toggle aria-label="Toggle color theme">Light</button>
