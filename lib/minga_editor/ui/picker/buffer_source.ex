@@ -112,6 +112,14 @@ defmodule MingaEditor.UI.Picker.BufferSource do
   end
 
   def on_select(%Item{id: {:buffer, pid}}, state) when is_pid(pid) do
+    case BufferRegistry.open_from_conversation(state, pid) do
+      {:ok, opened} -> opened
+      :not_from_conversation -> select_buffer(state, pid)
+    end
+  end
+
+  @spec select_buffer(EditorState.t(), pid()) :: EditorState.t()
+  defp select_buffer(state, pid) do
     buffers = state.workspace.buffers
 
     if Enum.member?(buffers.list, pid) do

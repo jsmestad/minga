@@ -2,36 +2,37 @@ defmodule MingaEditor.Input.Popup do
   @moduledoc """
   Input handler for popup window dismissal.
 
-  Active when the focused window has `popup_meta` set (it's a popup).
-  Intercepts the quit key (default `q` in normal mode) and closes the
-  popup, restoring the previous layout. All other keys pass through to
-  the normal input pipeline so the popup buffer is navigable.
-
-  This handler sits in the surface handler list, before Scoped, so it
-  intercepts the quit key before normal mode processes it as a recording
-  command.
+  In a focused popup, the quit key (`q` by default) or Escape returns focus to the previous window. A pending edit, command or macro recording still owns its keys.
   """
 
   @behaviour MingaEditor.Input.Handler
 
   @type state :: MingaEditor.Input.Handler.handler_state()
 
+  alias Minga.Editing
+  alias MingaEditor.Editing, as: VimEditing
+  alias MingaEditor.Frontend.Protocol
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.Window
+  alias MingaEditor.State.LSP
   alias MingaEditor.UI.Popup.Lifecycle
+  alias MingaEditor.Window
+
+  @escape 27
+  @chord_mods Bitwise.bor(
+                Protocol.mod_ctrl(),
+                Bitwise.bor(Protocol.mod_alt(), Protocol.mod_super())
+              )
 
   @impl true
   @spec handle_key(state(), non_neg_integer(), non_neg_integer()) ::
           MingaEditor.Input.Handler.result()
-  def handle_key(state, codepoint, _modifiers) do
+  def handle_key(state, codepoint, modifiers) do
     case active_popup_meta(state) do
       nil ->
         {:passthrough, state}
 
       meta ->
-        # Only intercept the quit key in normal mode (not insert mode)
-        if Minga.Editing.mode(state) == :normal and
-             matches_quit_key?(meta.rule.quit_key, codepoint) do
+        if closes?(state, meta.rule.quit_key, codepoint, modifiers) do
           {:handled, Lifecycle.close_active_popup(state)}
         else
           {:passthrough, state}
@@ -94,6 +95,34 @@ defmodule MingaEditor.Input.Popup do
       _ -> nil
     end
   end
+
+  @spec closes?(state(), String.t(), non_neg_integer(), non_neg_integer()) :: boolean()
+  defp closes?(state, quit_key, codepoint, modifiers) do
+    (codepoint == @escape or matches_quit_key?(quit_key, codepoint)) and
+      Bitwise.band(modifiers, @chord_mods) == 0 and not Editing.owns_next_key?(state) and
+      editing_allows_close?(state, codepoint, Editing.binding_state(state))
+  end
+
+  @spec editing_allows_close?(state(), non_neg_integer(), atom()) :: boolean()
+  defp editing_allows_close?(state, @escape, :cua),
+    do: not Editing.selecting?(state) and LSP.newest_format(state.lsp) == nil
+
+  defp editing_allows_close?(state, codepoint, :normal) do
+    case VimEditing.mode_state(state) do
+      %{pending: nil, count: nil} ->
+        Editing.macro_recording_status(state) == false and
+          (codepoint != @escape or escape_available?(state))
+
+      _ ->
+        false
+    end
+  end
+
+  defp editing_allows_close?(_state, _codepoint, _mode), do: false
+
+  @spec escape_available?(state()) :: boolean()
+  defp escape_available?(state),
+    do: VimEditing.active_register(state) == "" and LSP.newest_format(state.lsp) == nil
 
   @spec matches_quit_key?(String.t(), non_neg_integer()) :: boolean()
   defp matches_quit_key?(quit_key, codepoint) when is_binary(quit_key) do

@@ -875,12 +875,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {rank, ResidentStore.anchor_at(store, RowLayout.store_index(layout, rank))}
   end
 
-  # A wrapped viewport names a source line and a row within it.
+  # A wrapped viewport names a source line and a row within it. The scroll stage already stopped a followed cursor with
+  # the last row on the bottom row; a scroll may leave the view past the end, as far as the last row at the top.
   defp resident_anchor(store, %WindowScroll{wrap_on: true, viewport: viewport}) do
     line = min(viewport.top, ResidentStore.line_count(store) - 1)
     {first, count} = ResidentStore.line_extent(store, line)
-    bottom = max(ResidentStore.size(store) - Viewport.content_rows(viewport), 0)
-    rank = min(first + min(viewport.visual_row_offset, count - 1), bottom)
+    last = Viewport.last_scroll_top(ResidentStore.size(store))
+    rank = min(first + min(viewport.visual_row_offset, count - 1), last)
     {rank, ResidentStore.anchor_at(store, rank)}
   end
 

@@ -271,7 +271,9 @@ func TestStoryboardWheelStopsWhereTheBeamStops(t *testing.T) {
 	}
 }
 
-// Bug 4: with wrap on, both the wheel and G reach the last visual row of the file.
+// Bug 4: with wrap on, both the wheel and G reach the last visual row of the file. Like Neovim, Zed and VS Code, and
+// like an unwrapped pane, the wheel goes on past the end until the last visual row is the top row; G puts the last
+// row on the bottom row.
 func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 	lines := storyFileLines(t)
 	// Narrow fragments, so the last window of the file is mostly continuation rows.
@@ -282,24 +284,53 @@ func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 	if total <= len(lines)+storyRows {
 		t.Fatalf("the wrapped store has %d rows for %d lines; it should wrap a lot", total, len(lines))
 	}
-	lastRank := total - storyRows
+	lastPage := total - storyRows
+	lastRow := total - 1
 
 	byWheel, _ := storyWheel(t, storyModel(t, window, out), out, 2000)
-	if storyTop(byWheel) != lastRank {
-		t.Fatalf("the wheel stopped at visual row %d; the last window starts at %d", storyTop(byWheel), lastRank)
+	if storyTop(byWheel) != lastRow {
+		t.Fatalf("the wheel stopped at visual row %d; the last row is %d", storyTop(byWheel), lastRow)
 	}
-	assertStoryRows(t, byWheel, window, lastRank)
 
 	// G: the BEAM commits the last line's group with the window ending on its last row.
-	lastGroup := window.Rows[lastRank]
-	groupStart := lastRank
+	jump := storyWrappedAnchor(lines, wrapCols, window, lastPage, 6)
+	byKeys := storyCommit(t, storyModel(t, window, out), 2, jump)
+	if storyTop(byKeys) != lastPage {
+		t.Fatalf("G shows visual row %d; the last window starts at %d", storyTop(byKeys), lastPage)
+	}
+	assertStoryRows(t, byKeys, window, lastPage)
+}
+
+// Bugs 2 and 3, wrapped and at the end of the file: the TUI stops a wheel scroll at the BEAM's last top, the last
+// visual row, so the BEAM's echo never moves the view.
+func TestStoryboardWrappedWheelStopsWhereTheBeamStops(t *testing.T) {
+	lines := storyFileLines(t)
+	const wrapCols = 40
+	out := make(chan []byte, 4096)
+	window := storyWindow(lines, wrapCols, storyStartTop, 0, 5)
+	lastRow := len(window.Rows) - 1
+
+	model, _ := storyWheel(t, storyModel(t, window, out), out, 2000)
+	shown := storyTop(model)
+	if shown != lastRow {
+		t.Fatalf("a long wheel scroll shows visual row %d at the top; the BEAM's last top is row %d", shown, lastRow)
+	}
+	if painted := storyPainted(model); len(painted) == 0 || !strings.Contains(painted[0], strings.TrimSpace(window.Rows[lastRow].Text)) {
+		t.Fatalf("the top row paints %q, want the last row %q", painted, window.Rows[lastRow].Text)
+	}
+
+	// The BEAM's echo: the same scroll sequence, the view at the last row.
+	model = storyCommit(t, model, 2, storyWrappedAnchor(lines, wrapCols, window, lastRow, 5))
+	if storyTop(model) != shown {
+		t.Errorf("the BEAM's echo moved the view from visual row %d to %d without a key press", shown, storyTop(model))
+	}
+}
+
+// storyWrappedAnchor is the BEAM's wrapped store anchored at visual rank `rank`: its line and the row within it.
+func storyWrappedAnchor(lines []string, wrapCols int, window protocol.WindowContent, rank int, scrollSeq uint32) protocol.WindowContent {
+	groupStart := rank
 	for groupStart > 0 && window.Rows[groupStart].Kind == protocol.WindowRowWrapContinuation {
 		groupStart--
 	}
-	jump := storyWindow(lines, wrapCols, lastGroup.BufferLine, uint16(lastRank-groupStart), 6)
-	byKeys := storyCommit(t, storyModel(t, window, out), 2, jump)
-	if storyTop(byKeys) != lastRank {
-		t.Fatalf("G shows visual row %d; the last window starts at %d", storyTop(byKeys), lastRank)
-	}
-	assertStoryRows(t, byKeys, window, lastRank)
+	return storyWindow(lines, wrapCols, window.Rows[rank].BufferLine, uint16(rank-groupStart), scrollSeq)
 }

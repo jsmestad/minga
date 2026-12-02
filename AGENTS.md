@@ -280,6 +280,8 @@ BEAM ↔ frontend communication uses length-prefixed binary messages over stdin/
 
 See `docs/PROTOCOL.md` for the full message specification and `docs/GUI_PROTOCOL.md` for Semantic UI opcodes shared by the native GUI and Go TUI.
 
+Ordering-sensitive protocols have bounded TLA+ models under `specs/`; read `docs/agents/protocol-models.md` before you change one, or a file its `sources.txt` lists.
+
 ## Rendering Architecture
 
 The rendering pipeline builds a shared `Minga.RenderModel` and encodes it through `Minga.Frontend.Adapter.GUI` for both live frontends. The BEAM is the single authority for editor state and semantics; frontends render committed semantic models with a precisely bounded local-presentation layer (see "Ownership" below). See `docs/ARCHITECTURE.md#the-render-model-and-the-rendering-pipeline` for the pipeline and renderer-owned caches.

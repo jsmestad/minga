@@ -124,14 +124,18 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 	wheel(tea.MouseWheelDown, 1, 0)
 	assertTop(1)
 	wheel(tea.MouseWheelDown, 1, 0)
-	wheel(tea.MouseWheelDown, 1, 0)
 	assertTop(2)
 	visible := stripRenderedLines(model.renderWindowRows(model.windows[7]))
 	if len(visible) != 4 || !strings.HasPrefix(visible[0], "     a界") || !strings.Contains(visible[3], "fragment 5") {
-		t.Fatalf("EOF should be a full page beginning on a blank-gutter continuation: %q", visible)
+		t.Fatalf("the last full page should begin on a blank-gutter continuation: %q", visible)
 	}
-	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active || sb.thumbBot != 4 {
-		t.Fatalf("scrollbar should reach its visual endpoint at EOF: %+v", sb)
+	// The view may go on past the end until the last row is the top row, so the thumb reaches the end of the track
+	// only there.
+	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active || sb.thumbBot == 4 {
+		t.Fatalf("scrollbar should not reach its endpoint on the last full page: %+v", sb)
+	}
+	if sb := model.computeScrollbar(model.windows[7], 4, 5); !sb.active || sb.thumbBot != 4 {
+		t.Fatalf("scrollbar should reach its endpoint with the last row at the top: %+v", sb)
 	}
 	assertTextTarget(t, model, model.layout.body.X+6, model.layout.body.Y, 7, 70, 2, 3, 1)
 	if cursor := model.residentCursor(); cursor == nil || cursor.Y != model.layout.grid.Y+1 || cursor.X != 8 {
@@ -148,18 +152,31 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 		t.Fatal("resident diagnostic did not follow its continuation")
 	}
 
+	// Like Neovim, Zed and VS Code, the wheel goes past the end until the last visual row is the top row, and stops.
+	wheel(tea.MouseWheelDown, 1, 0)
+	assertTop(3)
+	wheel(tea.MouseWheelDown, 1, 0)
+	wheel(tea.MouseWheelDown, 1, 0)
+	assertTop(5)
+	pastEnd := stripRenderedLines(model.renderWindowRows(model.windows[7]))
+	if !strings.Contains(pastEnd[0], "fragment 5") || strings.Contains(strings.Join(pastEnd[1:], ""), "fragment") {
+		t.Fatalf("the last row should be the top row with nothing below it: %q", pastEnd)
+	}
+	wheel(tea.MouseWheelDown, 1, 0)
+	assertTop(5)
+
 	wheel(tea.MouseWheelUp, -1, 1)
-	assertTop(1)
-	echo(2, 5, 2) // Delayed EOF frame, committed before reversal.
-	assertTop(1)
-	echo(3, 5, 1)
-	assertTop(1)
+	assertTop(4)
+	echo(2, 5, 5) // Delayed frame at the last row, committed before the reversal.
+	assertTop(4)
+	echo(3, 5, 4)
+	assertTop(4)
 	wheel(tea.MouseWheelUp, -1, 1)
 	wheel(tea.MouseWheelDown, 1, 0) // Net offset zero, but earlier echoes remain possible.
-	echo(4, 5, 0)
-	assertTop(1)
-	echo(5, 5, 1)
-	assertTop(1)
+	echo(4, 5, 3)
+	assertTop(4)
+	echo(5, 5, 4)
+	assertTop(4)
 	echo(6, 6, 0)
 	assertTop(0)
 }
@@ -311,16 +328,17 @@ func TestWrappedResidentRejectsInconsistentCommittedAnchor(t *testing.T) {
 	for name, mutate := range map[string]func(*protocol.WindowContent){
 		"logical top mismatch":  func(w *protocol.WindowContent) { w.Geometry.ViewportTop-- },
 		"continuation mismatch": func(w *protocol.WindowContent) { w.Geometry.VisualRowOffset-- },
-		"past last full page": func(w *protocol.WindowContent) {
-			w.Scroll.AnchorVisualRowOffset++
-			w.Geometry.VisualRowOffset++
+		// The view may scroll past the end until the last row, rank 7, is the top row; no anchor goes beyond it.
+		"past the last row": func(w *protocol.WindowContent) {
+			w.Scroll.AnchorTop, w.Scroll.AnchorVisualRowOffset = 2, 1
+			w.Geometry.ViewportTop, w.Geometry.VisualRowOffset = 2, 1
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := make(chan []byte, 16)
 			model := New(20, 8, out)
 			window := wrappedTestWindow(3, 3, 4, 1)
-			// Rank 5 is the inclusive last full-page origin in this store.
+			// Rank 5 is the last full-page origin in this store.
 			window.Scroll.AnchorTop, window.Scroll.AnchorVisualRowOffset = 1, 2
 			window.Scroll.VisibleStartLine = 1
 			window.Geometry.ViewportTop, window.Geometry.VisualRowOffset = 1, 2

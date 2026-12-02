@@ -1,4 +1,5 @@
 # Bug 4 (#4655): with wrapping on, neither the wheel nor G reaches the last visual row.
+# #4677: like unwrapped panes, the wheel can carry the last visual row up to the top row, and the view stays there.
 # A narrow window wraps most lines near the end of the file, so its last screen is mostly continuation rows.
 {"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "config": ["set :lsp_auto_start, false"], "width": 560, "height": 700}
 {"action": "key", "keys": ":set wrap<CR>"}
@@ -18,6 +19,8 @@
 {"action": "waitFrame"}
 {"action": "capture", "name": "byWheel"}
 {"action": "assert", "capture": "byWheel", "that": "showsLastLine"}
-{"action": "assert", "capture": "byWheel", "that": "showsEnd", "message": "the wheel reaches the last visual row"}
-{"action": "assert", "capture": "byWheel", "that": "fillsViewport", "message": "the wheel stops without blank rows"}
+{"action": "assert", "capture": "byWheel", "that": "topRank", "op": "==", "value": "$byWheel.viewport.totalVisualRows", "plus": -1, "message": "the wheel carries the last visual row up to the top row, as unwrapped panes do (#4677)"}
 {"action": "assert", "capture": "byWheel", "that": "rowsMatchFile"}
+{"action": "waitFrame", "quietMs": 1500}
+{"action": "capture", "name": "settled"}
+{"action": "assert", "capture": "settled", "that": "topRank", "op": "==", "value": "$byWheel.topRank", "message": "the view stays past the end after the gesture settles"}

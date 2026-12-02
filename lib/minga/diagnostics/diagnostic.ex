@@ -89,6 +89,33 @@ defmodule Minga.Diagnostics.Diagnostic do
   end
 
   @doc """
+  Returns whether the diagnostic's range covers a byte position.
+
+  `line_text` is the text of the position's line; it converts range columns on that line from the diagnostic's encoding.
+  The end is exclusive, except that an empty range covers its own position.
+  """
+  @spec covers?(t(), position(), String.t()) :: boolean()
+  def covers?(%__MODULE__{range: %{start_line: first, end_line: last}}, {line, _col}, _line_text)
+      when line < first or line > last,
+      do: false
+
+  def covers?(%__MODULE__{range: range} = diagnostic, {line, _col} = position, line_text)
+      when is_binary(line_text) do
+    start =
+      if range.start_line == line, do: start_position(diagnostic, line_text), else: {line, 0}
+
+    cond do
+      position < start -> false
+      range.end_line > line -> true
+      true -> covers_before_end?(position, start, end_position(diagnostic, line_text))
+    end
+  end
+
+  @spec covers_before_end?(position(), position(), position()) :: boolean()
+  defp covers_before_end?(position, start, start), do: position == start
+  defp covers_before_end?(position, _start, stop), do: position < stop
+
+  @doc """
   Returns the more severe of two severities.
 
   ## Examples

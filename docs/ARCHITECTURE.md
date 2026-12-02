@@ -260,6 +260,8 @@ graph TD
     INDEP --> TASKSUP["Eval.TaskSupervisor"]
     INDEP --> CMDREG["Command.Registry"]
     INDEP --> DIAG["Diagnostics"]
+    INDEP --> RIXSUP["Session.ReviewIndex.Supervisor<br/><i>DynamicSupervisor</i>"]
+    RIXSUP --> RIX["Session.ReviewIndex<br/><i>one per project: files with unreviewed Minga changes</i>"]
     SVC --> EXTREG["Extension.Registry<br/><i>declaration/status projection</i>"]
     SVC --> ARTGEN["Extension.ArtifactGenerationState<br/><i>persistent provenance</i>"]
     SVC --> ARTADM["Extension.ArtifactAdmission<br/><i>generation serializer</i>"]
@@ -296,6 +298,7 @@ graph TD
     style EXT1 fill:#2471a3,stroke:#1a5276,color:#fff
     style LSPSUP fill:#1a5276,stroke:#154360,color:#fff
     style TASKSUP fill:#1a5276,stroke:#154360,color:#fff
+    style RIXSUP fill:#1a5276,stroke:#154360,color:#fff
     style DISC fill:#1a5276,stroke:#154360,color:#fff
     style LSP1 fill:#2471a3,stroke:#1a5276,color:#fff
     style LSP2 fill:#2471a3,stroke:#1a5276,color:#fff

@@ -1087,16 +1087,11 @@ defmodule MingaEditor.Commands.Movement do
     [entry] = WrapMap.compute([text], content_w, wrap_opts(buf, oracle))
     {cursor_visual_row, _row} = WrapMap.row_at_byte(entry, cursor_col)
     visible = Viewport.content_rows(vp)
-    target_offset = wrapped_target_offset(cursor_visual_row, visible, position)
-    total_visual_rows_to_eof = visual_rows_to_eof(buf, cursor_line, content_w, oracle)
-    max_offset = Viewport.max_visual_row_offset(total_visual_rows_to_eof, visible)
 
-    Viewport.put_top_visual(
-      vp,
-      cursor_line,
-      min(target_offset, max_offset),
-      max(Enum.count(entry), 1)
-    )
+    # The target row is in the cursor's line, so it is never past the last visual row (`Viewport.last_scroll_top/1`):
+    # like Neovim, `zt` on the last line brings it to the top.
+    target_offset = wrapped_target_offset(cursor_visual_row, visible, position)
+    Viewport.put_top_visual(vp, cursor_line, target_offset, max(Enum.count(entry), 1))
   catch
     :exit, _ -> vp
   end
@@ -1111,20 +1106,6 @@ defmodule MingaEditor.Commands.Movement do
 
   defp wrapped_target_offset(cursor_visual_row, visible, :bottom) do
     max(cursor_visual_row - visible + 1, 0)
-  end
-
-  @spec visual_rows_to_eof(pid(), non_neg_integer(), pos_integer(), Minga.Core.WidthOracle.t()) ::
-          pos_integer()
-  defp visual_rows_to_eof(buf, start_line, content_w, oracle) do
-    total_lines = Buffer.line_count(buf)
-    fetch_count = max(total_lines - start_line, 1)
-    snapshot = Buffer.render_snapshot(buf, start_line, fetch_count)
-
-    snapshot.lines
-    |> WrapMap.count_rows(content_w, wrap_opts(buf, oracle))
-    |> max(1)
-  catch
-    :exit, _ -> 1
   end
 
   @spec wrap_opts(pid(), Minga.Core.WidthOracle.t()) :: keyword()

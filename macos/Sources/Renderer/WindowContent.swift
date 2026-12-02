@@ -1057,13 +1057,12 @@ public final class GUIWindowContent: Sendable {
 
     /// Last visible rank a local scroll may bring to the top in a resident store.
     ///
-    /// An unwrapped store may scroll past its end until its last visible row is at the top. A wrapped store stops when its last row reaches the bottom.
+    /// Like Neovim, Zed and VS Code, a store may scroll past its end until its last visible row is at the top, with wrap on or off. The BEAM stops a scroll at the same row (`Viewport.last_scroll_top/1`), so its echo never moves the view.
     public var residentMaxTop: Int? {
-        guard let viewport = paneGeometry?.viewport else { return nil }
+        guard paneGeometry != nil else { return nil }
         switch rowStore.mode {
         case .windowed: return nil
-        case .resident: return max(presentationRowCount - 1, 0)
-        case .residentWrapped: return max(Int(viewport.totalVisualRows) - Int(viewport.rows), 0)
+        case .resident, .residentWrapped: return max(presentationRowCount - 1, 0)
         }
     }
 

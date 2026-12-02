@@ -1404,12 +1404,24 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   @spec kill_active_tab(state(), kill_intent()) :: state()
   defp kill_active_tab(state, intent) do
-    if MingaEditor.Shell.Traditional.TaskReviewWorkflow.focused(state) do
-      MingaEditor.Shell.Traditional.TaskReviewWorkflow.close(state)
-    else
-      kill_active_listed_tab(state, intent)
+    cond do
+      MingaEditor.Shell.Traditional.TaskReviewWorkflow.focused(state) ->
+        MingaEditor.Shell.Traditional.TaskReviewWorkflow.close(state)
+
+      focused_help_popup?(state) ->
+        PopupLifecycle.close_active_popup(state)
+
+      true ->
+        kill_active_listed_tab(state, intent)
     end
   end
+
+  @spec focused_help_popup?(state()) :: boolean()
+  defp focused_help_popup?(%{workspace: %{buffers: %{help: pid, active: pid}}} = state)
+       when is_pid(pid),
+       do: PopupLifecycle.active_is_popup?(state)
+
+  defp focused_help_popup?(_state), do: false
 
   @spec kill_active_listed_tab(state(), kill_intent()) :: state()
   defp kill_active_listed_tab(state, intent) do
@@ -3631,6 +3643,19 @@ defmodule MingaEditor.Commands.BufferManagement do
 
       :none ->
         open_special_buffer_new(state, buffer_name, buffer_pid)
+    end
+  end
+
+  @doc "Shows a special buffer without toggling an already open popup closed."
+  @spec show_special_buffer(state(), String.t(), pid()) :: state()
+  def show_special_buffer(%{workspace: %{windows: %{map: map}}} = state, _name, buffer_pid)
+      when map_size(map) == 0,
+      do: switch_or_add_buffer(state, buffer_pid)
+
+  def show_special_buffer(state, buffer_name, buffer_pid) do
+    case find_popup_for_buffer(state, buffer_pid) do
+      {:ok, popup_window_id} -> MingaEditor.WindowFocus.focus(state, popup_window_id)
+      :none -> open_special_buffer_new(state, buffer_name, buffer_pid)
     end
   end
 

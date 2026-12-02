@@ -342,6 +342,28 @@ defmodule Minga.Diagnostics do
     :ets.lookup_element(lines, {uri, line}, 2, [])
   end
 
+  @doc """
+  Returns the diagnostics for a URI whose ranges cover a byte position, from all sources.
+
+  `line_text` is the text of the position's line. Real diagnostics come before advisory ones, most severe first.
+  Use this for pointer-precise questions; `on_line/3` answers for a whole line.
+  """
+  @spec at(GenServer.server(), uri(), Diagnostic.position(), String.t()) :: [Diagnostic.t()]
+  def at(server \\ __MODULE__, uri, position, line_text)
+      when is_binary(uri) and is_binary(line_text) do
+    server
+    |> for_uri(uri)
+    |> Enum.filter(&Diagnostic.covers?(&1, position, line_text))
+    |> Enum.sort(&precedes?/2)
+  end
+
+  @spec precedes?(Diagnostic.t(), Diagnostic.t()) :: boolean()
+  defp precedes?(%Diagnostic{advisory: false}, %Diagnostic{advisory: true}), do: true
+  defp precedes?(%Diagnostic{advisory: true}, %Diagnostic{advisory: false}), do: false
+
+  defp precedes?(first, second),
+    do: Diagnostic.compare_severity(first.severity, second.severity) != :gt
+
   # ── Server Callbacks ───────────────────────────────────────────────────────
 
   @impl GenServer

@@ -638,7 +638,11 @@ final class CoreTextMetalRenderer {
         // per-window state is rejoined from a separate keyed collection.
         var preparedSurfaces: [PreparedPresentedSurface] = []
         preparedSurfaces.reserveCapacity(surfaces.count)
+        // Local grid columns can change before the BEAM's resize echo. Find the edge in the committed layout instead.
+        var rightmostClipColumn = 0
         for committedSurface in surfaces {
+            let clip = committedSurface.paneGeometry.clipRect
+            rightmostClipColumn = max(rightmostClipColumn, Int(clip.col) + Int(clip.width))
             let surface = Self.presentedSurface(committedSurface, foldMotion: foldMotion)
             let content = surface.content
             let gutter = surface.renderGutter
@@ -889,16 +893,20 @@ final class CoreTextMetalRenderer {
                     content.cursorline.map { Int($0.row) }
                 }
                 let cursorlineBG = residentCursorline?.bg ?? content.cursorline?.bg ?? 0
-                if let cursorlineRow, cursorlineBG != 0 {
+                if let cursorlineRow, cursorlineBG != 0, textBounds.width > 0 {
                     let yPos = CoreTextMetalRenderer.viewportLocalRowY(
                         localRow: cursorlineRow, origin: scrollableWindowRowOffset,
                         cellHeight: displayCellH, scale: scale, motion: motion
                     )
                     let bottom = motion?.clipBottomPx(row: cursorlineRow, originPx: scrollableWindowRowOffset, pitchPx: rowPitchPx, paneBottom: contentBottomPx) ?? contentBottomPx
                     if let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: yPos, height: displayCellH * scale, top: contentTopPx, bottom: bottom) {
+                        // Only the outermost pane owns the pixels beyond the fitted grid. Leave splits and prompt clips alone.
+                        let clip = paneGeometry.clipRect
+                        let reachesViewportEdge = !renderingPrompt && Int(clip.col) + Int(clip.width) == rightmostClipColumn
+                        let right = reachesViewportEdge ? Float(sourceClipExtentPx.width) : contentRightPx
                         var clQuad = QuadGPU()
                         clQuad.position = SIMD2<Float>(textBounds.x, clipped.y)
-                        clQuad.size = SIMD2<Float>(textBounds.width, clipped.height)
+                        clQuad.size = SIMD2<Float>(right - textBounds.x, clipped.height)
                         clQuad.color = colorFromU24(cursorlineBG, default: defaultBg)
                         clQuad.alpha = 1.0
                         bgQuads.append(clQuad)

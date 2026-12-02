@@ -153,9 +153,9 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   @doc "True for the resting home view: Normal mode, nothing transient, nothing pending, the editor focused, and no notice naming next steps."
   @spec home?(Model.t()) :: boolean()
   def home?(%Model{} = model) do
-    model.review_text == nil and model.mode == :normal and not Model.transient_open?(model) and
-      not Model.key_pending?(model) and match?(%{surface: :editor}, model.focus) and
-      not Model.notice_with_next_steps?(model)
+    is_nil(model.review_text) and is_nil(model.help_text) and model.mode == :normal and
+      not Model.transient_open?(model) and not Model.key_pending?(model) and
+      match?(%{surface: :editor}, model.focus) and not Model.notice_with_next_steps?(model)
   end
 
   @doc "True when which-key is open on exactly `prefix`."
