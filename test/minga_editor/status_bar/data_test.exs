@@ -684,10 +684,8 @@ defmodule MingaEditor.StatusBar.DataTest do
       state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex")))
       assert Data.from_state(state).common.config_problem == nil
 
-      failed = %{
-        state
-        | feedback: MingaEditor.State.Feedback.report_config_load(state.feedback, "bad config")
-      }
+      failure = Minga.Config.LoadFailure.new("/tmp/config.exs", "bad config", 3)
+      failed = MingaEditor.Handlers.Notifications.report_config_load(state, failure)
 
       assert Data.from_state(failed).common.config_problem == "bad config"
 
@@ -699,7 +697,8 @@ defmodule MingaEditor.StatusBar.DataTest do
       state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex")))
       error = {:error, "Config reload error"}
 
-      eval_failed = MingaEditor.ConfigReloadEffect.finish(state, error, {:loaded, "bad config"})
+      failure = Minga.Config.LoadFailure.new("/tmp/config.exs", "bad config", 3)
+      eval_failed = MingaEditor.ConfigReloadEffect.finish(state, error, {:loaded, failure})
       assert Data.from_state(eval_failed).common.config_problem == "bad config"
 
       rejected = MingaEditor.ConfigReloadEffect.finish(eval_failed, error, :unchanged)
@@ -711,15 +710,41 @@ defmodule MingaEditor.StatusBar.DataTest do
       assert MingaEditor.ConfigReloadEffect.finish(state, error).feedback.config_problem == nil
     end
 
-    test "a crashed language server is named for the problem segment" do
+    test "a ready peer and a retry in progress do not hide the failed instance" do
       state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex")))
 
-      state = %{
-        state
-        | lsp: MingaEditor.State.LSP.update_server_status(state.lsp, :elixir_ls, :crashed)
+      failure = %Minga.Events.LspStatusEvent{
+        name: :elixir_ls,
+        status: :crashed,
+        uri: "file:///failed",
+        failure: {:server_exited, 1}
       }
 
-      assert Data.from_state(state).common.failed_language_servers == ["elixir_ls"]
+      ready_peer = %{failure | uri: "file:///ready", status: :ready, failure: nil}
+      retrying = %{failure | status: :initializing, failure: nil}
+
+      lsp =
+        state.lsp
+        |> MingaEditor.State.LSP.update_server_status(failure)
+        |> MingaEditor.State.LSP.update_server_status(ready_peer)
+        |> MingaEditor.State.LSP.update_server_status(retrying)
+
+      data = Data.from_state(%{state | lsp: lsp})
+      assert data.common.failed_language_servers == ["elixir_ls"]
+      assert data.common.status.language.lsp_status == :error
+
+      ready = %{retrying | status: :ready}
+      assert MingaEditor.State.LSP.update_server_status(lsp, ready) == lsp
+
+      ref = make_ref()
+      lsp = MingaEditor.State.LSP.begin_reconciliation(lsp, {failure.name, failure.uri}, ref)
+      stale = %{ready | reconciliation_ref: make_ref()}
+      assert MingaEditor.State.LSP.update_server_status(lsp, stale) == lsp
+
+      lsp = MingaEditor.State.LSP.update_server_status(lsp, %{ready | reconciliation_ref: ref})
+      recovered = Data.from_state(%{state | lsp: lsp})
+      assert recovered.common.failed_language_servers == []
+      assert recovered.common.status.language.lsp_status == :ready
     end
   end
 

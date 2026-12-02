@@ -11,9 +11,11 @@ defmodule MingaEditor.State.BufferLifecycle do
   """
 
   alias Minga.Events.BufferCrashedEvent
+  alias MingaEditor.State.BufferLifecycle.FileIdentities
 
   @type t :: %__MODULE__{
           buffer_monitors: %{pid() => reference()},
+          file_identities: FileIdentities.t(),
           buffer_crashes: %{pid() => BufferCrashedEvent.t()},
           crash_recovered: MapSet.t(pid()),
           retained_files: MapSet.t(pid()),
@@ -28,6 +30,7 @@ defmodule MingaEditor.State.BufferLifecycle do
   @type crash :: {:first, BufferCrashedEvent.t()} | {:repeated, BufferCrashedEvent.t()}
 
   defstruct buffer_monitors: %{},
+            file_identities: %FileIdentities{},
             buffer_crashes: %{},
             crash_recovered: MapSet.new(),
             retained_files: MapSet.new(),
@@ -53,12 +56,26 @@ defmodule MingaEditor.State.BufferLifecycle do
     %{
       lifecycle
       | buffer_monitors: Map.delete(lifecycle.buffer_monitors, pid),
+        file_identities: FileIdentities.remove(lifecycle.file_identities, pid),
         buffer_crashes: Map.delete(lifecycle.buffer_crashes, pid),
         crash_recovered: MapSet.delete(lifecycle.crash_recovered, pid),
         retained_files: MapSet.delete(lifecycle.retained_files, pid),
         result_lists: Map.delete(lifecycle.result_lists, pid)
     }
   end
+
+  @doc "Records the identity prepared by the buffer registration workflow."
+  @spec record_file_identity(t(), pid(), FileIdentities.source() | nil) :: t()
+  def record_file_identity(%__MODULE__{} = lifecycle, pid, source),
+    do: %{lifecycle | file_identities: FileIdentities.put(lifecycle.file_identities, pid, source)}
+
+  @doc "Retires display identities after a tab closes without stopping its buffers."
+  @spec retain_file_identities(t(), MapSet.t(pid())) :: t()
+  def retain_file_identities(%__MODULE__{} = lifecycle, open_pids),
+    do: %{
+      lifecycle
+      | file_identities: FileIdentities.retain(lifecycle.file_identities, open_pids)
+    }
 
   @doc "Associates an immutable result list with its registered read-only buffer."
   @spec retain_result_list(t(), pid(), non_neg_integer(), MingaEditor.ResultList.t()) :: t()

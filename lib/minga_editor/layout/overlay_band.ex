@@ -2,7 +2,7 @@ defmodule MingaEditor.Layout.OverlayBand do
   @moduledoc """
   Shared footer-band geometry for single-active secondary overlays (#2281).
 
-  Float popups, compact agent context, extension panels, observatory, notifications and extension overlays share this band.
+  Float popups, extension panels, observatory, notifications and extension overlays share this band.
   The edit timeline is persistent chrome with its own `Layout.edit_timeline` rectangle and does not compete for this band.
 
   `rect/3` computes the Go `maxOverlayHeight()` clamp from the full terminal row count, exactly as the Go TUI does, and caps it to the rows of the area the band may occupy.
@@ -12,7 +12,7 @@ defmodule MingaEditor.Layout.OverlayBand do
 
   Only one overlay appears in the band at a time.
   Notifications, observatory and extension overlays provide a real content height so short overlays hug the bottom.
-  Float popups, extension panels and compact agent context use `:max`; the frontend bottom-aligns their rendered content inside the band.
+  Float popups and extension panels use `:max`; the frontend bottom-aligns their rendered content inside the band.
   The rectangle must contain the rendered overlay for hit testing, not match every rendered pixel.
   """
 

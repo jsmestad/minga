@@ -9,6 +9,7 @@ defmodule MingaEditor.Agent.View.PromptRenderWindowTest do
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Renderer.TextPresentation
   alias MingaEditor.UI.Theme
+  alias MingaEditor.UI.Theme.Builder
   alias MingaEditor.VimState
 
   describe "prompt_window_id/0" do
@@ -204,6 +205,32 @@ defmodule MingaEditor.Agent.View.PromptRenderWindowTest do
       assert hd(Enum.at(model.rows, 1).spans).bg != hd(hd(model.rows).spans).bg
     end
 
+    test "typed text sits on the editor background even when the theme's agent input colour differs" do
+      # The loader's documented override changes only editor.bg, so agent.input_bg keeps doom_one's colour.
+      theme = Builder.apply_overrides(Theme.get!(:doom_one), %{editor: %{bg: 0x282A36}})
+      assert theme.agent.input_bg != theme.editor.bg
+
+      ctx =
+        prompt_ctx("hello\n\0PASTE:0\n/help",
+          theme: theme,
+          input_focused: true,
+          pasted_blocks: [%{text: "one\ntwo", expanded: false}]
+        )
+
+      model = PromptRenderWindow.build(ctx, 40, {0, 0, 40, 3})
+      [text_row, pill_row, command_row] = model.rows
+
+      for row <- [text_row, command_row], span <- row.spans do
+        assert span.bg == theme.editor.bg
+      end
+
+      # The paste pill stays a lighter band, derived from the editor background.
+      [pill_span | _] = pill_row.spans
+      assert pill_span.bg != theme.editor.bg
+      assert pill_span.bg != theme.agent.input_bg
+      assert Bitwise.band(pill_span.bg, 0xFF) >= Bitwise.band(theme.editor.bg, 0xFF)
+    end
+
     test "tints valid slash commands and file mentions" do
       ctx = prompt_ctx("/help @lib/minga.ex", input_focused: true)
       model = PromptRenderWindow.build(ctx, 40, {0, 0, 40, 1}, project_files: ["lib/minga.ex"])
@@ -331,7 +358,7 @@ defmodule MingaEditor.Agent.View.PromptRenderWindowTest do
     %ViewContext{
       ui_state: %UIState{panel: panel},
       capabilities: Capabilities.default(),
-      theme: Theme.get!(:doom_one),
+      theme: Keyword.get_lazy(opts, :theme, fn -> Theme.get!(:doom_one) end),
       editing: editing,
       buffers: nil,
       agent_status: :idle,

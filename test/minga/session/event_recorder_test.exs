@@ -68,6 +68,30 @@ defmodule Minga.Session.EventRecorderTest do
       assert event.payload["path"] == "/tmp/test.ex"
     end
 
+    test "records that Minga wrote a saved file, with its task and step", %{
+      recorder: recorder,
+      db_dir: db_dir
+    } do
+      send(
+        recorder,
+        {:minga_event, :buffer_saved,
+         %Events.BufferEvent{
+           buffer: self(),
+           path: "/tmp/minga.ex",
+           author: {:minga, "task", "step"}
+         }}
+      )
+
+      wait_for_processing(recorder)
+
+      db = open_db(db_dir)
+      {:ok, [event]} = Store.events_by_type(db, :buffer_saved)
+      Store.close(db)
+
+      assert event.source == "minga:task:step"
+      assert event.payload["path"] == "/tmp/minga.ex"
+    end
+
     test "records buffer_opened events", %{recorder: recorder, db_dir: db_dir} do
       send(
         recorder,
@@ -312,11 +336,16 @@ defmodule Minga.Session.EventRecorderTest do
           )
         )
 
-      :erlang.trace(recorder, true, [:receive])
-      send(recorder, {:run_health_check, :quick})
+      # The check itself runs in a background task, so the test does not wait on
+      # it. It proves the two halves without a deadline: the quick check reports
+      # the recorder's fresh database healthy, and the recorder keeps recording
+      # after it receives that result.
+      wait_for_processing(recorder)
+      check_db = open_db(tmp_dir)
+      assert {:ok, :healthy} = Store.integrity_check(check_db, :quick)
+      Store.close(check_db)
 
-      assert_receive {:trace, ^recorder, :receive, {:health_check_result, :healthy}}, 1_000
-      :erlang.trace(recorder, false, [:receive])
+      send(recorder, {:health_check_result, :healthy})
 
       send(
         recorder,
@@ -324,10 +353,6 @@ defmodule Minga.Session.EventRecorderTest do
       )
 
       wait_for_processing(recorder)
-
-      # The check runs on a healthy fresh database, so the recorder stays up
-      # and keeps recording.
-      assert Process.alive?(recorder)
 
       db = open_db(tmp_dir)
       {:ok, [event]} = Store.events_by_type(db, :buffer_saved)

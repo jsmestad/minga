@@ -23,6 +23,8 @@ The epic's scope is the child tickets it planned. Issues added to the epic later
 
 Create each ticket's worktree with `scripts/create_worktree <branch>`, one at a time, because it copies build caches and must not run while another Mix or Expert command is active in the source or target checkout. Each worker owns its ticket through the `minga-ticket-runner` skill; tell it to use that skill rather than copying its steps. A fresh worktree needs `mix native.build.support` before tests that use the parser or native helpers.
 
+Tell each worker to hand back its tested candidate before publishing. Start the one fresh reviewer as described in `docs/agents/validation.md` and relay the verdict to the same worker. The worker fixes any blockers and waits for acceptance before opening the PR, then owns its hosted checks. Do not ask the worker to start another reviewer.
+
 Two Minga tickets are not independent when they change the same contract: a protocol message in `docs/protocol_schema.toml`, a shared render model struct, or a keymap scope. Run those in order.
 
 ## CI is the limit
@@ -31,7 +33,7 @@ Minga's hosted CI is slow and shared, and the macOS runners are the bottleneck. 
 
 ## Visual look-back
 
-After the last PR of a major ticket merges (a child that adds or reshapes a visible surface), run `docs/recipes/visual-review.md` once against that PR's CI run. It is a look-back against the design boards in `design/boards/`, not a merge gate. Run the two reviewers and one critic round, and post the result with the recipe's `comment` command on the merged PR. Sort the findings like any other: where the build is wrong against the board, fix it in the next relevant child's PR or in a ticket that gets approved; drop the rest. Nothing is filed as a follow-up.
+After the last PR of a major ticket merges (a child that adds or reshapes a visible surface), run `docs/recipes/visual-review.md` once. Use a local Storyboard run of the merged revision and select the scenarios the ticket touched. The review compares those frames with the design boards in `design/boards/`. Run the two reviewers and one critic round, and post the result with the recipe's `comment` command on the merged PR. Sort the findings like any other: where the build is wrong against the board, fix it in the next relevant child's PR or in a ticket that gets approved; drop the rest. Nothing is filed as a follow-up.
 
 ## Merging
 

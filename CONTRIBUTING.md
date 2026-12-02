@@ -59,6 +59,10 @@ cd zig && zig build test       # Zig parser and helper tests
 
 The test environment disables language server auto-start, including after an options reset. Tests that exercise auto-start should enable `:lsp_auto_start` on a private options server and use a controlled language server fixture. To check cleanup with your installed Expert, run `python3 test/scripts/lsp_process_cleanup_test.py --expert` separately.
 
+### Storyboard
+
+Before opening a PR that affects a Storyboard scenario or its render, run `scripts/check_storyboard` on a Mac. Inspect the terminal and macOS frames and include the local result in the PR. See [Run Storyboard on a Mac](docs/design/storyboard.md#run-storyboard-on-a-mac) for prerequisites and output paths.
+
 ### Native macOS unit tests
 
 After generating the Xcode project (`cd macos && xcodegen generate`), run `scripts/test_macos_unit` from the repository root. This is the authoritative Xcode/Metal unit-test entrypoint used by CI and the Swift stage of `make done`; SwiftPM is not a substitute for this native gate.

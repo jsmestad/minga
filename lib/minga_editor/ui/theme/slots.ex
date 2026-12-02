@@ -13,7 +13,8 @@ defmodule MingaEditor.UI.Theme.Slots do
   |-----------|---------------|
   | 0x01-0x0F | Editor + Tree |
   | 0x10-0x17 | Tab bar       |
-  | 0x20-0x2A | Popups + Breadcrumb |
+  | 0x20-0x26, 0x2A | Popups   |
+  | 0x27      | Alternate surface |
   | 0x30-0x3A | Modeline + Status bar |
   | 0x40      | Accent        |
   | 0x50-0x5B | Gutter + Git + Highlights |
@@ -55,7 +56,7 @@ defmodule MingaEditor.UI.Theme.Slots do
   @tab_close_hover_fg 0x16
   @tab_attention_fg 0x17
 
-  # ── Popups + Breadcrumb ──
+  # ── Popups + Alternate surface ──
   @popup_bg 0x20
   @popup_fg 0x21
   @popup_border 0x22
@@ -64,9 +65,7 @@ defmodule MingaEditor.UI.Theme.Slots do
   @popup_key_fg 0x24
   @popup_group_fg 0x25
   @popup_desc_fg 0x26
-  @breadcrumb_bg 0x27
-  @breadcrumb_fg 0x28
-  @breadcrumb_separator_fg 0x29
+  @surface_alt 0x27
 
   # ── Modeline + Status bar ──
   @modeline_bar_bg 0x30
@@ -181,9 +180,7 @@ defmodule MingaEditor.UI.Theme.Slots do
       {@popup_key_fg, p.key_fg},
       {@popup_group_fg, p.group_fg},
       {@popup_desc_fg, p.fg},
-      {@breadcrumb_bg, ml.bar_bg},
-      {@breadcrumb_fg, ml.info_fg},
-      {@breadcrumb_separator_fg, t.separator_fg},
+      {@surface_alt, ml.bar_bg},
       {@modeline_bar_bg, ml.bar_bg},
       {@modeline_bar_fg, ml.bar_fg},
       {@modeline_info_bg, ml.info_bg},

@@ -113,8 +113,17 @@ defmodule MingaAgent.ProjectView.SymlinkBufferOwnerTest do
 
     buffer_context = Context.new(project_root: ctx.root, artifact_store: artifact_store)
 
+    # Only the buffer knows about your unsaved edit, so this refusal shows the call reached it.
+    assert {:error, refusal} = edit_unsaved(buffer_context, "via buffer")
+    assert refusal =~ "has unsaved edits from the user"
+    assert Buffer.content(buffer) == "saved\nunsaved\n"
+
+    # Once saved, the edit goes through the buffer to the real file, and the link stays a link.
+    assert :ok = Buffer.save(buffer)
     assert {:ok, _} = edit_unsaved(buffer_context, "via buffer")
     assert Buffer.content(buffer) == "saved\nvia buffer\n"
+    assert File.read!(ctx.real_path) == "saved\nvia buffer\n"
+    assert {:ok, _target} = File.read_link(Path.join(ctx.root, "lib/link.ex"))
   end
 
   @spec edit_unsaved(Context.t(), String.t()) :: term()

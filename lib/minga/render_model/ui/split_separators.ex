@@ -6,8 +6,7 @@ defmodule Minga.RenderModel.UI.SplitSeparators do
   @type vertical_separator ::
           {col :: non_neg_integer(), start_row :: non_neg_integer(), end_row :: non_neg_integer()}
   @type horizontal_separator ::
-          {row :: non_neg_integer(), col :: non_neg_integer(), width :: non_neg_integer(),
-           filename :: String.t()}
+          {row :: non_neg_integer(), col :: non_neg_integer(), width :: non_neg_integer()}
 
   @enforce_keys [:border_color_rgb, :verticals, :horizontals]
   defstruct border_color_rgb: 0,

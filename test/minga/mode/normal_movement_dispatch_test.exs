@@ -61,7 +61,7 @@ defmodule Minga.Mode.NormalMovementDispatchTest do
 
       assert match?([{:leader_start, _node}], leader_start_commands)
       assert match?([{:leader_progress, _node}], progress_commands)
-      assert split_commands == [:split_vertical, :leader_cancel]
+      assert split_commands == [:leader_cancel, :split_vertical]
       assert finished.count == nil
       assert finished.leader_node == nil
     end

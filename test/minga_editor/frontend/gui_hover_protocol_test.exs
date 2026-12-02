@@ -37,8 +37,8 @@ defmodule MingaEditor.Frontend.GUIHoverProtocolTest do
                result
     end
 
-    test "horizontal separators with filename encode correctly" do
-      horizontals = [{12, 0, 80, "editor.ex"}]
+    test "horizontal separators carry only their geometry" do
+      horizontals = [{12, 0, 80}]
 
       {result, _caches} =
         SplitSeparatorsEncoder.encode(
@@ -46,13 +46,13 @@ defmodule MingaEditor.Frontend.GUIHoverProtocolTest do
           Caches.new()
         )
 
-      assert <<@op_gui_split_separators, 0x33, 0x33, 0x33, 0, 1, 12::16, 0::16, 80::16, 9::16,
-               "editor.ex">> = result
+      assert <<@op_gui_split_separators, 0x33, 0x33, 0x33, 0, 1, 12::16, 0::16, 80::16>> =
+               result
     end
 
     test "mixed vertical and horizontal separators" do
       verticals = [{40, 0, 30}, {80, 0, 30}]
-      horizontals = [{15, 0, 40, "foo.ex"}]
+      horizontals = [{15, 0, 40}]
 
       {result, _caches} =
         SplitSeparatorsEncoder.encode(
@@ -67,7 +67,7 @@ defmodule MingaEditor.Frontend.GUIHoverProtocolTest do
       # Header: opcode + color(3) + vert_count(1)
       assert <<@op_gui_split_separators, 0x55, 0x55, 0x55, 2, rest::binary>> = result
       # Two vertical entries (6 bytes each) + horiz_count(1) + horizontal data
-      assert <<40::16, 0::16, 30::16, 80::16, 0::16, 30::16, 1, _horiz::binary>> = rest
+      assert <<40::16, 0::16, 30::16, 80::16, 0::16, 30::16, 1, 15::16, 0::16, 40::16>> = rest
     end
   end
 end

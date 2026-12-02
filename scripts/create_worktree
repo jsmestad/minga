@@ -7,7 +7,7 @@ Usage: scripts/create_worktree <branch-name> [base-ref]
 
 Creates a worktree under ../minga-worktrees/ relative to the primary checkout and clones local development caches into it so the first Mix and Expert commands do not start cold.
 
-If <branch-name> already exists locally, the worktree checks it out. If it exists only on origin, the worktree checks out a local branch that tracks origin/<branch-name>. Otherwise the script creates the branch from [base-ref], which defaults to main. A base-ref is refused for an existing branch, because it would be ignored.
+If <branch-name> already exists locally, the worktree checks it out. If it exists only on origin, the worktree checks out a local branch that tracks origin/<branch-name>. Otherwise the script creates the branch from [base-ref]. Without one, it fetches origin and starts the branch from origin/main, so a new branch never starts from a stale local main; it also fast-forwards the local main to origin/main when that only adds commits and main's checkout is clean. A branch started from a remote ref does not track it, so `git push -u origin <branch-name>` sets its upstream. A base-ref is refused for an existing branch, because it would be ignored.
 
 An existing branch is first brought up to date with origin/<branch-name> when that only adds commits (a fast-forward). If the two have diverged, the script warns and leaves the branch as it is. It never merges main into the branch.
 
@@ -32,7 +32,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
 fi
 
 branch=$1
-base_ref=${2:-main}
+base_ref=${2:-}
 repo_root=$(git rev-parse --show-toplevel)
 main_worktree=$(git -C "$repo_root" worktree list --porcelain | awk '
   $1 == "worktree" && main_worktree == "" {
@@ -138,11 +138,27 @@ if [[ $branch_source == local ]]; then
   fast_forward_branch "$branch"
 fi
 
+# A new branch starts from the latest main on origin, not the local main, which falls behind after every merge. The
+# local main is fast-forwarded too, in its own checkout when that is where it is checked out.
+if [[ $branch_source == new && -z $base_ref ]]; then
+  if [[ $(git -C "$main_worktree" branch --show-current) == main ]]; then
+    fast_forward_branch main "$main_worktree"
+  else
+    fast_forward_branch main
+  fi
+  if git -C "$repo_root" show-ref --verify --quiet refs/remotes/origin/main; then
+    base_ref=origin/main
+  else
+    echo "Could not read origin/main; starting from the local main." >&2
+    base_ref=main
+  fi
+fi
+
 echo "Creating worktree: $worktree_path"
 case $branch_source in
   local) git -C "$repo_root" worktree add "$worktree_path" "$branch" ;;
   origin) git -C "$repo_root" worktree add --track -b "$branch" "$worktree_path" "origin/$branch" ;;
-  new) git -C "$repo_root" worktree add "$worktree_path" -b "$branch" "$base_ref" ;;
+  new) git -C "$repo_root" worktree add --no-track "$worktree_path" -b "$branch" "$base_ref" ;;
 esac
 
 source_lock="$repo_root/mix.lock"

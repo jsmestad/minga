@@ -1,0 +1,9 @@
+docs/adr/0012-live-edits.md
+lib/minga/buffer/process.ex
+lib/minga/buffer/undo_history.ex
+lib/minga/buffer/save_state.ex
+lib/minga/buffer/persistence.ex
+lib/minga/buffer/file_mutation.ex
+lib/minga/session/swap.ex
+lib/minga/session/swap/*.ex
+lib/minga_agent/tool_router.ex

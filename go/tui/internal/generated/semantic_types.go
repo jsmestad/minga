@@ -311,6 +311,13 @@ type Annotation struct {
 	Text string
 }
 
+type PaneFileIdentity struct {
+	Flags     uint8
+	Basename  string
+	Directory string
+	Qualifier string
+}
+
 type HitRegion struct {
 	Kind uint8
 	Rect Rect
@@ -462,11 +469,6 @@ type WhichKeyEntry struct {
 	Count       string
 	CountTone   uint8
 	PlatformKey string
-}
-
-type AgentTodo struct {
-	Status      uint8
-	Description string
 }
 
 type TasksDrawerCount struct {
@@ -664,6 +666,10 @@ type GuiWindowContentAccessibility struct {
 	Label           string
 }
 
+type GuiWindowContentFileIdentity struct {
+	Identity PaneFileIdentity
+}
+
 type GuiStatusBarIdentity struct {
 	ContentKind uint8
 	Mode        uint8
@@ -812,6 +818,10 @@ type GuiWindowViewportDeltaAccessibility struct {
 	Label           string
 }
 
+type GuiWindowViewportDeltaFileIdentity struct {
+	Identity PaneFileIdentity
+}
+
 type GuiWindowRowsDeltaHeader struct {
 	WindowID     uint16
 	ContentEpoch uint32
@@ -828,6 +838,10 @@ type GuiWindowRowsDeltaAccessibility struct {
 	CursorUtf16     uint32
 	SelectionRanges []AccessibilityRange
 	Label           string
+}
+
+type GuiWindowRowsDeltaFileIdentity struct {
+	Identity PaneFileIdentity
 }
 
 type GuiPickerHeader struct {
@@ -920,10 +934,6 @@ type GuiThemeFields struct {
 	ColorCount uint8
 }
 
-type GuiBreadcrumbFields struct {
-	Segments []string
-}
-
 type GuiCompletionFields struct {
 	Visible        uint8
 	CursorRow      uint16
@@ -990,20 +1000,6 @@ type GuiGitStatusFields struct {
 
 type GuiBottomPanelFields struct {
 	Visible uint8
-}
-
-type GuiAgentContextFields struct {
-	PayloadLen        uint16
-	Visible           uint8
-	Task              string
-	DispatchTimestamp uint64
-	Status            uint8
-	CanApprove        uint8
-	ActiveAction      string
-	ToolCount         uint16
-	FileCount         uint16
-	ReviewHint        string
-	Todos             []AgentTodo
 }
 
 type GuiGutterSepFields struct {

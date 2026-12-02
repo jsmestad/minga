@@ -971,8 +971,8 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		if col >= textWidth {
 			continue
 		}
-		x := int(window.Geometry.TextRect.Col) + col
-		y := m.layout.grid.Y + int(window.Geometry.TextRect.Row) + (row - start)
+		x := m.layout.body.X + int(window.Geometry.TextRect.Col) + col
+		y := m.layout.body.Y + int(window.Geometry.TextRect.Row) + (row - start)
 		if y < m.layout.body.Y || y >= m.layout.body.Y+m.layout.body.Height {
 			continue
 		}
@@ -1898,6 +1898,10 @@ func mergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowConte
 	if delta.AccessibilitySet {
 		window.AccessibilityGeneration = delta.AccessibilityGeneration
 		window.AccessibilitySet = true
+	}
+	if delta.FileIdentitySet {
+		window.FileIdentity = delta.FileIdentity
+		window.FileIdentitySet = true
 	}
 	rowsChanged := delta.Rows != nil || delta.RowSplicesSet
 	if !rowsChanged {

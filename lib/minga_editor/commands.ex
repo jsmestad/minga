@@ -218,6 +218,9 @@ defmodule MingaEditor.Commands do
       when is_integer(workspace_id) and workspace_id > 0,
       do: MingaEditor.Agent.EditPublication.discard(state, workspace_id)
 
+  def execute(state, {:lsp_recover, {name, root} = key}) when is_atom(name) and is_binary(root),
+    do: LspCommands.recover(state, key)
+
   # ── Leader / which-key (return action tuples) ─────────────────────────────
 
   def execute(state, {:leader_start, node}) do

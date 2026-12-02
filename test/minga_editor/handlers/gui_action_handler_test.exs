@@ -43,6 +43,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Workspace.Persistence, as: WorkspacePersistence
   alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
@@ -52,6 +53,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias Minga.Popup.Rule
   alias Minga.Project.FileTree, as: ProjectFileTree
   alias MingaEditor.WorkspaceWorkflow
+  alias MingaEditor.WindowTree
 
   setup do
     table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
@@ -259,6 +261,121 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert [%{id: "other"}] = NotificationCenter.list(state.feedback.notifications)
   end
 
+  @tag :tmp_dir
+  test "config recovery opens the current failed source, not a superseded offer", %{
+    sidebar_registry: table,
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "custom.exs")
+    File.write!(path, "use Minga.Config\n\nset :theme, )\n")
+    stale = Minga.Config.LoadFailure.new(Path.join(dir, "old.exs"), "old failure", 1)
+    failure = Minga.Config.LoadFailure.new(path, "unexpected token", 3)
+
+    state = MingaEditor.Handlers.Notifications.report_config_load(base_state(table), stale)
+    [old] = NotificationCenter.list(state.feedback.notifications)
+
+    state = MingaEditor.Handlers.Notifications.report_config_load(state, failure)
+    [current] = NotificationCenter.list(state.feedback.notifications)
+    assert current.body == "custom.exs:3: unexpected token"
+
+    assert GuiActionHandler.dispatch(state, {:notification_action, old.id, "open_config"}) ==
+             state
+
+    opened = GuiActionHandler.dispatch(state, {:notification_action, current.id, "open_config"})
+    buffer = opened.workspace.buffers.active
+    assert Minga.Buffer.file_path(buffer) == path
+    assert Minga.Buffer.cursor(buffer) == {2, 0}
+    assert NotificationCenter.list(opened.feedback.notifications) == []
+
+    assert MingaEditor.StatusBar.Data.from_state(opened).common.config_problem ==
+             "unexpected token"
+  end
+
+  test "Escape leaves insert mode before dismissing the config recovery notice", %{
+    sidebar_registry: table
+  } do
+    failure = Minga.Config.LoadFailure.new("/tmp/config.exs", "unexpected token", 3)
+    state = MingaEditor.Handlers.Notifications.report_config_load(base_state(table), failure)
+    [notice] = NotificationCenter.list(state.feedback.notifications)
+
+    insert = MingaEditor.Input.Router.route_key(state, ?i, 0)
+    assert Minga.Editing.mode(insert) == :insert
+    normal = MingaEditor.Input.Router.route_key(insert, 27, 0)
+    assert Minga.Editing.mode(normal) == :normal
+    assert NotificationCenter.find(normal.feedback.notifications, notice.id)
+
+    dismissed = MingaEditor.Input.Router.route_key(normal, 27, 0)
+    refute NotificationCenter.find(dismissed.feedback.notifications, notice.id)
+
+    assert MingaEditor.StatusBar.Data.from_state(dismissed).common.config_problem ==
+             "unexpected token"
+  end
+
+  test "a ready language server retires its own recovery offer, not a peer's", %{
+    sidebar_registry: table
+  } do
+    failed = %Minga.Events.LspStatusEvent{
+      name: :expert,
+      uri: "file:///projects/one",
+      status: :crashed,
+      failure: {:server_exited, 1}
+    }
+
+    initial = base_state(table, backend: :tui, rendering: :disabled)
+    dispatch = &MingaEditor.Handlers.EventDispatcher.dispatch(&1, :lsp_status_changed, &2, nil)
+    state = dispatch.(initial, failed)
+    [one] = NotificationCenter.list(state.feedback.notifications)
+    assert one.title == "expert failed"
+    assert one.body =~ "one"
+
+    state = dispatch.(state, %{failed | uri: "file:///projects/two"})
+    [^one, two] = NotificationCenter.list(state.feedback.notifications)
+    assert two.body =~ "two"
+
+    handshook = dispatch.(state, %{failed | status: :ready, failure: nil})
+    assert NotificationCenter.list(handshook.feedback.notifications) == [one, two]
+
+    ref = make_ref()
+    lsp = MingaEditor.State.LSP.begin_reconciliation(state.lsp, {failed.name, failed.uri}, ref)
+    state = %{state | lsp: lsp}
+    ready = dispatch.(state, %{failed | status: :ready, failure: nil, reconciliation_ref: ref})
+    assert NotificationCenter.list(ready.feedback.notifications) == [two]
+    assert GuiActionHandler.dispatch(ready, {:notification_action, one.id, "restart"}) == ready
+
+    dismissed = MingaEditor.Input.Router.route_key(ready, 27, 0)
+    assert NotificationCenter.list(dismissed.feedback.notifications) == []
+
+    assert MingaEditor.StatusBar.Data.from_state(dismissed).common.failed_language_servers ==
+             ["expert"]
+  end
+
+  test "a repeated server crash renews a consumed restart offer", %{sidebar_registry: table} do
+    failed = %Minga.Events.LspStatusEvent{
+      name: :expert,
+      uri: "file:///projects/one",
+      status: :crashed,
+      failure: {:server_exited, 1}
+    }
+
+    initial = base_state(table, backend: :tui, rendering: :disabled)
+    dispatch = &MingaEditor.Handlers.EventDispatcher.dispatch(&1, :lsp_status_changed, &2, nil)
+    first = dispatch.(initial, failed)
+    [notice] = NotificationCenter.list(first.feedback.notifications)
+    dismissed = GuiActionHandler.dispatch(first, {:notification_dismiss, notice.id})
+    assert NotificationCenter.list(dismissed.feedback.notifications) == []
+
+    failed_again = dispatch.(dismissed, failed)
+    assert [replacement] = NotificationCenter.list(failed_again.feedback.notifications)
+    assert replacement.id != notice.id
+
+    assert Enum.any?(replacement.actions, fn action ->
+             action.dispatch == {:command, {:lsp_recover, {:expert, "/projects/one"}}}
+           end)
+
+    assert GuiActionHandler.dispatch(failed_again, {:notification_action, notice.id, "restart"}) ==
+             failed_again
+  end
+
   test "panel_dismiss hides the panel through the owner", %{sidebar_registry: table} do
     panel = %BottomPanel{visible: true, focused: true, filter: :warnings, height_percent: 45}
 
@@ -314,6 +431,75 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
     refute focused.shell_runtime.state.bottom_panel.focused
     assert focused.workspace.windows.active == state.workspace.windows.active
+  end
+
+  @tag :tmp_dir
+  test "admitted pane focus leaves the visible file tree, but stale focus does not", %{
+    sidebar_registry: table,
+    tmp_dir: root
+  } do
+    state = base_state(table)
+    other = Window.new(2, state.workspace.buffers.active, 24, 40)
+    {:ok, tree} = WindowTree.split(state.workspace.windows.tree, 1, :vertical, other.id)
+
+    windows = state.workspace.windows |> Windows.add_window(other) |> Windows.set_tree(tree)
+    tree = ProjectFileTree.new(root) |> ProjectFileTree.put_entries([])
+    file_tree = FileTreeState.open(state.workspace.file_tree, tree, nil)
+
+    workspace =
+      state.workspace
+      |> SessionState.set_windows(windows)
+      |> SessionState.set_file_tree(file_tree)
+
+    state = Commands.FileTree.focus_tree(%{state | workspace: workspace})
+    assert state.workspace.keymap_scope == :file_tree
+    assert FileTreeState.focused?(state.workspace.file_tree)
+
+    for id <- [1, 2] do
+      generation = Window.accessibility_generation(Map.fetch!(windows.map, id))
+      stale = GuiActionHandler.dispatch(state, {:focus_window, id, generation + 1})
+      assert stale.workspace.windows.active == 1
+      assert stale.workspace.keymap_scope == :file_tree
+      assert FileTreeState.focused?(stale.workspace.file_tree)
+
+      focused = GuiActionHandler.dispatch(state, {:focus_window, id, generation})
+      assert focused.workspace.windows.active == id
+      assert focused.workspace.keymap_scope == :editor
+      assert FileTreeState.visible?(focused.workspace.file_tree)
+      refute FileTreeState.focused?(focused.workspace.file_tree)
+    end
+  end
+
+  @tag :tmp_dir
+  test "a pane label returns the keyboard to its pane without closing Git Status", %{
+    sidebar_registry: table,
+    tmp_dir: root
+  } do
+    state = base_state(table)
+    other = Window.new(2, state.workspace.buffers.active, 24, 40)
+    {:ok, tree} = WindowTree.split(state.workspace.windows.tree, 1, :vertical, other.id)
+    windows = state.workspace.windows |> Windows.add_window(other) |> Windows.set_tree(tree)
+
+    state =
+      %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      |> SidebarWorkflow.replace_git_status(GitStatusPanel.new(%{git_root: root, entries: []}))
+      |> GuiActionHandler.dispatch({:sidebar_action, "git_status", "git_status", "activate"})
+
+    panel = SidebarWorkflow.git_status_panel(state)
+    assert state.workspace.keymap_scope == :git_status
+
+    for id <- [1, 2] do
+      generation = Window.accessibility_generation(Map.fetch!(windows.map, id))
+      stale = GuiActionHandler.dispatch(state, {:focus_window, id, generation + 1})
+      assert stale.workspace.windows.active == 1
+      assert stale.workspace.keymap_scope == :git_status
+
+      focused = GuiActionHandler.dispatch(state, {:focus_window, id, generation})
+      assert focused.workspace.windows.active == id
+      assert SidebarWorkflow.git_status_panel(focused) == panel
+      assert {:passthrough, _} = MingaEditor.Input.GitStatus.handle_key(focused, ?j, 0)
+      assert focused.workspace.keymap_scope == :editor
+    end
   end
 
   test "queued accessibility focus cannot target replacement content", %{sidebar_registry: table} do

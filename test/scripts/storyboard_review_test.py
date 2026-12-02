@@ -4,8 +4,11 @@ Run: python3 -m unittest discover -s test/scripts -p 'storyboard_review_test.py'
 """
 
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("review", ROOT / "design/tools/storyboard/review.py")
@@ -30,6 +33,38 @@ RECORD = {
         ]},
     ],
 }
+
+
+class LocalReviewTest(unittest.TestCase):
+    def test_selected_local_scenario_uses_both_frontends_without_github(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            storyboard = Path(tmp) / "storyboard"
+            for scenario in ("edit.plain", "edit.other"):
+                frames = storyboard / "renders" / scenario
+                frames.mkdir(parents=True, exist_ok=True)
+                (frames / "tui-a-80x24.txt").write_text("grid")
+                (frames / "tui-a-80x24.parts.json").write_text("{}")
+                (frames / "macos-a-1440.json").write_text("{}")
+                (frames / "macos-a-1440.png").write_bytes(b"native")
+            (storyboard / "manifest.json").write_text(json.dumps({
+                "scenarios": [
+                    {"id": "edit.plain", "title": "Plain edit", "status": "built"},
+                    {"id": "edit.other", "title": "Other edit", "status": "built"},
+                ],
+                "targets": [{"frontend": "tui", "size": "80x24"}, {"frontend": "macos", "size": "1440"}],
+                "themes": ["a"],
+            }))
+            out = Path(tmp) / "review"
+            args = ["inputs", "--storyboard", str(storyboard), "--scenario", "edit.plain", "--out", str(out)]
+            with patch("sys.stderr"):
+                self.assertEqual(1, review.main(args))
+            (storyboard / "validation.json").write_text(json.dumps({"native_tooltip": False}))
+            with patch.object(review, "tui_png", side_effect=lambda frame, png: png.write_bytes(b"terminal")), \
+                    patch.object(review, "download_review_artifacts", side_effect=AssertionError("unexpected CI lookup")):
+                self.assertEqual(0, review.main(args))
+            record = json.loads((out / "review.json").read_text())
+            self.assertEqual(["edit.plain"], [item["id"] for item in record["scenarios"]])
+            self.assertEqual(["tui", "macos"], [item["frontend"] for item in record["scenarios"][0]["frames"]])
 
 
 class ReviewRecordTest(unittest.TestCase):

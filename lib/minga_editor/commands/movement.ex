@@ -632,32 +632,11 @@ defmodule MingaEditor.Commands.Movement do
           | workspace: MingaEditor.Session.State.set_windows(state.workspace, new_windows)
         }
 
-        resize_windows_to_layout(state)
+        Layout.fit_windows(state)
 
       :error ->
         state
     end
-  end
-
-  @spec resize_windows_to_layout(state()) :: state()
-  defp resize_windows_to_layout(state) do
-    # Force layout recompute: the window tree just changed (split/close)
-    # and any cached layout is stale.
-    state = Layout.put(state)
-    layout = Layout.get(state)
-
-    Enum.reduce(layout.window_layouts, state, fn {id, wl}, acc ->
-      {_r, _c, width, height} = wl.total
-
-      %{
-        acc
-        | workspace:
-            MingaEditor.Session.State.set_windows(
-              acc.workspace,
-              MingaEditor.State.Windows.resize(acc.workspace.windows, id, height, width)
-            )
-      }
-    end)
   end
 
   @spec navigate_window(state(), WindowTree.nav_direction()) :: state()
@@ -817,7 +796,10 @@ defmodule MingaEditor.Commands.Movement do
   @spec focus_remaining_window(state(), Windows.t()) :: state()
   defp focus_remaining_window(state, removed_windows) do
     new_active = removed_windows.tree |> WindowTree.leaves() |> hd()
-    MingaEditor.WindowFocus.focus_surviving_window(state, removed_windows, new_active)
+
+    state
+    |> MingaEditor.WindowFocus.focus_surviving_window(removed_windows, new_active)
+    |> Layout.invalidate()
   end
 
   # ── Private helpers ──────────────────────────────────────────────────────

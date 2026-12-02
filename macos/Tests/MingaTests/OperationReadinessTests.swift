@@ -180,15 +180,20 @@ struct OperationReadinessTests {
     }
 
     @Test("expired native operations release capacity without emitting false results")
-    func expirationReleasesCapacity() async throws {
-        let tracker = OperationReadinessTracker(pendingLifetimeNanoseconds: 1_000_000)
+    func expirationReleasesCapacity() {
+        let expiry = ManualExpiry()
+        let tracker = OperationReadinessTracker(scheduleExpiry: expiry.schedule)
         var results: [NativeOperationResult] = []
         tracker.onResult = { results.append($0) }
         for id in 1...64 {
             tracker.register(operation(id: UInt64(id), token: UInt64(id), window: 1, revision: 1))
         }
 
-        try await Task.sleep(nanoseconds: 20_000_000)
+        expiry.expireAll()
+        tracker.observeCommitted(target: target(token: 1, window: 1, revision: 1), generation: 1, frameSeq: 1)
+        tracker.observePresented(target: target(token: 1, window: 1, revision: 1), generation: 1, frameSeq: 1, focusReady: true)
+        #expect(results.isEmpty)
+
         tracker.register(operation(id: 65, token: 65, window: 1, revision: 2))
         tracker.observeCommitted(target: target(token: 65, window: 1, revision: 2), generation: 2, frameSeq: 2)
         tracker.observePresented(target: target(token: 65, window: 1, revision: 2), generation: 2, frameSeq: 2, focusReady: true)
@@ -210,5 +215,25 @@ struct OperationReadinessTests {
 private extension Collection {
     var only: Element? {
         count == 1 ? first : nil
+    }
+}
+
+/// Expires pending operations only when the test says so, so a slow runner cannot expire one early.
+@MainActor
+private final class ManualExpiry {
+    private var nextID = 0
+    private var scheduled: [Int: @MainActor () -> Void] = [:]
+
+    func schedule(_ expire: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        nextID += 1
+        let id = nextID
+        scheduled[id] = expire
+        return { [weak self] in self?.scheduled[id] = nil }
+    }
+
+    func expireAll() {
+        let due = scheduled.values
+        scheduled.removeAll()
+        for expire in due { expire() }
     }
 }

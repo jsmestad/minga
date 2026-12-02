@@ -1,0 +1,13 @@
+# Drag (#4742): a vertical split's divider is a target (editor/divider:vertical), and dragging it with a real press, mouse-dragged events and a release resizes the split through Minga's own divider hit testing.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/report.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/report.ex", "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
+{"action": "key", "keys": ":vsplit<CR>"}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "split"}
+{"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200, "dy": 0}}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "narrowed"}
+{"action": "assert", "capture": "narrowed", "that": "viewport.cols", "op": "<=", "value": "$split.viewport.cols", "plus": -20, "message": "dragging the divider 200 points left narrows the left pane by about 25 columns"}
+{"action": "drag", "from": {"target": "editor/divider:vertical"}, "to": {"x": 800, "y": 400}}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "widened"}
+{"action": "assert", "capture": "widened", "that": "viewport.cols", "op": ">=", "value": "$split.viewport.cols", "plus": 20, "message": "dragging the divider to x 800 widens the left pane past its first width"}

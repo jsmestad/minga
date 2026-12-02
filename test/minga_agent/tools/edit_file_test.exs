@@ -43,8 +43,11 @@ defmodule MingaAgent.Tools.EditFileTest do
       assert read(ctx.context).view =~ "日本語 first\n    second\nthree"
       refute full_revision(ctx.context) == revision
 
-      if ctx.route != :direct do
-        assert File.read!(ctx.path) == ctx.original
+      cond do
+        # A buffer writes its file before the call returns.
+        ctx.route == :buffer -> assert File.read!(ctx.path) == "日本語 first\n    second\nthree"
+        ctx.route != :direct -> assert File.read!(ctx.path) == ctx.original
+        true -> :ok
       end
 
       if ctx.route == :fork do
@@ -278,10 +281,10 @@ defmodule MingaAgent.Tools.EditFileTest do
                %{"old_text" => "three", "new_text" => "THREE"}
              ])
 
-    assert Buffer.dirty?(buffer)
+    refute Buffer.dirty?(buffer)
+    assert File.read!(ctx.path) == Buffer.content(buffer)
     assert {:ok, 1} = Buffer.undo_agent_session(buffer)
     assert Buffer.content(buffer) == ctx.original
-    assert File.read!(ctx.path) == ctx.original
   end
 
   test "one successful batch is one changeset undo entry", ctx do

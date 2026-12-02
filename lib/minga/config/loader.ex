@@ -37,6 +37,7 @@ defmodule Minga.Config.Loader do
   alias Minga.Command
   alias Minga.Config.Advice
   alias Minga.Config.Hooks
+  alias Minga.Config.LoadFailure
   alias Minga.Config.ModelineSegments
   alias Minga.Config.Options
   alias Minga.Config.Writer
@@ -62,6 +63,12 @@ defmodule Minga.Config.Loader do
   @type keymap_server :: Keymap.server()
   @type options_server :: Options.server()
   @typep user_module_mode :: :compile | {:reuse, [module()], [String.t()]}
+
+  @type reload_result :: :ok | {:error, String.t()}
+  @type reload_outcome ::
+          {:evaluated, reload_result(), LoadFailure.t() | nil,
+           project_message :: String.t() | nil}
+          | {:rejected, String.t()}
 
   @typep inputs :: %{
            keymap_server: keymap_server(),
@@ -95,12 +102,12 @@ defmodule Minga.Config.Loader do
   @typep load_report :: %{
            config_path: String.t(),
            load_error: String.t() | nil,
-           config_eval_error: String.t() | nil,
+           config_eval_failure: LoadFailure.t() | nil,
            migration_notices: [String.t()],
            loaded_modules: [module()],
            modules_errors: [String.t()],
            modules_fingerprint: binary(),
-           extension_declarations_fingerprint: binary(),
+           extension_declarations_fingerprints: declaration_fingerprints(),
            project_config_path: String.t() | nil,
            project_config_error: String.t() | nil,
            project_config: project_config(),
@@ -224,7 +231,13 @@ defmodule Minga.Config.Loader do
   @spec config_eval_error() :: String.t() | nil
   @spec config_eval_error(GenServer.server()) :: String.t() | nil
   def config_eval_error, do: config_eval_error(__MODULE__)
-  def config_eval_error(server), do: Agent.get(server, & &1.report.config_eval_error)
+  def config_eval_error(server), do: LoadFailure.message(config_eval_failure(server))
+
+  @doc "Returns the failed global config file and its source location, if the latest load failed."
+  @spec config_eval_failure() :: LoadFailure.t() | nil
+  @spec config_eval_failure(GenServer.server()) :: LoadFailure.t() | nil
+  def config_eval_failure(server \\ __MODULE__),
+    do: Agent.get(server, & &1.report.config_eval_failure)
 
   @doc """
   Returns the startup notices about the config itself, for `*Messages*`: saved bindings that need an opt-in extension, and
@@ -335,7 +348,7 @@ defmodule Minga.Config.Loader do
   @spec reload(GenServer.server()) :: :ok | {:error, String.t()}
   def reload, do: reload(__MODULE__)
 
-  def reload(server), do: reload_project(server, :same)
+  def reload(server), do: reload_outcome(server, :same) |> result()
 
   @doc """
   Reloads config with `project_root` as the project whose configuration is read.
@@ -344,11 +357,11 @@ defmodule Minga.Config.Loader do
   """
   @spec reload(GenServer.server(), String.t() | nil) :: :ok | {:error, String.t()}
   def reload(server, project_root) when is_binary(project_root) or is_nil(project_root),
-    do: reload_project(server, {:root, project_root})
+    do: reload_outcome(server, {:root, project_root}) |> result()
 
-  @spec reload_project(GenServer.server(), :same | {:root, String.t() | nil}) ::
-          :ok | {:error, String.t()}
-  defp reload_project(server, target) do
+  @doc "Runs a reload and reports whether the global config was evaluated."
+  @spec reload_outcome(GenServer.server(), :same | {:root, String.t() | nil}) :: reload_outcome()
+  def reload_outcome(server, target) do
     Writer.set_reloading(true)
 
     try do
@@ -357,6 +370,10 @@ defmodule Minga.Config.Loader do
       Writer.set_reloading(false)
     end
   end
+
+  @spec result(reload_outcome()) :: reload_result()
+  defp result({:evaluated, result, _failure, _project_message}), do: result
+  defp result({:rejected, message}), do: {:error, message}
 
   @doc "Says what the latest load did with project-local configuration."
   @spec project_config() :: project_config()
@@ -439,7 +456,7 @@ defmodule Minga.Config.Loader do
   defp refusal_text(reason, name), do: Trust.explain(reason, name)
 
   @spec do_reload(GenServer.server(), :same | {:root, String.t() | nil}) ::
-          :ok | {:error, String.t()}
+          reload_outcome()
   defp do_reload(server, target) do
     %{report: report, inputs: inputs, startup_project: startup} = state = Agent.get(server, & &1)
     root = target_root(target, inputs.project_root)
@@ -512,7 +529,7 @@ defmodule Minga.Config.Loader do
   defp project_plugin_names(_no_trusted_project), do: []
 
   @spec reload_current_extension_generation(GenServer.server(), state(), trusted_project()) ::
-          :ok | {:error, String.t()}
+          reload_outcome()
   defp reload_current_extension_generation(server, state, project) do
     case ExtSupervisor.pending_artifact_restarts(Minga.Extension.Registry) do
       [] ->
@@ -542,21 +559,36 @@ defmodule Minga.Config.Loader do
   defp global_declaration_restart_required(%{
          config_path: config_path,
          gui_settings_path: gui_settings_path,
-         extension_declarations_fingerprint: admitted_fingerprint
+         config_eval_failure: failure,
+         extension_declarations_fingerprints: {admitted, after_syntax_repair}
        }) do
-    if extension_declarations_fingerprint(config_path, gui_settings_path) == admitted_fingerprint,
+    {current, current_syntax_repair} =
+      extension_declarations_fingerprints(config_path, gui_settings_path)
+
+    repair? =
+      failure != nil and after_syntax_repair != nil and
+        after_syntax_repair in [current, current_syntax_repair]
+
+    if current == admitted or repair?,
       do: nil,
       else: "Extension declarations changed; restart Minga before config reload"
   end
 
-  # The extension declarations of the global sources: the config file, the GUI settings and the post-init hook.
-  @spec extension_declarations_fingerprint(String.t(), String.t()) :: binary()
-  defp extension_declarations_fingerprint(config_path, gui_settings_path) do
-    after_path = Path.join(Path.dirname(config_path), "after.exs")
+  @typep declaration_fingerprints :: {admitted :: binary(), after_syntax_repair :: binary() | nil}
 
-    [config_path, gui_settings_path, after_path]
-    |> Enum.flat_map(&extension_declarations/1)
-    |> declarations_fingerprint()
+  # A failed startup parse cannot register anything. Allow repairing that file without changing any declarations in the
+  # remaining sources. A newly broken file, a new declaration, and changes to GUI settings or after.exs retain their fence.
+  @spec extension_declarations_fingerprints(String.t(), String.t()) :: declaration_fingerprints()
+  defp extension_declarations_fingerprints(config_path, gui_settings_path) do
+    after_path = Path.join(Path.dirname(config_path), "after.exs")
+    config = extension_declarations(config_path)
+    other = extension_declarations(gui_settings_path) ++ extension_declarations(after_path)
+    fingerprint = declarations_fingerprint(config ++ other)
+
+    case config do
+      [{^config_path, {:invalid_config, _hash}}] -> {fingerprint, declarations_fingerprint(other)}
+      _valid_or_unreadable -> {fingerprint, nil}
+    end
   end
 
   # A relative `path:` resolves against the file that declares it, which is part of each declaration.
@@ -680,17 +712,17 @@ defmodule Minga.Config.Loader do
 
   defp literal_source_value(_value), do: :dynamic
 
-  @spec reject_reload(GenServer.server(), String.t()) :: {:error, String.t()}
+  @spec reject_reload(GenServer.server(), String.t()) :: reload_outcome()
   defp reject_reload(server, message) do
     Agent.update(server, fn %{report: report} = state ->
       %{state | report: %{report | load_error: message}}
     end)
 
-    {:error, message}
+    {:rejected, message}
   end
 
   @spec do_reload_unchanged_generation(GenServer.server(), state(), trusted_project()) ::
-          :ok | {:error, String.t()}
+          reload_outcome()
   defp do_reload_unchanged_generation(server, %{inputs: inputs, report: report}, project) do
     # Stop all running extensions first. If that fails, do not tear down
     # registries or start a new load, because the old extension tree is still
@@ -709,10 +741,18 @@ defmodule Minga.Config.Loader do
 
         # Reload deliberately ignores startup safe mode so fixed config can be loaded without restarting.
         new_report =
-          load_all(inputs, false, {:reuse, report.loaded_modules, report.modules_errors}, project)
+          load_all(
+            inputs,
+            false,
+            {:reuse, report.loaded_modules, report.modules_errors},
+            project,
+            report.config_eval_failure
+          )
 
         Agent.update(server, &%{&1 | report: new_report, inputs: inputs})
-        reload_result(new_report)
+
+        {:evaluated, reload_result(new_report), new_report.config_eval_failure,
+         project_config_message(new_report.project_config)}
 
       message ->
         reject_reload(server, message)
@@ -744,8 +784,16 @@ defmodule Minga.Config.Loader do
   # callback) won't see this dict and will fall back to registered defaults.
   # Extensions are skipped in test mode, so this only affects long-lived runtime
   # callers.
-  @spec load_all(inputs(), boolean(), user_module_mode(), trusted_project()) :: load_report()
-  defp load_all(inputs, safe_mode?, user_module_mode, project) when is_boolean(safe_mode?) do
+  @spec load_all(
+          inputs(),
+          boolean(),
+          user_module_mode(),
+          trusted_project(),
+          LoadFailure.t() | nil
+        ) ::
+          load_report()
+  defp load_all(inputs, safe_mode?, user_module_mode, project, previous_failure \\ nil)
+       when is_boolean(safe_mode?) do
     %{keymap_server: keymap_server, options_server: options_server} = inputs
     previous_keymap_server = Process.put(:minga_config_keymap, keymap_server)
     previous_options_server = Process.put(:minga_config_options, options_server)
@@ -782,21 +830,14 @@ defmodule Minga.Config.Loader do
         # 3. Eval global config
         custom_config? = cli_config_file() != nil
 
-        config_eval_error =
-          case {custom_config?, File.exists?(config_path)} do
-            {true, false} ->
-              "Custom config not found: #{config_path} (using defaults)"
-
-            _ ->
-              eval_if_exists(config_path)
-          end
+        config_eval_failure = eval_global_config(config_path, custom_config?, previous_failure)
 
         load_error =
-          if custom_config? and config_eval_error == nil and
+          if custom_config? and config_eval_failure == nil and
                not String.ends_with?(config_path, ".exs") do
             "Custom config path does not end in .exs: #{config_path} (file was loaded, but may not be valid Elixir)"
           else
-            config_eval_error
+            LoadFailure.message(config_eval_failure)
           end
 
         StartupTimer.mark(:config_global_eval)
@@ -810,11 +851,13 @@ defmodule Minga.Config.Loader do
         gui_settings_path = Path.join(config_dir, "gui_settings.exs")
 
         gui_settings_error =
-          with_config_source(:gui_settings, fn -> eval_if_exists(gui_settings_path) end)
+          with_config_source(:gui_settings, fn ->
+            LoadFailure.message(eval_if_exists(gui_settings_path))
+          end)
 
         # 6. Eval after.exs
         after_path = Path.join(config_dir, "after.exs")
-        after_error = eval_if_exists(after_path)
+        after_error = LoadFailure.message(eval_if_exists(after_path))
 
         # 7. Apply log level from config
         apply_log_level(options_server)
@@ -847,13 +890,13 @@ defmodule Minga.Config.Loader do
         %{
           config_path: config_path,
           load_error: load_error,
-          config_eval_error: config_eval_error,
+          config_eval_failure: config_eval_failure,
           migration_notices: migration_notices_found(),
           loaded_modules: loaded_modules,
           modules_errors: modules_errors,
           modules_fingerprint: modules_fingerprint,
-          extension_declarations_fingerprint:
-            extension_declarations_fingerprint(config_path, gui_settings_path),
+          extension_declarations_fingerprints:
+            extension_declarations_fingerprints(config_path, gui_settings_path),
           project_config_path: project_part_path(project_file),
           project_config_error: project_part_error(project_file),
           project_config:
@@ -884,13 +927,13 @@ defmodule Minga.Config.Loader do
     %{
       config_path: config_path,
       load_error: nil,
-      config_eval_error: nil,
+      config_eval_failure: nil,
       migration_notices: [],
       loaded_modules: [],
       modules_errors: [],
       modules_fingerprint: user_modules_fingerprint(config_dir),
-      extension_declarations_fingerprint:
-        extension_declarations_fingerprint(config_path, gui_settings_path),
+      extension_declarations_fingerprints:
+        extension_declarations_fingerprints(config_path, gui_settings_path),
       project_config_path: nil,
       project_config_error: nil,
       project_config: :none,
@@ -1519,7 +1562,28 @@ defmodule Minga.Config.Loader do
     end
   end
 
-  @spec eval_if_exists(String.t()) :: String.t() | nil
+  @spec eval_global_config(String.t(), boolean(), LoadFailure.t() | nil) :: LoadFailure.t() | nil
+  defp eval_global_config(path, custom?, previous_failure) do
+    cond do
+      File.exists?(path) ->
+        eval_config_file(path)
+
+      custom? or previous_failure != nil ->
+        name = if custom?, do: "Custom config", else: "Config"
+
+        LoadFailure.new(
+          path,
+          "#{name} not found: #{path} (using defaults)",
+          nil,
+          "File not found. Minga uses defaults."
+        )
+
+      true ->
+        nil
+    end
+  end
+
+  @spec eval_if_exists(String.t()) :: LoadFailure.t() | nil
   defp eval_if_exists(path) do
     if File.exists?(path) do
       eval_config_file(path)
@@ -1544,15 +1608,16 @@ defmodule Minga.Config.Loader do
     :ok
   end
 
-  @spec eval_config_file(String.t()) :: String.t() | nil
+  @spec eval_config_file(String.t()) :: LoadFailure.t() | nil
   defp eval_config_file(path), do: eval_config(path, fn -> Code.eval_file(path) end)
 
   # Evaluates content that was already read, under the name of the file it came from.
   @spec eval_config_source(binary(), String.t()) :: String.t() | nil
-  defp eval_config_source(source, path),
-    do: eval_config(path, fn -> Code.eval_string(source, [], file: path) end)
+  defp eval_config_source(source, path) do
+    LoadFailure.message(eval_config(path, fn -> Code.eval_string(source, [], file: path) end))
+  end
 
-  @spec eval_config(String.t(), (-> term())) :: String.t() | nil
+  @spec eval_config(String.t(), (-> term())) :: LoadFailure.t() | nil
   defp eval_config(path, evaluate) do
     # A relative `extension ..., path:` in this file resolves against the file's own folder (`Minga.Config`).
     previous = Process.put(:minga_config_file, path)
@@ -1565,18 +1630,67 @@ defmodule Minga.Config.Loader do
     end
   rescue
     e in [SyntaxError, TokenMissingError, CompileError] ->
-      msg = "Config syntax error in #{path}: #{Exception.message(e)}"
+      detail = Exception.message(e)
+      msg = "Config syntax error in #{path}: #{detail}"
       Log.warning(:config, msg)
-      msg
+      {file, line} = config_error_location(path, e, __STACKTRACE__)
+      LoadFailure.new(file, msg, line, e.description)
 
     e ->
-      msg = "Config error in #{path}: #{Exception.message(e)}"
+      detail = Exception.message(e)
+      msg = "Config error in #{path}: #{detail}"
       Log.warning(:config, msg)
-      msg
+      {file, line} = config_error_location(path, e, __STACKTRACE__)
+      LoadFailure.new(file, msg, line, detail)
   catch
     kind, reason ->
-      msg = "Config error in #{path}: #{inspect(kind)} #{inspect(reason)}"
+      detail = "#{inspect(kind)} #{inspect(reason)}"
+      msg = "Config error in #{path}: #{detail}"
       Log.warning(:config, msg)
-      msg
+      {file, line} = config_stack_location(path, __STACKTRACE__)
+      LoadFailure.new(file, msg, line, detail)
   end
+
+  @spec config_error_location(String.t(), Exception.t(), Exception.stacktrace()) ::
+          {String.t(), pos_integer() | nil}
+  defp config_error_location(_path, %{file: file, line: line}, _trace)
+       when (is_binary(file) or is_list(file)) and is_integer(line) and line > 0,
+       do: {to_string(file), line}
+
+  defp config_error_location(path, _exception, trace), do: config_stack_location(path, trace)
+
+  @spec config_stack_location(String.t(), Exception.stacktrace()) ::
+          {String.t(), pos_integer() | nil}
+  defp config_stack_location(path, trace) do
+    entry = Path.expand(path)
+
+    # The compiler marks each evaluated file separately from the functions it called.
+    evaluated =
+      for {:elixir_compiler, :__FILE__, 1, location} <- trace,
+          file when is_binary(file) or is_list(file) <- [location[:file]],
+          source = to_string(file),
+          Path.type(source) == :absolute,
+          do: Path.expand(source)
+
+    sources = [entry | evaluated]
+
+    Enum.find_value(trace, {entry, nil}, fn {module, _function, _arity, location} ->
+      config_script_location(sources, module, location[:file], location[:line])
+    end)
+  end
+
+  @spec config_script_location([String.t()], module(), term(), term()) ::
+          {String.t(), pos_integer()} | nil
+  defp config_script_location(sources, module, file, line)
+       when (is_binary(file) or is_list(file)) and is_integer(line) and line > 0 do
+    source = to_string(file)
+    path = Path.expand(source)
+
+    # An evaluated helper can outlive its evaluation frame, but has no installed BEAM file.
+    if path in sources or
+         (Path.type(source) == :absolute and :code.is_loaded(module) == {:file, []}),
+       do: {path, line}
+  end
+
+  defp config_script_location(_sources, _module, _file, _line), do: nil
 end

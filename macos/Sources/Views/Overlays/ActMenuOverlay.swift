@@ -20,6 +20,7 @@ struct ActMenuOverlay: View {
                 let width = max(0, min(420, size.width - 2 * Spacing.md))
                 let anchor = anchorRect(menu.anchor, in: proxy)
                 ZStack(alignment: .topLeading) {
+                    // A click outside the panel closes the menu. minga-drive's resolver knows this hidden layer (`DriverTargets.modalPanels`).
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { sendAction?(.init(offerID: menu.offerID, actionID: 0)) }
