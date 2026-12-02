@@ -44,6 +44,7 @@
 (* HSave, AutoSaveFires | 4 a save releases the wait | Minga.Buffer.Process save path, handle_info({:auto_save, token}) *)
 (* PressStop, TaskHandleStop, HStop | 5, 12 stop drops parked calls | #4702: the task's stop removes its parked requests *)
 (* StartRejectHere, HDropY | 6 SPC a d with unsaved edits | #4702 prompt; reject via UndoHistory.reject_task/4 *)
+(* HDropSave         | 6 y drops and saves in one call (proposed) | #4702: one buffer call for y's drop and save *)
 (* StartUndoTask     | 6 SPC a u with unsaved files | undo_agent_session, UndoHistory.next_reject/1; #4702 for many files *)
 (* HReject           | 6 reject restores the file   | UndoHistory.reject_task/4, written by #4702 in decision 7's order *)
 (* HKeep             | 6 keep writes no bytes       | #4702: record update on keep *)
@@ -55,10 +56,25 @@
 (* Restart, OpenAuth | 7 "Opening a file"           | Minga.Session.Swap.Recovery.clean_for/3, UndoHistory.restore_snapshot/3; #4702 record *)
 (*                                                                         *)
 (* Switches. The reversed orderings of AC 4 are FileBeforePending,         *)
-(* SaveBeforeDrop and StopWaitsForSave; each bugs/*.cfg turns one on. The  *)
-(* other switches are the resolutions this model proposes for the rules it *)
-(* found broken in ADR-0012 as written; LiveEdits.cfg turns them on, and   *)
-(* each findings/*.cfg turns one off to show the counterexample.           *)
+(* SaveBeforeDrop and StopWaitsForSave; each bugs/*.cfg turns one on.      *)
+(* MatchBeforeReload and CancelOnlyParked are regressions that guard the   *)
+(* model's own checks (bugs/match-before-reload.cfg and                    *)
+(* bugs/cancel-marks-only-parked.cfg). The other switches are resolutions  *)
+(* for rules the model found broken in ADR-0012 as written: the must-pass  *)
+(* configs (LiveEdits.cfg and checks/*.cfg) turn them on, and each         *)
+(* findings/*.cfg turns one off to show the counterexample.                *)
+(*                                                                         *)
+(* The stop rule follows the owner's choice on #4702: a retry the buffer   *)
+(* has already started when the stop (or y's drop) reaches it counts as   *)
+(* in flight, and its result says the file was written. So the must-pass  *)
+(* configs check NoLandAfterStop (measured from when the buffer handles    *)
+(* the stop), NoLandFromYSave (y's own save never releases a parked edit)  *)
+(* and ResultNamesWrites. The stricter rules measured from the key press   *)
+(* (NoLandAfterStopPressed, NoLandAfterY) are what ADR-0012 says as        *)
+(* written; findings/stop-races-queued-save.cfg and                        *)
+(* findings/y-races-queued-save.cfg show they fail. CancelFlags is the     *)
+(* other resolution that was considered (mark the request cancelled at the *)
+(* press); no must-pass config uses it.                                    *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -68,17 +84,25 @@ CONSTANTS
     MaxOutside,           \* outside writes
     MaxFail,              \* failed atomic file writes
     MaxReview,            \* keep / SPC a d / SPC a u commands
+    Shapes,               \* the task's call shapes: "multi" sends the second edit only after the first is done; "parallel"
+                          \* may send it at any time, so its runs include every "multi" run
+    AtomFiles,            \* the files edits may be placed in: {"f1"} or {"f1", "f2"}
+    UserNearEdits,        \* place your edits only in files that a Minga edit or the outside change also touches
     \* Reversed orderings (AC 4). FALSE is the ADR's ordering.
     FileBeforePending,    \* write the file before the pending checkpoint
     SaveBeforeDrop,       \* SPC a d's y saves before it drops parked requests
     StopWaitsForSave,     \* stop leaves parked requests waiting for a save
+    \* Regressions that guard the model's own checks. FALSE in every other config.
+    MatchBeforeReload,    \* a Minga edit is matched against the buffer from before the disk check's reload
+    CancelOnlyParked,     \* with CancelFlags, stop marks only requests already parked at the press
     \* Proposed resolutions. FALSE is ADR-0012 as written.
     RetryOnClean,         \* retry parked requests whenever the buffer becomes clean, not only after a save
-    PromotePendingOnOpen, \* opening from the pending checkpoint makes it the committed one
-    CancelFlags,          \* stop and y mark the request cancelled at once; a retry checks the mark first
+    CommitOnOpen,         \* opening a file writes what the buffer restored as the committed checkpoint and clears pending
     RestoreNearest,       \* when neither checkpoint matches the disk, restore the nearer one, not always the committed one
+    DropAndSaveAtomic,    \* SPC a d's y drops the parked requests and saves in one buffer call, so nothing parks in between
+    CancelFlags,          \* the alternative stop resolution: stop and y mark the request cancelled at the press
     UndoWaitsForHalt,     \* SPC a u's y waits until the stopped task has halted before rejecting
-    UserAnswersPrompts    \* liveness assumes you eventually answer a save prompt
+    UserAnswersPrompts    \* liveness assumes you eventually resolve an outside change: :w and answer its prompt, or :e!
 
 Files   == {"f1", "f2"}
 Regions == {"ra", "rb"}
@@ -148,7 +172,8 @@ Dist(cp, d) == Cardinality((Text(cp.au) \ d) \cup (d \ Text(cp.au)))
 OpenAuth(r, d) ==
     IF r.committed.has /\ Text(r.committed.au) = d THEN r.committed.au
     ELSE IF r.pending.has /\ Text(r.pending.au) = d THEN r.pending.au
-    \* Proposed: when neither matches, restore whichever checkpoint is nearer the disk.
+    \* Proposed: when neither matches, restore whichever checkpoint is nearer the disk. This assumes Minga's text differs from the
+    \* outside text (true here, where every edit is its own atom); a tie falls back to the committed checkpoint.
     ELSE IF RestoreNearest /\ r.pending.has /\ Dist(r.pending, d) < Dist(r.committed, d)
          THEN RestoreAgainst(r.pending.au, d)
     \* As written: restore the committed checkpoint (an absent one has no text and no authors).
@@ -157,20 +182,33 @@ OpenAuth(r, d) ==
 Relabel(au) == [a \in Atoms |-> IF au[a] = "minga" THEN "kept" ELSE au[a]]
 RejectAu(au) == [a \in Atoms |-> IF a \in MAtoms /\ au[a] = "minga" THEN "none" ELSE au[a]]
 
-\* Ghost updates when a write puts text on disk.
+\* Who really wrote each atom, kept independently of the buffer and the record: Minga's edits are Minga's (kept once you keep
+\* them), yours are yours, and the outside change is untracked.
+Truth(a) ==
+    IF a \in MAtoms THEN IF a \in g.kept THEN "kept" ELSE "minga"
+    ELSE IF a \in UAtoms THEN "user"
+    ELSE "untracked"
+
+\* The text of a request's target region in a given text.
+RegionOf(t, r) == {a \in t : RegOf(a) = RegOf(Atom(r))}
+
+\* Ghost updates when a write puts text on disk. disk[f] is the text being replaced.
 LandG(gg, f, kind, nxt, r) ==
     LET g1 == [gg EXCEPT
-                 !.trueAuth[f] = nxt,
                  !.userSaved[f] = IF kind \in {"save", "force"} THEN gg.userSaved[f] \cup (Text(nxt) \cap UAtoms)
                                   ELSE gg.userSaved[f],
-                 !.rejected = IF kind = "reject" THEN gg.rejected \cup ((Text(gg.trueAuth[f]) \cap MAtoms) \ Text(nxt))
+                 !.rejected = IF kind = "reject" THEN gg.rejected \cup ((disk[f] \cap MAtoms) \ Text(nxt))
                               ELSE gg.rejected,
                  !.blind = gg.blind \/ (kind # "force" /\ "O1" \in disk[f] /\ "O1" \notin Text(nxt) /\ ~gg.windowHit[f]),
                  !.windowHit[f] = FALSE]
     IN IF kind = "minga"
        THEN [g1 EXCEPT !.landed[r] = TRUE,
+                       \* AC 1: the region Minga's edit replaces is the text Minga read, unless an outside write took the
+                       \* window decision 7 accepts.
+                       !.stale = g1.stale \/ (~gg.windowHit[f] /\ RegionOf(disk[f], r) # req[r].read),
                        !.lateStop[r] = g1.stopSeen[r],
                        !.lateY[r] = g1.yPark[r],
+                       !.lateYSave[r] = g1.yReleased[r],
                        !.latePress[r] = g1.pressPark[r],
                        !.lateUndo[r] = g1.undoPassed[f]]
        ELSE g1
@@ -216,7 +254,7 @@ StartWrite(f, b, kind, nxt, r, from, gg) ==
 TryEdit(f, b, r, fromRetry) ==
     LET b2 == IF disk[f] # b.saved THEN Reload(b, disk[f]) ELSE b
         gg == IF fromRetry THEN [g EXCEPT !.resolveLog[f] = Append(g.resolveLog[f], r)] ELSE g
-    IN IF RegionText(b2.au, r) = req[r].read
+    IN IF RegionText(IF MatchBeforeReload THEN b.au ELSE b2.au, r) = req[r].read
        THEN /\ StartWrite(f, b2, "minga", [b2.au EXCEPT ![Atom(r)] = "minga"], r, "task", gg)
             /\ req' = [req EXCEPT ![r].st = "inflight"]
        ELSE /\ buf' = [buf EXCEPT ![f] = b2]
@@ -238,13 +276,23 @@ Order(p) == (IF p[1] = "f1" THEN 0 ELSE 2) + (IF p[2] = "ra" THEN 0 ELSE 1)
 
 \* M1 is fixed and U1 comes no later than U2: the other placements are the same runs with names swapped.
 Placements ==
-    {p \in [Atoms -> Files \X Regions] :
+    {p \in [Atoms -> AtomFiles \X Regions] :
         /\ p["M1"] = <<"f1", "ra">>
         /\ p["M2"] \in {<<"f1", "ra">>, <<"f1", "rb">>, <<"f2", "ra">>}
-        /\ Order(p["U1"]) <= Order(p["U2"])}
+        /\ Order(p["U1"]) <= Order(p["U2"])
+        \* Without an outside write, O1 never appears, so where it would go makes no difference.
+        /\ MaxOutside = 0 => p["O1"] = <<"f1", "ra">>
+        \* UserNearEdits: your edits go only into files a Minga edit or the outside change touches. A buffer nothing else
+        \* touches interacts with the rest only through SPC a u's "any file unsaved" prompt, so this loses nothing when there
+        \* are no review commands, and the ordering slice (LiveEdits.cfg) keeps every placement to cover that prompt.
+        \* Regions are compared only with a Minga edit's region in the same file, so in a file with no Minga edit the region
+        \* an edit sits in makes no difference.
+        /\ \A a \in UAtoms \cup {"O1"} : p[a][1] \notin {p["M1"][1], p["M2"][1]} => p[a][2] = "ra"
+        /\ UserNearEdits =>
+               \A u \in UAtoms : p[u][1] \in {p["M1"][1], p["M2"][1]} \cup (IF MaxOutside > 0 THEN {p["O1"][1]} ELSE {})}
 
 Init ==
-    /\ cfg \in [place : Placements, shape : {"multi", "parallel"}]
+    /\ cfg \in [place : Placements, shape : Shapes]
     /\ disk = [f \in Files |-> {}]
     /\ rec = [f \in Files |-> [committed |-> NoCp, pending |-> NoCp]]
     /\ buf = [f \in Files |-> [ClosedBuf EXCEPT !.open = TRUE]]
@@ -253,7 +301,11 @@ Init ==
     /\ req = [r \in Reqs |-> [st |-> "idle", read |-> {}, cancel |-> FALSE]]
     /\ cnt = [crashes |-> 0, outsides |-> 0, fails |-> 0, reviews |-> 0]
     /\ typed = [u \in UAtoms |-> FALSE]
-    /\ g = [trueAuth |-> [f \in Files |-> EmptyAuth],
+    /\ g = [kept |-> {},
+            stale |-> FALSE,
+            yPending |-> [f \in Files |-> FALSE],
+            yReleased |-> [r \in Reqs |-> FALSE],
+            lateYSave |-> [r \in Reqs |-> FALSE],
             landed |-> [r \in Reqs |-> FALSE],
             userSaved |-> [f \in Files |-> {}],
             rejected |-> {},
@@ -297,17 +349,22 @@ HUndo(f, b, m, from, ed) ==
     /\ UNCHANGED <<disk, rec, g, req>>
 
 \* Your save, from :w or auto-save. The save path stops at its prompt when the file changed on disk (decision 6).
+HSaveWith(f, b, from, ed, gg) ==
+    IF ~Dirty(b)
+    THEN /\ buf' = [buf EXCEPT ![f] = b]
+         /\ EdNow(from, ed, "noop", f)
+         /\ g' = gg
+         /\ UNCHANGED <<disk, rec>>
+    ELSE IF disk[f] # b.saved
+    THEN /\ buf' = [buf EXCEPT ![f] = [b EXCEPT !.blocked = TRUE]]
+         /\ EdNow(from, ed, "prompt", f)
+         /\ g' = gg
+         /\ UNCHANGED <<disk, rec>>
+    ELSE /\ StartWrite(f, b, "save", b.au, "none", from, gg)
+         /\ EdWait(from, ed)
+
 HSave(f, b, m, from, ed) ==
-    /\ IF ~Dirty(b)
-       THEN /\ buf' = [buf EXCEPT ![f] = b]
-            /\ EdNow(from, ed, "noop", f)
-            /\ UNCHANGED <<disk, rec, g>>
-       ELSE IF disk[f] # b.saved
-       THEN /\ buf' = [buf EXCEPT ![f] = [b EXCEPT !.blocked = TRUE]]
-            /\ EdNow(from, ed, "prompt", f)
-            /\ UNCHANGED <<disk, rec, g>>
-       ELSE /\ StartWrite(f, b, "save", b.au, "none", from, g)
-            /\ EdWait(from, ed)
+    /\ HSaveWith(f, b, from, ed, g)
     /\ UNCHANGED req
 
 \* Answering the save prompt by writing anyway.
@@ -327,7 +384,7 @@ HKeep(f, b, m, from, ed) ==
     /\ buf' = [buf EXCEPT ![f] = [b EXCEPT !.au = Relabel(b.au)]]
     /\ rec' = [rec EXCEPT ![f] = [committed |-> [rec[f].committed EXCEPT !.au = Relabel(@)],
                                   pending |-> [rec[f].pending EXCEPT !.au = Relabel(@)]]]
-    /\ g' = [g EXCEPT !.trueAuth[f] = Relabel(@)]
+    /\ g' = [g EXCEPT !.kept = @ \cup {a \in MAtoms : b.au[a] = "minga"}]
     /\ EdNow(from, ed, "ok", f)
     /\ UNCHANGED <<disk, req>>
 
@@ -352,8 +409,15 @@ HDropY(f, b, m, from, ed) ==
     /\ LET P == TaskParked(b)
        IN /\ buf' = [buf EXCEPT ![f] = [b EXCEPT !.parked = <<>>]]
           /\ req' = [r \in Reqs |-> IF r \in P THEN [req[r] EXCEPT !.st = "dropped"] ELSE req[r]]
+    /\ g' = [g EXCEPT !.yPending[f] = FALSE]
     /\ EdNow(from, ed, "ok", f)
-    /\ UNCHANGED <<disk, rec, g>>
+    /\ UNCHANGED <<disk, rec>>
+
+\* Proposed (DropAndSaveAtomic): SPC a d's y drops the task's parked requests and saves in the same buffer call.
+HDropSave(f, b, m, from, ed) ==
+    LET P == TaskParked(b)
+    IN /\ req' = [r \in Reqs |-> IF r \in P THEN [req[r] EXCEPT !.st = "dropped"] ELSE req[r]]
+       /\ HSaveWith(f, [b EXCEPT !.parked = <<>>], from, ed, [g EXCEPT !.yPending[f] = FALSE])
 
 \* The task's stop reaches the buffer (decisions 5 and 12). Under StopWaitsForSave it leaves them parked instead.
 HStop(f, b, m, from, ed) ==
@@ -370,8 +434,13 @@ HStop(f, b, m, from, ed) ==
 HEdit(f, b, m, from, ed) ==
     /\ IF Dirty(b)
        THEN /\ buf' = [buf EXCEPT ![f] = [b EXCEPT !.parked = Append(b.parked, m.r)]]
-            /\ req' = [req EXCEPT ![m.r].st = "parked"]
-            /\ g' = [g EXCEPT !.parkLog[f] = Append(@, m.r)]
+            \* A request that parks after Cmd-. or after a y on this file is covered by them too.
+            /\ req' = [req EXCEPT ![m.r].st = "parked",
+                                  ![m.r].cancel = @ \/ (CancelFlags /\ ~CancelOnlyParked /\ task.pressed)
+                                                 \/ (CancelFlags /\ g.yPending[f])]
+            /\ g' = [g EXCEPT !.parkLog[f] = Append(@, m.r),
+                              !.pressPark[m.r] = @ \/ task.pressed,
+                              !.yPark[m.r] = @ \/ g.yPending[f]]
             /\ UNCHANGED <<disk, rec>>
        ELSE TryEdit(f, b, m.r, FALSE)
     /\ UNCHANGED editor
@@ -385,6 +454,7 @@ Handle(f, b, m, from, ed) ==
       [] m.k = "keep"   -> HKeep(f, b, m, from, ed)
       [] m.k = "reject" -> HReject(f, b, m, from, ed)
       [] m.k = "drop_y" -> HDropY(f, b, m, from, ed)
+      [] m.k = "drop_save" -> HDropSave(f, b, m, from, ed)
       [] m.k = "stop"   -> HStop(f, b, m, from, ed)
       [] m.k = "edit"   -> HEdit(f, b, m, from, ed)
 
@@ -426,7 +496,8 @@ PhaseStep(f) ==
                      /\ UNCHANGED editor
                 ELSE /\ EdLater(ph.from, "fail", f)
                      /\ UNCHANGED req
-             /\ UNCHANGED <<disk, g>>
+             /\ g' = [g EXCEPT !.windowHit[f] = FALSE]
+             /\ UNCHANGED disk
           \/ /\ ph.st = "fileFirst"
              /\ rec' = [rec EXCEPT ![f].pending = Cp(ph.nxt)]
              /\ buf' = [buf EXCEPT ![f].ph.st = "file"]
@@ -440,7 +511,11 @@ PhaseStep(f) ==
                      /\ UNCHANGED editor
                 ELSE /\ EdLater(ph.from, "ok", f)
                      /\ UNCHANGED req
-             /\ UNCHANGED <<disk, g, cnt>>
+             \* A save the editor makes in the middle of SPC a d or SPC a u is the y's own save; note what it releases.
+             /\ g' = IF ph.kind = "save" /\ ph.from = "editor" /\ editor.prog # <<>>
+                     THEN [g EXCEPT !.yReleased = [r \in Reqs |-> @[r] \/ r \in TaskParked(b)]]
+                     ELSE g
+             /\ UNCHANGED <<disk, cnt>>
        /\ UNCHANGED <<cfg, task, typed>>
 
 \* The file watcher takes an outside change into a clean buffer (decision 10).
@@ -453,6 +528,8 @@ Watcher(f) ==
 AutoSaveFires(f) ==
     /\ AutoSave
     /\ buf[f].open /\ ~Busy(buf[f]) /\ Dirty(buf[f]) /\ ~buf[f].blocked
+    \* When the file changed on disk, auto-save skips the save and logs it (auto_save_file/2), which changes nothing here.
+    /\ disk[f] = buf[f].saved
     /\ Handle(f, buf[f], [k |-> "save"], "timer", editor)
     /\ UNCHANGED <<cfg, task, cnt, typed>>
 
@@ -508,9 +585,10 @@ Undo(u) ==
     /\ Call(FileOf(u), [k |-> "undo", a |-> u], editor)
     /\ UNCHANGED <<cfg, task, cnt, typed>>
 
-\* With auto-save on, an explicit :w adds no behaviour auto-save does not already have (it only makes the editor wait), so it is left out.
+\* With auto-save on, an explicit :w adds no behaviour auto-save does not already have (it only makes the editor wait), except
+\* when the file changed on disk: auto-save then skips, and only :w (which prompts) or :e! can release a parked edit.
 Save(f) ==
-    /\ ~AutoSave
+    /\ ~AutoSave \/ disk[f] # buf[f].saved
     /\ EditorIdle /\ Dirty(buf[f]) /\ ~buf[f].blocked
     /\ Call(f, [k |-> "save"], editor)
     /\ UNCHANGED <<cfg, task, cnt, typed>>
@@ -534,11 +612,14 @@ StartRejectHere(f) ==
     /\ cnt' = [cnt EXCEPT !.reviews = @ + 1]
     /\ LET P == TaskParked(buf[f])
            drop == [k |-> "drop_y", f |-> f]
+           dropsave == [k |-> "drop_save", f |-> f]
            save == [k |-> "save", f |-> f]
            rej == [k |-> "reject", f |-> f]
        IN IF Dirty(buf[f])
-          THEN /\ editor' = [editor EXCEPT !.prog = IF SaveBeforeDrop THEN <<save, drop, rej>> ELSE <<drop, save, rej>>]
-               /\ g' = [g EXCEPT !.yPark = [r \in Reqs |-> @[r] \/ r \in P]]
+          THEN /\ editor' = [editor EXCEPT !.prog = IF SaveBeforeDrop THEN <<save, drop, rej>>
+                                                ELSE IF DropAndSaveAtomic THEN <<dropsave, rej>>
+                                                ELSE <<drop, save, rej>>]
+               /\ g' = [g EXCEPT !.yPark = [r \in Reqs |-> @[r] \/ r \in P], !.yPending[f] = TRUE]
                /\ req' = [r \in Reqs |-> IF r \in P THEN [req[r] EXCEPT !.cancel = TRUE] ELSE req[r]]
           ELSE /\ editor' = [editor EXCEPT !.prog = <<rej>>]
                /\ UNCHANGED <<g, req>>
@@ -558,7 +639,9 @@ StartUndoTask ==
 
 \* Cmd-. The task hears it asynchronously. Under CancelFlags its requests are marked cancelled at once.
 PressStopG == [g EXCEPT !.pressPark = [r \in Reqs |-> @[r] \/ req[r].st = "parked"]]
-PressStopReq == [r \in Reqs |-> IF req[r].st \notin Done THEN [req[r] EXCEPT !.cancel = TRUE] ELSE req[r]]
+PressStopReq ==
+    [r \in Reqs |-> IF req[r].st \notin Done /\ (~CancelOnlyParked \/ req[r].st = "parked")
+                    THEN [req[r] EXCEPT !.cancel = TRUE] ELSE req[r]]
 
 PressStop ==
     /\ task.alive /\ ~task.pressed /\ \E r \in Reqs : req[r].st \notin Done
@@ -605,9 +688,6 @@ OutsideWrite ==
             LET d == (IF removeMinga THEN disk[f] \ MAtoms ELSE disk[f]) \cup {"O1"}
             IN /\ disk' = [disk EXCEPT ![f] = d]
                /\ g' = [g EXCEPT
-                          !.trueAuth[f] = [a \in Atoms |-> IF a \in d
-                                                            THEN IF a \in disk[f] THEN @[a] ELSE "untracked"
-                                                            ELSE "none"],
                           !.outRemoved = @ \cup ((disk[f] \cap MAtoms) \ d),
                           \* It lands between a call's check and its atomic rename: decision 7 accepts losing it.
                           !.windowHit[f] = @ \/ (buf[f].ph.st = "pend")]
@@ -621,19 +701,19 @@ Crash ==
     /\ editor' = [prog |-> <<>>, wait |-> FALSE]
     /\ task' = [task EXCEPT !.alive = FALSE]
     /\ req' = [r \in Reqs |-> IF req[r].st \in Done THEN req[r] ELSE [req[r] EXCEPT !.st = "lost"]]
-    /\ UNCHANGED <<cfg, disk, rec, typed, g>>
+    \* The park and retry logs describe buffers that no longer exist.
+    /\ g' = [g EXCEPT !.windowHit = [f \in Files |-> FALSE], !.yPending = [f \in Files |-> FALSE],
+                      !.parkLog = [f \in Files |-> <<>>], !.resolveLog = [f \in Files |-> <<>>]]
+    /\ UNCHANGED <<cfg, disk, rec, typed>>
 
 \* Decision 7, "Opening a file". Your unsaved edits would come back from the swap file; that path is out of scope here.
 Restart ==
     /\ \A f \in Files : ~buf[f].open
     /\ cnt.crashes > 0
     /\ buf' = [f \in Files |-> [ClosedBuf EXCEPT !.open = TRUE, !.au = OpenAuth(rec[f], disk[f]), !.saved = disk[f]]]
+    \* Proposed (CommitOnOpen): what the buffer restored becomes the committed checkpoint before anything else writes.
     /\ rec' = [f \in Files |->
-                 IF PromotePendingOnOpen
-                    /\ ~(rec[f].committed.has /\ Text(rec[f].committed.au) = disk[f])
-                    /\ rec[f].pending.has /\ Text(rec[f].pending.au) = disk[f]
-                 THEN [committed |-> rec[f].pending, pending |-> NoCp]
-                 ELSE rec[f]]
+                 IF CommitOnOpen THEN [committed |-> Cp(OpenAuth(rec[f], disk[f])), pending |-> NoCp] ELSE rec[f]]
     /\ UNCHANGED <<cfg, disk, editor, task, req, cnt, typed, g>>
 
 ---------------------------------------------------------------------------
@@ -660,9 +740,20 @@ Fairness ==
     /\ WF_vars(TaskHandleStop)
     /\ WF_vars(EditorStep)
     /\ WF_vars(Restart)
-    /\ UserAnswersPrompts => \A f \in Files : WF_vars(AnswerPrompt(f))
+    /\ UserAnswersPrompts => \A f \in Files : WF_vars(Save(f) /\ disk[f] # buf[f].saved) /\ WF_vars(AnswerPrompt(f))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+\* TLC VIEW for the safety-only configs. Once a request is done, nothing reads the text it read, its cancel mark or its
+\* per-request ghost flags (its "late" flags are recorded when it lands), so states that differ only there are the same.
+DoneR(r) == req[r].st \in Done
+View ==
+    <<cfg, disk, rec, buf, editor, task, cnt, typed,
+      [r \in Reqs |-> IF DoneR(r) THEN [st |-> req[r].st] ELSE req[r]],
+      [g EXCEPT !.stopSeen = [r \in Reqs |-> @[r] /\ ~DoneR(r)],
+                !.yPark = [r \in Reqs |-> @[r] /\ ~DoneR(r)],
+                !.pressPark = [r \in Reqs |-> @[r] /\ ~DoneR(r)],
+                !.yReleased = [r \in Reqs |-> @[r] /\ ~DoneR(r)]]>>
 
 ---------------------------------------------------------------------------
 (* Properties. AC numbers refer to #4722.                                 *)
@@ -674,9 +765,16 @@ UnsavedNeverOnDisk ==
 \* AC 1, decisions 6 and 12: a parked request never lands after the buffer handled its task's stop.
 NoLandAfterStop == \A r \in Reqs : ~g.lateStop[r]
 
-\* AC 1, decisions 6 and 12: a parked request never lands after you pressed Cmd-. or answered y.
+\* ADR-0012 as written, decisions 6 and 12: a parked request never lands after you pressed Cmd-. or answered y.
+\* A request that parks after the press is covered too.
 NoLandAfterStopPressed == \A r \in Reqs : ~g.latePress[r]
 NoLandAfterY == \A r \in Reqs : ~g.lateY[r]
+
+\* Decision 6 under the owner's wording: the y's own save never releases a parked edit, because y drops them first.
+NoLandFromYSave == \A r \in Reqs : ~g.lateYSave[r]
+
+\* AC 1, decision 5: an edit applies only when the text it targets is still the text Minga read.
+AppliesOnlyWhenTargetMatches == ~g.stale
 
 \* Decision 6: SPC a u's y stops the task first, "so it cannot write files the reject has already passed".
 NoLandAfterUndoPassed == \A r \in Reqs : ~g.lateUndo[r]
@@ -691,7 +789,8 @@ ArrivalOrder ==
 ResultNamesWrites ==
     \A r \in Reqs : task.alive /\ req[r].st \in Done => (req[r].st = "applied" <=> g.landed[r])
 
-\* AC 1, decision 12: a halted task has no write in progress; stop never cuts one short.
+\* AC 1, decision 12: a halted task has no write in progress. This is true by construction (no action aborts a write in
+\* progress, and the file write is one atomic step), so it documents the rule rather than testing it.
 StopHaltsCleanly ==
     task.alive /\ task.handled /\ TaskHalted => \A f \in Files : buf[f].ph.kind # "minga"
 
@@ -700,12 +799,11 @@ StopHaltsCleanly ==
 CrashSafeNow ==
     \A f \in Files :
         LET o == OpenAuth(rec[f], disk[f])
-            t == g.trueAuth[f]
         IN \A a \in disk[f] :
               /\ o[a] \in {"minga", "kept"} => a \in MAtoms
               /\ o[a] = "user" => a \in UAtoms
-              /\ t[a] = "minga" => o[a] = "minga"
-              /\ t[a] = "kept" => o[a] \in {"minga", "kept"}
+              /\ Truth(a) = "minga" => o[a] = "minga"
+              /\ Truth(a) = "kept" => o[a] \in {"minga", "kept"}
 
 \* AC 2: no Minga write is lost. It stays on disk until you reject it or an outside change takes it out.
 NoMingaWriteLost ==

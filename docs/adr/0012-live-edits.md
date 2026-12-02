@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-12-02). Decided on [#4033](https://github.com/getminga/minga/issues/4033). The storage change and the removal of the staged publish path are [#4702](https://github.com/getminga/minga/issues/4702), which builds from this record. Keeps the review model of [ADR-0006](0006-the-spine.md) (decisions 5 and 6) unchanged. Amends [ADR-0010](0010-runs.md) decision 4: an agent command no longer runs in a changeset overlay directory (decision 9 here).
 
-**Model:** The ordering rules in decisions 4 to 8 and 12 are checked by a bounded TLA+ model, [`specs/live-edits/LiveEdits.tla`](../../specs/live-edits/LiveEdits.tla) ([#4722](https://github.com/getminga/minga/issues/4722)). It maps each of its actions to the decision it represents and to the code that performs it. It found rules that do not hold as written here; each is a `findings/*.cfg` next to the model, reported on #4702, and the model's main configuration checks the resolution it proposes. A change to these decisions, or to the code the model names, updates the model in the same pull request.
+**Model:** The ordering rules in decisions 4 to 8 and 12 are checked by a bounded TLA+ model, [`specs/live-edits/LiveEdits.tla`](../../specs/live-edits/LiveEdits.tla) ([#4722](https://github.com/getminga/minga/issues/4722)). It maps each of its actions to the decision it represents and to the code that performs it. It found rules that do not hold as written here; each is a `findings/*.cfg` next to the model, reported on #4702, and the model's must-pass configurations (`LiveEdits.cfg` and `checks/*.cfg`) check the resolution it proposes. A change to these decisions, or to the code the model names, updates the model in the same pull request.
 
 ## Decision
 
