@@ -83,7 +83,6 @@ SPC a  Minga
   s  Stop             y  Keep change       d  Reject change
   u  Reject all…      ?  Ask about this    e  Rewrite selection
   W  Why this line    A  Code autobiography
-  p  Publish edits…
   q  Queue ›          x  Context ›         S  Session ›
 ```
 
@@ -103,7 +102,7 @@ SPC a  Minga
 | `SPC a e` | Rewrite selection inline | kept (146) |
 | `SPC a W` | Why is this line like this? | shipped; was `SPC g w` (203) |
 | `SPC a A` | Code autobiography | shipped; was `SPC g a` (204) |
-| `SPC a p` | Publish edits: one prompt that offers publish or discard | shipped (159); absorbs `SPC a P` |
+| `SPC a p` | (publish or discard staged edits; Minga's edits are live, [ADR-0012](../adr/0012-live-edits.md)) | shipped (159), to be retired (#4702) |
 | `SPC a P` | (folded into `SPC a p`) | shipped, retired (160) |
 | `SPC a t` | (duplicated the split toggle) | shipped, retired (139) |
 | `SPC a c` | (copy file to workspace; workspaces are gone) | shipped, retired (148) |

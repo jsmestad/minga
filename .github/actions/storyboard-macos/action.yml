@@ -72,8 +72,10 @@ runs:
         if-no-files-found: error
         retention-days: 14
 
+    # Only main's scope is restorable by every branch. A merge queue run draws most of main's commits now, but its cache
+    # would be scoped to its temporary branch, so the nightly run on main refreshes this one.
     - name: Save PreviewHost compiler results
-      if: github.event_name == 'push' && steps.previewhost-cache.outputs.cache-hit != 'true'
+      if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.previewhost-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/previewhost-compiler-cas
