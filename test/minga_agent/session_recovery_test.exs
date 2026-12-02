@@ -456,7 +456,9 @@ defmodule MingaAgent.SessionRecoveryTest do
 
     assert_snapshot_error(session, "Automatic restart stopped")
 
-    refute_receive {:crashable_provider_started, _provider4}, 50
+    state = await_provider_startup(session)
+    assert ProviderLifecycle.phase(state.provider) == :terminal_failure
+    assert ProviderLifecycle.retry_timer(state.provider) == nil
   end
 
   test "the running lifecycle owns the provider's only Session monitor" do
@@ -930,22 +932,22 @@ defmodule MingaAgent.SessionRecoveryTest do
     end
   end
 
-  # The session broadcasts {:error, message} after every provider failure it handles, so the test waits for the
-  # failure that carries the expected text instead of counting unrelated events, then checks the snapshot agrees.
+  # Checks the snapshot first, so an error set before the caller subscribed still counts, then re-checks after every
+  # event the session broadcasts. The caller has subscribed, so any later change to the error arrives as an event.
   defp assert_snapshot_error(session, expected_text) do
-    await_error_event(session, expected_text)
     snapshot = Session.editor_snapshot(session)
-    assert is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text)
-  end
 
-  defp await_error_event(session, expected_text) do
-    receive do
-      {:agent_event, ^session, {:error, message}} when is_binary(message) ->
-        if String.contains?(message, expected_text),
-          do: :ok,
-          else: await_error_event(session, expected_text)
-    after
-      1_000 -> flunk("expected an error event containing #{inspect(expected_text)}")
+    if is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text) do
+      :ok
+    else
+      receive do
+        {:agent_event, ^session, _event} -> assert_snapshot_error(session, expected_text)
+      after
+        1_000 ->
+          flunk(
+            "session never reported #{inspect(expected_text)}; last error: #{inspect(snapshot.error)}"
+          )
+      end
     end
   end
 end
