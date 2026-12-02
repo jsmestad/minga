@@ -125,7 +125,8 @@ defmodule Minga.MixProject do
         "docs/adr/0008-terminal-engine.md",
         "docs/adr/0009-one-modeline-and-window-labels.md",
         "docs/adr/0010-runs.md",
-        "docs/adr/0011-buffer-drawers.md"
+        "docs/adr/0011-buffer-drawers.md",
+        "docs/adr/0012-live-edits.md"
       ],
       # The sidebar reads in task order. docs/REFERENCE.md lists the same groups, with the Changelog at the end.
       groups_for_extras: [
@@ -181,7 +182,8 @@ defmodule Minga.MixProject do
           "docs/adr/0008-terminal-engine.md",
           "docs/adr/0009-one-modeline-and-window-labels.md",
           "docs/adr/0010-runs.md",
-          "docs/adr/0011-buffer-drawers.md"
+          "docs/adr/0011-buffer-drawers.md",
+          "docs/adr/0012-live-edits.md"
         ]
       ],
       before_closing_head_tag: %{
