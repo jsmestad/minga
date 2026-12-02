@@ -17,15 +17,21 @@ defmodule Minga.Session.EventRecorderTest do
          subscribe: false}
       )
 
-    :sys.get_state(recorder)
+    wait_for_processing(recorder)
 
     on_exit(fn -> File.rm_rf!(tmp_dir) end)
 
     %{recorder: recorder, db_dir: tmp_dir}
   end
 
+  # A message-order barrier, not a latency check. The recorder handles each
+  # message with synchronous SQLite and file I/O in its own process (opening,
+  # closing and recreating the database), and on a loaded CI runner that I/O
+  # can exceed the 5 second default of `:sys.get_state/1`. Waiting without a
+  # deadline keeps the barrier about ordering; a genuine hang still fails at
+  # the ExUnit test timeout.
   defp wait_for_processing(recorder) do
-    :sys.get_state(recorder)
+    :sys.get_state(recorder, :infinity)
     :ok
   end
 
