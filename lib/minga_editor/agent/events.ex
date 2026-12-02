@@ -62,6 +62,10 @@ defmodule MingaEditor.Agent.Events do
   def dispatch(%EditorState{} = state, _session_pid, {:tool_interrupted, tool_call_id}),
     do: ToolEventWorkflow.interrupted(state, tool_call_id)
 
+  # The task already shows the wait (`MingaEditor.Agent.Tasks.Entry`); the frame only needs drawing.
+  def dispatch(%EditorState{} = state, _session_pid, {:tool_waiting_for_save, _id, _path}),
+    do: MingaEditor.schedule_render(state, 16)
+
   def dispatch(
         %EditorState{} = state,
         pid,

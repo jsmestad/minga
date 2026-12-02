@@ -52,6 +52,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Buffer.Persistence.SystemFileSystem
   alias Minga.Buffer.Provenance
   alias Minga.Buffer.State.LocalPersistence
+  alias Minga.Buffer.State.MingaWaits
   alias Minga.Buffer.State.Swap, as: SwapState
   alias Minga.Buffer.UndoHistory.Restore
   alias Minga.Session.Swap
@@ -362,18 +363,28 @@ defmodule Minga.Buffer.Process do
   one call:
 
     1. A buffer holding recovered text nobody restored or discarded refuses with
-       `:recovered_unsaved_text`. A buffer with unsaved edits refuses with
-       `:unsaved_edits`.
+       `:recovered_unsaved_text`.
     2. The revision is checked against the buffer.
-    3. The file on disk is compared with the last saved text by content digest.
+    3. A buffer with your unsaved edits holds the request until you save it
+       (ADR-0012, decisions 4 and 5), with no time limit. It calls `on_wait` with
+       the buffer's pid once, when it starts waiting. After every save, the buffer
+       retries its waiting requests in arrival order, each prepared again against
+       the text now (`FileMutation.rebase/3`): an `{:edit, pairs}` applies when each
+       old text still matches exactly once, and a whole-file operation only when the
+       text is still the text the revision was checked against. Otherwise it refuses
+       with `:changed_while_waiting`. A wait ends with `:stopped_while_waiting` when
+       the task's stop drops it (`drop_minga_waits/2`), and with `:buffer_stopped`
+       when the buffer stops. A successful write after a wait has a receipt with
+       `waited?: true`.
+    4. The file on disk is compared with the last saved text by content digest.
        When it changed outside Minga, the buffer reloads it as a history edit
        (`UndoHistory.reload/3`) and tries once more, against the reloaded text
        (see `FileMutation.rebase/3`). It refuses when the reload fails, or with
        `:file_changed` when the file changed again. The reload stays either way.
-    4. The next state is computed, history checkpoint included. With a review
+    5. The next state is computed, history checkpoint included. With a review
        record, the checkpoint is written as pending; a failed record write
        refuses and leaves the file alone.
-    5. The file is written atomically (or deleted), then the pending checkpoint
+    6. The file is written atomically (or deleted), then the pending checkpoint
        becomes the committed one. A failed file write drops the pending checkpoint.
 
   Any refusal replies with the buffer as it was. A buffer with no file mutates
@@ -384,15 +395,70 @@ defmodule Minga.Buffer.Process do
           FileMutation.expectation(),
           FileMutation.operation(),
           FileMutation.identity(),
-          BufState.edit_source()
+          BufState.edit_source(),
+          [conditional_mutate_opt()]
         ) :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
-  def conditional_mutate(server, expected, operation, identity, source)
-      when is_undo_source(source) do
-    GenServer.call(
-      server,
-      {:conditional_mutate, expected, operation, identity, source},
-      :infinity
-    )
+  def conditional_mutate(server, expected, operation, identity, source, opts \\ [])
+      when is_undo_source(source) and is_list(opts) do
+    on_wait = Keyword.get(opts, :on_wait, fn _buffer -> :ok end)
+    buffer = whereis!(server, :conditional_mutate)
+
+    # The reply alias doubles as the monitor of the buffer, so a waiting caller hears the buffer stop, and a
+    # reply that arrives after the wait ended is dropped instead of reaching the caller's mailbox.
+    reply_to = Process.monitor(buffer, alias: :demonitor)
+    request = {:conditional_mutate, expected, operation, identity, source, reply_to}
+
+    case call_releasing(buffer, request, reply_to) do
+      :waiting ->
+        on_wait.(buffer)
+        await_minga_write(reply_to)
+
+      reply ->
+        Process.demonitor(reply_to, [:flush])
+        reply
+    end
+  end
+
+  @typedoc "Options for `conditional_mutate/6`."
+  @type conditional_mutate_opt :: {:on_wait, (pid() -> term())}
+
+  @doc """
+  Drops every Minga edit of the task `task_id` that waits for you to save this buffer, at once.
+
+  Each dropped call returns `{:error, :stopped_while_waiting}`, and its edit is never made. Returns the steps of the dropped edits, oldest first, so the task knows which of its calls ended here rather than in a write.
+  """
+  @spec drop_minga_waits(GenServer.server(), Author.id()) :: [Author.step()]
+  def drop_minga_waits(server, task_id) when is_binary(task_id),
+    do: GenServer.call(server, {:drop_minga_waits, task_id})
+
+  @spec whereis!(GenServer.server(), atom()) :: pid() | {atom(), node()}
+  defp whereis!(server, request) do
+    case GenServer.whereis(server) do
+      nil -> exit({:noproc, {GenServer, :call, [server, request, :infinity]}})
+      buffer -> buffer
+    end
+  end
+
+  @spec call_releasing(pid() | {atom(), node()}, tuple(), reference()) :: term()
+  defp call_releasing(buffer, request, reply_to) do
+    GenServer.call(buffer, request, :infinity)
+  catch
+    :exit, reason ->
+      Process.demonitor(reply_to, [:flush])
+      exit(reason)
+  end
+
+  # No time limit: the wait ends with the buffer's reply, or with a refusal when the buffer stops.
+  @spec await_minga_write(reference()) :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
+  defp await_minga_write(reply_to) do
+    receive do
+      {^reply_to, reply} ->
+        Process.demonitor(reply_to, [:flush])
+        reply
+
+      {:DOWN, ^reply_to, :process, _buffer, _reason} ->
+        {:error, :buffer_stopped}
+    end
   end
 
   @doc """
@@ -1872,13 +1938,18 @@ defmodule Minga.Buffer.Process do
 
   # Runs before the buffer answers its first call, so whoever opened it sees the kept text.
   @impl true
-  @spec handle_continue(:take_kept_swap, state()) :: {:noreply, state()}
+  @spec handle_continue(:take_kept_swap | :retry_minga_waits, state()) :: {:noreply, state()}
   def handle_continue(:take_kept_swap, state),
     do: {:noreply, state |> take_kept_swap() |> reconcile_kept()}
 
+  # After a save, before any other message: the call that saved has its answer, then Minga's waiting edits run.
+  def handle_continue(:retry_minga_waits, state), do: {:noreply, retry_minga_waits(state)}
+
   @impl true
   @spec handle_call(term(), GenServer.from(), state()) ::
-          {:reply, term(), state()} | {:noreply, state()}
+          {:reply, term(), state()}
+          | {:reply, term(), state(), {:continue, :retry_minga_waits}}
+          | {:noreply, state()}
   def handle_call({:open, file_path}, _from, state) do
     case Persistence.read_content(state, file_path) do
       {:ok, text} when is_binary(text) ->
@@ -2078,7 +2149,7 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call(
-        {:conditional_mutate, _expected, _operation, _identity, _source},
+        {:conditional_mutate, _expected, _operation, _identity, _source, _reply_to},
         _from,
         %{read_only: true} = state
       ) do
@@ -2086,21 +2157,43 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call(
-        {:conditional_mutate, expected, operation, identity, source},
-        _from,
+        {:conditional_mutate, expected, operation, identity, source, reply_to},
+        {caller, _tag},
         %{buffer_type: :file, file_path: path} = state
       )
       when is_binary(path) do
-    {reply, state} = minga_write(state, {expected, operation, identity}, source)
-    {:reply, reply, state}
+    case minga_write(state, {expected, operation, identity}, source) do
+      {:wait, read} ->
+        wait = %{
+          reply_to: reply_to,
+          monitor: Process.monitor(caller),
+          read: read,
+          operation: operation,
+          source: source,
+          path: path
+        }
+
+        {:reply, :waiting, %{state | minga_waits: MingaWaits.park(state.minga_waits, wait)}}
+
+      {reply, state} ->
+        {:reply, reply, state}
+    end
   end
 
-  def handle_call({:conditional_mutate, _expected, operation, _identity, _source}, _from, state)
+  def handle_call(
+        {:conditional_mutate, _expected, operation, _identity, _source, _reply_to},
+        _from,
+        state
+      )
       when operation == :delete or elem(operation, 0) == :create do
     {:reply, {:error, :unsupported_operation}, state}
   end
 
-  def handle_call({:conditional_mutate, expected, operation, identity, source}, _from, state) do
+  def handle_call(
+        {:conditional_mutate, expected, operation, identity, source, _reply_to},
+        _from,
+        state
+      ) do
     content = Document.content(state.document)
     generation = mutation_generation(identity, state)
 
@@ -2112,6 +2205,12 @@ defmodule Minga.Buffer.Process do
       {:error, _} = error ->
         {:reply, error, state}
     end
+  end
+
+  def handle_call({:drop_minga_waits, task_id}, _from, state) do
+    {dropped, parked} = MingaWaits.drop_task(state.minga_waits, task_id)
+    Enum.each(dropped, &answer_minga_wait(&1, {:error, :stopped_while_waiting}))
+    {:reply, Enum.map(dropped, &Author.step(&1.source)), %{state | minga_waits: parked}}
   end
 
   def handle_call(
@@ -2336,9 +2435,10 @@ defmodule Minga.Buffer.Process do
     {:reply, {:error, :no_file_path}, state}
   end
 
+  # Reverting to the file drops your unsaved edits, so Minga's waiting edits can run.
   def handle_call(:reload, _from, state) do
     case Persistence.read_content(state, state.file_path) do
-      {:ok, text} -> {:reply, :ok, reload_text(state, text)}
+      {:ok, text} -> {:reply, :ok, reload_text(state, text), {:continue, :retry_minga_waits}}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
@@ -2506,7 +2606,7 @@ defmodule Minga.Buffer.Process do
       |> record_replacement(state)
 
     defer_content_replaced(new_state)
-    {:reply, :ok, new_state}
+    {:reply, :ok, new_state, {:continue, :retry_minga_waits}}
   end
 
   def handle_call(:mark_saved_if_disk_matches, _from, %{file_path: nil} = state),
@@ -2518,7 +2618,7 @@ defmodule Minga.Buffer.Process do
     case Persistence.read_content(state, state.file_path) do
       {:ok, ^content} ->
         metadata = Persistence.file_metadata(state, state.file_path)
-        {:reply, :ok, mark_saved(state, metadata, content)}
+        {:reply, :ok, mark_saved(state, metadata, content), {:continue, :retry_minga_waits}}
 
       {:ok, _other} ->
         {:reply, {:error, :content_differs}, state}
@@ -3574,7 +3674,7 @@ defmodule Minga.Buffer.Process do
         broadcast_buffer_path_changed(state.file_path, new_state)
         defer_filetype_changed(state, new_state)
 
-        {:reply, :ok, new_state}
+        {:reply, :ok, new_state, {:continue, :retry_minga_waits}}
 
       {:error, :eexist} ->
         {:reply, {:error, :file_exists}, state}
@@ -3674,7 +3774,9 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec save_file_reply(state(), String.t()) :: {:reply, :ok | {:error, term()}, state()}
+  @spec save_file_reply(state(), String.t()) ::
+          {:reply, :ok, state(), {:continue, :retry_minga_waits}}
+          | {:reply, {:error, term()}, state()}
   defp save_file_reply(state, path) do
     content = Document.content(state.document)
     write = fn -> Persistence.write_content(state, path, content) end
@@ -3682,7 +3784,7 @@ defmodule Minga.Buffer.Process do
     case write_and_mark_saved(state, path, content, write) do
       {:ok, new_state} ->
         broadcast_buffer_saved(new_state, path)
-        {:reply, :ok, new_state}
+        {:reply, :ok, new_state, {:continue, :retry_minga_waits}}
 
       {:error, reason, state} ->
         {:reply, {:error, reason}, state}
@@ -3743,7 +3845,9 @@ defmodule Minga.Buffer.Process do
   @typep disk_result :: {:written, Minga.Buffer.SaveState.metadata()} | :deleted
 
   # Every check and write happens inside this one call, so no keystroke can land between a check and the write.
-  @spec minga_write(state(), minga_request(), BufState.edit_source()) :: {minga_reply(), state()}
+  # A buffer with your unsaved edits answers `{:wait, read}` instead: the caller parks the request.
+  @spec minga_write(state(), minga_request(), BufState.edit_source()) ::
+          {minga_reply(), state()} | {:wait, FileMutation.source()}
   defp minga_write(state, {expected, operation, identity}, source) do
     read = buffer_source(state)
     generation = mutation_generation(identity, state)
@@ -3751,20 +3855,85 @@ defmodule Minga.Buffer.Process do
     with :ok <- writable_by_minga(state),
          {:ok, new, geometry} <-
            FileMutation.prepare(read, generation, identity, expected, operation) do
-      write_checked(state, {read, operation}, {new, geometry}, source, :first)
+      if BufState.dirty?(state),
+        do: {:wait, read},
+        else: write_checked(state, {read, operation}, {new, geometry}, source, :first)
     else
       {:error, _reason} = error -> {error, state}
     end
   end
 
-  # Only you can decide recovered text, so Minga is refused at once (ADR-0012, decision 13).
-  # Until #4716 parks the call, a buffer with your unsaved edits refuses it too.
-  @spec writable_by_minga(state()) :: :ok | {:error, :recovered_unsaved_text | :unsaved_edits}
+  # Only you can decide recovered text, so Minga is refused at once instead of waiting (ADR-0012, decision 13).
+  @spec writable_by_minga(state()) :: :ok | {:error, :recovered_unsaved_text}
   defp writable_by_minga(%{swap: %{held_for_recovery: true}}),
     do: {:error, :recovered_unsaved_text}
 
-  defp writable_by_minga(state),
-    do: if(BufState.dirty?(state), do: {:error, :unsaved_edits}, else: :ok)
+  defp writable_by_minga(_state), do: :ok
+
+  # ── Minga's edits that wait for your save (ADR-0012, decisions 4 and 5) ──
+
+  # Runs after a save, a reload or an auto-save tick. Retries only once nothing of yours is unsaved.
+  @spec retry_minga_waits(state()) :: state()
+  defp retry_minga_waits(state) do
+    if MingaWaits.empty?(state.minga_waits) or BufState.dirty?(state) or
+         state.swap.held_for_recovery do
+      state
+    else
+      {waits, parked} = MingaWaits.take_all(state.minga_waits)
+      Enum.reduce(waits, %{state | minga_waits: parked}, &retry_minga_wait/2)
+    end
+  end
+
+  # The revision Minga read no longer holds (each keystroke changed the version), so the request is prepared
+  # again against the text now.
+  @spec retry_minga_wait(MingaWaits.wait(), state()) :: state()
+  defp retry_minga_wait(wait, state) do
+    Process.demonitor(wait.monitor, [:flush])
+    {reply, state} = rewrite_after_wait(state, wait)
+    answer_minga_wait(wait, reply)
+    state
+  end
+
+  @spec rewrite_after_wait(state(), MingaWaits.wait()) :: {minga_reply(), state()}
+  defp rewrite_after_wait(%{file_path: path} = state, %{path: path} = wait) do
+    now = buffer_source(state)
+
+    with {:ok, new, geometry} <- FileMutation.rebase(wait.read, now, wait.operation),
+         {{:ok, receipt}, state} <-
+           write_checked(state, {now, wait.operation}, {new, geometry}, wait.source, :first) do
+      {{:ok, FileMutation.Receipt.after_wait(receipt)}, state}
+    else
+      {:error, reason} -> {{:error, after_wait_reason(reason)}, state}
+      {{:error, reason}, state} -> {{:error, after_wait_reason(reason)}, state}
+    end
+  end
+
+  # The buffer holds another file now (save as, a rename), so the file Minga read is not this buffer's text.
+  defp rewrite_after_wait(state, _wait), do: {{:error, :changed_while_waiting}, state}
+
+  # A refusal because the text no longer fits the request is the text changing while Minga waited.
+  @spec after_wait_reason(term()) :: term()
+  defp after_wait_reason(reason)
+       when reason in [:stale_revision, :enoent, :already_exists, :file_changed],
+       do: :changed_while_waiting
+
+  defp after_wait_reason({:edit_failed, _index, _reason}), do: :changed_while_waiting
+  defp after_wait_reason(reason), do: reason
+
+  @spec answer_minga_wait(MingaWaits.wait(), minga_reply()) :: :ok
+  defp answer_minga_wait(%{reply_to: reply_to, monitor: monitor}, reply) do
+    Process.demonitor(monitor, [:flush])
+    send(reply_to, {reply_to, reply})
+    :ok
+  end
+
+  # A buffer that stops refuses every request still waiting, so no caller waits on a buffer that is gone.
+  @spec refuse_minga_waits(state()) :: state()
+  defp refuse_minga_waits(state) do
+    {waits, parked} = MingaWaits.take_all(state.minga_waits)
+    Enum.each(waits, &answer_minga_wait(&1, {:error, :buffer_stopped}))
+    %{state | minga_waits: parked}
+  end
 
   # The file as this clean buffer holds it: its text, or `:enoent` when the buffer has no saved text on disk.
   @spec buffer_source(state()) :: FileMutation.source()
@@ -4178,7 +4347,9 @@ defmodule Minga.Buffer.Process do
         {:noreply, start_pending_swap(%{state | swap: swap}, pending)}
 
       :unknown ->
-        {:noreply, state}
+        # A Minga edit whose caller died no longer waits for your save.
+        {_dropped, parked} = MingaWaits.drop_monitor(state.minga_waits, monitor)
+        {:noreply, %{state | minga_waits: parked}}
     end
   end
 
@@ -4190,7 +4361,8 @@ defmodule Minga.Buffer.Process do
     if BufState.dirty?(state) and auto_save_enabled?(state) do
       auto_save_file(state, path)
     else
-      {:noreply, clear_auto_save_timer(state)}
+      # Nothing to save, for example after you undid back to the saved text: Minga's waiting edits can run.
+      {:noreply, clear_auto_save_timer(state), {:continue, :retry_minga_waits}}
     end
   end
 
@@ -4255,7 +4427,7 @@ defmodule Minga.Buffer.Process do
   @impl true
   @spec terminate(term(), state()) :: :ok
   def terminate(reason, state) do
-    state = state |> cancel_auto_save_timer() |> revoke_swap_writes()
+    state = state |> refuse_minga_waits() |> cancel_auto_save_timer() |> revoke_swap_writes()
 
     if deliberate_stop?(reason) do
       discard_unsaved_swap(state)
@@ -7201,7 +7373,10 @@ defmodule Minga.Buffer.Process do
 
   defp apply_option_change(state, _name), do: state
 
-  @spec auto_save_file(state(), String.t()) :: {:noreply, state()}
+  @typep auto_save_reply ::
+           {:noreply, state()} | {:noreply, state(), {:continue, :retry_minga_waits}}
+
+  @spec auto_save_file(state(), String.t()) :: auto_save_reply()
   defp auto_save_file(state, path) do
     case Persistence.file_info(state, path) do
       {:ok, %{mtime: disk_mtime, size: disk_size}} ->
@@ -7220,7 +7395,7 @@ defmodule Minga.Buffer.Process do
   end
 
   @spec maybe_write_auto_save_file(state(), String.t(), integer(), non_neg_integer()) ::
-          {:noreply, state()}
+          auto_save_reply()
   defp maybe_write_auto_save_file(state, path, disk_mtime, disk_size) do
     if Persistence.changed_since_saved?(state, disk_mtime, disk_size) do
       skip_auto_save(state, path, "file changed on disk")
@@ -7240,7 +7415,7 @@ defmodule Minga.Buffer.Process do
     {:noreply, clear_auto_save_timer(state)}
   end
 
-  @spec write_auto_save_file(state(), String.t()) :: {:noreply, state()}
+  @spec write_auto_save_file(state(), String.t()) :: auto_save_reply()
   defp write_auto_save_file(state, path) do
     content = Document.content(state.document)
 
@@ -7250,7 +7425,7 @@ defmodule Minga.Buffer.Process do
       {:ok, new_state} ->
         log_to_messages(new_state, "Auto-saved: #{display_path(path)}", :info)
         broadcast_buffer_saved(new_state, path)
-        {:noreply, new_state}
+        {:noreply, new_state, {:continue, :retry_minga_waits}}
 
       {:error, reason, state} ->
         log_to_messages(

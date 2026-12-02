@@ -163,6 +163,8 @@ defmodule MingaAgent.Session do
           checklist: Checklist.t(),
           checklist_archive: ChecklistArchive.t(),
           file_changes: [FileChange.t()],
+          # Running file edits that wait for the user to save: tool call id => {buffer, path}.
+          save_waits: %{String.t() => {pid(), String.t()}},
           subscriber_lifecycle: SubscriberLifecycle.t(),
           tool_approval_policy: tool_approval_policy(),
           tool_authority: map(),
@@ -1720,6 +1722,7 @@ defmodule MingaAgent.Session do
       checklist: Checklist.new(),
       checklist_archive: ChecklistArchive.new(),
       file_changes: [],
+      save_waits: %{},
       subscriber_lifecycle: SubscriberLifecycle.new(),
       tool_approval_policy: Keyword.get(opts, :tool_approval_policy, :interactive),
       tool_authority: %{
@@ -4738,6 +4741,7 @@ defmodule MingaAgent.Session do
         {:error, "Stopped before the message was sent. Your draft is preserved."}
       )
       |> cancel_waiting_tool(source_execution)
+      |> stop_save_waits()
       |> interrupt_execution_approval(source_execution)
       |> interrupt_question()
       |> abort_provider()
@@ -6734,7 +6738,13 @@ defmodule MingaAgent.Session do
     handle_tool_update(event, state)
   end
 
+  defp handle_provider_event(%Event.ToolWaitingForSave{} = event, state) do
+    handle_tool_waiting_for_save(event, state)
+  end
+
   defp handle_provider_event(%Event.ToolEnd{} = event, state) do
+    state = %{state | save_waits: Map.delete(state.save_waits, event.tool_call_id)}
+
     case Transcript.current_tool_call(state.transcript, event.tool_call_id) do
       %ToolCall{} = tool ->
         complete_provider_tool(state, event, record_tool_terminal(tool, event))
@@ -6839,6 +6849,71 @@ defmodule MingaAgent.Session do
     else
       %{state | transcript: transcript}
       |> broadcast({:tool_update, event.tool_call_id, event.name, event.partial_result})
+    end
+  end
+
+  # The wait is the call's partial result, which the user sees; the model sees only the final result
+  # (ADR-0012, decisions 4 and 13). The task shows it as waiting for you.
+  @spec handle_tool_waiting_for_save(Event.ToolWaitingForSave.t(), state()) :: state()
+  defp handle_tool_waiting_for_save(%Event.ToolWaitingForSave{} = event, state) do
+    case Transcript.current_tool_call(state.transcript, event.tool_call_id) do
+      %ToolCall{status: :running} ->
+        update = %Event.ToolUpdate{
+          tool_call_id: event.tool_call_id,
+          name: event.name,
+          partial_result: "Waiting for you to save #{event.path}"
+        }
+
+        waits = Map.put(state.save_waits, event.tool_call_id, {event.buffer, event.path})
+
+        %{handle_tool_update(update, state) | save_waits: waits}
+        |> broadcast({:tool_waiting_for_save, event.tool_call_id, event.path})
+
+      _ended_or_unknown ->
+        state
+    end
+  end
+
+  # A stop drops the turn's edits that wait for the user to save at once, without waiting on the save
+  # (ADR-0012, decision 12). A dropped edit was never made, so its call says so instead of an uncertain outcome.
+  # An edit the buffer already wrote is not dropped, and keeps the outcome the interruption leaves.
+  @spec stop_save_waits(state()) :: state()
+  defp stop_save_waits(%{save_waits: waits} = state) when map_size(waits) == 0, do: state
+
+  defp stop_save_waits(state) do
+    dropped =
+      state.save_waits
+      |> Enum.map(fn {_id, {buffer, _path}} -> buffer end)
+      |> Enum.uniq()
+      |> Enum.flat_map(&drop_save_waits(&1, state.session_id))
+
+    state.save_waits
+    |> Map.take(dropped)
+    |> Enum.reduce(%{state | save_waits: %{}}, fn {id, {_buffer, path}}, state ->
+      stop_waiting_tool(
+        state,
+        id,
+        "Stopped while waiting for the user to save #{path}; the edit was not made."
+      )
+    end)
+  end
+
+  @spec drop_save_waits(pid(), String.t()) :: [String.t()]
+  defp drop_save_waits(buffer, task_id) do
+    Minga.Buffer.drop_minga_waits(buffer, task_id)
+  catch
+    # A buffer that stopped already refused its waits.
+    :exit, _reason -> []
+  end
+
+  @spec stop_waiting_tool(state(), String.t(), String.t()) :: state()
+  defp stop_waiting_tool(state, tool_call_id, text) do
+    transcript =
+      Transcript.update_tool_call(state.transcript, tool_call_id, &ToolCall.stop(&1, text))
+
+    case Continuation.stop_waiting_tool(state.continuation, tool_call_id, text) do
+      {:ok, continuation} -> %{state | transcript: transcript, continuation: continuation}
+      {:error, _reason} -> %{state | transcript: transcript}
     end
   end
 
