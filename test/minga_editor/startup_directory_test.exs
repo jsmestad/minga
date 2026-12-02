@@ -41,13 +41,12 @@ defmodule MingaEditor.StartupDirectoryTest do
     assert picker_state(editor) == nil
   end
 
-  test "retired startup choices each get one line in *Messages*" do
-    assert [editor_note, context_note, view_note] =
-             Startup.retired_startup_notes(["--editor", "--no-context"], :agent)
+  test "each ignored startup flag gets one line in *Messages*" do
+    assert [editor_note, context_note] =
+             Startup.retired_startup_notes(["--editor", "--no-context"])
 
     assert editor_note =~ "--editor is no longer needed"
     assert context_note =~ "--no-context is no longer needed"
-    assert view_note =~ ":startup_view no longer changes where Minga starts"
-    assert Startup.retired_startup_notes([], :editor) == []
+    assert Startup.retired_startup_notes([]) == []
   end
 end

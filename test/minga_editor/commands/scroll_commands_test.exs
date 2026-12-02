@@ -204,7 +204,7 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
       assert centered_row == cursor_visual_row
     end
 
-    test "clamps wrapped eof rows to the final visual row span" do
+    test "centers the last wrapped row past the end of the file, like Neovim" do
       state =
         TestHelpers.base_state(
           content: "head\n" <> String.duplicate("a", 600),
@@ -236,16 +236,15 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
           MingaEditor.Session.State.active_window_struct(state.workspace).viewport
         )
 
-      expected_top_offset = head_rows + max(eof_visual_rows - visible, 0)
-
       BufferProcess.move_to(buffer, {1, Enum.at(eof_entry, -1).byte_offset})
 
       state = Movement.execute(state, :scroll_center)
       win = MingaEditor.Session.State.active_window_struct(state.workspace)
-      bottom_row = win.viewport.top + win.viewport.visual_row_offset + visible - 1
 
-      assert win.viewport.top + win.viewport.visual_row_offset == expected_top_offset
-      assert bottom_row == head_rows + eof_visual_rows - 1
+      # The last row sits on the centre row, with the rows below it past the end of the file.
+      assert win.viewport.top == 1
+      assert head_rows == 1
+      assert win.viewport.visual_row_offset + div(visible, 2) == eof_visual_rows - 1
     end
   end
 
@@ -263,10 +262,9 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
 
       state = Movement.execute(state, :scroll_cursor_top)
       win = MingaEditor.Session.State.active_window_struct(state.workspace)
-      visible = MingaEditor.Viewport.content_rows(win.viewport)
-      expected = min(cursor_visual_row, max(total_visual_rows - visible, 0))
-
-      assert win.viewport.top + win.viewport.visual_row_offset == expected
+      # Like Neovim, zt brings the cursor's row to the top even near the end of the file.
+      assert total_visual_rows > cursor_visual_row
+      assert win.viewport.top + win.viewport.visual_row_offset == cursor_visual_row
     end
   end
 

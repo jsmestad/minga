@@ -4,12 +4,12 @@ defmodule Minga.FaceTest do
   alias Minga.Core.Face
 
   describe "default/0" do
-    test "returns a fully populated face with no nil fields" do
+    test "uses the underlying surface for its background" do
       d = Face.default()
       assert d.name == "default"
       assert d.inherit == nil
       assert d.fg == 0xBBC2CF
-      assert d.bg == 0x282C34
+      assert d.bg == nil
       assert d.bold == false
       assert d.italic == false
       assert d.underline == false
@@ -80,7 +80,7 @@ defmodule Minga.FaceTest do
   end
 
   describe "resolve/2" do
-    test "face with all fields set is returned as-is" do
+    test "the default face is returned as-is" do
       face = Face.default()
       resolved = Face.resolve(face, fn _ -> nil end)
       assert resolved.fg == face.fg
@@ -88,7 +88,7 @@ defmodule Minga.FaceTest do
     end
 
     test "nil fields inherit from parent" do
-      parent = %Face{Face.default() | name: "keyword", fg: 0xC678DD, bold: true}
+      parent = %Face{Face.default() | name: "keyword", fg: 0xC678DD, bg: 0x414559, bold: true}
 
       child = %Face{
         name: "keyword.function",
@@ -105,7 +105,10 @@ defmodule Minga.FaceTest do
       assert resolved.fg == 0xFF0000
       assert resolved.bold == true
       assert resolved.italic == false
-      assert resolved.bg == 0x282C34
+      assert resolved.bg == 0x414559
+
+      child_with_only_bg_unset = %{resolved | bg: nil}
+      assert Face.resolve(child_with_only_bg_unset, lookup).bg == 0x414559
     end
 
     test "multi-level inheritance" do

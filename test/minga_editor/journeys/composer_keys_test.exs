@@ -424,8 +424,11 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     await_prompt(ctx, "")
   end
 
+  # A recalled or reloaded draft gets a new composer buffer, and the editor stops the old one after it installs the
+  # new one. A poll that read the editor state just before that swap can find its buffer already stopped, so it
+  # counts as not yet and the next poll reads the replacement.
   defp await_prompt(ctx, expected) do
-    wait_until(ctx, fn _state -> prompt(ctx) == expected end,
+    wait_until(ctx, fn state -> polled_prompt(state) == expected end,
       max_attempts: 200,
       message: "expected the composer to read #{inspect(expected)}"
     )
@@ -498,6 +501,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
 
   defp prompt(ctx),
     do: MingaEditor.Agent.PromptBuffer.input_text(editor_state(ctx).workspace.agent_ui)
+
+  defp polled_prompt(state) do
+    MingaEditor.Agent.PromptBuffer.input_text(state.workspace.agent_ui)
+  catch
+    :exit, {reason, {GenServer, :call, _}} when reason in [:noproc, :normal] -> :replaced
+  end
 
   defp user_messages(session) do
     for {:user, text} <- Session.messages(session), do: text

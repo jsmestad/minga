@@ -20,6 +20,8 @@ defmodule Minga.Services.Independent do
       ├── Minga.Diagnostics              ETS-backed diagnostics store
       ├── Minga.Search.IndexOwner        Source-owned current GUI search indexes
       ├── Minga.Session.EventRecorder            Persistent editor event log (SQLite via exqlite)
+      ├── Minga.Session.ReviewIndex.Registry     Registry(:unique) of per-project review indexes
+      ├── Minga.Session.ReviewIndex.Supervisor   DynamicSupervisor for Minga.Session.ReviewIndex processes
       ├── MingaAgent.EventLog                    Persistent agent session event log
       ├── MingaAgent.StagedDraftKeeper.Scope     :pg scope of live staged views
       ├── MingaAgent.StagedDraftKeeper           Durable staged agent edits (survive restarts)
@@ -64,6 +66,14 @@ defmodule Minga.Services.Independent do
       StartupTimer.timed_child_spec(:ind_diagnostics, Minga.Diagnostics),
       StartupTimer.timed_child_spec(:ind_search_index, Minga.Search.IndexOwner),
       StartupTimer.timed_child_spec(:ind_event_recorder, Minga.Session.EventRecorder),
+      StartupTimer.timed_child_spec(
+        :ind_review_index_reg,
+        {Registry, keys: :unique, name: Minga.Session.ReviewIndex.Registry}
+      ),
+      StartupTimer.timed_child_spec(
+        :ind_review_index_sup,
+        {DynamicSupervisor, name: Minga.Session.ReviewIndex.Supervisor, strategy: :one_for_one}
+      ),
       StartupTimer.timed_child_spec(:ind_agent_event_log, MingaAgent.EventLog),
       # Live changesets announce their staged views in this :pg scope; it
       # outlives a keeper crash so the restarted keeper can adopt them, and

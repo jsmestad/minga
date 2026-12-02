@@ -38,6 +38,16 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
 
   def show(state, _popup), do: state
 
+  @doc "Holds a hover with no content yet, undrawn, unless a higher interactive surface owns input."
+  @spec await(EditorState.t(), HoverPopup.t()) :: EditorState.t()
+  def await(
+        %{shell_runtime: %{state: %ShellState{modal: :none, whichkey: %{node: nil}}}} = state,
+        %HoverPopup{} = popup
+      ),
+      do: update_shell_state(state, &ShellState.await_hover(&1, popup))
+
+  def await(state, _popup), do: state
+
   @doc "Focuses the active hover popup and suppresses lower signature help."
   @spec focus(EditorState.t()) :: EditorState.t()
   def focus(%{shell_runtime: %{state: %ShellState{}}} = state) do

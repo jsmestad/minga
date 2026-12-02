@@ -55,13 +55,14 @@ defmodule MingaEditor.UI.Face.RegistryTest do
   end
 
   describe "from_theme/1" do
-    test "uses editor fg/bg for default face" do
+    test "default and foreground-only syntax faces let the surface background show through" do
       theme = Theme.get!(:doom_one)
       reg = Registry.from_theme(theme)
 
       default = Registry.resolve(reg, "default")
       assert default.fg == theme.editor.fg
-      assert default.bg == theme.editor.bg
+      assert default.bg == nil
+      assert Registry.resolve(reg, "keyword").bg == nil
     end
 
     test "all syntax entries become resolvable faces" do

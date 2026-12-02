@@ -46,6 +46,7 @@ defmodule Minga.Config.Options do
           | :autopair_block
           | :scroll_margin
           | :scroll_lines
+          | :hover_delay_ms
           | :theme
           | :indent_with
           | :indent_guides
@@ -78,7 +79,6 @@ defmodule Minga.Config.Options do
           | :agent_session_retention_days
           | :agent_session_idle_timeout_ms
           | :agent_panel_split
-          | :startup_view
           | :agent_auto_context
           | :agent_max_tokens
           | :agent_max_retries
@@ -238,6 +238,8 @@ defmodule Minga.Config.Options do
     {:scroll_margin, :non_neg_integer, 5,
      "Minimum number of context lines kept around the cursor while scrolling."},
     {:scroll_lines, :pos_integer, 3, "Number of lines moved for each wheel-scroll step."},
+    {:hover_delay_ms, :pos_integer, 300,
+     "Milliseconds the pointer rests on code before Minga offers a hover for it."},
     {:theme, :theme_atom, :catppuccin_frappe, "Active color theme."},
     {:indent_with, {:enum, [:spaces, :tabs]}, :spaces,
      "Whether indentation inserts spaces or tab characters."},
@@ -316,8 +318,6 @@ defmodule Minga.Config.Options do
      "Milliseconds before an idle detached agent session is reclaimed; 0 disables idle reclamation."},
     {:agent_panel_split, :pos_integer, 65,
      "Percentage of available width assigned to the agent panel."},
-    {:startup_view, {:enum, [:agent, :editor]}, :editor,
-     "Retired: Minga always starts in the editor, at the project. Kept so older configs load; setting it to :agent only adds a note to *Messages*."},
     {:agent_auto_context, :boolean, true,
      "Whether the active buffer is automatically included in agent context."},
     {:agent_max_tokens, :pos_integer, 16_384, "Maximum token budget sent to the agent provider."},

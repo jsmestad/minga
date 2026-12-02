@@ -58,6 +58,8 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | `SPC b W` | Open the warnings log |
 | `SPC b l` | Set the buffer's language |
 
+Help pages open below the current pane. Press `q`, `Esc`, or `SPC b d` in Help to return to the pane you opened it from.
+
 **Windows (`SPC w`)**
 
 | Keys | Action |
@@ -138,7 +140,7 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | Keys | Action |
 |------|--------|
 | `SPC a a` | Open the [tasks drawer](#in-the-tasks-drawer), or close it when it has the keyboard |
-| `SPC a v` | Open the agent view, or return from it to where you were |
+| `SPC a v` | Open the agent view, or return from it to where you were. From a file you opened in a conversation, return to that conversation and its unsent draft |
 | `SPC a i` | Inspect the latest batch of subagents beside its parent conversation |
 | `SPC a n` | New task: type its goal and it starts beside what you are doing |
 | `SPC a S n` | New, empty agent session in the conversation |

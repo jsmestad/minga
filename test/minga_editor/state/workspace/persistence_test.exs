@@ -458,7 +458,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
     assert :ok = Persistence.write(workspace, dir)
 
-    tab_bar = Startup.initial_tab_bar(nil, :editor, dir)
+    tab_bar = Startup.initial_tab_bar(nil, dir)
 
     assert %Workspace{
              label: "Persisted Agent",
@@ -518,7 +518,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     workspace = Workspace.new_agent(3, "Persisted Agent", nil, dir)
     assert :ok = Persistence.write(workspace, dir)
 
-    tab_bar = Startup.initial_tab_bar(nil, :editor, dir)
+    tab_bar = Startup.initial_tab_bar(nil, dir)
     agent_tab = Enum.find(tab_bar.tabs, &(&1.kind == :agent and &1.group_id == 3))
 
     assert %Tab{label: "Persisted Agent", payload: %TabAgent{session: nil}} = agent_tab

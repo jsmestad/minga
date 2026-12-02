@@ -10,9 +10,9 @@ Usage, from the repository root:
       macOS only. Builds PreviewHost and draws every macOS transcript in DIR/transcripts to DIR/renders
       (a PNG for people and an accessibility export that the comparison reads).
   python3 design/tools/storyboard/renders.py baseline [--ref REF] [--dest DIR] [--wait MINUTES]
-      Fetches the baseline for REF (default origin/main): the renders main's CI run recorded for REF's newest commit
-      that has them (the storyboard-baselines artifact, through `gh`). --wait keeps polling while main's CI run for
-      REF itself is still going. Writes DIR (default _build/storyboard-baseline).
+      Fetches the baseline for REF (default origin/main): the renders recorded for REF's newest commit that has them
+      (the storyboard-baselines artifact, through `gh`), by the merge queue's CI run of that commit or main's. --wait
+      keeps polling while such a run for REF itself is still going. Writes DIR (default _build/storyboard-baseline).
   python3 design/tools/storyboard/renders.py diff [--out DIR] [--baseline DIR] [--base REF] [--frontends tui,macos]
                                                   [--description FILE] [--check]
       Compares the renders with the baseline and lists the changed scenarios. With --description (a pull request
@@ -25,16 +25,17 @@ Usage, from the repository root:
       in rows and frontends in columns, and the journeys as frame strips.
   python3 design/tools/storyboard/renders.py record [--out DIR] [--baseline DIR] --dest DIR --commit SHA
                                                     [--frontends tui,macos]
-      Main's CI only. Writes this run's renders as the next baseline; a frontend the run did not draw keeps the
-      previous baseline's frames.
+      Main's and the merge queue's CI only. Writes this run's renders as the next baseline; a frontend the run did not
+      draw keeps the previous baseline's frames.
   python3 design/tools/storyboard/renders.py comment [--out DIR] --pr N --page URL --run-url URL
       Posts or updates the pull request's one Storyboard renders comment, which links the before-and-after page.
   python3 design/tools/storyboard/renders.py describe-merge-group --base SHA --head-ref REF --dest FILE
       Merge queue CI only. Writes the current descriptions of every pull request in the merge group, each under its own
       heading, so `diff --description FILE` judges the group by the same rules as a pull request.
 
-Baselines are never committed. Main's CI run records its renders as the storyboard-baselines artifact, and a pull
-request compares with the renders of its base commit. Boards are never a diff target.
+Baselines are never committed. The merge queue's CI run of a commit records its renders as the storyboard-baselines
+artifact before the commit lands on main (main's own run records a commit that bypassed the queue), and a pull request
+compares with the renders of its base commit. Boards are never a diff target.
 See docs/design/storyboard.md, "Renders and baselines". Python 3.12+, standard library only; `gh` for `baseline`.
 """
 
@@ -245,8 +246,10 @@ def run_native_tooltip(binary, jobs, env):
 # -- baselines ---------------------------------------------------------------
 #
 # A baseline is a directory of renders, one folder per scenario, with baseline.json naming the commit that drew them.
-# Main's CI run records its renders as the storyboard-baselines artifact; a pull request compares with the baseline of
-# its base commit. Before #4663 the baselines were committed in test/storyboard/baselines, so a base commit that still
+# The merge queue's CI run of a commit records its renders as the storyboard-baselines artifact, and so does main's run
+# of a commit that did not come through the queue; a pull request compares with the baseline of its base commit. A
+# merge group's commit is the exact commit main fast-forwards to, so its recording is main's. One whose group never
+# lands is never on main's first-parent history, which is the only history find_baseline searches. Before #4663 the baselines were committed in test/storyboard/baselines, so a base commit that still
 # has that folder is its own baseline.
 
 
@@ -325,13 +328,24 @@ def gh_api(path):
     return json.loads(result.stdout)
 
 
+MAIN_BRANCH = "main"
+QUEUE_BRANCH_PREFIX = "gh-readonly-queue/main/"
+
+
+def records_main(branch):
+    """Whether a run on this branch records main's renders: main itself, or the merge queue's branch for main."""
+    return branch == MAIN_BRANCH or (branch or "").startswith(QUEUE_BRANCH_PREFIX)
+
+
 def recorded_baselines(repo):
-    """Main's recorded baselines by commit. A pull request's run never records one, and a fork's branch is not main."""
+    """Recorded baselines by commit, from main's runs and the merge queue's. A pull request's run never records one,
+    and a fork's branch is neither."""
     found = {}
     data = gh_api(f"repos/{repo}/actions/artifacts?name={BASELINE_ARTIFACT}&per_page=100")
     for artifact in data.get("artifacts", []):
         run = artifact.get("workflow_run") or {}
-        if artifact.get("expired") or run.get("head_branch") != "main" or run.get("head_repository_id") != run.get("repository_id"):
+        if (artifact.get("expired") or not records_main(run.get("head_branch"))
+                or run.get("head_repository_id") != run.get("repository_id")):
             continue
         sha = run.get("head_sha")
         if sha not in found or artifact["created_at"] > found[sha]["created_at"]:
@@ -339,19 +353,25 @@ def recorded_baselines(repo):
     return found
 
 
-def main_runs(repo, sha):
-    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&event=push&branch=main&per_page=20")
-    return [run for run in data.get("workflow_runs", []) if run.get("name") == "CI"]
+def recording_runs(repo, sha):
+    """The CI runs that may record this commit's renders: main's push runs and the merge queue's runs of it."""
+    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
+    return [run for run in data.get("workflow_runs", [])
+            if run.get("name") == "CI" and run.get("head_sha") == sha
+            and ((run.get("event") == "push" and run.get("head_branch") == MAIN_BRANCH)
+                 or (run.get("event") == "merge_group" and records_main(run.get("head_branch"))))
+            and (run.get("head_repository") or {}).get("id") == (run.get("repository") or {}).get("id")]
 
 
 def ci_running(repo, sha):
-    """Whether main's CI run for this commit is still going, so its renders may still be recorded."""
-    return any(run.get("status") != "completed" for run in main_runs(repo, sha))
+    """Whether a CI run that may record this commit's renders is still going. Main's run of a commit the merge queue
+    tested skips the suite and finishes in minutes; the queue's run recorded the renders before the commit landed."""
+    return any(run.get("status") != "completed" for run in recording_runs(repo, sha))
 
 
 def recorded_for(repo, sha):
-    """The baseline main recorded for one commit, found through its runs: the artifact list holds only the newest."""
-    for run in main_runs(repo, sha):
+    """The baseline recorded for one commit, found through its runs: the artifact list holds only the newest."""
+    for run in recording_runs(repo, sha):
         data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
         for artifact in data.get("artifacts", []):
             if not artifact.get("expired"):
@@ -386,7 +406,7 @@ def download_baseline(repo, artifact, dest):
 
 def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monotonic):
     """The newest baseline on ref's first-parent history: main's recorded renders, or the committed folder of a commit
-    from before #4663. With a wait, keeps polling while main's CI run for ref itself has not recorded yet."""
+    from before #4663. With a wait, keeps polling while a CI run for ref itself has not recorded yet."""
     commits = (git("rev-list", "--first-parent", "--max-count=200", ref) or "").split()
     if not commits:
         raise Failure(f"unknown revision {ref}")
@@ -396,7 +416,7 @@ def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monoto
     recorded = recorded_baselines(repo)
     deadline = clock() + wait_seconds
     while base not in recorded and clock() < deadline and ci_running(repo, base):
-        print(f"waiting for main's CI run of {base[:12]} to record its renders", flush=True)
+        print(f"waiting for the CI run of {base[:12]} to record its renders", flush=True)
         sleep(30)
         recorded = recorded_baselines(repo)
     if base not in recorded:
@@ -1122,7 +1142,7 @@ def main(argv=None):
     fetch.add_argument("--ref", default="main", help="the commit whose baseline to fetch (default main)")
     fetch.add_argument("--dest", type=Path, default=DEFAULT_BASELINE)
     fetch.add_argument("--wait", type=int, default=0, metavar="MINUTES",
-                       help="poll this long while main's CI run for REF has not recorded its renders yet")
+                       help="poll this long while a CI run for REF has not recorded its renders yet")
     fetch.add_argument("--repo", default=DEFAULT_REPO)
     fetch.add_argument("--github-output", default=None)
     diff = add("diff")
