@@ -1462,7 +1462,8 @@ jobs:
           native_valid = decisions.get("native_detection") == "success"
           no_swift = native_valid and decisions.get("swift") == "false"
           no_release = native_valid and decisions.get("release") == "false"
-          no_tla = native_valid and decisions.get("tla_models") == ""
+          # GitHub leaves an empty job output out of `needs`, so a missing `tla_models` means no model was affected.
+          no_tla = native_valid and decisions.get("tla_models", "") == ""
           skippable = {
               "chrome-preview-gate": not reviewed_change,
               "swift-tests": no_swift,
