@@ -607,11 +607,20 @@ jobs:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     outputs:
       macos_selected: ${{ steps.macos-selection.outputs.required }}
+      baseline_artifact_id: ${{ steps.baseline.outputs.artifact-id }}
+      baseline_artifact_digest: ${{ steps.baseline.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           # The render diff compares with main's renders for the base revision and judges base...HEAD.
           fetch-depth: 0
+
+      - name: Resolve a compatible baseline for this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
+            --ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}" --require-compatible
 
       - uses: erlef/setup-beam@v1
         with:
@@ -635,15 +644,6 @@ jobs:
       - name: Run the storyboard suite, record transcripts, and draw the TUI frames
         run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
 
-      # The newest renders main has recorded on the base revision's history. Never waits: if main has not recorded the
-      # base revision yet and changed a UI path since the one it uses, macOS draws to be safe.
-      - name: Fetch main's renders for the base revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
-            --ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}"
-
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
       # a macOS transcript differs from the one main's renders were drawn from, or a macOS-only input changed.
       - name: Diff the TUI frames against main's renders
@@ -666,6 +666,15 @@ jobs:
           else
             echo 'required=false' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Pin the baseline used to select native replay
+        id: baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-comparison-baseline-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload transcripts and TUI frames
         uses: actions/upload-artifact@v4
@@ -764,8 +773,7 @@ jobs:
     needs: [queue-tested, changes, storyboard, storyboard-macos]
     if: ${{ !cancelled() && needs.queue-tested.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    # The run that recorded the base revision (the merge queue's or main's) usually finished first; the wait covers the rest.
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -815,8 +823,12 @@ jobs:
           name: storyboard-macos
           path: ${{ runner.temp }}/storyboard/renders
 
-      - name: Fetch main's renders for the base revision
-        run: python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" --ref "$BASE_SHA" --wait 45
+      - name: Verify the pinned baseline used to select native replay
+        env:
+          BASELINE_ID: ${{ needs.storyboard.outputs.baseline_artifact_id }}
+          BASELINE_DIGEST: ${{ needs.storyboard.outputs.baseline_artifact_digest }}
+        run: |
+          python3 design/tools/storyboard/renders.py pinned-baseline --ref "$BASE_SHA" --dest "$RUNNER_TEMP/baseline" --artifact-id "$BASELINE_ID" --digest "$BASELINE_DIGEST"
 
       # The current description, not the one in the event payload, so rerunning this job picks up an edit.
       - name: Read the pull request description
