@@ -213,6 +213,12 @@ defmodule Minga.Buffer.State do
     %{state | save_state: SaveState.mark_saved(state.save_state, metadata, content)}
   end
 
+  @doc "Records the current version as the save point of a file that was deleted."
+  @spec mark_deleted(t()) :: t()
+  def mark_deleted(%__MODULE__{} = state) do
+    %{state | save_state: SaveState.mark_deleted(state.save_state)}
+  end
+
   @doc "Accepts replacement content as a new saved baseline and advances the mutation version once."
   @spec accept_saved_content(t(), SaveState.metadata(), String.t()) :: t()
   def accept_saved_content(%__MODULE__{} = state, metadata, content) do

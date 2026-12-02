@@ -1,7 +1,6 @@
 defmodule MingaEditor.Agent.ApprovedEditKeysTest do
   @moduledoc """
-  After an approved agent edit, the editor keeps handling keys and the terminal
-  command line stays visible below the compact Agent context overlay (#3786).
+  After an approved agent edit, the editor keeps handling keys (#3786).
   """
   use Minga.Test.EditorCase, async: true
 
@@ -10,8 +9,6 @@ defmodule MingaEditor.Agent.ApprovedEditKeysTest do
   alias MingaAgent.InferenceRouteRegistry
   alias MingaAgent.Session
   alias MingaAgent.Test.FixtureInferenceRoute
-  alias MingaEditor.Layout
-  alias MingaEditor.Layout.SurfaceRegistry
   alias MingaEditor.Shell.Runtime
 
   @moduletag :tmp_dir
@@ -80,14 +77,12 @@ defmodule MingaEditor.Agent.ApprovedEditKeysTest do
   test "keys keep dispatching after an approved edit turn", %{ctx: ctx} do
     session = run_approved_edit_turn(ctx)
 
-    # Back on the file, the compact Agent context overlay reports the turn's activity.
+    # Return to the file while the Agent session is still running.
     state = send_keys_sync(ctx, "<SPC>av")
     assert Runtime.active_tab_kind(state.shell_runtime) == :file
-    assert :agent_context in Enum.map(SurfaceRegistry.placements(state), & &1.surface_id)
 
-    state = send_keys_sync(ctx, "<Esc>:")
+    send_keys_sync(ctx, "<Esc>:")
     assert editor_mode(ctx) == :command
-    assert_command_line_visible(state)
 
     send_keys_sync(ctx, "<Esc>")
     assert editor_mode(ctx) == :normal
@@ -120,23 +115,6 @@ defmodule MingaEditor.Agent.ApprovedEditKeysTest do
     send_keys_sync(ctx, "<Esc>y")
     assert_receive {:agent_event, ^session, {:status_changed, :idle}}, @event_timeout
     session
-  end
-
-  # No footer-band overlay may cover the status row or the command line row.
-  defp assert_command_line_visible(state) do
-    layout = Layout.get(state)
-    {minibuffer_row, _col, _width, _height} = layout.minibuffer
-    {area_row, _col, _width, area_height} = layout.editor_area
-    status_row = area_row + area_height
-
-    for %{surface_id: surface_id} <- SurfaceRegistry.placements(state),
-        surface_id in [:agent_context, :notifications, :float_popup, :observatory] do
-      refute SurfaceRegistry.within?(state, surface_id, minibuffer_row, 0),
-             "#{surface_id} covers the command line"
-
-      refute SurfaceRegistry.within?(state, surface_id, status_row, 0),
-             "#{surface_id} covers the status row"
-    end
   end
 
   # Answers the read with an edit that carries the read's full-source revision.

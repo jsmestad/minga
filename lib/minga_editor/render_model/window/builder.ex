@@ -459,6 +459,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       text_presentation_id: text_presentation.presentation_id,
       content_kind: content_kind,
       accessibility_label: accessibility_label(snapshot),
+      file_identity: file_identity(state, buffer, scroll),
       accessibility_generation: window.accessibility_generation,
       accessibility_cursor: accessibility_cursor,
       accessibility_selection_ranges: accessibility_selection_ranges,
@@ -635,6 +636,24 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       previous,
       Map.merge(input, %{resident_build: resident, resident_result: result})
     )
+  end
+
+  @spec file_identity(state(), pid(), WindowScroll.t()) :: RenderWindow.file_identity() | nil
+  defp file_identity(state, buffer, scroll) do
+    case state.workspace.file_identities[buffer] do
+      %{basename: basename, directory: directory, qualifier: qualifier} ->
+        %{
+          basename: basename,
+          directory: directory,
+          qualifier: qualifier,
+          focused: scroll.is_active,
+          modified: scroll.snapshot.dirty,
+          label_visible: Map.has_key?(scroll.win_layout, :file_label)
+        }
+
+      nil ->
+        nil
+    end
   end
 
   @spec accessibility_label(Minga.Buffer.RenderSnapshot.t()) :: String.t()
@@ -3792,7 +3811,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       clip_rect: text_rect,
       viewport: viewport_summary(scroll, text_width, mode),
       gutter_metrics: metrics,
-      hit_regions: hit_regions(state, scroll.window.id, text_rect, gutter_rect, metrics)
+      hit_regions: hit_regions(state, scroll, text_rect, gutter_rect, metrics)
     }
   end
 
@@ -3882,17 +3901,34 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   @spec hit_regions(
           state(),
-          non_neg_integer(),
+          WindowScroll.t(),
           PaneGeometry.rect(),
           PaneGeometry.rect(),
           GutterMetrics.t()
         ) :: [HitRegion.t()]
-  defp hit_regions(state, window_id, text_rect, gutter_rect, %GutterMetrics{} = metrics) do
+  defp hit_regions(state, scroll, text_rect, gutter_rect, %GutterMetrics{} = metrics) do
+    window_id = scroll.window.id
+
     [text_hit_region(window_id, text_rect)] ++
       gutter_hit_regions(window_id, gutter_rect, metrics) ++
+      file_label_hit_regions(scroll.win_layout, window_id) ++
       status_bar_hit_regions(state, window_id) ++
       divider_hit_regions(state, window_id)
   end
+
+  @spec file_label_hit_regions(Layout.window_layout(), non_neg_integer()) :: [HitRegion.t()]
+  defp file_label_hit_regions(%{file_label: rect}, window_id) do
+    [
+      %HitRegion{
+        kind: :file_label,
+        rect: rect,
+        window_id: window_id,
+        target: %{window_id: window_id}
+      }
+    ]
+  end
+
+  defp file_label_hit_regions(_layout, _window_id), do: []
 
   @spec text_hit_region(non_neg_integer(), PaneGeometry.rect()) :: HitRegion.t()
   defp text_hit_region(window_id, rect) do
@@ -3963,7 +3999,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       end
 
     horizontals =
-      Enum.map(layout.horizontal_separators, fn {row, col, width, _filename} ->
+      Enum.map(layout.horizontal_separators, fn {row, col, width} ->
         {row, col, width, 1}
       end)
 

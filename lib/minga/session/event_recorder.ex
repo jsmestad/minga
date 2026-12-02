@@ -482,8 +482,8 @@ defmodule Minga.Session.EventRecorder do
 
   @spec extract_event_data(Events.topic(), Events.payload()) ::
           {String.t(), EventRecord.scope(), map()}
-  defp extract_event_data(:buffer_saved, %Events.BufferEvent{path: path}) do
-    {"user", {:buffer, path}, %{"path" => path}}
+  defp extract_event_data(:buffer_saved, %Events.BufferEvent{path: path, author: author}) do
+    {saved_by(author), {:buffer, path}, %{"path" => path}}
   end
 
   defp extract_event_data(:buffer_opened, %Events.BufferEvent{path: path}) do
@@ -532,4 +532,10 @@ defmodule Minga.Session.EventRecorder do
   defp extract_event_data(topic, _payload) do
     {"unknown", :global, %{"topic" => Atom.to_string(topic)}}
   end
+
+  # Who wrote a saved file: you, or Minga (with its task and step when it has one).
+  @spec saved_by(Events.BufferEvent.author()) :: String.t()
+  defp saved_by(:you), do: "user"
+  defp saved_by(:minga), do: "minga"
+  defp saved_by(key), do: EventRecord.encode_source(key)
 end

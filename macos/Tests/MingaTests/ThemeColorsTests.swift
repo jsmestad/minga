@@ -149,17 +149,6 @@ struct ThemeColorsSlotMappingTests {
     @Test("Slot 0x26 maps to popupDescFg")
     @MainActor func popupDescFg() { #expect(applySlot(GUI_COLOR_POPUP_DESC_FG).popupDescFg == expectedColor()) }
 
-    // MARK: - Breadcrumb slots
-
-    @Test("Slot 0x27 maps to breadcrumbBg")
-    @MainActor func breadcrumbBg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_BG).breadcrumbBg == expectedColor()) }
-
-    @Test("Slot 0x28 maps to breadcrumbFg")
-    @MainActor func breadcrumbFg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_FG).breadcrumbFg == expectedColor()) }
-
-    @Test("Slot 0x29 maps to breadcrumbSeparatorFg")
-    @MainActor func breadcrumbSepFg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_SEPARATOR_FG).breadcrumbSeparatorFg == expectedColor()) }
-
     // MARK: - Modeline / status bar slots
 
     @Test("Slot 0x30 maps to modelineBarBg")
@@ -312,19 +301,6 @@ struct ThemeColorsSlotMappingTests {
         #expect(theme.stateColor(SpineState.needsYou) == theme.roleColor(ColorRole.needsYou))
         #expect(theme.stateColor(SpineState.working) == theme.roleColor(ColorRole.minga))
         #expect(theme.stateColor(SpineState.needsYou) != theme.stateColor(SpineState.working))
-    }
-
-    @Test("Context-card statuses show design token state words and roles")
-    func cardStatusTokens() {
-        #expect(CardStatus.needsYou.label == SpineState.needsYou.word)
-        #expect(CardStatus.errored.label == SpineState.failed.word)
-        #expect(CardStatus.stopped.label == SpineState.stopped.word)
-        #expect(CardStatus.stopped.role == SpineState.stopped.role)
-        #expect(CardStatus.done.role == SpineState.done.role)
-        #expect(CardStatus.iterating.spineState == .working)
-        #expect(CardStatus.iterating.label == SpineState.working.word)
-        #expect(CardStatus.idle.spineState == nil)
-        #expect(CardStatus.idle.role == .waiting)
     }
 
     // MARK: - Batch application

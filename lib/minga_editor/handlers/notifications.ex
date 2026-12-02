@@ -5,13 +5,83 @@ defmodule MingaEditor.Handlers.Notifications do
   Changes when: notification presentation, scheduling, or lifecycle logic changes.
   """
 
+  alias Minga.Config.LoadFailure
+  alias Minga.Events.LspStatusEvent
+  alias Minga.Keymap
+  alias Minga.Keymap.{Bindings, Defaults}
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Feedback
   alias MingaEditor.UI.Notification
 
   @conversation_read_only_id "agent:conversation_read_only"
 
   @typedoc "Editor state (same as `MingaEditor.state()`)."
   @type state :: EditorState.t()
+
+  @doc "Publishes recovery for the exact failed global config, or retires it after a successful load."
+  @spec report_config_load(state(), LoadFailure.t() | nil) :: state()
+  def report_config_load(%EditorState{} = state, nil),
+    do: %{state | feedback: Feedback.report_config_load(state.feedback, nil)}
+
+  def report_config_load(%EditorState{} = state, %LoadFailure{} = failure) do
+    id = "config:load:#{System.unique_integer([:positive, :monotonic])}"
+    state = %{state | feedback: Feedback.report_config_load(state.feedback, {failure, id})}
+
+    put_notification(
+      state,
+      Notification.new(
+        id: id,
+        level: :error,
+        title: "Config failed to load",
+        body: config_failure_body(failure),
+        actions: [
+          recovery_action(state, "open_config", "Open config", :open_config),
+          recovery_action(state, "reload_config", "Reload", :reload_config)
+        ]
+      )
+    )
+  end
+
+  @doc "Publishes or retires the recovery offer for a language server on its own project root."
+  @spec report_lsp_status(state(), LspStatusEvent.t()) :: state()
+  def report_lsp_status(state, %LspStatusEvent{
+        name: name,
+        status: :crashed,
+        uri: "file://" <> root = uri
+      }) do
+    id = "lsp:failure:#{System.unique_integer([:positive, :monotonic])}"
+    key = {name, root}
+    feedback = Feedback.report_lsp_notice(state.feedback, {name, uri}, id)
+    restart = recovery_action(state, "restart", "Restart", :lsp_restart)
+
+    put_notification(
+      %{state | feedback: feedback},
+      Notification.new(
+        id: id,
+        level: :error,
+        title: "#{name} failed",
+        body: "Editing continues. #{name} is not checking #{Path.basename(root)}.",
+        actions: [
+          %{restart | dispatch: {:command, {:lsp_recover, key}}},
+          recovery_action(state, "details", "Details", :lsp_info),
+          recovery_action(state, "tools", "Manage tools", :tool_manage)
+        ]
+      )
+    )
+  end
+
+  def report_lsp_status(state, %LspStatusEvent{status: :ready, reconciliation_ref: ref} = event)
+      when is_reference(ref),
+      do: retire_lsp_notice(state, event)
+
+  def report_lsp_status(state, %LspStatusEvent{status: :stopped} = event),
+    do: retire_lsp_notice(state, event)
+
+  def report_lsp_status(state, %LspStatusEvent{}), do: state
+
+  @spec retire_lsp_notice(state(), LspStatusEvent.t()) :: state()
+  defp retire_lsp_notice(state, %LspStatusEvent{name: name, uri: uri}),
+    do: %{state | feedback: Feedback.report_lsp_notice(state.feedback, {name, uri}, nil)}
 
   @doc false
   @spec update_test_notification(state(), non_neg_integer()) :: state()
@@ -181,6 +251,30 @@ defmodule MingaEditor.Handlers.Notifications do
   defp agent_edits_notification_id(workspace_id), do: "agent:unpublished_edits:#{workspace_id}"
 
   # ── Private helpers ──────────────────────────────────────────────────
+
+  @spec config_failure_body(LoadFailure.t()) :: String.t()
+  defp config_failure_body(%LoadFailure{path: path, line: line, detail: detail}) do
+    location = if line, do: "#{Path.basename(path)}:#{line}", else: Path.basename(path)
+
+    "#{location}: #{detail}"
+  end
+
+  @spec recovery_action(state(), String.t(), String.t(), atom()) :: map()
+  defp recovery_action(state, id, label, command) do
+    %{editing_model: model, keymap_server: keymap, options_server: options} = state.interaction
+
+    label =
+      if model == :cua and Minga.Config.Options.get(options, :space_leader) == :off do
+        label
+      else
+        case Keymap.leader_keys_for(keymap, command) do
+          nil -> label
+          keys -> "#{label} · #{Bindings.format_sequence([Defaults.leader_key() | keys])}"
+        end
+      end
+
+    %{id: id, label: label, dispatch: {:command, command}}
+  end
 
   @spec put_notification(state(), Notification.t()) :: state()
   defp put_notification(state, %Notification{} = notification) do

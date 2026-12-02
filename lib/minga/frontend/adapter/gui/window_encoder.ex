@@ -118,6 +118,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_wc_row_splices 0x0B
   @section_wc_accessibility 0x0C
   @section_wc_hidden_rows 0x0D
+  @section_wc_file_identity 0x0E
 
   @section_gutter_window 0x01
   @section_gutter_config 0x02
@@ -139,6 +140,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
           annotation_bytes: non_neg_integer(),
           metadata_bytes: non_neg_integer()
         }
+
+  @typep file_identity_update :: :if_present | :retain | :replace
 
   @doc """
   Encodes a `RenderWindow` into the 0x80 wire format (len32 sectioned).
@@ -204,23 +207,32 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   end
 
   @doc "Encodes a retained viewport delta with ordered ref-or-full row entries."
-  @spec encode_viewport_delta(RenderWindow.t(), %{non_neg_integer() => non_neg_integer()}) ::
-          {binary(), boolean()}
-  def encode_viewport_delta(%RenderWindow{} = window, previous_hashes)
+  @spec encode_viewport_delta(
+          RenderWindow.t(),
+          %{non_neg_integer() => non_neg_integer()},
+          file_identity_update()
+        ) :: {binary(), boolean()}
+  def encode_viewport_delta(%RenderWindow{} = window, previous_hashes, identity \\ :if_present)
       when is_map(previous_hashes) do
-    encode_rows_snapshot_delta(@op_gui_window_viewport_delta, window, previous_hashes)
+    encode_rows_snapshot_delta(@op_gui_window_viewport_delta, window, previous_hashes, identity)
   end
 
   @doc "Encodes a validated A2 row-splice plan using retained refs where hashes match."
   @spec encode_rows_delta(
           RenderWindow.t(),
           RowDelta.t(),
-          %{non_neg_integer() => non_neg_integer()}
+          %{non_neg_integer() => non_neg_integer()},
+          file_identity_update()
         ) :: {binary(), boolean()}
-  def encode_rows_delta(%RenderWindow{} = window, %RowDelta{} = delta, previous_hashes)
+  def encode_rows_delta(
+        %RenderWindow{} = window,
+        %RowDelta{} = delta,
+        previous_hashes,
+        identity \\ :if_present
+      )
       when is_map(previous_hashes) do
     :ok = validate_row_delta!(delta)
-    encode_row_splices_delta(window, delta, previous_hashes)
+    encode_row_splices_delta(window, delta, previous_hashes, identity)
   end
 
   @doc "Encodes per-frame window metadata that the GUI clears and rebuilds every batch."
@@ -530,6 +542,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
     accessibility = accessibility_sections(sw, command)
     hidden_rows = hidden_rows_sections(sw, command)
+    file_identity = file_identity_sections(sw, :if_present, command)
 
     sections =
       [header_section, rows_section | overlay.sections] ++
@@ -537,7 +550,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         overlay.cursorline ++
         overlay.scroll_presentation ++
         accessibility ++
-        hidden_rows
+        hidden_rows ++
+        file_identity
 
     sections_payload =
       command
@@ -563,15 +577,20 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       metadata_bytes:
         6 + byte_size(header_section) + IO.iodata_length(overlay.geometry) +
           IO.iodata_length(overlay.cursorline) + IO.iodata_length(overlay.scroll_presentation) +
-          IO.iodata_length(accessibility) + IO.iodata_length(hidden_rows)
+          IO.iodata_length(accessibility) + IO.iodata_length(hidden_rows) +
+          IO.iodata_length(file_identity)
     }
 
     {binary, metrics}
   end
 
-  @spec encode_rows_snapshot_delta(non_neg_integer(), RenderWindow.t(), map()) ::
-          {binary(), boolean()}
-  defp encode_rows_snapshot_delta(opcode, %RenderWindow{} = sw, previous_hashes) do
+  @spec encode_rows_snapshot_delta(
+          non_neg_integer(),
+          RenderWindow.t(),
+          map(),
+          file_identity_update()
+        ) :: {binary(), boolean()}
+  defp encode_rows_snapshot_delta(opcode, %RenderWindow{} = sw, previous_hashes, identity) do
     command = delta_command(opcode)
     {row_entries, has_refs?} = encode_delta_row_entries(sw.rows, previous_hashes, command)
 
@@ -582,7 +601,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       |> Writer.append(row_entries)
       |> Writer.finish()
 
-    sections = delta_sections(sw, @section_wc_rows, rows_payload, command)
+    sections = delta_sections(sw, @section_wc_rows, rows_payload, command, identity)
 
     binary =
       command
@@ -595,9 +614,14 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     {binary, has_refs?}
   end
 
-  @spec encode_row_splices_delta(RenderWindow.t(), RowDelta.t(), map()) ::
+  @spec encode_row_splices_delta(RenderWindow.t(), RowDelta.t(), map(), file_identity_update()) ::
           {binary(), boolean()}
-  defp encode_row_splices_delta(%RenderWindow{} = sw, %RowDelta{} = delta, previous_hashes) do
+  defp encode_row_splices_delta(
+         %RenderWindow{} = sw,
+         %RowDelta{} = delta,
+         previous_hashes,
+         identity
+       ) do
     command = :gui_window_rows_delta
 
     {splice_entries, has_refs?} =
@@ -626,7 +650,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       |> Writer.append(splice_entries)
       |> Writer.finish()
 
-    sections = delta_sections(sw, @section_wc_row_splices, splices_payload, command)
+    sections = delta_sections(sw, @section_wc_row_splices, splices_payload, command, identity)
 
     binary =
       command
@@ -652,8 +676,14 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   defp resident_row_flags(%RenderWindow{wrapped: true}), do: 0x08
   defp resident_row_flags(%RenderWindow{}), do: 0x04
 
-  @spec delta_sections(RenderWindow.t(), non_neg_integer(), binary(), atom()) :: [binary()]
-  defp delta_sections(%RenderWindow{} = sw, row_section_id, rows_payload, command) do
+  @spec delta_sections(
+          RenderWindow.t(),
+          non_neg_integer(),
+          binary(),
+          atom(),
+          file_identity_update()
+        ) :: [binary()]
+  defp delta_sections(%RenderWindow{} = sw, row_section_id, rows_payload, command, identity) do
     flags = if Map.get(sw, :cursor_visible, true), do: 0x01, else: 0x00
 
     header_payload =
@@ -686,7 +716,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       overlay.cursorline ++
       overlay.scroll_presentation ++
       accessibility ++
-      hidden_rows_sections(sw, command)
+      hidden_rows_sections(sw, command) ++
+      file_identity_sections(sw, identity, command)
   end
 
   # Section 0x0D: the store rows closed folds hide, only for an unwrapped resident store (header flag 0x04).
@@ -712,6 +743,33 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   end
 
   defp hidden_rows_sections(%RenderWindow{}, _command), do: []
+
+  @spec file_identity_sections(RenderWindow.t(), file_identity_update(), atom()) :: [binary()]
+  defp file_identity_sections(_window, :retain, _command), do: []
+  defp file_identity_sections(%RenderWindow{file_identity: nil}, :if_present, _command), do: []
+
+  # An omitted section retains identity in a delta, so clearing a previous identity is explicit.
+  defp file_identity_sections(%RenderWindow{file_identity: nil}, :replace, command) do
+    [encode_section(command, @section_wc_file_identity, <<0, 0::16, 0::16, 0::16>>)]
+  end
+
+  defp file_identity_sections(%RenderWindow{file_identity: identity}, _update, command) do
+    flags =
+      if(identity.focused, do: 0x01, else: 0) |||
+        if(identity.modified, do: 0x02, else: 0) |||
+        if(identity.label_visible, do: 0x04, else: 0)
+
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint8(:file_identity_flags, flags)
+      |> Writer.string16(:file_identity_basename, identity.basename)
+      |> Writer.string16(:file_identity_directory, identity.directory)
+      |> Writer.string16(:file_identity_qualifier, identity.qualifier)
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_file_identity, payload)]
+  end
 
   @spec encode_hidden_range(RenderWindow.hidden_range(), atom()) :: binary()
   defp encode_hidden_range({start_row, row_count}, command) do
@@ -1011,6 +1069,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   defp encode_hit_kind(:modeline), do: 4
   defp encode_hit_kind(:divider), do: 5
   defp encode_hit_kind(:status_bar), do: 6
+  defp encode_hit_kind(:file_label), do: 7
 
   @doc """
   Returns the opcode constant for gui_window_content.

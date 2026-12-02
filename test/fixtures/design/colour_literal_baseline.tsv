@@ -23,9 +23,6 @@ macos/Sources/Renderer/WindowContentRenderer.swift	let color = NSColor(red: r, g
 macos/Sources/Views/Agent/AgentApprovalCard.swift	return Color.green.opacity(0.75)
 macos/Sources/Views/Agent/AgentApprovalCard.swift	return Color.red.opacity(0.75)
 macos/Sources/Views/Agent/AgentApprovalCard.swift	RoundedRectangle(cornerRadius: Radius.lg).stroke(Color.orange.opacity(0.5), lineWidth: 1)
-macos/Sources/Views/Agent/AgentContextBar.swift	color: Color(red: 0.2, green: 0.8, blue: 0.4),
-macos/Sources/Views/Agent/AgentContextBar.swift	color: Color(red: 1.0, green: 0.75, blue: 0.2),
-macos/Sources/Views/Agent/AgentContextBar.swift	color: Color(red: 0.6, green: 0.3, blue: 0.3),
 macos/Sources/Views/EditorChrome/StatusBarView.swift	.fill(Color.red)
 macos/Sources/Views/EditorChrome/StatusBarView.swift	(value >= 0x100000 && value <= 0x10FFFD)
 macos/Sources/Views/EditorChrome/StatusBarView.swift	(value >= 0x100000 && value <= 0x10FFFD)

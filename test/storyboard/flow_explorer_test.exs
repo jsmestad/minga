@@ -129,7 +129,7 @@ defmodule Minga.Storyboard.FlowExplorerTest do
         MapSet.member?(built, exit["to"]),
         {:ok, _steps} <- [Keys.parse(exit["key"])],
         edge = Map.get(by_path, {from, String.trim(exit["key"])}),
-        edge != nil and edge.to != exit["to"],
+        edge != nil and edge.to not in [:skipped, exit["to"]],
         do:
           violation(
             "exit",

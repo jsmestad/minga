@@ -65,17 +65,6 @@ defmodule Minga.RenderModel.UI.AgentChat.ToolStepTest do
     refute sentence =~ "\n"
   end
 
-  test "a call that waits for approval is named in its step's words" do
-    for {name, args, sentence} <- [
-          {"write_file", %{"path" => "./notes.txt"}, "Asking to write ./notes.txt"},
-          {"shell", %{"command" => "mix test"}, "Asking to run `mix test`"},
-          {"lsp_rename", %{}, "Asking to run lsp rename"},
-          {"edit_file", %{"path" => 3}, "Asking to edit"}
-        ] do
-      assert ToolStep.asking(name, args) == sentence
-    end
-  end
-
   test "an approval card asks its question in the decision's words, never by the tool's name" do
     for {name, args, question} <- [
           {"write_file", %{"path" => "./notes.txt"}, "Write ./notes.txt?"},

@@ -209,6 +209,36 @@ def cmd_render_macos(args):
     print(f"rendered {len(jobs)} macOS frames into {renders}")
 
 
+def check_render_sidecar(directory, frame, suffix, sidecar):
+    path = directory / (frame.removesuffix(suffix) + sidecar)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise Failure(f"missing render sidecar {directory.name}/{path.name}")
+
+
+def check_frames(out, quarantine_native_tooltip):
+    manifest = load_manifest(out)
+    for scenario in manifest["scenarios"]:
+        if scenario["status"] != "built":
+            continue
+        directory = out / "renders" / scenario["id"]
+        for frontend, suffix, sidecar in (("tui", ".txt", ".parts.json"), ("macos", ".json", ".png")):
+            if frontend not in expected_frontends(scenario):
+                continue
+            actual = set(render_files(directory, frontend))
+            expected = target_filenames(manifest, scenario, frontend, suffix.removeprefix("."))
+            if frontend == "macos" and scenario["id"] == "chrome.tooltip" and quarantine_native_tooltip and not actual:
+                continue
+            if actual != expected:
+                raise Failure(f"{scenario['id']} render targets: missing {sorted(expected - actual)}; unexpected {sorted(actual - expected)}")
+            for frame in sorted(actual):
+                check_render_sidecar(directory, frame, suffix, sidecar)
+
+
+def cmd_check_frames(args):
+    check_frames(args.out, args.quarantine_native_tooltip)
+    print("Both frontends produced their expected Storyboard frames and sidecars.")
+
+
 def run_native_tooltip(binary, jobs, env):
     # Direct launch can post HID events; opening that same app bundle gives the existing process a key window.
     # Keep the passive batch out of this session. It needs neither foreground focus nor control of the pointer.
@@ -763,9 +793,7 @@ def cmd_record(args):
             directory = renders / scenario["id"]
             for frontend, suffix, sidecar in (("tui", ".txt", ".parts.json"), ("macos", ".json", ".png")):
                 for frame in render_files(directory, frontend):
-                    path = directory / (frame.removesuffix(suffix) + sidecar)
-                    if not path.is_file() or path.stat().st_size == 0:
-                        raise Failure(f"missing render sidecar {scenario['id']}/{path.name}")
+                    check_render_sidecar(directory, frame, suffix, sidecar)
     shutil.copytree(renders, dest)
     carried = [frontend for frontend in FRONTENDS if frontend not in drawn]
     if carried and not args.baseline.is_dir():
@@ -1218,7 +1246,8 @@ def main(argv=None):
     diff.add_argument("--check", action="store_true", help="exit 1 on a missing render or a broken pull request rule")
     diff.add_argument("--github-output", default=None)
     diff.add_argument("--assume-unchanged", default="", help="frontends CI skipped because none of their inputs changed")
-    for command in (macos, diff):
+    check_frames = add("check-frames")
+    for command in (macos, diff, check_frames):
         command.add_argument("--quarantine-native-tooltip", action="store_true", help="skip only the native chrome.tooltip replay pending #4614")
     page = add("page")
     page.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
@@ -1245,7 +1274,7 @@ def main(argv=None):
     for name in ("baseline", "dest"):
         if isinstance(getattr(args, name, None), Path):
             setattr(args, name, getattr(args, name).resolve())
-    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "pinned-baseline": cmd_pinned_baseline, "diff": cmd_diff,
+    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "check-frames": cmd_check_frames, "baseline": cmd_baseline, "pinned-baseline": cmd_pinned_baseline, "diff": cmd_diff,
                 "page": cmd_page, "record": cmd_record, "comment": cmd_comment,
                 "describe-merge-group": cmd_describe_merge_group}
     try:

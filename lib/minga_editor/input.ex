@@ -34,6 +34,7 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.Popup
   alias MingaEditor.Input.Prompt
   alias MingaEditor.Input.Queue
+  alias MingaEditor.Input.RecoveryNotice
   alias MingaEditor.Input.ResultList
   alias MingaEditor.Input.Scoped
   alias MingaEditor.Input.Sidebar
@@ -79,9 +80,9 @@ defmodule MingaEditor.Input do
     {Scoped, 100},
     {GlobalBindings, 120},
     {BottomPanel, 125},
-    # Last surface handler: agent chat navigation consumes keys the chat does
-    # not own, so editor-wide chords must already have had their turn.
-    {AgentNav, 130}
+    # Editor-wide chords must run before agent chat navigation consumes them.
+    {AgentNav, 130},
+    {RecoveryNotice, 135}
   ]
 
   @builtin_handler_entries (for {module, priority} <- @builtin_surface_handlers do

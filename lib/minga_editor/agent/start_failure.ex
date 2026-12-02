@@ -2,7 +2,7 @@ defmodule MingaEditor.Agent.StartFailure do
   @moduledoc """
   Why an Agent tab has no working session: a headline, one plain sentence about the cause, and the one action that can fix it.
 
-  Each constructor names a cause and owns its classification: the headline, the sentence the user reads and the remedy the tab offers. The headline says what happened to the tab ("Agent could not start", "Agent session stopped", "Agent needs setup"); the chat notice and the context card both show it, so they never disagree. A sentence never contains a raw Elixir term; the producer logs the raw reason.
+  Each constructor names a cause and owns its classification: the headline, the sentence the user reads and the remedy the tab offers. The chat notice shows the headline ("Agent could not start", "Agent session stopped", "Agent needs setup"). A sentence never contains a raw Elixir term; the producer logs the raw reason.
 
   A remedy is `{:retry, target}`, `:set_up_provider`, or nil when nothing in this tab can fix the failure. A retry target is the `MingaEditor.Agent.StartRequest` of a start that never bound a session, which runs that start again in the same workspace, or `:provider` when the session exists and only its provider failed, which retries the provider on that session.
   """

@@ -34,17 +34,11 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiAgentChatQueueTarget":
 		v, n, err := DecodeGuiAgentChatQueueTarget(payload, 0, len(payload))
 		return v, n, err
-	case "GuiAgentContextFields":
-		v, n, err := DecodeGuiAgentContextFields(payload, 0, len(payload))
-		return v, n, err
 	case "GuiAgentQueueFields":
 		v, n, err := DecodeGuiAgentQueueFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiBottomPanelFields":
 		v, n, err := DecodeGuiBottomPanelFields(payload, 0, len(payload))
-		return v, n, err
-	case "GuiBreadcrumbFields":
-		v, n, err := DecodeGuiBreadcrumbFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiCompletionFields":
 		v, n, err := DecodeGuiCompletionFields(payload, 0, len(payload))
@@ -235,6 +229,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowContentDocumentHighlights":
 		v, n, err := DecodeGuiWindowContentDocumentHighlights(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowContentFileIdentity":
+		v, n, err := DecodeGuiWindowContentFileIdentity(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowContentGeometry":
 		v, n, err := DecodeGuiWindowContentGeometry(payload, 0, len(payload))
 		return v, n, err
@@ -259,6 +256,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowRowsDeltaAccessibility":
 		v, n, err := DecodeGuiWindowRowsDeltaAccessibility(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowRowsDeltaFileIdentity":
+		v, n, err := DecodeGuiWindowRowsDeltaFileIdentity(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowRowsDeltaHeader":
 		v, n, err := DecodeGuiWindowRowsDeltaHeader(payload, 0, len(payload))
 		return v, n, err
@@ -270,6 +270,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiWindowViewportDeltaAccessibility":
 		v, n, err := DecodeGuiWindowViewportDeltaAccessibility(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowViewportDeltaFileIdentity":
+		v, n, err := DecodeGuiWindowViewportDeltaFileIdentity(payload, 0, len(payload))
 		return v, n, err
 	case "GuiWindowViewportDeltaHeader":
 		v, n, err := DecodeGuiWindowViewportDeltaHeader(payload, 0, len(payload))

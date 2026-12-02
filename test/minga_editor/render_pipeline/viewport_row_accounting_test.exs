@@ -13,11 +13,21 @@ defmodule MingaEditor.RenderPipeline.ViewportRowAccountingTest do
 
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Frontend.Adapter.GUI.WindowEncoder
+  alias Minga.Test.GUIWindowDecoder
+  alias MingaEditor.Commands.Movement
+  alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.Handlers.GuiActionHandler
+  alias MingaEditor.Mouse.HitTest
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Layout
   alias MingaEditor.RenderPipeline
   alias MingaEditor.RenderPipeline.Content
+  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Window
 
   import MingaEditor.RenderPipeline.TestHelpers
 
@@ -122,28 +132,28 @@ defmodule MingaEditor.RenderPipeline.ViewportRowAccountingTest do
       end
     end
 
-    test "splits: each pane fills its share with no per-pane phantom reservation" do
+    test "splits: each pane fills its share minus exactly one label row" do
       rows = 40
 
       # Vertical split: both panes span the full editor height (no horizontal
-      # separator), so each pane's content height equals the full viewport.
+      # separator), so each pane fills the reported viewport minus its label.
       vstate =
         gui_state(rows: rows, cols: 120, content: long_content(rows * 3))
-        |> split_active_window(:vertical)
+        |> Movement.execute(:split_vertical)
 
       {vmodels, _} = emitted_models(vstate)
       assert map_size(vmodels) == 2
 
       for {_id, model} <- vmodels do
-        assert content_height(model.rect) == rows
-        assert_fills_content(model, rows)
+        assert content_height(model.rect) == rows - 1
+        assert_fills_content(model, rows - 1)
       end
 
       # Horizontal split: the two panes plus the 1-row separator tile the full
-      # viewport, so the pane heights sum to the full grid minus the separator.
+      # viewport after counting both label rows and the separator.
       hstate =
         gui_state(rows: rows, cols: 120, content: long_content(rows * 3))
-        |> split_active_window(:horizontal)
+        |> Movement.execute(:split_horizontal)
 
       {hmodels, hlayout} = emitted_models(hstate)
       assert map_size(hmodels) == 2
@@ -152,28 +162,96 @@ defmodule MingaEditor.RenderPipeline.ViewportRowAccountingTest do
         hmodels |> Map.values() |> Enum.map(&content_height(&1.rect)) |> Enum.sum()
 
       separator_rows = length(hlayout.horizontal_separators)
-      assert total_pane_rows + separator_rows == rows
+      assert total_pane_rows + 2 + separator_rows == rows
+
+      for {id, model} <- hmodels do
+        %{file_label: label, total: total, content: content} = hlayout.window_layouts[id]
+        {row, _, _, height} = content
+
+        assert %{total_rect: ^total, content_rect: ^content, viewport: %{rows: ^height}} =
+                 model.geometry
+
+        assert {^row, _, _, ^height} = model.geometry.text_rect
+        assert {^row, _, _, ^height} = model.geometry.gutter_rect
+        assert model.geometry.clip_rect == model.geometry.text_rect
+        assert model.gutter.content_row == row
+        assert_fills_content(model, height)
+
+        decoded = model |> WindowEncoder.encode_window_content() |> GUIWindowDecoder.decode()
+        assert %{kind: :file_label, window_id: id, rect: label} in decoded.geometry.hit_regions
+      end
     end
-  end
 
-  # Splits the active window using the workspace Windows API so the layout sees a
-  # real split tree. Returns the updated state.
-  defp split_active_window(state, direction) do
-    windows = state.workspace.windows
-    active = windows.active
-    new_id = windows.next_id
-    new_window = Map.fetch!(windows.map, active)
+    test "a named split label focuses without targeting text and restores the row on replacement or close" do
+      state = gui_state(rows: 24, cols: 80, content: long_content(80))
+      buffer = state.workspace.buffers.active
+      state = state |> BufferRegistry.monitor_buffer(buffer) |> Movement.execute(:split_vertical)
+      left = state.workspace.windows.active
+      [right] = Map.keys(state.workspace.windows.map) -- [left]
 
-    # Split size 0 means "even split" (WindowTree.clamp_size/2).
-    tree = {:split, direction, {:leaf, active}, {:leaf, new_id}, 0}
+      named =
+        start_supervised!(
+          {BufferProcess,
+           content: "message history", buffer_name: "*Messages*", buffer_type: :nofile}
+        )
 
-    updated = %{
-      windows
-      | tree: tree,
-        map: Map.put(windows.map, new_id, %{new_window | id: new_id}),
-        next_id: new_id + 1
-    }
+      right_window = Window.show_buffer(state.workspace.windows.map[right], named)
+      workspace = SessionState.replace_window(state.workspace, right, right_window)
+      state = BufferRegistry.monitor_buffer(%{state | workspace: workspace}, named)
+      {models, split_layout} = emitted_models(state)
 
-    %{state | workspace: SessionState.set_windows(state.workspace, updated)}
+      assert %{
+               basename: "*Messages*",
+               directory: "",
+               qualifier: "",
+               focused: false,
+               label_visible: true
+             } = models[right].file_identity
+
+      %{file_label: {label_row, label_col, _width, 1}} = split_layout.window_layouts[right]
+      assert HitTest.resolve_buffer(state, label_row, label_col) == :miss
+
+      generation = Window.accessibility_generation(right_window)
+      assert models[right].accessibility_generation == generation
+      focused = GuiActionHandler.dispatch(state, {:focus_window, right, generation})
+      {models, focused_layout} = emitted_models(focused)
+      assert models[right].file_identity.focused
+      refute models[left].file_identity.focused
+      assert focused_layout.window_layouts == split_layout.window_layouts
+      assert BufferProcess.cursor(named) == {0, 0}
+
+      workspace =
+        SessionState.replace_window(state.workspace, right, Window.show_empty_state(right_window))
+
+      {models, layout} = emitted_models(%{state | workspace: workspace})
+      assert models[left].rect == layout.window_layouts[left].total
+      refute models[left].file_identity.label_visible
+      assert_fills_content(models[left], 24)
+
+      closed = Movement.execute(focused, :window_close)
+      refute Map.has_key?(Layout.get(closed).window_layouts, right)
+      {models, _layout} = emitted_models(closed)
+      assert %{^left => model} = models
+      assert model.rect == {0, 0, 80, 24}
+      assert %{focused: true, label_visible: false} = model.file_identity
+      assert_fills_content(model, 24)
+    end
+
+    test "a headered drawer does not count as a second buffer pane" do
+      state = gui_state(rows: 24, cols: 80, content: long_content(80))
+      capabilities = %Capabilities{frontend_type: :tui, semantic_ui: true}
+      frontend = MingaEditor.State.Frontend.accept_capabilities(state.frontend, capabilities)
+      shell = state.shell_runtime |> Runtime.state() |> ShellState.open_tasks_drawer()
+      shell_runtime = Runtime.install_traditional_state(state.shell_runtime, shell)
+
+      {models, layout} =
+        emitted_models(%{state | frontend: frontend, shell_runtime: shell_runtime})
+
+      assert layout.tasks_drawer != nil
+      [model] = Map.values(models)
+      assert model.rect == layout.editor_area
+      refute Enum.any?(model.geometry.hit_regions, &(&1.kind == :file_label))
+      assert_fills_content(model, content_height(layout.editor_area))
+    end
   end
 end

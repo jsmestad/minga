@@ -1225,7 +1225,7 @@ Press `SPC h r` to reload ordinary configuration without restarting the editor. 
 
 Reload also fingerprints `~/.config/minga/modules/*.ex`. If those files changed, it reports that a fresh Minga process is required and leaves resident code and runtime state alone. When all compiled sources are unchanged, reload stops extension runtimes through their lifecycle Instances, keeps user modules resident, resets config-owned options, keybindings, hooks, advice, and commands, re-evaluates `config.exs`, `.minga.exs`, and `after.exs`, then starts extensions from their admitted artifacts. Changed data declarations take effect immediately. The status bar shows "Config reloaded" on success or an error message if something went wrong.
 
-You can also reload from the command line with `:reload-config` (not yet wired as an ex command, use `SPC h r`).
+If your global config fails to load, Minga shows the error and keeps `config: defaults` in the modeline. Choose **Open config** or press `SPC f p` to open the file at the failing line, including a file evaluated from your main config. After you fix the problem, choose **Reload** or press `SPC h r`. You can dismiss the notice in Normal mode with `Esc`; the modeline stays until the config loads.
 
 ## Load order
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the TLA+ protocol models under specs/ with TLC. See docs/agents/protocol-models.md.
 #
-#   scripts/tlc <protocol>                 check specs/<protocol>/<Name>.cfg, which must pass
+#   scripts/tlc <protocol>                 check specs/<protocol>/<Name>.cfg and every checks/*.cfg, each of which must pass
 #   scripts/tlc <protocol> --bugs          check every specs/<protocol>/bugs/*.cfg; each must violate what its expect line names
 #   scripts/tlc <protocol> --findings      the same for specs/<protocol>/findings/*.cfg, known problems in today's design
 #   scripts/tlc <protocol> --config <cfg>  check one other config, such as a design under review
@@ -97,18 +97,28 @@ run_tlc() {
   return "$status"
 }
 
+# The main config and every config in checks/ must pass. A model too big to check in one config within the time limit splits
+# its bounds into slices: <Name>.cfg is one, and each checks/*.cfg is another.
 check_main() {
-  local protocol="$1" dir="$SPECS/$1" module start
+  local protocol="$1" dir="$SPECS/$1" module start cfg name failed=0
   module="$(main_module "$dir")"
   check_pluscal "$dir" || return 1
-  echo "=== $protocol: $module.cfg must pass"
-  start=$SECONDS
-  if run_tlc "$dir" "$module" "$dir/$module.cfg"; then
-    echo "PASS $protocol/$module.cfg ($((SECONDS - start)) s)"
-  else
-    echo "FAIL $protocol/$module.cfg ($((SECONDS - start)) s)"
-    return 1
-  fi
+  local configs=("$dir/$module.cfg")
+  shopt -s nullglob
+  configs+=("$dir/checks"/*.cfg)
+  shopt -u nullglob
+  for cfg in "${configs[@]}"; do
+    name="${cfg#"$dir"/}"
+    echo "=== $protocol: $name must pass"
+    start=$SECONDS
+    if run_tlc "$dir" "$module" "$cfg"; then
+      echo "PASS $protocol/$name ($((SECONDS - start)) s)"
+    else
+      echo "FAIL $protocol/$name ($((SECONDS - start)) s)"
+      failed=1
+    fi
+  done
+  return "$failed"
 }
 
 check_config() {

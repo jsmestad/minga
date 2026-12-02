@@ -1,7 +1,9 @@
 name: Prepare Release Candidate
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -22,19 +24,26 @@ env:
   MIX_ENV: prod
   ELIXIR_VERSION: "1.20.5-otp-29"
   OTP_VERSION: "29.1.3"
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.27.4"
   NATIVE_ZIG_VERSION: "0.17.1"
   RETENTION_DAYS: 14
 
 jobs:
   validate:
     name: Validate immutable reviewed source and trusted workflow
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.repository == 'getminga/minga' && github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       version: ${{ steps.source.outputs.version }}
       context: ${{ steps.source.outputs.context }}
       python_version: ${{ steps.source.outputs.python_version }}
+      xcode_path: ${{ steps.source.outputs.xcode_path }}
+      toolchains: ${{ steps.source.outputs.toolchains }}
       matrix: ${{ steps.source.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +55,9 @@ jobs:
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           SOURCE_VERSION: ${{ inputs.version }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: bash
@@ -57,42 +68,67 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
           git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            ROLLING_GENERATION=$(python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT" --latest --print-generation)
+            export ROLLING_GENERATION
+          fi
           git show "$SOURCE_SHA:mix.exs" > "$RUNNER_TEMP/source-mix.exs"
           git show "$SOURCE_SHA:.tool-versions" > "$RUNNER_TEMP/source-tool-versions"
           git show "$SOURCE_SHA:scripts/release_erts_sources.json" > "$RUNNER_TEMP/source-erts-inputs.json"
-          if ! cmp -s scripts/release_erts_sources.json "$RUNNER_TEMP/source-erts-inputs.json"; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ! cmp -s scripts/release_erts_sources.json "$RUNNER_TEMP/source-erts-inputs.json"; then
             echo "Selected source does not match the trusted native release runtime pins" >&2
             exit 1
           fi
           python_version=$(jq -er '.build_python_version | select(type == "string")' "$RUNNER_TEMP/source-erts-inputs.json")
           [[ "$python_version" =~ ^3\.[0-9]+\.[0-9]+$ ]]
+          xcode_path=$(jq -er '.macos_build_environment.developer_dir | select(type == "string")' "$RUNNER_TEMP/source-erts-inputs.json")
+          [[ "$xcode_path" =~ ^/Applications/Xcode_[0-9]+(\.[0-9]+)+\.app/Contents/Developer$ ]]
+          pins=$(python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_candidate import read_toolchains
+
+          pins = read_toolchains(Path(os.environ["RUNNER_TEMP"], "source-tool-versions"))
+          if not re.fullmatch(r"\d+\.\d+\.\d+-otp-\d+", pins["elixir"]):
+              sys.exit("Unsupported Elixir pin")
+          if any(not re.fullmatch(r"\d+\.\d+\.\d+", pins[key]) for key in ("otp", "go", "native_zig")):
+              sys.exit("Unsupported OTP, Go, or Zig pin")
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+              expected = {"elixir": "ELIXIR_VERSION", "otp": "OTP_VERSION", "go": "GO_VERSION", "native_zig": "NATIVE_ZIG_VERSION"}
+              if pins != {key: os.environ[name] for key, name in expected.items()}:
+                  sys.exit("Source tool pins differ from trusted preparation pins")
+          print(json.dumps(pins, separators=(",", ":")))
+          PY
+          )
           SOURCE_VERSION=$(python3 - <<'PY'
           import os, pathlib, re
           source = pathlib.Path(os.environ['RUNNER_TEMP'], 'source-mix.exs').read_text()
           versions = re.findall(r'^\s*@version "([^"]+)"', source, re.M)
           assert len(versions) == 1, 'Missing unique source version'
-          if os.environ["GITHUB_EVENT_NAME"] == "push":
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
               assert re.fullmatch(r"\d+\.\d+\.\d+", versions[0]), "Rolling builds require a numeric source version"
-              print(versions[0] + "-dev." + os.environ["GITHUB_RUN_NUMBER"])
+              print(versions[0] + "-dev." + os.environ["ROLLING_GENERATION"])
           else:
               assert versions == [os.environ["SOURCE_VERSION"]], "Source/app version mismatch"
               print(versions[0])
-          pins = dict(line.split() for line in pathlib.Path(os.environ['RUNNER_TEMP'], 'source-tool-versions').read_text().splitlines() if line.strip())
-          assert pins == {'elixir': os.environ['ELIXIR_VERSION'], 'erlang': os.environ['OTP_VERSION'], 'zig': os.environ['NATIVE_ZIG_VERSION'], 'golang': os.environ['GO_VERSION']}, 'Source tool pins differ from trusted preparation pins'
           PY
           )
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/run.json"
           jq -e --arg sha "$WORKFLOW_SHA" --arg event "$GITHUB_EVENT_NAME" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson number "$GITHUB_RUN_NUMBER" '.head_sha == $sha and .run_attempt == $attempt and .run_number == $number and .event == $event and .path == ".github/workflows/release.yml"' "$RUNNER_TEMP/run.json"
           context=$(jq -cn --arg repository "$GITHUB_REPOSITORY" --arg source_sha "$SOURCE_SHA" --arg version "$SOURCE_VERSION" --arg workflow_sha "$WORKFLOW_SHA" --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --arg started "$(jq -r .run_started_at "$RUNNER_TEMP/run.json")" '{repository:$repository,source_sha:$source_sha,version:$version,workflow_path:".github/workflows/release.yml",workflow_sha:$workflow_sha,run_id:$run_id,run_attempt:$run_attempt,run_started_at:$started}')
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            test "$SOURCE_SHA" = "$WORKFLOW_SHA"
-            context=$(jq -c '. + {channel:"homebrew"}' <<< "$context")
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            context=$(jq -c --argjson ci_run "$CI_RUN_ID" --argjson ci_attempt "$CI_ATTEMPT" '. + {channel:"homebrew",coverage:{run_id:$ci_run,run_attempt:$ci_attempt}}' <<< "$context")
           fi
-          matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: (if $event == "push" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
+          matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: (if $event == "workflow_run" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
           {
             printf 'matrix=%s\n' "$matrix"
             printf 'source_sha=%s\nversion=%s\ncontext=%s\n' "$SOURCE_SHA" "$SOURCE_VERSION" "$context"
-            printf 'python_version=%s\n' "$python_version"
+            printf 'python_version=%s\nxcode_path=%s\ntoolchains=%s\n' "$python_version" "$xcode_path" "$pins"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -103,16 +139,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
-    # Only new pushes compete, one group per payload. Never cancel publication here.
-    concurrency:
-      group: release-candidate-build-${{ github.event_name == 'push' && github.run_attempt == '1' && github.ref || github.run_id }}-${{ matrix.filename }}
-      cancel-in-progress: true
     defaults:
       run:
         shell: bash
         working-directory: source
     env:
       PYTHON_VERSION: ${{ needs.validate.outputs.python_version }}
+      XCODE_PATH: ${{ needs.validate.outputs.xcode_path }}
+      ELIXIR_VERSION: ${{ fromJSON(needs.validate.outputs.toolchains).elixir }}
+      OTP_VERSION: ${{ fromJSON(needs.validate.outputs.toolchains).otp }}
+      GO_VERSION: ${{ fromJSON(needs.validate.outputs.toolchains).go }}
+      NATIVE_ZIG_VERSION: ${{ fromJSON(needs.validate.outputs.toolchains).native_zig }}
       TARGET_OS: ${{ matrix.os }}
       TARGET_ARCH: ${{ matrix.arch }}
       GOARCH: ${{ matrix.goarch }}
@@ -125,6 +162,17 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: trusted
           persist-credentials: false
+      - name: Verify the qualifying CI attempt before preparing this package
+        if: github.event_name == 'workflow_run'
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          ci_run=$(jq -er '.coverage.run_id' <<< "$CANDIDATE_CONTEXT")
+          ci_attempt=$(jq -er '.coverage.run_attempt' <<< "$CANDIDATE_CONTEXT")
+          python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$ci_run" "$ci_attempt" --latest
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
@@ -161,7 +209,7 @@ jobs:
       - name: Select supported Xcode explicitly
         if: matrix.os == 'macos'
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          sudo xcode-select -s "$XCODE_PATH"
           xcodebuild -version
       - name: Verify actual native toolchains
         run: |
@@ -473,11 +521,12 @@ jobs:
           printf '%s\n' "$CANDIDATE_CONTEXT" > context.json
           source_sha=$(jq -er '.source_sha | select(test("^[0-9a-f]{40}$"))' context.json)
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.tool-versions?ref=$source_sha" > source.tool-versions
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/scripts/release_erts_sources.json?ref=$source_sha" > source.runtime-pins.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" | jq --arg prefix "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-" '[.[].artifacts[] | select(.name | startswith($prefix))]' > artifacts.json
           while IFS= read -r id; do
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "downloads/$id.zip"
           done < <(jq -r '.[].id' artifacts.json)
-          python3 scripts/release_candidate.py checksums --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --output SHA256SUMS.txt
+          python3 scripts/release_candidate.py checksums --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --source-runtime-pins source.runtime-pins.json --output SHA256SUMS.txt
       - name: Upload exact final-payload checksums
         id: checksums
         uses: actions/upload-artifact@v4
@@ -497,7 +546,7 @@ jobs:
           scripts/fetch-run-artifact "$CHECKSUM_ID" checksum-artifact.json "downloads/$CHECKSUM_ID.zip"
           jq --slurpfile artifact checksum-artifact.json '. + $artifact' artifacts.json > artifacts.next.json
           mv artifacts.next.json artifacts.json
-          python3 scripts/release_candidate.py create --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --output manifest.json
+          python3 scripts/release_candidate.py create --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --source-runtime-pins source.runtime-pins.json --output manifest.json
       - name: Upload immutable manifest (external handle; never self-hashed)
         id: manifest
         uses: actions/upload-artifact@v4
@@ -519,13 +568,16 @@ jobs:
           scripts/fetch-run-artifact "$MANIFEST_ID" manifest-artifact.json "downloads/$MANIFEST_ID.zip"
           jq --slurpfile artifact manifest-artifact.json '. + $artifact' artifacts.json > artifacts.next.json
           mv artifacts.next.json artifacts.json
-          python3 scripts/release_candidate.py verify --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --manifest-artifact-id "$MANIFEST_ID" --manifest-sha256 "$manifest_sha" --receipt preparation-receipt.json
+          python3 scripts/release_candidate.py verify --context context.json --artifacts artifacts.json --downloads downloads --source-tool-versions source.tool-versions --source-runtime-pins source.runtime-pins.json --manifest-artifact-id "$MANIFEST_ID" --manifest-sha256 "$manifest_sha" --receipt preparation-receipt.json
           printf 'manifest_sha=%s\n' "$manifest_sha" >> "$GITHUB_OUTPUT"
           {
             echo '### Complete immutable preparation (not installed/UI/X0 qualification)'
             printf 'Manifest artifact ID: %s\n\nManifest-file SHA256: %s\n\n' "$MANIFEST_ID" "$manifest_sha"
             printf 'Source: %s; workflow revision: %s; run/attempt: %s/%s\n\n' "$(jq -r .source_sha context.json)" "$(jq -r .workflow_sha context.json)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf 'Version: %s\n\n' "$(jq -r .version context.json)"
+            if jq -e '.coverage' context.json >/dev/null; then
+              printf 'Qualifying CI run/attempt: %s/%s\n\n' "$(jq -r .coverage.run_id context.json)" "$(jq -r .coverage.run_attempt context.json)"
+            fi
             echo '```'
             cat SHA256SUMS.txt
             echo '```'
@@ -540,7 +592,7 @@ jobs:
           retention-days: ${{ env.RETENTION_DAYS }}
           overwrite: false
       - name: Render unpublished Homebrew recipes from verified payloads
-        if: github.event_name == 'push'
+        if: github.event_name == 'workflow_run'
         shell: bash
         run: |
           set -euo pipefail
@@ -555,7 +607,7 @@ jobs:
             --dmg homebrew-input/Minga.dmg --output homebrew-recipes
           cp preparation-receipt.json manifest.json homebrew-recipes/
       - name: Retain unpublished Homebrew recipes and candidate receipt
-        if: github.event_name == 'push'
+        if: github.event_name == 'workflow_run'
         id: homebrew-recipes
         uses: actions/upload-artifact@v4
         with:
@@ -571,7 +623,7 @@ jobs:
   # the packages installed here.
   linux-packages:
     name: Build and install-test Linux packages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
     needs: [validate, finalize]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -631,62 +683,10 @@ jobs:
           retention-days: ${{ env.RETENTION_DAYS }}
           overwrite: false
 
-  # The candidate builds while CI runs on the same push. Publication waits for that CI run and proceeds only when it succeeded, so a commit that fails any CI job never reaches Homebrew users.
-  require-ci:
-    name: Require CI success for the published commit
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
-    needs: [validate, finalize]
-    runs-on: ubuntu-24.04
-    # CI takes about 30 minutes, plus time queued for macOS runners.
-    timeout-minutes: 120
-    permissions:
-      actions: read
-    outputs:
-      publish: ${{ steps.ci.outputs.publish }}
-    steps:
-      - name: Wait for the CI run on the source commit
-        id: ci
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
-        run: |
-          set -euo pipefail
-          while true; do
-            if ! run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=push&branch=main&per_page=20" \
-              --jq '[.workflow_runs[] | select(.head_sha == env.SOURCE_SHA and .path == ".github/workflows/ci.yml")] | max_by(.id) // empty | {id, status, conclusion, html_url}'); then
-              echo "CI run lookup failed; retrying"
-            elif [ -z "$run" ]; then
-              echo "No CI run for $SOURCE_SHA yet"
-            elif [ "$(jq -r .status <<< "$run")" != completed ]; then
-              echo "CI run $(jq -r .html_url <<< "$run") is $(jq -r .status <<< "$run")"
-            else
-              conclusion=$(jq -r .conclusion <<< "$run")
-              url=$(jq -r .html_url <<< "$run")
-              case "$conclusion" in
-                success)
-                  echo "CI passed for $SOURCE_SHA: $url"
-                  echo "publish=true" >> "$GITHUB_OUTPUT"
-                  exit 0
-                  ;;
-                cancelled)
-                  # CI cancels a main run when a newer push arrives; that newer commit publishes instead.
-                  echo "::notice::CI was cancelled for $SOURCE_SHA ($url), usually because a newer push to main superseded it. Not publishing this commit."
-                  echo "publish=false" >> "$GITHUB_OUTPUT"
-                  exit 0
-                  ;;
-                *)
-                  echo "::error::CI concluded '$conclusion' for $SOURCE_SHA ($url). Not publishing. After a re-run of CI passes, re-run this job to publish."
-                  exit 1
-                  ;;
-              esac
-            fi
-            sleep 30
-          done
-
   publish-homebrew:
     name: Publish the rolling release and Homebrew packages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true'
-    needs: [validate, finalize, linux-packages, require-ci]
+    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga'
+    needs: [validate, finalize, linux-packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -752,6 +752,15 @@ jobs:
           if [[ $state == stale ]]; then
             echo 'Skipped: the Homebrew tap already has a newer release.' >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Recheck the candidate's qualifying CI attempt before publication
+        if: steps.tap.outputs.state != 'stale'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ci_run=$(jq -er '.coverage.run_id' <<< "$CANDIDATE_CONTEXT")
+          ci_attempt=$(jq -er '.coverage.run_attempt' <<< "$CANDIDATE_CONTEXT")
+          python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$ci_run" "$ci_attempt" --latest
       - name: Make the verified immutable prerelease available
         if: steps.tap.outputs.state != 'stale'
         env:
@@ -768,8 +777,8 @@ jobs:
   publish-aur:
     name: Publish the AUR package
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
-    needs: [validate, require-ci, publish-homebrew]
+    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -886,8 +895,8 @@ jobs:
   publish-package-repos:
     name: Publish the apt, dnf and pacman repositories
     # A stale tap means a newer build already published its own release; this version has none.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.require-ci.outputs.publish == 'true' && needs.publish-homebrew.outputs.tap_state != 'stale'
-    needs: [validate, require-ci, publish-homebrew]
+    if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
+    needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency:

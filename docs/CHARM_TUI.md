@@ -58,9 +58,9 @@ The resident agent transcript owns fixed-size pages, absolute message ordinals, 
 
 A wrapped resident pane's committed scroll anchor must match the logical top line and continuation ordinal in its pane geometry. Its visual rank cannot exceed the last row, `max(totalVisualRows - 1, 0)`, because a scroll may go past the end until the last visual row is the top row. The TUI rejects frames that violate this contract instead of acknowledging a clamped anchor, preserving the last committed state.
 
-The TUI reports its full terminal width and the number of rows below the local header in `ready` and `resize`. Before the first committed frame the title takes one row. Workspaces, tabs, and breadcrumbs can change the header height later; the TUI reports a resize only when the resulting grid dimensions change, even without a terminal resize. Status, minibuffer, and timeline rows stay in the reported grid so the BEAM can reserve them explicitly.
+The TUI reports the columns beside the locally drawn file tree or sidebar and the rows below the local header in `ready` and `resize`. Before the first committed frame the title takes one row. Workspaces, tabs, and sidebars can change the fitted grid without a terminal resize. Status, minibuffer, and timeline rows stay in the reported grid so the BEAM can reserve them explicitly.
 
-Semantic pane rows, split separators, and surface rectangles count from the first row below the header. The TUI translates those rows for screen composition and applies the inverse to raw pointer events. Native terminal chrome zones still use physical screen coordinates. A terminal too short to draw a body reports at least one grid row for the protocol but does not draw through the header or footer.
+Semantic pane geometry, split separators, and surface rectangles use an origin below the header and beside any left chrome. The TUI translates these coordinates for screen composition and applies the inverse to raw pointer events. Native terminal chrome zones still use physical screen coordinates. A terminal too short to draw a body reports at least one grid row for the protocol but does not draw through the header or footer.
 
 ## Chrome tokens
 
@@ -205,7 +205,7 @@ This evidence is an emitted-text-cell capture, not pixel, color, animation or li
 
 ## Storyboard frames
 
-`internal/ui/storyboard_render_test.go` draws every built storyboard scenario from the packets the BEAM recorded for it, through `port.DecodePacket` and `Model.Update`, and writes each frame as a text grid with its style runs. It runs only when `MINGA_STORYBOARD_TRANSCRIPTS` is set; `design/tools/storyboard/renders.py render` sets it. `main`'s CI run records the frames as the TUI baselines that pull requests compare with; see [Renders and baselines](design/storyboard.md#renders-and-baselines). Next to each frame it writes `*.parts.json`: the anatomy parts `storyboard_parts_test.go` finds in the drawn cells by the text the semantic model gave them (the which-key panel, its keys and labels, the modeline segments), which the [layout audit](design/anatomy.md#the-layout-audit) measures.
+`internal/ui/storyboard_render_test.go` draws every built storyboard scenario from the packets the BEAM recorded for it, through `port.DecodePacket` and `Model.Update`, and writes each frame as a text grid with its style runs. It runs only when `MINGA_STORYBOARD_TRANSCRIPTS` is set; `design/tools/storyboard/renders.py render` sets it. Run it as part of the [local Storyboard check](design/storyboard.md#run-storyboard-on-a-mac) before opening a pull request that affects a scenario or its render. Next to each frame it writes `*.parts.json`: the anatomy parts `storyboard_parts_test.go` finds in the drawn cells by the text the semantic model gave them (the which-key panel, its keys and labels, the modeline segments), which the [layout audit](design/anatomy.md#the-layout-audit) measures.
 
 ## Time Agent opening in the packaged terminal editor
 

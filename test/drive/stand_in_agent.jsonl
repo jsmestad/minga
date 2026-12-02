@@ -1,0 +1,24 @@
+# Scripted stand-in agent (#4743): a prompt gets the scripted reply, and the scripted edit goes through the real tool path,
+# so it asks for approval, is staged until published, and shows in the file and in *minga-review* as Minga's change.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture"}, "files": {"notes.md": "TODO: fill in the title\n\nSome notes.\n"}, "open": "notes.md", "config": ["set :lsp_auto_start, false"], "agent": [{"reply": "Giving the notes a title.", "edits": [{"edit": "notes.md", "old": "TODO: fill in the title", "new": "# Stand-in title"}], "done": "Titled the notes."}], "width": 1100, "height": 760}
+{"action": "key", "keys": "<Space>av"}
+# The agent takes several seconds to start in a fresh dev instance, and a prompt sent before it is ready stays in the composer.
+# Starting draws no frames until the agent is ready, so a long quiet period waits for that frame and then some.
+{"action": "waitFrame", "quietMs": 12000, "timeoutMs": 60000}
+{"action": "text", "text": "Title the notes"}
+{"action": "key", "keys": "<Esc><CR>"}
+{"action": "waitFrame", "quietMs": 1500}
+{"action": "capture", "name": "approval"}
+{"action": "click", "target": "window/button:Approve (y)"}
+{"action": "waitFrame", "quietMs": 1500}
+{"action": "capture", "name": "reply"}
+# Today an editor session stages approved edits until they are published; the notification's Publish writes them.
+{"action": "click", "target": "window/button:Publish"}
+{"action": "waitFrame", "quietMs": 1000}
+{"action": "click", "target": "tabbar/button:File tab notes.md"}
+{"action": "waitFrame", "quietMs": 1000}
+{"action": "capture", "name": "file"}
+{"action": "assert", "capture": "file", "that": "buffer", "op": "==", "value": "notes.md", "message": "the edited file is in front"}
+{"action": "key", "keys": "<Space>ar"}
+{"action": "waitFrame", "quietMs": 1000}
+{"action": "capture", "name": "review"}
