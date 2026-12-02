@@ -240,11 +240,15 @@ defmodule MingaEditor.Window do
       when is_integer(line) and line >= 0 and is_integer(col) and col >= 0,
       do: %{window | cursor: cursor}
 
-  @doc "Updates the viewport dimensions for this window, marking all lines dirty."
+  @doc """
+  Updates the viewport dimensions for this window and keeps its scroll position.
+
+  A frontend reports its grid again whenever its row fit or chrome changes, so a resize keeps the committed top line.
+  """
   @spec resize(t(), non_neg_integer(), non_neg_integer()) :: t()
   def resize(%__MODULE__{} = window, rows, cols)
       when is_integer(rows) and rows > 0 and is_integer(cols) and cols > 0 do
-    set_viewport(window, Viewport.new(rows, cols))
+    set_viewport(window, Viewport.resize(window.viewport, rows, cols))
   end
 
   # When a window is squeezed to zero dimensions (e.g., terminal resized
@@ -307,6 +311,26 @@ defmodule MingaEditor.Window do
     pinned = delta > 0 and new_top >= max_top
 
     %{window | viewport: Viewport.put_top(vp, new_top), pinned: pinned}
+  end
+
+  @doc """
+  Scrolls a buffer window's viewport by `delta` visible lines, as far as the last line at the top of the pane.
+
+  A buffer scrolls past the end of the file like Neovim, Zed and VS Code (`Viewport.last_scroll_top/1`). It pins when
+  the last line comes into view. `total_lines` counts visible lines.
+  """
+  @spec scroll_buffer_viewport(t(), integer(), non_neg_integer()) :: t()
+  def scroll_buffer_viewport(%__MODULE__{} = window, 0, _total_lines), do: window
+
+  def scroll_buffer_viewport(%__MODULE__{viewport: vp} = window, delta, total_lines) do
+    bottom_page = max(total_lines - Viewport.content_rows(vp), 0)
+    new_top = (vp.top + delta) |> max(0) |> min(Viewport.last_scroll_top(total_lines))
+
+    %{
+      window
+      | viewport: Viewport.put_top(vp, new_top),
+        pinned: delta > 0 and new_top >= bottom_page
+    }
   end
 
   @doc "Pans without moving the caret or changing the vertical gesture's velocity."

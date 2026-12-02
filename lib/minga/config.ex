@@ -765,7 +765,7 @@ defmodule Minga.Config do
   # Earlier releases told users to add these lines, so they warn instead of aborting the config.
   @retired_extensions %{
     git_porcelain:
-      ~s(extension :minga_git_extended, git: "https://github.com/jsmestad/minga-git-extended")
+      ~s(extension :minga_git_extended, git: "https://github.com/getminga/minga-git-extended")
   }
 
   @spec register_module_extension(module(), keyword()) :: :ok

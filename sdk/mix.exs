@@ -2,7 +2,7 @@ defmodule MingaSdk.MixProject do
   use Mix.Project
 
   @version "0.1.2"
-  @source_url "https://github.com/jsmestad/minga"
+  @source_url "https://github.com/getminga/minga"
 
   # Defined only by a running Minga editor; the SDK never defines it.
   @host_marker Minga.Extension.Supervisor

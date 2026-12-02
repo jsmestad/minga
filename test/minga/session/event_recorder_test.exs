@@ -6,7 +6,7 @@ defmodule Minga.Session.EventRecorderTest do
   alias Minga.Session.EventRecorder.Store
 
   setup do
-    tmp_dir = Path.join(System.tmp_dir!(), "minga_test_#{:erlang.unique_integer([:positive])}")
+    tmp_dir = Path.join(db_base_dir(), "minga_test_#{:erlang.unique_integer([:positive])}")
     File.mkdir_p!(tmp_dir)
 
     recorder =
@@ -22,6 +22,19 @@ defmodule Minga.Session.EventRecorderTest do
     on_exit(fn -> File.rm_rf!(tmp_dir) end)
 
     %{recorder: recorder, db_dir: tmp_dir}
+  end
+
+  # The recorder opens, closes and recreates its SQLite database inside its own process, and
+  # each of those steps fsyncs several times. On a disk under write load (a busy CI runner)
+  # ext4 fsyncs stall for seconds, which pushed the `:sys.get_state/1` barriers below past
+  # their 5 second limit. A RAM-backed directory makes fsync a no-op, so the barriers only
+  # wait for the recorder's own work. macOS has no /dev/shm; its fsync does not wait for a
+  # cache flush, so the regular temp directory is used there.
+  defp db_base_dir do
+    case File.stat("/dev/shm") do
+      {:ok, %File.Stat{type: :directory, access: :read_write}} -> "/dev/shm"
+      _ -> System.tmp_dir!()
+    end
   end
 
   defp wait_for_processing(recorder) do
@@ -279,7 +292,7 @@ defmodule Minga.Session.EventRecorderTest do
   describe "health check" do
     test "records events normally while an async health check is enabled" do
       tmp_dir =
-        Path.join(System.tmp_dir!(), "minga_health_#{:erlang.unique_integer([:positive])}")
+        Path.join(db_base_dir(), "minga_health_#{:erlang.unique_integer([:positive])}")
 
       File.mkdir_p!(tmp_dir)
       on_exit(fn -> File.rm_rf!(tmp_dir) end)
@@ -388,7 +401,7 @@ defmodule Minga.Session.EventRecorderTest do
   describe "persist_all opt-in" do
     test "persists buffer_changed when persist_all is true" do
       tmp_dir =
-        Path.join(System.tmp_dir!(), "minga_persist_all_#{:erlang.unique_integer([:positive])}")
+        Path.join(db_base_dir(), "minga_persist_all_#{:erlang.unique_integer([:positive])}")
 
       File.mkdir_p!(tmp_dir)
       on_exit(fn -> File.rm_rf!(tmp_dir) end)
@@ -428,7 +441,7 @@ defmodule Minga.Session.EventRecorderTest do
 
     test "persists mode_changed when persist_all is true" do
       tmp_dir =
-        Path.join(System.tmp_dir!(), "minga_persist_mode_#{:erlang.unique_integer([:positive])}")
+        Path.join(db_base_dir(), "minga_persist_mode_#{:erlang.unique_integer([:positive])}")
 
       File.mkdir_p!(tmp_dir)
       on_exit(fn -> File.rm_rf!(tmp_dir) end)
@@ -466,7 +479,7 @@ defmodule Minga.Session.EventRecorderTest do
   describe "size cap enforcement" do
     test "does not prune when database is under the configured cap" do
       tmp_dir =
-        Path.join(System.tmp_dir!(), "minga_cap_#{:erlang.unique_integer([:positive])}")
+        Path.join(db_base_dir(), "minga_cap_#{:erlang.unique_integer([:positive])}")
 
       File.mkdir_p!(tmp_dir)
       on_exit(fn -> File.rm_rf!(tmp_dir) end)
@@ -515,7 +528,7 @@ defmodule Minga.Session.EventRecorderTest do
 
     test "prunes oldest events and vacuums when over cap" do
       tmp_dir =
-        Path.join(System.tmp_dir!(), "minga_capforce_#{:erlang.unique_integer([:positive])}")
+        Path.join(db_base_dir(), "minga_capforce_#{:erlang.unique_integer([:positive])}")
 
       File.mkdir_p!(tmp_dir)
       on_exit(fn -> File.rm_rf!(tmp_dir) end)

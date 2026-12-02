@@ -4,13 +4,13 @@ Two frontends drift apart one reasonable local decision at a time. Prose specs a
 
 ## Two tracks, one scenario list
 
-**1. The design storyboard (now).** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/jsmestad/minga/blob/main/docs/design/scenarios.toml), each tagged:
+**1. The design storyboard (now).** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml), each tagged:
 
 - **designed**: a design board exists and follows these rules;
 - **existing-only**: the screen exists in the app but has not been redesigned;
 - **missing**: no design and no implementation.
 
-Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/jsmestad/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
+Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/getminga/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
 
 **2. The storyboard factory (after design tokens).** The same scenario ids become fixtures that build editor state through the BEAM. The macOS harness renders that state offscreen, and the Go TUI renders it to ANSI and then to an image. CI publishes a page with both frontends' renders and a visual diff against `main`.
 
@@ -39,7 +39,7 @@ A random key-walk property test runs on top: it presses keys from the current sc
 
 ## Running the inventory checks
 
-The inventory lives in [`scenarios.toml`](https://github.com/jsmestad/minga/blob/main/docs/design/scenarios.toml). Three scripts in [`design/tools/storyboard/`](https://github.com/jsmestad/minga/tree/main/design/tools/storyboard) read it. They need Python 3.11 or newer and no packages.
+The inventory lives in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml). Three scripts in [`design/tools/storyboard/`](https://github.com/getminga/minga/tree/main/design/tools/storyboard) read it. They need Python 3.11 or newer and no packages.
 
 ```bash
 python3 design/tools/storyboard/check.py
@@ -94,7 +94,7 @@ mix test --only storyboard test/storyboard
 
 **The parser.** Every session runs the real tree-sitter parser, so structural motions, text objects, folds and highlighting behave as they do in the app, and a key that needs the syntax tree is never reported as doing nothing. `test/test_helper.exs` starts one shared `Minga.Parser.Manager` before any test runs (its Port is an OS process, which async tests must not spawn concurrently); each session registers its buffer with it and returns only once the highlights are applied. Build the parser with `mix native.build.support` before running the suite. Each session's buffer edits reach the shared parser through `Minga.Test.Storyboard.ParserRelay`, because every session keeps its own private events registry.
 
-**Navigation.** Paging, jumps, scroll commands, the scroll margin, horizontal scroll, search, diagnostics, the jump list and long lists each have an `existing-only` scenario in `Minga.Test.Storyboard.Scenarios.Navigation`. Each one renders, so its model carries the focused window's cursor and committed viewport, and its checks say where both land. `test/storyboard/scroll_test.exs` scrolls the same file by keys and by the wheel: `Session.wheel/2` sends the `scroll_batch` intent both frontends report, and `Session.presented/1` reads the rows the committed frame shows.
+**Navigation.** Paging, jumps, scroll commands, the scroll margin, horizontal scroll, folds, search, diagnostics, the jump list and long lists each have an `existing-only` scenario in `Minga.Test.Storyboard.Scenarios.Navigation`. Each one renders, so its model carries the focused window's cursor and committed viewport, and its checks say where both land. `test/storyboard/scroll_test.exs` scrolls the same file by keys and by the wheel: `Session.wheel/2` sends the `scroll_batch` intent both frontends report, and `Session.presented/1` reads the rows the committed frame shows.
 
 **Design checks.** `Minga.Test.Storyboard.Assertions` asserts against the semantic model by structure and token name, never by pixel: modeline segment order, which-key groups and counts, state words and colour roles from `Minga.Design.Tokens`, keys shown on transient surfaces, the open and focused surface, and the empty-state anatomy. A check that waits on a ticket is written with `Check.pending/3`; the suite runs it anyway and fails when it starts to pass, so the ticket that lands the surface turns it on.
 
@@ -141,6 +141,8 @@ A pull request compares with the renders `main` recorded for its base commit. Wh
 
 An id may be a pattern, such as `agent.*`. A scenario that changed on one frontend only says which, with its reason on the same line: `(macos only)` or `(tui only)`. A pull request that changes no render says `None.` or leaves the section out. The job reads the description when it runs, so after editing it, rerun the **Storyboard renders** job; nothing else needs to run again.
 
+In the merge queue, a queued group is judged by the same rules. Its renders carry every pull request queued ahead of it as well as its own, so the job reads the current description of each pull request in the group (`renders.py describe-merge-group`) and compares with the renders `main` recorded for the group's base commit. A merge group never records a baseline; `main`'s run after the merge does.
+
 **What fails.** The **Storyboard renders** job passes an explained change on its first run and fails when:
 
 - renders change but the pull request touches no UI path (`UI_PATHS` in `renders.py`: the editor layer, render models, frontend encoders, themes, highlighting, the keymap, both frontends' sources, design tokens and the storyboard itself). A dependency bump or an LSP fix that moves a frame is an accident to find. When the path really draws the UI, add it to `UI_PATHS` in the same pull request;
@@ -177,7 +179,7 @@ python3 design/tools/storyboard/renders.py page          # _build/storyboard/pag
 
 Hard gates decide whether a pull request merges: the semantic checks, the conformance transcripts, the snapshots, the render rules and the layout audit. Visual review catches what they cannot, and never blocks. It is a look-back, not a per-PR step: when the owner asks, or after the last pull request of a major ticket merges, two independent reviewer agents check what shipped against each scenario's board and polish against [anatomy.md](anatomy.md), using the fixed [rubric](visual_rubric.md); a polish critic then runs once. Their verdicts are posted on the pull request as one "Visual review" comment with the number of changed scenarios reviewed. Each finding is fixed in that pull request or dropped; nothing is filed as a follow-up.
 
-CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/jsmestad/minga/blob/main/docs/recipes/visual-review.md).
+CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md).
 
 ## Journey strips
 
@@ -197,7 +199,7 @@ A broken step fails CI; reviewers read the strip frame by frame on both frontend
 The factory depends on the frontends drawing from the same vocabulary, so the vocabulary becomes generated code before the factory exists:
 
 - **Design tokens** in one file, generated by `mix codegen` into Swift, Go and Elixir: colour roles, the six state words and their five shapes (glyph, word, colour, terminal glyph, accessibility label), twist variants, and voice strings. A guardrail test rejects hard-coded colours outside the generated files.
-- **Marks** as source assets in [`marks/`](https://github.com/jsmestad/minga/tree/main/docs/design/marks), consumed by the macOS asset catalog and mapped to terminal glyphs in the tokens.
+- **Marks** as source assets in [`marks/`](https://github.com/getminga/minga/tree/main/docs/design/marks), consumed by the macOS asset catalog and mapped to terminal glyphs in the tokens.
 - **Keys** stay in the keymap code. `keys.md` and the which-key layout become generated from the scope tries, with tests for the rules in [keys.md](keys.md#rules).
 - **Ordering decisions** move to the semantic model. For example, the BEAM sends modeline segments with priorities, and a frontend only drops the lowest priorities to fit its width, the same split as [ADR-0001](../adr/0001-frontend-owns-row-fit.md).
 

@@ -29,7 +29,7 @@ framing = "custom"
 
 Run `mix codegen` after editing the schema and commit the refreshed checked-in sources. It also writes `macos/.generated/protocol/ProtocolConsumers.generated.swift` for local Swift builds. Swift dispatches through `SwiftRequiredOpcode` with an exhaustive switch, so a missing arm fails compilation. The Go guardrail probes every opcode and compares its result with `GoRequiredOpcodes` and `GoSkippedOpcodes`, so a missing arm or a decoded skip fails `go test ./...`.
 
-Only declared skips may use a sizing-only path. Unknown opcodes fail decoding instead of silently disappearing. Consumer declarations describe decoder obligations, not runtime capability negotiation. See [Add a render command](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-render-command.md) for the change workflow.
+Only declared skips may use a sizing-only path. Unknown opcodes fail decoding instead of silently disappearing. Consumer declarations describe decoder obligations, not runtime capability negotiation. See [Add a render command](https://github.com/getminga/minga/blob/main/docs/recipes/new-render-command.md) for the change workflow.
 
 ## Transport
 
@@ -695,7 +695,7 @@ name:         [name_len]u8
 
 ### `0x44` set_budget
 
-A file whose text makes tree-sitter slow should cost that file its highlighting, not hold the parser for every other buffer. This command gives the work after it a wall-clock deadline ([#4476](https://github.com/jsmestad/minga/issues/4476)).
+A file whose text makes tree-sitter slow should cost that file its highlighting, not hold the parser for every other buffer. This command gives the work after it a wall-clock deadline ([#4476](https://github.com/getminga/minga/issues/4476)).
 
 ```
 opcode:       u8  = 0x44
@@ -714,7 +714,7 @@ The parser sends these on its stdout. `Minga.Parser.Manager` decodes them, attri
 
 ### `0x41` highlight_line_spans
 
-A highlight result: the spans of one parse, grouped by the line they touch and clipped to that line ([#4475](https://github.com/jsmestad/minga/issues/4475)). It is the only highlight message of a parse. An absolute byte offset changes for every span below an edit, so two results of a large file would differ almost everywhere. Columns relative to a line do not: a line whose highlights did not change has the same bytes in both results, wherever it moved, so the editor finds the changed lines by comparing each line's bytes, and paints a line from its own records without reading the lines before it.
+A highlight result: the spans of one parse, grouped by the line they touch and clipped to that line ([#4475](https://github.com/getminga/minga/issues/4475)). It is the only highlight message of a parse. An absolute byte offset changes for every span below an edit, so two results of a large file would differ almost everywhere. Columns relative to a line do not: a line whose highlights did not change has the same bytes in both results, wherever it moved, so the editor finds the changed lines by comparing each line's bytes, and paints a line from its own records without reading the lines before it.
 
 ```
 opcode:     u8  = 0x41
@@ -869,7 +869,7 @@ Total size: 13 bytes plus 10 + replacement_len for each span.
 
 ### `0x42` request_textobject_target
 
-Ask for the start of the next or previous text object of one kind, such as the next function. The structural motions (`]f`, `[f`, `]t`, `[t`, `]a`, `[a`) send it when a key is pressed. Until [#4477](https://github.com/jsmestad/minga/issues/4477) the parser computed every target of every kind after each edit and pushed them all, which was about 35 of the 85 ms of an edit's parser work on a 7,000-line Elixir file, for results that were rarely read.
+Ask for the start of the next or previous text object of one kind, such as the next function. The structural motions (`]f`, `[f`, `]t`, `[t`, `]a`, `[a`) send it when a key is pressed. Until [#4477](https://github.com/getminga/minga/issues/4477) the parser computed every target of every kind after each edit and pushed them all, which was about 35 of the 85 ms of an edit's parser work on a 7,000-line Elixir file, for results that were rarely read.
 
 ```
 opcode:     u8  = 0x42
@@ -915,7 +915,7 @@ Total size: 6 bytes when not found, 14 bytes when found.
 
 ### `0x43` request_document_symbols
 
-Ask for a buffer's document symbols. The symbol picker (`SPC s i`) sends it when it opens. Until [#4477](https://github.com/jsmestad/minga/issues/4477) the parser pushed the symbols after every edit.
+Ask for a buffer's document symbols. The symbol picker (`SPC s i`) sends it when it opens. Until [#4477](https://github.com/getminga/minga/issues/4477) the parser pushed the symbols after every edit.
 
 ```
 opcode:     u8  = 0x43
@@ -1030,11 +1030,11 @@ version:    u32          version from the parse request
 
 Total size: 9 bytes.
 
-**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans and injection ranges follow; the fold query runs only after they are written, and its fold ranges follow them. `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the buffer process records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)). A parse stopped by its time budget ends with `budget_exceeded` instead of `parse_complete`.
+**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans and injection ranges follow; the fold query runs only after they are written, and its fold ranges follow them. `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the buffer process records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/getminga/minga/issues/4314)). A parse stopped by its time budget ends with `budget_exceeded` instead of `parse_complete`.
 
 ### `0x45` budget_exceeded
 
-The parser stopped a parse or a request because it ran past the budget `set_budget` gave it ([#4476](https://github.com/jsmestad/minga/issues/4476)). It replaces `parse_complete` for a parse and the answer for a request.
+The parser stopped a parse or a request because it ran past the budget `set_budget` gave it ([#4476](https://github.com/getminga/minga/issues/4476)). It replaces `parse_complete` for a parse and the answer for a request.
 
 ```
 opcode:     u8  = 0x45

@@ -22,8 +22,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/port"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // storyboardTranscript is one recorded scenario capture, as test/support/storyboard/render.ex writes it.

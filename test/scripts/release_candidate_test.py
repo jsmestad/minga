@@ -31,7 +31,7 @@ class ReleaseCandidateTest(unittest.TestCase):
         self.downloads.mkdir()
         now = datetime.now(timezone.utc)
         self.context = {
-            "repository": "jsmestad/minga", "source_sha": "a" * 40,
+            "repository": "getminga/minga", "source_sha": "a" * 40,
             "version": "0.1.0", "workflow_path": ".github/workflows/release.yml",
             "workflow_sha": "b" * 40, "run_id": 123, "run_attempt": 2,
             "run_started_at": (now - timedelta(minutes=1)).isoformat(),

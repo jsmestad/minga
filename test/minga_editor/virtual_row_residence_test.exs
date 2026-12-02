@@ -185,15 +185,13 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert top.() == "line 20"
   end
 
-  test "a wheel scroll stops where the last row, below the last line, is at the bottom" do
+  test "a wheel scroll stops where the last row, below the last line, is at the top" do
     ctx = start_decorated(@lenses)
     wheel(ctx, 5_000)
 
-    window = frontend_window(ctx)
-    total = length(window.rows)
-    rows = window.geometry.viewport.rows
+    total = length(frontend_window(ctx).rows)
 
-    assert ctx |> screen_row(1) |> strip_number() == Enum.at(held_texts(ctx), total - rows)
+    assert ctx |> screen_row(1) |> strip_number() == Enum.at(held_texts(ctx), total - 1)
 
     # Another batch does not move it.
     before = screen_rows(ctx)
@@ -388,7 +386,10 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
     test "on the last page, a row resolves to the line it shows" do
       ctx = start_decorated(@lenses)
+
+      # Past the end the last row is the top row; scroll back so the last row is on the bottom row.
       wheel(ctx, 5_000)
+      wheel(ctx, 1 - frontend_window(ctx).geometry.viewport.rows)
 
       {local_row, line} =
         Enum.find_value(0..5, fn local_row ->

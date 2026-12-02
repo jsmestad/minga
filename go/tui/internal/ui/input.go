@@ -6,8 +6,8 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
-	"github.com/jsmestad/minga/go/tui/internal/terminal"
+	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
 var sgrMouseTailPattern = regexp.MustCompile(`^<?(\d+);(\d+);(\d+)([Mm])$`)

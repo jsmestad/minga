@@ -18,7 +18,7 @@ asdf plugin add zig
 ### Clone and build
 
 ```bash
-git clone https://github.com/jsmestad/minga.git
+git clone https://github.com/getminga/minga.git
 cd minga
 asdf install          # Installs pinned Erlang, Elixir, Go, and Zig from .tool-versions
 mix deps.get
@@ -86,9 +86,9 @@ mix test.llm                      # Run the non-heavy test suite locally when ne
 
 The lint commands report each independent check and print failure logs. The fast gate skips compile, Dialyzer, Reach, and ExDNA on branches with no Elixir-relevant change. The local `make done` target runs site bundle and link checks for site changes. CI still runs all required checks, including full Credo, ExDNA, Reach architecture checks, and classic Dialyzer.
 
-The [Reach smells workflow](https://github.com/jsmestad/minga/blob/main/.github/workflows/reach-smells.yml) reports advisory findings weekly or on demand. It does not block PRs. The required `Swift (macOS GUI)` check passes only when both the macOS correctness and performance jobs pass.
+The [Reach smells workflow](https://github.com/getminga/minga/blob/main/.github/workflows/reach-smells.yml) reports advisory findings weekly or on demand. It does not block PRs. The required `Swift (macOS GUI)` check passes only when both the macOS correctness and performance jobs pass.
 
-Swift correctness CI restores only Xcode's compilation cache. It builds fresh app and test bundles and records native build and test time separately in `macos-unit-evidence/results.json`. The [scheduled Swift evidence workflow](https://github.com/jsmestad/minga/blob/main/.github/workflows/swift-evidence.yml) still starts with a cold build.
+Swift correctness CI restores only Xcode's compilation cache. It builds fresh app and test bundles and records native build and test time separately in `macos-unit-evidence/results.json`. The [scheduled Swift evidence workflow](https://github.com/getminga/minga/blob/main/.github/workflows/swift-evidence.yml) still starts with a cold build.
 
 ## Project Layout
 
@@ -106,7 +106,7 @@ See `AGENTS.md` (in the repo root) for the full project structure, coding standa
 | [README.md](README.md) | Project overview and quick start |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Supervision tree, layer rules, and rendering pipeline |
 | [docs/AUTOMATION-IPC.md](docs/AUTOMATION-IPC.md) | Native macOS `minga-ipc` readiness and navigation receipts |
-| [docs/MACOS_ACCESSIBILITY_TESTING.md](https://github.com/jsmestad/minga/blob/main/docs/MACOS_ACCESSIBILITY_TESTING.md) | Real launched-app macOS accessibility validation |
+| [docs/MACOS_ACCESSIBILITY_TESTING.md](https://github.com/getminga/minga/blob/main/docs/MACOS_ACCESSIBILITY_TESTING.md) | Real launched-app macOS accessibility validation |
 | [docs/SNAPSHOT_TESTING.md](docs/SNAPSHOT_TESTING.md) | Screen snapshot tests: what they catch, the file format, and how to write one |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Rendering performance gates and how to read them |
 | [docs/RELEASING.md](docs/RELEASING.md) | Preparing, verifying and publishing builds and the site |
@@ -116,13 +116,13 @@ See `AGENTS.md` (in the repo root) for the full project structure, coding standa
 
 Step-by-step recipes live under `docs/recipes/`:
 
-- **New command:** [docs/recipes/new-command.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-command.md)
-- **New motion:** [docs/recipes/new-motion.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-motion.md)
-- **New text object:** [docs/recipes/new-text-object.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-text-object.md)
-- **New or modified agent tool:** [docs/recipes/new-agent-tool.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-agent-tool.md)
-- **New render command:** [docs/recipes/new-render-command.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-render-command.md)
-- **New tree-sitter grammar:** [docs/recipes/new-grammar.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/new-grammar.md)
-- **Update screen snapshots:** [docs/recipes/update-snapshots.md](https://github.com/jsmestad/minga/blob/main/docs/recipes/update-snapshots.md)
+- **New command:** [docs/recipes/new-command.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-command.md)
+- **New motion:** [docs/recipes/new-motion.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-motion.md)
+- **New text object:** [docs/recipes/new-text-object.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-text-object.md)
+- **New or modified agent tool:** [docs/recipes/new-agent-tool.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-agent-tool.md)
+- **New render command:** [docs/recipes/new-render-command.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-render-command.md)
+- **New tree-sitter grammar:** [docs/recipes/new-grammar.md](https://github.com/getminga/minga/blob/main/docs/recipes/new-grammar.md)
+- **Update screen snapshots:** [docs/recipes/update-snapshots.md](https://github.com/getminga/minga/blob/main/docs/recipes/update-snapshots.md)
 
 ## Performance Debugging with Telemetry
 
@@ -181,7 +181,7 @@ mix run benchmarks/telemetry_overhead.exs
 
 ## Collecting stale-intent session evidence
 
-The shared runtime log can contain warnings from both normal editor use and tests. It cannot establish per-session rejection rates by itself. For [#3513](https://github.com/jsmestad/minga/issues/3513), `scripts/collect_rejection_sessions.py` brackets one operator-confirmed session, retains its dedicated debug log and canonical-log byte interval, and reports rejections by surface, generation, and reason. The collector owns evidence, not native app lifecycle.
+The shared runtime log can contain warnings from both normal editor use and tests. It cannot establish per-session rejection rates by itself. For [#3513](https://github.com/getminga/minga/issues/3513), `scripts/collect_rejection_sessions.py` brackets one operator-confirmed session, retains its dedicated debug log and canonical-log byte interval, and reports rejections by surface, generation, and reason. The collector owns evidence, not native app lifecycle.
 
 Use a private app built from a known post-target-contract commit, not an arbitrary installed app with the same version number. The collection setup supplies `~/.local/share/minga/rejection-sessions/build.json`, which records that actual build's command, immutable source commit, app path, and payload hash. The collector verifies the payload at both boundaries. A payload hash alone does not establish source provenance; review the build receipt before accepting sessions.
 
