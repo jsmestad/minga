@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"reflect"
 
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // residentTranscript owns the semantic transcript, stable local message slots,

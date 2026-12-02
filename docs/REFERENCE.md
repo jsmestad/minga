@@ -83,7 +83,7 @@ The architecture decision records (ADRs) say why Minga is built the way it is, o
 
 ## Contributor Docs
 
-Docs for people working on Minga itself are not published here. They live in the repository, and the [Contributing Guide](https://github.com/jsmestad/minga/blob/main/CONTRIBUTING.md) is their index. It links to:
+Docs for people working on Minga itself are not published here. They live in the repository, and the [Contributing Guide](https://github.com/getminga/minga/blob/main/CONTRIBUTING.md) is their index. It links to:
 
 - Performance gates (`docs/PERFORMANCE.md`)
 - Snapshot testing (`docs/SNAPSHOT_TESTING.md`)

@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/port"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // beginFrame builds a begin_frame command for a transaction (#2219).

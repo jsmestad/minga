@@ -69,8 +69,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Start do
         click_reach: [],
         checks: [
           Check.new(
-            "the echo says what came back",
-            &assert_echo(&1, ~r/^Restored 1 file from last time/)
+            "the echo says what came back and names a clean start and the project home",
+            &assert_notice(&1, "Restored 1 file from last time", [
+              {"SPC q n", "start fresh"},
+              {"SPC p h", "project home"}
+            ])
           ),
           Check.new("the restored split is back", &assert_split/1)
         ]
@@ -195,12 +198,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Start do
   defp assert_buffer_name(%Model{} = model) do
     names = for %{id: :filename, text: text} <- Model.modeline_segments(model), do: text
     assert names == ["*home*"]
-    model
-  end
-
-  @spec assert_echo(Model.t(), Regex.t()) :: Model.t()
-  defp assert_echo(%Model{echo: echo} = model, pattern) do
-    assert echo =~ pattern
     model
   end
 

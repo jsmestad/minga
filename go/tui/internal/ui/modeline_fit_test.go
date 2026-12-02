@@ -7,8 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // boardModeline is the "editing while Minga works" modeline as the BEAM sends it: the design's order, with drop ranks filetype 2, position 3, git 4, Minga 5 (compact) and warnings 6.

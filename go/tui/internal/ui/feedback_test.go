@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 var feedbackTestStart = time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)

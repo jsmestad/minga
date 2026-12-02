@@ -2201,9 +2201,7 @@ defmodule MingaEditor.Mouse do
 
   @spec scroll_viewport(Viewport.t(), integer(), non_neg_integer()) :: Viewport.t()
   defp scroll_viewport(%Viewport{} = vp, delta, total_lines) do
-    visible_rows = Viewport.content_rows(vp)
-    max_top = max(0, total_lines - visible_rows)
-    new_top = (vp.top + delta) |> max(0) |> min(max_top)
+    new_top = (vp.top + delta) |> max(0) |> min(Viewport.last_scroll_top(total_lines))
     Viewport.put_top(vp, new_top)
   end
 

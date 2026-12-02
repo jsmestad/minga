@@ -195,11 +195,6 @@ fn queryLookup(comptime name: []const u8, comptime qtype: QueryType) ?[]const u8
         .highlights => @embedFile(query_dir ++ "dockerfile/highlights.scm"),
         else => null,
     };
-    if (comptime std.mem.eql(u8, name, "elisp")) return switch (qtype) {
-        .highlights => @embedFile(query_dir ++ "elisp/highlights.scm"),
-        .tags => @embedFile(query_dir ++ "elisp/tags.scm"),
-        else => null,
-    };
     if (comptime std.mem.eql(u8, name, "elixir")) return switch (qtype) {
         .highlights => @embedFile(query_dir ++ "elixir/highlights.scm"),
         .injections => @embedFile(query_dir ++ "elixir/injections.scm"),

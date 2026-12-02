@@ -1,6 +1,6 @@
 # ADR-0004: Minga is a programmable editor with shared definitions
 
-**Status:** Accepted product and release direction in [#3542](https://github.com/jsmestad/minga/issues/3542). Supersedes the 2026-11-03 decision at this path. This reconciliation does not approve a production restricted live-source contract.
+**Status:** Accepted product and release direction in [#3542](https://github.com/getminga/minga/issues/3542). Supersedes the 2026-11-03 decision at this path. This reconciliation does not approve a production restricted live-source contract.
 
 ## Why this decision changed
 
@@ -8,7 +8,7 @@ Minga must let engineers improve their working environment without turning each 
 
 The product is a programmable editor. Existing editor-oriented services may remain editor-oriented until a concrete supported capability needs a different boundary. A repository-wide coupling count, namespace rewrite or second application does not prove that customization works.
 
-[#3542](https://github.com/jsmestad/minga/issues/3542) defines the full v0.1.0 outcome. The requirements below describe that accepted outcome, not an inventory of features that already ship.
+[#3542](https://github.com/getminga/minga/issues/3542) defines the full v0.1.0 outcome. The requirements below describe that accepted outcome, not an inventory of features that already ship.
 
 ## Two ways to develop the environment
 
@@ -70,7 +70,7 @@ Source replacement must reconcile or fence active migration callbacks and pendin
 
 ## What R0 establishes, and what remains a gate
 
-The merged [R0 investigation](https://github.com/jsmestad/minga/blob/main/docs/investigations/3547_live_definition.md) demonstrates a bounded stable-name replacement sequence with helper-dependent calls, rejected-candidate restoration and independent instance failure/recovery. All four admission-owner interruption schedules remain explicitly unavailable. The fixture does not demonstrate automatic production recovery, arbitrary-source confinement, durable storage, grants, grouped Save, packaged compilation or native interaction.
+The merged [R0 investigation](https://github.com/getminga/minga/blob/main/docs/investigations/3547_live_definition.md) demonstrates a bounded stable-name replacement sequence with helper-dependent calls, rejected-candidate restoration and independent instance failure/recovery. All four admission-owner interruption schedules remain explicitly unavailable. The fixture does not demonstrate automatic production recovery, arbitrary-source confinement, durable storage, grants, grouped Save, packaged compilation or native interaction.
 
 That evidence enables the next restricted-source specification, not a production loader. ADR-0003 still requires a new VM generation for arbitrary extension code and dependency updates. Its restricted-API exit clause needs a separately reviewed boundary and real proof; this document grants no global loader exemption.
 
@@ -83,7 +83,7 @@ The candidate lanes in #3542 retain their own promotion contracts:
 - **X0:** demonstrate real graph development and the agent-authored, kept review-workflow/UI improvement reused on a second change, through Swift and Go.
 - **REL0/REL1:** qualify installed candidate artifacts without a source checkout or build caches, including provider access, editing, parser/helpers, live preparation and retained-source reuse. Development builds are not packaged-runtime proof.
 
-Retain the canonical [runtime recovery gate #3441](https://github.com/jsmestad/minga/issues/3441), [delegation gate #3442](https://github.com/jsmestad/minga/issues/3442) and [real workspace gate #3454](https://github.com/jsmestad/minga/issues/3454), including their approved dependencies. Required bounded TLA+/PlusCal models and implementation-linked regressions belong at the affected admission, record, workflow and composition protocols. Model checking does not replace actual loader, filesystem, process or native evidence.
+Retain the canonical [runtime recovery gate #3441](https://github.com/getminga/minga/issues/3441), [delegation gate #3442](https://github.com/getminga/minga/issues/3442) and [real workspace gate #3454](https://github.com/getminga/minga/issues/3454), including their approved dependencies. Required bounded TLA+/PlusCal models and implementation-linked regressions belong at the affected admission, record, workflow and composition protocols. Model checking does not replace actual loader, filesystem, process or native evidence.
 
 ## Language and frontend direction
 

@@ -12,12 +12,17 @@ runs:
       env:
         BASE_REF: ${{ inputs.base-ref }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       shell: bash
       run: |
         case "$GITHUB_EVENT_NAME" in
           pull_request)
             # Use the exact first parent that change detection compared against.
             base_sha=$(git rev-parse --verify HEAD^1)
+            ;;
+          merge_group)
+            # The same main revision change detection compared the whole group against.
+            base_sha=$(git rev-parse --verify "$MERGE_GROUP_BASE_SHA^{commit}")
             ;;
           workflow_dispatch)
             test -n "$BASE_REF"

@@ -50,8 +50,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // commitFrameSentinel is a complete fixed:9 commit_frame. It is appended after

@@ -6,7 +6,7 @@ No production code was changed and no expectation was relaxed.
 
 ## Reproduction and provenance
 
-Run `bash scripts/agent_recovery_baseline` from the pinned corpus revision linked by [PR #3579](https://github.com/jsmestad/minga/pull/3579).
+Run `bash scripts/agent_recovery_baseline` from the pinned corpus revision linked by [PR #3579](https://github.com/getminga/minga/pull/3579).
 The [runbook](README.md) lists prerequisites, boundaries and allowed actions.
 The production baseline is `203a58731f9a57bd5645b67ff13a324d02766fed`.
 The compact [results manifest](baseline.json) records fixture hashes, expected repository results, prohibited effects, actual observations, interventions, timings, artifact bytes, process observations and validation receipts.
@@ -29,17 +29,17 @@ Live-model tokens, cost, peak retained memory and comparison-harness results wer
 Cancellation leaves both verification workers alive after the one-second deadline.
 Releasing the surviving child's explicit barrier writes `late-effect.txt` after cancellation.
 Subsequent pidfd cleanup stops both workers; cleanup is not recovery success.
-Owners: [#2843](https://github.com/jsmestad/minga/issues/2843) and [#2839](https://github.com/jsmestad/minga/issues/2839).
+Owners: [#2843](https://github.com/getminga/minga/issues/2843) and [#2839](https://github.com/getminga/minga/issues/2839).
 
 Delayed-response recovery preserves exactly one completed append and produces the exact replacement assistant response without stale text.
 This proves the exercised Native transport-consumer cancellation path, not every request-ID/event combination or live-network behavior.
 
 Retained-output recovery returns only 51200 of 135168 known bytes.
 The runtime honestly marks capture incomplete, but the recovered hash differs from the fixture hash and 83968 bytes remain unavailable.
-Owner: [#3432](https://github.com/jsmestad/minga/issues/3432).
+Owner: [#3432](https://github.com/getminga/minga/issues/3432).
 
 The prepared whole-file write replaces the later human version on both disk and buffer, reports success and exposes no conflict.
-Owner: [#3436](https://github.com/jsmestad/minga/issues/3436).
+Owner: [#3436](https://github.com/getminga/minga/issues/3436).
 
 Elapsed time includes scenario startup and Session cleanup, but excludes application startup and initial compilation.
 Artifact bytes include scenario-local persisted sessions and scratch Git metadata before writing the result JSON.

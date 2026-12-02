@@ -56,7 +56,7 @@
         <a href="/architecture">Architecture</a>
         <a href="/extending">Extending</a>
         <a href="/docs/">Reference</a>
-        <a href="https://github.com/jsmestad/minga">GitHub</a>
+        <a href="https://github.com/getminga/minga">GitHub</a>
       </nav>
       <div class="header-controls">
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme">Light</button>
@@ -98,11 +98,11 @@
             <div class="code-tab-panel" role="tabpanel" id="panel-gs-brew" aria-labelledby="tab-gs-brew" data-copy-id="gs-brew">
               <div class="code-tab-noscript">Apple Silicon macOS · Homebrew</div>
               <pre><code id="gs-brew"># Desktop app (Minga.app)
-brew install --cask jsmestad/minga/minga-mac
+brew install --cask getminga/minga/minga-mac
 open -a Minga
 
 # Terminal client (or install both)
-brew install jsmestad/minga/minga
+brew install getminga/minga/minga
 minga path/to/project</code></pre>
             </div>
 
@@ -131,7 +131,7 @@ sudo dnf install minga</code></pre>
 
             <div class="code-tab-panel" role="tabpanel" id="panel-gs-source" aria-labelledby="tab-gs-source" data-copy-id="gs-source">
               <div class="code-tab-noscript">From source · older Linux &amp; Intel macOS</div>
-              <pre><code id="gs-source">git clone https://github.com/jsmestad/minga.git
+              <pre><code id="gs-source">git clone https://github.com/getminga/minga.git
 cd minga
 mise install          # or: asdf install
 mix deps.get
@@ -153,7 +153,7 @@ bin/minga             # builds and starts terminal client</code></pre>
           <details class="essay-details">
             <summary>Direct downloads, upgrades and building from source</summary>
             <div class="essay-details-body">
-              <p><strong>Without adding a repository.</strong> Download a standalone <code>.deb</code> or <code>.rpm</code> from <a href="https://github.com/jsmestad/minga/releases">GitHub Releases</a> and install it with <code>sudo apt install ./minga_*.deb</code> or <code>sudo dnf install ./minga-*.rpm</code>. Linux packages need x86_64 or ARM64 and glibc 2.39 or newer.</p>
+              <p><strong>Without adding a repository.</strong> Download a standalone <code>.deb</code> or <code>.rpm</code> from <a href="https://github.com/getminga/minga/releases">GitHub Releases</a> and install it with <code>sudo apt install ./minga_*.deb</code> or <code>sudo dnf install ./minga-*.rpm</code>. Linux packages need x86_64 or ARM64 and glibc 2.39 or newer.</p>
               <p><strong>Upgrades.</strong> Upgrade Homebrew installs with <code>brew upgrade minga</code> or <code>brew upgrade --cask minga-mac</code>. Linux repository installs update with your normal system upgrades.</p>
               <p><strong>From source.</strong> Source builds use the toolchains pinned in <code>.tool-versions</code> (Erlang, Elixir, Go, Zig; prefer <code>mise</code>). From the checkout, <code>bin/minga</code> starts the terminal client and takes the same arguments as <code>minga</code>. <code>bin/minga-mac</code> builds the macOS app and also requires Xcode.</p>
             </div>
@@ -394,7 +394,7 @@ set <span class="tok-atom">:editing_model</span>, <span class="tok-atom">:cua</s
         <a href="/extending">Extending</a>
         <a href="/docs/">API Docs</a>
         <a href="/docs/changelog.html">Changelog</a>
-        <a href="https://github.com/jsmestad/minga">GitHub</a>
+        <a href="https://github.com/getminga/minga">GitHub</a>
       </nav>
     </div>
   </footer>

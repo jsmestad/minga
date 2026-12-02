@@ -6,8 +6,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 const (
@@ -114,8 +114,9 @@ func (m Model) floatingActMenu() (*lipgloss.Layer, actMenuPresentation) {
 	inside := width - 2
 	insetWidth = min(insetWidth, max((inside-1)/2, 0))
 	inset = strings.Repeat(" ", insetWidth)
-	budget := max(m.height-2, 0)
-	lines := make([]string, 0, min(m.height, len(menu.Rows)*2+decisionBarRows+2))
+	bottom := m.actMenuBottom()
+	budget := max(bottom-2, 0)
+	lines := make([]string, 0, min(bottom, len(menu.Rows)*2+decisionBarRows+2))
 	queryWidth := min(displayWidth(query), max(inside/2, 1))
 	title := clipWithEllipsis(sanitizeTerminalText(menu.Title), max(inside-queryWidth-2*spaceMD.cols(), 0))
 	query = fitStyled(clipWithEllipsis(sanitizeTerminalText(query), queryWidth), queryWidth)
@@ -207,7 +208,7 @@ func (m Model) floatingActMenu() (*lipgloss.Layer, actMenuPresentation) {
 		}
 		budget--
 	}
-	if m.height > 1 {
+	if bottom > 1 {
 		help := ansi.Truncate(actMenuHelp, inside, "…")
 		lines = append(lines, edge.Render(border.BottomLeft)+muted.Render(help)+edge.Render(strings.Repeat(border.Bottom, inside-displayWidth(help))+border.BottomRight))
 	}
@@ -221,18 +222,33 @@ func (m Model) floatingActMenu() (*lipgloss.Layer, actMenuPresentation) {
 	return lipgloss.NewLayer(popup).X(painted.box.X).Y(painted.box.Y).Z(actMenuLayerZ), painted
 }
 
+// actMenuBottom is the first row the menu may not cover: the footer's first row, so the modeline and the minibuffer
+// stay visible under the menu.
+func (m Model) actMenuBottom() int {
+	if m.layout.footer.Height > 0 {
+		return min(m.layout.footer.Y, m.height)
+	}
+	return m.height
+}
+
+// actMenuBox places the menu above the footer. A caret menu opens on the row below the caret, or above the caret
+// when it does not fit below, so it covers the caret only when it fits on neither side.
 func (m Model) actMenuBox(menu generated.GuiActMenuFields, width, height int) uiRect {
-	x, y := (m.width-width)/2, (m.height-height)/2
+	bottom := m.actMenuBottom()
+	x, y := (m.width-width)/2, (bottom-height)/2
 	switch {
 	case menu.AnchorRow == actMenuCenter && menu.AnchorColumn == actMenuCenter:
 	case menu.AnchorRow == actMenuCaret && menu.AnchorColumn == actMenuCaret:
 		if cursor := m.residentCursor(); cursor != nil {
 			x, y = cursor.X, cursor.Y+1
+			if y+height > bottom && cursor.Y-height >= 0 {
+				y = cursor.Y - height
+			}
 		}
 	default:
 		x, y = m.layout.grid.X+int(menu.AnchorColumn), m.layout.grid.Y+int(menu.AnchorRow)
 	}
-	return uiRect{X: clampInt(x, 0, m.width-width), Y: clampInt(y, 0, m.height-height), Width: width, Height: height}
+	return uiRect{X: clampInt(x, 0, m.width-width), Y: clampInt(y, 0, bottom-height), Width: width, Height: height}
 }
 
 // On a short terminal, keep the BEAM-selected list row visible. This chooses a
