@@ -247,10 +247,7 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
     options = start_supervised!({Minga.Config.Options, name: nil, events_registry: events})
     {:ok, true} = Minga.Config.Options.set(options, :confirm_quit, true)
 
-    for {key, notice} <- [
-          {?s, "No file name"},
-          {?q, "Modified buffers exist. Really quit? (y/n)"}
-        ] do
+    for {key, expectation} <- [{?s, {:notice, "No file name"}}, {?q, :quit_prompt}] do
       state =
         base_state(keymap_scope: :agent, agentic_active: true, input_focused: true)
         |> MingaEditor.Commands.Agent.scope_focus_input()
@@ -278,7 +275,14 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
         )
 
       assert {:handled, updated} = result
-      assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(updated) =~ notice
+
+      case expectation do
+        {:notice, notice} ->
+          assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(updated) =~ notice
+
+        :quit_prompt ->
+          assert %MingaEditor.State.QuitPrompt{unsaved: 1} = updated.session.pending_quit
+      end
 
       assert MingaEditor.Agent.PromptBuffer.input_text(updated.workspace.agent_ui.panel) ==
                "Retained draft"

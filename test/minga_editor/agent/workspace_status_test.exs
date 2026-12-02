@@ -65,6 +65,36 @@ defmodule MingaEditor.Agent.WorkspaceStatusTest do
     end
   end
 
+  describe "working/2" do
+    test "names each Agent workspace whose task Minga is working on" do
+      {tab_bar, fixing} =
+        Tab.new_file(1, "manual.ex") |> TabBar.new() |> TabBar.add_workspace("Fix the parser")
+
+      {tab_bar, waiting} = TabBar.add_workspace(tab_bar, "Rename the module")
+      {tab_bar, running} = TabBar.add_workspace(tab_bar, "Write the docs")
+
+      tab_bar =
+        tab_bar
+        |> TabBar.set_workspace_agent_status(fixing.id, :thinking)
+        |> TabBar.set_workspace_agent_status(waiting.id, :approval_waiting)
+        |> TabBar.set_workspace_agent_status(running.id, :tool_executing)
+
+      shell = TraditionalState.install_tab_bar(%TraditionalState{}, tab_bar)
+
+      assert WorkspaceStatus.working(shell, UIState.new()) == ["Fix the parser", "Write the docs"]
+    end
+
+    test "is empty when no task is running, and for another shell" do
+      {tab_bar, _idle} =
+        Tab.new_file(1, "manual.ex") |> TabBar.new() |> TabBar.add_workspace("Idle")
+
+      shell = TraditionalState.install_tab_bar(%TraditionalState{}, tab_bar)
+
+      assert WorkspaceStatus.working(shell, UIState.new()) == []
+      assert WorkspaceStatus.working(:another_shell, UIState.new()) == []
+    end
+  end
+
   describe "active/2 with a file in front" do
     # The cache as a conversation leaves it: bound to its Session, with the status it had then.
     defp left_working(session),

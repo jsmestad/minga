@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/port"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/terminal"
@@ -67,7 +68,19 @@ func run() error {
 	program := tea.NewProgram(model, options...)
 	stopHangup := quitOnHangup(program)
 	defer stopHangup()
-	return runSession(program, os.Stdin, os.Stdout, out, done, stop)
+	if err := runSession(program, os.Stdin, os.Stdout, out, done, stop); err != nil {
+		return err
+	}
+	sayFarewell(tty, model)
+	return nil
+}
+
+// sayFarewell prints "Ciao." after Bubble Tea has restored the terminal, so it stays in the scrollback.
+// Only a quit the BEAM ended in order says it; a hangup or a lost connection does not.
+func sayFarewell(tty io.Writer, model ui.Model) {
+	if model.FarewellRequested() {
+		_, _ = fmt.Fprint(tty, generated.VoiceFarewell+"\r\n")
+	}
 }
 
 // quitOnHangup quits the program gracefully on SIGHUP so Bubble Tea restores

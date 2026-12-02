@@ -42,10 +42,6 @@ struct EditorCoreLifecycleTests {
             #expect(fixture.quit.begin() == .pending)
         }
         #expect(fixture.events.quitRequests == [1])
-        fixture.lifecycle.receive(ApplicationQuitResponse(requestID: 1, outcome: .needsDecision, dirtyCount: 1, bufferName: "", detail: ""))
-        #expect(fixture.events.dirtyCounts == [1])
-        fixture.events.resolveQuitDecision?(.save)
-        #expect(fixture.events.quitDecisions == [.save])
         fixture.lifecycle.receive(approval)
         fixture.lifecycle.readerDidClose()
         #expect(fixture.events.replies == (late ? [false, true] : [true]))
@@ -289,9 +285,6 @@ struct EditorCoreLifecycleTests {
         var coreStops = 0
         var startupTimeouts = 0
         var quitRequests: [UInt32] = []
-        var dirtyCounts: [UInt16] = []
-        var quitDecisions: [ApplicationQuitDecision] = []
-        var resolveQuitDecision: ((ApplicationQuitDecision) -> Void)?
     }
 
     @MainActor
@@ -307,15 +300,6 @@ struct EditorCoreLifecycleTests {
                 sendRequest: { requestID in
                     events.quitRequests.append(requestID)
                     return true
-                },
-                sendDecision: { requestID, decision in
-                    #expect(requestID == events.quitRequests.last)
-                    events.quitDecisions.append(decision)
-                    return true
-                },
-                presentDecision: { dirtyCount, resolve in
-                    events.dirtyCounts.append(dirtyCount)
-                    events.resolveQuitDecision = resolve
                 },
                 replyToAppKit: { events.replies.append($0) },
                 presentFailure: { _ in },

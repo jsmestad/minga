@@ -16,6 +16,7 @@ defmodule MingaEditor.MinibufferData do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Prompt, as: PromptState
+  alias MingaEditor.State.QuitPrompt
   alias Minga.Keymap
   alias Minga.Mode.SubstituteConfirmState
   alias MingaEditor.UI.WhichKey
@@ -89,13 +90,10 @@ defmodule MingaEditor.MinibufferData do
 
   @doc "Reports semantic minibuffer visibility without constructing completion candidates."
   @spec visible?(EditorState.t() | map()) :: boolean()
-  def visible?(%EditorState{session: %{pending_quit: kind}, shell_runtime: %Runtime{}})
-      when kind in [:quit, :quit_all],
-      do: true
+  def visible?(%EditorState{session: %{pending_quit: %QuitPrompt{}}, shell_runtime: %Runtime{}}),
+    do: true
 
-  def visible?(%{pending_quit: kind, shell_state: _shell_state})
-      when kind in [:quit, :quit_all],
-      do: true
+  def visible?(%Input{intent: %{frame: %{quit_prompt: %QuitPrompt{}}}}), do: true
 
   def visible?(%EditorState{
         shell_runtime: %Runtime{
@@ -142,17 +140,13 @@ defmodule MingaEditor.MinibufferData do
   @spec from_state(EditorState.t() | map()) :: t()
 
   def from_state(%EditorState{
-        session: %{pending_quit: kind},
-        shell_runtime: %Runtime{state: shell_state}
-      })
-      when kind in [:quit, :quit_all] do
-    confirmation_prompt(kind, shell_state)
-  end
+        session: %{pending_quit: %QuitPrompt{} = prompt},
+        shell_runtime: %Runtime{}
+      }),
+      do: quit_prompt(prompt)
 
-  def from_state(%{pending_quit: kind, shell_state: shell_state})
-      when kind in [:quit, :quit_all] do
-    confirmation_prompt(kind, shell_state)
-  end
+  def from_state(%Input{intent: %{frame: %{quit_prompt: %QuitPrompt{} = prompt}}}),
+    do: quit_prompt(prompt)
 
   def from_state(%EditorState{
         shell_runtime: %Runtime{
@@ -321,18 +315,24 @@ defmodule MingaEditor.MinibufferData do
 
   # ── Private helpers ────────────────────────────────────────────────────────
 
-  @spec confirmation_prompt(:quit | :quit_all, term()) :: t()
-  defp confirmation_prompt(kind, shell_state) do
+  # The quit prompt offers its answers as clickable choices, like every generic prompt, so both
+  # frontends draw `s`, `d` and `esc` as chips that a click answers.
+  @spec quit_prompt(QuitPrompt.t()) :: t()
+  defp quit_prompt(%QuitPrompt{} = prompt) do
+    choices =
+      for {_choice, label, key} <- QuitPrompt.choices(), do: choice(label, "", key)
+
     %__MODULE__{
       visible: true,
-      mode: @mode_extension_confirm,
+      generation: prompt.generation,
+      mode: @mode_text_prompt,
       cursor_pos: 0xFFFF,
-      prompt: quit_confirmation_prompt(kind, shell_state),
+      prompt: QuitPrompt.question(prompt),
       input: "",
       context: "",
       selected_index: 0,
-      candidates: [],
-      total_candidates: 0
+      candidates: choices,
+      total_candidates: length(choices)
     }
   end
 
@@ -397,19 +397,6 @@ defmodule MingaEditor.MinibufferData do
       count -> "#{Map.get(ms, :current_match, 0) + 1} of #{count}"
     end
   end
-
-  @spec quit_confirmation_prompt(:quit | :quit_all, map()) :: String.t()
-  defp quit_confirmation_prompt(
-         _kind,
-         %{notice: %MingaEditor.Shell.Traditional.Notice{message: message}}
-       )
-       when is_binary(message) and message != "",
-       do: message
-
-  defp quit_confirmation_prompt(:quit, _shell_state), do: "Quit Minga? (y/n)"
-
-  defp quit_confirmation_prompt(:quit_all, _shell_state),
-    do: "Modified buffers exist. Really quit? (y/n)"
 
   @doc """
   Generates completion candidates for an ex command input string.

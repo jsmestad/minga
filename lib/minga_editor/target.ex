@@ -16,6 +16,7 @@ defmodule MingaEditor.Target do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Picker.ActivationOffer
   alias MingaEditor.State.Prompt, as: PromptState
+  alias MingaEditor.State.QuitPrompt
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.UI.Picker.Item
@@ -47,6 +48,7 @@ defmodule MingaEditor.Target do
           | {:file_tree, FileTree.t(), FileTree.entry() | nil}
           | {:command_completion, String.t()}
           | {:prompt, non_neg_integer(), binary()}
+          | {:quit_prompt, QuitPrompt.choice()}
           | {:timeline_entry, String.t(), EditTimeline.Entry.t()}
           | {:timeline_file, non_neg_integer(), String.t()}
           | {:review, ReviewTarget.t()}
@@ -119,6 +121,21 @@ defmodule MingaEditor.Target do
 
       _unavailable ->
         {:error, :not_found}
+    end
+  end
+
+  # The quit prompt takes input before any other modal, so its choices resolve first.
+  def resolve(
+        %{session: %{pending_quit: %QuitPrompt{} = prompt}},
+        %__MODULE__{
+          surface: :command_completion,
+          intent: :accept,
+          generation: generation,
+          item_id: id
+        }
+      ) do
+    with {:ok, choice} <- QuitPrompt.resolve_activation(prompt, generation, id) do
+      {:ok, {:quit_prompt, choice}}
     end
   end
 

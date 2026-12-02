@@ -13,7 +13,7 @@ Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. quit asks the app to quit as ⌘Q does; when something is at stake Minga's quit prompt shows, and the actions after quit can capture and answer it. A script that does not quit is quit at the end.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
 
@@ -503,8 +503,7 @@ class Instance:
                 break
             if kind == "capture":
                 captures[name] = reply.get("editor", {})
-            if kind == "quit":
-                break
+            # A quit may stop at Minga's quit prompt, so the actions after it can capture and answer it.
 
 
 def run_script(path, instances, out_root, timeout):

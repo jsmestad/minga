@@ -62,23 +62,31 @@ defmodule MingaEditor.MinibufferDataTest do
   end
 
   describe "from_state/1 prompt modal" do
-    test "returns a visible confirmation prompt while quit is pending" do
-      state = %{
-        pending_quit: :quit,
-        shell_state: %{notice: %{message: "Quit Minga? (y/n)"}},
-        workspace: %{editing: %{mode: :normal, mode_state: %{}}}
-      }
+    test "the rendered frame shows the quit prompt with what is at stake and its three answers as choices" do
+      prompt = MingaEditor.State.QuitPrompt.at_stake(:editor, 2, ["Fix the parser"])
+      state = TestHelpers.base_state()
+      state = %{state | session: MingaEditor.State.Session.request_quit(state.session, prompt)}
+      input = Input.from_editor_state(state)
 
-      result = MinibufferData.from_state(state)
+      result = MinibufferData.from_state(input)
 
       assert result.visible == true
-      assert MinibufferData.visible?(state)
-      assert result.mode == 6
-      assert result.prompt == "Quit Minga? (y/n)"
+      assert MinibufferData.visible?(input)
+      assert result.mode == 10
+      assert result.generation == prompt.generation
+
+      assert result.prompt ==
+               "Quit Minga? 2 unsaved files · Minga is working on Fix the parser. " <>
+                 "Minga's task stops; its changes stay for review next time."
+
       assert result.input == ""
-      assert result.context == ""
       assert result.cursor_pos == 0xFFFF
-      assert result.candidates == []
+
+      assert Enum.map(result.candidates, &{&1.label, &1.annotation}) == [
+               {"Save all and quit", "s"},
+               {"Discard and quit", "d"},
+               {"Cancel", "esc"}
+             ]
     end
 
     test "projects the live text prompt into renderer input and exposes its offered actions" do

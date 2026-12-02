@@ -119,14 +119,36 @@ defmodule Minga.Test.Storyboard.Scenarios.Start do
           )
         ]
       ),
-      Entry.pending(
-        "start.quit.confirm",
-        4056,
-        "the quit prompt lists what is at stake with s, d and esc"
+      Entry.built("start.quit.confirm",
+        # Open the recent file, leave it unsaved, then quit.
+        reach: "1 x SPC q q",
+        recognize: &quit_prompt?/1,
+        checks: [
+          Check.new("the prompt says what is at stake", fn model ->
+            assert model.minibuffer_prompt == "Quit Minga? 1 unsaved file"
+            model
+          end),
+          Check.new("s, d and esc name their actions, with no y/n", fn model ->
+            choices = Enum.map(model.ui.minibuffer.candidates, &{&1.id, &1.annotation})
+
+            assert choices == [
+                     {"Save all and quit", "s"},
+                     {"Discard and quit", "d"},
+                     {"Cancel", "esc"}
+                   ]
+
+            model
+          end),
+          Check.new("the prompt owns the keyboard", &assert_focus(&1, :prompt))
+        ]
       ),
       Entry.pending("start.quit.farewell", 4056, "the one-line farewell")
     ]
   end
+
+  @spec quit_prompt?(Model.t()) :: boolean()
+  defp quit_prompt?(%Model{minibuffer_prompt: "Quit Minga?" <> _}), do: true
+  defp quit_prompt?(%Model{}), do: false
 
   @doc "True when the frame shows the project home for `place`: a project, a folder without markers, or no project."
   @spec home_view?(Model.t(), :project | :folder | :outside) :: boolean()

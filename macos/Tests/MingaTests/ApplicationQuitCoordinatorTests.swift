@@ -8,8 +8,6 @@ struct ApplicationQuitCoordinatorTests {
         var replies: [Bool] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { requests.append($0); return true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}
@@ -25,23 +23,17 @@ struct ApplicationQuitCoordinatorTests {
         #expect(replies == [true])
     }
 
-    @Test("cancel replies false once and permits a fresh attempt")
-    @MainActor func cancelAndRetry() throws {
+    @Test("Needs decision releases AppKit at once, and the core's cancel ends the attempt and permits another")
+    @MainActor func needsDecisionReleasesAppKitThenCancel() {
         var requests: [UInt32] = []
-        var decisions: [(UInt32, ApplicationQuitDecision)] = []
         var replies: [Bool] = []
+        var quits = 0
         var focusRestores = 0
-        var presentedDirtyCounts: [UInt16] = []
-        var completion: ((ApplicationQuitDecision) -> Void)?
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { requests.append($0); return true },
-            sendDecision: { decisions.append(($0, $1)); return true },
-            presentDecision: { dirtyCount, callback in
-                presentedDirtyCounts.append(dirtyCount)
-                completion = callback
-            },
             replyToAppKit: { replies.append($0) },
-            presentFailure: { _ in },
+            quitApplication: { quits += 1 },
+            presentFailure: { _ in Issue.record("A cancelled quit prompt is not a failure") },
             restoreFocus: { focusRestores += 1 }
         )
 
@@ -49,34 +41,82 @@ struct ApplicationQuitCoordinatorTests {
         #expect(coordinator.begin() == .pending)
         #expect(requests == [1])
         coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 2))
-        #expect(presentedDirtyCounts == [2])
-        let cancel = try #require(completion)
-        cancel(.cancel)
-        #expect(decisions.map(\.0) == [1])
-        #expect(decisions.map { $0.1.rawValue } == [ApplicationQuitDecision.cancel.rawValue])
+        #expect(replies == [false])
+        #expect(coordinator.state == .awaitingDecision(requestID: 1, connectionID: 1))
+
         coordinator.receive(response(requestID: 1, outcome: .cancelled))
         coordinator.receive(response(requestID: 1, outcome: .cancelled))
         #expect(replies == [false])
+        #expect(quits == 0)
         #expect(focusRestores == 1)
+        #expect(coordinator.state == .idle)
 
         #expect(coordinator.begin() == .pending)
         #expect(requests == [1, 2])
     }
 
-    @Test("stale responses and stale chooser completions cannot resolve another attempt")
-    @MainActor func rejectsStaleWork() throws {
-        var requests: [UInt32] = []
-        var decisions: [UInt32] = []
+    @Test("after Needs decision, the core's approval and exit quit the application itself")
+    @MainActor func needsDecisionThenApprovalQuitsTheApp() {
         var replies: [Bool] = []
-        var dismissals = 0
-        var firstCompletion: ((ApplicationQuitDecision) -> Void)?
+        var quits = 0
+        let coordinator = ApplicationQuitCoordinator(
+            sendRequest: { _ in true },
+            replyToAppKit: { replies.append($0) },
+            quitApplication: { quits += 1 },
+            presentFailure: { Issue.record("Unexpected quit failure: \($0)") },
+            restoreFocus: {}
+        )
+
+        #expect(coordinator.begin() == .pending)
+        coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
+        coordinator.receive(response(requestID: 1, outcome: .proceeding))
+        #expect(quits == 0)
+
+        #expect(coordinator.coreDidExit() == .approvedTermination)
+        #expect(replies == [false])
+        #expect(quits == 1)
+        #expect(coordinator.coreDidExit() == .noPendingQuit)
+        #expect(quits == 1)
+    }
+
+    @Test("a repeated Quit while the quit prompt shows is cancelled at once, and the attempt still ends once")
+    @MainActor func repeatedQuitWhilePromptShows() {
+        var requests: [UInt32] = []
+        var replies: [Bool] = []
+        var quits = 0
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { requests.append($0); return true },
-            sendDecision: { requestID, _ in decisions.append(requestID); return true },
-            presentDecision: { _, callback in firstCompletion = callback },
-            dismissDecision: { dismissals += 1 },
             replyToAppKit: { replies.append($0) },
-            presentFailure: { _ in },
+            quitApplication: { quits += 1 },
+            presentFailure: { Issue.record("Unexpected quit failure: \($0)") },
+            restoreFocus: {}
+        )
+
+        #expect(ApplicationTerminationPolicy.reply(coreIsLive: true, coordinator: coordinator) == .terminateLater)
+        coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
+        #expect(replies == [false])
+
+        #expect(ApplicationTerminationPolicy.reply(coreIsLive: true, coordinator: coordinator) == .terminateCancel)
+        coordinator.receive(response(requestID: 1, outcome: .proceeding))
+        #expect(ApplicationTerminationPolicy.reply(coreIsLive: true, coordinator: coordinator) == .terminateCancel)
+        #expect(requests == [1])
+
+        #expect(coordinator.coreDidExit() == .approvedTermination)
+        #expect(replies == [false])
+        #expect(quits == 1)
+    }
+
+    @Test("stale responses cannot resolve another attempt after the connection changes")
+    @MainActor func rejectsStaleWork() {
+        var requests: [UInt32] = []
+        var replies: [Bool] = []
+        var quits = 0
+        var failures: [String] = []
+        let coordinator = ApplicationQuitCoordinator(
+            sendRequest: { requests.append($0); return true },
+            replyToAppKit: { replies.append($0) },
+            quitApplication: { quits += 1 },
+            presentFailure: { failures.append($0) },
             restoreFocus: {}
         )
 
@@ -84,18 +124,38 @@ struct ApplicationQuitCoordinatorTests {
         coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
         coordinator.replaceConnection()
         #expect(replies == [false])
-        #expect(dismissals == 1)
+        #expect(failures.count == 1)
 
-        let staleCompletion = try #require(firstCompletion)
-        staleCompletion(.discard)
         coordinator.receive(response(requestID: 1, outcome: .proceeding))
-        #expect(decisions.isEmpty)
-        #expect(replies == [false])
+        #expect(coordinator.state == .idle)
 
         #expect(coordinator.begin() == .pending)
         coordinator.receive(response(requestID: 1, outcome: .cancelled))
         #expect(requests == [1, 2])
         #expect(replies == [false])
+        #expect(quits == 0)
+    }
+
+    @Test("core exit while the quit prompt shows cancels without a second AppKit reply")
+    @MainActor func earlyCoreExitWhilePromptShows() {
+        var replies: [Bool] = []
+        var quits = 0
+        var failures: [String] = []
+        let coordinator = ApplicationQuitCoordinator(
+            sendRequest: { _ in true },
+            replyToAppKit: { replies.append($0) },
+            quitApplication: { quits += 1 },
+            presentFailure: { failures.append($0) },
+            restoreFocus: {}
+        )
+
+        #expect(coordinator.begin() == .pending)
+        coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
+
+        #expect(coordinator.coreDidExit() == .cancelledTermination)
+        #expect(replies == [false])
+        #expect(quits == 0)
+        #expect(failures.count == 1)
     }
 
     @Test("save failure is visible, cancels once, and preserves failure detail")
@@ -105,8 +165,6 @@ struct ApplicationQuitCoordinatorTests {
         var focusRestores = 0
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { failures.append($0) },
             restoreFocus: { focusRestores += 1 }
@@ -132,8 +190,6 @@ struct ApplicationQuitCoordinatorTests {
         var failures: [String] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in false },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { failures.append($0) },
             restoreFocus: {}
@@ -146,37 +202,11 @@ struct ApplicationQuitCoordinatorTests {
         #expect(coordinator.state == .idle)
     }
 
-    @Test("decision communication failure cancels instead of waiting forever")
-    @MainActor func decisionCommunicationFailureCancels() throws {
-        var replies: [Bool] = []
-        var failures: [String] = []
-        var completion: ((ApplicationQuitDecision) -> Void)?
-        let coordinator = ApplicationQuitCoordinator(
-            sendRequest: { _ in true },
-            sendDecision: { _, _ in false },
-            presentDecision: { _, callback in completion = callback },
-            replyToAppKit: { replies.append($0) },
-            presentFailure: { failures.append($0) },
-            restoreFocus: {}
-        )
-
-        #expect(coordinator.begin() == .pending)
-        coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
-        let chooseSave = try #require(completion)
-        chooseSave(.save)
-
-        #expect(replies == [false])
-        #expect(failures == ["Minga could not send the quit decision to the editor core. Quit was cancelled."])
-        #expect(coordinator.state == .idle)
-    }
-
     @Test("connection replacement while proceeding cancels exactly once")
     @MainActor func proceedingConnectionReplacementCancelsOnce() {
         var replies: [Bool] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { replies.append($0) },
             presentFailure: { _ in },
             restoreFocus: {}
@@ -189,32 +219,6 @@ struct ApplicationQuitCoordinatorTests {
 
         #expect(replies == [false])
         #expect(coordinator.state == .idle)
-    }
-
-    @Test("core exit while decision sheet is open dismisses and cancels")
-    @MainActor func earlyCoreExitDismissesAndCancels() {
-        var replies: [Bool] = []
-        var dismissals = 0
-        var completion: ((ApplicationQuitDecision) -> Void)?
-        let coordinator = ApplicationQuitCoordinator(
-            sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, callback in completion = callback },
-            dismissDecision: { dismissals += 1 },
-            replyToAppKit: { replies.append($0) },
-            presentFailure: { _ in },
-            restoreFocus: {}
-        )
-
-        #expect(coordinator.begin() == .pending)
-        coordinator.receive(response(requestID: 1, outcome: .needsDecision, dirtyCount: 1))
-
-        #expect(coordinator.coreDidExit() == .cancelledTermination)
-        #expect(replies == [false])
-        #expect(dismissals == 1)
-
-        completion?(.discard)
-        #expect(replies == [false])
     }
 
     @Test("approval followed by EOF and actual process exit approves once")
@@ -306,8 +310,6 @@ struct ApplicationQuitCoordinatorTests {
     ) -> ApplicationQuitCoordinator {
         ApplicationQuitCoordinator(
             sendRequest: { _ in true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: replies,
             presentFailure: failures,
             restoreFocus: {}
@@ -319,8 +321,6 @@ struct ApplicationQuitCoordinatorTests {
         var events: [String] = []
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in events.append("send"); return false },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { _ in events.append("appkit-reply") },
             presentFailure: { _ in events.append("failure") },
             restoreFocus: { events.append("focus") }
@@ -338,8 +338,6 @@ struct ApplicationQuitCoordinatorTests {
         var requests = 0
         let coordinator = ApplicationQuitCoordinator(
             sendRequest: { _ in requests += 1; return true },
-            sendDecision: { _, _ in true },
-            presentDecision: { _, _ in },
             replyToAppKit: { _ in },
             presentFailure: { _ in },
             restoreFocus: {}

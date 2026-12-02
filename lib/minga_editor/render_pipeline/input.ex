@@ -337,6 +337,7 @@ defmodule MingaEditor.RenderPipeline.Input do
       frame.terminal_viewport.cols,
       input.windows.tree,
       frame.notifications,
+      frame.quit_prompt,
       frame.shell.chrome_fingerprint(input)
     })
   end
