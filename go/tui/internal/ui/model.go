@@ -952,24 +952,14 @@ func (m Model) residentCursor() *tea.Cursor {
 func (m Model) residentCursorPosition() (int, int, byte, bool) {
 	for _, id := range m.windowOrder {
 		window := m.windows[id]
-		semantics := m.residentSemanticsFor(window)
-		if semantics == nil {
-			continue
-		}
-		if !semantics.cursor.Eligible {
-			continue
-		}
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
-		// The cursor names a store index; a hidden row has no rank and draws no cursor.
-		store, _ := m.paintedStore(id)
-		row, shown := store.hidden.rankOf(int(semantics.cursor.Row))
-		if !shown || row < start || row >= start+height {
+		row, col, ok := m.windowCursorRankAndColumn(window)
+		if !ok || row < start || row >= start+height {
 			continue
 		}
-		scrollLeft := m.presentationScrollEffectiveLeft(window)
-		col := int(semantics.cursor.Col) - scrollLeft
+		col -= m.presentationScrollEffectiveLeft(window)
 		if col < 0 {
 			continue
 		}
@@ -989,6 +979,26 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		return x, y, window.CursorShape, true
 	}
 	return 0, 0, 0, false
+}
+
+// windowCursorRankAndColumn returns the cursor's presentation rank and unscrolled display column in a window.
+//
+// A window with resident semantics names its cursor by store index, which keeps it right under local scroll.
+// A window without them (a windowed payload: the first frame of a newly eligible window, a document over the resident limit) carries the cursor in its header, as a row counted from the committed viewport top, the way the macOS renderer reads it; it shows only when the header says it is visible.
+func (m Model) windowCursorRankAndColumn(window protocol.WindowContent) (int, int, bool) {
+	if semantics := m.residentSemanticsFor(window); semantics != nil {
+		if !semantics.cursor.Eligible {
+			return 0, 0, false
+		}
+		// The cursor names a store index; a hidden row has no rank and draws no cursor.
+		store, _ := m.paintedStore(window.ID)
+		row, shown := store.hidden.rankOf(int(semantics.cursor.Row))
+		return row, int(semantics.cursor.Col), shown
+	}
+	if !window.CursorVisible {
+		return 0, 0, false
+	}
+	return m.presentationPayloadStart(window) + int(window.CursorRow), int(window.CursorCol), true
 }
 
 // protocolErrorView renders the blocking full-screen surface shown when a
