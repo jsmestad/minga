@@ -81,7 +81,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           state(),
           pid(),
           {MingaEditor.Shell.buffer_add_context(), pid() | nil},
-          BufferMetadata.t()
+          {BufferMetadata.t(), FileIdentities.source() | nil}
         ) :: state()
   defp add_registered_buffer(state, pid, {context, old_buffer}, {metadata, identity}) do
     {transitioned, result} = EditorState.register_buffer(state, pid, context)
