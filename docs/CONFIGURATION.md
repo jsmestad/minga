@@ -29,6 +29,7 @@ That's it. Save the file and press `SPC h r`. The status bar shows "Config reloa
 | `:autopair` | boolean | `true` | Auto-insert matching brackets and quotes |
 | `:autopair_block` | boolean | `true` | Auto-insert language-aware block-closing keywords on Enter |
 | `:scroll_margin` | non-negative integer | `5` | Lines to keep visible above/below cursor when scrolling |
+| `:hover_delay_ms` | positive integer | `300` | Milliseconds the pointer rests on code before Minga offers a hover. The hover appears only when there is something to show: documentation, a diagnostic under the pointer, or Minga's edit attribution |
 | `:max_file_size` | positive integer | `10485760` | Maximum file size in bytes Minga will open. Larger files show a text-only "file too large" surface instead of loading a buffer; checked with a pre-read stat so the gap buffer and tree-sitter parser never touch the content. Default 10 MB. Raise it for the brave. |
 | `:resident_store_max_lines` | non-negative integer | `65536` | Maximum number of laid-out rows that can stay loaded in each frontend for immediate scrolling. Continuations count as rows. Set to `0` to disable residence. See [Fast scrolling (residence)](#fast-scrolling-residence) below. |
 | `:resident_store_max_bytes` | positive integer | `10485760` | Maximum buffer byte size that still gets full-document residence. Residence needs both this and `:resident_store_max_lines`; set `:resident_store_max_lines` to `0` to disable residence regardless of byte size. Default 10 MB. |

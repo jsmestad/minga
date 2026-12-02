@@ -45,6 +45,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   @type t :: %__MODULE__{
           flashes: Flashes.t(),
           hover_popup: HoverPopup.t() | nil,
+          pending_hover: HoverPopup.t() | nil,
           hover_act_origin: pos_integer() | nil,
           notice: Notice.t(),
           blocked_review: blocked_review() | nil,
@@ -65,6 +66,7 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   defstruct flashes: %Flashes{},
             hover_popup: nil,
+            pending_hover: nil,
             hover_act_origin: nil,
             notice: %Notice{},
             blocked_review: nil,
@@ -226,15 +228,37 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec hover_popup(t()) :: HoverPopup.t() | nil
   def hover_popup(%__MODULE__{hover_popup: popup}), do: popup
 
-  @doc "Shows newly produced hover content, replacing prior content."
+  @doc "Shows newly produced hover content, replacing prior content and any hover still awaiting content."
   @spec show_hover_popup(t(), HoverPopup.t()) :: t()
   def show_hover_popup(%__MODULE__{} = state, %HoverPopup{} = popup),
-    do: %{state | hover_popup: HoverPopup.replace(state.hover_popup, popup)}
+    do: %{state | hover_popup: HoverPopup.replace(state.hover_popup, popup), pending_hover: nil}
 
-  @doc "Dismisses the hover popup."
+  @doc """
+  Holds a hover that has nothing to show yet, replacing any shown hover.
+
+  The pending hover is never drawn. It is shown only if its documentation arrives with content.
+  """
+  @spec await_hover(t(), HoverPopup.t()) :: t()
+  def await_hover(%__MODULE__{} = state, %HoverPopup{pending_code: {_ref, _sections}} = popup),
+    do: %{state | hover_popup: HoverPopup.dismiss(state.hover_popup), pending_hover: popup}
+
+  @doc "Returns the shown or pending hover that is waiting for the documentation request `ref`."
+  @spec awaiting_hover(t(), reference()) :: HoverPopup.t() | nil
+  def awaiting_hover(%__MODULE__{hover_popup: %HoverPopup{pending_code: {ref, _}} = popup}, ref),
+    do: popup
+
+  def awaiting_hover(
+        %__MODULE__{pending_hover: %HoverPopup{pending_code: {ref, _}} = popup},
+        ref
+      ),
+      do: popup
+
+  def awaiting_hover(%__MODULE__{}, _ref), do: nil
+
+  @doc "Dismisses the hover popup and any hover still awaiting content."
   @spec dismiss_hover_popup(t()) :: t()
   def dismiss_hover_popup(%__MODULE__{} = state),
-    do: %{state | hover_popup: HoverPopup.dismiss(state.hover_popup)}
+    do: %{state | hover_popup: HoverPopup.dismiss(state.hover_popup), pending_hover: nil}
 
   @doc "Binds the pending `g` prefix to this hover, even if the popup leaves before the next key."
   @spec capture_hover_act(t()) :: t()

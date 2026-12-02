@@ -46,6 +46,7 @@ defmodule Minga.Config.Options do
           | :autopair_block
           | :scroll_margin
           | :scroll_lines
+          | :hover_delay_ms
           | :theme
           | :indent_with
           | :indent_guides
@@ -238,6 +239,8 @@ defmodule Minga.Config.Options do
     {:scroll_margin, :non_neg_integer, 5,
      "Minimum number of context lines kept around the cursor while scrolling."},
     {:scroll_lines, :pos_integer, 3, "Number of lines moved for each wheel-scroll step."},
+    {:hover_delay_ms, :pos_integer, 300,
+     "Milliseconds the pointer rests on code before Minga offers a hover for it."},
     {:theme, :theme_atom, :catppuccin_frappe, "Active color theme."},
     {:indent_with, {:enum, [:spaces, :tabs]}, :spaces,
      "Whether indentation inserts spaces or tab characters."},

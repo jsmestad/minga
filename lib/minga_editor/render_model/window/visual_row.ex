@@ -258,6 +258,31 @@ defmodule MingaEditor.RenderModel.Window.VisualRow do
     do: source_position(entry, row_local_utf16)
 
   @doc """
+  Resolves a pointer offset only when it lands on displayed source text.
+
+  Unlike `source_character_position/2`, wrap indentation and the space past the row's text are not snapped to a nearby character; they return `:none`, as do non-source rows.
+  """
+  @spec source_character_under(t(), non_neg_integer()) ::
+          {:ok, {non_neg_integer(), non_neg_integer()}} | :none
+  def source_character_under(
+        %__MODULE__{
+          composed_start_utf16: start_utf16,
+          composed_end_utf16: end_utf16,
+          indent_width: indent
+        },
+        row_local_utf16
+      )
+      when row_local_utf16 < indent or row_local_utf16 >= indent + end_utf16 - start_utf16,
+      do: :none
+
+  def source_character_under(%__MODULE__{} = entry, row_local_utf16) do
+    case source_position(entry, row_local_utf16) do
+      {:ok, position} -> {:ok, position}
+      :not_source_backed -> :none
+    end
+  end
+
+  @doc """
   Resolves a row-local composed UTF-16 boundary to a source position.
 
   Wrap indentation resolves to the row's first source byte. Offsets past the
