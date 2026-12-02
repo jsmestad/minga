@@ -50,7 +50,8 @@ defmodule MingaEditor.Session.RecoveryTest do
                    recovered: [],
                    held_back: [],
                    waiting_elsewhere: 0,
-                   waiting_projects: []
+                   waiting_projects: [],
+                   lost_review_marks: 0
                  }}}
     end
 
@@ -72,7 +73,8 @@ defmodule MingaEditor.Session.RecoveryTest do
       recovered: [],
       held_back: [],
       waiting_elsewhere: 0,
-      waiting_projects: []
+      waiting_projects: [],
+      lost_review_marks: 0
     }
 
     completed = Outcome.completed(request, {:resume, resume})
@@ -102,6 +104,33 @@ defmodule MingaEditor.Session.RecoveryTest do
 
     assert {^workspace_changed, %Outcome{value: {:stale, :workspace_changed}}} =
              Recovery.apply(workspace_changed, completed)
+  end
+
+  test "a stale outcome still says how many files lost their review marks", %{tmp_dir: dir} do
+    session = SessionState.new(session_dir: dir)
+    state = base_state(backend: :tui, session: session)
+    opts = MingaEditor.Handlers.SessionHandler.project_session_opts(state)
+    request = Recovery.request(state, [swap_dir: nil], opts, false, false)
+    # A count no other test uses, so the line on the shared log topic is this test's own.
+    count = System.unique_integer([:positive]) + 1_000_000
+
+    resume = %{
+      snapshot: nil,
+      recovered: [],
+      held_back: [],
+      waiting_elsewhere: 0,
+      waiting_projects: [],
+      lost_review_marks: count
+    }
+
+    changed = %{state | session: SessionState.new(session_dir: Path.join(dir, "other"))}
+    assert :ok = Minga.Events.subscribe(:log_message)
+
+    assert {^changed, %Outcome{value: {:stale, _reason}}} =
+             Recovery.apply(changed, Outcome.completed(request, {:resume, resume}))
+
+    line = "Could not restore review marks for #{count} files; their changes are now untracked."
+    assert_receive {:minga_event, :log_message, %Minga.Events.LogMessageEvent{text: ^line}}
   end
 
   describe "run/1 with swap files" do
@@ -179,6 +208,20 @@ defmodule MingaEditor.Session.RecoveryTest do
       assert File.exists?(ctx.there.swap)
     end
 
+    test "the start counts the files in scope whose review marks cannot come back", ctx do
+      lost = Path.join(ctx.here.root, "lost.txt")
+      File.write!(lost, "changed outside")
+      elsewhere = Path.join(ctx.there.root, "lost.txt")
+      File.write!(elsewhere, "changed outside")
+      unrestorable_review(ctx.swap_dir, lost)
+      elsewhere_swap = unrestorable_review(ctx.swap_dir, elsewhere)
+
+      assert {:ok, {:resume, %{lost_review_marks: 1}}} =
+               Recovery.run(effect(ctx, {:project, ctx.here.root}))
+
+      assert File.exists?(elsewhere_swap)
+    end
+
     test "the saved session and the unsaved text arrive together", ctx do
       session_opts = [
         session_dir: Path.join(ctx.swap_dir, "sessions"),
@@ -238,6 +281,22 @@ defmodule MingaEditor.Session.RecoveryTest do
     opts = [swap_dir: swap_dir, os_pid: 4242]
     {:ok, prepared} = Swap.prepare(path, content, opts)
     :ok = Swap.publish(prepared)
+    Swap.swap_path(path, opts)
+  end
+
+  # A review record from a dead run with unreviewed Minga changes, for bytes the file no longer holds, and no text.
+  defp unrestorable_review(swap_dir, path) do
+    review = %{
+      kind: :clean,
+      dirty: nil,
+      saved: {:crypto.hash(:sha256, "minga wrote this"), "committed review"},
+      text: nil,
+      unreviewed: true,
+      pending: nil
+    }
+
+    opts = [swap_dir: swap_dir, os_pid: 4242, incarnation: 1, generation: 1, review: review]
+    :ok = Swap.write(path, "", opts)
     Swap.swap_path(path, opts)
   end
 

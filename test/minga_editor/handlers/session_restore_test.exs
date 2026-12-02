@@ -233,7 +233,8 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
            recovered: [entry],
            held_back: [],
            waiting_elsewhere: 0,
-           waiting_projects: []
+           waiting_projects: [],
+           lost_review_marks: 0
          }}
       )
 
@@ -276,6 +277,11 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
           ] do
         assert SessionRestore.waiting_elsewhere_line(count) == line
       end
+    end
+
+    test "say once how many files lost their review marks" do
+      assert SessionRestore.lost_review_marks_line(3) ==
+               "Could not restore review marks for 3 files; their changes are now untracked."
     end
 
     test "say which file changed after its text was kept and name the same key" do
