@@ -200,7 +200,6 @@ defmodule Minga.Storyboard.RenderTest do
     end
   end
 
-  @spec grid_transcripts_dir() :: Path.t() | nil
   # The rows that differ, so a failure on CI says what changed rather than only that something did.
   @spec grid_difference([String.t()], [String.t()]) :: String.t()
   defp grid_difference(reference, grid) do
@@ -213,6 +212,7 @@ defmodule Minga.Storyboard.RenderTest do
     end)
   end
 
+  @spec grid_transcripts_dir() :: Path.t() | nil
   defp grid_transcripts_dir do
     if System.get_env("MINGA_STORYBOARD_REUSE_TUI") == "1",
       do: Path.join(System.fetch_env!("MINGA_STORYBOARD_OUT"), "transcripts")
