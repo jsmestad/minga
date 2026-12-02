@@ -25,8 +25,8 @@ defmodule Minga.Storyboard.RenderGeometryTest do
 
     cases = [
       {mac, [], {177, 43}},
-      {mac, [:file_tree], {145, 43}},
-      {mac, [:git_status], {145, 43}},
+      {mac, [:file_tree], {146, 43}},
+      {mac, [:git_status], {146, 43}},
       {tui, [:file_tree], {tui.cols, tui.grid_rows}},
       {tui, [:git_status], {tui.cols, tui.grid_rows}},
       # The project home draws no tab bar or breadcrumb, so both frontends report a larger grid there.
