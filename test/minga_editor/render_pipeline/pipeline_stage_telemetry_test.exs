@@ -36,7 +36,7 @@ defmodule MingaEditor.RenderPipeline.PipelineStageTelemetryTest do
         stage
       end
 
-    assert stages == [:layout, :scroll, :content, :agent_content, :chrome, :compose, :emit]
+    assert stages == [:layout, :scroll, :agent_content, :content, :chrome, :compose, :emit]
     refute_received {:render_stage, :invalidation}
   end
 end

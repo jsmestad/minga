@@ -18,9 +18,10 @@ defmodule Mix.Tasks.Conformance.RecoveryOracle do
   @doc "Calculates frontend publication without executing or copying renderer recovery policy."
   @spec apply_frame(map(), map()) :: map()
   def apply_frame(previous, decoded) do
-    result = validate(previous, decoded, previous["last_committed"])
+    retained = if decoded.keyframe?, do: empty(), else: previous
+    result = validate(retained, decoded, previous["last_committed"])
 
-    publish(previous, decoded, result)
+    publish(previous, retained, decoded, result)
     |> Map.put("transaction_result", result)
     |> Map.put("keyframe", decoded.keyframe?)
     |> Map.put("base_frame_seq", decoded.base_frame_seq)
@@ -42,6 +43,10 @@ defmodule Mix.Tasks.Conformance.RecoveryOracle do
   # Other captured startup/lifecycle commands are still replayed by both clients;
   # these observations specifically lock the post-frame title/background effects.
   defp side_channel(_batch, effects), do: effects
+
+  defp validate(_retained, %{generation: generation}, %{"generation" => current})
+       when generation < current,
+       do: %{"kind" => "stale_discarded"}
 
   defp validate(_previous, %{base_frame_seq: base} = frame, %{"frame_seq" => seq} = last)
        when base != 0 and base != seq, do: rejected(frame, last, 4)
@@ -105,11 +110,12 @@ defmodule Mix.Tasks.Conformance.RecoveryOracle do
       "window_id" => window_id
     }
 
-  defp publish(previous, _frame, %{"kind" => kind}) when kind != "applied", do: previous
+  defp publish(previous, _retained, _frame, %{"kind" => kind}) when kind != "applied",
+    do: previous
 
-  defp publish(previous, frame, result) do
+  defp publish(previous, retained, frame, result) do
     windows =
-      Enum.reduce(frame.windows, previous["window_rows"], fn window, acc ->
+      Enum.reduce(frame.windows, retained["window_rows"], fn window, acc ->
         Map.put(acc, to_string(window.window_id), window.rows)
       end)
 
@@ -119,7 +125,7 @@ defmodule Mix.Tasks.Conformance.RecoveryOracle do
         Map.update!(acc, id, &apply_change(&1, delta.change))
       end)
 
-    panes = Map.new(previous["pane_rects"], &{&1["window_id"], &1})
+    panes = Map.new(retained["pane_rects"], &{&1["window_id"], &1})
 
     panes =
       Enum.reduce(frame.windows ++ frame.deltas, panes, fn window, acc ->
@@ -130,7 +136,7 @@ defmodule Mix.Tasks.Conformance.RecoveryOracle do
       end)
 
     epochs =
-      Enum.reduce(frame.windows, previous["content_epochs"], fn window, acc ->
+      Enum.reduce(frame.windows, retained["content_epochs"], fn window, acc ->
         Map.put(acc, to_string(window.window_id), window.content_epoch)
       end)
 
