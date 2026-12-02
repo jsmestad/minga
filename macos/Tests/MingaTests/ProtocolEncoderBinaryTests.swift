@@ -525,7 +525,7 @@ struct EncoderGUIActionTests {
 
     @Test("hover footer decoder preserves offer and keyboard hint independently of a direct action")
     func hoverOfferLayout() throws {
-        let data = Data([OP_GUI_HOVER_ACTION, 0, 12, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0])
+        let data = Data([OP_GUI_HOVER_ACTION, 0, 14, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0, 0, 0])
         let (command, used) = try decodeCommand(data: data, offset: 0)
         #expect(used == data.count)
         guard case .guiHoverAction(let offer) = command else {
@@ -533,6 +533,24 @@ struct EncoderGUIActionTests {
             return
         }
         #expect(offer == .init(id: 0xE102_0304_0506_0708, showsActions: true, openLabel: ""))
+        #expect(throws: ProtocolDecodeError.self) {
+            _ = try decodeCommand(data: Data(data.dropLast()), offset: 0)
+        }
+    }
+
+    @Test("hover footer decoder keeps the Open verb and its key apart")
+    func hoverOfferOpenKeyLayout() throws {
+        var data = Data([OP_GUI_HOVER_ACTION, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 0])
+        data.append(contentsOf: [0, 4] + Array("Open".utf8))
+        data.append(contentsOf: [0, 3] + Array("↩".utf8))
+        data[2] = UInt8(data.count - 3)
+        let (command, used) = try decodeCommand(data: data, offset: 0)
+        #expect(used == data.count)
+        guard case .guiHoverAction(let offer) = command else {
+            Issue.record("Expected hover offer")
+            return
+        }
+        #expect(offer == .init(id: 9, showsActions: false, openLabel: "Open", openKey: "↩"))
         #expect(throws: ProtocolDecodeError.self) {
             _ = try decodeCommand(data: Data(data.dropLast()), offset: 0)
         }

@@ -273,7 +273,7 @@ defmodule MingaEditor.HoverPopupTest do
 
       assert popup.open_action == {:open_session, "sess-123", "tc1"}
       assert HoverPopup.open_action?(popup)
-      assert HoverPopup.open_action_label(popup.open_action) == "↩ conversation"
+      assert HoverPopup.open_action_label(popup.open_action) == "Open conversation"
 
       # tool_call_id is optional (plain resume).
       no_tc = HoverPopup.with_open_action(Builder.new("x", 1, 1), {:open_session, "s", nil})
@@ -288,6 +288,35 @@ defmodule MingaEditor.HoverPopupTest do
 
       atom = HoverPopup.with_open_action(Builder.new("x", 1, 1), :some_command)
       assert atom.open_action == :some_command
+    end
+  end
+
+  describe "open_action_key/1" do
+    test "names Enter only where Enter runs the Open action" do
+      unfocused =
+        HoverPopup.with_open_action(Builder.new("x", 1, 1), {:goto_location, "f.ex", 0, 0})
+
+      assert HoverPopup.open_action_key(unfocused) == nil
+      assert HoverPopup.open_action_key(%{unfocused | focused: true}) == "↩"
+
+      source = %{
+        trigger: :pointer,
+        tab: 1,
+        window: 1,
+        viewport: MingaEditor.Viewport.new(24, 80),
+        buffer: self(),
+        version: 1,
+        position: {0, 0},
+        anchor: {1, 1},
+        path: nil
+      }
+
+      code = HoverPopup.bind_code(unfocused, source)
+      assert HoverPopup.open_action_key(code) == "↩"
+    end
+
+    test "names no key when there is no Open action" do
+      assert HoverPopup.open_action_key(%{Builder.new("x", 1, 1) | focused: true}) == nil
     end
   end
 

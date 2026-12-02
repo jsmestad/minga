@@ -255,7 +255,7 @@ struct SemanticPopupViewTests {
                 Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "Current hover"),
             ]),
         ])
-        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "↩ conversation"))
+        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "Open conversation", openKey: "↩"))
 
         let strings = try HoverPopupOverlay(state: state, sendAction: nil)
             .environment(\.themeColors, ThemeColors())
@@ -263,8 +263,30 @@ struct SemanticPopupViewTests {
             .findAll(ViewInspectorQuery.text)
             .compactMap { try? $0.string() }
 
-        #expect(strings.contains("↩ conversation"))
-        #expect(strings.contains("g. actions"))
+        #expect(strings.contains("Open conversation"))
+        #expect(strings.contains("↩"))
+        #expect(strings.contains("Actions"))
+        #expect(strings.contains("g."))
+    }
+
+    @Test("Each hover footer label runs the action its key runs")
+    @MainActor func hoverFooterLabelsActivateTheirActions() throws {
+        let state = HoverPopupState()
+        state.update(visible: true, anchorRow: 2, anchorCol: 3, focused: false, scrollOffset: 0, rawLines: [
+            Wire.HoverLine(lineType: .text, segments: [
+                Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "Current hover"),
+            ]),
+        ])
+        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "Open conversation", openKey: "↩"))
+        var actions: [HoverPopupOverlay.Action] = []
+        let overlay = HoverPopupOverlay(state: state, sendAction: { actions.append($0) })
+            .environment(\.themeColors, ThemeColors())
+
+        let buttons = try overlay.inspect().findAll(ViewType.Button.self)
+        #expect(try buttons.map { try $0.accessibilityLabel().string() } == ["Open conversation", "Actions"])
+        try buttons[0].tap()
+        try buttons[1].tap()
+        #expect(actions == [.activate(offer: 45, action: 0), .activate(offer: 45, action: 1)])
     }
 
     @Test("Native hover selection copies across logical lines, styling and link text")

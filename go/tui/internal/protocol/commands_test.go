@@ -1569,12 +1569,13 @@ func TestDecodeTransientOverlayChrome(t *testing.T) {
 	}
 
 	actionPayload := append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 42, 1}, string16("Open docs")...)
+	actionPayload = append(actionPayload, string16("↩")...)
 	action := append([]byte{generated.OPGuiHoverAction, 0, byte(len(actionPayload))}, actionPayload...)
 	command, err = DecodeCommand(action)
 	if err != nil {
 		t.Fatalf("DecodeCommand hover action returned error: %v", err)
 	}
-	if command.Chrome.HoverAction != (HoverAction{Offer: 42, Actions: true, OpenLabel: "Open docs"}) {
+	if command.Chrome.HoverAction != (HoverAction{Offer: 42, Actions: true, OpenLabel: "Open docs", OpenKey: "↩"}) {
 		t.Fatalf("hover action decoded incorrectly: %+v", command.Chrome.HoverAction)
 	}
 

@@ -53,7 +53,7 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoder do
 
   defp fingerprint(%HoverPopup{} = model) do
     {model.visible?, model.anchor_row, model.anchor_col, model.focused?, model.scroll_offset,
-     model.content_lines, model.offer_id, model.actions?, model.open_label}
+     model.content_lines, model.offer_id, model.actions?, model.open_label, model.open_key}
   end
 
   @spec encode_line(Line.t(), Writer.t()) :: Writer.t()
@@ -78,6 +78,7 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoder do
       |> Writer.uint64(:offer_id, model.offer_id)
       |> Writer.uint8(:actions, if(model.actions?, do: 1, else: 0))
       |> Writer.string16(:open_label, model.open_label || "")
+      |> Writer.string16(:open_key, open_key(model))
       |> Writer.finish()
 
     :gui_hover_action
@@ -86,6 +87,14 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoder do
     |> Writer.payload16(:payload, payload)
     |> Writer.finish()
   end
+
+  # A key without a label has nothing to run, so it is never sent alone.
+  @spec open_key(HoverPopup.t()) :: String.t()
+  defp open_key(%HoverPopup{open_label: label, open_key: key})
+       when is_binary(label) and label != "" and is_binary(key),
+       do: key
+
+  defp open_key(%HoverPopup{}), do: ""
 
   @spec encode_markdown_segment(Segment.t(), Writer.t()) :: Writer.t()
   defp encode_markdown_segment(

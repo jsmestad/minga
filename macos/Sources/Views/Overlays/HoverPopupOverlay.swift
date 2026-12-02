@@ -121,34 +121,63 @@ public struct HoverPopupOverlay: View {
     private func footer(_ offer: Wire.HoverOffer) -> some View {
         HStack(spacing: Spacing.lg) {
             if !offer.openLabel.isEmpty {
-                Button {
+                HoverFooterAction(label: offer.openLabel, shortcut: offer.openKey, part: "hover.openAction", theme: theme) {
                     sendAction?(.activate(offer: offer.id, action: 0))
-                } label: {
-                    Text(offer.openLabel)
-                        .underline()
-                        .anatomyPart("hover.openAction", text: offer.openLabel, font: .body, monospaced: true)
                 }
             }
             if offer.showsActions {
-                Button {
+                HoverFooterAction(label: "Actions", shortcut: "g.", part: "hover.actions", theme: theme) {
                     sendAction?(.activate(offer: offer.id, action: 1))
-                } label: {
-                    Text("g. actions")
-                        .underline()
-                        .anatomyPart("hover.actions", text: "g. actions", font: .body, monospaced: true)
                 }
-                .accessibilityLabel("Actions")
                 .accessibilityHint("Shortcut: g then period")
             }
         }
-        .buttonStyle(.plain)
-        .font(Typography.font(.body, design: .monospaced))
-        .foregroundStyle(theme.popupFg)
         .padding(.horizontal, Spacing.lg)
         .padding(.top, Spacing.xs)
         .padding(.bottom, Spacing.md)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// One footer action: the verb is the click target, in the accent colour with a hover highlight, and its key
+/// follows in the secondary colour as a plain glyph, the way menus show their shortcuts.
+private struct HoverFooterAction: View {
+    let label: String
+    let shortcut: String
+    let part: String
+    let theme: ThemeColors
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        // The label's own xs padding, which carries its hover highlight, is the xs gap to its key.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Button(action: action) {
+                Text(label)
+                    .font(Typography.font(.caption))
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, Spacing.xs)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.sm)
+                            .fill(theme.accent.opacity(isHovered ? 0.14 : 0))
+                    )
+                    .contentShape(Rectangle())
+                    .anatomyPart(part, text: label, font: .caption)
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .pointingHandCursor()
+            .accessibilityLabel(label)
+            if !shortcut.isEmpty {
+                Text(shortcut)
+                    .font(Typography.font(.caption, design: .monospaced))
+                    .foregroundStyle(theme.popupMutedFg)
+                    .anatomyPart("\(part)Key", text: shortcut, font: .caption, monospaced: true)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 

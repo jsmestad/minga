@@ -311,10 +311,13 @@ type HoverPopup struct {
 	Lines        []RichLine
 }
 
+// HoverAction is the footer of the visible hover offer. OpenLabel is the Open action's verb and OpenKey the key
+// that runs it, empty when no key does.
 type HoverAction struct {
 	Offer     uint64
 	Actions   bool
 	OpenLabel string
+	OpenKey   string
 }
 
 type SignatureHelp struct {

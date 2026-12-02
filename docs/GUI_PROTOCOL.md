@@ -1651,10 +1651,10 @@ Fields:
 Optional action metadata for the visible hover. The content stays in `gui_hover_popup` (0x81). This sidecar carries the exact offer identity and tells either frontend what to show in its footer.
 
 ```
-opcode(1) + payload_len(2) + valid(1) + offer_id(8) + actions(1) + open_label(string16)
+opcode(1) + payload_len(2) + valid(1) + offer_id(8) + actions(1) + open_label(string16) + open_key(string16)
 ```
 
-When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, `actions` indicates whether the offer has a `g. actions` footer. An empty `open_label` means it has no direct Open action. A click sends the drawn offer ID and action ID: `0` for Open, `1` for the Act menu, or the ID carried by a documentation link. The BEAM refuses an activation for a different offer and resolves link IDs to validated URLs. Frontends never receive those URLs.
+When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, `actions` indicates whether the offer has an Actions item, which runs the act menu and shows the key `g.`. `open_label` is the verb for the direct Open action, for example `Open conversation` or `Open location`, and an empty `open_label` means it has no direct Open action. `open_key` is the key that runs that action, for example `↩`, and is empty when no key runs it; it is never sent without a label. Frontends draw each item as its label followed by its key, with the label as the click target in the accent colour and the key in the secondary colour, and render `open_label` and `open_key` exactly as sent. A click sends the drawn offer ID and action ID: `0` for Open, `1` for the Act menu, or the ID carried by a documentation link. The BEAM refuses an activation for a different offer and resolves link IDs to validated URLs. Frontends never receive those URLs.
 
 Hover segment styles `14` (link) and `15` (selected link) insert `link_action_id(2)` before the segment's text. Link IDs start at `2`.
 

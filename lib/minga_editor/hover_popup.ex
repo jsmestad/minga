@@ -246,12 +246,23 @@ defmodule MingaEditor.HoverPopup do
   def open_action?(%__MODULE__{open_action: nil}), do: false
   def open_action?(%__MODULE__{open_action: _action}), do: true
 
-  @doc "Returns the user-visible label for the popup's direct action."
+  @doc "Returns the verb label for the popup's direct action, without its key."
   @spec open_action_label(open_action() | nil) :: String.t() | nil
   def open_action_label(nil), do: nil
-  def open_action_label({:open_session, _session_id, _tool_call_id}), do: "↩ conversation"
+  def open_action_label({:open_session, _session_id, _tool_call_id}), do: "Open conversation"
   def open_action_label({:goto_location, _uri, _line, _col}), do: "Open location"
   def open_action_label(action) when is_atom(action), do: "Open"
+
+  @doc """
+  Returns the key that runs the popup's direct action, or nil when no key does.
+
+  Enter opens a code hover's target straight away and any other popup's target once it has focus, so the key is shown only when pressing it would work.
+  """
+  @spec open_action_key(t()) :: String.t() | nil
+  def open_action_key(%__MODULE__{open_action: nil}), do: nil
+  def open_action_key(%__MODULE__{focused: true}), do: "↩"
+  def open_action_key(%__MODULE__{code_source: source}) when source != nil, do: "↩"
+  def open_action_key(%__MODULE__{}), do: nil
 
   @doc "Returns the complete displayed document as plain text, regardless of scroll."
   @spec copy_text(t()) :: String.t()
