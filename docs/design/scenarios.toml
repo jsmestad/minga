@@ -860,7 +860,7 @@ status = "designed"
 boards = { macos = "Batch7_hover_code.dc.html", tui = "Batch7_hover_code.dc.html" }
 transient = true
 exits = [
-  { key = "K", click = "K more", to = "code.hover.focused" },
+  { key = "K", click = "More", to = "code.hover.focused" },
   { key = "g.", click = "Actions", to = "minga.act_menu" },
   { key = "esc", click = "move the pointer away", to = "edit.plain" },
 ]

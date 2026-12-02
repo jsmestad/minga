@@ -22,6 +22,16 @@ def pop(inner,left,top,w,focus=False,extra="",cls=""):
     return f'<div style="position:absolute;left:{left}px;top:{top}px;width:{w}px;background:#2a2b32;border:1px solid {bc};border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,0.55);font-family:-apple-system,system-ui,sans-serif;font-size:12.5px;color:#dcdce2;overflow:hidden;{extra}">{inner}</div>'
 def psec(inner,border=True): return f'<div style="padding:8px 12px;{"border-top:1px solid rgba(255,255,255,0.07);" if border else ""}">{inner}</div>'
 def pfoot(*hs): return f'<div style="padding:5px 12px;border-top:1px solid rgba(255,255,255,0.07);background:#25262c;font-size:11.5px;display:flex;gap:14px">{"".join(hint(a,b) for a,b in hs)}</div>'
+# Hover footer actions (#4686): each item is its verb, the click target in the accent colour, then its key as a plain
+# glyph in the secondary colour, the way menus show their shortcuts; right-aligned.
+def afoot(*items): return f'<div style="padding:5px 12px;border-top:1px solid rgba(255,255,255,0.07);background:#25262c;font-size:11.5px;display:flex;justify-content:flex-end;gap:12px">{"".join(f'<span><span style="color:#6cb8f5">{label}</span> <span style="font-family:ui-monospace,monospace;color:#7a7c85">{key}</span></span>' if key else f'<span style="color:#6cb8f5">{label}</span>' for label,key in items)}</div>'
+def tfoot(*items):
+    out=[]
+    for i,(label,key) in enumerate(items):
+        out.append(((" " if i else "")+label,G.BLUE))
+        if key: out.append((" "+key+("  " if i<len(items)-1 else ""),G.DIM))
+        elif i<len(items)-1: out.append(("  ",G.DIM))
+    return out
 def mono(t,col="#c9c7c2",size=12): return f'<span style="font-family:{MONO};font-size:{size}px;color:{col}">{t}</span>'
 def diag(sev,src,msg):
     col={"Error":"#e5707a","Warning":"#d8c08a"}[sev]
@@ -46,8 +56,8 @@ def actmenu(target,items,filt="",w=360,left=0,top=0,foot=True):
     return pop(head+f'<div style="padding:4px 0">{"".join(items)}</div>'+ft,left,top,w,focus=True)
 
 # ---------- TUI building blocks
-def tpop(g,r,c,h,w,title,bottom,fill):
-    d=G.Grid(w,h,bg=SURF); d.box(0,0,h,w,G.FOCUS,SURF,title=title,bottom=bottom)
+def tpop(g,r,c,h,w,title,bottom,fill,bottom_right=None):
+    d=G.Grid(w,h,bg=SURF); d.box(0,0,h,w,G.FOCUS,SURF,title=title,bottom=bottom,bottom_right=bottom_right)
     fill(d); blit(g,d,r,c)
     for y in range(r+1,min(r+h+1,g.h)):
         if c+w<g.w: g.c[y][c+w][2]="#141519"
@@ -85,7 +95,7 @@ rows="".join(mrow(n,t,bg="rgba(255,255,255,0.03)" if n==239 else "",numcol="#ece
 compact=pop(psec(diag("Error","elixir",f'{mono("Retry.after_ms/2")} is undefined. Did you mean {mono("after_ms/1")}?'),border=False)
  +psec(mono('@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()','#8fc7ff',11.5))
  +psec('<span style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</span>')
- +pfoot(("K","more"),("g.","actions · 1 fix")),292,66,420)
+ +afoot(("More","K"),("Actions","g.")),292,66,420)
 m1=macwin(area(rows,compact)+modeline(file="retry.ex",right="Elixir",pos="239:32"),title="retry.ex",path="lib/minga_agent",w=684,h=360)
 mid=(psec(f'{mono("Retry.after_ms(headers)","#ecebe8")}<div style="margin-top:3px">{mono("@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()","#8fc7ff",11.5)}</div>')
  +psec('<div style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</div><div style="margin-top:8px;font-weight:700;color:#ecebe8;font-size:12px">Examples</div><div style="margin-top:4px;padding:6px 8px;background:#1e1f24;border-radius:5px">'+mono('iex&gt; Retry.after_ms([{"retry-after", "40"}])<br>40_000')+'</div><div style="margin-top:8px;font-size:12px"><span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">lib/minga_agent/retry.ex:88</span>  <span style="color:#7a7c85">·</span>  <span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">hexdocs: Retry.after_ms/1</span></div>'))
@@ -110,7 +120,7 @@ def f1(d):
     d.put(5,2,"@spec after_ms([{String.t(), String.t()}])",G.FN); d.put(6,4,":: non_neg_integer()",G.FN)
     d.put(7,2,"─"*(d.w-4),"#3a3c44")
     d.put(8,2,"Reads the Retry-After header as ms.",G.CODE)
-tpop(g1,3,14,11,46,[("Retry.after_ms/2",G.TXT,"b")],[("K",G.TXT),(" more  ",G.DIM),("g.",G.TXT),(" actions",G.DIM)],f1)
+tpop(g1,3,14,11,46,[("Retry.after_ms/2",G.TXT,"b")],None,f1,bottom_right=tfoot(("More","K"),("Actions","g.")))
 tmode(g1,TH-2,"NORMAL",[(" retry.ex ",G.TXT,"#30313a","b"),(" E 1 ",G.RED,"#3a2328","b")]," 239:32 ")
 g2=tcodegrid(62,TH,dim=True)
 def f2(d):
@@ -137,7 +147,7 @@ M_CODE=[(232,f'{kw("@spec")} workspace_agent_status({mod("Workspace")}.t()) :: {
 rows="".join(mrow(n,t,m) for n,t,m in M_CODE)
 arrow='<svg width="14" height="20" viewBox="0 0 14 20" style="position:absolute;left:216px;top:43px"><path d="M1 1 L1 15 L5 11 L8 18 L10 17 L7 10 L12 10 Z" fill="#fff" stroke="#000" stroke-width="1"/></svg>'
 attrib=pop(psec(f'<div style="display:flex;align-items:center;gap:8px">{B.st("Working",13)}<span style="color:#b98cf0;font-weight:700">Minga</span><span style="color:#8f8d88">wrote these 4 lines · 4 min ago</span></div><div style="margin-top:5px;color:#c9c7c2">Task: Show the plan limit instead of “rate limited”</div><div style="margin-top:2px;color:#8f8d88">Change 1 of 2 · unreviewed</div>',border=False)
- +pfoot(("g.","keep, reject, diff"),("↩","conversation")),236,53,400)
+ +afoot(("Open conversation","↩"),("Actions","g.")),236,53,400)
 ma=macwin(area(rows,attrib+arrow)+modeline(file="chrome_state.ex",right="Elixir",pos="233:4"),title="chrome_state.ex",path="lib/minga_editor/session",w=684,h=330)
 def tip(text,left): return f'<div style="position:absolute;left:{left}px;bottom:30px;padding:5px 9px;background:#2a2b32;border:1px solid rgba(255,255,255,0.12);border-radius:6px;box-shadow:0 8px 20px rgba(0,0,0,0.5);font-size:12px;color:#dcdce2;white-space:nowrap">{text}</div>'
 def strip(tipx,tiptext,hl):
@@ -156,7 +166,7 @@ def f3(d):
     d.segs(1,2,[("◐ ",G.PURPLED),("Minga",G.PURPLE,None,"b"),(" wrote these 4 lines · 4m",G.DIM)])
     d.put(2,2,"Task: Show the plan limit instead of …",G.CODE)
     d.put(3,2,"Change 1 of 2 · unreviewed",G.DIM)
-tpop(g1,2,12,5,46,[("K",G.SUB),("  Minga",G.PURPLE,"b")],[("g.",G.TXT),(" act  ",G.DIM),("↩",G.TXT),(" conversation",G.DIM)],f3)
+tpop(g1,2,12,5,46,[("K",G.SUB),("  Minga",G.PURPLE,"b")],None,f3,bottom_right=tfoot(("Open conversation","↩"),("Actions","g.")))
 g1.fill(TH-3,0,62,"#1b1c21"); g1.segs(TH-3,1,[("1 task needs you · ",G.TXT,"#1b1c21"),("SPC a a",G.PURPLE,"#1b1c21","b"),("   (mouse over the segment)",G.DIM,"#1b1c21")])
 tmode(g1,TH-2,"NORMAL",[(" ◉ 1 ",G.AMBER,"#3a3120","b"),(" chrome_state.ex ",G.TXT,"#30313a","b"),(" change 1/2 ",G.PURPLE,"#2e2840"),(" ○ ",G.SUB,"#25262c")]," 233:4 ")
 g1.c[TH-2][1][2]=g1.c[TH-2][1][2]

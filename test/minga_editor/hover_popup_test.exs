@@ -315,6 +315,23 @@ defmodule MingaEditor.HoverPopupTest do
       assert HoverPopup.open_action_key(code) == "↩"
     end
 
+    test "names no key while a selected link takes Enter" do
+      lines = MingaAgent.Markdown.parse("[Guide](https://example.com/guide)")
+
+      focused =
+        "initial"
+        |> Builder.new(1, 1)
+        |> HoverPopup.resolve_code(lines)
+        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0})
+        |> HoverPopup.focus()
+
+      assert HoverPopup.open_action_key(focused) == "↩"
+
+      linked = HoverPopup.select_link(focused, :next)
+      assert linked.selected_link != nil
+      assert HoverPopup.open_action_key(linked) == nil
+    end
+
     test "names no key when there is no Open action" do
       assert HoverPopup.open_action_key(%{Builder.new("x", 1, 1) | focused: true}) == nil
     end

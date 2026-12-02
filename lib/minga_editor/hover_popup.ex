@@ -256,10 +256,11 @@ defmodule MingaEditor.HoverPopup do
   @doc """
   Returns the key that runs the popup's direct action, or nil when no key does.
 
-  Enter opens a code hover's target straight away and any other popup's target once it has focus, so the key is shown only when pressing it would work.
+  Enter opens a code hover's target straight away and any other popup's target once it has focus, so the key is shown only when pressing it would work. While a focused popup has a link selected, Enter opens that link instead, so the Open action shows no key.
   """
   @spec open_action_key(t()) :: String.t() | nil
   def open_action_key(%__MODULE__{open_action: nil}), do: nil
+  def open_action_key(%__MODULE__{focused: true, selected_link: id}) when id != nil, do: nil
   def open_action_key(%__MODULE__{focused: true}), do: "↩"
   def open_action_key(%__MODULE__{code_source: source}) when source != nil, do: "↩"
   def open_action_key(%__MODULE__{}), do: nil
