@@ -113,14 +113,16 @@ defmodule MingaAgent.ToolRouter do
   @doc """
   Commits one complete conditional file mutation at the selected content owner.
 
-  An open buffer with your unsaved edits holds the mutation until you save it (ADR-0012, decision 4). Options: `on_wait`, called with the buffer's pid when it starts waiting.
+  An open buffer with your unsaved edits holds the mutation until you save it (ADR-0012, decision 4). A direct view edits the project live through buffers, starting a buffer with no window for a file you do not have open, and leases each buffer it edits (decision 8).
+
+  Options (`MingaAgent.ProjectView.Backend.mutate_opt/0`): `on_wait`, called with the buffer's pid when it starts waiting, and `lease_holder`, the process whose life a buffer lease lasts, normally the task's turn. It defaults to the calling process.
   """
   @spec conditional_mutate(
           context(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
           Minga.Buffer.FileMutation.operation(),
-          [Minga.Buffer.Process.conditional_mutate_opt()]
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
   def conditional_mutate(context, path, expected, operation, opts \\ [])
 
@@ -129,11 +131,11 @@ defmodule MingaAgent.ToolRouter do
         path,
         expected,
         operation,
-        _opts
+        opts
       ) do
     with {:ok, logical_path} <- ProjectView.logical_path(view, path) do
       project_view_result(fn ->
-        ProjectView.conditional_mutate(view, logical_path, expected, operation)
+        ProjectView.conditional_mutate(view, logical_path, expected, operation, opts)
       end)
     end
   end
@@ -171,7 +173,7 @@ defmodule MingaAgent.ToolRouter do
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
           Minga.Buffer.FileMutation.operation(),
-          [Minga.Buffer.Process.conditional_mutate_opt()]
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
   defp conditional_mutate_without_fork(
          %Context{changeset: changeset, edit_source: source},
@@ -187,13 +189,15 @@ defmodule MingaAgent.ToolRouter do
   defp conditional_mutate_without_fork(%Context{} = context, path, expected, operation, opts) do
     case Minga.Buffer.pid_for_file(path) do
       {:ok, buffer} ->
+        :ok = Minga.Buffer.lease(buffer, Keyword.get(opts, :lease_holder, self()))
+
         Minga.Buffer.conditional_mutate(
           buffer,
           expected,
           operation,
           {:buffer, path},
           context.edit_source,
-          opts
+          Keyword.take(opts, [:on_wait])
         )
 
       :not_found ->

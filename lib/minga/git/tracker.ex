@@ -12,6 +12,8 @@ defmodule Minga.Git.Tracker do
   buffer pids from this table instead of the Editor state.
 
   Monitors source buffers and retires their bindings when they close.
+
+  A buffer opened only for Minga's edits gets no git buffer: it has no window to show signs in (ADR-0012, decision 8). If you open it later, its new `:buffer_opened` event starts tracking.
   """
 
   use GenServer
@@ -138,6 +140,11 @@ defmodule Minga.Git.Tracker do
     {:noreply, state}
   end
 
+  # A buffer opened only for Minga's edits has no window to show git signs in (ADR-0012, decision 8).
+  def handle_info({:minga_event, :buffer_opened, %Events.BufferEvent{author: author}}, state)
+      when author != :you,
+      do: {:noreply, state}
+
   def handle_info({:minga_event, topic, %Events.BufferEvent{buffer: buf}}, state)
       when topic in [:buffer_opened, :buffer_path_changed, :content_replaced] and is_pid(buf) do
     {:noreply, sync_tracking(state, buf, current_path(buf))}
@@ -192,6 +199,14 @@ defmodule Minga.Git.Tracker do
     :exit, _ -> :ok
   end
 
+  # Minga's own reload of a buffer it opened announces `:content_replaced`; that buffer still has no window.
+  @spec minga_only?(pid()) :: boolean()
+  defp minga_only?(buffer_pid) do
+    Buffer.minga_only?(buffer_pid)
+  catch
+    :exit, _ -> true
+  end
+
   @spec current_path(pid()) :: String.t() | nil
   defp current_path(buffer_pid) do
     Buffer.file_path(buffer_pid)
@@ -225,7 +240,9 @@ defmodule Minga.Git.Tracker do
         state
 
       nil ->
-        maybe_start_git_buffer(state, buffer_pid, path, target)
+        if minga_only?(buffer_pid),
+          do: state,
+          else: maybe_start_git_buffer(state, buffer_pid, path, target)
 
       previous ->
         state = unregister_binding(state, buffer_pid)

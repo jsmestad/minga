@@ -19,7 +19,7 @@ defmodule Minga.LSP.SyncServer do
 
   ## Desired and derived state
 
-  The open buffers in the buffer registry and their filetypes are the desired attachments.
+  The open buffers in the buffer registry and their filetypes are the desired attachments, except a buffer opened only for Minga's edits (ADR-0012, decision 8), which gets a document only when Minga asks for diagnostics on its file (`open_document/2`).
   The ETS table, client monitors, and debounce timers are derived from them and from the running clients, so a restarted SyncServer rebuilds all three in `init/1`.
   A client that already holds a document reconciles the reopen itself and does not send a second didOpen.
 
@@ -27,7 +27,7 @@ defmodule Minga.LSP.SyncServer do
 
   | Event              | Action                                           |
   |--------------------|--------------------------------------------------|
-  | `:buffer_opened`   | Detect filetype, start LSP clients, send didOpen  |
+  | `:buffer_opened`   | Detect filetype, start LSP clients, send didOpen; skipped for a buffer opened only for Minga |
   | `:buffer_saved`    | Send didSave to attached clients                   |
   | `:buffer_closed`   | Send didClose, remove tracking                     |
   | `:buffer_changed`  | Debounce and send didChange to attached clients    |
@@ -177,6 +177,15 @@ defmodule Minga.LSP.SyncServer do
     )
   end
 
+  @doc """
+  Opens `buffer`'s document with its language servers if it has none yet, and returns once they are attached.
+
+  A buffer opened only for Minga's edits gets no document when it opens (ADR-0012, decision 8). Minga calls this when it asks for diagnostics on that file. A buffer that already has a document is left as it is.
+  """
+  @spec open_document(pid(), GenServer.server()) :: :ok
+  def open_document(buffer, server \\ __MODULE__) when is_pid(buffer),
+    do: GenServer.call(server, {:open_document, buffer})
+
   # ── GenServer callbacks ────────────────────────────────────────────────
 
   @impl true
@@ -228,7 +237,7 @@ defmodule Minga.LSP.SyncServer do
     state =
       state.buffer_registry
       |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
-      |> Enum.filter(&Process.alive?/1)
+      |> Enum.filter(&attachable_after_restart?/1)
       |> Enum.reduce(state, &do_buffer_open(&2, &1))
 
     count = :ets.info(state.table, :size)
@@ -240,8 +249,25 @@ defmodule Minga.LSP.SyncServer do
     state
   end
 
+  # A buffer opened only for Minga's edits had no document before the restart unless Minga asked for diagnostics,
+  # which it asks for again when it needs them.
+  @spec attachable_after_restart?(pid()) :: boolean()
+  defp attachable_after_restart?(buffer) do
+    Process.alive?(buffer) and not Buffer.minga_only?(buffer)
+  catch
+    :exit, _ -> false
+  end
+
   @impl true
   @spec handle_call(term(), GenServer.from(), state()) :: {:reply, term(), state()}
+  def handle_call({:open_document, buffer}, _from, state) do
+    if clients_for_buffer(buffer, state.table) == [] do
+      {:reply, :ok, do_buffer_open(state, buffer)}
+    else
+      {:reply, :ok, state}
+    end
+  end
+
   def handle_call(
         {:request_document, buffer, client, expected_revision, method, params},
         {response_to, _tag},
@@ -360,6 +386,11 @@ defmodule Minga.LSP.SyncServer do
       {:noreply, schedule_did_change(state, buf)}
     end
   end
+
+  # A buffer opened only for Minga's edits gets no document until Minga asks for diagnostics (ADR-0012, decision 8).
+  def handle_info({:minga_event, :buffer_opened, %Events.BufferEvent{author: author}}, state)
+      when author != :you,
+      do: {:noreply, state}
 
   def handle_info(
         {:minga_event, :buffer_opened, %Events.BufferEvent{buffer: buf, path: _path}},

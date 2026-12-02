@@ -1,5 +1,9 @@
 defmodule MingaAgent.Providers.Native.LoopCtx do
-  @moduledoc "Immutable parameters captured for one native agent turn loop."
+  @moduledoc """
+  Immutable parameters captured for one native agent turn loop.
+
+  `turn_pid` is the process that runs the turn. It holds the leases on the buffers the turn's file edits use, so a buffer opened only for Minga closes when the turn ends (ADR-0012, decision 8).
+  """
 
   alias MingaAgent.ModelSelection
   alias MingaAgent.ProjectView
@@ -40,6 +44,7 @@ defmodule MingaAgent.Providers.Native.LoopCtx do
     :max_turns,
     :max_cost,
     :session_pid,
+    :turn_pid,
     inference_routes: MingaAgent.InferenceRouteRegistry,
     history_projection: :unchanged,
     turn_count: 0,
@@ -65,6 +70,7 @@ defmodule MingaAgent.Providers.Native.LoopCtx do
           max_turns: pos_integer(),
           max_cost: float() | nil,
           session_pid: pid(),
+          turn_pid: pid() | nil,
           inference_routes: GenServer.server(),
           history_projection:
             :unchanged | {:ok, non_neg_integer(), [ReqLLM.Message.t()]} | {:error, term()},

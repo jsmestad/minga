@@ -111,13 +111,31 @@ defmodule Minga.Buffer do
     end
   end
 
-  @doc "Acquires a file buffer and tells the caller whether it started that exact process."
+  @doc """
+  Acquires a file buffer and tells the caller whether it started that exact process.
+
+  ## Options
+
+  Those of `ensure_for_path/3`, and for a Minga edit (ADR-0012, decisions 3 and 8):
+
+  - `:lease`: the process whose life the lease lasts, normally the task's turn. The buffer monitors it, whether this call started the buffer or found it, and a found buffer is the one that visits the same file, through any symlink. A buffer this call starts is Minga's: it has no window, its `:buffer_opened` event names Minga as `author` so listeners for your opens skip it, and it closes when its last lease ends unless the editor showed it. A buffer you have open is never closed by a lease.
+  - `:author`: who opens the file for Minga, for the `:buffer_opened` event. Defaults to `:minga`.
+  """
   @spec acquire_file(String.t(), Minga.Events.registry(), keyword()) ::
           {:ok, pid(), :existing | :started} | {:error, term()}
   def acquire_file(path, events_registry, opts)
       when is_binary(path) do
     abs_path = Path.expand(path)
 
+    case Keyword.get(opts, :lease) do
+      nil -> acquire_unleased(abs_path, events_registry, opts)
+      holder when is_pid(holder) -> acquire_leased(abs_path, events_registry, opts, holder)
+    end
+  end
+
+  @spec acquire_unleased(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  defp acquire_unleased(abs_path, events_registry, opts) do
     case pid_for_path(abs_path) do
       {:ok, pid} ->
         {:ok, pid, :existing}
@@ -126,6 +144,47 @@ defmodule Minga.Buffer do
         acquire_new_file(abs_path, events_registry, opts)
     end
   end
+
+  # A buffer found by the lookup can stop before it takes the lease, when its own last lease ended in between.
+  # It unregisters its path before it stops, so the next lookup starts a new buffer instead of finding it again.
+  @spec acquire_leased(String.t(), Minga.Events.registry(), keyword(), pid()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  defp acquire_leased(abs_path, events_registry, opts, holder) do
+    with {:ok, pid} <- leased_lookup(abs_path),
+         :ok <- lease_found(pid, holder) do
+      {:ok, pid, :existing}
+    else
+      :not_found -> acquire_new_file(abs_path, events_registry, opts)
+      :stopped -> acquire_leased(abs_path, events_registry, opts, holder)
+    end
+  end
+
+  @spec leased_lookup(String.t()) :: {:ok, pid()} | :not_found
+  defp leased_lookup(abs_path) do
+    case pid_for_path(abs_path) do
+      {:ok, pid} -> {:ok, pid}
+      :not_found -> pid_for_file(abs_path)
+    end
+  end
+
+  @spec lease_found(pid(), pid()) :: :ok | :stopped
+  defp lease_found(pid, holder) do
+    BufferProcess.lease(pid, holder)
+  catch
+    :exit, _reason -> :stopped
+  end
+
+  @doc "Takes a lease on a buffer for a Minga edit, held by `holder` until that process ends. See `acquire_file/3`."
+  @spec lease(t(), pid()) :: :ok
+  defdelegate lease(server, holder), to: BufferProcess
+
+  @doc "Tells a buffer you have it open, so no lease closes it and listeners that skipped its Minga-only open attach."
+  @spec opened_by_you(t()) :: :ok
+  defdelegate opened_by_you(server), to: BufferProcess
+
+  @doc "True while a buffer is open only for Minga's edits: a Minga edit started it and the editor never showed it."
+  @spec minga_only?(t()) :: boolean()
+  defdelegate minga_only?(server), to: BufferProcess
 
   @doc """
   Stages a buffer for an existing local file without announcing a new open.
@@ -148,20 +207,22 @@ defmodule Minga.Buffer do
     end
   end
 
-  @doc "Announces a newly opened file buffer to its lifecycle subscribers."
+  @doc "Announces a newly opened file buffer to its lifecycle subscribers. `author` says whom it was opened for."
   @spec publish_file_opened(
           pid(),
           String.t(),
           Minga.Events.BufferEvent.history_attribution(),
-          Minga.Events.registry()
+          Minga.Events.registry(),
+          Minga.Events.BufferEvent.author()
         ) :: :ok
-  def publish_file_opened(pid, path, history_attribution, events_registry) do
+  def publish_file_opened(pid, path, history_attribution, events_registry, author \\ :you) do
     Minga.Events.broadcast(
       :buffer_opened,
       %Minga.Events.BufferEvent{
         buffer: pid,
         path: path,
-        history_attribution: history_attribution
+        history_attribution: history_attribution,
+        author: author
       },
       events_registry
     )
@@ -173,15 +234,27 @@ defmodule Minga.Buffer do
     if File.exists?(path) or Keyword.get(opts, :allow_missing, false) do
       options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
       history_attribution = Keyword.get(opts, :history_attribution, :active_workspace)
-      buffer_opts = Keyword.take(opts, [:swap_dir])
+      {buffer_opts, author} = minga_open(opts)
 
       with {:ok, pid, :started} = started <-
              start_buffer_for_path(path, events_registry, options_server, buffer_opts) do
-        publish_file_opened(pid, path, history_attribution, events_registry)
+        publish_file_opened(pid, path, history_attribution, events_registry, author)
         started
       end
     else
       {:error, :enoent}
+    end
+  end
+
+  # A buffer started for a Minga edit holds the lease from its first message, so nothing can close it before the
+  # caller's edit, and its open names Minga, so the listeners for your opens skip it.
+  @spec minga_open(keyword()) :: {keyword(), Minga.Events.BufferEvent.author()}
+  defp minga_open(opts) do
+    buffer_opts = Keyword.take(opts, [:swap_dir])
+
+    case Keyword.get(opts, :lease) do
+      nil -> {buffer_opts, :you}
+      holder -> {[minga_lease: holder] ++ buffer_opts, Keyword.get(opts, :author, :minga)}
     end
   end
 

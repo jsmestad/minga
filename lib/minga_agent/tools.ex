@@ -463,9 +463,12 @@ defmodule MingaAgent.Tools do
       if args["expected_revision"] == "absent", do: :absent, else: args["expected_revision"]
 
     on_wait = fn buffer -> report_save_wait(context, shown, buffer) end
+    # The task's turn holds the lease on every buffer this edit uses (ADR-0012, decision 8).
+    lease_holder = Map.get(context.metadata, :lease_holder, self())
 
     case ToolRouter.conditional_mutate(context.router_context, path, expected, operation,
-           on_wait: on_wait
+           on_wait: on_wait,
+           lease_holder: lease_holder
          ) do
       {:ok, %Minga.Buffer.FileMutation.Receipt{} = receipt} ->
         text =
