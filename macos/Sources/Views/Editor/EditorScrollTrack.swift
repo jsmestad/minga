@@ -110,6 +110,35 @@ enum EditorScrollTrack {
         let severity: GUIDiagnosticSeverity
     }
 
+    /// Everything placed overview marks depend on: the publication, the track's coordinate and size, the closed folds, and
+    /// the exact rows that place a line. The rows are compared by tree version, because an edit that re-wraps lines can
+    /// keep the row count, the content epoch and the layout generation while moving every rank after it.
+    struct OverviewPlacementKey: Equatable {
+        let windowId: UInt16
+        let revision: UInt64
+        let coordinate: Coordinate
+        let totalRows: UInt32
+        let viewHeight: CGFloat
+        let hiddenRows: HiddenRowRanges
+        let rowsVersion: AnyObject?
+
+        init(windowId: UInt16, revision: UInt64, metrics: Metrics, viewHeight: CGFloat, content: GUIWindowContent) {
+            self.windowId = windowId
+            self.revision = revision
+            coordinate = metrics.coordinate
+            totalRows = metrics.totalRows
+            self.viewHeight = viewHeight
+            hiddenRows = content.hiddenRows
+            rowsVersion = content.rowStore.version
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.windowId == rhs.windowId && lhs.revision == rhs.revision && lhs.coordinate == rhs.coordinate
+                && lhs.totalRows == rhs.totalRows && lhs.viewHeight == rhs.viewHeight && lhs.hiddenRows == rhs.hiddenRows
+                && lhs.rowsVersion === rhs.rowsVersion
+        }
+    }
+
     /// Height of one overview mark in view points. Marks closer than this share one mark, which keeps the most severe.
     static let overviewMarkHeight: CGFloat = 2.0
 

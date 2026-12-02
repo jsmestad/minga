@@ -330,22 +330,8 @@ final class CoreTextMetalRenderer {
     /// Set by EditorNSView based on scroll activity and fade timer.
     var scrollIndicatorAlpha: Float = 0.0
 
-    /// What the placed scrollbar overview depends on: the publication, the track's coordinate and size, and the rows that place a line.
-    private struct OverviewPlacementKey: Equatable {
-        let windowId: UInt16
-        let revision: UInt64
-        let coordinate: EditorScrollTrack.Coordinate
-        let totalRows: UInt32
-        let viewHeight: CGFloat
-        let contentEpoch: UInt32?
-        let layoutGeneration: UInt32?
-        let storeRows: Int
-        let presentedRows: Int
-        let hiddenRows: HiddenRowRanges
-    }
-
     /// The last placed overview. Placing reads the resident store once per mark, so it is redone only when its key changes.
-    private var overviewPlacement: (key: OverviewPlacementKey, marks: [EditorScrollTrack.OverviewMark])?
+    private var overviewPlacement: (key: EditorScrollTrack.OverviewPlacementKey, marks: [EditorScrollTrack.OverviewMark])?
 
     /// Notification observer for system color changes. Stored so we can
     /// remove it in deinit if needed (though the renderer lives for the
@@ -2065,13 +2051,9 @@ final class CoreTextMetalRenderer {
            let overview = surface.renderGutter.diagnosticOverview {
             let viewHeight = viewportSize.height / CGFloat(scale)
             let content = surface.content
-            let key = OverviewPlacementKey(
-                windowId: surface.windowId, revision: overview.revision, coordinate: scrollMetrics.coordinate,
-                totalRows: scrollMetrics.totalRows, viewHeight: viewHeight,
-                contentEpoch: content.scrollPresentation?.contentEpoch,
-                layoutGeneration: content.scrollPresentation?.layoutGeneration,
-                storeRows: content.rowStore.count, presentedRows: content.presentationRowCount,
-                hiddenRows: content.hiddenRows
+            let key = EditorScrollTrack.OverviewPlacementKey(
+                windowId: surface.windowId, revision: overview.revision, metrics: scrollMetrics,
+                viewHeight: viewHeight, content: content
             )
             let marks: [EditorScrollTrack.OverviewMark]
             if let placed = overviewPlacement, placed.key == key {

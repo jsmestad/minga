@@ -55,6 +55,29 @@ struct EditorScrollTrackTests {
         #expect(EditorScrollTrack.trackPosition(ofSourceLine: 500, in: surface.content, metrics: metrics) == 99)
     }
 
+    @Test("a re-wrap that keeps the row count, epoch and layout generation still re-places the overview")
+    func overviewPlacementFollowsRewrappedRows() throws {
+        // Both stores hold eight rows under content epoch 8 and layout generation 1; lines 0 and 1 swap their wraps.
+        let before = try WrappedScrollFixture(groups: [3, 1, 4]).content(top: 0, continuation: 0)
+        let after = try WrappedScrollFixture(groups: [1, 3, 4]).content(top: 0, continuation: 0)
+        func placement(_ content: GUIWindowContent) throws -> (EditorScrollTrack.OverviewPlacementKey, Int?) {
+            let geometry = try #require(content.paneGeometry)
+            let surface = PresentedWindowSurface(content: content, gutter: .none, paneGeometry: geometry, indentGuides: nil)
+            let metrics = try #require(EditorScrollTrack.metrics(surface: surface, localTransform: nil, rowPitch: 10))
+            let key = EditorScrollTrack.OverviewPlacementKey(
+                windowId: 1, revision: 1, metrics: metrics, viewHeight: 100, content: content
+            )
+            return (key, EditorScrollTrack.trackPosition(ofSourceLine: 1, in: content, metrics: metrics))
+        }
+        let (beforeKey, beforeRank) = try placement(before)
+        let (afterKey, afterRank) = try placement(after)
+        #expect(beforeRank == 3)
+        #expect(afterRank == 1)
+        #expect(beforeKey != afterKey)
+        // The same rows keep the key, so an unchanged pane reuses its placed marks.
+        #expect(try placement(before).0 == beforeKey)
+    }
+
     @Test("active surface viewport and local transform produce one thumb metric")
     func surfaceMetricsIncludeLocalScroll() throws {
         let surface = try unwrappedSurface(top: 40)
