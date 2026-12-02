@@ -124,56 +124,73 @@ func fileTreeDragModel(t *testing.T) Model {
 			{ID: "/p/b.ex", Path: "b.ex", PathHash: 0x33333333, Name: "b.ex"},
 		}}},
 	}
+	model.layout = model.computeLayout()
 	model.viewport.SetContent(model.content())
 	_ = model.View()
 	return model
 }
 
 func TestChromeDragDropsFileOntoDirectoryRow(t *testing.T) {
+	out := make(chan []byte, 16)
 	model := fileTreeDragModel(t)
+	model.out = out
+	shown := model.View()
 	// Drag row 1 (a.ex) onto row 0 (src directory).
 	origin := waitForZone(t, model, zoneIDFileTreeRow(1))
 	target := waitForZone(t, model, zoneIDFileTreeRow(0))
 
-	model, _, _ = model.handleChromeDrag(clickAt(origin))
-	model, _, _ = model.handleChromeDrag(dragAt(target))
-	model, packet, handled := model.handleChromeDrag(releaseAt(target))
-
-	if !handled {
-		t.Fatal("release after a file-tree drag should be consumed")
-	}
-	want := protocol.EncodeGUIFileTreeDrop(0, 0x11111111, true, 0, "/p/src", "src", []string{"a.ex"}, 7)
-	if !bytes.Equal(packet, want) {
-		t.Fatalf("file_tree_drop packet = %v, want %v", packet, want)
+	model = updateSidebarPointer(model, shown, clickAt(origin))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 7, []byte("/p/a.ex")))
+	model = updateSidebarPointer(model, shown, dragAt(target))
+	assertSidebarPointerPackets(t, out)
+	model = updateSidebarPointer(model, shown, releaseAt(target))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUIFileTreeDrop(0, 0x11111111, true, 0, "/p/src", "src", []string{"a.ex"}, 7))
+	if model.mouseDrag != nil {
+		t.Fatal("release did not finish the File Tree drag")
 	}
 }
 
 func TestChromeDragDropOntoSameRowDoesNothing(t *testing.T) {
+	out := make(chan []byte, 16)
 	model := fileTreeDragModel(t)
+	model.out = out
+	shown := model.View()
 	origin := waitForZone(t, model, zoneIDFileTreeRow(2))
 
-	model, _, _ = model.handleChromeDrag(clickAt(origin))
-	model, _, _ = model.handleChromeDrag(dragAt(origin))
-	_, packet, _ := model.handleChromeDrag(releaseAt(origin))
-
-	if packet != nil {
-		t.Fatalf("dropping a row onto itself should not emit file_tree_drop, got %v", packet)
+	model = updateSidebarPointer(model, shown, clickAt(origin))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 7, []byte("/p/b.ex")))
+	model = updateSidebarPointer(model, shown, dragAt(origin))
+	model = updateSidebarPointer(model, shown, releaseAt(origin))
+	assertSidebarPointerPackets(t, out)
+	if model.mouseDrag != nil {
+		t.Fatal("same-row release did not finish the File Tree drag")
 	}
 }
 
 func TestChromeDragRejectsReplacedFileTreeGeneration(t *testing.T) {
+	out := make(chan []byte, 16)
 	model := fileTreeDragModel(t)
+	model.out = out
+	model = applyTo(t, model)
+	shown := model.View()
+	drainOutboundPackets(out)
 	origin := waitForZone(t, model, zoneIDFileTreeRow(1))
 	target := waitForZone(t, model, zoneIDFileTreeRow(0))
-	model, _, _ = model.handleChromeDrag(clickAt(origin))
-	model, _, _ = model.handleChromeDrag(dragAt(target))
+	model = updateSidebarPointer(model, shown, clickAt(origin))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 7, []byte("/p/a.ex")))
+	model = updateSidebarPointer(model, shown, dragAt(target))
+	assertSidebarPointerPackets(t, out)
 	chrome := model.chrome[generated.OPGuiFileTree]
 	chrome.Tree.Generation++
 	chrome.Tree.Rows[1].Path = "replacement.ex"
 	model.chrome[generated.OPGuiFileTree] = chrome
-	_, packet, handled := model.handleChromeDrag(releaseAt(target))
-	if !handled || packet != nil {
-		t.Fatalf("stale tree drag must be consumed without retargeting, handled=%v packet=%v", handled, packet)
+	model = applyTo(t, model)
+	_ = model.View() // Compose the replacement, but release on the displayed generation.
+	drainOutboundPackets(out)
+	model = updateSidebarPointer(model, shown, releaseAt(target))
+	assertSidebarPointerPackets(t, out)
+	if model.mouseDrag != nil {
+		t.Fatal("stale release did not finish the File Tree drag")
 	}
 }
 

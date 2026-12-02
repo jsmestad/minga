@@ -293,6 +293,22 @@ struct PickerSectionHeaderTests {
         #expect(PickerOverlay.sectionHeader(list, at: 6) == nil)
     }
 
+    @Test("a subgroup sub-header goes above the first item of each task inside a section, and adds its own height")
+    func subgroupHeadersInsideASection() {
+        let list = [
+            PickerItem(id: 0, iconColor: 0, label: "mine.ex", description: "", annotation: "", matchPositions: [], group: "Changed"),
+            PickerItem(id: 1, iconColor: 0, label: "a.ex", description: "", annotation: "", matchPositions: [], group: "Changed", subgroup: "Minga · One · working"),
+            PickerItem(id: 2, iconColor: 0, label: "b.ex", description: "", annotation: "", matchPositions: [], group: "Changed", subgroup: "Minga · One · working"),
+            PickerItem(id: 3, iconColor: 0, label: "c.ex", description: "", annotation: "", matchPositions: [], group: "Changed", subgroup: "Minga · Two · done"),
+        ]
+        let subheaders = list.indices.map { PickerOverlay.subgroupHeader(list, at: $0) }
+        let expected: [String?] = [nil, "Minga · One · working", nil, "Minga · Two · done"]
+        #expect(subheaders == expected)
+
+        let height: CGFloat = 4 * PickerOverlay.itemHeight + 3 * PickerOverlay.sectionHeaderHeight
+        #expect(PickerOverlay.listContentHeight(list) == height)
+    }
+
     @Test("ungrouped lists keep their height; each section header adds its own height")
     func listHeightCountsHeaders() {
         let ungrouped = items(["", "", ""])

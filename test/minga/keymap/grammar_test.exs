@@ -55,7 +55,6 @@ defmodule Minga.Keymap.GrammarTest do
   # Prompt and terminal conventions whose feature has not shipped yet, with the ticket that binds each one.
   # Remove a row when its ticket binds the key; the test fails until you do.
   @pending_conventions MapSet.new([
-                         {{?t, @ctrl}, :picker},
                          {{?\\, @ctrl}, :terminal},
                          {{?n, @ctrl}, :terminal},
                          {{?., @ctrl}, :terminal}
@@ -80,7 +79,7 @@ defmodule Minga.Keymap.GrammarTest do
           into: MapSet.new(),
           do: {key, context}
 
-    # ⌃T pins (#4056), ⌃Q sends to quickfix (#4059), ⌃\ ⌃N leaves the terminal and ⌃. opens its act menu (#4060).
+    # ⌃Q sends to quickfix (#4059), ⌃\ ⌃N leaves the terminal and ⌃. opens its act menu (#4060).
     assert unmatched == @pending_conventions
   end
 

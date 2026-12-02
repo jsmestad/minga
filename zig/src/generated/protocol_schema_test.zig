@@ -200,7 +200,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x54), opcodes.GUI_ACTION_SEARCH_REPLACE);
     try std.testing.expectEqual(@as(u8, 0x55), opcodes.GUI_ACTION_SEARCH_REPLACE_ALL);
     try std.testing.expectEqual(@as(u8, 0x56), opcodes.GUI_ACTION_SEARCH_DISMISS);
-    try std.testing.expectEqual(@as(u8, 0x57), opcodes.GUI_ACTION_SIDEBAR_ACTION);
     try std.testing.expectEqual(@as(u8, 0x58), opcodes.GUI_ACTION_EXTENSION_ACTION);
     try std.testing.expectEqual(@as(u8, 0x59), opcodes.GUI_ACTION_FLOAT_POPUP_DISMISS);
     try std.testing.expectEqual(@as(u8, 0x5A), opcodes.GUI_ACTION_SYSTEM_WILL_UNMOUNT);
@@ -431,7 +430,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_SEARCH_REPLACE, protocol.GUI_ACTION_SEARCH_REPLACE);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SEARCH_REPLACE_ALL, protocol.GUI_ACTION_SEARCH_REPLACE_ALL);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SEARCH_DISMISS, protocol.GUI_ACTION_SEARCH_DISMISS);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_SIDEBAR_ACTION, protocol.GUI_ACTION_SIDEBAR_ACTION);
     try std.testing.expectEqual(opcodes.GUI_ACTION_EXTENSION_ACTION, protocol.GUI_ACTION_EXTENSION_ACTION);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FLOAT_POPUP_DISMISS, protocol.GUI_ACTION_FLOAT_POPUP_DISMISS);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SYSTEM_WILL_UNMOUNT, protocol.GUI_ACTION_SYSTEM_WILL_UNMOUNT);
@@ -663,7 +661,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_SEARCH_REPLACE")) @compileError("missing GUI_ACTION_SEARCH_REPLACE");
         if (!@hasDecl(protocol, "GUI_ACTION_SEARCH_REPLACE_ALL")) @compileError("missing GUI_ACTION_SEARCH_REPLACE_ALL");
         if (!@hasDecl(protocol, "GUI_ACTION_SEARCH_DISMISS")) @compileError("missing GUI_ACTION_SEARCH_DISMISS");
-        if (!@hasDecl(protocol, "GUI_ACTION_SIDEBAR_ACTION")) @compileError("missing GUI_ACTION_SIDEBAR_ACTION");
         if (!@hasDecl(protocol, "GUI_ACTION_EXTENSION_ACTION")) @compileError("missing GUI_ACTION_EXTENSION_ACTION");
         if (!@hasDecl(protocol, "GUI_ACTION_FLOAT_POPUP_DISMISS")) @compileError("missing GUI_ACTION_FLOAT_POPUP_DISMISS");
         if (!@hasDecl(protocol, "GUI_ACTION_SYSTEM_WILL_UNMOUNT")) @compileError("missing GUI_ACTION_SYSTEM_WILL_UNMOUNT");

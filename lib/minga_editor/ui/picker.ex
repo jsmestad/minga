@@ -20,7 +20,7 @@ defmodule MingaEditor.UI.Picker do
 
   ## Groups
 
-  Items may carry a `group` (see `MingaEditor.UI.Picker.Item`), which frontends draw as a section header. The filtered list always keeps the items of one group next to each other, so each group has exactly one header. With an empty query the source order is kept, so a source lists its groups in the order it wants. With a query, the group that holds the best match comes first and items within a group stay in score order; the first row is still the best match. A group without a matching item drops out with its header. Items without a group count as one more group. Pickers without groups are unaffected.
+  Items may carry a `group` (see `MingaEditor.UI.Picker.Item`), which frontends draw as a section header. The filtered list always keeps the items of one group next to each other, so each group has exactly one header. With an empty query the source order is kept, so a source lists its groups in the order it wants. With a query, the group that holds the best match comes first and items within a group stay in score order; the first row is still the best match. A group without a matching item drops out with its header. A group's subgroups (`Item.subgroup`) are kept together inside it the same way. Items without a group count as one more group. Pickers without groups are unaffected.
 
   ## Usage
 
@@ -436,22 +436,28 @@ defmodule MingaEditor.UI.Picker do
     if Enum.any?(items, &(&1.group != nil)), do: gather_groups(items), else: items
   end
 
+  # The same gathering runs once more inside each group, so a group's subgroups stay together too.
   @spec gather_groups([Item.t()]) :: [Item.t()]
   defp gather_groups(items) do
-    {order, runs} = Enum.reduce(items, {[], %{}}, &add_to_group_run/2)
-
-    order
-    |> Enum.reverse()
-    |> Enum.flat_map(&Enum.reverse(Map.fetch!(runs, &1)))
+    items
+    |> gather_by(& &1.group)
+    |> Enum.flat_map(&Enum.concat(gather_by(&1, fn item -> item.subgroup end)))
   end
 
-  @spec add_to_group_run(Item.t(), {[String.t() | nil], %{(String.t() | nil) => [Item.t()]}}) ::
-          {[String.t() | nil], %{(String.t() | nil) => [Item.t()]}}
-  defp add_to_group_run(%Item{group: group} = item, {order, runs}) do
-    case runs do
-      %{^group => run} -> {order, %{runs | group => [item | run]}}
-      %{} -> {[group | order], Map.put(runs, group, [item])}
-    end
+  # Splits items into runs by `key`, in order of each key's first appearance, keeping the order inside a run.
+  @spec gather_by([Item.t()], (Item.t() -> String.t() | nil)) :: [[Item.t()]]
+  defp gather_by(items, key) do
+    {order, runs} =
+      Enum.reduce(items, {[], %{}}, fn item, {order, runs} ->
+        k = key.(item)
+
+        case runs do
+          %{^k => run} -> {order, %{runs | k => [item | run]}}
+          %{} -> {[k | order], Map.put(runs, k, [item])}
+        end
+      end)
+
+    order |> Enum.reverse() |> Enum.map(&Enum.reverse(Map.fetch!(runs, &1)))
   end
 
   # Attach match positions only to candidates retained by the picker.

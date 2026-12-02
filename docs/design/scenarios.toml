@@ -97,7 +97,7 @@ exits = [
   { key = "SPC p p", click = "Open project", to = "start.project_switcher" },
   { key = "SPC p a", click = "Add project", to = "start.project_switcher" },
   { key = "SPC p r", click = "Recent file", to = "start.recent_files" },
-  { key = "SPC f f", click = "Switch file", to = "files.switcher" },
+  { key = "SPC f f (planned)", click = "Switch file (planned)", to = "files.switcher" },
   { key = "SPC ,", click = "Switch file", to = "files.switcher" },
   { key = "SPC h T", click = "Tutorial", to = "settings.tutorial" },
   { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
@@ -1425,7 +1425,7 @@ transient = true
 exits = [
   { key = "↩", click = "Start", to = "minga.tasks.working" },
   { key = "esc", click = "Cancel", to = "minga.tasks.list" },
-  { key = "@", click = "Add context", to = "files.switcher" },
+  { key = "@ (planned)", click = "Add context (planned)", to = "files.switcher" },
 ]
 notes = "The goal you type becomes the task's title. The cursor's selection is attached as context when there is one; @ adds a buffer, file or selection. The prompt never steals focus while you type."
 
@@ -2150,7 +2150,7 @@ states = []
 frontends = ["macos", "tui"]
 status = "removed"
 exits = []
-notes = "Jobs move to SPC groups and drawers."
+notes = "The editor keeps its full width when no sidebar is open. SPC o s or mode pill → Open → Sidebars opens a registered panel on demand."
 
 [[scenario]]
 id = "removed.bottom_panel"

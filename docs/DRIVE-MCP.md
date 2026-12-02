@@ -119,7 +119,7 @@ A name is `surface/role:label`. It describes what the thing is, never where it s
 
 - `filetree/row:lib/ledger`: a file tree row, by its path in the project.
 - `picker/item:project_search.ex`: a picker result, by its label.
-- `activitybar/button:File Tree`, `modeline/button:Normal mode`: a button, by the surface that holds it and its accessibility label.
+- `modeline/button:Normal mode`: a button, by the surface that holds it and its accessibility label.
 - `editor/pane:report.ex, pane 1`: an editor pane, by the label the editor reads aloud.
 
 When several targets share a name, each gets `#1`, `#2` and so on, top to bottom, then leading to trailing.

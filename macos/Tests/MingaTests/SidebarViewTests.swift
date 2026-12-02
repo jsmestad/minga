@@ -1,5 +1,5 @@
-/// View structure tests for sidebar components (ActivityBar, FileTreeView,
-/// GitStatusView, SidebarContainer, SidebarHeaderButton).
+/// View structure tests for sidebar components (FileTreeView, GitStatusView,
+/// SidebarContainer, SidebarHeaderButton).
 ///
 /// Verifies that structural refactors (header backgrounds, button extraction,
 /// shared resize handle) didn't break text rendering or button counts.
@@ -34,85 +34,6 @@ private func publishGitStatus(
     commitTargetID: UInt64 = 101
 ) {
     state.update(repoState: repoState, branchName: branchName, ahead: 0, behind: 0, syncing: false, entries: entries, toast: nil, entryBasePath: "/repo", lastCommitMessage: lastCommitMessage, stashCount: stashCount, panelID: panelID, commitTargetID: commitTargetID)
-}
-
-// MARK: - ActivityBar
-
-@Suite("ActivityBar View Structure")
-struct ActivityBarViewTests {
-
-    @Test("Renders one icon per sidebar panel")
-    @MainActor func rendersPanelIcons() throws {
-        let guiState = GUIState()
-        guiState.sidebarHostState.update(activeId: "file_tree", sidebars: sidebarMetadata())
-        let sut = ActivityBar(input: guiState.shellInput, sidebarHostState: guiState.sidebarHostState, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        let buttons = body.findAll(ViewType.Button.self)
-
-        #expect(buttons.count == 3)
-    }
-
-    @Test("Tap sends semantic sidebar toggle actions")
-    @MainActor func tapSendsPanelToggle() throws {
-        let guiState = GUIState()
-        guiState.sidebarHostState.update(activeId: "file_tree", sidebars: sidebarMetadata())
-        let recorder = LocalActionRecorder<ActivityBar.Action>()
-        let sut = ActivityBar(input: guiState.shellInput, sidebarHostState: guiState.sidebarHostState, sendAction: recorder.handler)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        let buttons = body.findAll(ViewType.Button.self)
-
-        for button in buttons {
-            try button.tap()
-        }
-
-        #expect(recorder.actions == [
-            .activate(sidebarID: "file_tree", kind: "file_tree", action: "toggle"),
-            .activate(sidebarID: "git_status", kind: "git_status", action: "activate"),
-            .activate(sidebarID: "observatory", kind: "observatory", action: "activate")
-        ])
-    }
-
-    @Test("Git badge falls back to full total count without narrowing")
-    @MainActor func gitBadgeUsesLargeTotalCount() throws {
-        let guiState = GUIState()
-        let entries = (0..<70_000).map { index in
-            GitStatusEntry(pathHash: UInt32(index), section: .changed, status: .modified, path: "file_\(index).ex")
-        }
-        publishGitStatus(guiState.gitStatusState, entries: entries)
-        guiState.sidebarHostState.update(activeId: "git_status", sidebars: sidebarMetadata())
-        let sut = ActivityBar(input: guiState.shellInput, sidebarHostState: guiState.sidebarHostState, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
-
-        #expect(strings.contains("99+"))
-    }
-
-    @Test("Git badge shows changed file count and buttons keep accessibility labels")
-    @MainActor func gitBadgeAndLabels() throws {
-        let guiState = GUIState()
-        guiState.sidebarHostState.update(activeId: "git_status", sidebars: sidebarMetadata(gitBadgeCount: 7))
-        let sut = ActivityBar(input: guiState.shellInput, sidebarHostState: guiState.sidebarHostState, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        let buttons = body.findAll(ViewType.Button.self)
-        let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
-
-        #expect(buttons.count == 3)
-        #expect(try buttons[1].accessibilityLabel().string() == "Git Status")
-        #expect(try buttons[0].accessibilityLabel().string() == "File Tree")
-        #expect(strings.contains("7"))
-    }
-
-    private func sidebarMetadata(gitBadgeCount: UInt16? = nil) -> [Wire.SidebarMetadata] {
-        [
-            Wire.SidebarMetadata(id: "file_tree", displayName: "File Tree", semanticKind: "file_tree", icon: "folder", order: 10, visible: true, focused: false, preferredWidth: 30, badgeCount: nil),
-            Wire.SidebarMetadata(id: "git_status", displayName: "Git Status", semanticKind: "git_status", icon: "point.3.filled.connected.trianglepath.dotted", order: 20, visible: true, focused: false, preferredWidth: 30, badgeCount: gitBadgeCount),
-            Wire.SidebarMetadata(id: "observatory", displayName: "BEAM Observatory", semanticKind: "observatory", icon: "network", order: 30, visible: true, focused: false, preferredWidth: 52, badgeCount: nil)
-        ]
-    }
 }
 
 // MARK: - SidebarContainer
@@ -333,13 +254,15 @@ struct GitStatusViewBranchHeaderTests {
         let state = GitStatusState()
         publishGitStatus(state, branchName: "feat/sidebar-polish")
 
-        let sut = GitStatusHeaderView(state: state, projectName: "minga", leadingPadding: 10)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
+        let header = GitStatusHeaderView(
+            state: state, projectName: "minga", leadingPadding: TitleBarMetrics.windowControlClearance
+        )
+        let body = try header.environment(\.themeColors, ThemeColors()).inspect()
         let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
 
         #expect(strings.contains("minga"))
         #expect(strings.contains("feat/sidebar-polish"))
+        #expect(header.accessibilityLabelText == "Git status for minga, branch feat/sidebar-polish")
     }
 
     @Test("Empty branch name falls back to 'No branch'")
@@ -451,6 +374,19 @@ struct FileTreeViewTests {
         let sut = FileTreeHeaderView(fileTreeState: state, sendAction: nil, branchName: "main", leadingPadding: 10)
 
         #expect(sut.accessibilityLabelText == "File tree for minga, branch main")
+    }
+
+    @Test("File tree accessibility retains the status when it does not fit")
+    @MainActor func headerAccessibilityRetainsStatus() {
+        let state = FileTreeState()
+        state.projectRoot = "/tmp/notes"
+        state.treeState = .empty
+        let header = FileTreeHeaderView(
+            fileTreeState: state, sendAction: nil, branchName: "",
+            leadingPadding: TitleBarMetrics.windowControlClearance
+        )
+
+        #expect(header.accessibilityLabelText == "File tree for notes, Empty")
     }
 
     @Test("File entries render their names")

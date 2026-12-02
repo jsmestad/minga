@@ -44,6 +44,18 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert active_window_buffer(ctx) != quickfix
   end
 
+  test "Control-T pins the highlighted file in Find file", %{tmp_dir: dir} do
+    ctx = start_project(dir, ["trial.txt", "unrelated.txt"])
+    send_keys_sync(ctx, "<Space><Space>trial")
+    wait_for_matches(ctx, 1)
+
+    send_keys_sync(ctx, "<C-t>")
+
+    assert notice_message(ctx) == "Pinned trial.txt: SPC 1"
+    assert [pinned] = MingaEditor.State.Pins.paths(editor_state(ctx).pins)
+    assert Path.basename(pinned) == "trial.txt"
+  end
+
   test "clicking Quickfix in the picker menu sends file matches without opening them", %{
     tmp_dir: dir
   } do
@@ -262,7 +274,8 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
 
     send_keys_sync(ctx, ":vsplit<CR>")
     assert window_count(ctx) == 2
-    send_keys_sync(ctx, "<Space>bbretry_two<C-.>X")
+    # The buffer list closes buffers; the SPC , switcher lists files, which never need closing.
+    send_keys_sync(ctx, "<Space>bBretry_two<C-.>X")
 
     assert_receive {:DOWN, ^monitor, :process, ^buffer, :normal}, 1_000
     wait_until(ctx, fn _ -> active_window_buffer(ctx) != buffer end)
@@ -505,8 +518,9 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert active_window_buffer(ctx) == origin
 
     send_keys_sync(ctx, "<Space>bbtarget")
+    await_picker_fetch(ctx)
     matches = ctx |> picker_state() |> Picker.all_matches()
-    assert Enum.count(matches, &(&1.id == {:buffer, buffer})) == 1
+    assert Enum.count(matches, &(&1.id == {:file, target})) == 1
     send_keys_sync(ctx, "<Esc>")
     assert active_window_buffer(ctx) == origin
 

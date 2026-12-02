@@ -752,6 +752,7 @@ func TestDecodePickerChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 	item = append(item, string16("Ready")...)
 	item = append(item, 1)
 	item = append(item, string16("ChatGPT")...)
+	item = append(item, string16("")...)
 	items := []byte{0, 1}
 	items = append(items, item...)
 	actions := []byte{1, 0, 1}

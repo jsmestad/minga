@@ -31,7 +31,7 @@ defmodule MingaEditor.Commands.FileTree do
   @typedoc "Internal editor state."
   @type state :: EditorState.t()
 
-  @doc "Handles semantic sidebar actions from native frontends or generic sidebar input."
+  @doc "Handles the file tree's registered sidebar actions."
   @spec handle_sidebar_action(state(), String.t(), map()) :: state()
   def handle_sidebar_action(state, "toggle", _context), do: toggle(state)
 

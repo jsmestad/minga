@@ -69,7 +69,7 @@ defmodule MingaEditor.StateTest do
   end
 
   describe "root ownership shape" do
-    test "contains exactly the documented 16 owner fields" do
+    test "contains exactly the documented 17 owner fields" do
       state = %EditorState{workspace: %SessionState{}}
 
       assert state |> Map.keys() |> List.delete(:__struct__) |> Enum.sort() == [
@@ -84,6 +84,7 @@ defmodule MingaEditor.StateTest do
                :interaction,
                :lsp,
                :parser,
+               :pins,
                :remote,
                :render,
                :session,

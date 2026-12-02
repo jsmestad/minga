@@ -20,7 +20,7 @@ public struct PickerActivationIdentity: Equatable, Sendable {
 }
 
 public struct PickerItem: Identifiable {
-    public init(id: Int, activation: PickerActivationIdentity = PickerActivationIdentity(generation: 0, activationID: 0), iconColor: UInt32, label: String, description: String, annotation: String, matchPositions: [UInt16], isActive: Bool = false, status: String = "", statusTone: Wire.PickerStatusTone = .absent, group: String = "") {
+    public init(id: Int, activation: PickerActivationIdentity = PickerActivationIdentity(generation: 0, activationID: 0), iconColor: UInt32, label: String, description: String, annotation: String, matchPositions: [UInt16], isActive: Bool = false, status: String = "", statusTone: Wire.PickerStatusTone = .absent, group: String = "", subgroup: String = "") {
         self.id = id
         self.activation = activation
         self.iconColor = iconColor
@@ -32,6 +32,7 @@ public struct PickerItem: Identifiable {
         self.status = status
         self.statusTone = statusTone
         self.group = group
+        self.subgroup = subgroup
     }
     public let id: Int
     public let activation: PickerActivationIdentity
@@ -47,6 +48,8 @@ public struct PickerItem: Identifiable {
     public let statusTone: Wire.PickerStatusTone
     /// The BEAM-authored section, such as a model's route. Empty when the item has no section.
     public let group: String
+    /// The BEAM-authored sub-section inside the group, such as one Minga task under Changed. Empty when the item has none.
+    public let subgroup: String
 
     /// Whether the row shows a status chip.
     public var hasStatus: Bool {
@@ -213,7 +216,8 @@ public final class PickerState {
                 isActive: item.isActive,
                 status: item.status,
                 statusTone: item.statusTone,
-                group: item.group
+                group: item.group,
+                subgroup: item.subgroup
             )
         }
         self.items = nextItems

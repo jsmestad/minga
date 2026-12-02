@@ -22,6 +22,11 @@ defmodule MingaEditor.UI.Picker.Context do
   - `capabilities` — frontend capabilities (GUI detection, etc.)
   - `keymap_server` — keymap server used by this editor instance
   - `options_server` — options server used by this editor instance
+  - `project_server` — project service this editor reads its project's files from
+  - `project_root` — the editor's project root, or nil outside a project
+  - `pins` — the project's pinned files (`MingaEditor.State.Pins`)
+  - `open_buffers` — every open buffer of the editor, including the ones in tabs other than the active one
+  - `tasks` — the tasks Minga is working on that have a task id, for the switcher's Changed section
   - `theme` — active theme
   """
 
@@ -64,9 +69,16 @@ defmodule MingaEditor.UI.Picker.Context do
     :keymap_server,
     :options_server,
     :theme,
+    :project_root,
     retained_files: MapSet.new(),
-    project_server: Minga.Project
+    project_server: Minga.Project,
+    pins: %MingaEditor.State.Pins{root: nil},
+    open_buffers: [],
+    tasks: []
   ]
+
+  @typedoc "A task Minga is working on, as the switcher groups its changes: its task id, its title and its state word."
+  @type task :: %{id: String.t(), title: String.t(), state: String.t()}
 
   @type t :: %__MODULE__{
           buffers: Buffers.t(),
@@ -84,6 +96,10 @@ defmodule MingaEditor.UI.Picker.Context do
           keymap_server: State.keymap_server() | nil,
           options_server: State.options_server() | nil,
           project_server: GenServer.server(),
+          project_root: String.t() | nil,
+          pins: MingaEditor.State.Pins.t(),
+          open_buffers: [pid()],
+          tasks: [task()],
           theme: Theme.t()
         }
 
@@ -126,6 +142,10 @@ defmodule MingaEditor.UI.Picker.Context do
       keymap_server: state.interaction.keymap_server,
       options_server: state.interaction.options_server,
       project_server: state.interaction.project_server,
+      project_root: MingaEditor.Session.State.project_root(state.workspace),
+      pins: State.pins(state),
+      open_buffers: MingaEditor.Handlers.BufferRegistry.buffer_inventory(state),
+      tasks: MingaEditor.Agent.Tasks.with_task_ids(state.agent_connection.tasks),
       theme: state.appearance.theme
     }
   end

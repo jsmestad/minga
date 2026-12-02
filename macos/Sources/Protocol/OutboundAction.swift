@@ -129,7 +129,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case fileTreeRefresh
     case semanticItemActivate(surface: SemanticItemSurface, intent: UInt8, generation: UInt32, itemID: Data)
     case togglePanel(panel: UInt8)
-    case sidebarAction(sidebarID: String, kind: String, action: String)
     case extensionAction(extensionID: String, action: String, payload: Data)
     case newTab
     case systemWillSleep

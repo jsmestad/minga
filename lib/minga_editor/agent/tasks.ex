@@ -252,6 +252,20 @@ defmodule MingaEditor.Agent.Tasks do
     end)
   end
 
+  @doc """
+  The tasks that have a task id, in drawer order, as the switcher groups Minga's changes under them: the id, the title and the state word (empty for a task that has not started work).
+  """
+  @spec with_task_ids(t()) :: [%{id: String.t(), title: String.t(), state: String.t()}]
+  def with_task_ids(%__MODULE__{} = tasks) do
+    for %{item: %Entry{task_id: id} = entry} <- tree(tasks), is_binary(id) do
+      %{id: id, title: Entry.title(entry), state: state_word(Entry.state(entry))}
+    end
+  end
+
+  @spec state_word(Entry.state() | nil) :: String.t()
+  defp state_word(nil), do: ""
+  defp state_word(state), do: Minga.Design.Tokens.state_word(state)
+
   @doc "How many tasks need you."
   @spec needs_you_count(t()) :: non_neg_integer()
   def needs_you_count(%__MODULE__{entries: entries}),

@@ -108,9 +108,11 @@ version = "2.0.0"
 # protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
 # protocol_version 68 adds input_barrier (0x5E), a frontend-to-BEAM event that asks for a frame echoing its sequence once the BEAM has handled every earlier event (#4656).
+# protocol_version 69 appends a subgroup (string16) to picker_item: a sub-header inside a section, such as one Minga task's files under Changed in the SPC , switcher (#4727).
 # protocol_version 69 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
 # protocol_version 70 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
-protocol_version = 70
+# protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
+protocol_version = 71
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1528,9 +1530,7 @@ value = 0x55
 name = "search_dismiss"
 value = 0x56
 
-[[gui_actions]]
-name = "sidebar_action"
-value = 0x57
+# 0x57, formerly sidebar_action, is retired.
 
 [[gui_actions]]
 name = "extension_action"
@@ -2288,6 +2288,8 @@ fields = [
   { name = "status_tone", type = "enum", enum = "picker_status_tone" },
   # Section header text shared by adjacent items (empty when the item has no group). Frontends draw a non-selectable header row before an item whose group differs from the previous item's, and before the first drawn item when its group is not empty.
   { name = "group", type = "string16" },
+  # Sub-header text inside the item's group (empty when the item has none). Frontends draw a quieter, non-selectable sub-header row before an item whose subgroup is not empty and differs from the previous item's (or whose group changed), and before the first drawn item when its subgroup is not empty.
+  { name = "subgroup", type = "string16" },
 ]
 
 # One next step of an empty list: the opaque id a frontend echoes back, the key that runs it, and its label.

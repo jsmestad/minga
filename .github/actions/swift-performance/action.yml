@@ -15,17 +15,12 @@ runs:
     # The benchmark scripts generate protocol sources for each measured revision.
     - name: Gate optimized native render preparation
       shell: bash
-      env:
-        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       run: |
         HEAD_REF=$(git rev-parse HEAD)
         if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
           BASE_SHA=$(git merge-base origin/main "$HEAD_REF")
           echo "Merge-base: $BASE_SHA"
           bash scripts/bench_render_performance_ab "$BASE_SHA" "$HEAD_REF"
-        elif [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
-          echo "Merge group base: $MERGE_GROUP_BASE_SHA"
-          bash scripts/bench_render_performance_ab "$MERGE_GROUP_BASE_SHA" "$HEAD_REF"
         else
           bash scripts/bench_render_performance_ab --head-only "$HEAD_REF"
         fi

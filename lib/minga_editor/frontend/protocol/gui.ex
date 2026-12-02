@@ -100,7 +100,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x54       | search_replace          |
   | 0x55       | search_replace_all      |
   | 0x56       | search_dismiss          |
-  | 0x57       | sidebar_action          |
   | 0x58       | extension_action        |
   | 0x34       | system_will_sleep       |
   | 0x35       | system_did_wake         |
@@ -222,7 +221,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_search_replace_all Opcodes.gui_action_search_replace_all()
   @gui_action_search_dismiss Opcodes.gui_action_search_dismiss()
   @gui_action_search_focus Opcodes.gui_action_search_focus()
-  @gui_action_sidebar_action Opcodes.gui_action_sidebar_action()
   @gui_action_file_dialog_result Opcodes.gui_action_file_dialog_result()
   @gui_action_semantic_item_activate Opcodes.gui_action_semantic_item_activate()
   @gui_action_agent_prompt_fit Opcodes.gui_action_agent_prompt_fit()
@@ -371,7 +369,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:search_replace, replacement :: String.t()}
           | {:search_replace_all, replacement :: String.t()}
           | :search_dismiss
-          | {:sidebar_action, sidebar_id :: String.t(), kind :: String.t(), action :: String.t()}
           | {:extension_panel_action, ext_name :: String.t(), action_name :: String.t(),
              context :: map()}
           | {:extension_action, extension_id :: String.t(), action :: String.t(),
@@ -1216,8 +1213,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(@gui_action_search_dismiss, <<>>), do: {:ok, :search_dismiss}
 
-  def decode_gui_action(@gui_action_sidebar_action, payload), do: decode_sidebar_action(payload)
-
   def decode_gui_action(@gui_action_extension_action, payload),
     do: decode_extension_action(payload)
 
@@ -1360,16 +1355,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   end
 
   defp decode_file_dialog_result(_request_id, _outcome, _path_count, _paths), do: :error
-
-  @spec decode_sidebar_action(binary()) :: {:ok, gui_action()} | :error
-  defp decode_sidebar_action(
-         <<id_len::16, sidebar_id::binary-size(id_len), kind_len::16, kind::binary-size(kind_len),
-           action_len::16, action::binary-size(action_len)>>
-       ) do
-    {:ok, {:sidebar_action, sidebar_id, kind, action}}
-  end
-
-  defp decode_sidebar_action(_payload), do: :error
 
   @spec decode_extension_action(binary()) :: {:ok, gui_action()} | :error
   defp decode_extension_action(

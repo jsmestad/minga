@@ -276,7 +276,7 @@
                     <p class="lk-crumb">SPC</p>
                     <ul class="lk-rows">
                       <li data-key="SPC"><kbd>SPC</kbd> <span>Find file in project</span></li>
-                      <li data-key=","><kbd>,</kbd> <span>Switch buffer</span></li>
+                      <li data-key=","><kbd>,</kbd> <span>Switch file</span></li>
                       <li data-key=":"><kbd>:</kbd> <span>Execute command</span></li>
                       <li data-key=";"><kbd>;</kbd> <span>Eval expression</span></li>
                       <li data-key="/"><kbd>/</kbd> <span>Search project</span></li>
@@ -350,7 +350,7 @@
                   <div class="lk-menu" data-menu="b" hidden>
                     <p class="lk-crumb">SPC › b  Buffers</p>
                     <ul class="lk-rows">
-                      <li data-key="b"><kbd>b</kbd> <span>Switch buffer</span></li>
+                      <li data-key="b"><kbd>b</kbd> <span>Switch file</span></li>
                       <li data-key="B"><kbd>B</kbd> <span>Switch buffer (all)</span></li>
                       <li data-key="n"><kbd>n</kbd> <span>Next buffer</span></li>
                       <li data-key="p"><kbd>p</kbd> <span>Previous buffer</span></li>
@@ -550,10 +550,10 @@
             </li>
             <li data-step="open_file">
               <p data-lab-instruction>Press <kbd>SPC ,</kbd> to list your files, then <kbd>↩</kbd> to open one</p>
-              <p data-lab-caption="back_for_switcher"><kbd data-lab-key>⌫</kbd> went back up to the top of the menu, and the menu stayed open. Next, press <kbd>,</kbd> (comma): the row named Switch buffer. A buffer is an open file, and in v0.1.0 this list holds your project's files too.</p>
+              <p data-lab-caption="back_for_switcher"><kbd data-lab-key>⌫</kbd> went back up to the top of the menu, and the menu stayed open. Next, press <kbd>,</kbd> (comma): the row named Switch file. It lists your pinned, changed and recent files first, then the rest of the project.</p>
               <p data-lab-caption="back_more"><kbd data-lab-key>⌫</kbd> went back up one level. Press <kbd>⌫</kbd> again to reach the top of the menu.</p>
-              <p data-lab-caption="restart_for_switcher">Inside a group, <kbd data-lab-key>SPC</kbd> is not a row, so Minga starts the menu again from the top. Next, press <kbd>,</kbd> (comma): the row named Switch buffer.</p>
-              <p data-lab-caption="menu_for_switcher"><kbd data-lab-key>SPC</kbd> opened the menu again. Next, press <kbd>,</kbd> (comma): the row named Switch buffer.</p>
+              <p data-lab-caption="restart_for_switcher">Inside a group, <kbd data-lab-key>SPC</kbd> is not a row, so Minga starts the menu again from the top. Next, press <kbd>,</kbd> (comma): the row named Switch file.</p>
+              <p data-lab-caption="menu_for_switcher"><kbd data-lab-key>SPC</kbd> opened the menu again. Next, press <kbd>,</kbd> (comma): the row named Switch file.</p>
               <p data-lab-caption="switcher_opened"><kbd data-lab-key>SPC ,</kbd> opened the file switcher: a list of your files, above the status line. The highlight starts on sync.ex. Press <kbd>↓</kbd> or <kbd>↑</kbd> to move it, then <kbd>↩</kbd> (Return) to open the highlighted file.</p>
               <p data-lab-caption="moved"><kbd data-lab-key>That key</kbd> moved the highlight. <kbd>↩</kbd> (Return) opens the highlighted file, and <kbd>esc</kbd> closes the list without opening anything.</p>
               <p data-lab-caption="typing_switcher">In Minga, <kbd data-lab-key>that key</kbd> would go into the Find file line as text and narrow the list. This lab does not narrow it. Press <kbd>↓</kbd> or <kbd>↑</kbd> to move, <kbd>↩</kbd> to open a file, or <kbd>esc</kbd> to close.</p>
@@ -591,6 +591,7 @@
           <li><strong>Inside a file, Vim keys keep their Vim meaning.</strong> <kbd>j</kbd> moves down, <kbd>w</kbd> jumps a word, <kbd>i</kbd> lets you type, <kbd>u</kbd> undoes and <kbd>q</kbd> records a macro. Minga never takes a letter away from Vim inside your text, which is why its own commands start with <kbd>SPC</kbd>.</li>
         </ul>
 
+        <p class="lk-takeaway">Need the file tree or an extension panel? Click the mode pill, choose <strong>Open → Sidebars</strong>, then choose the panel. Select it again to close it and give the space back to your file.</p>
         <p class="lk-takeaway">To see actions for what you are pointing at, right-click. From Normal mode press <kbd>g.</kbd>; in Insert mode or a picker press <kbd>Ctrl</kbd>+<kbd>.</kbd>. On a Minga change, the same menu lets you show its diff, keep it, or reject it.</p>
         <p class="lk-takeaway">In Normal mode, press <kbd>K</kbd> over a symbol to show its documentation. Press <kbd>K</kbd> again to focus the popup, then <kbd>Tab</kbd> to select a documentation link.</p>
         <p class="lk-takeaway">Backing out is as simple: <kbd>esc</kbd> closes any menu, list or prompt you opened. In Minga's own read-only views, such as the task list, letters are not text, so <kbd>q</kbd> closes the view there.</p>
