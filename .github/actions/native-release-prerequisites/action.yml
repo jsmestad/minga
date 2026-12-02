@@ -38,6 +38,7 @@ runs:
         python3 test/scripts/release_erts_producer_test.py
         python3 test/scripts/release_contents_test.py
         python3 test/scripts/release_candidate_test.py
+        python3 test/scripts/release_ci_coverage_test.py
         python3 -B test/scripts/fetch_run_artifact_test.py
         python3 -B test/scripts/render_tui_formula_test.py
         python3 -B test/scripts/render_aur_pkgbuild_test.py

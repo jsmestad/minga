@@ -354,12 +354,14 @@ def _check_linux_runtime(release, erts, native, arch, receipt, abi, baseline, de
             raise ValueError(f"Packaged ELF dependency inventory differs from source receipt: {name}")
 
 
-def _check_runtime_abi(release, erts, native, target, receipt_path):
+def _check_runtime_abi(release, erts, native, target, receipt_path, source_tree=None):
     if receipt_path.stat().st_size > 1024 * 1024:
         raise ValueError("Source-runtime receipt exceeds its size bound")
     receipt = json.loads(receipt_path.read_text())
     os_name, arch = target.split("_", 1)
-    pins = json.loads(Path(__file__).with_name("release_erts_sources.json").read_text())
+    pins_path = (source_tree / "scripts/release_erts_sources.json" if source_tree is not None
+                 else Path(__file__).with_name("release_erts_sources.json"))
+    pins = json.loads(pins_path.read_text())
     if (not isinstance(receipt, dict) or type(receipt.get("version")) is not int or
             receipt["version"] != pins["version"] or receipt.get("kind") != "local-source-build" or
             receipt.get("os") != os_name or receipt.get("arch") != arch):
@@ -403,7 +405,7 @@ def main():
         release, erts, native = check(Path(args.release_dir), args.target, args.app,
                                       rolling_version=args.rolling_version, source_tree=args.source_tree)
         if args.runtime_receipt is not None:
-            _check_runtime_abi(release, erts, native, args.target, args.runtime_receipt)
+            _check_runtime_abi(release, erts, native, args.target, args.runtime_receipt, args.source_tree)
     except (OSError, ValueError) as error:
         print(f"Release contents check failed: {error}", file=sys.stderr)
         return 1

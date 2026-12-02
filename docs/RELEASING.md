@@ -6,9 +6,9 @@ Stable preparation and independent verification only upload GitHub Actions artif
 
 ## Rolling publication
 
-Each push to protected `main` prepares the Apple Silicon macOS TUI archive, the signed and notarized GUI DMG, and the x86_64 and ARM64 Linux TUI archives. The workflow builds the pushed commit, assigns version `0.1.0-dev.N` (where `N` is the workflow run number), and uploads an immutable candidate handle and a separate `homebrew-recipes` artifact. A rerun has a distinct attempt but retains the same version. It must never replace an already published set of bytes.
+When protected-main push CI passes release coverage, its completion starts preparation for the exact qualified revision. Preparation builds the Apple Silicon macOS TUI archive, the signed and notarized GUI DMG, and both Linux TUI archives. It uploads an immutable candidate handle and a separate `homebrew-recipes` artifact.
 
-When a new `main` push reaches the build stage, it can cancel the previous push's queued or running job for the same package. This keeps superseded builds from using macOS runners. Manual candidates and reruns do not compete with new pushes, and a newer push does not interrupt a publication already in progress.
+A qualified revision may still prepare after main advances. Rolling versions use `0.1.0-dev.N`, where `N` is the revision's position in protected main's first-parent history. The number stays the same across retries and does not depend on which CI run finishes first. Publishers preserve existing release bytes, and the channel update checks refuse to move a package version backwards.
 
 `minga --version` reports `0.1.0-dev.N`. Each package manager needs its own spelling so that successive builds sort in order and the first `0.1.0` stable release sorts after all of them: Homebrew recipes use `0.1.0betaN`, `.deb` and `.rpm` packages use `0.1.0~dev.N`, and the AUR package uses `pkgver=0.1.0dev.N`. Do not change the AUR form to `0.1.0_devN` or `0.1.0.devN`: pacman sorts both of those after `0.1.0`, which would block the upgrade to stable. The formula installs `minga`; the cask installs `Minga.app` without adding a second shell command. Recipes point to versioned release filenames, such as `minga_0.1.0-dev.123_macos_aarch64.tar.gz` and `Minga_0.1.0-dev.123.dmg`. Candidate files keep the unversioned names in their manifest; rename only the files that an approved publisher uploads, not the tested contents.
 
@@ -134,6 +134,8 @@ Use the values recorded for the successful preparation, not values inferred from
 ```bash
 gh workflow run verify-release-candidate.yml --repo getminga/minga --ref main -f manifest_artifact_id="$MANIFEST_ID" -f manifest_sha256="$MANIFEST_SHA" -f source_sha="$SOURCE_SHA" -f version="$VERSION" -f workflow_sha="$WORKFLOW_SHA" -f run_id="$PREPARATION_RUN" -f run_attempt="$PREPARATION_ATTEMPT"
 ```
+
+For an event-driven rolling build, also pass `-f coverage_run_id="$COVERAGE_RUN" -f coverage_attempt="$COVERAGE_ATTEMPT"` using the qualifying CI handle in the preparation summary.
 
 The rehearsal uses trusted protected-main verifier code and read-only API access. It checks the producing workflow/run/attempt through GitHub, reads the toolchain pins from the verified source revision, downloads by immutable artifact ID, and validates the expected context, raw ZIP digests, safe inventory, final-byte hashes and checksum file. It does not build, sign, repackage or execute the candidate. A successful run retains a `candidate-verification-<run>-<attempt>` receipt containing the exact handle, context, payload hashes and checks performed.
 
