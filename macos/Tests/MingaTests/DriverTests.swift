@@ -205,7 +205,7 @@ struct DriverHandlerTests {
 
     private func mount() throws -> Mounted {
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
-        let renderer = try #require(makeOffscreenRenderer(factories: .production, fontManager: fontManager))
+        let renderer = try #require(makeOffscreenRenderer(factories: offscreenNativeTestFactories(), fontManager: fontManager))
         let dispatcher = CommandDispatcher(cols: Self.cols, rows: Self.rows, guiState: GUIState())
         let spy = SpyEncoder()
         let editor = EditorNSView(encoder: spy, dispatcher: dispatcher, coreTextRenderer: renderer, fontManager: fontManager)
