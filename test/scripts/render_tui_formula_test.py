@@ -14,7 +14,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/render-tui-formula"
 VERSION = "1.2.3"
-RELEASE_URL = "https://github.com/jsmestad/minga/releases/download"
+RELEASE_URL = "https://github.com/getminga/minga/releases/download"
 
 
 class RenderTuiFormulaTest(unittest.TestCase):

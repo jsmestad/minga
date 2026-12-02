@@ -13,11 +13,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/latency"
-	"github.com/jsmestad/minga/go/tui/internal/port"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
-	"github.com/jsmestad/minga/go/tui/internal/terminal"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/latency"
+	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
 const (

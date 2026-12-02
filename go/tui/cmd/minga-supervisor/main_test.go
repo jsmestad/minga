@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func discardLogger() *log.Logger { return log.New(io.Discard, "", 0) }

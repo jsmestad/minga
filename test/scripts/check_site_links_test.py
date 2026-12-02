@@ -30,7 +30,7 @@ def write_valid_bundle(root: Path) -> None:
   <img src="/assets/logo.svg" alt="logo">
   <a href="/docs/">Docs</a>
   <a href="/docs/getting-started.html#install">Install</a>
-  <a href="https://github.com/jsmestad/minga">GitHub</a>
+  <a href="https://github.com/getminga/minga">GitHub</a>
 </body>
 </html>
 """,

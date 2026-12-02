@@ -415,5 +415,64 @@ class BaselineLookupTest(unittest.TestCase):
                 renders.paths_between = saved
 
 
+class MergeGroupDescriptionTest(unittest.TestCase):
+    HEAD_REF = "refs/heads/gh-readonly-queue/main/pr-30-0123abcd"
+
+    def setUp(self):
+        self.saved = (renders.git, renders.gh_api, renders.gh_graphql)
+        # The queue built g1 (#10), g2 (#20) and g3 (#30, this group) on top of base; g4 (#40) queued behind it.
+        self.range = ["g3", "g2", "g1"]
+        self.queue = [("g1", 10), ("g2", 20), ("g3", 30), ("g4", 40)]
+        self.associated = {}
+        self.bodies = {}
+        self.queried = {}
+
+        def git(*command):
+            return "\n".join(self.range) if command[:2] == ("rev-list", "--first-parent") else None
+
+        def gh_api(path):
+            if path.startswith("repos/o/r/commits/"):
+                return self.associated.get(path.split("/")[4], [])
+            return {"body": self.bodies.get(int(path.rsplit("/", 1)[1]))}
+
+        def gh_graphql(query, **variables):
+            self.queried = variables
+            nodes = [{"headCommit": {"oid": oid}, "pullRequest": {"number": number}} for oid, number in self.queue]
+            return {"data": {"repository": {"mergeQueue": {"entries": {"nodes": nodes}}}}}
+
+        renders.git, renders.gh_api, renders.gh_graphql = git, gh_api, gh_graphql
+
+    def tearDown(self):
+        renders.git, renders.gh_api, renders.gh_graphql = self.saved
+
+    def test_the_group_holds_its_own_pull_request_and_the_ones_queued_ahead_of_it(self):
+        self.assertEqual(renders.merge_group_pull_requests("o/r", "base", self.HEAD_REF), [10, 20, 30])
+        self.assertEqual(self.queried, {"owner": "o", "name": "r", "branch": "main"})
+
+    def test_a_pull_request_ahead_that_merged_and_left_the_queue_still_counts(self):
+        self.queue = [("g3", 30)]
+        self.associated = {
+            "g1": [{"number": 10, "merged_at": "2026-12-01T00:00:00Z", "merge_commit_sha": "g1"}],
+            # An open pull request that merely contains the commit is not part of the group.
+            "g2": [{"number": 99, "merged_at": None, "merge_commit_sha": "x"}],
+        }
+        self.assertEqual(renders.merge_group_pull_requests("o/r", "base", self.HEAD_REF), [10, 30])
+
+    def test_a_ref_that_is_not_a_merge_queue_ref_fails(self):
+        with self.assertRaisesRegex(renders.Failure, "not a merge queue ref"):
+            renders.merge_group_pull_requests("o/r", "base", "refs/heads/feature")
+
+    def test_every_render_changes_section_in_the_group_is_judged_and_none_runs_on(self):
+        self.bodies = {
+            10: "Fixes a thing.\n\n## Render changes\n\n- `a.one`: first reason",
+            20: None,
+            30: "## Render changes\n\n- `b.two` (macos only): second reason\n\n## Testing\n\n- ran it",
+        }
+        description = renders.merge_group_description("o/r", [10, 20, 30])
+        listing = renders.parse_render_changes(description)
+        self.assertEqual([entry["pattern"] for entry in listing["entries"]], ["a.one", "b.two"])
+        self.assertEqual(listing["invalid"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
