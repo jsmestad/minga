@@ -429,18 +429,14 @@ struct DriverHandlerTests {
         #expect(kinds.first == MOUSE_PRESS && kinds.last == MOUSE_RELEASE && kinds.contains(MOUSE_DRAG), "\(kinds)")
     }
 
-    @Test("an alert sheet's buttons are targets, the window under it is covered, and a click reaches the button (#4742)")
+    @Test("an alert sheet's buttons are targets, the window under it is covered, and a click goes to the alert (#4742)")
     func alertSheet() async throws {
         let mounted = try mount()
         defer { mounted.window.close() }
         let alert = NSAlert()
         alert.messageText = "Save changes?"
         alert.addButton(withTitle: "Save")
-        let cancel = alert.addButton(withTitle: "Cancel")
-        // The button's own action proves the click reached it. An alert's completion handler would prove it only while an app runs its event loop, which a bare test bundle does not.
-        let pressed = ButtonPressRecorder()
-        cancel.target = pressed
-        cancel.action = #selector(ButtonPressRecorder.press(_:))
+        alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: mounted.window) { _ in }
         defer { mounted.window.endSheet(alert.window) }
 
@@ -452,11 +448,48 @@ struct DriverHandlerTests {
         #expect((pane["unreachable"] as? String)?.contains("the open alert") == true, "\(pane)")
         #expect((all["windows"] as? [[String: Any]])?.first?["kind"] as? String == "alert")
 
+        // Whether AppKit then presses the button depends on the process being a running, active app, which a test bundle is not; test/drive/quit_alert_sheet.jsonl proves the press in a real instance.
         let before = mounted.spy.actions.count
         let clicked = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"alert/button:Cancel"}"#))
         #expect(clicked["ok"] as? Bool == true, "\(clicked)")
-        #expect(pressed.presses == 1, "the click pressed the alert's Cancel button")
         #expect(mounted.spy.actions.count == before, "the click went to the alert, not the editor under it")
+        drainQueuedMouseUps()
+    }
+
+    @Test("a click on a control in a child window presses it there and queues the release for the control's own tracking loop (#4742)")
+    func childWindowClick() async throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let origin = mounted.window.frame.origin
+        let overlay = RecordingPopoverWindow(contentRect: NSRect(x: origin.x + 40, y: origin.y + 40, width: 200, height: 100),
+                                             styleMask: [.borderless], backing: .buffered, defer: false)
+        overlay.isReleasedWhenClosed = false
+        let button = NSButton(title: "Apply", target: nil, action: nil)
+        button.frame = NSRect(x: 20, y: 20, width: 100, height: 30)
+        overlay.contentView?.addSubview(button)
+        mounted.window.addChildWindow(overlay, ordered: .above)
+        defer { mounted.window.removeChildWindow(overlay); overlay.close() }
+
+        let listed = try reply(await mounted.controller.handle(line: #"{"action":"targets"}"#))
+        let names = (listed["targets"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        #expect(names.contains("popover/button:Apply"), "\(names)")
+
+        let before = mounted.spy.actions.count
+        let clicked = try reply(await mounted.controller.handle(line: #"{"action":"click","target":"popover/button:Apply"}"#))
+        #expect(clicked["ok"] as? Bool == true, "\(clicked)")
+        let down = try #require(overlay.received.first, "the press went to the child window")
+        #expect(down.type == .leftMouseDown && overlay.received.count == 1, "\(overlay.received)")
+        let content = try #require(overlay.contentView)
+        #expect(content.hitTest(content.superview?.convert(down.locationInWindow, from: nil) ?? down.locationInWindow) === button)
+        let release = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+        #expect(release?.windowNumber == overlay.windowNumber && release?.locationInWindow == down.locationInWindow,
+                "the release waits on the queue, where an AppKit control's tracking loop reads it")
+        #expect(mounted.spy.actions.count == before, "the editor under the child window got nothing")
+    }
+
+    /// Takes any release the driver queued for a control that never read it, so no later test's tracking loop sees it.
+    private func drainQueuedMouseUps() {
+        while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
     }
 
     @Test("the capture's editor state names the presented rows and scroll position")
@@ -471,10 +504,9 @@ struct DriverHandlerTests {
     }
 }
 
-/// Counts presses of a button whose action it is.
-@MainActor
-private final class ButtonPressRecorder: NSObject {
-    private(set) var presses = 0
+/// A child window whose class name marks it as a popover, which records the events sent to it instead of handling them, so a test sees exactly what the driver sent.
+private final class RecordingPopoverWindow: NSWindow {
+    private(set) var received: [NSEvent] = []
 
-    @objc func press(_ sender: Any?) { presses += 1 }
+    override func sendEvent(_ event: NSEvent) { received.append(event) }
 }
