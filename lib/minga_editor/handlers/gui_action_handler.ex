@@ -43,7 +43,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Commands.AgentSubStates
   alias MingaEditor.Extension.EventWorkflow, as: ExtensionEventWorkflow
   alias MingaEditor.Handlers.BufferRegistry
-  alias MingaEditor.MessageLog
   alias MingaEditor.Layout
   alias MingaEditor.Input.Observatory
   alias MingaEditor.Mouse.BufferScroll

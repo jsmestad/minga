@@ -88,7 +88,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
 
     {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
     [row_id] = TasksDrawerBuilder.row_ids(tasks)
-    drawer = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true)
+    drawer = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true, nil)
 
     assert [%{state: :needs_you, words: words, detail: [], actions: actions}] = drawer.rows
     assert words == "Needs you · Waiting for you to save lib/ledger.ex"

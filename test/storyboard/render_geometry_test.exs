@@ -45,7 +45,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
       {mac, [:tasks_drawer, :minibuffer], {181, 28}},
       {mac, [:task_review], {181, 45}},
-      {mac, [:minibuffer, :task_review], {181, 40}}
+      {mac, [:minibuffer, :task_review], {181, 40}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
     ]
 

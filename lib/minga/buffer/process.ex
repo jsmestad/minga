@@ -7438,8 +7438,7 @@ defmodule Minga.Buffer.Process do
            Persistence.write_content(state, path, content)
          end) do
       {:ok, new_state} ->
-        log_to_messages(new_state, "Auto-saved: #{display_path(path)}", :info)
-        broadcast_buffer_saved(new_state, path)
+        broadcast_buffer_saved(new_state, path, :you, :auto)
         {:noreply, new_state, {:continue, :retry_minga_waits}}
 
       {:error, reason, state} ->
@@ -7453,11 +7452,16 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec broadcast_buffer_saved(state(), String.t(), Events.BufferEvent.author()) :: :ok
-  defp broadcast_buffer_saved(state, path, author \\ :you) do
+  @spec broadcast_buffer_saved(
+          state(),
+          String.t(),
+          Events.BufferEvent.author(),
+          Events.BufferEvent.save_origin()
+        ) :: :ok
+  defp broadcast_buffer_saved(state, path, author \\ :you, save_origin \\ :manual) do
     Events.broadcast(
       :buffer_saved,
-      %Events.BufferEvent{buffer: self(), path: path, author: author},
+      %Events.BufferEvent{buffer: self(), path: path, author: author, save_origin: save_origin},
       state.events_registry
     )
   end
