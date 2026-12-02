@@ -7,7 +7,6 @@ import (
 )
 
 // Which-key and the picker are what the user just asked for, so they paint above every BEAM-placed footer band (whose layer z is its placement z, 150 to 301, plus 2; see overlayLayer).
-// An Agent activity card left open while Minga works must not cover them (#4157).
 // The act menu takes over the complete backdrop, including the picker and which-key.
 // The steps leave room for each layer's shadow (its z minus 1) to stay above the layer below.
 const (
@@ -44,7 +43,7 @@ func (m Model) floatingOverlayLayers() []*lipgloss.Layer {
 // would paint over them. Hover also stays inside its authored caret-safe rect.
 func castsShadow(surfaceID uint16) bool {
 	switch surfaceID {
-	case surfaceIDHoverPopup, surfaceIDAgentHelp, surfaceIDFloatPopup, surfaceIDAgentContext, surfaceIDExtensionPanel,
+	case surfaceIDHoverPopup, surfaceIDAgentHelp, surfaceIDFloatPopup, surfaceIDExtensionPanel,
 		surfaceIDObservatory, surfaceIDNotifications, surfaceIDExtensionOverlay:
 		return false
 	default:

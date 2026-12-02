@@ -23,6 +23,17 @@ public final class GUIState {
 
     public let presentationMetrics = GUIFramePresentationMetrics()
 
+    /// The focused file named by the most recent accepted editor snapshot.
+    public private(set) var focusedFileIdentity: GUIFileIdentity?
+
+    /// Publishes an identity change without invalidating chrome on cursor and scroll frames.
+    @discardableResult
+    public func presentFocusedFile(_ identity: GUIFileIdentity?) -> Bool {
+        guard focusedFileIdentity != identity else { return false }
+        focusedFileIdentity = identity
+        return true
+    }
+
     public init(
         windowContents: [UInt16: GUIWindowContent] = [:],
         bottomPanelState: BottomPanelState = BottomPanelState()
@@ -41,10 +52,10 @@ public final class GUIState {
         tabBarState: tabBarState, emptyStateState: emptyStateState,
         workspaceState: workspaceState, sidebarHostState: sidebarHostState,
         fileTreeState: fileTreeState, gitStatusState: gitStatusState,
-        observatoryState: observatoryState, breadcrumbState: breadcrumbState,
+        observatoryState: observatoryState,
         statusBarState: statusBarState, feedbackState: feedbackState,
         agentChatState: agentChatState, bottomPanelState: bottomPanelState,
-        minibufferState: minibufferState, agentContextBarState: agentContextBarState,
+        minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
         diagnosticsDrawerState: diagnosticsDrawerState
@@ -91,6 +102,7 @@ public final class GUIState {
     public func resetProtocolConnection() {
         themeBacking.current = ThemeColors()
         windowContentBacking.current = [:]
+        presentFocusedFile(nil)
         settingsState.replaceConnection()
         notificationCenterState.update(rawNotifications: [])
         tabBarState.hide()
@@ -102,7 +114,6 @@ public final class GUIState {
         observatoryState.hide()
         completionState.hide()
         whichKeyState.hide()
-        breadcrumbState.hide()
         statusBarState.resetProtocolConnection()
         feedbackState.cancel()
         pickerState.hide()
@@ -115,7 +126,6 @@ public final class GUIState {
         hoverPopupState.hide()
         signatureHelpState.hide()
         floatPopupState.hide()
-        agentContextBarState.hide()
         editTimelineState.update(visible: false, viewingIndex: 0xFFFF, wireEntries: [], wireFiles: [], generation: 0)
         tasksDrawerState.hide()
         diagnosticsDrawerState.hide()
@@ -162,9 +172,6 @@ public final class GUIState {
     /// Read-only keyboard owner and frontend-local text lease mirror.
     public let focusOwnerState = FocusOwnerState()
 
-    /// Breadcrumb path bar state.
-    public let breadcrumbState = BreadcrumbState()
-
     /// Status bar state.
     public let statusBarState = StatusBarState()
 
@@ -203,9 +210,6 @@ public final class GUIState {
 
     /// Float popup state (0x83).
     public let floatPopupState = FloatPopupState()
-
-    /// Agent context bar state (0x88).
-    public let agentContextBarState = AgentContextBarState()
 
     /// Edit timeline scrubber state.
     public let editTimelineState = EditTimelineState()
@@ -264,13 +268,11 @@ public final class ShellHostInput {
     public let fileTreeState: FileTreeState
     public let gitStatusState: GitStatusState
     public let observatoryState: ObservatoryState
-    public let breadcrumbState: BreadcrumbState
     public let statusBarState: StatusBarState
     public let feedbackState: FeedbackState
     public let agentChatState: AgentChatState
     public let bottomPanelState: BottomPanelState
     public let minibufferState: MinibufferState
-    public let agentContextBarState: AgentContextBarState
     public let editTimelineState: EditTimelineState
     public let extensionPanelState: ExtensionPanelState
     public let searchState: SearchState
@@ -284,10 +286,10 @@ public final class ShellHostInput {
         tabBarState: TabBarState, emptyStateState: EmptyStateState,
         workspaceState: WorkspaceState, sidebarHostState: SidebarHostState,
         fileTreeState: FileTreeState, gitStatusState: GitStatusState,
-        observatoryState: ObservatoryState, breadcrumbState: BreadcrumbState,
+        observatoryState: ObservatoryState,
         statusBarState: StatusBarState, feedbackState: FeedbackState,
         agentChatState: AgentChatState, bottomPanelState: BottomPanelState,
-        minibufferState: MinibufferState, agentContextBarState: AgentContextBarState,
+        minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
         diagnosticsDrawerState: DiagnosticsDrawerState
@@ -300,13 +302,11 @@ public final class ShellHostInput {
         self.fileTreeState = fileTreeState
         self.gitStatusState = gitStatusState
         self.observatoryState = observatoryState
-        self.breadcrumbState = breadcrumbState
         self.statusBarState = statusBarState
         self.feedbackState = feedbackState
         self.agentChatState = agentChatState
         self.bottomPanelState = bottomPanelState
         self.minibufferState = minibufferState
-        self.agentContextBarState = agentContextBarState
         self.editTimelineState = editTimelineState
         self.extensionPanelState = extensionPanelState
         self.searchState = searchState

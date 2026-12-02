@@ -522,6 +522,49 @@ public struct GUIGutterMetrics: Sendable, Equatable {
     }
 }
 
+/// BEAM-authored file name and directory for a particular pane.
+public struct GUIFileIdentity: Sendable, Equatable, Hashable {
+    public let basename: String
+    public let directory: String
+    public let qualifier: String
+    public let isFocused: Bool
+    public let isModified: Bool
+    public let showsLabel: Bool
+
+    /// Creates the file identity for one pane.
+    public init(basename: String, directory: String, qualifier: String = "",
+                isFocused: Bool, isModified: Bool = false, showsLabel: Bool = false) {
+        self.basename = basename
+        self.directory = directory
+        self.qualifier = qualifier
+        self.isFocused = isFocused
+        self.isModified = isModified
+        self.showsLabel = showsLabel
+    }
+
+    /// Project-relative parent, or the distinguishing suffix for an external file.
+    public var displayDirectory: String { directory.isEmpty ? qualifier : directory }
+
+    /// Full human-readable identity, including any directory abbreviated on screen.
+    public var accessibilityName: String {
+        displayDirectory.isEmpty ? basename : "\(basename), \(displayDirectory)"
+    }
+
+    var utf8ByteCount: Int { basename.utf8.count + directory.utf8.count + qualifier.utf8.count }
+}
+
+/// An absent section in a rows delta retains the previous file identity.
+public enum GUIFileIdentityUpdate: Sendable, Equatable {
+    case set(GUIFileIdentity)
+    case clear
+
+    /// A replacement identity, or nil when the section explicitly clears it.
+    public var identity: GUIFileIdentity? {
+        if case .set(let identity) = self { return identity }
+        return nil
+    }
+}
+
 public struct GUIHitRegion: Sendable, Equatable {
     public enum Kind: UInt8, Sendable {
         case text = 1
@@ -530,6 +573,7 @@ public struct GUIHitRegion: Sendable, Equatable {
         case modeline = 4
         case divider = 5
         case statusBar = 6
+        case fileLabel = 7
     }
 
     public let kind: Kind
@@ -634,6 +678,7 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
     public let accessibilitySelectionRanges: [GUIAccessibilityRange]
     /// Section `0x0D`: the hidden store-row ranges of the resulting unwrapped resident store, or nil when the frame omits the section, which means no hidden rows.
     public let hiddenRows: HiddenRowRanges?
+    public let fileIdentityUpdate: GUIFileIdentityUpdate?
 
     public init(windowId: UInt16, contentEpoch: UInt32, cursorVisible: Bool, cursorRow: UInt16,
          cursorCol: UInt16, cursorShape: CursorShape, scrollLeft: UInt16,
@@ -646,8 +691,10 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityGeneration: UInt64 = 0,
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
-         hiddenRows: HiddenRowRanges? = nil) {
+         hiddenRows: HiddenRowRanges? = nil,
+         fileIdentityUpdate: GUIFileIdentityUpdate? = nil) {
         self.hiddenRows = hiddenRows
+        self.fileIdentityUpdate = fileIdentityUpdate
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -686,8 +733,10 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityGeneration: UInt64 = 0,
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
-         hiddenRows: HiddenRowRanges? = nil) {
+         hiddenRows: HiddenRowRanges? = nil,
+         fileIdentityUpdate: GUIFileIdentityUpdate? = nil) {
         self.hiddenRows = hiddenRows
+        self.fileIdentityUpdate = fileIdentityUpdate
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -1139,6 +1188,9 @@ public final class GUIWindowContent: Sendable {
         }
     }
 
+    /// Pane-local identity captured with the window's rows and geometry.
+    public let fileIdentity: GUIFileIdentity?
+
     /// User-facing buffer identity for the pane's accessibility text area.
     public let accessibilityLabel: String
     /// BEAM-owned identity for the lifetime of the content presented by this pane ID.
@@ -1167,6 +1219,7 @@ public final class GUIWindowContent: Sendable {
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
          hiddenRows: HiddenRowRanges = .empty,
+         fileIdentity: GUIFileIdentity? = nil,
          residentLimit: FrameResourceWeight = FrameResourcePolicy.default.resident.weightPerWindow) throws {
         let rowWeight = try ResidentRowStore.weight(of: rows)
         let completeWeight = try Self.resourceWeight(
@@ -1174,6 +1227,7 @@ public final class GUIWindowContent: Sendable {
             diagnosticUnderlines: diagnosticUnderlines,
             documentHighlights: documentHighlights, lineAnnotations: lineAnnotations,
             paneGeometry: paneGeometry, accessibilityLabel: accessibilityLabel,
+            fileIdentity: fileIdentity,
             accessibilitySelectionRanges: accessibilitySelectionRanges
         )
         try Self.validate(completeWeight, limit: residentLimit)
@@ -1203,6 +1257,7 @@ public final class GUIWindowContent: Sendable {
         self.hiddenRows = hiddenRows
         self.rowsUpdate = .keyframe
         self.residentAnchorRank = Self.residentAnchor(in: store, hiddenRows: hiddenRows, presentation: scrollPresentation)
+        self.fileIdentity = fileIdentity
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
@@ -1222,6 +1277,7 @@ public final class GUIWindowContent: Sendable {
          accessibilityCursor: GUIAccessibilityCursor?,
          accessibilitySelectionRanges: [GUIAccessibilityRange],
          hiddenRows: HiddenRowRanges,
+         fileIdentity: GUIFileIdentity?,
          rowsUpdate: RowsUpdate,
          resourceWeight: FrameResourceWeight) {
         self.renderIdentity = renderIdentity
@@ -1247,6 +1303,7 @@ public final class GUIWindowContent: Sendable {
         self.rowsUpdate = rowsUpdate
         self.residentAnchorRank = Self.residentAnchor(in: rowStore, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
+        self.fileIdentity = fileIdentity
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
         self.accessibilitySelectionRanges = accessibilitySelectionRanges
@@ -1270,6 +1327,7 @@ public final class GUIWindowContent: Sendable {
             accessibilityCursor: accessibilityCursor,
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
+            fileIdentity: fileIdentity,
             rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
@@ -1290,6 +1348,7 @@ public final class GUIWindowContent: Sendable {
             accessibilityCursor: accessibilityCursor,
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: presentedRows,
+            fileIdentity: fileIdentity,
             rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
@@ -1340,6 +1399,7 @@ public final class GUIWindowContent: Sendable {
             },
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
+            fileIdentity: fileIdentity,
             rowsUpdate: rowsUpdate,
             resourceWeight: nextWeight
         )
@@ -1558,6 +1618,7 @@ public final class GUIWindowContent: Sendable {
         scrollPresentation: GUIScrollPresentation?, residentLimit: FrameResourceWeight
     ) throws -> GUIWindowContent {
         let nextPaneGeometry = delta.paneGeometry ?? paneGeometry
+        let nextFileIdentity = if let update = delta.fileIdentityUpdate { update.identity } else { fileIdentity }
         let resultingWeight = try Self.resourceWeight(
             rowWeight: store.resourceWeight, selection: delta.selection,
             searchMatches: delta.searchMatches,
@@ -1565,6 +1626,7 @@ public final class GUIWindowContent: Sendable {
             documentHighlights: delta.documentHighlights,
             lineAnnotations: delta.lineAnnotations, paneGeometry: nextPaneGeometry,
             accessibilityLabel: delta.accessibilityLabel,
+            fileIdentity: nextFileIdentity,
             accessibilitySelectionRanges: delta.accessibilitySelectionRanges
         )
         try Self.validate(resultingWeight, limit: residentLimit)
@@ -1593,6 +1655,7 @@ public final class GUIWindowContent: Sendable {
             accessibilitySelectionRanges: delta.accessibilitySelectionRanges,
             // An A1 or A2 frame names the complete list; an absent section means no hidden rows.
             hiddenRows: delta.hiddenRows ?? .empty,
+            fileIdentity: nextFileIdentity,
             rowsUpdate: delta.rowSplices == nil ? .snapshot : .splices,
             resourceWeight: resultingWeight
         )
@@ -1605,6 +1668,7 @@ public final class GUIWindowContent: Sendable {
         documentHighlights: [GUIDocumentHighlight],
         lineAnnotations: [GUILineAnnotation], paneGeometry: GUIPaneGeometry?,
         accessibilityLabel: String,
+        fileIdentity: GUIFileIdentity?,
         accessibilitySelectionRanges: [GUIAccessibilityRange]
     ) throws -> FrameResourceWeight {
         let overlayCount = try [
@@ -1619,7 +1683,9 @@ public final class GUIWindowContent: Sendable {
         let hitRegionCount = paneGeometry?.hitRegions.count ?? 0
         let (arrayEntries, arrayOverflow) = overlayCount.addingReportingOverflow(hitRegionCount)
         guard !arrayOverflow else { throw FrameResourceError.arithmeticOverflow }
-        let annotationBytes = try lineAnnotations.reduce(into: accessibilityLabel.utf8.count) { total, annotation in
+        let (labelBytes, labelOverflow) = accessibilityLabel.utf8.count.addingReportingOverflow(fileIdentity?.utf8ByteCount ?? 0)
+        guard !labelOverflow else { throw FrameResourceError.arithmeticOverflow }
+        let annotationBytes = try lineAnnotations.reduce(into: labelBytes) { total, annotation in
             let (next, overflow) = total.addingReportingOverflow(annotation.text.utf8.count)
             guard !overflow else { throw FrameResourceError.arithmeticOverflow }
             total = next

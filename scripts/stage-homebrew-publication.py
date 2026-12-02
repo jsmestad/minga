@@ -20,8 +20,8 @@ def stage(recipes, output, manifest_id, manifest_sha, expected_context, download
     context = candidate.validate_context(manifest["context"])
     candidate.require(context == expected_context and context.get("channel") == "homebrew",
                       "wrong rolling candidate context")
-    candidate.require(manifest["schema_version"] == candidate.ROLLING_MANIFEST_VERSION,
-                      "not a rolling manifest")
+    schema = candidate.QUALIFIED_ROLLING_MANIFEST_VERSION if "coverage" in context else candidate.ROLLING_MANIFEST_VERSION
+    candidate.require(manifest["schema_version"] == schema, "not the expected rolling manifest schema")
     receipt_path = recipes / "preparation-receipt.json"
     receipt = candidate.read_json(receipt_path)
     candidate.require(receipt["result"] == "verified" and receipt["context"] == context and receipt["handle"] == {
@@ -75,8 +75,9 @@ def main():
     args = parser.parse_args()
     try:
         context = candidate.decode_json(os.environ["CANDIDATE_CONTEXT"].encode())
-        candidate.require(context["repository"] == "getminga/minga" and context["source_sha"] == os.environ["GITHUB_SHA"],
-                          "publisher must use this protected main push")
+        candidate.require(context["repository"] == "getminga/minga" and context["workflow_sha"] == os.environ["GITHUB_SHA"]
+                          and context["source_sha"] == os.environ["SOURCE_SHA"] and "coverage" in context,
+                          "publisher must use the exact qualified source and protected workflow revision")
         manifest_sha = os.environ["MANIFEST_SHA"]
         manifest_id = os.environ["MANIFEST_ID"]
         candidate.require(re.fullmatch(r"[a-f0-9]{64}", manifest_sha) and re.fullmatch(r"[1-9][0-9]*", manifest_id),

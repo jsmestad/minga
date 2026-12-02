@@ -43,7 +43,7 @@ defmodule Minga.Events do
   | `:git_status_changed` | `GitStatusEvent` | `git_root, entries, branch, ahead, behind` plus cached `head_oid` and `last_commit_message` |
   | `:git_head_changed` | `GitHeadEvent` | `git_root, branch, head_oid`; a wakeup, not commit proof |
   | `:diagnostics_updated` | `DiagnosticsUpdatedEvent` | `uri: String.t(), source: atom()` |
-  | `:lsp_status_changed` | `LspStatusEvent` | `name: atom(), status: atom(), uri: String.t() \| nil` |
+  | `:lsp_status_changed` | `LspStatusEvent` | `name: atom(), status: atom(), uri: String.t() \| nil, failure: term()` |
   | `:lsp_document_synced` | `Minga.LSP.DocumentSyncedEvent` | `context: DocumentContext.t(), semantic_token_legend`; a server's copy of a buffer's document advanced |
   | `:project_rebuilt` | `ProjectRebuiltEvent` | `root: String.t()` |
   | `:review_index_changed` | `Minga.Session.ReviewIndex.ChangedEvent` | `root: String.t(), count: non_neg_integer()`; a project's list of files with unreviewed Minga changes changed |
@@ -85,16 +85,27 @@ defmodule Minga.Events do
   # ── Payload structs ─────────────────────────────────────────────────────────
 
   defmodule BufferEvent do
-    @moduledoc "Payload for file buffer events such as open, save, and path adoption."
+    @moduledoc """
+    Payload for file buffer events such as open, save, and path adoption.
+
+    `author` says who wrote the file for a `:buffer_saved` event: `:you` for your saves (including auto-save), or
+    Minga's source for a write Minga made through the buffer (ADR-0012). Listeners that keep state current with the
+    file (the review index, LSP, git) react to both; code meant for your saves (`:after_save` hooks, extension
+    save callbacks, `minga --wait`) reacts only to `:you`.
+    """
     @enforce_keys [:buffer, :path]
-    defstruct [:buffer, :path, history_attribution: :active_workspace]
+    defstruct [:buffer, :path, history_attribution: :active_workspace, author: :you]
 
     @type history_attribution :: :active_workspace | :caller_managed
+
+    @typedoc "Who wrote the file: you, Minga without a task, or Minga's task and step."
+    @type author :: :you | :minga | Minga.Buffer.Author.key()
 
     @type t :: %__MODULE__{
             buffer: pid(),
             path: String.t(),
-            history_attribution: history_attribution()
+            history_attribution: history_attribution(),
+            author: author()
           }
   end
 
@@ -280,15 +291,41 @@ defmodule Minga.Events do
   end
 
   defmodule LspStatusEvent do
-    @moduledoc "Payload for `:lsp_status_changed` events. Published by `LSP.Client` on status transitions."
+    @moduledoc "Status of a language server instance. The root disambiguates instances of the same server."
     @enforce_keys [:name, :status]
-    defstruct [:name, :status, :uri]
+    defstruct [:name, :status, :uri, :failure, :reconciliation_ref]
 
+    @type status :: :starting | :initializing | :ready | :stopped | :crashed
     @type t :: %__MODULE__{
             name: atom(),
-            status: :starting | :initializing | :ready | :stopped | :crashed,
-            uri: String.t() | nil
+            status: status(),
+            uri: String.t() | nil,
+            failure: term(),
+            reconciliation_ref: reference() | nil
           }
+
+    @doc "Publishes a lifecycle transition with its exact root and failure reason, if any."
+    @spec publish(
+            {atom(), String.t()},
+            status(),
+            Minga.Events.registry(),
+            term(),
+            reference() | nil
+          ) ::
+            :ok
+    def publish({name, root_path}, status, registry, failure \\ nil, reconciliation_ref \\ nil) do
+      Minga.Events.broadcast(
+        :lsp_status_changed,
+        %__MODULE__{
+          name: name,
+          status: status,
+          uri: "file://#{root_path}",
+          failure: failure,
+          reconciliation_ref: reconciliation_ref
+        },
+        registry
+      )
+    end
   end
 
   defmodule LogMessageEvent do

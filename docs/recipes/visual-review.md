@@ -1,18 +1,21 @@
 # Run the visual review
 
-Visual review is a look-back, not a step on every pull request. Per-PR review on slow, shared CI turned small UI changes into long polish loops. The scenarios have design boards to compare against, so the review runs later, on `main`, and compares what shipped with the boards. The review is done by agents and never blocks a merge: the hard gates decide that (see [Renders and baselines](../design/storyboard.md#renders-and-baselines)). It exists to catch what measurements miss, a surface that passes the layout audit and still reads badly, or that tells a different story on each frontend.
+Visual review is a look-back that compares frames from a local Storyboard run with their design boards. It catches what measurements miss, such as a surface that passes the layout audit and still reads badly, or that tells a different story on each frontend.
 
 ## When it runs
 
-Run it when the owner asks, or when the last pull request of a major ticket or epic has merged, over the scenarios that ticket touched. Use the latest CI run on `main` as the input. Each finding is either fixed in a pull request that closes the ticket it belongs to, or dropped. Nothing is filed as a follow-up.
+Run it when the owner asks, or when the last pull request of a major ticket or epic has merged, over the scenarios that ticket touched. Use a local Storyboard run at the revision that shipped the change. Each finding is either fixed in a pull request that closes the ticket it belongs to, or dropped. Nothing is filed as a follow-up.
 
 ## 1. Gather the inputs
 
+From the repository root on a Mac, run [Storyboard](../design/storyboard.md#run-storyboard-on-a-mac) and prepare the frames and boards. The inputs command uses headless Google Chrome. Set `CHROME` to the executable path if Chrome is installed outside `/Applications`.
+
 ```bash
-python3 design/tools/storyboard/review.py inputs --run <ci-run-id> --out /tmp/visual-review
+scripts/check_storyboard
+python3 design/tools/storyboard/review.py inputs --storyboard _build/storyboard --out /tmp/visual-review --scenario edit.plain
 ```
 
-This downloads the run's storyboard artifacts and writes one folder per changed scenario: every selected frame as a PNG (TUI frames are drawn from their text grid and colours), the scenario's boards rendered with headless Chrome, and `review.json`, which lists them. Pass `--all` instead of relying on the diff to review every built scenario, for example the first renders of a new set of scenarios. The number of scenarios it prints is the review's cost: reviewers and the critic only ever see changed scenarios.
+Replace `edit.plain` with a scenario from the change and repeat `--scenario` to include more. Omit the option to review every built scenario. The command writes one folder per selected scenario with the captured macOS frames, PNGs drawn from the TUI grids, and the boards rendered in Chrome. It writes the list of scenarios and their files to `review.json`.
 
 ## 2. Two independent reviewers
 
@@ -36,7 +39,7 @@ Write the review record (the format is at the top of `review.py`), then post it 
 python3 design/tools/storyboard/review.py comment --pr <number> --record record.json --review /tmp/visual-review/review.json
 ```
 
-The command refuses a record that misses a reviewed scenario or one of the two verdicts, or that has more than one critic round. Running the review again replaces the comment instead of adding a new one. When the run has no macOS renders, `review.json` says so, and the reviewers judge the TUI frames alone.
+The command refuses a record that misses a reviewed scenario or one of the two verdicts, or that has more than one critic round. Running the review again replaces the comment instead of adding a new one. Review the frames that `review.json` lists for each scenario.
 
 `comment` posts one "Visual review" comment with both reviewers' verdicts side by side, the critic's items, and the number of scenarios reviewed.
 

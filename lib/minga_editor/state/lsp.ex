@@ -11,12 +11,15 @@ defmodule MingaEditor.State.LSP do
   read fields directly but never do `%{lsp | field: value}`.
   """
 
+  alias Minga.Events.LspStatusEvent
   alias MingaEditor.State.LSP.FormatOperation
   alias MingaEditor.State.LSP.PendingRequests
   alias MingaEditor.State.LSP.SemanticRequests
   alias MingaEditor.UI.Highlight.SemanticLayer
 
-  @type server_status :: :starting | :initializing | :ready | :crashed
+  @type server_instance :: {atom(), String.t() | nil}
+  @type server_status ::
+          :starting | :initializing | :ready | {:crashed, term(), reference() | nil}
   @type current_origin_response_kind ::
           :definition
           | :peek_definition
@@ -45,7 +48,7 @@ defmodule MingaEditor.State.LSP do
 
   @type t :: %__MODULE__{
           status: MingaEditor.Shell.Traditional.Modeline.lsp_status(),
-          server_statuses: %{atom() => server_status()},
+          server_statuses: %{server_instance() => server_status()},
           code_lenses: [map()],
           inlay_hints: [map()],
           selection_ranges: [map()] | nil,
@@ -91,20 +94,72 @@ defmodule MingaEditor.State.LSP do
   # ── Status tracking ──────────────────────────────────────────────────────
 
   @doc """
-  Updates a single server's status and re-derives the aggregate status.
-
-  When `status` is `:stopped`, the server is removed from the map entirely.
+  Records an instance transition. A failed instance stays failed until document reconciliation is confirmed; an explicit stop retires it.
   """
-  @spec update_server_status(t(), atom(), atom()) :: t()
-  def update_server_status(%__MODULE__{} = lsp, name, status) do
+  @spec update_server_status(t(), LspStatusEvent.t()) :: t()
+  def update_server_status(%__MODULE__{} = lsp, %LspStatusEvent{} = event) do
+    key = {event.name, event.uri}
+
     server_statuses =
-      case status do
-        :stopped -> Map.delete(lsp.server_statuses, name)
-        s -> Map.put(lsp.server_statuses, name, s)
+      case event.status do
+        :stopped -> Map.delete(lsp.server_statuses, key)
+        :crashed -> Map.put(lsp.server_statuses, key, {:crashed, event.failure, nil})
+        :ready -> ready_instance(lsp.server_statuses, key, event.reconciliation_ref)
+        phase -> Map.update(lsp.server_statuses, key, phase, &retrying_status(&1, phase))
       end
 
     %{lsp | server_statuses: server_statuses, status: aggregate(server_statuses)}
   end
+
+  @doc "Reports failed instance identities and their last failure reason."
+  @spec failed_servers(t()) :: [{server_instance(), term()}]
+  def failed_servers(%__MODULE__{server_statuses: statuses}) do
+    for {instance, {:crashed, reason, _ref}} <- statuses, do: {instance, reason}
+  end
+
+  @doc "Checks whether the exact instance still needs recovery."
+  @spec failed_server?(t(), server_instance()) :: boolean()
+  def failed_server?(%__MODULE__{server_statuses: statuses}, instance) do
+    match?({:crashed, _, _}, Map.get(statuses, instance))
+  end
+
+  @doc "Correlates a ready handshake with a reconciliation of this exact instance's documents."
+  @spec begin_reconciliation(t(), server_instance(), reference()) :: t()
+  def begin_reconciliation(%__MODULE__{} = lsp, instance, ref) when is_reference(ref) do
+    case Map.fetch(lsp.server_statuses, instance) do
+      {:ok, {:crashed, reason, _previous}} ->
+        %{lsp | server_statuses: Map.put(lsp.server_statuses, instance, {:crashed, reason, ref})}
+
+      _not_failed ->
+        lsp
+    end
+  end
+
+  @spec ready_instance(
+          %{server_instance() => server_status()},
+          server_instance(),
+          reference() | nil
+        ) ::
+          %{server_instance() => server_status()}
+  defp ready_instance(statuses, instance, ref) do
+    case Map.get(statuses, instance) do
+      {:crashed, _reason, ^ref} when is_reference(ref) ->
+        Map.put(statuses, instance, :ready)
+
+      {:crashed, _reason, _other} ->
+        statuses
+
+      _running_or_unknown when is_nil(ref) ->
+        Map.put(statuses, instance, :ready)
+
+      _stale_confirmation ->
+        statuses
+    end
+  end
+
+  @spec retrying_status(server_status(), :starting | :initializing) :: server_status()
+  defp retrying_status({:crashed, _reason, _ref} = failure, _phase), do: failure
+  defp retrying_status(_status, phase), do: phase
 
   # ── Code lenses ──────────────────────────────────────────────────────────
 
@@ -700,8 +755,8 @@ defmodule MingaEditor.State.LSP do
   # ── Aggregation ──────────────────────────────────────────────────────────
 
   # Derives an aggregate LSP status from the per-server status map.
-  # Priority: :ready > :error > :initializing > :starting > :none
-  @spec aggregate(%{atom() => server_status()}) ::
+  # A healthy peer must not hide a failed server instance.
+  @spec aggregate(%{server_instance() => server_status()}) ::
           MingaEditor.Shell.Traditional.Modeline.lsp_status()
   defp aggregate(server_statuses) when server_statuses == %{}, do: :none
 
@@ -709,10 +764,10 @@ defmodule MingaEditor.State.LSP do
     server_statuses
     |> Map.values()
     |> Enum.reduce(:none, fn
+      {:crashed, _, _}, _acc -> :error
+      _status, :error -> :error
       :ready, _acc -> :ready
       _status, :ready -> :ready
-      :crashed, _acc -> :error
-      _status, :error -> :error
       :initializing, _acc -> :initializing
       _status, :initializing -> :initializing
       :starting, _acc -> :starting

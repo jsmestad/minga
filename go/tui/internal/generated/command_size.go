@@ -52,7 +52,7 @@ func CommandSize(payload []byte) (int, CommandSizeStatus) {
 		return sectionedCommandSize(payload)
 	case OPGuiPicker, OPGuiWindowViewportDelta, OPGuiWindowRowsDelta:
 		return sectioned32CommandSize(payload)
-	case OPSetFont, OPSetFontFallback, OPRegisterFont, OPGuiTabBar, OPGuiWhichKey, OPGuiCompletion, OPGuiTheme, OPGuiBreadcrumb, OPGuiAgentChat, OPGuiBottomPanel, OPGuiPickerPreview, OPGuiMinibuffer, OPGuiHoverPopup, OPGuiSignatureHelp, OPGuiFloatPopup, OPGuiSplitSeparators, OPGuiGitStatus, OPGuiAgentContext, OPGuiWindowOverlayDelta:
+	case OPSetFont, OPSetFontFallback, OPRegisterFont, OPGuiTabBar, OPGuiWhichKey, OPGuiCompletion, OPGuiTheme, OPGuiAgentChat, OPGuiBottomPanel, OPGuiPickerPreview, OPGuiMinibuffer, OPGuiHoverPopup, OPGuiSignatureHelp, OPGuiFloatPopup, OPGuiSplitSeparators, OPGuiGitStatus, OPGuiWindowOverlayDelta:
 		return 0, CommandSizeCustom
 	default:
 		// Forward-compatibility: opcodes >= 0x90 carry a u16 length prefix.

@@ -404,6 +404,21 @@ class ReleaseContentsTest(unittest.TestCase):
         else:
             shutil.copy2(binary, sqlite)
 
+    def test_runtime_receipt_uses_the_selected_source_otp_pin(self):
+        self.native_fixture()
+        receipt_path = self.runtime_receipt()
+        receipt = json.loads(receipt_path.read_text())
+        receipt["otp_version"] = "29.1.2"
+        receipt_path.write_text(json.dumps(receipt))
+        self.run_checker("--runtime-receipt", receipt_path, success=False)
+
+        source_tree = self.root / "qualified-source"
+        pins_path = source_tree / "scripts/release_erts_sources.json"
+        pins = json.loads((Path(__file__).resolve().parents[2] / "scripts/release_erts_sources.json").read_text())
+        pins["otp"]["version"] = receipt["otp_version"]
+        self.put(pins_path, json.dumps(pins).encode())
+        self.run_checker("--source-tree", source_tree, "--runtime-receipt", receipt_path)
+
     @unittest.skipUnless(platform.system() == "Darwin", "Native Mach-O dependency checks require macOS")
     def test_relative_native_dependency_is_relocatable(self):
         self.native_fixture()

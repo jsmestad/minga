@@ -28,7 +28,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilder do
     %StatusBarData{common: %EditorStatusCommon{} = common, content: content} =
       StatusBarData.with_modeline_segments(status_bar_data, theme)
 
-    chrome_state = ChromeState.from_editor_state(chrome_state_input(ctx))
+    chrome_state = ChromeState.from_editor_state(chrome_state_input(ctx), include_tabs?: false)
 
     %StatusBar{
       content_kind: content_kind(content),

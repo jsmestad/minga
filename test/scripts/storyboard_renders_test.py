@@ -87,6 +87,20 @@ class RenderGateTest(unittest.TestCase):
             status = renders.cmd_diff(args)
         return status, json.loads((self.out / "diff.json").read_text())
 
+    def test_local_frame_check_requires_complete_targets_and_sidecars_without_a_baseline(self):
+        (self.baseline / "baseline.json").unlink()
+        self.both("grid", "NORMAL")
+        args = argparse.Namespace(out=self.out, quarantine_native_tooltip=False)
+        with self.assertRaisesRegex(renders.Failure, "missing render sidecar"):
+            renders.cmd_check_frames(args)
+        self.write(self.out / "renders", "tui-a-80x24.parts.json", "{}")
+        self.write(self.out / "renders", "macos-a-1440.png", "pixels")
+        with contextlib.redirect_stdout(io.StringIO()):
+            renders.cmd_check_frames(args)
+        self.add_compact_target()
+        with self.assertRaisesRegex(renders.Failure, "missing .*macos-a-480.json"):
+            renders.cmd_check_frames(args)
+
     # -- the comparison
 
     def test_unchanged_renders_pass_and_pending_scenarios_are_listed_not_failed(self):
@@ -279,6 +293,21 @@ class RenderGateTest(unittest.TestCase):
         self.write(self.baseline, "macos-a-1440.json", macos_export("wide"))
         self.assertEqual(renders.baseline_digests(self.baseline, "s"), {"macos-a-1440.json": "d"})
 
+    def test_backfill_record_requires_the_audit_sidecar_and_mac_image(self):
+        self.write(self.out / "renders", "tui-a-80x24.txt", "grid")
+        self.write(self.out / "renders", "macos-a-1440.json", macos_export("native"))
+        args = argparse.Namespace(out=self.out, baseline=self.root / "empty", dest=self.root / "next",
+                                  commit="exact", frontends="tui,macos", verify_sidecars=True)
+        with self.assertRaisesRegex(renders.Failure, "tui-a-80x24.parts.json"):
+            renders.cmd_record(args)
+        self.write(self.out / "renders", "tui-a-80x24.parts.json", "{}")
+        with self.assertRaisesRegex(renders.Failure, "macos-a-1440.png"):
+            renders.cmd_record(args)
+        self.write(self.out / "renders", "macos-a-1440.png", "png")
+        self.assertEqual(renders.cmd_record(args), 0)
+        self.assertEqual(renders.load_baseline_info(args.dest)["commit"], "exact")
+        self.assertEqual(renders.load_baseline_info(args.dest)["carried"], [])
+
     def test_record_keeps_the_frames_of_a_frontend_this_run_did_not_draw(self):
         self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")
         self.write(self.baseline, "tui-a-80x24.txt", "grid")
@@ -287,7 +316,7 @@ class RenderGateTest(unittest.TestCase):
         (self.baseline / "gone").mkdir()
         (self.baseline / "gone" / "tui-a-80x24.txt").write_text("retired scenario")
         dest = self.root / "next"
-        args = argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="abc123", frontends="tui")
+        args = argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="abc123", frontends="tui", verify_sidecars=False)
         renders.cmd_record(args)
         self.assertEqual((dest / "s" / "tui-a-80x24.txt").read_text(), "new grid")
         self.assertEqual((dest / "s" / "macos-a-1440.png").read_text(), "png")
@@ -305,7 +334,7 @@ class RenderGateTest(unittest.TestCase):
         (self.baseline / "chrome.tooltip" / "macos-a-1440.json").write_text(macos_export("tip"))
         self.write(self.baseline, "macos-a-1440.json", macos_export("old"))
         dest = self.root / "next"
-        renders.cmd_record(argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="c", frontends="tui,macos"))
+        renders.cmd_record(argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="c", frontends="tui,macos", verify_sidecars=False))
         self.assertEqual((dest / "chrome.tooltip" / "macos-a-1440.json").read_text(), macos_export("tip"))
         self.assertEqual((dest / "s" / "macos-a-1440.json").read_text(), macos_export("new"))
 
@@ -470,6 +499,76 @@ class CompatibleBaselineTest(unittest.TestCase):
             digest = renders.hashlib.sha256(buffer.getvalue()).hexdigest()
             renders.download_baseline("owner/repo", {"id": 7, "digest": f"sha256:{digest}"}, dest)
             self.assertEqual(renders.load_baseline_info(dest)["commit"], "base")
+
+
+class BackfillLookupTest(unittest.TestCase):
+    source = "a" * 40
+    producer = "b" * 40
+
+    def setUp(self):
+        name = f"storyboard-baseline-backfill-{self.source}"
+        self.artifact = {
+            "id": 7, "name": name, "expired": False, "created_at": "2026-12-02T00:00:00Z",
+            "workflow_run": {"id": 5, "head_sha": self.producer, "head_branch": "main",
+                             "repository_id": 1, "head_repository_id": 1},
+        }
+        self.run = {
+            "id": 5, "path": ".github/workflows/storyboard-backfill.yml", "head_sha": self.producer,
+            "head_branch": "main", "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+            "repository": {"id": 1}, "head_repository": {"id": 1},
+        }
+        responses = {
+            f"repos/o/r/actions/artifacts?name={name}&per_page=100": {"artifacts": [self.artifact]},
+            "repos/o/r/actions/runs/5": self.run,
+        }
+        api = patch.object(renders, "gh_api", side_effect=responses.__getitem__)
+        api.start()
+        self.addCleanup(api.stop)
+
+    def test_exact_backfill_can_use_a_later_workflow_revision(self):
+        def git(*args):
+            if args[-1] == self.source:
+                return f"{self.source}\nolder"
+            return f"{self.producer}\n{self.source}\nolder"
+
+        with (
+            patch.object(renders, "git", side_effect=git),
+            patch.object(renders, "has_committed_baselines", return_value=False),
+            patch.object(renders, "recorded_baselines", return_value={"older": {"id": 8}}),
+            patch.object(renders, "recorded_for", return_value=None),
+        ):
+            self.assertEqual(renders.find_baseline(self.source, "o/r"),
+                             {"commit": self.source, "source": "backfill", "artifact": self.artifact})
+
+    def test_unsuccessful_unrelated_or_fork_producer_is_rejected(self):
+        replacements = (
+            ("status", "in_progress"), ("conclusion", "failure"), ("event", "push"),
+            ("path", ".github/workflows/ci.yml"), ("head_branch", "feature"),
+            ("head_repository", {"id": 2}), ("head_sha", "c" * 40),
+        )
+        with patch.object(renders, "git", return_value=f"{self.producer}\n{self.source}"):
+            for key, value in replacements:
+                with self.subTest(field=key, value=value), patch.dict(self.run, {key: value}):
+                    self.assertIsNone(renders.backfilled_for("o/r", self.source))
+        with patch.object(renders, "git", return_value=self.source):
+            self.assertIsNone(renders.backfilled_for("o/r", self.source))
+
+    def test_wrong_embedded_source_cannot_pin_the_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory) / "baseline"
+
+            def download(_repo, _artifact, directory):
+                (directory / "baseline.json").write_text(json.dumps({"commit": self.producer}))
+
+            args = argparse.Namespace(ref=self.source, repo="o/r", dest=dest, require_compatible=True, github_output=None)
+            found = {"commit": self.source, "source": "backfill", "artifact": self.artifact}
+            with (
+                patch.object(renders, "resolve_ref", return_value=self.source),
+                patch.object(renders, "find_baseline", return_value=found),
+                patch.object(renders, "download_baseline", side_effect=download),
+            ):
+                with self.assertRaisesRegex(renders.Failure, "wrong source commit"):
+                    renders.cmd_baseline(args)
 
 
 class RecordingSourcesTest(unittest.TestCase):

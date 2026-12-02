@@ -34,9 +34,10 @@ defmodule Minga.Test.Storyboard.Scenarios.Terminal do
         recognize: &capability_page?/1,
         checks: [
           Check.new("the editor focuses the read-only Help split", fn model ->
-            assert Enum.any?(model.ui.split_separators.horizontals, fn {_, _, _, name} ->
-                     name == "*Help* [RO]"
-                   end)
+            assert Enum.any?(
+                     Model.modeline_segments(model),
+                     &(&1.id == :filename and &1.text == "*Help* [RO]")
+                   )
 
             model |> assert_mode(:normal) |> assert_focus(:editor)
           end),

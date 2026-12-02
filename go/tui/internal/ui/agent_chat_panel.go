@@ -26,9 +26,6 @@ func (m Model) agentAnimating(chat protocol.AgentChat) bool {
 	if chat.Status == 5 {
 		return false
 	}
-	if chat.Status == 1 || chat.Status == 2 || chat.Pending != "" {
-		return true
-	}
 	return m.transcript != nil && m.transcript.hasAnimatedMessages()
 }
 
@@ -212,7 +209,7 @@ func (m Model) renderAgentMainColumn(chat protocol.AgentChat, width int, budget 
 		lines = append(lines, m.renderAgentBlankLine(width))
 	}
 	if statusHeight > 0 {
-		lines = append(lines, m.renderAgentTranscriptStatus(chat, width))
+		lines = append(lines, m.renderAgentTranscriptSummary(chat, width))
 	}
 	lines = m.appendAgentQueue(lines)
 	lines = append(lines, composer...)
@@ -332,20 +329,19 @@ func (m Model) renderAgentEarlierMessagesHidden(width int) string {
 	return lipgloss.NewStyle().Foreground(p.Muted()).Background(p.AgentPanel()).Width(width).Align(lipgloss.Center).Render(fit(label, width))
 }
 
-func (m Model) renderAgentTranscriptStatus(chat protocol.AgentChat, width int) string {
+func (m Model) renderAgentTranscriptSummary(chat protocol.AgentChat, width int) string {
 	p := m.palette()
-	status := " " + agentChatStatusLabel(agentPresentationStatus(chat))
+	var summary string
 	if total, ok := m.agentMessageTotal(); ok {
-		label := "messages"
-		if total == 1 {
-			label = "message"
-		}
-		status = fmt.Sprintf(" %d %s · %s", total, label, agentChatStatusLabel(agentPresentationStatus(chat)))
+		summary = pluralCount(total, "message")
 	}
 	if chat.ThinkingLevel != "" {
-		status += " · thinking " + chat.ThinkingLevel
+		if summary != "" {
+			summary += " · "
+		}
+		summary += "thinking " + chat.ThinkingLevel
 	}
-	return lipgloss.NewStyle().Foreground(p.Muted()).Background(p.AgentPanel()).Width(width).Render(fit(status, width))
+	return lipgloss.NewStyle().Foreground(p.Muted()).Background(p.AgentPanel()).Width(width).Render(fit(" "+summary, width))
 }
 
 func (m Model) renderAgentLandingState(width int) []string {
@@ -401,9 +397,9 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 		title = icon
 	}
 
-	right := m.renderAgentStatusBadge(agentPresentationStatus(chat))
+	right := ""
 	if chat.ThinkingLevel != "" && width >= 56 {
-		right += muted.Render(gap(spaceXL) + "◌ " + chat.ThinkingLevel)
+		right = muted.Render("◌ " + chat.ThinkingLevel)
 	}
 	helpLabel := "[Help]"
 	if width < 24 {
@@ -437,8 +433,8 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 	if identityBudget == 0 {
 		identity = ""
 	}
-	left := fitStyled(prefix+m.zones.Mark(zoneIDAgentModel, identity), leftBudget)
-	helpGap := gap(spaceXS)
+	left := prefix + m.zones.Mark(zoneIDAgentModel, identity)
+	helpGap := muted.Render(gap(spaceXS))
 	spacer := muted.Render(strings.Repeat(" ", max(width-lipgloss.Width(left)-lipgloss.Width(right)-helpWidth-lipgloss.Width(helpGap), 0)))
 	return base.Render(fitStyled(left+spacer+right+helpGap+help, width))
 }
@@ -473,7 +469,6 @@ func (m Model) renderAgentDetailsRail(chat protocol.AgentChat, width int, budget
 	lines := []string{m.renderAgentDetailFrame("top", "◇ Session", width)}
 	lines = append(lines, m.renderAgentDetailRow("Provider", nonEmpty(provider, "unknown"), width))
 	lines = append(lines, m.renderAgentDetailRow("Model", nonEmpty(model, "not selected"), width))
-	lines = append(lines, m.renderAgentDetailRow("State", agentChatStatusLabel(agentPresentationStatus(chat)), width))
 	if chat.ThinkingLevel != "" {
 		lines = append(lines, m.renderAgentDetailRow("Thinking", chat.ThinkingLevel, width))
 	}
@@ -610,56 +605,12 @@ func nonEmpty(value string, fallback string) string {
 	return value
 }
 
-// renderAgentStatusBadge draws the status's word on its state's colour role, both from the shared token table, so the colour never contradicts the word.
-// The word is cut out of the fill in the header's own colour: a role is chosen to stand out from the header, so the header's colour stands out from the role.
-// The theme's text colours are picked against the surfaces, not against a role, and can match a role's lightness.
-func (m Model) renderAgentStatusBadge(status byte) string {
-	p := m.palette()
-	label := agentChatStatusLabel(status)
-	style := lipgloss.NewStyle().Bold(true).Padding(padding(spaceHairline, spaceSM))
-	state, ok := generated.SpineStateForAgentStatus(status)
-	if status == agentStatusQuestionWaiting {
-		state, ok = generated.StateNeedsYou, true
-	}
-	if !ok {
-		return style.Foreground(p.AgentStatusIdle()).Background(p.SurfaceAlt()).Render(label)
-	}
-	if state == generated.StateWorking {
-		label = m.agentSpinner() + " " + label
-	}
-	return style.Foreground(p.AgentHeader()).Background(p.Role(state.Token().Role)).Render(label)
-}
-
 func (m Model) agentSpinner() string {
 	return m.agent.spinner()
 }
 
-// agentStatusNeedsYou is the wire status of a failed start waiting for the
-// user's action. agentStatusQuestionWaiting is a local presentation status
-// outside the wire range.
-const (
-	agentStatusNeedsYou        = 6
-	agentStatusQuestionWaiting = 0xF0
-)
-
-func agentPresentationStatus(chat protocol.AgentChat) byte {
-	if chat.QuestionOffer != 0 {
-		return agentStatusQuestionWaiting
-	}
-	return chat.Status
-}
-
-// agentChatStatusLabel names an Agent status with the state the shared token table gives it, the word the modeline and every other surface use.
-// A pending question says what it waits for; a status without a state reads Idle.
-func agentChatStatusLabel(status byte) string {
-	if status == agentStatusQuestionWaiting {
-		return "Waiting for your answer"
-	}
-	if state, ok := generated.SpineStateForAgentStatus(status); ok {
-		return state.Token().Word
-	}
-	return "Idle"
-}
+// agentStatusNeedsYou is the wire status of a failed start waiting for the user's action.
+const agentStatusNeedsYou = 6
 
 func agentHasActiveTurn(status byte) bool {
 	switch status {

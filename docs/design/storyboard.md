@@ -1,10 +1,10 @@
 # Storyboard
 
-Two frontends drift apart one reasonable local decision at a time. Prose specs and hand-drawn mockups do not stop that, because nothing fails when the code disagrees with them. The plan is to make the design executable: one list of scenarios, drawn by the real renderers on both frontends, with checks for dead ends.
+Two frontends drift apart one reasonable local decision at a time. Prose specs and hand-drawn mockups do not stop that, because nothing fails when the code disagrees with them. Storyboard makes the design executable with one list of scenarios drawn by the real renderers on both frontends and checked for dead ends.
 
 ## Two tracks, one scenario list
 
-**1. The design storyboard (now).** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml), each tagged:
+**1. The design storyboard.** An inventory of every screen and state on both frontends, in [`scenarios.toml`](https://github.com/getminga/minga/blob/main/docs/design/scenarios.toml), each tagged:
 
 - **designed**: a design board exists and follows these rules;
 - **existing-only**: the screen exists in the app but has not been redesigned;
@@ -12,9 +12,7 @@ Two frontends drift apart one reasonable local decision at a time. Prose specs a
 
 Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/getminga/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
 
-**2. The storyboard factory (after design tokens).** The same scenario ids become fixtures that build editor state through the BEAM. The macOS harness renders that state offscreen, and the Go TUI renders it to ANSI and then to an image. CI publishes a page with both frontends' renders and a visual diff against `main`.
-
-The factory renders today's UI first, as a baseline. Each migration change then switches its scenarios to the new design, with the design board beside the rendered frame as its acceptance target.
+**2. The storyboard factory.** Fixtures build editor state through the BEAM using the same scenario IDs. On a Mac, PreviewHost draws the native frames and the Go renderer draws the terminal grids. Each scenario's design board shows the structure its rendered frame should have.
 
 ## Parity rule
 
@@ -24,7 +22,7 @@ Every scenario renders on both frontends, or is tagged platform-only with a writ
 
 Screens are nodes; keys and clicks are edges. The edges are not written by hand: the scope that is active in a scenario already lists every key that can fire there. An explorer starts the headless editor in each scenario, presses every available key, and classifies the resulting state back into a scenario id. A result it cannot classify is reported as an unaccounted-for screen.
 
-These invariants are checked in CI:
+The local inventory and the Storyboard suite check these invariants:
 
 1. **Reachable.** Every scenario can be reached from a cold start by keyboard alone, and separately by mouse alone.
 2. **Always a way out.** From any scenario, at most three presses of `esc` or `q` return to plain editing with focus restored to the window you came from.
@@ -80,9 +78,10 @@ The checker is the design-time version of the flow-graph invariants above. The s
 
 ## The storyboard factory
 
-The design-time checker trusts the inventory; the factory checks the running editor. It lives in `test/support/storyboard/` (compiled in the test environment, so other suites can call it) and runs as `test/storyboard/`, tagged `:storyboard`, in the **Storyboard (Elixir)** CI job.
+The factory checks the running editor. It lives in `test/support/storyboard/` and runs under `test/storyboard/` with the `:storyboard` tag. To rerun the Elixir checks on their own, build the native support binaries first and run the tagged suite.
 
 ```bash
+mix native.build.support
 mix test --only storyboard test/storyboard
 ```
 
@@ -110,80 +109,40 @@ model = Minga.Test.Storyboard.Session.model(session)
 
 `Session.model/1` returns a `Minga.Test.Storyboard.Model` (the `Minga.RenderModel.UI` plus derived facts); `Journeys.run/2` returns the frames it saw, one per step, as far as the first pending surface.
 
-## Renders and baselines
+## Run Storyboard on a Mac
 
-The factory's semantic checks prove what a frame says. Renders prove what each frontend draws: every built scenario is drawn by the real renderers on both frontends, and those drawings, not the boards, are the baselines a pull request is compared against.
+Run Storyboard from the repository root before opening a PR that adds or changes a scenario or affects what it draws. Use a logged-in macOS session with Xcode, XcodeGen, Python 3.11 or later, and the project toolchains and dependencies in [Contributing](../../CONTRIBUTING.md#build-from-source).
+
+```bash
+scripts/check_storyboard
+```
+
+The command checks the scenario inventory in its final phase, runs the tagged Elixir suite, draws the terminal and macOS frames, verifies the expected frame files and layout sidecars, and runs the layout audit. It writes transcripts, frames and the audit report under `_build/storyboard`. Open `_build/storyboard/audit.md` for measurements and findings, then inspect the affected frames in `_build/storyboard/renders/` against their design boards. Record the command result and describe any visible changes by scenario and frontend in the PR. Storyboard uses the frames from this run directly, with no saved baseline.
 
 **What renders.** Each built scenario renders in three themes (Catppuccin Frappé, astrodark and Catppuccin Latte). The terminal still renders at 80x24, 120x40 and 150x38. macOS uses one standard window, 1440×900 points, for palette coverage. A scenario gets a compact render only where the smaller window exercises a different layout: `search.buffer.no_results` at 480×800 in Frappé checks that the notice keeps the shortcut but drops its action label. `Minga.Test.Storyboard.Render` drives the scenario once per selected target and records the packets. The frontends replay them through their production decoders:
 
 - the Go TUI in `go/tui/internal/ui/storyboard_render_test.go` writes a text grid with its style runs (every cell's colours and attributes);
 - macOS, in PreviewHost's storyboard mode, hosts the production `ContentView` and Metal editor in a real window and writes a PNG plus an export of every anatomy part the chrome tags with `View.anatomyPart(_:)`: its frame, text and baseline in window points.
 
-`chrome.tooltip` is a frontend replay: the BEAM records `edit.working`, then each renderer moves onto the needs-you segment, verifies the visible explanation and key, and verifies that moving away dismisses it. The headless flow graph still sees `edit.working`; tooltip visibility belongs to the frontend. PreviewHost captures the detached AppKit help window and places its actual pixels where the system drew it. A normal macOS render skips this one scenario and reports the omission. `renders.py render-macos --interactive-tooltip` can take focus and move the pointer. Use it only on a dedicated desktop with input permission; storyboard CI uses a disposable macOS runner and captures all three themes.
+`chrome.tooltip` is a frontend replay: the BEAM records `edit.working`, then each renderer moves onto the needs-you segment, verifies the visible explanation and key, and verifies that moving away dismisses it. The headless flow graph still sees `edit.working`; tooltip visibility belongs to the frontend. PreviewHost captures the detached AppKit help window and places its actual pixels where the system drew it. The local check reports that it skips the native frames for this scenario by default. Run `scripts/check_storyboard --interactive-tooltip` when a change affects the native tooltip. Use a dedicated desktop with input permission because PreviewHost takes focus and moves the pointer.
 
-`test/storyboard/render_test.exs` drives every scenario at every terminal size in every theme and checks that a theme changes colours, never the grid. It keeps no committed snapshot of its own: the TUI frame of the same session is the text grid the comparison reads. Images are for people; the text grids and part exports are what the comparison reads.
+`test/storyboard/render_test.exs` drives every scenario at every terminal size in every theme and checks that the grid stays the same when the colours change. The text grids and part exports provide measurements for the audit.
 
-**The editor grid on macOS.** The BEAM lays out in the rows and columns the frontend reports (ADR-0001), so each macOS window size has its grid in `test/storyboard/macos_geometry.json`. The macOS renderer measures its own row fit and fails with the measured grid when the file disagrees, for example after a chrome change moves the editor's edges. Chrome around the editor changes that grid: the project home (`empty_state`) draws no tab bar or breadcrumb, so both frontends report a larger grid there (the TUI computes its home grid: one header row at every width); on macOS the file tree and Git status are a native sidebar beside the editor, and the tasks drawer, and the minibuffer prompt under it, are native views below it. Each window's `chrome_grid` maps the grid-changing chrome open at a scenario's reached frame, joined with `+` (`file_tree`, `git_status`, `tasks_drawer`, `tasks_drawer+minibuffer`), to the grid the window reports then, as `{"rows": 31}` or `{"cols": 125, "rows": 38}`; `cols` defaults to the window's columns. Once a scenario is reached, the capture resizes the editor to that grid, as the frontend's report does in production. A scenario that shows chrome a frontend draws natively beside or below the editor without an entry fails `render_geometry_test.exs`, which names the key to add.
+**The editor grid on macOS.** The BEAM lays out in the rows and columns the frontend reports (ADR-0001). `test/storyboard/macos_geometry.json` records that grid for each native window size. Home has no file tabs, sidebars take columns, and drawers and the minibuffer take rows. Each window's `chrome_grid` maps visible surfaces to the measured grid, for example `"tasks_drawer+minibuffer": {"rows": 26}`. Omit `cols` when the width stays the same. The capture resizes the editor to that grid, just as the frontend does in production. A missing combination fails `render_geometry_test.exs`; a wrong size fails native replay with the measured size. The terminal measures its own header, which occupies one row on Home.
 
-**Baselines.** Main's renders are the baseline. Nearly every pull request changes the UI on purpose, so CI does not fail a change for being a change; it fails a change nobody explained. No pull request commits a baseline. When a pull request goes through the merge queue, the queue's CI run of its commit records that run's renders as the `storyboard-baselines` artifact, with the commit that drew them, and the next pull request compares with them. That commit is the exact commit `main` fast-forwards to, so `main`'s own run of it normally skips the suite and records nothing. A commit that reaches `main` any other way, or a push that changes a dependency or toolchain file whose cache only `main` saves, gets the full run on `main`, which records it. A frontend that run did not draw keeps the previous frames, because CI draws a frontend whenever one of its inputs changes. The nightly run draws every macOS frame and records them too, so a change in the macOS runner's fonts lands on `main`, not on the next pull request.
+**The layout audit.** `design/tools/storyboard/audit.py` measures every rendered frame against [anatomy.md](anatomy.md), including token gaps, row pitch, alignment, clipping, truncation and macOS hit targets. A finding without an exception fails the local check. See [The layout audit](anatomy.md#the-layout-audit) for the rules and the exceptions file.
 
-A pull request compares with the renders recorded for its base commit. The Storyboard job fetches a baseline once and passes the same artifact to the final comparison, so both jobs judge the same frames. CI accepts an older first-parent recording only if its source tree is identical to that of the base commit. If no compatible baseline is ready, the job fails immediately. Once the base's CI records the renders, rerun the failed jobs.
+The native audit checks an empty picker's action labels and annotations separately. The picker has no exterior shadow, so the audit can exclude its panel from editor samples without excluding visible text around it.
 
-**Render changes.** A pull request lists every scenario it changes in its description, with the reason, under a `Render changes` heading:
-
-```markdown
-## Render changes
-
-- `agent.chat.idle`: the progress line drops its trailing separator
-- `chrome.tooltip` (macos only): AppKit draws the native tooltip one point lower
-- `agent.*`: the agent header loses its bottom rule
-```
-
-An id may be a pattern, such as `agent.*`. A scenario that changed on one frontend only says which, with its reason on the same line: `(macos only)` or `(tui only)`. A pull request that changes no render says `None.` or leaves the section out. The job reads the description when it runs, so after editing it, rerun the **Storyboard renders** job; nothing else needs to run again.
-
-In the merge queue, a queued group is judged by the same rules. Its renders carry every pull request queued ahead of it as well as its own, so the job reads the current description of each pull request in the group (`renders.py describe-merge-group`) and compares with the renders recorded for the group's base commit, which may be the group queued ahead of it. A merge group that passes records its renders as its commit's baseline.
-
-**What fails.** The **Storyboard renders** job passes an explained change on its first run and fails when:
-
-- renders change but the pull request touches no UI path (`UI_PATHS` in `renders.py`: the editor layer, render models, frontend encoders, themes, highlighting, the keymap, both frontends' sources, design tokens and the storyboard itself). A dependency bump or an LSP fix that moves a frame is an accident to find. When the path really draws the UI, add it to `UI_PATHS` in the same pull request;
-- a changed scenario is not listed, or its line has no reason;
-- a scenario changed on one frontend but not the other, without a reason for that frontend. A first compact render adds coverage and needs a line, but not a frontend;
-- a built scenario's render is missing or outside its targets (a crash, or a scenario that failed to render);
-- the layout audit has a finding without an exception.
-
-When it fails on the description, the job summary and the pull request comment end with a `Render changes` section that lists every changed scenario, ready to paste with the reasons filled in. A listed scenario that did not change is a note, not a failure.
-
-**The before-and-after page.** Every pull request gets one **Storyboard renders** comment that links the `storyboard-page` artifact and the job summary; the comment is updated in place on each run. The page starts with each changed scenario on both frontends: every changed frame before (main) and after (the pull request), and one frame of a frontend that did not change. Below that it shows every scenario, the journeys, the TUI text diffs and the audit report. Fork pull requests get a read-only token, so they find the same link in the job summary.
-
-**The layout audit.** `design/tools/storyboard/audit.py` measures every rendered frame against [anatomy.md](anatomy.md): token gaps and row pitch, leading edges and baselines, clipping and truncation, macOS hit targets, and the same part measuring the same in every scenario. It reads its numbers from the token scales, never its own. The **Storyboard renders** job runs it and fails on a finding without an exception; see [The layout audit](anatomy.md#the-layout-audit) for the rules and the exceptions file.
-
-The native audit checks an empty picker's action labels and annotations separately. The picker has no exterior shadow, so the audit can exclude its panel from the editor and breadcrumb samples without excluding visible text around it.
-
-The native audit samples the mode pill at the label's bounds. It measures one text ink there, not the decorative pill edges or a nearby panel's shadow.
-
-**Running it.** From the repository root, with the pinned Elixir and Go toolchains and `gh`:
-
-```bash
-python3 design/tools/storyboard/renders.py render        # transcripts and TUI frames in _build/storyboard
-python3 design/tools/storyboard/renders.py render-macos  # macOS frames (macOS with Xcode only)
-python3 design/tools/storyboard/renders.py baseline      # main's recorded renders in _build/storyboard-baseline
-python3 design/tools/storyboard/renders.py diff --frontends tui --assume-unchanged macos --description pr.md
-python3 design/tools/storyboard/renders.py page          # _build/storyboard/page/index.html, before and after
-```
-
-`baseline --ref <commit>` fetches the renders for another commit of `main`. `diff` without `--description` lists the changes without judging them; with a file holding the description you are about to publish, it applies the pull request rules. macOS frames come from CI, because the runner's fonts and SDK decide the exact frames, so a local run compares the TUI and assumes macOS unchanged.
-
-**In CI.** The **Storyboard (Elixir)** job records transcripts and draws the TUI frames. An independent `xcode-27` job draws the macOS frames when a pull request or push changes native render inputs, a macOS-only input (the renderer's tools or the window grid), or the packets recorded for a macOS frame compared with the packets `main`'s renders were drawn from. The nightly CI run also draws all macOS frames. **Storyboard renders** compares both frontends with `main`'s renders, judges the pull request rules, writes the changed scenarios to the job summary, publishes the `storyboard-page` artifact, and on `main` records the next baseline. It is part of the CI gate.
+The native audit samples the mode pill at the label's bounds, so its measurement covers the text ink without including the pill edges or a nearby panel's shadow.
 
 ## Visual review
 
-Hard gates decide whether a pull request merges: the semantic checks, the conformance transcripts, the snapshots, the render rules and the layout audit. Visual review catches what they cannot, and never blocks. It is a look-back, not a per-PR step: when the owner asks, or after the last pull request of a major ticket merges, two independent reviewer agents check what shipped against each scenario's board and polish against [anatomy.md](anatomy.md), using the fixed [rubric](visual_rubric.md); a polish critic then runs once. Their verdicts are posted on the pull request as one "Visual review" comment with the number of changed scenarios reviewed. Each finding is fixed in that pull request or dropped; nothing is filed as a follow-up.
-
-CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/getminga/minga/blob/main/docs/recipes/visual-review.md).
+Visual review is a look-back against the design boards. It can catch a surface that passes the layout audit and still reads badly, or one that tells a different story on each frontend. When the owner asks, or after the last pull request of a major ticket merges, two independent reviewers check the local frames against the boards and [anatomy.md](anatomy.md) using the [rubric](visual_rubric.md). A polish critic then runs once. See [Run the visual review](../recipes/visual-review.md) for the inputs and record format.
 
 ## Journey strips
 
-The main journeys run as scripted flow tests that also emit a strip of frames for the storyboard page:
+The main journeys run as scripted flow tests that also emit a strip of frames for review:
 
 - approve a request;
 - review and keep a change;
@@ -192,7 +151,7 @@ The main journeys run as scripted flow tests that also emit a strip of frames fo
 - open a file across a multi-file change;
 - peek into a subagent and step through its siblings.
 
-A broken step fails CI; reviewers read the strip frame by frame on both frontends. The journeys are scripted in `Minga.Test.Storyboard.Journeys`, each step a designed exit from `scenarios.toml`, and run in `test/storyboard/journeys_test.exs` up to their first pending surface.
+A broken step fails the local suite. Reviewers can read the strip frame by frame on both frontends. The journeys are scripted in `Minga.Test.Storyboard.Journeys`, each step a designed exit from `scenarios.toml`, and run in `test/storyboard/journeys_test.exs` up to their first pending surface.
 
 ## Codifying the vocabulary
 

@@ -6,6 +6,7 @@ defmodule Minga.Buffer.Persistence do
   """
 
   alias Minga.Buffer.Persistence.LocalWriter
+  alias Minga.Buffer.Persistence.SystemFileSystem
   alias Minga.Buffer.SaveState
   alias Minga.Buffer.State, as: BufState
   alias Minga.Buffer.State.LocalPersistence
@@ -112,6 +113,25 @@ defmodule Minga.Buffer.Persistence do
   @spec write_modes(write_policy()) :: [File.mode()]
   defp write_modes(:replace), do: []
   defp write_modes(:exclusive_create), do: [:exclusive]
+
+  @doc "Deletes the file at `file_path` through the buffer's storage backend. A symlink is removed, not its target."
+  @spec delete_content(BufState.t(), String.t()) :: :ok | {:error, term()}
+  def delete_content(
+        %BufState{storage: :local, local_persistence: %LocalPersistence{} = config},
+        file_path
+      ) do
+    case config do
+      %LocalPersistence{file_system: nil} -> SystemFileSystem.remove(file_path, [])
+      %LocalPersistence{file_system: fs, file_system_options: opts} -> fs.remove(file_path, opts)
+    end
+  end
+
+  def delete_content(%BufState{storage: {:remote, node, _base_path}}, file_path) do
+    :erpc.call(node, File, :rm, [file_path], 10_000)
+  catch
+    :exit, reason -> remote_unavailable(reason)
+    :error, {:erpc, _reason} = reason -> remote_unavailable(reason)
+  end
 
   @doc "Returns `{mtime, size}` for a file, or `{nil, nil}` when metadata cannot be read."
   @spec file_metadata(state_or_storage(), String.t() | nil) :: metadata()

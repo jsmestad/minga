@@ -176,12 +176,17 @@ defmodule Minga.Frontend.WaitRequests do
 
   @impl true
   @spec handle_info(term(), State.t()) :: {:noreply, State.t()}
+  # Only your save finishes a `minga --wait`; a write Minga made through the buffer does not.
   def handle_info(
-        {:minga_event, :buffer_saved, %Events.BufferEvent{buffer: buffer, path: path}},
+        {:minga_event, :buffer_saved,
+         %Events.BufferEvent{buffer: buffer, path: path, author: :you}},
         state
       ) do
     {:noreply, complete_matching(state, buffer, path, :accepted)}
   end
+
+  def handle_info({:minga_event, :buffer_saved, %Events.BufferEvent{}}, state),
+    do: {:noreply, state}
 
   def handle_info({:DOWN, monitor, :process, pid, reason}, state) do
     case buffer_for_monitor(state.requests, monitor, pid) do

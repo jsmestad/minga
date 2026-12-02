@@ -22,12 +22,17 @@ Each frontend has its own AGENTS.md with architecture, coding standards, and con
 
 Minga-specific agent skills live in `.agents/skills/`, one folder per skill with a `SKILL.md`. Change a skill in the same PR as the code or workflow it describes. pi, omp and Codex read `.agents/skills/` directly; Claude Code reads `.claude/skills/`, which is a committed symlink to `.agents/skills/`. Do not add harness-specific copies or agent files.
 
+## macOS and Storyboard verification
+
+- **A live macOS check or a reproduced macOS bug:** drive debug instances with `scripts/minga-drive` (see the `minga-snapshot` skill), not computer use.
+- **A change that moves a storyboard render:** list each changed scenario with its reason under `Render changes` in the pull request description, and commit no baseline; `main`'s CI run records the new renders after the merge ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`
+
 ## Tech Stack
 
 - **Elixir 1.20 / OTP 29**: editor core (buffers, modes, commands, orchestration)
 - **Swift 6 / Metal 3.1** — macOS native GUI frontend (primary)
 - **GTK4** — Linux native GUI frontend (planned)
-- **Go 1.26 / Bubble Tea**: terminal frontend (the only TUI)
+- **Go 1.27 / Bubble Tea**: terminal frontend (the only TUI)
 - **Zig 0.17**: tree-sitter parser infrastructure (`minga-parser`)
 - **ExUnit** + **StreamData** — testing
 - Pinned versions in `.tool-versions`
@@ -52,25 +57,7 @@ Use the directory and entry-point tables in `docs/agents/code-organization.md` t
 
 ### Git Worktrees
 
-All feature branches use git worktrees. This keeps the main checkout clean and lets multiple agent sessions work on different features concurrently without stepping on each other.
-
-**Starting work:**
-
-1. Create the worktree and branch with the helper script:
-   ```bash
-   scripts/create_worktree <branch-name>
-   ```
-   A new branch starts from the latest `origin/main` (the helper fetches first), so it never starts from a stale local `main`.
-2. Do all work inside the created worktree under `../minga-worktrees/`. The agent's working directory must be set to the worktree, not the main checkout.
-3. The helper clones `deps/`, `_build/dev`, `_build/test`, and Expert's `.expert/build/` cache into the new worktree when `mix.lock` matches, which keeps first-run Mix commands, Dialyzer, and Expert fast. Other `_build` environments (`prod`, `highlight_bench`, Storyboard builds) are not cloned; a worktree that needs one builds it. The clone is copy-on-write where the filesystem supports it: `cp -cR` on macOS APFS, and `cp -R --reflink=auto` on Linux, which shares blocks on Btrfs, XFS with reflinks, bcachefs, and OpenZFS 2.2+ and falls back to a plain copy on ext4. `rsync` is the last resort. The caches cost almost no disk until a build rewrites them. The helper never hard-links, because builds rewrite files in place and a shared inode would let one worktree corrupt another's build. Incremental Dialyzer PLTs are seeded only from the primary checkout. Each cloned PLT is a private, mutable file in the new worktree; feature worktree caches never flow back into the primary checkout or into other feature worktrees. A stale primary seed remains correct because Dialyzer compares current BEAM hashes and analyzes changed modules, but the first analysis may take longer. The helper intentionally skips Expert's project indexes because they are large and worktree-specific. If the helper skips the clone, run `mix deps.get` and let the worktree rebuild normally.
-4. Run the helper from any Minga checkout, but only when no Mix or Expert command is active in the source checkout, the primary checkout, or target worktree. Cloning build caches while they are being written can produce confusing compile, Dialyzer, or Expert failures.
-5. Zig builds share one local cache outside the worktrees. `mix native.build.support`, `mix zig.lint`, and the Zig benchmarks set `ZIG_LOCAL_CACHE_DIR` to `${XDG_CACHE_HOME:-$HOME/.cache}/minga/zig-local` unless the variable is already set, so a new worktree does not build its own per-worktree Zig cache (about 1.6 GB each before this change). Zig's cache is content-addressed and file-locked, so concurrent builds from different worktrees are safe. Set `ZIG_LOCAL_CACHE_DIR` to use another directory; CI sets it to a directory it caches.
-
-**After the PR is merged:**
-
-1. `scripts/create_worktree` runs `scripts/prune_worktrees --yes --quiet` before it creates a worktree, so finished worktrees are removed automatically. A pruning failure prints a warning and does not stop the new worktree. Set `MINGA_SKIP_PRUNE=1` to skip it.
-2. To clean up by hand, run `scripts/prune_worktrees` (a dry run that prints each worktree and why it would be kept or removed), then `scripts/prune_worktrees --yes`. It removes a worktree only when every pull request for its branch is merged or closed, `git status` shows no uncommitted or untracked files, and its HEAD equals a pull request head or has no commits outside `origin/main` and `origin/<branch>`. It always keeps the primary checkout, the current worktree, locked and detached worktrees, and branches without a pull request. Without an authenticated `gh` it removes nothing. Local branches are kept.
-3. Pull main in the primary checkout: `cd <your-main-checkout> && git pull origin main`
+Use `scripts/create_worktree <branch-name>` from any checkout to start a feature branch from the latest `origin/main`. Work from the resulting directory under `../minga-worktrees/`. Before running the helper, make sure Mix and Expert are idle in the source checkout, the primary checkout, and the target worktree so the helper can safely copy caches. See [Worktree setup and cleanup](docs/agents/validation.md#worktree-setup-and-cleanup) for cache sharing and pruning.
 
 ## Iterative Fixes (especially rendering)
 
@@ -92,70 +79,11 @@ The test: if cutting the corner means the next team building on this code has to
 
 ## Code Organization
 
-Minga's code is organized by **dependency direction** and **state ownership**, not by domain-driven design bounded contexts. The goal is a stable core that doesn't change when we experiment with different UX patterns (traditional editor, future shells). These rules are designed to be mechanically verifiable: you can check them by looking at imports and struct updates without understanding architectural philosophy.
+- **Dependencies flow down.** Layer 0 holds pure foundations, Layer 1 holds stateful services, and Layer 2 holds orchestration and presentation. Layer 0 never imports from Layer 1 or 2, and Layer 1 never imports from Layer 2. `DependencyDirectionCheck` (EX9001) enforces the boundaries.
+- **Each struct has one writer.** Its owning module constructs it and owns its state transitions. Other modules read fields and call domain operations on the owner to change state. `EditorStateOwnershipCheck` (EX9012) and `NoDirectStateMachineWriteCheck` (EX9004) enforce this for editor state and state machines.
+- **Put shared decisions on their owner.** Centralize the rule callers must agree on and leave the consequences with the callers.
 
-### Rule 1: Dependencies flow one way
-
-Code is organized in three layers. Dependencies flow downward only. A module in Layer 0 never imports from Layer 1 or 2. A module in Layer 1 never imports from Layer 2. If you find yourself adding an upward dependency, you're putting logic in the wrong layer.
-
-**Layer 0: Pure foundations**
-The exact global foundation list is returned by `Minga.Credo.DependencyDirectionCheck.layer_0_prefixes/0`. Pure Agent-internal contracts have a separate Level 0 classification; they are not automatically global Layer 0 modules.
-
-These are pure functions and data structures. They take values in and return values out. They don't call GenServers, don't subscribe to events, don't log. They're the stable core that everything else builds on.
-
-**Layer 1 — Stateful services (depend on Layer 0 only):**
-`Minga.Buffer.Process`, `Minga.Config.*`, `Minga.Events`, `Minga.Language.*`, `Minga.LSP.*`, `Minga.Git.*`, `Minga.Project.*`, `MingaAgent.*` (session management, tool execution), `Minga.Keymap.*`, `Minga.Parser.Manager`
-
-These are GenServers, registries, and OTP processes. They manage state and coordinate work. They use Layer 0 data structures and algorithms but don't know anything about how the editor presents itself.
-
-**Layer 2 — Orchestration and presentation (depends on everything):**
-`MingaEditor.*`, including shells, input, commands, rendering, session state, and frontend transport
-
-This is where editing state, input dispatch, layout, rendering, and chrome live. It consumes everything from Layers 0 and 1. This layer changes the most because it's where UX experiments happen.
-
-**Cross-cutting modules** (used by all layers): `Minga.Events`, `Minga.Log`, `Minga.Telemetry`, `Minga.Clipboard`. These are infrastructure, not domain logic.
-
-Dependency direction is enforced by `DependencyDirectionCheck` (EX9001).
-
-### Rule 2: State ownership (one writer per struct)
-
-Each struct has **one module** that's allowed to construct and update it. Other modules may read fields but never do `%{thing | field: value}` on a struct they don't own. This is the single most important rule for preventing spaghetti code.
-
-```elixir
-# Good: VimState owns its own transitions
-new_editing = MingaEditor.VimState.transition(state.workspace.editing, :insert, mode_state)
-
-# Bad: random module reaches in and mutates VimState
-new_editing = %{state.workspace.editing | mode: :insert, mode_state: mode_state}
-```
-
-If you need to change a struct's field from outside its owning module, add a function to the owning module and call that instead. If no suitable function exists, add one. The function name should describe the domain operation, not the field being changed: `VimState.transition(vim, :insert, ms)` not `VimState.set_mode(vim, :insert)`.
-
-Editor state ownership is enforced by `EditorStateOwnershipCheck` (EX9012); state-machine gates are enforced by `NoDirectStateMachineWriteCheck` (EX9004).
-
-Split a growing aggregate along independently owned invariants. Field count is a reason to inspect the design, not a limit.
-
-### Rule 3: Put shared decisions on their owner
-
-Centralize a rule when callers must agree on its meaning. Keep different consequences with the callers that own them. Extract when the new operation removes knowledge from callers, not just because a predicate recurs.
-
-```elixir
-# Bad: scattered conditional in 12 input handlers
-if state.editing_model == :cua do
-  handle_cua(key, state)
-else
-  handle_vim(key, state)
-end
-
-# Good: one dispatch point, callers don't know about editing models
-active_model.handle_key(key, model_state)
-```
-
-### Rule 4: Module grouping and namespaces
-
-Prefer a directory's entry-point module when one exists, because it gives callers a stable API. Reaching into a data structure module directly is fine when you need the data structure, not the GenServer. Minga uses three namespaces: `Minga.*` for foundations and services, `MingaAgent.*` for agent services and pure Agent contracts, and `MingaEditor.*` for orchestration and presentation. Namespace alone does not identify purity.
-
-Read `docs/agents/code-organization.md` for the per-layer directory tables, the MingaAgent internal levels, and the Shell architecture.
+Read the [code organization guide](docs/agents/code-organization.md) for the exact layer boundaries, cross-cutting exceptions, module entry points, and Shell architecture.
 
 ## Coding Standards
 
@@ -172,20 +100,7 @@ Typespecs document contracts and support analysis. Patterns and guards also info
 - **No production sleeps:** `NoProcessSleepCheck` (EX9002).
 - `mix compile --warnings-as-errors` must pass clean
 
-Read `docs/agents/elixir-style.md` before you add a struct, a state transition, a GenServer dependency, or a dispatch abstraction. It covers list append strategy, value and struct modeling, dead GenServer dependencies, tagged state and transition APIs, type aliases, module decomposition, and protocols vs behaviours.
-
-### Common Elixir Footguns
-
-LLM agents hit these repeatedly. Read before writing any Elixir:
-
-- **Lists don't support index access.** `mylist[0]` doesn't work. Use `Enum.at(mylist, 0)`, `hd/1`, or pattern matching.
-- **Bind the result of block expressions.** Variables can't be rebound inside `if`/`case`/`with` and have the change leak out. Always bind: `state = if condition, do: new_state, else: state`.
-- **Never nest multiple modules in one file.** It causes cyclic compilation dependencies. One `defmodule` per `.ex` file.
-- **Don't use `String.to_atom/1` on user input.** Atoms are never garbage collected. Use `String.to_existing_atom/1` or keep it as a string.
-- **Predicate functions end in `?`, not `is_`.** Reserve `is_` prefix for guard-compatible functions only.
-- **`DynamicSupervisor` and `Registry` require names.** Always pass `name:` in the child spec: `{DynamicSupervisor, name: Minga.Buffer.Supervisor, strategy: :one_for_one}`.
-- **Don't use map access syntax on structs.** `my_struct[:field]` doesn't work (structs don't implement Access). Use `my_struct.field` or pattern match.
-- **`mix deps.clean --all` is almost never needed.** Don't nuke deps as a first troubleshooting step. Try `mix deps.get` or `mix compile --force` first.
+Read the [Elixir style guide](docs/agents/elixir-style.md) before writing Elixir. It covers common language mistakes and the conventions for structs, state transitions, GenServer dependencies, and dispatch.
 
 ### Custom Credo Checks
 
@@ -193,58 +108,15 @@ Project-specific Credo checks in `credo/checks/` (EX9001 to EX9016) enforce the 
 
 ### Local validation and hosted merge gate
 
-**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
+Before publishing a PR, review the diff and run the smallest focused checks that prove the change, including applicable native, protocol, and visual checks. Fix known failures and get one acceptance review before publishing. Prove any pre-existing failure on `main`. Fix a small pre-existing failure in a separate commit on the same PR if you are authorized to do so. Otherwise, report the blocker to the owner. Diagnose failures before rerunning checks. In a fresh worktree, run `mix native.build.support` before tests that need the parser or other native helpers.
 
-In a fresh worktree, run `mix native.build.support` before the first test that needs the parser or native helpers. Rebuild when the native inputs or toolchain change. A test skipped because a binary is missing is not coverage.
+Run [Storyboard locally on a Mac](docs/design/storyboard.md#run-storyboard-on-a-mac) before opening a PR that affects a Storyboard scenario or its render. Check the affected frames against their design boards and describe visible changes in the PR.
 
-**Ordering:** run focused checks, then request acceptance review before starting any optional full local suite. Publish the reviewed candidate so hosted CI can run. `make done` is optional for reproducing integration failures or investigating broader risk, not a prerequisite to review, commit, or push.
-
-**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the existing required checks and applicable frontend and Storyboard proof. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
-
-**Handling test failures (no escape hatches):**
-
-When a test fails, you have exactly two options:
-1. **Fix the code** so the test passes.
-2. **Fix the test** if it's genuinely wrong (outdated assertion, testing removed behavior).
-
-You do NOT have the option to:
-- Claim the failure is "flaky" and move on. If it's flaky, fix the flakiness.
-- Claim "not caused by my changes." If it fails on your branch, it's your problem. Prove it by running the test on `main` if you believe it's pre-existing.
-- Re-run and hope it passes. If it failed once, understand why before re-running.
-- Treat a passing focused check as a substitute for a required hosted check.
-
-A failure your diff did not cause still gets fixed; it is never skipped. Prove it is pre-existing by reproducing it on `main`, then fix it as a separate commit in the same PR when the fix is small. CI is the scarce resource, so do not open another PR for it, and do not file a follow-up issue. If the fix is not small, stop and report the reproduction to the owner; do not grow the feature PR into a test-stability project.
-
-Read `docs/agents/validation.md` for `make lint`, `make done`, expected one-time build costs, Swift harness tests, the first-diff-before-advisors rule, bug hunting, the Elixir craftsmanship review, and the acceptance reviewer flow.
+Verify all required hosted checks on the current PR head before merging. Read the [validation guide](docs/agents/validation.md) before publishing or handling a failure.
 
 ### Elixir Testing
 
-- Test files mirror `lib/` structure: `lib/minga/buffer/document.ex` → `test/minga/buffer/document_test.exs`
-- **Descriptive names**: `"deleting at start of line joins with previous line"` not `"test delete_before/1"`
-- **Property-based tests** with StreamData for data structure modules
-- **Edge cases always tested**: empty state, boundaries, unicode
-- **Screen snapshot tests**: follow `docs/recipes/update-snapshots.md` after intentional UI changes and review every baseline diff before committing.
-- **Test the public promise at the cheapest layer that proves it:** a pure function first, then a single GenServer, then `EditorCase` input wiring, then rendered output.
-- **New test files use `async: true`.** Every `async: false` needs a comment on the line above that names the global resource that forces serialization.
-- **No `Process.sleep/1` and no `Process.alive?/1` assertions.** Synchronize with `:sys.get_state/1`, `Process.monitor/1` plus `assert_receive {:DOWN, ...}`, or `Minga.Events` subscriptions. Do not assert on `:sys.get_state` fields when an `EditorCase` query helper exists.
-- **Async tests must not spawn OS processes.** Use backend stubs such as `Minga.Git.Stub`.
-
-**Running tests (prefer these aliases over raw `mix test`):**
-
-Run the cheapest test that proves the change: a focused test file first, then `mix test.quick` when the change affects a broader area. Use `mix test --failed` only to iterate on an observed failure. Run the full local non-heavy suite only when focused tests cannot answer the question.
-
-```bash
-mix test.debug test/minga/foo_test.exs    # Focused edit-loop test, verbose and fast.
-mix test.quick                            # Broad edit-loop check for stale tests only (--stale), stops at 5 failures.
-mix test --failed                         # Re-run only previously failed tests while debugging.
-mix test.llm                              # Optional local non-heavy suite. Module-level summary, stops at 5 failures.
-mix test.llm test/minga/buffer/           # Scoped LLM-formatted test run.
-mix test                                  # Full suite, default ExUnit output. Use for CI or to reproduce that exact CI command.
-```
-
-`mix test.llm` uses a custom formatter (`Minga.Test.LLMFormatter` in `test/support/llm_formatter.ex`) that outputs one line per module with the file path, and groups all failure locations at the end with copy-pasteable `mix test file:line` commands. No dots, no ANSI colors.
-
-Read `docs/agents/testing.md` before you add or restructure tests. It covers test boundaries, layer selection with examples, `:sys.get_state` usage, process synchronization, concurrency, ETS table parameters, and DI stubs.
+Read the [testing guide](docs/agents/testing.md) before adding or restructuring tests. Test the public promise at the cheapest layer that proves it. Start with `mix test.debug path/to/test.exs` for a focused test and use `mix test.quick` when the change affects a broader area.
 
 ### Zig
 
@@ -347,5 +219,3 @@ When adding chrome data (diagnostic counts, indent info, selection size, etc.), 
 - **New or modified agent tool:** `docs/recipes/new-agent-tool.md`
 - **New render command:** `docs/recipes/new-render-command.md`
 - **New tree-sitter grammar:** `docs/recipes/new-grammar.md`
-- **A live macOS check or a reproduced macOS bug:** drive debug instances with `scripts/minga-drive` (see the `minga-snapshot` skill), not computer use.
-- **A change that moves a storyboard render:** list each changed scenario with its reason under `Render changes` in the pull request description, and commit no baseline; `main`'s CI run records the new renders after the merge ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`

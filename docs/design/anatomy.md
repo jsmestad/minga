@@ -266,7 +266,7 @@ On macOS the documentation is one selectable native text area. A selection can c
 
 ## The layout audit
 
-`design/tools/storyboard/audit.py` measures every rendered storyboard scenario against this file and fails CI on a violation (the **Storyboard renders** job). It reads each expected value from the token scales (`ChromeTokens.swift`, `chrome_tokens.go`), and the row pitch from this file, so it carries no numbers of its own.
+`design/tools/storyboard/audit.py` measures every rendered storyboard scenario against this file. [The local Storyboard check](storyboard.md#run-storyboard-on-a-mac) fails when the audit finds a violation without an exception. It reads each expected value from the token scales (`ChromeTokens.swift`, `chrome_tokens.go`), and the row pitch from this file, so it carries no numbers of its own.
 
 What it measures, per frontend, theme and size:
 
@@ -279,7 +279,7 @@ What it measures, per frontend, theme and size:
 | Every part the semantic model shows is found | not applicable (the view reports its own frame) | a which-key panel, entry or left modeline segment not found in the cells is a finding, not a skipped rule |
 | The same part measures the same everywhere | across scenarios at one theme and size | the same |
 
-Parts measured today: the which-key panel and its entries, and the modeline with its segments and controls. A closed fold's capsule and count are measured once a built storyboard scenario shows a fold; none does yet. A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
+Parts measured today: the which-key panel and its entries, and the modeline with its segments and controls. A closed fold's capsule and count are measured once a built storyboard scenario shows a fold; none does yet. A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. The local check runs the audit after drawing both frontends.
 
 **Exceptions.** A violation that a later ticket fixes is listed in `test/storyboard/audit_exceptions.toml` with its scenarios, frontend, part, rule, reason and the issue that removes it. Every listed scenario that no longer matches a finding fails the audit, so the list only shrinks.
 
@@ -287,4 +287,4 @@ Parts measured today: the which-key panel and its entries, and the modeline with
 
 1. Change the token or the part here first, with the intent.
 2. Change `ChromeTokens.swift` and `chrome_tokens.go` in the same pull request when a scale changes; both guards fail on a literal, so there is no other way in.
-3. Let the storyboard factory re-render the affected scenarios. The layout audit must pass; list the changed scenarios in the pull request description, and `main` records the new renders as the baselines after the merge.
+3. Run `scripts/check_storyboard` on a Mac. Inspect the affected frames and include the audit result and visible changes in the pull request.

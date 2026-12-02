@@ -1,13 +1,11 @@
 """Visual review inputs and records for storyboard renders (#4036, AC 6 to AC 8).
 
-The visual review is run by the Minga ticket runner before a UI pull request is marked ready, after CI has rendered
-the storyboard; see docs/recipes/visual-review.md. This script does the mechanical parts around the reviewer agents:
+The visual review uses local frames drawn by scripts/check_storyboard. See docs/recipes/visual-review.md.
 
+  python3 design/tools/storyboard/review.py inputs --storyboard DIR [--scenario ID] [--out DIR]
+      Writes the selected scenarios' TUI and macOS frames and boards as PNGs, plus review.json. Repeat --scenario to select several built scenarios or omit it to select all.
   python3 design/tools/storyboard/review.py inputs --run RUN_ID [--out DIR] [--all]
-      Downloads the storyboard artifacts of a CI run, and writes one folder per changed scenario with every frame as
-      a PNG (TUI frames drawn from their text grid and colours, macOS frames as rendered), the scenario's boards
-      rendered with headless Chrome, and DIR/review.json listing them. --all reviews every built scenario, for first
-      renders. Without changed scenarios there is nothing to review.
+      Reads historical Storyboard CI artifacts while they remain available.
   python3 design/tools/storyboard/review.py comment --pr N --record FILE [--review review.json] [--dry-run]
       Posts the "Visual review" comment on the pull request from a review record (format below), or replaces the
       one an earlier run posted.
@@ -114,6 +112,27 @@ def macos_job(run_id):
     return next((j.get("conclusion") or j.get("status") for j in jobs if j["name"] == "Storyboard renders (macOS)"), "absent")
 
 
+def download_review_artifacts(run_id, out):
+    artifacts = out / "artifacts"
+    macos = "rendered"
+    for name in ("storyboard-tui", "storyboard-macos", "storyboard-page"):
+        target = artifacts / name
+        result = subprocess.run(["gh", "run", "download", str(run_id), "-n", name, "-D", str(target)],
+                                capture_output=True, text=True)
+        if result.returncode == 0:
+            continue
+        if name != "storyboard-macos":
+            raise Failure(f"cannot download {name} from run {run_id}: {result.stderr.strip()}")
+        conclusion = macos_job(run_id)
+        if conclusion == "success":
+            raise Failure(f"the macOS renders of run {run_id} exist but did not download: {result.stderr.strip()}")
+        macos = f"not rendered in run {run_id} (macOS render job: {conclusion})"
+        print(f"warning: {macos}; reviewers see TUI frames only", file=sys.stderr)
+    manifest = json.loads((artifacts / "storyboard-tui" / "manifest.json").read_text())
+    report = json.loads((artifacts / "storyboard-page" / "diff.json").read_text())
+    return manifest, report, artifacts / "storyboard-tui" / "renders", artifacts / "storyboard-macos", macos
+
+
 def cmd_inputs(args):
     out = args.out
     if out.exists():
@@ -121,39 +140,45 @@ def cmd_inputs(args):
         if any(out.iterdir()) and not (out / "review.json").is_file():
             raise Failure(f"{out} exists and is not a visual review folder; pass an empty or new --out")
         shutil.rmtree(out)
-    artifacts = out / "artifacts"
-    macos = "rendered"
-    for name in ("storyboard-tui", "storyboard-macos", "storyboard-page"):
-        target = artifacts / name
-        result = subprocess.run(["gh", "run", "download", str(args.run), "-n", name, "-D", str(target)],
-                                capture_output=True, text=True)
-        if result.returncode == 0:
-            continue
-        if name != "storyboard-macos":
-            raise Failure(f"cannot download {name} from run {args.run}: {result.stderr.strip()}")
-        conclusion = macos_job(args.run)
-        if conclusion == "success":
-            raise Failure(f"the macOS renders of run {args.run} exist but did not download: {result.stderr.strip()}")
-        macos = f"not rendered in run {args.run} (macOS render job: {conclusion})"
-        print(f"warning: {macos}; reviewers see TUI frames only", file=sys.stderr)
-    manifest = json.loads((artifacts / "storyboard-tui" / "manifest.json").read_text())
-    report = json.loads((artifacts / "storyboard-page" / "diff.json").read_text())
+    if args.storyboard:
+        validation_path = args.storyboard / "validation.json"
+        if not validation_path.is_file():
+            raise Failure("run scripts/check_storyboard successfully before preparing a local review")
+        try:
+            validation = json.loads(validation_path.read_text())
+            native_tooltip = validation["native_tooltip"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise Failure(f"{validation_path} is not a valid local check result") from error
+        if not isinstance(native_tooltip, bool):
+            raise Failure(f"{validation_path} is not a valid local check result")
+        renders.check_frames(args.storyboard, quarantine_native_tooltip=not native_tooltip)
+        manifest = renders.load_manifest(args.storyboard)
+        tui_renders = macos_renders = args.storyboard / "renders"
+        report = {}
+        macos = "rendered locally" if native_tooltip else "rendered locally, native tooltip omitted"
+    else:
+        manifest, report, tui_renders, macos_renders, macos = download_review_artifacts(args.run, out)
     built = {s["id"]: s for s in manifest["scenarios"] if s["status"] == "built"}
-    changed = sorted(built) if args.all else [entry["scenario"] for entry in report["changed"]]
+    if args.scenario:
+        changed = sorted(set(args.scenario))
+    elif args.storyboard or args.all:
+        changed = sorted(built)
+    else:
+        changed = [entry["scenario"] for entry in report["changed"]]
     review = {"run": args.run, "base": report.get("base"), "count": len(changed), "macos": macos, "scenarios": []}
     captures = []
     for sid in changed:
-        if not SCENARIO_ID.match(sid):
-            raise Failure(f"unexpected scenario id {sid!r} in the run's artifacts")
+        if not SCENARIO_ID.fullmatch(sid) or sid not in built:
+            raise Failure(f"{sid!r} is not a built Storyboard scenario")
         scenario = built[sid]
         folder = out / sid
         folder.mkdir(parents=True)
         frames = []
-        for frame in sorted((artifacts / "storyboard-tui" / "renders" / sid).glob("tui-*.txt")):
+        for frame in sorted((tui_renders / sid).glob("tui-*.txt")):
             png = folder / (frame.stem + ".png")
             captures.append(partial(tui_png, frame, png))
             frames.append({"frontend": "tui", "file": str(png), "grid": str(frame)})
-        for png in sorted((artifacts / "storyboard-macos" / sid).glob("macos-*.png")):
+        for png in sorted((macos_renders / sid).glob("macos-*.png")):
             shutil.copyfile(png, folder / png.name)
             frames.append({"frontend": "macos", "file": str(folder / png.name)})
         boards = []
@@ -279,7 +304,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     inputs = sub.add_parser("inputs")
-    inputs.add_argument("--run", required=True)
+    source = inputs.add_mutually_exclusive_group(required=True)
+    source.add_argument("--run")
+    source.add_argument("--storyboard", type=Path)
+    inputs.add_argument("--scenario", action="append", help="built scenario ID to review, repeatable")
     inputs.add_argument("--out", type=Path, default=DEFAULT_OUT)
     inputs.add_argument("--all", action="store_true")
     comment = sub.add_parser("comment")
@@ -291,7 +319,7 @@ def main(argv=None):
     handlers = {"inputs": cmd_inputs, "comment": cmd_comment}
     try:
         return handlers[args.command](args) or 0
-    except Failure as error:
+    except (Failure, renders.Failure) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
