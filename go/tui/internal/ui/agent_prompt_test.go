@@ -937,12 +937,19 @@ func TestAgentComposerHasOneEditorBackgroundInsideItsFrame(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			model := New(80, 20, nil)
 			chat := protocol.AgentChat{Visible: true, Status: test.status, Prompt: "draft", PromptVisibleRows: 2, PromptVimMode: test.vimMode, InputFocused: true}
-			model = commitPrompt(t, model, chat, decodedPromptCommand(t, promptRows("draft", ""), 0, 0, 0, 0, protocol.Selection{}), 830)
+			// The BEAM paints the typed text with a span on the editor background (prompt_render_window.ex).
+			const testEditorBG = 0x1E1F2A
+			rows := promptRows("draft", "")
+			rows[0].Spans = []protocol.Span{{StartCol: 0, EndCol: 5, FG: 0xC7D0E8, BG: testEditorBG}}
+			model = commitPrompt(t, model, chat, decodedPromptCommand(t, rows, 0, 0, 0, 0, protocol.Selection{}), 830)
 			p, ok := model.agentPromptPlacement()
 			if !ok || p.border == 0 {
 				t.Fatalf("composer has no framed placement: %+v", p)
 			}
 			editor := model.editorBackground()
+			if !sameColor(editor, lipgloss.Color("#1E1F2A")) {
+				t.Fatalf("the test span must carry the test theme's editor background, got %v", editor)
+			}
 			if sameColor(editor, model.palette().slotOr(themeAgentInputBG, themeEditorBG)) {
 				t.Fatal("the test theme must give the agent input a background distinct from the editor's")
 			}
