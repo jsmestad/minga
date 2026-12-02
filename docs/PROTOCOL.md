@@ -363,7 +363,7 @@ After any invalidation the frontend emits a typed rejection status. `window_ref_
 
 The BEAM keeps one frame credit **per frontend connection**. A Port write consumes the credit but does not advance the delta base. While status is outstanding, newer render requests replace the single pending intent. Only a matching `frame_applied` returns the credit and advances the acknowledged base. Rejected, duplicate, stale, out-of-order, wrong-generation, and inconsistent-last-applied statuses cannot advance the base or clear recovery. Recovery clears only when the requested base-zero keyframe is semantically published and its matching applied status reaches the BEAM. Metal/GPU presentation is deliberately outside this contract.
 
-These promises, the frontend manager's output back-pressure, and the crashes and reconnects the supervision tree allows are model-checked by the TLA+ model in [`specs/frame-protocol/`](../specs/frame-protocol/FrameProtocol.tla). Its header maps each action to the BEAM, Swift and Go code that performs it. Run it with `scripts/tlc frame-protocol`; see [protocol-models.md](agents/protocol-models.md).
+These promises, the frontend manager's output back-pressure, and the crashes and reconnects the supervision tree allows are model-checked by the TLA+ model in [`specs/frame-protocol/`](https://github.com/getminga/minga/blob/main/specs/frame-protocol/FrameProtocol.tla). Its header maps each action to the BEAM, Swift and Go code that performs it. Run it with `scripts/tlc frame-protocol`; see [protocol-models.md](https://github.com/getminga/minga/blob/main/docs/agents/protocol-models.md).
 
 ---
 
