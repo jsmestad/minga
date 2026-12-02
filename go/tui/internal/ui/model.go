@@ -38,6 +38,7 @@ type Model struct {
 	done   <-chan struct{}
 	// capabilities is what this frontend knows about its host terminal. It drives the frontend's fallbacks and is what the BEAM is told.
 	capabilities terminal.Capabilities
+	colorProfile colorprofile.Profile
 	// reportedCapabilities is the value the BEAM was last told, so an unchanged value is not sent again.
 	reportedCapabilities terminal.Capabilities
 	// termcapQueries are the terminfo capabilities Init asks the terminal for. They are set from the environment,
@@ -379,6 +380,7 @@ func (m *Model) observeTerminal(msg tea.Msg) {
 	case tea.KeyboardEnhancementsMsg:
 		m.capabilities.Resolve(generated.TerminalFeatureKittyKeyboard, msg.SupportsKeyDisambiguation())
 	case tea.ColorProfileMsg:
+		m.colorProfile = msg.Profile
 		m.capabilities.Resolve(generated.TerminalFeatureTrueColor, msg.Profile == colorprofile.TrueColor)
 	case tea.ModeReportMsg:
 		// A mode the terminal knows but has permanently off cannot be used, so it counts as absent.
@@ -415,11 +417,17 @@ func agentAnimationTick() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	msg = normalizeTerminalInput(msg)
 	m.pendingClipboard = ""
+	previousProfile := m.colorProfile
 	m.observeTerminal(msg)
 	m.endFoldMotionForInput(msg)
 	var cmd tea.Cmd
 	transitionNow := time.Time{}
 	switch msg := msg.(type) {
+	case tea.ColorProfileMsg:
+		if previousProfile != colorprofile.Unknown && previousProfile != m.colorProfile {
+			// Bubble Tea compares cells before mapping their colors, so an unchanged cell still needs repainting.
+			cmd = tea.ClearScreen
+		}
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -930,8 +938,10 @@ func (m Model) View() tea.View {
 	view.ReportFocus = true
 	view.MouseMode = tea.MouseModeAllMotion
 	view.WindowTitle = m.title
-	view.BackgroundColor = m.editorBackground()
-	view.ForegroundColor = m.palette().Text()
+	if m.colorProfile == colorprofile.TrueColor {
+		view.BackgroundColor = m.editorBackground()
+		view.ForegroundColor = m.palette().Text()
+	}
 	view.OnMouse = onMouse
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.

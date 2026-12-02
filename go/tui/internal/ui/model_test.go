@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
 	"github.com/getminga/minga/go/tui/internal/generated"
@@ -239,6 +240,8 @@ func TestWorkspaceRowRendersAsQuietNavigation(t *testing.T) {
 
 func TestViewCarriesFullWindowBackgroundColor(t *testing.T) {
 	model := New(20, 6, nil)
+	updated, _ := model.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	model = updated.(Model)
 	view := model.View()
 	if view.BackgroundColor == nil {
 		t.Fatal("view should set a background color so Bubble Tea paints transparent cells")
@@ -250,6 +253,56 @@ func TestViewCarriesFullWindowBackgroundColor(t *testing.T) {
 	}
 	if lines := strings.Split(ansi.Strip(view.Content), "\n"); len(lines) < model.height {
 		t.Fatalf("view should cover full terminal height, got %d lines for height %d: %+v", len(lines), model.height, lines)
+	}
+}
+
+func TestIndexedTerminalPaintsEditorPaddingAndSidebarWithoutDefaultColors(t *testing.T) {
+	for _, profile := range []colorprofile.Profile{colorprofile.ANSI256, colorprofile.ANSI} {
+		t.Run(profile.String(), func(t *testing.T) {
+			model := New(80, 8, nil)
+			updated, _ := model.Update(tea.ColorProfileMsg{Profile: profile})
+			model = updated.(Model)
+			updated, _ = model.Update(port.PacketMsg{Commands: frame(
+				testThemeCommand(),
+				protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
+					ID: 1, Rows: []protocol.WindowRow{{Text: "editor text"}},
+				}},
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+					Opcode: generated.OPGuiFileTree,
+					Tree: protocol.FileTree{Visible: true, Width: 24, Rows: []protocol.FileTreeRow{
+						{ID: "file", Name: "example.ex"},
+					}},
+				}},
+			)})
+			model = updated.(Model)
+			view := model.View()
+			if view.BackgroundColor != nil || view.ForegroundColor != nil {
+				t.Fatal("indexed frame must not change the terminal's default colors")
+			}
+			screen := lipgloss.NewCanvas(model.width, model.height).Compose(lipgloss.NewLayer(view.Content))
+			for row, line := range strings.Split(ansi.Strip(view.Content), "\n") {
+				col := visibleIndex(line, "editor text")
+				if col < 0 {
+					continue
+				}
+				for _, sample := range []struct {
+					name string
+					col  int
+					bg   color.Color
+				}{
+					{"editor text", col, model.editorBackground()},
+					{"editor padding", col + len("editor text"), model.editorBackground()},
+					{"file tree padding", 22, model.palette().TreeSurface()},
+				} {
+					cell := screen.CellAt(sample.col, row)
+					if cell == nil || !sameColor(cell.Style.Bg, sample.bg) {
+						t.Errorf("%s at (%d,%d) has cell %+v, want background %v", sample.name, sample.col, row, cell, sample.bg)
+					}
+				}
+				return
+			}
+			t.Fatalf("editor text did not render: %q", ansi.Strip(view.Content))
+		})
 	}
 }
 
