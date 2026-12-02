@@ -2,7 +2,7 @@ defmodule MingaEditor.State do
   @moduledoc """
   Immutable root value for the single Editor GenServer.
 
-  The root stores exactly 16 owner values. Leaf transitions belong to those
+  The root stores exactly 17 owner values. Leaf transitions belong to those
   owners. This module retains only pure transitions whose invariant atomically
   spans at least two top-level owners; process, registry, persistence, logging,
   rendering, and service work belongs to focused workflows around these

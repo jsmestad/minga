@@ -132,7 +132,7 @@ No locks. No mutexes. No "file changed on disk" dialogs. Just processes with pri
 
 `MingaEditor` is one GenServer and remains the single authority that serializes interactive editor state. Decomposing its state does not create a process per feature. Input ordering, shell changes, workspace transitions, renderer receipts, and lifecycle messages still pass through one mailbox, while immutable sub-structs give each behavior a narrow transition API.
 
-The root `MingaEditor.State` contains 16 cohesive values:
+The root `MingaEditor.State` contains 17 cohesive values:
 
 | Root value | Owner | Responsibility |
 |---|---|---|
@@ -152,6 +152,7 @@ The root `MingaEditor.State` contains 16 cohesive values:
 | `lsp` | `MingaEditor.State.LSP` | LSP status, presentation, debounce, and operation correlation. |
 | `remote` | `MingaEditor.State.Remote` | Remote sessions, status, and buffers. |
 | `appearance` | `MingaEditor.State.Appearance` | Theme, font override, and cached native settings. |
+| `pins` | `MingaEditor.State.Pins` | The current project's pinned files, in slot order. |
 
 A leaf transition goes directly to its owner. The calling workflow may install the owner-produced result into the matching top-level root field, but it may not compute the transition itself or pass through a root wrapper. `MingaEditor.State` keeps only pure atomic transitions that span at least two root owners, such as theme plus parser synchronization, renderer receipt acceptance and projection, frontend observation reset, buffer lifecycle changes, tab snapshot and restore, and extension feature cleanup. Root query facades and broad tab or workspace function mappers do not exist; callers query the workspace, shell runtime, Git value, tab context, or tab bar that owns the data and use named identity-preserving transitions. `Minga.Credo.EditorStateOwnershipCheck` verifies these ownership and purity boundaries with an empty exception allowlist.
 
