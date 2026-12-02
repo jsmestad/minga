@@ -19,6 +19,9 @@ defmodule Minga.MixProject do
       elixir: "~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       test_paths: test_paths(Mix.env()),
+      # The storyboard's fixture project is test data with its own test files, not part of this suite.
+      test_load_filters: [&(String.ends_with?(&1, "_test.exs") and not fixture_path?(&1))],
+      test_ignore_filters: [&fixture_path?/1],
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
@@ -346,6 +349,8 @@ defmodule Minga.MixProject do
   defp elixirc_paths(_), do: @elixirc_paths
 
   defp test_paths(_), do: ["test"]
+
+  defp fixture_path?(path), do: String.starts_with?(path, "test/fixtures/")
 
   def cli do
     [
