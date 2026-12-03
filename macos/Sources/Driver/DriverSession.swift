@@ -39,6 +39,22 @@ final class DriverSession {
     private var hoveredAreas: [NSTrackingArea] = []
     private weak var listedNativePanel: NSSavePanel?
     private var listedNativeButtons: [DriverNativePanel.Button] = []
+    private var targetReferences: [String: ListedTarget] = [:]
+    private static let targetReferencePrefix = "target-ref:"
+
+    private final class ListedTarget {
+        weak var element: AnyObject?
+        let name: String
+        let node: DriverNode
+        let frameSeq: UInt32
+
+        init(element: AnyObject, name: String, node: DriverNode, frameSeq: UInt32) {
+            self.element = element
+            self.name = name
+            self.node = node
+            self.frameSeq = frameSeq
+        }
+    }
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
@@ -117,15 +133,24 @@ final class DriverSession {
         case .targets(let all):
             let window = try requireWindow()
             let scan = DriverTargets.scan(editor, in: window)
+            targetReferences.removeAll(keepingCapacity: true)
             var reply: [String: Any]
             if all {
                 reply = ["targets": scan.targets.map { target in
                     var entry = target.json
-                    if let problem = DriverTargets.problem(target, scan: scan, in: window) { entry["unreachable"] = problem }
+                    if let problem = DriverTargets.problem(target, scan: scan, in: window) {
+                        entry["unreachable"] = problem
+                    } else if let reference = issueReference(for: target, scan: scan) {
+                        entry["targetRef"] = reference
+                    }
                     return entry
                 }]
             } else {
-                reply = ["targets": DriverTargets.listed(scan, in: window).map(\.json)]
+                reply = ["targets": DriverTargets.listed(scan, in: window).map { target in
+                    var entry = target.json
+                    if let reference = issueReference(for: target, scan: scan) { entry["targetRef"] = reference }
+                    return entry
+                }]
             }
             if let problem = scan.tree.swiftUIProblem { reply["warning"] = problem }
             let overlays = DriverCapture.windows(scan.tree.layers, editor: window)
@@ -396,11 +421,35 @@ final class DriverSession {
         CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    /// Only a numbered, individually identifiable target needs a reference. Retain no accessibility control beyond its normal lifetime.
+    private func issueReference(for target: DriverTarget, scan: DriverTargets.Scan) -> String? {
+        guard target.isAmbiguous, let index = target.node else { return nil }
+        let reference = Self.targetReferencePrefix + UUID().uuidString
+        targetReferences[reference] = ListedTarget(element: scan.tree.objects[index], name: target.name,
+                                                   node: scan.tree.nodes[index], frameSeq: dispatcher.lastCommittedFrameSeq)
+        return reference
+    }
+
     /// Resolves a named target to the window point at its centre, after checking that a pointer there lands on it. Other points pass through unchanged.
     private func aim(_ point: DriverPoint?, in window: NSWindow) throws -> (point: DriverPoint?, reply: [String: Any]) {
         guard case .target(let name) = point else { return (point, [:]) }
         do {
-            let target = try DriverTargets.aim(name, scan: DriverTargets.scan(editor, in: window), in: window)
+            let scan = DriverTargets.scan(editor, in: window)
+            let target: DriverTarget
+            if name.hasPrefix(Self.targetReferencePrefix) {
+                guard let listed = targetReferences[name], let element = listed.element,
+                      listed.frameSeq == dispatcher.lastCommittedFrameSeq,
+                      let current = scan.targets.first(where: { candidate in
+                          guard candidate.name == listed.name, let index = candidate.node else { return false }
+                          return scan.tree.objects[index] === element && scan.tree.nodes[index] == listed.node
+                      }) else {
+                    throw DriverTargetError.staleReference
+                }
+                try DriverTargets.checkReachable(current, scan: scan, in: window)
+                target = current
+            } else {
+                target = try DriverTargets.aim(name, scan: scan, in: window)
+            }
             let center = target.center
             return (.window(x: center.x, y: center.y), ["target": target.json])
         } catch let error as DriverTargetError {

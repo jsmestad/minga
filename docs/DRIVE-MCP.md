@@ -142,6 +142,8 @@ When several targets share a name, each gets `#1`, `#2` and so on, top to bottom
 - `alert/button:Cancel`, `sheet/button:Open`, `popover/button:Star`: a control in an alert, sheet or popover, which opens a window of its own over the editor window.
 - `editor/divider:vertical`, `editor/divider:horizontal`: a split divider, which `drag` moves to resize the split.
 
+Numbered names such as `#1` follow the current visual order, so they can refer to a different control after a list changes. For numbered controls the driver can identify individually, `list_targets` returns a `targetRef`. Pass it as the `target` value for a pointer action, including `from.target` or `to.target` for a drag. If the window changes or you list the targets again, an expired reference sends no input. The original names still work if you want to target the current position in the list.
+
 A target action resolves the name against the window as it is when the action runs and sends a real mouse event at the target's centre, through Minga's own hit testing, so mouse bugs stay catchable. If no target has the name, or something else covers the centre (a picker over the file tree, say), the action fails with that reason and sends nothing.
 
 ## Alerts, sheets and popovers
