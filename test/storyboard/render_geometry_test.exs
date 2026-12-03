@@ -6,6 +6,8 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   use ExUnit.Case, async: true
 
   alias Minga.RenderModel.UI
+  alias Minga.RenderModel.UI.Minibuffer
+  alias Minga.RenderModel.UI.Minibuffer.Candidate
   alias Minga.RenderModel.UI.Workspaces
   alias Minga.RenderModel.UI.Workspaces.Workspace
   alias Minga.Test.EditorCase
@@ -36,14 +38,11 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {mac, [:empty_state], {183, 45}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
-      {mac, [:minibuffer], {181, 40}},
       {mac, [:tasks_drawer], {181, 32}},
       {mac, [:tasks_drawer, :agent_chat], {183, 31}},
-      {mac, [:output_drawer], {181, 34}},
+      {mac, [:output_drawer], {181, 35}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
-      {mac, [:tasks_drawer, :minibuffer], {181, 28}},
       {mac, [:task_review], {181, 45}},
-      {mac, [:minibuffer, :task_review], {181, 40}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
     ]
 
@@ -55,6 +54,20 @@ defmodule Minga.Storyboard.RenderGeometryTest do
 
       assert fitted.cols == if(target.frontend == :macos, do: cols, else: target.cols)
       assert fitted.rows == if(target.frontend == :macos, do: rows, else: target.rows)
+    end
+  end
+
+  test "native prompts with different numbers of choices reserve their measured grid" do
+    mac = target(:macos, "1440")
+
+    for {count, rows} <- [{2, 40}, {3, 39}] do
+      choices = Enum.map(1..count, &%Candidate{label: "Choice #{&1}"})
+      minibuffer = %Minibuffer{visible?: true, mode: :text_prompt, candidates: choices}
+      model = Model.from_ui(%UI{minibuffer: minibuffer})
+      fitted = Render.fitted_target(mac, model)
+
+      assert {fitted.cols, fitted.rows} == {181, rows}
+      assert {fitted.grid_cols, fitted.grid_rows} == {181, rows}
     end
   end
 
