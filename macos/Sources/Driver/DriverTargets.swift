@@ -44,6 +44,7 @@ struct DriverTarget: Equatable, Sendable {
     var host: String?
     /// The key printed next to this which-key action, when the target represents a row.
     var keyHint: String?
+    var isAmbiguous = false
 
     var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
@@ -61,6 +62,7 @@ enum DriverTargetError: Error, Equatable, CustomStringConvertible {
     case unknown(name: String, near: [String])
     case outside(name: String)
     case covered(name: String, by: String)
+    case staleReference
 
     var description: String {
         switch self {
@@ -72,6 +74,8 @@ enum DriverTargetError: Error, Equatable, CustomStringConvertible {
             "the centre of \(name) is outside the window"
         case .covered(let name, let by):
             "\(name) is covered at its centre by \(by)"
+        case .staleReference:
+            "the target reference no longer matches the listed control; no input was sent. Refresh list_targets and use the new targetRef"
         }
     }
 }
@@ -301,7 +305,8 @@ enum DriverTargets {
         var seen: [String: Int] = [:]
         return ordered.map { draft in
             var name = draft.base
-            if counts[draft.base, default: 0] > 1 {
+            let isAmbiguous = counts[draft.base, default: 0] > 1
+            if isAmbiguous {
                 seen[draft.base, default: 0] += 1
                 name += "#\(seen[draft.base]!)"
             }
@@ -310,7 +315,7 @@ enum DriverTargets {
                 draft.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
             }?.text : nil
             return DriverTarget(name: name, surface: draft.surface, role: draft.role, label: draft.label,
-                                frame: draft.frame, node: draft.node, host: draft.host, keyHint: keyHint)
+                                frame: draft.frame, node: draft.node, host: draft.host, keyHint: keyHint, isAmbiguous: isAmbiguous)
         }
     }
 

@@ -267,27 +267,27 @@ extension DriverTargets {
 
     /// The targets a pointer at their centre lands on, so every listed name is one an action can use.
     static func listed(_ scan: Scan, in window: NSWindow) -> [DriverTarget] {
-        scan.targets.filter { (try? reachable($0, scan: scan, in: window)) != nil }
+        scan.targets.filter { (try? checkReachable($0, scan: scan, in: window)) != nil }
     }
 
     /// The target `name` names, once a pointer at its centre is known to land on it.
     static func aim(_ name: String, scan: Scan, in window: NSWindow) throws -> DriverTarget {
         let target = try find(name, in: scan.targets)
-        try reachable(target, scan: scan, in: window)
+        try checkReachable(target, scan: scan, in: window)
         return target
     }
 
     /// Why a pointer at the target's centre would not land on it, or nil when it would.
     static func problem(_ target: DriverTarget, scan: Scan, in window: NSWindow) -> String? {
         do {
-            try reachable(target, scan: scan, in: window)
+            try checkReachable(target, scan: scan, in: window)
             return nil
         } catch {
             return String(describing: error)
         }
     }
 
-    private static func reachable(_ target: DriverTarget, scan: Scan, in window: NSWindow) throws {
+    static func checkReachable(_ target: DriverTarget, scan: Scan, in window: NSWindow) throws {
         let hit = DriverAccessibility.hit(target.center, in: window, tree: scan.tree)
         try checkReachable(target, hit: hit, nodes: scan.tree.nodes, targets: scan.targets, bounds: scan.bounds,
                            modals: scan.modals)
