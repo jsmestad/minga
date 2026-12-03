@@ -481,21 +481,28 @@ func (m Model) lastTextLineRank(window protocol.WindowContent) int {
 	if store, ok := m.paintedStore(window.ID); ok && store.complete() {
 		return store.lastTextLineRank()
 	}
-	// A windowed payload carries ordered buffer lines; the last two lines' rows are at its end.
+	// A windowed payload carries ordered buffer lines, so the last line's row and the row that shows the line before it
+	// are at its end. That row is the line's own, or the header of a closed fold that ends on it: the payload covers
+	// the end of the document, so a header followed directly by the last line's row folds every line between them.
 	last := int(window.Geometry.TotalLines) - 1
 	lastIndex, previousIndex := -1, -1
+scan:
 	for index := count - 1; index >= 0; index-- {
 		row, ok := m.windowRow(window, index)
-		if !ok || int(row.BufferLine) < last-1 {
+		if !ok || int(row.BufferLine) > last {
 			break
 		}
 		if row.Kind != protocol.WindowRowNormal && row.Kind != protocol.WindowRowFoldStart {
 			continue
 		}
-		if int(row.BufferLine) == last {
+		switch {
+		case int(row.BufferLine) == last:
 			lastIndex = index
-		} else {
+		case lastIndex >= 0 && (int(row.BufferLine) == last-1 || row.Kind == protocol.WindowRowFoldStart):
 			previousIndex = index
+			break scan
+		default:
+			break scan
 		}
 	}
 	if lastIndex < 0 {

@@ -250,6 +250,35 @@ struct FoldedResidentFixture {
         #expect(try bounds(content).payloadAfter == after)
     }
 
+    @Test("a windowed pane stops on a closed fold's header when the fold ends on the last line of text")
+    func windowedLastTopIsAFoldEndingOnTheLastLineOfText() throws {
+        // Lines 0 to 49, a closed fold over lines 50 to 59 sent as its header row only, then the empty line 60 after the
+        // final newline: 52 rows for 61 lines. The BEAM's last top is the header, which shows line 59.
+        var rows = (0..<50).map { line in
+            GUIVisualRow(kind: .normal, rowId: UInt64(line + 1), bufLine: UInt32(line), contentHash: UInt32(line + 1), text: "line \(line)", spans: [])
+        }
+        rows.append(GUIVisualRow(kind: .foldStart(sourceLines: 10), rowId: 51, bufLine: 50, contentHash: 51, text: "fold 50", spans: []))
+        rows.append(GUIVisualRow(kind: .normal, rowId: 52, bufLine: 60, contentHash: 52, text: "", spans: []))
+        let rect = GUICellRect(row: 0, col: 0, width: 80, height: 10)
+        let geometry = GUIPaneGeometry(
+            windowId: 1, totalRect: rect, contentRect: rect, textRect: rect, gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: 10),
+            clipRect: rect,
+            viewport: GUIViewportSummary(top: 31, left: 0, rows: 10, cols: 80, totalLines: 61, visualRowOffset: 0, totalVisualRows: 52),
+            gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
+        )
+        let scroll = GUIScrollPresentation(
+            windowId: 1, resetRequired: false, anchorTop: 31, anchorLeft: 0, anchorVisualRowOffset: 0,
+            visibleStartLine: 31, visibleEndLine: 61, overscanStartLine: 0, overscanEndLine: 61, contentEpoch: 3, layoutGeneration: 1
+        )
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, contentEpoch: 3, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            rowStoreMode: .windowed, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: .empty
+        )
+        #expect(content.windowedLastTextLineIndex == 50)
+        #expect(try bounds(content).payloadAfter == 50 - 31)
+    }
+
     @Test("a fold at the start puts the first line after it at rank 1")
     func foldAtStartHasNothingBefore() throws {
         let inFold = try bounds(try FoldedResidentFixture.start.content(anchorTop: 0))

@@ -1086,15 +1086,19 @@ public final class GUIWindowContent: Sendable {
 
     /// Payload index of the row that carries the document's last line of text in a windowed store whose rows reach the end of the document, or nil.
     ///
-    /// It applies the rule of `lastTextLineRank` to the payload's explicit buffer lines.
+    /// It applies the rule of `lastTextLineRank` to the payload's explicit buffer lines. The line before an empty last line shows in the nearest row before it that stands for a line: its own row, or the header of a closed fold that ends on it, as `FoldMap.buffer_to_visible/2` decides on the BEAM.
     public var windowedLastTextLineIndex: Int? {
         guard rowStore.mode == .windowed, let totalLines = paneGeometry?.viewport.totalLines, totalLines > 0 else { return nil }
         let lastLine = totalLines - 1
         let lastIndex = rowStore.lowerBound(bufferLine: lastLine)
         guard let last = rowStore.row(at: lastIndex), last.bufLine == lastLine else { return nil }
         guard lastLine > 0, last.text.isEmpty else { return lastIndex }
-        let previous = rowStore.lowerBound(bufferLine: lastLine - 1)
-        return rowStore.row(at: previous)?.bufLine == lastLine - 1 ? previous : lastIndex
+        var index = lastIndex - 1
+        while index >= 0, let row = rowStore.row(at: index) {
+            if row.sourceLineCount > 0 { return row.showsSource(line: lastLine - 1) ? index : lastIndex }
+            index -= 1
+        }
+        return lastIndex
     }
 
     /// Store index of a source anchor in this content's resident store, or nil for a windowed store or an anchor the store cannot place. The row at the index may be hidden.
