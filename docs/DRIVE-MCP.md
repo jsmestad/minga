@@ -65,7 +65,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `capture` | By default, saves and returns the window PNG and detailed JSON. Use `format: "summary"` for presented panes, active buffer, viewport sizes, cursor, scroll position, open windows, and focus. A summary creates no capture files or image and omits visible text. `name` applies only to full captures. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 | `activate` | Activates a native file-panel button, folder, disclosure, or view option from `list_targets.nativeTargets`. Does not send a mouse event. |
-| `select` | Selects a named file in a native Open panel without opening it. |
+| `select` | Replaces the native Open panel selection without opening anything. Pass one exact file name as `target`, or several exact file names as `targets`. |
 | `set_filename` | Sets the filename in a native Save As panel without saving it. |
 
 In a summary, `focus.window` names the window the driver routes keys to. `focus.committedResponder`, when present, is the editor core's last reported responder kind. `focus.control`, when available from AppKit, identifies the current native control separately. An instance's normal transcript records both kinds of capture.

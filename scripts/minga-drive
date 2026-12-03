@@ -862,11 +862,12 @@ def mcp_tools():
             "target": {"type": "string", "description": "Exact native control name returned by list_targets."},
             **SETTLE_SCHEMA,
         }, ["instance", "target"]),
-        tool("select", "Select a file by exact name from list_targets.nativeTargets where action is select. This does not open it. Re-list for the enabled Open button and activate it.", {
+        tool("select", "Replace the native Open panel selection with one file (target) or several (targets). Use exact names from list_targets.nativeTargets where action is select. Re-list for the enabled Open button and activate it to open the selection.", {
             **INSTANCE_SCHEMA,
             "target": {"type": "string", "description": "Exact native file name returned by list_targets."},
+            "targets": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 128, "uniqueItems": True, "description": "Exact native file names, instead of target."},
             **SETTLE_SCHEMA,
-        }, ["instance", "target"]),
+        }, ["instance"]),
         tool("set_filename", "Set the Save As filename field by exact name from list_targets.nativeTargets where action is set_filename. This does not save. Activate the enabled Save button to confirm.", {
             **INSTANCE_SCHEMA,
             "target": {"type": "string", "description": "Exact native filename field name returned by list_targets."},
@@ -1089,7 +1090,7 @@ class McpServer:
         return self.drive(arguments, {"action": "activate", "target": arguments.get("target")})
 
     def tool_select(self, arguments):
-        return self.drive(arguments, {"action": "select", "target": arguments.get("target")})
+        return self.drive(arguments, {"action": "select", **{key: arguments[key] for key in ("target", "targets") if key in arguments}})
 
     def tool_set_filename(self, arguments):
         return self.drive(arguments, {"action": "set_filename", "target": arguments.get("target"), "filename": arguments.get("filename")})

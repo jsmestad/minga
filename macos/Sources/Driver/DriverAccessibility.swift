@@ -216,13 +216,22 @@ enum DriverNativePanel {
         }
     }
 
-    nonisolated static func select(_ control: Control) throws {
-        let query = try queryForAction(control, "select")
-        guard case .file(let url, let list, let row) = control.kind,
-              try query.attribute(control.element, kAXURLAttribute) as? URL == url else {
-            throw Failure.missing(control.name)
+    nonisolated static func select(_ controls: [Control]) throws {
+        guard AXIsProcessTrusted() else { throw Failure.denied }
+        let query = Query()
+        var outline: AXUIElement?
+        var rows: [AXUIElement] = []
+        for control in controls {
+            guard case .file(let url, let list, let row) = control.kind,
+                  outline.map({ CFEqual($0, list) }) ?? true,
+                  try query.attribute(control.element, kAXEnabledAttribute) as? Bool == true,
+                  try query.attribute(control.element, kAXURLAttribute) as? URL == url else {
+                throw Failure.missing(control.name)
+            }
+            outline = list
+            rows.append(row)
         }
-        try query.set(list, kAXSelectedRowsAttribute, [row] as CFArray)
+        if let outline { try query.set(outline, kAXSelectedRowsAttribute, rows as CFArray) }
     }
 
     nonisolated static func setFilename(_ control: Control, filename: String) throws {
