@@ -7,7 +7,7 @@ defmodule MingaEditor.Frontend.Resolve do
   GenServer starts, keeping the GenServer init free of blocking I/O.
   """
 
-  @type backend :: :tui | :gui
+  @type backend :: :tui | :gui | :gtk
 
   @spec renderer_path(backend()) :: String.t()
   def renderer_path(:gui) do
@@ -18,6 +18,7 @@ defmodule MingaEditor.Frontend.Resolve do
   end
 
   def renderer_path(:tui), do: default_renderer_path(:tui)
+  def renderer_path(:gtk), do: default_renderer_path(:gtk)
 
   @spec default_renderer_path(backend()) :: String.t()
   defp default_renderer_path(backend) do
@@ -53,6 +54,7 @@ defmodule MingaEditor.Frontend.Resolve do
   end
 
   defp renderer_binary_name(:gui), do: "Minga"
+  defp renderer_binary_name(:gtk), do: "minga-renderer-gtk"
 
   @spec validate_tui_frontend!() :: :ok
   defp validate_tui_frontend! do
@@ -75,7 +77,7 @@ defmodule MingaEditor.Frontend.Resolve do
     end
   end
 
-  defp find_app_bundle_binary(_binary_name, _tui), do: :not_in_bundle
+  defp find_app_bundle_binary(_binary_name, _backend), do: :not_in_bundle
 
   @spec app_bundle_root() :: {:ok, String.t()} | :not_in_bundle
   defp app_bundle_root do
@@ -100,6 +102,9 @@ defmodule MingaEditor.Frontend.Resolve do
 
   defp dev_fallback_path(:tui),
     do: Path.join([File.cwd!(), "go", "tui", "bin", "minga-renderer-go"])
+
+  defp dev_fallback_path(:gtk),
+    do: Path.join([File.cwd!(), "go", "tui", "gtk4", "minga-renderer-gtk"])
 
   @spec find_xcode_build_product(String.t()) :: String.t()
   defp find_xcode_build_product(product_name) do

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the terminal frontend from the self-contained release embedded in Minga.app.
+# Launch the standalone release, or force the TUI from Minga.app's bundle.
 
 set -eu
 
@@ -57,6 +57,39 @@ release_bin=$(resolve_release_bin) || {
   echo "error: Minga runtime is missing or damaged. Reinstall the package." >&2
   exit 1
 }
+
+unset MINGA_LAUNCH_BACKEND
+if [ "${script_dir##*/}" = launchers ]; then
+  . "$script_dir/frontend.sh"
+  selection=auto
+  case "${1:-}" in
+    +gui) selection=gui; shift ;;
+    --tui|--standalone) selection=tui; shift ;;
+  esac
+  purpose=$(launch_purpose "$@")
+  platform=$(uname -s)
+  if [ "$purpose" = editor ] && [ "$platform" = Darwin ] && [ "$selection" != tui ]; then
+    for mac_launcher in "${MINGA_APP_PATH:+$MINGA_APP_PATH/Contents/Resources/bin/minga}" \
+      "/Applications/Minga.app/Contents/Resources/bin/minga" \
+      "$HOME/Applications/Minga.app/Contents/Resources/bin/minga"; do
+      if [ -x "$mac_launcher" ]; then exec "$mac_launcher" "$@"; fi
+    done
+    if [ "$selection" = gui ]; then
+      echo 'minga: Minga.app not found. Install Minga.app to use +gui.' >&2
+      exit 1
+    fi
+  fi
+  if [ "$purpose" != cli ] && [ "$platform" = Linux ]; then
+    IFS=' ' read -r _erts version < "$script_dir/../releases/start_erl.data" || :
+    if [ "$purpose" = attach ]; then selection=tui; fi
+    frontend=$(linux_frontend "$selection" "$script_dir/../lib/minga-$version/priv/minga-renderer-gtk" \
+      "Install the minga-gtk package for Minga $version.")
+    if [ "$frontend" = gtk ]; then export MINGA_LAUNCH_BACKEND=gtk; fi
+  elif [ "$purpose" = editor ] && [ "$selection" = gui ]; then
+    echo 'minga: +gui is supported on macOS and graphical Linux.' >&2
+    exit 1
+  fi
+fi
 
 start_editor=1
 expects_value=""
@@ -122,7 +155,7 @@ export MINGA_STANDALONE_EDITOR=$start_editor
 export RELEASE_DISTRIBUTION=none
 
 unset MINGA_BOOT_PROGRESS
-if [ "$start_editor" = 1 ] && [ -t 2 ]; then
+if [ "$start_editor" = 1 ] && [ -z "${MINGA_LAUNCH_BACKEND:-}" ] && [ -t 2 ]; then
   export MINGA_BOOT_PROGRESS=terminal
 fi
 

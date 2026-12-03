@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Repackage a qualified Ubuntu 24.04 TUI archive as Debian and RPM packages.
+"""Repackage a qualified Ubuntu 24.04 archive as Debian and RPM packages.
 
-Both packages are a pure function of the archive bytes: every file time is set
-to the release's own build time, so a rebuild from the same archive reproduces
-the same package bytes. The publisher relies on that to prove it uploads the
-packages that were installed and tested.
+Package file times come from the release's own build time, so packaging the
+same qualified native inputs reproduces the same bytes. The publisher relies
+on that for the core packages it rebuilds after install testing.
 """
 
 import argparse
@@ -30,6 +29,7 @@ CHECKER = Path(__file__).resolve().with_name("check-release-contents")
 LICENSE = CHECKER.parent.parent / "LICENSE"
 # Desktop launcher entry and its icon, shared with the Arch PKGBUILD.
 DESKTOP_ENTRY = CHECKER.parent.parent / "packaging/linux/minga.desktop"
+GTK_DESKTOP_ENTRY = DESKTOP_ENTRY.with_name("minga-gtk.desktop")
 ICON = CHECKER.parent.parent / "packaging/linux/minga.png"
 DESKTOP_PATH = "usr/share/applications/minga.desktop"
 ICON_PATH = "usr/share/icons/hicolor/512x512/apps/minga.png"
@@ -48,6 +48,17 @@ Maintainer: Minga contributors <16150+jsmestad@users.noreply.github.com>
 Depends: libc6 (>= 2.39)
 Homepage: {homepage}
 Description: {summary}
+"""
+
+GTK_CONTROL = """Package: minga-gtk
+Version: {version}
+Architecture: {arch}
+Section: editors
+Priority: optional
+Maintainer: Minga contributors <16150+jsmestad@users.noreply.github.com>
+Depends: minga (= {version}), libgtk-4-1 (>= 4.14), {runtime}
+Homepage: {homepage}
+Description: Minga modal editor (GTK4 interface)
 """
 
 # The payload is prebuilt and already qualified: no stripping, debug packages,
@@ -148,14 +159,17 @@ def unpack_release(source, destination):
         raise ValueError("Archive is missing the minga root directory")
 
 
-def stage_tree(source, release_version, checker_target, root):
+def stage_tree(source, release_version, checker_target, root, gtk_renderer=None):
     """Lay out the installed file tree and return the release build time."""
     private = root / "usr/lib"
     private.mkdir(parents=True)
     unpack_release(source, private)
     release = private / "minga"
     # The checker reports on stdout; keep stdout for the package paths alone.
-    subprocess.run([sys.executable, CHECKER, release, "--target", checker_target], check=True, stdout=sys.stderr)
+    command = [sys.executable, CHECKER, release, "--target", checker_target]
+    if gtk_renderer is not None:
+        command += ["--gtk-renderer", gtk_renderer]
+    subprocess.run(command, check=True, stdout=sys.stderr)
     start_erl = release / "releases/start_erl.data"
     _, archive_version = start_erl.read_text().split()
     if archive_version != release_version:
@@ -194,10 +208,49 @@ def build_deb(tree, version, arch, epoch, destination):
         control.mkdir()
         (control / "control").write_text(
             CONTROL.format(version=version, arch=arch, homepage=HOMEPAGE, summary=SUMMARY), encoding="utf-8")
-        set_times(package, epoch)
-        environment = {**os.environ, "SOURCE_DATE_EPOCH": str(epoch)}
-        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", package, destination],
-                       check=True, env=environment, stdout=subprocess.DEVNULL)
+        pack_deb(package, epoch, destination)
+
+
+def pack_deb(tree, epoch, destination):
+    set_times(tree, epoch)
+    environment = {**os.environ, "SOURCE_DATE_EPOCH": str(epoch)}
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", tree, destination],
+                   check=True, env=environment, stdout=subprocess.DEVNULL)
+
+
+def build_gtk_deb(renderer, release_version, version, arch, epoch, destination):
+    if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != arch:
+        raise ValueError(f"GTK4 companion must be built on native Debian architecture {arch}")
+    with tempfile.TemporaryDirectory(prefix="minga-gtk-deb-") as temporary:
+        root = Path(temporary)
+        tree = root / "package"
+        priv = tree / f"usr/lib/minga/lib/minga-{release_version}/priv"
+        priv.mkdir(parents=True)
+        binary = priv / "minga-renderer-gtk"
+        shutil.copyfile(renderer, binary)
+        binary.chmod(0o755)
+        desktop = tree / "usr/share/applications/minga-gtk.desktop"
+        desktop.parent.mkdir(parents=True)
+        copyfile(GTK_DESKTOP_ENTRY, desktop)
+        copyright_file = tree / "usr/share/doc/minga-gtk/copyright"
+        copyright_file.parent.mkdir(parents=True)
+        copyfile(LICENSE, copyright_file)
+
+        # Resolve direct cgo dependencies against the same native Ubuntu runtime
+        # used to link the renderer. Do not add them to the terminal package.
+        debian = root / "debian"
+        debian.mkdir()
+        (debian / "control").write_text("Source: minga-gtk\n\nPackage: minga-gtk\nArchitecture: any\n")
+        dependencies = subprocess.check_output(
+            ["dpkg-shlibdeps", "-O", "-e", binary], cwd=root, text=True).strip()
+        key, separator, runtime = dependencies.partition("=")
+        if key != "shlibs:Depends" or not separator or not runtime:
+            raise ValueError(f"Could not resolve GTK4 renderer library dependencies: {dependencies!r}")
+        control = tree / "DEBIAN"
+        control.mkdir()
+        (control / "control").write_text(
+            GTK_CONTROL.format(version=version, arch=arch, homepage=HOMEPAGE, runtime=runtime), encoding="utf-8")
+        pack_deb(tree, epoch, destination)
 
 
 def build_rpm(tree, version, arch, epoch, destination):
@@ -215,25 +268,36 @@ def build_rpm(tree, version, arch, epoch, destination):
         (top / "out/minga.rpm").replace(destination)
 
 
-def build(source, release_version, arch, output):
+def build(source, release_version, arch, output, gtk_renderer=None, deb_only=False):
     version = package_version(release_version)
     deb_arch, rpm_arch, checker_target = TARGETS[arch]
     # Make staging directories accessible after installation regardless of the
     # caller's umask. TemporaryDirectory itself stays private.
     os.umask(0o022)
-    finals = (output / f"minga_{release_version}_{deb_arch}.deb",
-              output / f"minga-{release_version}.{rpm_arch}.rpm")
+    deb = f"minga_{release_version}_{deb_arch}.deb"
+    rpm = f"minga-{release_version}.{rpm_arch}.rpm"
+    gtk = f"minga-gtk_{release_version}_{deb_arch}.deb"
+    names = [deb]
+    if not deb_only:
+        names.append(rpm)
+    if gtk_renderer is not None:
+        names.append(gtk)
+    finals = [output / name for name in names]
     with tempfile.TemporaryDirectory(prefix="minga-packages-") as temporary:
         tree = Path(temporary) / "tree"
-        epoch = stage_tree(source, release_version, checker_target, tree)
+        epoch = stage_tree(source, release_version, checker_target, tree, gtk_renderer)
         set_times(tree, epoch)
         output.mkdir(parents=True, exist_ok=True)
         # Publish only completed packages, keeping any previous output intact on failure.
         with tempfile.TemporaryDirectory(prefix=".minga-packages-", dir=output) as build_dir:
-            staged = [Path(build_dir) / final.name for final in finals]
-            build_deb(tree, version, deb_arch, epoch, staged[0])
-            build_rpm(tree, version, rpm_arch, epoch, staged[1])
-            for path, final in zip(staged, finals):
+            staged = Path(build_dir)
+            build_deb(tree, version, deb_arch, epoch, staged / deb)
+            if not deb_only:
+                build_rpm(tree, version, rpm_arch, epoch, staged / rpm)
+            if gtk_renderer is not None:
+                build_gtk_deb(gtk_renderer, release_version, version, deb_arch, epoch, staged / gtk)
+            for final in finals:
+                path = staged / final.name
                 path.replace(final)
     return finals
 
@@ -244,9 +308,11 @@ def main():
     parser.add_argument("--version", required=True, help="the version in the release metadata")
     parser.add_argument("--arch", required=True, choices=TARGETS, help="release target architecture")
     parser.add_argument("--output", type=Path, required=True, help="output directory")
+    parser.add_argument("--gtk-renderer", type=Path, help="also package this native GTK4 renderer as a companion .deb")
+    parser.add_argument("--deb-only", action="store_true", help="skip making the terminal RPM")
     args = parser.parse_args()
     try:
-        for path in build(args.archive, args.version, args.arch, args.output):
+        for path in build(args.archive, args.version, args.arch, args.output, args.gtk_renderer, args.deb_only):
             print(path)
     except (OSError, ValueError, EOFError, OverflowError, tarfile.TarError,
             zlib.error, subprocess.CalledProcessError) as error:

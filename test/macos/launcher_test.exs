@@ -548,6 +548,12 @@ defmodule Minga.MacOSLauncherTest do
 
     launcher = Path.join(root, "launchers/minga")
     File.cp!(@tui_wrapper, launcher)
+
+    File.cp!(
+      Path.expand("../../bin/lib/frontend.sh", __DIR__),
+      Path.join(root, "launchers/frontend.sh")
+    )
+
     File.chmod!(launcher, 0o755)
     installed = Path.join(ctx.root, "minga-tui")
     File.ln_s!(launcher, installed)

@@ -120,6 +120,7 @@ sudo pacman -Syu minga</code></pre>
 curl -fsSL https://packages.mingacode.dev/minga.asc | sudo tee /etc/apt/keyrings/minga.asc &gt; /dev/null
 curl -fsSL https://packages.mingacode.dev/apt/minga.sources | sudo tee /etc/apt/sources.list.d/minga.sources &gt; /dev/null
 sudo apt update &amp;&amp; sudo apt install minga</code></pre>
+              <p>For a desktop window on Ubuntu or Debian, install <code>sudo apt install minga-gtk</code>. Open Minga from your app menu or run <code>minga</code> on Wayland or X11. Use <code>minga --tui</code> to stay in the terminal.</p>
             </div>
 
             <div class="code-tab-panel" role="tabpanel" id="panel-gs-rpm" aria-labelledby="tab-gs-rpm" data-copy-id="gs-rpm">
@@ -135,7 +136,7 @@ cd minga
 mise install          # or: asdf install
 mix deps.get
 mix compile &amp;&amp; make native.support
-bin/minga             # builds and starts terminal client</code></pre>
+bin/minga --tui        # builds and starts the terminal client</code></pre>
             </div>
           </div>
 
@@ -147,14 +148,14 @@ bin/minga             # builds and starts terminal client</code></pre>
             </ul>
           </div>
 
-          <p class="start-note">Each package includes its own runtime and updates through your package manager. Linux packages are signed with the key <code>2C5D 2396 B82C 1278 D459 6A09 6571 1C0C 3853 857B</code>. On Fedora, <code>dnf</code> asks you to confirm that key on first install: check that it shows this fingerprint before you accept.</p>
+          <p class="start-note">The core package includes its own runtime and updates through your package manager. Linux packages are signed with the key <code>2C5D 2396 B82C 1278 D459 6A09 6571 1C0C 3853 857B</code>. On Fedora, <code>dnf</code> asks you to confirm that key on first install: check that it shows this fingerprint before you accept.</p>
 
           <details class="essay-details">
             <summary>Direct downloads, upgrades and building from source</summary>
             <div class="essay-details-body">
               <p><strong>Without adding a repository.</strong> Download a standalone <code>.deb</code> or <code>.rpm</code> from <a href="https://github.com/getminga/minga/releases">GitHub Releases</a> and install it with <code>sudo apt install ./minga_*.deb</code> or <code>sudo dnf install ./minga-*.rpm</code>. Linux packages need x86_64 or ARM64 and glibc 2.39 or newer.</p>
               <p><strong>Upgrades.</strong> Upgrade Homebrew installs with <code>brew upgrade minga</code> or <code>brew upgrade --cask minga-mac</code>. Linux repository installs update with your normal system upgrades.</p>
-              <p><strong>From source.</strong> Source builds use the toolchains pinned in <code>.tool-versions</code> (Erlang, Elixir, Go, Zig; prefer <code>mise</code>). From the checkout, <code>bin/minga</code> starts the terminal client and takes the same arguments as <code>minga</code>. <code>bin/minga-mac</code> builds the macOS app and also requires Xcode.</p>
+              <p><strong>From source.</strong> Source builds use the toolchains pinned in <code>.tool-versions</code> (Erlang, Elixir, Go, Zig; prefer <code>mise</code>). On Linux, build the GUI with <code>make native.gtk</code> after installing GTK 4.14+ and GObject Introspection development packages. Then run <code>bin/minga</code> in your graphical session. On macOS, the source GUI build needs Xcode.</p>
             </div>
           </details>
         </section>

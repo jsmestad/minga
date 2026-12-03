@@ -38,7 +38,7 @@ defmodule MingaEditor.Frontend.Manager do
   alias MingaEditor.Frontend.TerminalOverrides
 
   @typedoc "Renderer backend."
-  @type backend :: :tui | :gui
+  @type backend :: MingaEditor.Frontend.Resolve.backend()
 
   @typedoc "Non-suspending frontend transport admission result."
   @type admission :: :accepted | :unwritable
@@ -175,8 +175,8 @@ defmodule MingaEditor.Frontend.Manager do
   def init(opts) do
     StartupTimer.mark(:frontend_port_spawn)
 
-    # Trap exits so supervisor shutdown runs terminate/2, which waits for a
-    # spawned renderer to restore the terminal before the VM can exit.
+    # Trap exits so supervisor shutdown runs terminate/2, which asks the
+    # spawned renderer to exit before the VM does.
     Process.flag(:trap_exit, true)
 
     # Port.Manager sends large binary render commands every frame.

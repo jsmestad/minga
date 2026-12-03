@@ -42,6 +42,7 @@ class BuildTuiPackagesTest(unittest.TestCase):
         self.put("erts-17.1.1/bin/beam.smp", native, mode=0o755)
         self.put("lib/exqlite-0.27/priv/sqlite3_nif.so", native)
         self.put("launchers/minga", LAUNCHER.read_bytes(), mode=0o755)
+        self.put("launchers/frontend.sh", (REPO / "bin/lib/frontend.sh").read_bytes())
         self.put("bin/minga", b"#!/bin/sh\nprintf 'fixture release received %s\\n' \"$1\"\n", mode=0o755)
         self.put("releases/start_erl.data", f"17.1.1 {version}\n".encode())
         self.put(f"releases/{version}/start.boot")
@@ -57,11 +58,11 @@ class BuildTuiPackagesTest(unittest.TestCase):
             for member in extra:
                 archive.addfile(member, io.BytesIO(b""))
 
-    def build(self, arch="x86_64", version="0.1.0", failure=None, output=None):
+    def build(self, arch="x86_64", version="0.1.0", failure=None, output=None, extra=()):
         output = output or self.output
         result = subprocess.run(
             [sys.executable, SCRIPT, self.archive, "--version", version,
-             "--arch", arch, "--output", output],
+             "--arch", arch, "--output", output, *extra],
             capture_output=True, text=True, timeout=120, umask=0o077,
         )
         if failure:
@@ -162,13 +163,15 @@ class BuildTuiPackagesTest(unittest.TestCase):
                 self.assertEqual(one.read_bytes(), two.read_bytes())
 
     @unittest.skipUnless(shutil.which("desktop-file-validate"), "desktop-file-validate is required")
-    def test_desktop_entry_is_valid_and_opens_minga_in_a_terminal(self):
-        entry = REPO / "packaging/linux/minga.desktop"
-        subprocess.run(["desktop-file-validate", entry], check=True)
-        fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
-        self.assertEqual((fields["Exec"], fields["Icon"], fields["Terminal"]), ("minga %f", "minga", "true"))
-        # Freedesktop MIME types for source code, scripts, JSON and Markdown are subclasses of text/plain.
-        self.assertEqual(fields["MimeType"], "text/plain;")
+    def test_desktop_entries_request_their_frontends(self):
+        for name, command, terminal in (("minga", "minga --tui %f", "true"),
+                                        ("minga-gtk", "minga +gui %f", "false")):
+            with self.subTest(name=name):
+                entry = REPO / "packaging/linux" / (name + ".desktop")
+                subprocess.run(["desktop-file-validate", entry], check=True)
+                fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
+                self.assertEqual((fields["Exec"], fields["Icon"], fields["Terminal"]), (command, "minga", terminal))
+                self.assertEqual(fields["MimeType"], "text/plain;")
 
     def test_rejects_wrong_version_architecture_and_damaged_release(self):
         self.make_fixture("x86_64")
@@ -180,6 +183,14 @@ class BuildTuiPackagesTest(unittest.TestCase):
         (self.release / "launchers/minga").chmod(0o644)
         self.pack()
         self.build(failure="Packaged executable is not executable")
+
+    def test_rejects_wrong_architecture_gtk_companion(self):
+        self.make_fixture("x86_64")
+        self.pack()
+        renderer = self.root / "minga-renderer-gtk"
+        renderer.write_bytes(header("linux_aarch64"))
+        renderer.chmod(0o755)
+        self.build(extra=("--gtk-renderer", renderer), failure="GTK4 renderer must be a native linux_x86_64")
 
     def test_rejects_unsafe_archive_paths_and_member_types(self):
         self.make_fixture("x86_64")

@@ -125,6 +125,7 @@ Usage: minga [options] [file|directory]
 Options:
   -h, --help             Show this help message
   -v, --version          Show version
+  +gui                   Open in Minga.app (the default)
   --tui, --standalone    Run the standalone terminal UI instead of Minga.app
   --editor               Open files in the traditional editor view
   --minimal              Editor-only startup (recommended for GIT_EDITOR)
@@ -213,7 +214,7 @@ for arg in "$@"; do
     --config|--debug-log|-D|--name|--sname|--cookie-file|--host|--port)
       expects_value=true
       ;;
-    --editor|--no-context|--minimal|--safe|-Q|--wait|-h|--help|-v|--version)
+    +gui|--editor|--no-context|--minimal|--safe|-Q|--wait|-h|--help|-v|--version)
       ;;
     -* )
       ;;
@@ -240,7 +241,7 @@ if $force_standalone || $terminal_only; then
   standalone_args=()
   after_double_dash=false
   for arg in "$@"; do
-    if ! $after_double_dash && { [ "$arg" = "--tui" ] || [ "$arg" = "--standalone" ]; }; then
+    if ! $after_double_dash && { [ "$arg" = "--tui" ] || [ "$arg" = "--standalone" ] || [ "$arg" = "+gui" ]; }; then
       continue
     fi
     standalone_args+=("$arg")
@@ -281,6 +282,7 @@ request_editor=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    +gui) shift ;;
     -h|--help)
       show_help
       exit 0

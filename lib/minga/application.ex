@@ -79,7 +79,7 @@ defmodule Minga.Application do
       │   └── MingaAgent.ArtifactStores.StoreSupervisor
       └── Minga.SystemObserver               (always-on process observer)
 
-  The standalone TUI launcher processes CLI arguments after the supervision tree is up.
+  The standalone launcher processes CLI arguments after the supervision tree is up.
   """
 
   use Application
@@ -335,7 +335,7 @@ defmodule Minga.Application do
 
   # How this VM was started decides what a start without a file or folder opens.
   # A source launcher records its launch before the application starts, and that record stands.
-  # The standalone terminal release is a terminal command. Otherwise the app started the VM: no directory was chosen.
+  # The standalone release uses the caller's directory. Otherwise the app started the VM with no directory.
   @spec boot_launch() :: Minga.CLI.launch()
   defp boot_launch do
     case Application.get_env(:minga, :cli_launch) do

@@ -190,6 +190,20 @@ scripts/smoke-linux-packages "$smoke" 0.1.0
 
 Before release approval, also install and remove the ARM64 `.deb` and `.rpm` on clean ARM64 hosts. Test the generated formula on Apple Silicon against the exact asset it names. Do not update the tap or the AUR until those assets are available and their SHA-256 hashes match the recipes.
 
+### Prepare the Linux GTK4 companion
+
+The `minga-gtk` Debian package adds a native desktop window without changing the `minga` command or the core runtime. Build it from the same source as the core on Ubuntu 24.04, natively on each target architecture. Install `libgtk-4-dev`, `libgirepository1.0-dev`, `pkg-config`, and `dpkg-dev` first. For amd64:
+
+```bash
+make native.gtk
+scripts/build-tui-packages "$assets/minga_linux_x86_64.tar.gz" \
+  --version 0.1.0 --arch x86_64 --output "$assets" \
+  --gtk-renderer "$PWD/priv/minga-renderer-gtk" --deb-only
+scripts/smoke-linux-gtk-package "$assets" 0.1.0 amd64
+```
+
+On ARM64, use the `minga_linux_aarch64.tar.gz` input and `--arch aarch64`, then pass `arm64` to the smoke script. The smoke script installs the exact matching packages in Ubuntu, checks that the core alone does not install GTK, and uses the installed `minga` to edit and save a file in an X11 window. It does not replace Wayland, IME, accessibility, or agent-workflow qualification.
+
 ## Running the standalone TUI
 
 Extract an archive into an empty directory and run its launcher. Keep the release directory intact when adding the launcher to `PATH`.

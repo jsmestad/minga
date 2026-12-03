@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Minga
+Name=Minga (Terminal)
 GenericName=Text Editor
 Comment=Modal code editor with built-in AI agents
-Exec=minga %f
+Exec=minga --tui %f
 Icon=minga
 Terminal=true
 Categories=Development;TextEditor;Utility;

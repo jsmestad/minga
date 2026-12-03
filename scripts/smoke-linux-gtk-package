@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Install the exact core and companion .deb files on a clean native Ubuntu.
+set -euo pipefail
+
+if [[ $# -ne 3 ]]; then
+  echo "usage: $0 PACKAGE_DIRECTORY VERSION DEBIAN_ARCH" >&2
+  exit 2
+fi
+packages=$(cd "$1" && pwd)
+version=$2
+arch=$3
+
+docker run --rm --platform "linux/$arch" -v "$packages:/packages:ro" \
+  -e VERSION="$version" -e ARCH="$arch" ubuntu:24.04 bash -euo pipefail -c '
+  export DEBIAN_FRONTEND=noninteractive
+  export HOME=$(mktemp -d)
+  export TMPDIR="$HOME/tmp"
+  export XDG_RUNTIME_DIR="$HOME/runtime"
+  export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
+  export XDG_CACHE_HOME="$HOME/cache" XDG_STATE_HOME="$HOME/state"
+  install -d -m 700 "$XDG_RUNTIME_DIR" "$TMPDIR"
+  cd "$HOME"
+  test "$(dpkg --print-architecture)" = "$ARCH"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends "/packages/minga_${VERSION}_${ARCH}.deb" >/dev/null
+  test "$(minga --version)" = "minga $VERSION"
+  if dpkg-query -W -f="\${db:Status-Status}" libgtk-4-1 2>/dev/null | grep -Fxq installed; then
+    echo "Terminal package unexpectedly installed GTK4" >&2
+    exit 1
+  fi
+  if DISPLAY=:12345 minga +gui > missing.log 2>&1; then
+    echo "Terminal-only install accepted +gui" >&2
+    exit 1
+  fi
+  grep -F "GTK4 renderer not installed" missing.log
+  test "$(DISPLAY=:12345 minga +gui --version)" = "minga $VERSION"
+
+  apt-get install -y -qq --no-install-recommends "/packages/minga-gtk_${VERSION}_${ARCH}.deb" \
+    xvfb xauth xdotool fonts-dejavu-core desktop-file-utils >/dev/null
+  test "$(dpkg-query -W -f="\${Version}" minga-gtk)" = "$(dpkg-query -W -f="\${Version}" minga)"
+  desktop-file-validate /usr/share/applications/minga-gtk.desktop
+  grep -Fx "Exec=minga +gui %f" /usr/share/applications/minga-gtk.desktop
+  grep -Fx "Terminal=false" /usr/share/applications/minga-gtk.desktop
+  if env -u DISPLAY -u WAYLAND_DISPLAY minga +gui > no-environment.log 2>&1; then
+    echo "Explicit GUI launch accepted a missing display" >&2
+    exit 1
+  fi
+  grep -F "requires a Wayland or X11 display" no-environment.log
+  status=0
+  timeout 15 env -u WAYLAND_DISPLAY DISPLAY=:12345 GDK_BACKEND=x11 minga +gui --minimal --safe > no-display.log 2>&1 || status=$?
+  test "$status" = 1
+  grep -Fi "could not open a display" no-display.log
+
+  # No controlling terminal. The ordinary installed command must use GTK,
+  # the keys must reach the real editor, and :wq must close both processes.
+  printf "original\n" > "review draft.txt"
+  export GDK_BACKEND=x11 MINGA_STARTUP_TIMER=1
+  timeout 25 xvfb-run -a bash -euo pipefail -c '\''
+    minga --minimal --safe --editor "review draft.txt" > editor.log 2>&1 &
+    editor=$!
+    trap "kill $editor 2>/dev/null || true; test ! -f editor.log || cat editor.log" EXIT
+    window=$(xdotool search --sync --onlyvisible --name ".+" | head -n 1)
+    until grep -Fq first_render_dispatched "$TMPDIR/minga-startup-timer.txt" 2>/dev/null; do
+      kill -0 "$editor"
+      sleep 0.05
+    done
+    xdotool windowfocus --sync "$window"
+    xdotool key --clearmodifiers i
+    xdotool type "installed GTK "
+    xdotool key Escape colon w q Return
+    wait "$editor"
+  '\''
+  printf "installed GTK original\n" | cmp - "review draft.txt"
+  apt-get remove -y -qq minga-gtk >/dev/null
+  test ! -e "/usr/lib/minga/lib/minga-${VERSION}/priv/minga-renderer-gtk"
+  test "$(minga --version)" = "minga $VERSION"
+'

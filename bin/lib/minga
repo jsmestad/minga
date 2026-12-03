@@ -12,31 +12,55 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$PROJECT_DIR/bin/lib/source-cli.sh"
+source "$PROJECT_DIR/bin/lib/frontend.sh"
 
-if [ "${1:-}" = "+gui" ]; then
-  shift
+selection=auto
+case "${1:-}" in
+  +gui) selection=gui; shift ;;
+  --tui|--standalone) selection=tui; shift ;;
+esac
+
+purpose=$(launch_purpose "$@")
+platform=$(uname -s)
+if [ "$purpose" = editor ] && [ "$selection" != tui ] && [ "$platform" = Darwin ]; then
   exec "$PROJECT_DIR/bin/lib/minga-mac" "$@"
 fi
 
 enter_source_tree
 
-if terminal_only "$@"; then
+unset MINGA_LAUNCH_BACKEND
+if [ "$purpose" = cli ]; then
   exec mix minga -- "$@"
 fi
 
-if [ -z "${MINGA_TTY:-}" ] && command -v tty >/dev/null 2>&1; then
+build_task=native.build.tui
+if [ "$platform" = Linux ]; then
+  if [ "$purpose" = attach ]; then selection=tui; fi
+  renderer="$PROJECT_DIR/priv/minga-renderer-gtk"
+  if [ ! -x "$renderer" ]; then renderer="$PROJECT_DIR/go/tui/gtk4/minga-renderer-gtk"; fi
+  frontend=$(linux_frontend "$selection" "$renderer" 'Run `make native.gtk` from the source tree.')
+  if [ "$frontend" = gtk ]; then
+    export MINGA_LAUNCH_BACKEND=gtk
+    build_task=native.build.support
+  fi
+elif [ "$selection" = gui ] && [ "$purpose" = editor ]; then
+  printf 'minga: +gui is supported on macOS and graphical Linux.\n' >&2
+  exit 1
+fi
+
+if [ "$build_task" = native.build.tui ] && [ -z "${MINGA_TTY:-}" ] && command -v tty >/dev/null 2>&1; then
   DETECTED_TTY="$(tty 2>/dev/null || true)"
   if [ -n "$DETECTED_TTY" ] && [ "$DETECTED_TTY" != "not a tty" ]; then
     export MINGA_TTY="$DETECTED_TTY"
   fi
 fi
 
-if [ -t 2 ]; then
+if [ "$build_task" = native.build.tui ] && [ -t 2 ]; then
   export MINGA_BOOT_PROGRESS=terminal
 fi
 
 if [ "${MINGA_SKIP_NATIVE_LAUNCH_BUILD:-}" != "1" ]; then
-  (cd "$PROJECT_DIR" && mix native.build.tui)
+  mix "$build_task"
 fi
 
 # Editor-tuned VM flags, shared with bin/minga-dev (see rel/vm.args.eex).
@@ -55,7 +79,7 @@ should_redirect_stdio() {
   while [ "$i" -lt "${#args[@]}" ]; do
     local arg="${args[$i]}"
     case "$arg" in
-      +gui|--headless|--minimal|--safe|-Q|--editor|--help|-h|--version|-v)
+      --minimal|--safe|-Q|--editor)
         return 1
         ;;
       --config|--debug-log|-D|--name|--sname|--cookie-file|--host|--port)
@@ -82,7 +106,7 @@ should_redirect_stdio() {
   return 0
 }
 
-if should_redirect_stdio "$@"; then
+if [ "$build_task" = native.build.tui ] && should_redirect_stdio "$@"; then
   LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/minga"
   mkdir -p "$LOG_DIR"
 

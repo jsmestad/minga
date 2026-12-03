@@ -60,7 +60,7 @@ defmodule Minga.SourceLauncherTest do
 
   test "Mix runs in the source tree, and the caller's directory and arguments travel with it",
        context do
-    assert {"", 0} = run_launcher(context, ["notes/today.md"])
+    assert {"", 0} = run_launcher(context, ["--tui", "notes/today.md"])
 
     {:ok, source_tree} = Minga.Project.Root.canonical_path(@source_tree)
     {:ok, workspace} = Minga.Project.Root.canonical_path(context.workspace)
@@ -76,7 +76,7 @@ defmodule Minga.SourceLauncherTest do
 
   test "a start that fails says so on the terminal, with the end of the log", context do
     {output, status} =
-      run_launcher(context, ["notes/today.md"], [
+      run_launcher(context, ["--tui", "notes/today.md"], [
         {"MINGA_TEST_MIX_STATUS", "3"},
         {"MINGA_TEST_MIX_SAYS", "could not start"}
       ])
@@ -87,7 +87,8 @@ defmodule Minga.SourceLauncherTest do
   end
 
   test "a start that succeeds prints nothing: the editor owns the terminal", context do
-    assert {"", 0} = run_launcher(context, [], [{"MINGA_TEST_MIX_SAYS", "drawn by the editor"}])
+    assert {"", 0} =
+             run_launcher(context, ["--tui"], [{"MINGA_TEST_MIX_SAYS", "drawn by the editor"}])
 
     log = File.read!(Path.join([context.root, "data", "minga", "minga.log"]))
     assert log =~ "output of the editor: drawn by the editor"

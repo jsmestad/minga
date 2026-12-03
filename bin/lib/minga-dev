@@ -9,7 +9,8 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$PROJECT_DIR/bin/lib/source-cli.sh"
-if terminal_only "$@"; then
+source "$PROJECT_DIR/bin/lib/frontend.sh"
+if [ "$(launch_purpose "$@")" = cli ]; then
   exec mix minga -- "$@"
 fi
 cd "$PROJECT_DIR"

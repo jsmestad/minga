@@ -1163,6 +1163,8 @@ defmodule Minga.CLI do
     Options:
       -h, --help             Show this help message
       -v, --version          Show version
+      +gui                   Require the platform's native GUI (pass first)
+      --tui                  Use the terminal interface (pass first)
       --config <path>        Use a custom config file instead of the default
       -D, --debug-log <path> Append *Messages* and *Warnings* entries to a crash-safe log
       --minimal              Minimal mode: editor-only, no services/agent (for GIT_EDITOR use)

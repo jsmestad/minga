@@ -154,7 +154,11 @@ jobs:
               "mix/release_erts.ex",
               "mix/tasks/release.tui.ex",
               "rel/**",
-              "macos/Resources/bin/minga-tui",
+              "bin/lib/**",
+              "bin/minga*",
+              "scripts/dev_profile.py",
+              "go/tui/gtk4/**",
+              "macos/Resources/bin/minga*",
               "test/scripts/release_erts_producer_test.py",
               "test/scripts/release_contents_test.py",
               "test/scripts/release_candidate_test.py",
@@ -167,6 +171,8 @@ jobs:
               "packaging/linux/**",
               "test/scripts/render_aur_pkgbuild_test.py",
               "scripts/smoke-linux-packages",
+              "scripts/smoke-linux-gtk-package",
+              "test/scripts/frontend_launcher_test.py",
               "scripts/linux-packaging-toolchain",
               "scripts/build-package-repos",
               "scripts/test-package-repos",
@@ -850,6 +856,7 @@ jobs:
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio desktop-file-utils
           python3 -B test/scripts/build_tui_packages_test.py
+          python3 -B test/scripts/frontend_launcher_test.py
       - name: Build signed package repositories and install from them
         if: runner.arch == 'X64'
         run: test/scripts/package_repos_e2e.sh

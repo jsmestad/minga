@@ -158,13 +158,16 @@ def measure_pair(launcher, out, seconds, record_sample):
         project.mkdir()
         fixture = project / "agent-open.txt"
         fixture.write_text(READY_TEXT + "\n", encoding="utf-8")
+        # Standalone archives with GUI dispatch need an explicit terminal request.
+        # Older archives and the app's minga-tui already force the terminal.
+        selection = ["--tui"] if (launcher.parent / "frontend.sh").is_file() else []
         with (out / "terminal.ansi").open("wb") as trace:
             pid, terminal = pty.fork()
             if pid == 0:
                 try:
                     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
                     os.chdir(project)
-                    os.execve(launcher, [str(launcher), "--safe", "--editor", str(fixture)], env)
+                    os.execve(launcher, [str(launcher), *selection, "--safe", "--editor", str(fixture)], env)
                 except OSError as error:
                     os.write(2, f"Could not launch shipping Minga: {error}\n".encode())
                     os._exit(127)

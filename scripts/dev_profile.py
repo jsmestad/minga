@@ -18,6 +18,8 @@ PROFILE = CONTROL / "profile"
 LAUNCHERS = {"minga", "minga-dev", "minga-mac"}
 INHERITED = {
     "PATH", "USER", "LOGNAME", "TERM", "COLORTERM", "TERMINFO", "TERMINFO_DIRS", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+    "GDK_BACKEND", "GTK_IM_MODULE",
     "DEVELOPER_DIR", "SDKROOT", "ASDF_DATA_DIR", "MISE_DATA_DIR", "MISE_CONFIG_DIR",
     "MIX_HOME", "MIX_ARCHIVES", "HEX_HOME", "REBAR_CACHE_DIR", "ELIXIR_MAKE_CACHE_DIR", "GOCACHE", "GOMODCACHE",
     "GOPATH", "GOROOT", "GOTOOLCHAIN", "ZIG_GLOBAL_CACHE_DIR", "ERL_FLAGS",
@@ -44,6 +46,9 @@ def launch(profile, name, args, lock=None):
         "GOPATH": "go", "MISE_DATA_DIR": ".local/share/mise", "MISE_CONFIG_DIR": ".config/mise",
     }.items():
         env.setdefault(key, str(home / relative))
+    # Xlib otherwise looks for the display cookie under the isolated profile HOME.
+    if sys.platform.startswith("linux") and env.get("DISPLAY"):
+        env.setdefault("XAUTHORITY", str(home / ".Xauthority"))
     if sys.platform == "darwin":
         build_cache = home / "Library" / "Caches"
     else:

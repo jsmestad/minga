@@ -45,6 +45,7 @@ jobs:
       xcode_path: ${{ steps.source.outputs.xcode_path }}
       toolchains: ${{ steps.source.outputs.toolchains }}
       matrix: ${{ steps.source.outputs.matrix }}
+      has_gtk: ${{ steps.source.outputs.has_gtk }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,6 +130,11 @@ jobs:
           matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: (if $event == "workflow_run" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
           {
             printf 'matrix=%s\n' "$matrix"
+            if git cat-file -e "$SOURCE_SHA:go/tui/gtk4/go.mod"; then
+              printf 'has_gtk=true\n'
+            else
+              printf 'has_gtk=false\n'
+            fi
             printf 'source_sha=%s\nversion=%s\ncontext=%s\n' "$SOURCE_SHA" "$SOURCE_VERSION" "$context"
             printf 'python_version=%s\nxcode_path=%s\ntoolchains=%s\n' "$python_version" "$xcode_path" "$pins"
           } >> "$GITHUB_OUTPUT"
@@ -314,6 +320,33 @@ jobs:
           RELEASE_COOKIE=$(openssl rand -hex 32)
           export RELEASE_COOKIE
           "$package/bin/minga" eval 'erts = to_string(:erlang.system_info(:version)); arch = to_string(:erlang.system_info(:system_architecture)); if erts != System.fetch_env!("EXPECTED_ERTS") or not String.starts_with?(arch, System.fetch_env!("TARGET_ARCH") <> "-"), do: raise("Packaged ERTS version/architecture mismatch"); {:ok, _} = Application.ensure_all_started(:crypto); if :crypto.hash(:sha256, "minga-package-probe") != <<0x1b45baf6461706ab791b75f5a031660a827efc4f51980372da69e5217d1d5257::256>>, do: raise("Packaged crypto NIF result mismatch"); {:ok, db} = Exqlite.Sqlite3.open(":memory:"); :ok = Exqlite.Sqlite3.close(db); IO.puts("packaged ERTS, crypto and SQLite NIFs " <> erts <> " " <> arch)'
+      - name: Build, install, and drive the native Linux GTK4 companion
+        if: matrix.gtk_debarch && needs.validate.outputs.has_gtk == 'true'
+        env:
+          DEB_ARCH: ${{ matrix.gtk_debarch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(dpkg --print-architecture)" = "$DEB_ARCH"
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libgirepository1.0-dev dpkg-dev
+          make native.gtk
+          packaging="$GITHUB_WORKSPACE/trusted/scripts"
+          "$packaging/build-tui-packages" "$CANDIDATE_ROOT/out/$PAYLOAD" --version "$VERSION" \
+            --arch "$TARGET_ARCH" --output "$CANDIDATE_ROOT/debs" --deb-only \
+            --gtk-renderer "$PWD/priv/minga-renderer-gtk"
+          "$packaging/smoke-linux-gtk-package" "$CANDIDATE_ROOT/debs" "$VERSION" "$DEB_ARCH"
+          package="minga-gtk_${VERSION}_${DEB_ARCH}.deb"
+          cd "$CANDIDATE_ROOT/debs"
+          sha256sum "$package" > "$package.sha256"
+      - name: Retain the exact installed and tested Linux GUI companion
+        if: matrix.gtk_debarch && needs.validate.outputs.has_gtk == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-gtk-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.gtk_debarch }}
+          path: ${{ env.CANDIDATE_ROOT }}/debs/minga-gtk_*
+          if-no-files-found: error
+          retention-days: ${{ env.RETENTION_DAYS }}
+          overwrite: false
       - name: Install pinned XcodeGen
         if: matrix.gui
         run: '"$GITHUB_WORKSPACE/trusted/scripts/install_xcodegen" "$CANDIDATE_ROOT/xcodegen" >> "$GITHUB_PATH"'
@@ -743,6 +776,26 @@ jobs:
             cmp "$package" "tested-linux/packages/${package##*/}"
           done
           cp linux-packages/* bundle/
+      - name: Download the installed and tested native GTK4 companions
+        if: needs.validate.outputs.has_gtk == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: linux-gtk-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: tested-gtk
+          merge-multiple: true
+      - name: Stage the exact tested GTK4 companion bytes
+        if: needs.validate.outputs.has_gtk == 'true'
+        run: |
+          set -euo pipefail
+          cd tested-gtk
+          for arch in amd64 arm64; do
+            package="minga-gtk_${VERSION}_${arch}.deb"
+            sha256sum --check --strict "$package.sha256"
+            test "$(dpkg-deb -f "$package" Package)" = minga-gtk
+            test "$(dpkg-deb -f "$package" Version)" = "${VERSION/-dev./~dev.}"
+            test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
+            cp "$package" ../bundle/
+          done
       - name: Check the released source and version and preflight the tap
         id: tap
         env:
@@ -771,7 +824,11 @@ jobs:
         if: steps.tap.outputs.state != 'stale'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_RELEASE_TOKEN || github.token }}
-        run: scripts/publish-homebrew-release bundle "$VERSION" "$SOURCE_SHA"
+          MINGA_RELEASE_WITH_GTK: ${{ needs.validate.outputs.has_gtk }}
+        run: |
+          args=()
+          if [[ "$MINGA_RELEASE_WITH_GTK" == true ]]; then args+=(--with-gtk); fi
+          scripts/publish-homebrew-release bundle "$VERSION" "$SOURCE_SHA" "${args[@]}"
       - name: Advance the formula and cask in one tap commit
         if: steps.tap.outputs.state == 'publish'
         env:
@@ -947,15 +1004,20 @@ jobs:
         if: steps.credentials.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          MINGA_RELEASE_WITH_GTK: ${{ needs.validate.outputs.has_gtk }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" > release.json
           jq -e --arg sha "$SOURCE_SHA" '.draft == false and .prerelease == true and .target_commitish == $sha' release.json
           # The checkout already has an assets/ directory (icons), so download outside it.
           mkdir "$RUNNER_TEMP/release-assets"
-          for name in "minga_${VERSION}_amd64.deb" "minga_${VERSION}_arm64.deb" \
-            "minga-$VERSION.x86_64.rpm" "minga-$VERSION.aarch64.rpm" \
-            "minga_${VERSION}_linux_x86_64.tar.gz" "minga_${VERSION}_linux_aarch64.tar.gz"; do
+          assets=("minga_${VERSION}_amd64.deb" "minga_${VERSION}_arm64.deb"
+            "minga-$VERSION.x86_64.rpm" "minga-$VERSION.aarch64.rpm"
+            "minga_${VERSION}_linux_x86_64.tar.gz" "minga_${VERSION}_linux_aarch64.tar.gz")
+          if [[ "$MINGA_RELEASE_WITH_GTK" == true ]]; then
+            assets+=("minga-gtk_${VERSION}_amd64.deb" "minga-gtk_${VERSION}_arm64.deb")
+          fi
+          for name in "${assets[@]}"; do
             digest=$(jq -er --arg name "$name" '[.assets[] | select(.name == $name and .state == "uploaded")] | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' release.json)
             gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/release-assets"
             printf '%s  %s/%s\n' "$digest" "$RUNNER_TEMP/release-assets" "$name" | sha256sum --check --strict
