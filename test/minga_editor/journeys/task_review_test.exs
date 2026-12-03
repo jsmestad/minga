@@ -25,9 +25,10 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   @task "task-review-journey"
   @original "first\nsecond\nthird"
 
-  @tag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
   test "the review opens once beside a split, previews, and confirms Keep all", %{tmp_dir: dir} do
-    ctx = start_review_editor(dir)
+    ctx = start_review_editor(dir, input_only: false)
     send_keys_sync(ctx, ":vsplit<CR>")
     send_keys_sync(ctx, "<SPC>ar")
     review = await_review(ctx, :open)
@@ -72,7 +73,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert active_window_buffer(ctx) == ctx.buffer
   end
 
-  @tag :tmp_dir
   test "Enter from a conversation review focuses the original dirty split and returns to draft B",
        %{tmp_dir: dir} do
     ctx = start_conversation_editor(dir, "sibling.ex")
@@ -132,7 +132,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     refute Enum.any?(Session.messages(b.session), &match?({:user, _}, &1))
   end
 
-  @tag :tmp_dir
   test "Enter reveals nested decoration folds in both views without changing sibling window state",
        %{tmp_dir: dir} do
     ctx = start_conversation_editor(dir)
@@ -181,7 +180,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
              buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
   end
 
-  @tag :tmp_dir
   test "a review source without an ordinary pane opens its exact buffer only while file-backed",
        %{tmp_dir: dir} do
     ctx = start_conversation_editor(dir)
@@ -238,7 +236,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(b.prompt) == "Back to this draft"
   end
 
-  @tag :tmp_dir
   test "a pending row with a stale unit refuses before moving either focus or cursor",
        %{tmp_dir: dir} do
     ctx = start_conversation_editor(dir)
@@ -261,7 +258,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert NoticeWorkflow.message(refused) == "The review location is unavailable"
   end
 
-  @tag :tmp_dir
   test "a missing conversation is not substituted, and closing clears its review origin", %{
     tmp_dir: dir
   } do
@@ -320,7 +316,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(ctx.buffer) == "IRST\nsecond\nHIRD"
   end
 
-  @tag :tmp_dir
   test "quickfix moves display and command ownership together across files", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     path = Path.join(dir, "second.ex")
@@ -344,7 +339,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(other) == "IFFERENT"
   end
 
-  @tag :tmp_dir
   test "quickfix Reject decides only listed units, even when another task edited the same line",
        %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
@@ -362,7 +356,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert {[_], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, "independent")
   end
 
-  @tag :tmp_dir
   test "closing the review invalidates a pending refresh even when focus returns to the same file",
        %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
@@ -403,7 +396,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(reopened) =~ "Change at 1:1"
   end
 
-  @tag :tmp_dir
   test "force-kill closes the review instead of discarding its dirty source file", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
@@ -419,7 +411,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.dirty?(ctx.buffer)
   end
 
-  @tag :tmp_dir
   test "a Keep acknowledged outside the review updates the mounted tree", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
@@ -436,9 +427,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert [_] = :binary.matches(text, "Passt.")
   end
 
-  @tag :tmp_dir
   test "a late Keep retires its quickfix entry with the review pane closed", %{tmp_dir: dir} do
-    ctx = start_review_editor(dir)
+    ctx = start_review_editor(dir, input_only: false)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
     send_keys_sync(ctx, ":Minga review<CR>")
     await_review(ctx, :open_with_quickfix)
@@ -595,10 +585,10 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
   defp active_tab(state), do: Runtime.active_tab(state.shell_runtime)
 
-  defp start_review_editor(dir) do
+  defp start_review_editor(dir, opts \\ []) do
     path = Path.join(dir, "review.ex")
     File.write!(path, @original)
-    ctx = start_editor(@original, file_path: path)
+    ctx = start_editor(@original, Keyword.put_new(opts, :input_only, true) ++ [file_path: path])
 
     connection = %ConnectionSnapshot{
       target: ConnectionTarget.new(self(), @task, nil, make_ref()),
