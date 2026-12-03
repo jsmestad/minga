@@ -62,6 +62,11 @@ defmodule MingaEditor.Commands.BufferManagement do
           | {:save_quit, save_quit_origin()}
           | {:save_as, Buffer.save_intent()}
           | {:quit_save, QuitPrompt.origin(), [{pid(), String.t()}], String.t()}
+          | {:then, {save_then(), [String.t()]}}
+  @typedoc """
+  What runs after `save_then/3` saves a buffer, or fails to: `apply(module, function, [state, outcome | args])`, where `outcome` is `:saved` or `{:not_saved, reason}`.
+  """
+  @type save_then :: {module(), atom(), list()}
   @typedoc "The tab and window a `:wq` came from, so a late format closes only the window it was typed in."
   @type save_quit_origin :: {Tab.id() | nil, MingaEditor.Window.id() | nil}
   @type save_continuation :: {:save_after_format, pid(), non_neg_integer(), save_action()}
@@ -3242,6 +3247,64 @@ defmodule MingaEditor.Commands.BufferManagement do
     :ok
   end
 
+  @doc """
+  Saves `buffer` through the normal save path, format on save and save transforms included, then runs `then` with the outcome.
+
+  The save call itself first drops the Minga edits of `drop_tasks` that wait on the buffer, so the save never lets one of them land.
+
+  A save that stops at its own prompt (the file changed on disk) shows that prompt as `:w` would, and `then` hears `{:not_saved, :file_changed}`. A reject that saves first (ADR-0012, decision 6) uses it, so it never writes your unsaved text and never rejects in a file the save did not reach.
+  """
+  @spec save_then(state(), pid(), save_then(), [String.t()]) :: state()
+  def save_then(state, buffer, {module, function, args} = then, drop_tasks \\ [])
+      when is_pid(buffer) and is_atom(module) and is_atom(function) and is_list(args) do
+    continuation =
+      {:save_after_format, buffer, Buffer.version(buffer), {:then, {then, drop_tasks}}}
+
+    case maybe_format_on_save(state, buffer, continuation) do
+      {:pending, state} -> state
+      {:ready, state} -> elem(finish_save_continuation(state, continuation, :unchanged), 1)
+    end
+  catch
+    :exit, _reason -> run_save_then(state, then, {:not_saved, :buffer_closed})
+  end
+
+  @spec saved_version(format_terminal(), non_neg_integer()) ::
+          {:ok, non_neg_integer()} | {:not_saved, term()}
+  defp saved_version(:unchanged, requested), do: {:ok, requested}
+  defp saved_version({:committed, version}, _requested), do: {:ok, version}
+  defp saved_version({:failed, :not_alive}, _requested), do: {:not_saved, :buffer_closed}
+
+  defp saved_version({:failed, %Minga.Editing.Formatter.Failure{}}, _requested),
+    do: {:not_saved, :formatter_failed}
+
+  # Like `:w`, a formatter that could not run does not stop the save.
+  defp saved_version({:failed, _reason}, requested), do: {:ok, requested}
+  defp saved_version(_stale_or_canceled, _requested), do: {:not_saved, :changed_during_format}
+
+  @spec save_then_now(state(), pid(), non_neg_integer(), {save_then(), [String.t()]}) ::
+          save_result()
+  defp save_then_now(state, buffer, version, {then, drop_tasks}) do
+    opts = [drop_minga_waits: drop_tasks] ++ save_transform_opts(buffer)
+
+    case Buffer.save_if_version(buffer, version, opts) do
+      :ok ->
+        {:ok, run_save_then(state, then, :saved)}
+
+      {:error, :file_changed} ->
+        state = handle_file_changed_on_save(state, buffer)
+        {:error, run_save_then(state, then, {:not_saved, :file_changed})}
+
+      {:error, reason} ->
+        {:error, run_save_then(state, then, {:not_saved, reason})}
+    end
+  catch
+    :exit, _reason -> {:error, run_save_then(state, then, {:not_saved, :buffer_closed})}
+  end
+
+  @spec run_save_then(state(), save_then(), :saved | {:not_saved, term()}) :: state()
+  defp run_save_then(state, {module, function, args}, outcome),
+    do: apply(module, function, [state, outcome | args])
+
   # ── Pre-save transforms ─────────────────────────────────────────────────
 
   @spec maybe_format_on_save(state(), pid(), save_continuation()) ::
@@ -3260,6 +3323,17 @@ defmodule MingaEditor.Commands.BufferManagement do
   end
 
   @spec finish_save_continuation(state(), save_continuation(), format_terminal()) :: save_result()
+  defp finish_save_continuation(
+         state,
+         {:save_after_format, buf, requested_version, {:then, {then, drop_tasks}}},
+         terminal
+       ) do
+    case saved_version(terminal, requested_version) do
+      {:ok, version} -> save_then_now(state, buf, version, {then, drop_tasks})
+      {:not_saved, reason} -> {:error, run_save_then(state, then, {:not_saved, reason})}
+    end
+  end
+
   defp finish_save_continuation(
          state,
          {:save_after_format, buffer, requested_version, {:quit_save, origin, rest, name}},

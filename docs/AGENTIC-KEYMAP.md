@@ -149,8 +149,8 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | `SPC a e` | Rewrite the selection, inline |
 | `SPC a r` | Open the connected task's [review buffer](#in-the-task-review) beside the file |
 | `SPC a p` | Publish or discard the agent's staged edits, in one prompt |
-| `SPC a u` | Confirm rejection of all pending changes from the latest Minga task in this buffer. Your edits stay |
-| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection |
+| `SPC a u` | Confirm rejection of the latest Minga task in this buffer, in every file it edited, open or not. Your edits stay, and each file on disk is restored. With unsaved files it asks "Save N files and reject the task? (y/n)" first |
+| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection, and restore the file on disk. With unsaved edits it asks "Save <file> and reject the change? (y/n)" first |
 | `SPC a y` | Keep the pending Minga change at the cursor or all changes touched by the Visual selection |
 | `.` | Repeat the last successful file Keep or Reject at a new cursor position. A count such as `2SPC a y` applies to distinct changes in file order, and a count on `.` overrides the original count |
 | `SPC a W` | Why is this line like this? |

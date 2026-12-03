@@ -82,7 +82,9 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     assert {:ok, target, @task, 1} = Buffer.prepare_review(reopened, :latest)
     assert {:ok, [_]} = Buffer.decide_review(reopened, target, :reject)
     assert Buffer.content(reopened) == "before\nother\n"
-    assert File.read!(ctx.path) == "AFTER\nother\n"
+    # The buffer had nothing unsaved, so the reject restored the file too.
+    assert File.read!(ctx.path) == "before\nother\n"
+    refute Buffer.dirty?(reopened)
   end
 
   describe "review text in the record" do
@@ -155,7 +157,7 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
       assert {:ok, %{kind: :clean, review: %{pending: nil}}, ""} = Swap.read(swap_path(ctx))
     end
 
-    test "a save that clears the last unreviewed change still writes its checkpoint as pending first",
+    test "a reject that clears the last unreviewed change writes its checkpoint as pending first",
          ctx do
       buffer = controlled_buffer(ctx)
       replace(buffer, {0, 0}, 6, "AFTER", @first)
@@ -164,16 +166,14 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
       release_prepare(buffer, ctx.path, "", :ok)
       assert :ok = Task.await(save)
 
+      # Nothing is unreviewed after the reject, but the committed checkpoint still is, so the reject's write stages
+      # the new checkpoint first, then writes the file, then promotes it.
       assert {:ok, target, @task, 1} = Buffer.prepare_review(buffer, :latest)
       decision = Task.async(fn -> Buffer.decide_review(buffer, target, :reject) end)
-      release_prepare(buffer, ctx.path, "before\nother\n", :ok)
-      assert {:ok, [_]} = Task.await(decision)
-
-      # Nothing is unreviewed now, but the committed checkpoint still is, so the save stages the new one first.
-      save = Task.async(fn -> Buffer.save(buffer) end)
-      release_prepare(buffer, ctx.path, "before\nother\n", :ok)
       release_prepare(buffer, ctx.path, "", :ok)
-      assert :ok = Task.await(save)
+      release_prepare(buffer, ctx.path, "", :ok)
+      assert {:ok, [_]} = Task.await(decision)
+      assert File.read!(ctx.path) == "before\nother\n"
 
       assert {:ok, %{kind: :clean, review: %{text: nil, unreviewed: false}}, ""} =
                Swap.read(swap_path(ctx))
@@ -443,9 +443,12 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     buffer = start_buffer(ctx)
     replace(buffer, {0, 0}, 6, "AFTER", @first)
     assert :ok = Buffer.save(buffer)
+    # An unsaved edit keeps the reject in the buffer, off disk, so the reload abandons it.
+    replace(buffer, {1, 0}, 0, "x", :user)
     assert {:ok, target, @task, 1} = Buffer.prepare_review(buffer, :latest)
     assert {:ok, [_]} = Buffer.decide_review(buffer, target, :reject)
-    assert Buffer.content(buffer) == "before\nother\n"
+    assert Buffer.content(buffer) == "before\nxother\n"
+    assert File.read!(ctx.path) == "AFTER\nother\n"
 
     assert :ok = Buffer.reload(buffer)
     assert Buffer.content(buffer) == "AFTER\nother\n"
@@ -677,7 +680,7 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
     assert {:ok, target, ^task, 1} = Buffer.prepare_review(reopened, {:step, first})
     assert {:ok, [_]} = Buffer.decide_review(reopened, target, :reject)
     assert Buffer.content(reopened) == "Xbefore\nother\n"
-    assert File.read!(ctx.path) == "aXbcbefore\nother\n"
+    assert File.read!(ctx.path) == "Xbefore\nother\n"
   end
 
   defp start_agent(ctx, opts \\ []) do

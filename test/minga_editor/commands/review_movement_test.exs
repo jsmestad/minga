@@ -282,6 +282,8 @@ defmodule MingaEditor.Commands.ReviewMovementTest do
       edit(buffer, {row, 0}, 2, text, EditSource.minga("task-#{row}", text))
     end
 
+    # Saved, so the Reject writes the file at once instead of asking to save first.
+    :ok = Buffer.save(buffer)
     :ok = Buffer.move_to(buffer, {0, 0})
     send_keys_sync(ctx, "<SPC>ayjV<SPC>ad")
     assert_receive {:reading_keep, observer}, 1_000
