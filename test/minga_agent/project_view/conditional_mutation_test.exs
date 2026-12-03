@@ -7,10 +7,10 @@ defmodule MingaAgent.ProjectView.ConditionalMutationTest do
 
   @moduletag :tmp_dir
 
-  test "both backends own unopened edits, creation and deletion until reconciled publication", %{
+  test "the overlay owns unopened edits, creation and deletion until reconciled publication", %{
     tmp_dir: root
   } do
-    for {name, create} <- [direct: &ProjectView.direct/1, overlay: &ProjectView.overlay/1] do
+    for {name, create} <- [overlay: &ProjectView.overlay/1] do
       dir = Path.join(root, Atom.to_string(name))
       File.mkdir_p!(dir)
       path = Path.join(dir, "file.txt")
@@ -53,10 +53,10 @@ defmodule MingaAgent.ProjectView.ConditionalMutationTest do
     end
   end
 
-  test "both backends capture and conditionally edit unsaved open content in the actual fork", %{
+  test "the overlay captures and conditionally edits unsaved open content in the actual fork", %{
     tmp_dir: root
   } do
-    for {name, create} <- [direct: &ProjectView.direct/1, overlay: &ProjectView.overlay/1] do
+    for {name, create} <- [overlay: &ProjectView.overlay/1] do
       dir = Path.join(root, Atom.to_string(name))
       File.mkdir_p!(dir)
       path = Path.join(dir, "open.txt")
@@ -240,7 +240,7 @@ defmodule MingaAgent.ProjectView.ConditionalMutationTest do
   test "opening a buffer cannot bypass an established changeset draft or deletion", %{
     tmp_dir: root
   } do
-    for {backend, create} <- [direct: &ProjectView.direct/1, overlay: &ProjectView.overlay/1],
+    for {backend, create} <- [overlay: &ProjectView.overlay/1],
         {kind, operation, outcome} <- [
           {:replace, {:replace, "draft"}, {:ok, "draft"}},
           {:delete, :delete, {:error, :deleted}}
@@ -371,12 +371,6 @@ defmodule MingaAgent.ProjectView.ConditionalMutationTest do
   defp revision(view, path, bytes) do
     {:ok, source} = ProjectView.resolve_source(view, path)
     FileMutation.revision(bytes, nil, {:project_view, source.source_id})
-  end
-
-  defp close_drafts(%ProjectView{backend: MingaAgent.ProjectView.Direct, ref: ref} = view) do
-    owned = Agent.get(ref, & &1.owned_view)
-    :ok = ProjectView.discard(owned)
-    :ok = ProjectView.close(view)
   end
 
   defp close_drafts(view) do

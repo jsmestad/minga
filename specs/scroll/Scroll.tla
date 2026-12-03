@@ -38,7 +38,8 @@
 (* BeamWheel       | MingaEditor.Mouse.apply_scroll_intent,                *)
 (*                 |   BufferScroll.advance_logical,                       *)
 (*                 |   Window.scroll_buffer_viewport, mark_scroll_echo,    *)
-(*                 |   record_scroll_event, Viewport.last_scroll_top       *)
+(*                 |   record_scroll_event, Viewport.last_scroll_top and   *)
+(*                 |   scroll_top, RenderSnapshot.last_text_line           *)
 (* BeamJump        | command sets the cursor, then                         *)
 (*                 |   Window.mark_authoritative_scroll                    *)
 (* BeamResize      | Window.resize and Viewport.resize (keep the top)      *)
@@ -63,11 +64,12 @@
 (*                 |   advancePresentationScrollAnimation ->               *)
 (*                 |   reconcileUnconfirmedLines,                          *)
 (*                 |   reconciledUnconfirmedLines, boundedScrollOffset,    *)
-(*                 |   WindowContent.residentMaxTop                        *)
+(*                 |   WindowContent.residentMaxTop, lastTextLineRank      *)
 (* Receive, Go     | model.go reconcilePresentationScroll ->               *)
 (*   half          |   local_presentation.go reconcileScroll;              *)
 (*                 |   render_content.go presentationSourceStart,          *)
-(*                 |   unwrappedResidentScroll, residentScroll.top         *)
+(*                 |   unwrappedResidentScroll, residentScroll.top,        *)
+(*                 |   documentLastTop, lastTextLineRank                   *)
 (*                                                                         *)
 (* Both frontends draw each frame in the same step, so they are compared   *)
 (* on the same input in the same order (acceptance criterion 3). Each      *)
@@ -158,6 +160,9 @@ CONSTANTS
     WheelReportIsRelative, GoZeroesOffsetOnEcho, SwiftCountsUnconfirmedLines,
     NewGestureDropsLines, LayoutResetDropsLines, SwiftDropsGestureTail,
     EditKeepsTopLine,
+    \* TRUE when the buffer's text ends with a newline, so its last line is the
+    \* empty line after it, which is not a line of text (#4687)
+    FinalNewline,
     \* historical bugs
     Bug3282, Bug4669, Bug4419,
     \* guards for the model's own checks: each removes one piece of a candidate
@@ -174,10 +179,20 @@ Max(a, b) == IF a > b THEN a ELSE b
 Clamp(x, lo, hi) == Max(lo, Min(x, hi))
 Sign(x) == IF x > 0 THEN 1 ELSE IF x < 0 THEN -1 ELSE 0
 
-\* Viewport.last_scroll_top/1: the last line may come to the top of the pane.
-LastTop(n) == Max(n - 1, 0)
+\* The last line a top may name: the end of the BEAM's valid range of tops
+\* (Viewport.settle_followed_top/4 and the layout_anchor clamp).
+LastRow(n) == Max(n - 1, 0)
+\* RenderSnapshot.last_text_line/1: a final newline ends the last line instead
+\* of starting another, so the empty line after it is not a line of text.
+LastText(n) == IF FinalNewline /\ n > 1 THEN n - 2 ELSE LastRow(n)
+\* Viewport.last_scroll_top/3: the last line of text may come to the top of
+\* the pane, or further down when the lines from it do not fit the pane.
+LastTop(n, rows) == Max(LastText(n), n - rows)
 \* The top the BEAM lets a wheel report reach. Bug4669 restores the last full page.
-BeamLimit(n, rows) == IF Bug4669 THEN Max(n - rows, 0) ELSE LastTop(n)
+BeamLimit(n, rows) == IF Bug4669 THEN Max(n - rows, 0) ELSE LastTop(n, rows)
+\* Viewport.scroll_top/3: a scroll stops at the limit, and never pulls back a top
+\* already past it, which following the cursor in a short pane can leave.
+ScrollTo(x, t, lim) == Clamp(x, 0, Max(lim, t))
 
 \* Viewport.scroll_to_cursor/3 (adjust_top) then Viewport.settle_followed_top/4.
 Follow(t, c, rows, n) ==
@@ -187,7 +202,7 @@ Follow(t, c, rows, n) ==
              ELSE t
         bottom == Max(n - rows, 0)
         s == IF f > t THEN Min(f, Max(t, bottom)) ELSE f
-    IN Min(s, LastTop(n))
+    IN Min(s, LastRow(n))
 
 \* BufferPrefetch.scroll_window: follow the cursor unless a wheel detached the
 \* view at this cursor position (RenderWindow.scroll_follow_cursor?), then clamp
@@ -197,11 +212,11 @@ Resolve(s) ==
         t == IF s.detach = NONE \/ s.detach # s.cursor
              THEN Follow(s.top, s.cursor, s.rows, n)
              ELSE s.top
-    IN Min(t, LastTop(n))
+    IN Min(t, LastRow(n))
 
 RECURSIVE ApplyAll(_, _, _)
 ApplyAll(t, ds, lim) ==
-    IF ds = <<>> THEN t ELSE ApplyAll(Clamp(t + Head(ds), 0, lim), Tail(ds), lim)
+    IF ds = <<>> THEN t ELSE ApplyAll(ScrollTo(t + Head(ds), t, lim), Tail(ds), lim)
 
 \* The edit log holds each edit above the view as <<line, +1 or -1>>; a
 \* frame's and a report's version is the number of edits it reflects.
@@ -246,18 +261,20 @@ vars == <<beamVars, rendVars, inbox, fq, com, shown, swiftVars, gOff, ackVars, u
 -----------------------------------------------------------------------------
 (* Displayed top line for each frontend.                                   *)
 
-\* boundedScrollOffset with presentationScrollBounds for a resident store:
-\* from 0 to residentMaxTop, the last row at the top.
-SwiftTop(f, u) == Clamp(f.top + u, 0, LastTop(Len(f.buf)))
+\* The last top both frontends let local motion reach: the BEAM's limit for
+\* the frame's lines and rows, or a committed anchor past it, which still
+\* paints where the BEAM put it (Swift residentMaxTop, Go documentLastTop and
+\* residentScroll.top).
+FeLimit(fe, f) == Max(LastTop(Len(f.buf), f.rows), f.top)
 
-\* residentScroll.top: a committed anchor past the limit still paints there.
-GoTop(f, o) == Clamp(f.top + o, 0, Max(LastTop(Len(f.buf)), f.top))
+\* boundedScrollOffset with presentationScrollBounds for a resident store:
+\* from 0 to residentMaxTop.
+SwiftTop(f, u) == Clamp(f.top + u, 0, FeLimit("swift", f))
+
+\* residentScroll.top.
+GoTop(f, o) == Clamp(f.top + o, 0, FeLimit("go", f))
 
 FeTop(fe, f, o) == IF fe = "swift" THEN SwiftTop(f, o) ELSE GoTop(f, o)
-
-\* The last top each frontend lets local motion reach (residentMaxTop, and Go's
-\* residentScroll.top, which keeps a committed anchor past it).
-FeLimit(fe, f) == IF fe = "swift" THEN LastTop(Len(f.buf)) ELSE Max(LastTop(Len(f.buf)), f.top)
 
 \* The corrected rule: the target of the newest report the frame has not
 \* acknowledged (a) and no reset discarded (b), or the committed top. at is
@@ -356,12 +373,12 @@ Wheel(d, trackpad) ==
            \* --- Swift today (applyVerticalTrackpadDelta, seedDiscreteScrollAnimation)
            r == Reconcile(unc, lastConf, fs.top)
            \* the rubber band takes motion at an edge and zeroes the count
-           elastic == (d > 0 /\ fs.top >= LastTop(Len(fs.buf))) \/ (d < 0 /\ fs.top <= 0)
+           elastic == (d > 0 /\ fs.top >= FeLimit("swift", fs)) \/ (d < 0 /\ fs.top <= 0)
            settling == phase = "settle"
            u0 == IF settling THEN unc ELSE 0
            lc0 == IF settling THEN lastConf ELSE NONE
            \* discreteTickSeedsPrediction reads the committed frame
-           seeds == (d < 0 /\ fs.top > 0) \/ (d > 0 /\ fs.top < LastTop(Len(fs.buf)))
+           seeds == (d < 0 /\ fs.top > 0) \/ (d > 0 /\ fs.top < FeLimit("swift", fs))
            sUnc == IF trackpad THEN (IF elastic THEN 0 ELSE r[1] + d)
                    ELSE (IF seeds THEN u0 + d ELSE u0)
            sLc == IF trackpad THEN r[2]
@@ -460,9 +477,9 @@ BeamWheel ==
     /\ LET \* today the line delta moves the editor's own top, which a jump's
            \* cursor follow reaches only through the render receipt
            t == IF WheelReportIsRelative
-                THEN Clamp(top + Head(inbox).d, 0, BeamLimit(Len(buf), rows))
-                ELSE Clamp(IF GuardBeamNoRebase THEN Head(inbox).t ELSE Rebase(Head(inbox).t, Head(inbox).v, Len(edits)),
-                           0, BeamLimit(Len(buf), rows))
+                THEN ScrollTo(top + Head(inbox).d, top, BeamLimit(Len(buf), rows))
+                ELSE ScrollTo(IF GuardBeamNoRebase THEN Head(inbox).t ELSE Rebase(Head(inbox).t, Head(inbox).v, Len(edits)),
+                              top, BeamLimit(Len(buf), rows))
        IN /\ top' = t /\ echo' = t /\ detach' = cursor
           /\ wheelsDone' = wheelsDone + 1 /\ jumpTarget' = NONE
           /\ Submit(buf, t, cursor, cursor, t, auth, rows, wheelsDone + 1, NONE, Len(edits), gj)
@@ -680,7 +697,7 @@ Ideal(f) ==
     IN IF WheelReportIsRelative
        THEN ApplyAll(f.top, [i \in 1..Len(rs) |-> rs[i].d], lim)
        ELSE IF rs = <<>> THEN f.top
-       ELSE Clamp(Rebase(rs[Len(rs)].t, rs[Len(rs)].v, f.ver), 0, lim)
+       ELSE ScrollTo(Rebase(rs[Len(rs)].t, rs[Len(rs)].v, f.ver), f.top, lim)
 
 \* The model's one BEAM handles the reports Go sends. When Swift ignores a
 \* report (SwiftDropsGestureTail) the Swift rules no longer describe a real
@@ -709,7 +726,7 @@ SwiftNoDoubleCount == SwiftSent => NotPast("swift")
 GoNoDoubleCount == NotPast("go")
 
 \* 4. The view at rest never sits outside the BEAM's valid range of top lines.
-InRange(fe) == Quiescent => 0 <= shown[fe] /\ shown[fe] <= BeamLimit(Len(buf), rows)
+InRange(fe) == Quiescent => 0 <= shown[fe] /\ shown[fe] <= LastRow(Len(buf))
 SwiftInRange == SwiftSent => InRange("swift")
 GoInRange == InRange("go")
 

@@ -129,9 +129,6 @@ func chromeFrameScenarios() []chromeFrameScenario {
 	failedTool.State = 5
 	approval := protocol.AgentChatMessage{ID: 8, Kind: agentKindApprovalTool, Name: "write_file", Summary: "Write lib/minga.ex?", PreviewLines: []string{"+ defmodule Minga do", "+ end"}, ApprovalTarget: approvalControlTarget("A")}
 	return []chromeFrameScenario{
-		{"tabs", func(m Model) []string {
-			return one(m.renderTabs(protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Label: "main.go", Active: true, Dirty: true}, {ID: 2, Label: "render_chrome.go"}, {ID: 3, Label: "Untitled-1", Ephemeral: true}}}, m.width))
-		}},
 		{"git_status_panel", func(m Model) []string {
 			git := protocol.GitStatus{Branch: "main", Entries: []protocol.GitStatusEntry{{Section: 0, Path: "lib/a.ex"}, {Section: 1, Path: "lib/b.ex"}, {Section: 2, Path: "new.txt"}}}
 			style := m.panelStyle()

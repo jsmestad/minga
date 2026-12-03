@@ -10,7 +10,7 @@ defmodule MingaEditor.Renderer.ConcealRenderTest do
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Core.Decorations
 
-  @content_row 1
+  @content_row 0
 
   describe "conceal rendering" do
     test "non-cursor lines conceal text while the cursor line reveals it" do

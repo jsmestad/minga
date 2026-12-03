@@ -1613,7 +1613,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 		}
 		if store.mode == residentWrappedMode {
 			anchorRank, anchorOK := store.anchorRank(window.Scroll)
-			// The BEAM may scroll past the end until the last visual row is the top row (Viewport.last_scroll_top/1).
+			// A scroll stops earlier (documentLastTop), but following the cursor in a short pane may leave the anchor on any row.
 			maxAnchorRank := max(store.count()-1, 0)
 			if !window.ScrollSet || !window.Scroll.Wrapped || !anchorOK || store.count() > maxResidentSemanticRows ||
 				window.Scroll.AnchorTop != window.Geometry.ViewportTop ||
@@ -1789,6 +1789,16 @@ func (m *Model) applyMutation(command protocol.Command) {
 			next := &command.Chrome.DiagnosticsDrawer
 			if next.ReplaceRows == 0 {
 				previous, _ := m.diagnosticsDrawer()
+				if previous.Offer != next.Offer {
+					return
+				}
+				next.Rows = previous.Rows
+			}
+		}
+		if command.Chrome.Opcode == generated.OPGuiQuickfixDrawer {
+			next := &command.Chrome.QuickfixDrawer
+			if next.ReplaceRows == 0 {
+				previous, _ := m.quickfixDrawer()
 				if previous.Offer != next.Offer {
 					return
 				}

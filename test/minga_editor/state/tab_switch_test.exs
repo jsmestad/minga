@@ -678,6 +678,23 @@ defmodule MingaEditor.State.TabSwitchTest do
     test "closing the active tab retires its references and rename requests" do
       {state, _buf1, _buf2} = state_with_two_file_tabs()
       current_id = state.shell_runtime.state.tab_bar.active_id
+
+      # The project's editor quits on `:q!`; an editor inside a conversation's workspace closes its tab.
+      {tb, agent_workspace} = TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Agent")
+      tb = TabBar.move_tab_to_workspace(tb, current_id, agent_workspace.id)
+
+      shell_state =
+        MingaEditor.Shell.Traditional.State.install_tab_bar(
+          MingaEditor.Shell.Runtime.state(state.shell_runtime),
+          tb
+        )
+
+      state = %{
+        state
+        | shell_runtime:
+            MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
+      }
+
       {state, references, rename} = track_tab_operations(state, current_id)
 
       closed = BufferManagement.execute(state, :force_quit)

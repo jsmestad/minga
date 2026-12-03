@@ -201,6 +201,11 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
                 return .invalidPayload("Diagnostics actions need a displayed offer and visits need a row")
             }
             return nil
+        case .quickfixDrawerAction(let offer, let kind, let row):
+            guard offer != 0, kind <= 1, (kind == 1) == (row != 0) else {
+                return .invalidPayload("Quickfix actions need a displayed list and visits need a row")
+            }
+            return nil
         case .outputDrawerAction(let offer, let stream, let intent):
             guard offer != 0, stream != 0 else {
                 return .invalidPayload("Output actions need a displayed offer and stream")
@@ -336,11 +341,10 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .ready, .keyPress, .resize, .frontendForeground, .requestKeyframe, .frameApplied, .frameRejected,
              .windowReferenceMiss, .operationNativeResult, .nativePresentationObservation,
              .applicationQuitRequest, .applicationQuitDecision, .mouse, .editorText, .textPresentationState, .scrollBatch,
-             .selectTab, .closeTab, .tabCopyPath, .tabReorder, .tabPin, .tabUnpin,
-             .tabMoveLeft, .tabMoveRight, .hoverOpen, .pickerItemActivate,
+             .hoverOpen, .pickerItemActivate,
              .actMenuAction, .reviewRibbonAct, .actMenuTarget(.picker), .actMenuTarget(.fold),
              .fileTreeEditCancel, .fileTreeCollapseAll,
-             .fileTreeRefresh, .togglePanel, .newTab, .systemWillSleep,
+             .fileTreeRefresh, .togglePanel, .systemWillSleep,
              .systemDidWake, .powerThermalState, .commandCopy, .commandCut,
              .agentToolToggle,
              .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
@@ -410,21 +414,15 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             writeFrame(buf)
         case .paste(let text): encodePasteEvent(text: text)
         case .log(let level, let message): encodeLog(level: level, message: message)
-        case .selectTab(let id): encodeSelectTab(id: id)
-        case .closeTab(let id): encodeCloseTab(id: id)
         case .emptyStateActivate(let id): encodeEmptyStateActivate(id: id)
         case .tasksDrawerAction(let rowID, let action): encodeTasksDrawerAction(rowID: rowID, action: action)
         case .diagnosticsDrawerAction(let offer, let kind, let row):
             encodeDiagnosticsDrawerAction(offer: offer, kind: kind, row: row)
+        case .quickfixDrawerAction(let offer, let kind, let row):
+            encodeQuickfixDrawerAction(offer: offer, kind: kind, row: row)
         case .outputDrawerAction(let offer, let stream, let intent):
             encodeOutputDrawerAction(offer: offer, streamInstance: stream, intent: intent)
         case .agentNotificationOpen(let alert): encodeAgentNotificationOpen(alert: alert)
-        case .tabCopyPath(let id): encodeTabCopyPath(id: id)
-        case .tabReorder(let id, let newIndex): encodeTabReorder(id: id, newIndex: newIndex)
-        case .tabPin(let id): encodeTabPin(id: id)
-        case .tabUnpin(let id): encodeTabUnpin(id: id)
-        case .tabMoveLeft(let id): encodeTabMoveLeft(id: id)
-        case .tabMoveRight(let id): encodeTabMoveRight(id: id)
         case .hoverOpen(let offer, let action): encodeHoverOpenAction(offer: offer, action: action)
         case .pickerQueryChanged(let generation, let editSequence, let text): encodePickerQueryChanged(generation: generation, editSeq: editSequence, text: text)
         case .pickerItemActivate(let generation, let activationID): encodePickerItemActivate(generation: generation, activationID: activationID)
@@ -459,7 +457,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .semanticItemActivate(let surface, let intent, let generation, let itemID): encodeSemanticItemActivate(surface: surface, intent: intent, generation: generation, itemID: itemID)
         case .togglePanel(let panel): encodeTogglePanel(panel: panel)
         case .extensionAction(let extensionID, let action, let payload): encodeExtensionAction(extensionID: extensionID, action: action, payload: payload)
-        case .newTab: encodeNewTab()
         case .systemWillSleep: encodeSystemWillSleep()
         case .systemDidWake: encodeSystemDidWake()
         case .systemWillUnmount(let volumePath): encodeSystemWillUnmount(volumePath: volumePath)
@@ -941,24 +938,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
 
     // MARK: - GUI Actions
 
-    /// Send a gui_action: select_tab. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeSelectTab(id: UInt32) {
-        var buf = Data(count: 6)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_SELECT_TAB
-        writeU32(&buf, 2, id)
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: close_tab. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeCloseTab(id: UInt32) {
-        var buf = Data(count: 6)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_CLOSE_TAB
-        writeU32(&buf, 2, id)
-        writeFrame(buf)
-    }
-
     /// Send a gui_action: empty_state_activate. Layout: opcode(1) + action_type(1) + id_len(1) + id(id_len).
     ///
     /// Activates a launchpad row (resume card, recent file, or action) by its
@@ -981,6 +960,16 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         writeU64(&buf, 2, offer)
         buf[10] = kind
         writeU64(&buf, 11, row)
+        writeFrame(buf)
+    }
+
+    private func encodeQuickfixDrawerAction(offer: UInt64, kind: UInt8, row: UInt32) {
+        var buf = Data(count: 15)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_QUICKFIX_DRAWER_ACTION
+        writeU64(&buf, 2, offer)
+        buf[10] = kind
+        writeU32(&buf, 11, row)
         writeFrame(buf)
     }
 
@@ -1027,53 +1016,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         if idLen > 0 {
             buf.replaceSubrange(3..<(3 + idLen), with: utf8[0..<idLen])
         }
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: tab_copy_path. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeTabCopyPath(id: UInt32) {
-        var buf = Data(count: 6)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_TAB_COPY_PATH
-        writeU32(&buf, 2, id)
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: tab_reorder. Layout: opcode(1) + action_type(1) + tab_id(4) + new_index(2).
-    private func encodeTabReorder(id: UInt32, newIndex: UInt16) {
-        var buf = Data(count: 8)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_TAB_REORDER
-        writeU32(&buf, 2, id)
-        writeU16(&buf, 6, newIndex)
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: tab_pin. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeTabPin(id: UInt32) {
-        encodeTabIdAction(actionType: GUI_ACTION_TAB_PIN, id: id)
-    }
-
-    /// Send a gui_action: tab_unpin. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeTabUnpin(id: UInt32) {
-        encodeTabIdAction(actionType: GUI_ACTION_TAB_UNPIN, id: id)
-    }
-
-    /// Send a gui_action: tab_move_left. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeTabMoveLeft(id: UInt32) {
-        encodeTabIdAction(actionType: GUI_ACTION_TAB_MOVE_LEFT, id: id)
-    }
-
-    /// Send a gui_action: tab_move_right. Layout: opcode(1) + action_type(1) + tab_id(4).
-    private func encodeTabMoveRight(id: UInt32) {
-        encodeTabIdAction(actionType: GUI_ACTION_TAB_MOVE_RIGHT, id: id)
-    }
-
-    private func encodeTabIdAction(actionType: UInt8, id: UInt32) {
-        var buf = Data(count: 6)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = actionType
-        writeU32(&buf, 2, id)
         writeFrame(buf)
     }
 
@@ -1222,14 +1164,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         appendString16(&buf, extensionID)
         appendString16(&buf, action)
         buf.append(payload)
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: new_tab. Layout: opcode(1) + action_type(1).
-    private func encodeNewTab() {
-        var buf = Data(count: 2)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_NEW_TAB
         writeFrame(buf)
     }
 

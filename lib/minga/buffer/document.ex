@@ -180,6 +180,15 @@ defmodule Minga.Buffer.Document do
     Kernel.byte_size(before) + Kernel.byte_size(after_)
   end
 
+  @doc "Returns true when the document's text ends with a newline, without materializing full content."
+  @spec ends_with_newline?(t()) :: boolean()
+  def ends_with_newline?(%__MODULE__{} = doc) do
+    case content_byte_size(doc) do
+      0 -> false
+      size -> byte_at(doc, size - 1) == ?\n
+    end
+  end
+
   @doc "Returns one byte from the document without materializing full content."
   @spec byte_at(t(), non_neg_integer()) :: byte()
   def byte_at(%__MODULE__{before: before, after: after_} = doc, offset)

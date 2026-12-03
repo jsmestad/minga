@@ -103,6 +103,40 @@ defmodule Minga.Git.TrackerTest do
       assert is_pid(Tracker.lookup(buf, table))
     end
 
+    test "a buffer opened only for Minga is tracked only once you open it", %{
+      events_registry: events_registry,
+      registry_table: table,
+      root: dir,
+      tracker: tracker
+    } do
+      path = Path.join(dir, "minga_only_#{System.unique_integer([:positive])}.ex")
+      File.write!(path, "x = 1\n")
+      GitStub.set_head(dir, Path.relative_to(path, dir), "x = 1\n")
+
+      buf =
+        start_supervised!(
+          {BufferProcess, file_path: path, events_registry: events_registry, minga_lease: self()}
+        )
+
+      for {topic, author} <- [buffer_opened: {:minga, "task", "step"}, content_replaced: :you] do
+        Events.broadcast(
+          topic,
+          %Events.BufferEvent{buffer: buf, path: path, author: author},
+          events_registry
+        )
+      end
+
+      flush_tracker(tracker)
+      refute Tracker.tracked?(buf, table)
+
+      # The buffer announces the open again, as yours; the call after the cast waits for that announcement.
+      :ok = BufferProcess.opened_by_you(buf)
+      refute BufferProcess.minga_only?(buf)
+      flush_tracker(tracker)
+
+      assert Tracker.tracked?(buf, table)
+    end
+
     test "cleans up when buffer process dies", %{
       events_registry: events_registry,
       registry_table: table,

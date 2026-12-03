@@ -59,9 +59,11 @@ defmodule MingaEditor.Commands.BufferManagement do
   @typep save_result :: {:ok, state()} | {:error, state()}
   @type save_action ::
           :save
-          | {:save_quit, Tab.id() | nil}
+          | {:save_quit, save_quit_origin()}
           | {:save_as, Buffer.save_intent()}
           | {:quit_save, QuitPrompt.origin(), [{pid(), String.t()}], String.t()}
+  @typedoc "The tab and window a `:wq` came from, so a late format closes only the window it was typed in."
+  @type save_quit_origin :: {Tab.id() | nil, MingaEditor.Window.id() | nil}
   @type save_continuation :: {:save_after_format, pid(), non_neg_integer(), save_action()}
   @type format_terminal ::
           {:committed, non_neg_integer()} | :unchanged | {:failed, term()} | :stale | :canceled
@@ -345,34 +347,19 @@ defmodule MingaEditor.Commands.BufferManagement do
   def execute(state, :quit_prompt_cancel), do: answer_quit_prompt(state, :cancel)
 
   def execute(state, :force_quit) do
-    state
-    |> cancel_active_wait_request("discarded without saving")
-    |> close_tab_or_quit(:discard)
-  end
+    state = Workflow.ensure_available(state)
 
-  # From the project home (no tab active), closing a tab behind it keeps the home.
-  # Closing a background tab from another tab keeps that tab the same way.
-  def execute(
-        %{shell_runtime: %{state: %{tab_bar: %TabBar{active_id: nil}}}} = state,
-        {:close_tab, id}
-      )
-      when is_integer(id) do
-    state = close_targeted_tab(state, id)
-
-    case MingaEditor.Shell.Runtime.active_tab(state.shell_runtime) do
-      nil -> state
-      _restored -> MingaEditor.TabWorkflow.leave_to_home(state)
+    if quit_would_exit_editor?(state) do
+      force_quit_editor(state)
+    else
+      state
+      |> cancel_active_wait_request("discarded without saving")
+      |> close_tab_or_quit(:discard)
     end
   end
 
-  def execute(state, {:close_tab, id}) when is_integer(id) do
-    close_targeted_tab(state, id)
-  end
-
-  def execute(state, :close_other_tabs), do: close_other_tabs(state)
-  def execute(state, :kill_other_buffers), do: close_other_tabs(state)
-  def execute(state, :close_tabs_to_right), do: close_tabs_to_right(state)
-  def execute(state, :kill_all_buffers), do: close_all_file_tabs(state)
+  def execute(state, :kill_other_buffers), do: kill_other_buffers(state)
+  def execute(state, :kill_all_buffers), do: kill_all_buffers(state)
   def execute(state, :quit_all), do: maybe_confirm_quit(state, :quit_all)
 
   def execute(state, :force_quit_all) do
@@ -395,12 +382,6 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   def execute(state, :buffer_next), do: next_buffer(state)
   def execute(state, :buffer_prev), do: prev_buffer(state)
-  def execute(state, :tab_next), do: next_tab(state)
-  def execute(state, :tab_prev), do: prev_tab(state)
-  def execute(state, :pin_tab), do: toggle_tab_pin(state)
-  def execute(state, :unpin_tab), do: unpin_active_tab(state)
-  def execute(state, :move_tab_left), do: move_active_tab(state, :left)
-  def execute(state, :move_tab_right), do: move_active_tab(state, :right)
 
   def execute(state, :kill_buffer), do: kill_active_tab(state, :ordinary)
 
@@ -711,22 +692,6 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   def execute(state, {:execute_ex_command, {:buffer_prev, []}}) do
     execute(state, :buffer_prev)
-  end
-
-  def execute(state, {:execute_ex_command, {:pin_tab, []}}) do
-    execute(state, :pin_tab)
-  end
-
-  def execute(state, {:execute_ex_command, {:unpin_tab, []}}) do
-    execute(state, :unpin_tab)
-  end
-
-  def execute(state, {:execute_ex_command, {:move_tab_left, []}}) do
-    execute(state, :move_tab_left)
-  end
-
-  def execute(state, {:execute_ex_command, {:move_tab_right, []}}) do
-    execute(state, :move_tab_right)
   end
 
   def execute(
@@ -1153,40 +1118,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  # ── Tab goto ──────────────────────────────────────────────────────────────
-
-  @spec tab_goto(state(), atom()) :: state()
-  def tab_goto(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state, cmd) do
-    case parse_tab_goto(cmd) do
-      {:ok, n} -> switch_tab_by_visible_index(state, tb, n)
-      :error -> state
-    end
-  end
-
-  def tab_goto(state, _cmd), do: state
-
-  @spec parse_tab_goto(atom()) :: {:ok, pos_integer()} | :error
-  defp parse_tab_goto(cmd) do
-    case Atom.to_string(cmd) do
-      "tab_goto_" <> index_str ->
-        case Integer.parse(index_str) do
-          {n, ""} when n > 0 -> {:ok, n}
-          _ -> :error
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  @spec switch_tab_by_visible_index(EditorState.t(), TabBar.t(), pos_integer()) :: EditorState.t()
-  defp switch_tab_by_visible_index(state, tb, n) do
-    case Enum.at(TabBar.visible_file_tabs(tb), n - 1) do
-      %Tab{id: id} -> MingaEditor.TabWorkflow.switch(state, id)
-      nil -> state
-    end
-  end
-
   # ── Private buffer helpers ────────────────────────────────────────────────
 
   @spec execute_terminal(state()) :: state()
@@ -1378,101 +1309,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     :exit, _ -> nil
   end
 
-  @spec next_tab(state()) :: state()
-  defp next_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    next_tb = TabBar.next(tb)
-
-    if next_tb.active_id != tb.active_id do
-      MingaEditor.TabWorkflow.switch(state, next_tb.active_id)
-    else
-      state
-    end
-  end
-
-  defp next_tab(state), do: state
-
-  @spec prev_tab(state()) :: state()
-  defp prev_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    prev_tb = TabBar.prev(tb)
-
-    if prev_tb.active_id != tb.active_id do
-      MingaEditor.TabWorkflow.switch(state, prev_tb.active_id)
-    else
-      state
-    end
-  end
-
-  defp prev_tab(state), do: state
-
-  @spec toggle_tab_pin(state()) :: state()
-  defp toggle_tab_pin(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        MingaEditor.State.TabBar.toggle_active_pin(tb)
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-    |> NoticeWorkflow.publish(tab_pin_status(tb))
-  end
-
-  defp toggle_tab_pin(state), do: state
-
-  @spec unpin_active_tab(state()) :: state()
-  defp unpin_active_tab(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{active_id: active_id} = tb}}} = state
-       )
-       when is_integer(active_id) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        MingaEditor.State.TabBar.unpin_tab(tb, active_id)
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-    |> NoticeWorkflow.publish("Tab unpinned")
-  end
-
-  defp unpin_active_tab(state), do: state
-
-  @spec move_active_tab(state(), :left | :right) :: state()
-  defp move_active_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state, direction) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        move_tab_bar(tb, direction)
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  defp move_active_tab(state, _direction), do: state
-
-  @spec move_tab_bar(TabBar.t(), :left | :right) :: TabBar.t()
-  defp move_tab_bar(%TabBar{} = tb, :left), do: TabBar.move_active_tab_left(tb)
-  defp move_tab_bar(%TabBar{} = tb, :right), do: TabBar.move_active_tab_right(tb)
-
-  @spec tab_pin_status(TabBar.t()) :: String.t()
-  defp tab_pin_status(%TabBar{} = tb) do
-    case TabBar.active(tb) do
-      %Tab{pinned?: true} -> "Tab unpinned"
-      %Tab{} -> "Tab pinned"
-      nil -> "No active tab"
-    end
-  end
-
   @spec kill_active_tab(state(), kill_intent()) :: state()
   defp kill_active_tab(state, intent) do
     cond do
@@ -1505,108 +1341,26 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec close_targeted_tab(state(), Tab.id()) :: state()
-  defp close_targeted_tab(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state,
-         id
-       ) do
-    case TabBar.get(tab_bar, id) do
-      %Tab{kind: :file} = tab -> close_targeted_file_tab(state, tab_bar, tab)
-      %Tab{kind: :agent} = tab -> close_targeted_agent_tab(state, tab_bar, tab)
-      nil -> state
-    end
-  end
-
-  defp close_targeted_tab(state, _id), do: state
-
-  @spec close_targeted_file_tab(state(), TabBar.t(), Tab.file()) :: state()
-  defp close_targeted_file_tab(state, tab_bar, %Tab{id: id, group_id: workspace_id} = tab) do
-    buffer = TabContext.active_buffer_pid(tab.context)
-
-    case MingaEditor.Agent.QueuedInputEdit.close_refusal(state, buffer) do
-      nil -> close_allowed_file_tab(state, tab_bar, tab, id, workspace_id)
-      message -> NoticeWorkflow.publish(state, message)
-    end
-  end
-
-  @spec close_allowed_file_tab(state(), TabBar.t(), Tab.file(), Tab.id(), non_neg_integer()) ::
-          state()
-  defp close_allowed_file_tab(state, tab_bar, tab, id, workspace_id) do
-    replacement_id = inactive_replacement_id(tab_bar, id)
-
-    if last_visible_file_tab?(tab_bar, workspace_id) do
-      close_targeted_last_file_tab(state, tab, replacement_id)
-    else
-      state
-      |> EditorState.stage_tab_close(tab)
-      |> close_file_tab(replacement_id)
-    end
-  end
-
-  @spec close_targeted_last_file_tab(state(), Tab.file(), Tab.id() | nil) :: state()
-  defp close_targeted_last_file_tab(state, %Tab{} = tab, replacement_id) do
-    case tab_kill_decision(tab) do
-      :refuse ->
-        NoticeWorkflow.publish(state, "Buffer has unsaved changes. Use SPC b X to force kill.")
-
-      _allowed ->
-        state
-        |> EditorState.stage_tab_close(tab)
-        |> remove_current_buffer(:ordinary, replacement_id)
-    end
-  end
-
-  @spec close_targeted_agent_tab(state(), TabBar.t(), Tab.agent()) :: state()
-  defp close_targeted_agent_tab(state, tab_bar, %Tab{id: id, group_id: owner} = tab) do
-    with_durable_drafts(state, owner, fn state ->
-      replacement_id = inactive_replacement_id(tab_bar, id)
-
-      state
-      |> EditorState.stage_tab_close(tab)
-      |> close_agent_tab(replacement_id)
-    end)
-  end
-
-  @spec inactive_replacement_id(TabBar.t(), Tab.id()) :: Tab.id() | nil
-  defp inactive_replacement_id(%TabBar{active_id: id}, id), do: nil
-  defp inactive_replacement_id(%TabBar{active_id: active_id}, _id), do: active_id
-
-  @spec last_visible_file_tab?(TabBar.t(), non_neg_integer()) :: boolean()
-  defp last_visible_file_tab?(%TabBar{} = tab_bar, workspace_id) do
-    match?([_single], TabBar.visible_file_tabs(tab_bar, workspace_id))
-  end
-
-  @spec tab_kill_decision(Tab.file()) :: :persistent | :refuse | :destroy
-  defp tab_kill_decision(%Tab{context: context}) do
-    case TabContext.active_buffer_pid(context) do
-      buffer when is_pid(buffer) -> kill_decision(buffer, :ordinary)
-      nil -> :destroy
-    end
-  end
-
-  defp remove_current_buffer(state, intent), do: remove_current_buffer(state, intent, nil)
-
-  @spec remove_current_buffer(state(), kill_intent(), Tab.id() | nil) :: state()
+  @spec remove_current_buffer(state(), kill_intent()) :: state()
   defp remove_current_buffer(
          %{workspace: %{buffers: %{list: [_ | _] = buffers, active_index: idx} = bs}} = state,
-         intent,
-         replacement_id
+         intent
        ) do
     buf = Enum.at(buffers, idx)
 
     case kill_decision(buf, intent) do
       :persistent ->
-        clear_persistent_buffer(state, buffers, idx, bs, buf, replacement_id)
+        clear_persistent_buffer(state, buffers, idx, bs, buf)
 
       :refuse ->
         NoticeWorkflow.publish(state, "Buffer has unsaved changes. Use SPC b X to force kill.")
 
       :destroy ->
-        destroy_current_buffer(state, buffers, idx, bs, buf, replacement_id)
+        destroy_current_buffer(state, buffers, idx, bs, buf)
     end
   end
 
-  defp remove_current_buffer(state, _intent, _replacement_id), do: state
+  defp remove_current_buffer(state, _intent), do: state
 
   defp kill_decision(buf, intent) when is_pid(buf) do
     try do
@@ -1627,12 +1381,12 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp kill_decision(_buf, _intent), do: :destroy
 
-  defp clear_persistent_buffer(state, buffers, idx, bs, buf, replacement_id) do
+  defp clear_persistent_buffer(state, buffers, idx, bs, buf) do
     try do
       :ok = Buffer.replace_generated_content(buf, "")
       NoticeWorkflow.publish(state, "Buffer is persistent — content cleared")
     catch
-      :exit, _ -> destroy_current_buffer(state, buffers, idx, bs, buf, replacement_id)
+      :exit, _ -> destroy_current_buffer(state, buffers, idx, bs, buf)
     end
   end
 
@@ -1641,21 +1395,20 @@ defmodule MingaEditor.Commands.BufferManagement do
           [pid()],
           non_neg_integer(),
           Buffers.t(),
-          pid(),
-          Tab.id() | nil
+          pid()
         ) :: state()
-  defp destroy_current_buffer(state, _buffers, _idx, _bs, buf, replacement_id) do
+  defp destroy_current_buffer(state, _buffers, _idx, _bs, buf) do
     case Buffer.prepare_close(buf) do
       :ok ->
-        destroy_released_buffer(state, buf, replacement_id)
+        destroy_released_buffer(state, buf)
 
       {:error, reason} ->
         NoticeWorkflow.publish(state, "Could not discard the buffer's swap: #{inspect(reason)}")
     end
   end
 
-  @spec destroy_released_buffer(state(), pid(), Tab.id() | nil) :: state()
-  defp destroy_released_buffer(state, buf, replacement_id) do
+  @spec destroy_released_buffer(state(), pid()) :: state()
+  defp destroy_released_buffer(state, buf) do
     {buf_name, source} = close_source(buf)
 
     :ok = complete_active_wait_on_close(state)
@@ -1679,14 +1432,8 @@ defmodule MingaEditor.Commands.BufferManagement do
     state = EditorState.remove_buffer(state, buf)
 
     case state.workspace.buffers.list do
-      [] when is_integer(replacement_id) ->
-        state |> remove_current_tab(replacement_id) |> restore_after_tab_close(replacement_id)
-
       [] ->
         restore_after_last_buffer(state)
-
-      _retained when is_integer(replacement_id) ->
-        restore_after_tab_close(state, replacement_id)
 
       _retained ->
         MingaEditor.BufferActivation.activate(state, state.workspace.buffers,
@@ -1695,28 +1442,12 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec restore_after_tab_close(state(), Tab.id() | nil) :: state()
-  defp restore_after_tab_close(state, replacement_id) do
+  @spec restore_after_tab_close(state()) :: state()
+  defp restore_after_tab_close(state) do
     state
-    |> restore_closed_tab_replacement(replacement_id)
+    |> restore_active_tab_context()
     |> EditorState.prune_buffer_identities()
   end
-
-  @spec restore_closed_tab_replacement(state(), Tab.id() | nil) :: state()
-  defp restore_closed_tab_replacement(state, nil), do: restore_active_tab_context(state)
-
-  defp restore_closed_tab_replacement(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state,
-         replacement_id
-       ) do
-    case TabBar.get(tab_bar, replacement_id) do
-      %Tab{} = replacement -> MingaEditor.TabWorkflow.restore_after_close(state, replacement)
-      nil -> restore_active_tab_context(state)
-    end
-  end
-
-  defp restore_closed_tab_replacement(state, _replacement_id),
-    do: restore_active_tab_context(state)
 
   defp cleanup_agent_session(%{shell_runtime: %{state: %{tab_bar: %TabBar{}}}} = state) do
     session = Runtime.active_session(state.shell_runtime)
@@ -2299,13 +2030,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   # cleanup/preservation pass first, and only cleanly closed workspaces have
   # their tab removed.
   @spec close_agent_tab(state()) :: state()
-  defp close_agent_tab(state), do: close_agent_tab(state, nil)
-
-  @spec close_agent_tab(state(), Tab.id() | nil) :: state()
-  defp close_agent_tab(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         replacement_id
-       ) do
+  defp close_agent_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
     workspace = TabBar.active_workspace(tb)
 
     session_pid =
@@ -2318,18 +2043,18 @@ defmodule MingaEditor.Commands.BufferManagement do
       {nil,
        %WorkspaceModel{payload: %WorkspaceAgent{project_view: %ProjectView{} = workspace_view}} =
            workspace} ->
-        close_agent_tab_without_session(state, tb, workspace, workspace_view, replacement_id)
+        close_agent_tab_without_session(state, tb, workspace, workspace_view)
 
       {nil, _workspace} ->
         state
-        |> remove_current_tab(replacement_id)
-        |> restore_after_tab_close(replacement_id)
+        |> remove_current_tab(nil)
+        |> restore_after_tab_close()
 
       {_session_pid, nil} ->
         state
         |> cleanup_agent_session()
-        |> remove_current_tab(replacement_id)
-        |> restore_after_tab_close(replacement_id)
+        |> remove_current_tab(nil)
+        |> restore_after_tab_close()
 
       {session_pid,
        %WorkspaceModel{payload: %WorkspaceAgent{project_view: %ProjectView{} = workspace_view}} =
@@ -2343,32 +2068,25 @@ defmodule MingaEditor.Commands.BufferManagement do
           session_pid,
           :normal
         )
-        |> finish_agent_tab_close(workspace.id, replacement_id)
+        |> finish_agent_tab_close(workspace.id)
 
       {_session_pid, %WorkspaceModel{}} ->
         state
-        |> remove_current_tab(replacement_id)
-        |> restore_after_tab_close(replacement_id)
+        |> remove_current_tab(nil)
+        |> restore_after_tab_close()
     end
   end
 
-  defp close_agent_tab(state, _replacement_id), do: state
+  defp close_agent_tab(state), do: state
 
   @spec close_agent_tab_without_session(
           state(),
           TabBar.t(),
           WorkspaceModel.t(),
-          ProjectView.t(),
-          Tab.id() | nil
+          ProjectView.t()
         ) ::
           state()
-  defp close_agent_tab_without_session(
-         state,
-         tb,
-         workspace,
-         _workspace_view,
-         replacement_id
-       ) do
+  defp close_agent_tab_without_session(state, tb, workspace, _workspace_view) do
     case project_view_changed_files(workspace) do
       {:ok, []} ->
         case MingaEditor.WorkspaceWorkflow.close_project_view(workspace) do
@@ -2383,7 +2101,7 @@ defmodule MingaEditor.Commands.BufferManagement do
               MingaEditor.Session.State.set_keymap_scope(state.workspace, :editor)
 
             state = %{state | workspace: workspace}
-            state |> remove_current_tab(replacement_id) |> restore_after_tab_close(replacement_id)
+            state |> remove_current_tab(nil) |> restore_after_tab_close()
 
           {:error, reason} ->
             keep_workspace_after_session_down(
@@ -2413,18 +2131,17 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec finish_agent_tab_close(state(), non_neg_integer(), Tab.id() | nil) :: state()
+  @spec finish_agent_tab_close(state(), non_neg_integer()) :: state()
   defp finish_agent_tab_close(
          %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         workspace_id,
-         replacement_id
+         workspace_id
        ) do
     if TabBar.get_workspace(tb, workspace_id) == nil do
       Minga.Log.info(:editor, "Closed agent tab")
 
       workspace = MingaEditor.Session.State.set_keymap_scope(state.workspace, :editor)
       state = %{state | workspace: workspace}
-      state |> remove_current_tab(replacement_id) |> restore_after_tab_close(replacement_id)
+      state |> remove_current_tab(nil) |> restore_after_tab_close()
     else
       state
     end
@@ -2456,6 +2173,23 @@ defmodule MingaEditor.Commands.BufferManagement do
     end)
   end
 
+  # `:q!` on the last window gives up the unsaved edits in the buffer in front, as in Vim, but not the edits in
+  # your other buffers or the tasks Minga is working on: those still ask, and `s` saves every other file.
+  @spec force_quit_editor(state()) :: state()
+  defp force_quit_editor(state) do
+    origin = {:force_quit, state.workspace.buffers.active}
+
+    case quit_prompt(state, origin, confirm_quit_enabled?(state)) do
+      nil ->
+        state
+        |> cancel_active_wait_request("discarded without saving")
+        |> close_tab_or_quit(:discard)
+
+      %QuitPrompt{} = prompt ->
+        show_quit_prompt(state, prompt)
+    end
+  end
+
   @spec ask_or_quit(state(), (state() -> state())) :: state()
   defp ask_or_quit(state, quit) do
     case quit_prompt(state, :editor, confirm_quit_enabled?(state)) do
@@ -2468,7 +2202,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   # tasks Minga is working on.
   @spec quit_prompt(state(), QuitPrompt.origin(), boolean()) :: QuitPrompt.t() | nil
   defp quit_prompt(state, origin, count_unsaved?) do
-    unsaved = if count_unsaved?, do: length(dirty_quit_buffers(state)), else: 0
+    unsaved = if count_unsaved?, do: length(dirty_quit_buffers(state, origin)), else: 0
 
     working =
       MingaEditor.Agent.WorkspaceStatus.working(
@@ -2500,6 +2234,15 @@ defmodule MingaEditor.Commands.BufferManagement do
     do: decide_application_quit(state, request_id, choice)
 
   defp answer_quit(state, :editor, :cancel), do: state
+  defp answer_quit(state, {:force_quit, _abandoned}, :cancel), do: state
+
+  defp answer_quit(state, {:force_quit, _abandoned} = origin, :save),
+    do: save_quit_buffers(state, origin, dirty_quit_buffers(state, origin))
+
+  defp answer_quit(state, {:force_quit, _abandoned}, :discard) do
+    :ok = WaitRequests.cancel_all("discarded after quit confirmation")
+    shutdown_editor(state, :discard)
+  end
 
   defp answer_quit(state, :editor, :save),
     do: save_quit_buffers(state, :editor, dirty_quit_buffers(state))
@@ -2591,20 +2334,39 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp close_agent_tab_or_quit(state, _exit), do: close_agent_tab(state)
 
-  defp close_file_tab_or_quit(state, active_id, exit \\ :gated) do
+  # `:q` in a split closes the focused window, as in Vim. On the project editor's last window it goes back to the
+  # conversation the file was opened from, or quits; an editor inside a conversation's workspace closes back to the
+  # conversation.
+  defp close_file_tab_or_quit(state, active_id, exit) do
     tb = state.shell_runtime.state.tab_bar
-    preferred_replacement_id = if tb.active_id == active_id, do: nil, else: tb.active_id
 
-    if match?(%Tab{kind: :file}, TabBar.get(tb, active_id)) do
-      state = MingaEditor.TabWorkflow.switch(state, active_id)
+    case TabBar.get(tb, active_id) do
+      %Tab{kind: :file} = tab ->
+        cond do
+          split?(state) -> MingaEditor.Commands.Movement.execute(state, :window_close)
+          tab.group_id != 0 and TabBar.count(tb) > 1 -> close_file_tab(state)
+          true -> leave_last_window(state, exit)
+        end
 
-      if TabBar.count(tb) > 1,
-        do: close_file_tab(state, preferred_replacement_id),
-        else: quit_last_file_tab(state, exit)
-    else
-      state
+      _other ->
+        state
     end
   end
+
+  @spec leave_last_window(state(), :gated | :discard) :: state()
+  defp leave_last_window(state, exit) do
+    case MingaEditor.Commands.Agent.origin_conversation(state) do
+      {:ok, conversation} ->
+        MingaEditor.Commands.Agent.return_to_conversation(state, conversation)
+
+      :none ->
+        quit_last_file_tab(state, exit)
+    end
+  end
+
+  @spec split?(state()) :: boolean()
+  defp split?(%{workspace: %{windows: %{tree: {:split, _, _, _, _}}}}), do: true
+  defp split?(_state), do: false
 
   defp quit_last_file_tab(state, exit) do
     case quit_last_tab_option(state) do
@@ -2623,98 +2385,73 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec quit_would_exit_editor?(state()) :: boolean()
   defp quit_would_exit_editor?(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
     case MingaEditor.Shell.Runtime.active_tab(state.shell_runtime) do
-      %Tab{kind: :file} -> TabBar.count(tb) == 1 and quit_last_tab_option(state) == :quit
-      %Tab{kind: :agent} -> TabBar.count(tb) == 1
-      _ -> true
+      %Tab{kind: :file} = tab ->
+        not split?(state) and (tab.group_id == 0 or TabBar.count(tb) == 1) and
+          quit_last_tab_option(state) == :quit and
+          MingaEditor.Commands.Agent.origin_conversation(state) == :none
+
+      %Tab{kind: :agent} ->
+        TabBar.count(tb) == 1
+
+      _ ->
+        true
     end
   end
 
   defp quit_would_exit_editor?(_state), do: true
 
-  @spec close_other_tabs(state()) :: state()
-  defp close_other_tabs(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    active_id = tb.active_id
-    closed_tabs = Enum.reject(TabBar.visible_file_tabs(tb), &(&1.id == active_id))
-    :ok = complete_wait_requests_for_tabs(closed_tabs)
-    tb = remove_tabs(tb, closed_tabs)
+  # Closes every other clean buffer in the editor. Unsaved and persistent buffers stay open, and the echo area says
+  # how many were kept for their unsaved changes; persistent buffers such as *Messages* always stay, so they are
+  # not counted.
+  @spec kill_other_buffers(state()) :: state()
+  defp kill_other_buffers(%{workspace: %{buffers: %Buffers{active: active, list: list}}} = state) do
+    {state, kept} =
+      list
+      |> Enum.reject(&(&1 == active))
+      |> Enum.reduce({state, 0}, fn buffer, {state, kept} ->
+        case kill_decision(buffer, :ordinary) do
+          :destroy -> close_other_buffer(state, buffer, kept)
+          :refuse -> {state, kept + 1}
+          :persistent -> {state, kept}
+        end
+      end)
 
-    Minga.Log.info(:editor, "Closed other tabs")
+    Minga.Log.info(:editor, "Closed other buffers")
 
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tb
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
+    state
     |> EditorState.prune_buffer_identities()
+    |> publish_kept_buffers(kept)
   end
 
-  defp close_other_tabs(state), do: state
+  @spec close_other_buffer(state(), pid(), non_neg_integer()) :: {state(), non_neg_integer()}
+  defp close_other_buffer(state, buffer, kept) do
+    case MingaEditor.Handlers.BufferRegistry.close_if_clean(state, buffer) do
+      {:ok, state} ->
+        :ok = complete_wait_on_close(buffer)
+        {state, kept}
 
-  @spec close_tabs_to_right(state()) :: state()
-  defp close_tabs_to_right(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    visible = TabBar.visible_file_tabs(tb)
+      {:error, :unsaved_changes} ->
+        {state, kept + 1}
 
-    case Enum.find_index(visible, &(&1.id == tb.active_id)) do
-      nil ->
-        NoticeWorkflow.publish(
-          state,
-          "Active tab not found in visible tabs"
-        )
-
-      idx ->
-        right_tabs = Enum.drop(visible, idx + 1)
-
-        if right_tabs == [] do
-          NoticeWorkflow.publish(state, "No tabs to the right")
-        else
-          :ok = complete_wait_requests_for_tabs(right_tabs)
-          tb = remove_tabs(tb, right_tabs)
-          Minga.Log.info(:editor, "Closed tabs to the right")
-
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(state.shell_runtime),
-              tb
-            )
-
-          %{
-            state
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  state.shell_runtime,
-                  shell_state
-                )
-          }
-          |> EditorState.prune_buffer_identities()
-        end
+      {:error, _reason} ->
+        {state, kept}
     end
   end
 
-  defp close_tabs_to_right(state), do: state
+  @spec publish_kept_buffers(state(), non_neg_integer()) :: state()
+  defp publish_kept_buffers(state, 0), do: state
 
-  @spec close_all_file_tabs(state()) :: state()
-  defp close_all_file_tabs(%{shell_runtime: %{state: %{tab_bar: %TabBar{}}}} = state) do
+  defp publish_kept_buffers(state, 1),
+    do: NoticeWorkflow.publish(state, "Kept 1 buffer with unsaved changes")
+
+  defp publish_kept_buffers(state, count),
+    do: NoticeWorkflow.publish(state, "Kept #{count} buffers with unsaved changes")
+
+  @spec kill_all_buffers(state()) :: state()
+  defp kill_all_buffers(state) do
     state
-    |> close_other_tabs()
+    |> kill_other_buffers()
     |> execute(:kill_buffer)
-  end
-
-  defp close_all_file_tabs(state), do: state
-
-  @spec remove_tabs(TabBar.t(), [Tab.t()]) :: TabBar.t()
-  defp remove_tabs(tb, tabs) do
-    Enum.reduce(tabs, tb, fn tab, acc ->
-      case TabBar.remove(acc, tab.id) do
-        {:ok, new_tb} -> new_tb
-        :last_tab -> acc
-      end
-    end)
   end
 
   # The native Quit asks the same question in the same prompt as `SPC q q`, so the frontend shows no
@@ -2754,10 +2491,18 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp show_application_quit_prompt(state, _request_id, _prompt), do: state
 
-  @spec dirty_quit_buffers(state()) :: [{pid(), String.t()}]
-  defp dirty_quit_buffers(state) do
+  # The unsaved files a quit puts at stake. A `:q!` has already given up the buffer it was typed in.
+  @spec dirty_quit_buffers(state(), QuitPrompt.origin()) :: [{pid(), String.t()}]
+  defp dirty_quit_buffers(state, origin \\ :editor) do
+    abandoned =
+      case origin do
+        {:force_quit, buffer} -> buffer
+        _origin -> nil
+      end
+
     state
     |> BufferRegistry.buffer_inventory()
+    |> Enum.reject(&(&1 == abandoned))
     |> Enum.reduce([], fn buffer, dirty ->
       try do
         if Buffer.dirty?(buffer),
@@ -2775,7 +2520,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec save_quit_buffers(state(), QuitPrompt.origin(), [{pid(), String.t()}]) ::
           state()
   defp save_quit_buffers(state, origin, []) do
-    case dirty_quit_buffers(state) do
+    case dirty_quit_buffers(state, origin) do
       [] ->
         Minga.Log.info(:editor, "Saved every unsaved file before quitting")
         finish_quit_save(state, origin)
@@ -2880,9 +2625,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     state = NoticeWorkflow.publish(state, "Quit cancelled: #{buffer_name}: #{detail}")
 
     case origin do
-      :editor ->
-        state
-
       {:application, request_id} ->
         prepare_application_quit_response(
           state,
@@ -2893,12 +2635,16 @@ defmodule MingaEditor.Commands.BufferManagement do
           buffer_name,
           detail
         )
+
+      _editor ->
+        state
     end
   end
 
   # Every file is saved: an editor quit shuts down, and a native quit tells the frontend it proceeds.
   @spec finish_quit_save(state(), QuitPrompt.origin()) :: state()
   defp finish_quit_save(state, :editor), do: with_durable_drafts(state, :all, &shutdown_editor/1)
+  defp finish_quit_save(state, {:force_quit, _abandoned}), do: shutdown_editor(state, :discard)
 
   defp finish_quit_save(state, {:application, request_id}),
     do: proceed_application_quit(state, request_id, :save)
@@ -3076,7 +2822,9 @@ defmodule MingaEditor.Commands.BufferManagement do
 
       action =
         if action == :save_quit,
-          do: {:save_quit, state.shell_runtime.state.tab_bar.active_id},
+          do:
+            {:save_quit,
+             {state.shell_runtime.state.tab_bar.active_id, state.workspace.windows.active}},
           else: action
 
       continuation = {:save_after_format, buf, version, action}
@@ -3114,16 +2862,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     catch
       :exit, _reason -> {:error, state}
     end
-  end
-
-  @spec complete_wait_requests_for_tabs([Tab.t()]) :: :ok
-  defp complete_wait_requests_for_tabs(tabs) do
-    Enum.each(tabs, fn %Tab{context: context} ->
-      case TabContext.to_workspace_map(context) do
-        %{buffers: %Buffers{active: buffer}} -> complete_wait_on_close(buffer)
-        _other -> :ok
-      end
-    end)
   end
 
   @spec complete_active_wait_on_close(state()) :: :ok
@@ -3255,15 +2993,14 @@ defmodule MingaEditor.Commands.BufferManagement do
     state
   end
 
-  defp close_file_tab(state, preferred_replacement_id) do
+  # An editor inside a conversation's workspace closes back to that workspace's next tab.
+  @spec close_file_tab(state()) :: state()
+  defp close_file_tab(state) do
     tb = state.shell_runtime.state.tab_bar
     closed_buffer = state.workspace.buffers.active
     active_tab = MingaEditor.Shell.Runtime.active_tab(state.shell_runtime)
     label = if active_tab, do: active_tab.label, else: "tab"
-
-    replacement_id =
-      (TabBar.has_tab?(tb, preferred_replacement_id) && preferred_replacement_id) ||
-        (active_tab && replacement_tab_id(tb, active_tab))
+    replacement_id = active_tab && replacement_tab_id(tb, active_tab)
 
     :ok = complete_retained_wait_on_close(state)
     {_name, source} = close_source(closed_buffer)
@@ -3271,7 +3008,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     state
     |> remove_current_tab(replacement_id)
-    |> restore_after_tab_close(preferred_replacement_id)
+    |> restore_after_tab_close()
     |> MingaEditor.Agent.QueuedInputEdit.retire_closed_buffer(closed_buffer)
   end
 
@@ -3284,13 +3021,22 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp close_source(nil), do: {"[unknown]", nil}
 
+  # The project's editor has no neighbour to fall back to: closing its last buffer shows the project home. An editor
+  # inside a conversation's workspace falls back to the conversation.
   @spec has_neighbor_tab?(state()) :: boolean()
-  defp has_neighbor_tab?(%{shell_runtime: %{state: %{tab_bar: %TabBar{tabs: [_, _ | _]}}}}),
-    do: true
+  defp has_neighbor_tab?(
+         %{shell_runtime: %{state: %{tab_bar: %TabBar{tabs: [_, _ | _]} = tb}}} = state
+       ) do
+    case MingaEditor.Shell.Runtime.active_tab(state.shell_runtime) do
+      %Tab{kind: :file, group_id: 0} -> false
+      %Tab{} -> true
+      nil -> TabBar.count(tb) > 1
+    end
+  end
 
   defp has_neighbor_tab?(_state), do: false
 
-  @doc "Restores the next tab, or the project home, when the last active file buffer closes."
+  @doc "Restores the conversation, or the project home, when the last active file buffer closes."
   @spec restore_after_last_buffer(state()) :: state()
   def restore_after_last_buffer(state) do
     if has_neighbor_tab?(state) do
@@ -3655,9 +3401,9 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  defp save_continued(state, buf, version, {:save_quit, origin_tab_id}) do
+  defp save_continued(state, buf, version, {:save_quit, origin}) do
     case save_continued(state, buf, version, :save) do
-      {:ok, state} -> {:ok, close_file_tab_or_quit(state, origin_tab_id)}
+      {:ok, state} -> {:ok, close_saved_window_or_quit(state, origin)}
       error -> error
     end
   end
@@ -3724,6 +3470,20 @@ defmodule MingaEditor.Commands.BufferManagement do
         {:error, NoticeWorkflow.publish(state, "Save failed: #{inspect(reason)}")}
     end
   end
+
+  # A `:wq` whose format finished after you moved to another window or a conversation only saves: closing the window
+  # you are in now, or quitting from it, would act on something you did not ask to close.
+  @spec close_saved_window_or_quit(state(), save_quit_origin()) :: state()
+  defp close_saved_window_or_quit(
+         %{
+           shell_runtime: %{state: %{tab_bar: %TabBar{active_id: tab_id}}},
+           workspace: %{windows: %{active: window_id}}
+         } = state,
+         {tab_id, window_id}
+       ),
+       do: maybe_confirm_quit(state, :quit)
+
+  defp close_saved_window_or_quit(state, _moved_on), do: state
 
   defp save_transform_opts(buf) do
     [
@@ -3818,18 +3578,12 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:save_as_dialog, "Save the current file as", requires_buffer: true)
   command(:force_save, "Force save the current file", requires_buffer: true)
   command(:reload, "Reload file from disk", requires_buffer: true)
-  command(:quit, "Close tab or quit", requires_buffer: false)
-  command(:force_quit, "Force close tab or quit", requires_buffer: false)
-  command(:close_other_tabs, "Close all tabs except the active tab", requires_buffer: true)
-  command(:kill_other_buffers, "Close all tabs except the active tab", requires_buffer: true)
-
-  command(:close_tabs_to_right, "Close all tabs to the right of the active tab",
-    requires_buffer: true
-  )
-
-  command(:kill_all_buffers, "Close all file tabs", requires_buffer: true)
-  command(:quit_all, "Quit the editor (all tabs)", requires_buffer: false)
-  command(:force_quit_all, "Force quit the editor (all tabs)", requires_buffer: false)
+  command(:quit, "Close window or quit", requires_buffer: false)
+  command(:force_quit, "Force close window or quit", requires_buffer: false)
+  command(:kill_other_buffers, "Close the other buffers", requires_buffer: true)
+  command(:kill_all_buffers, "Close all buffers", requires_buffer: true)
+  command(:quit_all, "Quit the editor", requires_buffer: false)
+  command(:force_quit_all, "Force quit the editor", requires_buffer: false)
   command(:abort_quit, "Abort and quit with error exit code", requires_buffer: false)
   command(:quit_prompt_save, "Quit prompt: save all and quit", requires_buffer: false)
   command(:quit_prompt_discard, "Quit prompt: discard and quit", requires_buffer: false)
@@ -3843,12 +3597,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:view_messages, "Show messages", requires_buffer: false)
   command(:view_warnings, "Show warnings and errors", requires_buffer: false)
   command(:open_config, "Open config file", requires_buffer: false)
-  command(:tab_next, "Next tab", requires_buffer: true)
-  command(:tab_prev, "Previous tab", requires_buffer: true)
-  command(:pin_tab, "Toggle pin for the active tab", requires_buffer: true)
-  command(:unpin_tab, "Unpin the active tab", requires_buffer: true)
-  command(:move_tab_left, "Move active tab left", requires_buffer: true)
-  command(:move_tab_right, "Move active tab right", requires_buffer: true)
   command(:new_buffer, "Create new empty buffer", requires_buffer: false)
   command(:reload_config, "Reload config", requires_buffer: false, execute: &reload_config/1)
 
@@ -3860,11 +3608,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   numbered_commands(:pinned_goto, 1..4, "Open pinned file",
     requires_buffer: false,
     execute: &pinned_goto/2
-  )
-
-  numbered_commands(:tab_goto, 1..9, "Switch to tab",
-    requires_buffer: true,
-    execute: &tab_goto/2
   )
 
   command(:cycle_line_numbers, "Cycle line number style (hybrid → absolute → relative → none)",

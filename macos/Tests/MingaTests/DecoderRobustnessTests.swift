@@ -81,22 +81,6 @@ struct DecoderTruncatedGUIChromeTests {
         }
     }
 
-    @Test("gui_tab_bar truncated tab entry")
-    func truncatedTabBar() {
-        var data = Data([OP_GUI_TAB_BAR])
-        data.append(0) // active_index
-        data.append(1) // tab_count=1
-        // Tab needs flags(1)+id(4)+icon_len(1)+icon+label_len(2)+label
-        // Provide only flags+id (5 bytes), missing icon_len
-        data.append(0x01) // flags
-        data.append(contentsOf: [0x00, 0x00, 0x00, 0x01]) // id
-        // Missing icon_len
-
-        #expect(throws: ProtocolDecodeError.self) {
-            try decodeCommand(data: data, offset: 0)
-        }
-    }
-
     @Test("gui_completion visible but truncated items")
     func truncatedCompletion() {
         var data = Data([OP_GUI_COMPLETION])

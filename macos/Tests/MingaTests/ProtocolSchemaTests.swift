@@ -136,7 +136,7 @@ struct ProtocolSchemaSwiftTests {
     @Test("GUI chrome opcode constants match schema")
     func guiChromeOpcodes() throws {
         let schema = try loadSchema()
-        try expectOpcodes(schema, "gui_chrome", [("gui_tab_bar", OP_GUI_TAB_BAR), ("gui_which_key", OP_GUI_WHICH_KEY), ("gui_completion", OP_GUI_COMPLETION), ("gui_theme", OP_GUI_THEME), ("gui_status_bar", OP_GUI_STATUS_BAR), ("gui_picker", OP_GUI_PICKER), ("gui_agent_chat", OP_GUI_AGENT_CHAT), ("gui_gutter_sep", OP_GUI_GUTTER_SEP), ("gui_cursorline", OP_GUI_CURSORLINE), ("gui_gutter", OP_GUI_GUTTER), ("gui_picker_preview", OP_GUI_PICKER_PREVIEW), ("gui_minibuffer", OP_GUI_MINIBUFFER), ("clipboard_write", OP_CLIPBOARD_WRITE), ("gui_indent_guides", OP_GUI_INDENT_GUIDES), ("gui_line_spacing", OP_GUI_LINE_SPACING), ("gui_file_tree", OP_GUI_FILE_TREE), ("gui_file_tree_selection", OP_GUI_FILE_TREE_SELECTION), ("gui_cursor_animation", OP_GUI_CURSOR_ANIMATION)])
+        try expectOpcodes(schema, "gui_chrome", [("gui_which_key", OP_GUI_WHICH_KEY), ("gui_completion", OP_GUI_COMPLETION), ("gui_theme", OP_GUI_THEME), ("gui_status_bar", OP_GUI_STATUS_BAR), ("gui_picker", OP_GUI_PICKER), ("gui_agent_chat", OP_GUI_AGENT_CHAT), ("gui_gutter_sep", OP_GUI_GUTTER_SEP), ("gui_cursorline", OP_GUI_CURSORLINE), ("gui_gutter", OP_GUI_GUTTER), ("gui_picker_preview", OP_GUI_PICKER_PREVIEW), ("gui_minibuffer", OP_GUI_MINIBUFFER), ("clipboard_write", OP_CLIPBOARD_WRITE), ("gui_indent_guides", OP_GUI_INDENT_GUIDES), ("gui_line_spacing", OP_GUI_LINE_SPACING), ("gui_file_tree", OP_GUI_FILE_TREE), ("gui_file_tree_selection", OP_GUI_FILE_TREE_SELECTION), ("gui_cursor_animation", OP_GUI_CURSOR_ANIMATION)])
     }
 
     @Test("Retired render opcode 0x75 does not retire the separate GUI action")
@@ -158,8 +158,7 @@ struct ProtocolSchemaSwiftTests {
     func guiActionOpcodes() throws {
         let schema = try loadSchema()
         try expectGuiActions(schema, [
-            ("select_tab", GUI_ACTION_SELECT_TAB), ("close_tab", GUI_ACTION_CLOSE_TAB),
-            ("toggle_panel", GUI_ACTION_TOGGLE_PANEL), ("new_tab", GUI_ACTION_NEW_TAB),
+            ("toggle_panel", GUI_ACTION_TOGGLE_PANEL),
             ("output_drawer_action", GUI_ACTION_OUTPUT_DRAWER_ACTION),
             ("open_file", GUI_ACTION_OPEN_FILE), ("file_tree_collapse_all", GUI_ACTION_FILE_TREE_COLLAPSE_ALL),
             ("file_tree_refresh", GUI_ACTION_FILE_TREE_REFRESH), ("agent_tool_toggle", GUI_ACTION_AGENT_TOOL_TOGGLE),
@@ -177,14 +176,12 @@ struct ProtocolSchemaSwiftTests {
             ("cmd_cut", GUI_ACTION_CMD_CUT), ("git_push", GUI_ACTION_GIT_PUSH),
             ("git_pull", GUI_ACTION_GIT_PULL), ("git_fetch", GUI_ACTION_GIT_FETCH),
             ("git_commit_amend", GUI_ACTION_GIT_COMMIT_AMEND), ("git_pull_and_retry", GUI_ACTION_GIT_PULL_AND_RETRY),
-            ("tab_copy_path", GUI_ACTION_TAB_COPY_PATH), ("hover_open_action", GUI_ACTION_HOVER_OPEN_ACTION),
+            ("hover_open_action", GUI_ACTION_HOVER_OPEN_ACTION),
             ("file_tree_drop", GUI_ACTION_FILE_TREE_DROP), ("fold_toggle_at_line", GUI_ACTION_FOLD_TOGGLE_AT_LINE),
             ("git_open_diff", GUI_ACTION_GIT_OPEN_DIFF), ("config_update", GUI_ACTION_CONFIG_UPDATE),
             ("config_query", GUI_ACTION_CONFIG_QUERY), ("notification_dismiss", GUI_ACTION_NOTIFICATION_DISMISS),
             ("notification_action", GUI_ACTION_NOTIFICATION_ACTION), ("power_thermal_state", GUI_ACTION_POWER_THERMAL_STATE),
-            ("tab_reorder", GUI_ACTION_TAB_REORDER), ("tab_pin", GUI_ACTION_TAB_PIN),
-            ("tab_unpin", GUI_ACTION_TAB_UNPIN), ("tab_move_left", GUI_ACTION_TAB_MOVE_LEFT),
-            ("tab_move_right", GUI_ACTION_TAB_MOVE_RIGHT), ("observatory_inspect", GUI_ACTION_OBSERVATORY_INSPECT),
+            ("observatory_inspect", GUI_ACTION_OBSERVATORY_INSPECT),
             ("font_size_adjust", GUI_ACTION_FONT_SIZE_ADJUST), ("extension_panel_action", GUI_ACTION_EXTENSION_PANEL_ACTION),
             ("search_query", GUI_ACTION_SEARCH_QUERY), ("search_next", GUI_ACTION_SEARCH_NEXT),
             ("search_prev", GUI_ACTION_SEARCH_PREV), ("search_replace", GUI_ACTION_SEARCH_REPLACE),

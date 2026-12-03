@@ -750,8 +750,9 @@ struct ContentViewTests {
         }
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        // Rank 7, line 2's last row, is the last top: the view may scroll past the end until it is the top row.
-        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: 2, continuation: returnsToCommittedRank ? 2 : 1)))
+        // Line 2, the last line of text, has four rows, more than the pane shows, so the last top is rank 5, where its last
+        // row is on the bottom row (`Viewport.last_scroll_top/3`). The view starts two or one rows above it.
+        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: returnsToCommittedRank ? 2 : 1, continuation: 0)))
         dispatcher.dispatch(.guiResidentSemantics(data: fixture.semantics(rows: fixture.rows)))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let start = try #require(dispatcher.committedEditorSnapshot)
@@ -790,15 +791,15 @@ struct ContentViewTests {
             return try #require(dispatcher.committedEditorSnapshot)
         }
         // The first echo can reach the clamp before the reversal arrives. Keep
-        // the display targeting rank 6 rather than jumping to rank 7 and back.
-        let eof = try echo(2, continuation: 3)
-        #expect(eof.content(for: 1)?.wrappedResidentAnchor == 7)
+        // the display targeting rank 4 rather than jumping to rank 5 and back.
+        let eof = try echo(2, continuation: 1)
+        #expect(eof.content(for: 1)?.wrappedResidentAnchor == 5)
         let atEOF = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: eof)
         #expect(atEOF.unconfirmedLines == -1)
-        #expect(atEOF.lastConfirmedAnchorTop == 7)
+        #expect(atEOF.lastConfirmedAnchorTop == 5)
         if precise { #expect(atEOF.presentation?.offset.y == -atEOF.cellHeight) }
 
-        let reversed = try echo(3, continuation: 2)
+        let reversed = try echo(3, continuation: 0)
         #expect(reversed.content(for: 1)?.scrollPresentation?.anchorTop == 2)
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: reversed).unconfirmedLines == 0)
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: reversed).unconfirmedLines == 0)
@@ -832,7 +833,7 @@ struct ContentViewTests {
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: edited).presentation == nil)
     }
 
-    @Test("a wrapped trackpad scroll goes past the end to the last row, and the BEAM's echo keeps the view")
+    @Test("a wrapped trackpad scroll goes past the end until the last line's first row is at the top, and the BEAM's echo keeps the view")
     func wrappedTrackpadScrollsPastTheEnd() throws {
         let gui = GUIState()
         var resetHandler: ((UInt16) -> Void)?
@@ -842,7 +843,8 @@ struct ContentViewTests {
                 if case .scrollPresentationReset(let windowId) = effect { resetHandler?(windowId) }
             }
         )
-        let fixture = WrappedScrollFixture() // Eight visual rows in a three-row pane: rank 5 is the last full page.
+        // Eight visual rows in a three-row pane: rank 5 is the last full page, and line 3, the last line, starts at rank 6.
+        let fixture = WrappedScrollFixture(groups: [3, 1, 2, 2])
         let spy = SpyEncoder()
         let editor = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: spy)
         editor.frame = NSRect(x: 0, y: 0, width: 800, height: 300)
@@ -858,7 +860,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let start = try #require(dispatcher.committedEditorSnapshot)
         dispatcher.promoteVisibleEditorSnapshot(start)
-        #expect(start.content(for: 1)?.residentMaxTop == 7)
+        #expect(start.content(for: 1)?.residentMaxTop == 6)
 
         let point = editor.convert(NSPoint(x: editor.cellWidth * 8, y: editor.cellHeight), to: nil)
         func wheel(_ rows: CGFloat, phase: NSEvent.Phase) {
@@ -872,26 +874,48 @@ struct ContentViewTests {
         for _ in 0..<11 { wheel(1, phase: .changed) }
         wheel(0, phase: .ended)
 
-        // Like Neovim, Zed and VS Code, the gesture stops with the last row, rank 7, at the top. Input past it only
-        // stretches the elastic edge.
+        // Like Neovim, Zed and VS Code, the gesture stops with the last line's first row, rank 6, at the top, so the
+        // whole line shows. Input past it only stretches the elastic edge.
         let pending = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: start)
-        #expect(pending.unconfirmedLines == 7)
-        let elastic = (pending.presentation?.offset.y ?? 0) - 7 * pending.cellHeight
+        #expect(pending.unconfirmedLines == 6)
+        let elastic = (pending.presentation?.offset.y ?? 0) - 6 * pending.cellHeight
         #expect(elastic >= 0)
         #expect(spy.actions.contains { if case .scrollBatch = $0 { true } else { false } })
 
         // The BEAM stops at the same row, so its echo leaves nothing pending and does not move the view.
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiWindowRowsDelta(data: fixture.delta(top: 2, continuation: 3)))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: fixture.delta(top: 3, continuation: 0)))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         let echo = try #require(dispatcher.committedEditorSnapshot)
         #expect(echo.frameSeq == 2)
-        #expect(echo.content(for: 1)?.wrappedResidentAnchor == 7)
+        #expect(echo.content(for: 1)?.wrappedResidentAnchor == 6)
         let settled = editor.prepareLocalScrollPresentationForTesting(committedSnapshot: echo)
         #expect(settled.unconfirmedLines == 0)
         // Only the elastic edge remains, easing back on its own clock; a moved view would differ by whole rows.
         #expect(abs((settled.presentation?.offset.y ?? 0) - elastic) < settled.cellHeight / 4)
         #expect(resets == 0)
+    }
+
+    @Test("the last top is the last line of text: the empty line after a final newline never comes to the top alone", arguments: [
+        // (rows per line, whether the last line is empty, the last top)
+        ([3, 1, 1, 1], true, 4),
+        ([3, 1, 1, 1], false, 5),
+        ([1], true, 0),
+        ([1, 1], true, 0),
+    ])
+    func lastTopIsTheLastLineOfText(groups: [Int], emptyLast: Bool, maxTop: Int) throws {
+        let fixture = WrappedScrollFixture(groups: groups)
+        var rows = fixture.rows
+        if emptyLast {
+            // An empty document, or one that is only a newline, has no text at all.
+            let empty = groups == [1] || groups == [1, 1] ? rows.indices : rows.indices.suffix(1)
+            for index in empty {
+                let row = rows[index]
+                rows[index] = GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine, contentHash: row.contentHash, text: "", spans: [])
+            }
+        }
+        let content = try fixture.content(top: 0, continuation: 0, rowPayload: rows)
+        #expect(content.residentMaxTop == maxTop)
     }
 
     @Test("consecutive wrapped trackpad gestures survive one coalesced echo")
@@ -2847,47 +2871,18 @@ struct ContentViewTests {
         #expect(view.encoder === second)
     }
 
-    @Test("toolbar mounting and rendering use canonical display tabs over legacy tabs")
-    func canonicalDisplayTabsMountToolbar() throws {
+    @Test("the toolbar shows no tab strip, even when the workspace lists open files")
+    func toolbarHasNoTabStrip() throws {
         let gui = GUIState()
-        gui.tabBarState.update(activeIndex: 0, entries: [
-            Wire.TabEntry(
-                id: 1,
-                groupId: 0,
-                isActive: true,
-                isDirty: false,
-                isAgent: false,
-                hasAttention: false,
-                agentStatus: 0,
-                isPinned: false,
-                tintColorRGB: 0,
-                icon: "",
-                label: "legacy.ex"
-            )
-        ])
-        gui.tabBarState.install(WorkspacePresentationSnapshot(
+        gui.workspaceState.install(WorkspacePresentationSnapshot(
             version: 1,
-            activeWorkspaceId: 7,
-            mode: .agent,
+            activeWorkspaceId: 0,
+            mode: .editor,
             flags: [],
-            workspaces: [Wire.WorkspaceEntry(
-                id: 7,
-                kind: 1,
-                status: 0,
-                flags: 0,
-                colorR: 0x11,
-                colorG: 0x22,
-                colorB: 0x33,
-                tabCount: 1,
-                draftCount: 0,
-                conflictCount: 0,
-                runningBackgroundCount: 0,
-                label: "Review",
-                icon: "cpu"
-            )],
+            workspaces: [],
             visibleTabs: [Wire.WorkspaceTabEntry(
                 id: 42,
-                workspaceId: 7,
+                workspaceId: 0,
                 kind: 0,
                 flags: 0,
                 pathHash: 42,
@@ -2911,65 +2906,8 @@ struct ContentViewTests {
         let strings = try root.inspect().findAll(ViewType.Text.self).compactMap { try? $0.string() }
 
         #expect(strings.contains("canonical.ex"))
-        #expect(!strings.contains("legacy.ex"))
-        #expect((try? root.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) != nil)
         _ = try root.inspect().find(viewWithAccessibilityIdentifier: "workspace-focused-file")
-
-        gui.tabBarState.install(WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: 7,
-            mode: .agent,
-            flags: [],
-            workspaces: [],
-            visibleTabs: []
-        ))
-        let canonicalEmptyRoot = ContentView(
-            gui: gui,
-            encoder: { nil },
-            editorGeometry: { .preview },
-            chrome: .preview,
-            onAgentChatVisibleChange: { _ in }
-        ) {
-            Color.clear
-        }
-        let canonicalEmptyStrings = try canonicalEmptyRoot.inspect()
-            .findAll(ViewType.Text.self)
-            .compactMap { try? $0.string() }
-
-        #expect(!canonicalEmptyStrings.contains("legacy.ex"))
-        #expect((try? canonicalEmptyRoot.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) == nil)
-
-        let legacyOnlyGUI = GUIState()
-        legacyOnlyGUI.tabBarState.update(activeIndex: 0, entries: [
-            Wire.TabEntry(
-                id: 9,
-                groupId: 0,
-                isActive: true,
-                isDirty: false,
-                isAgent: false,
-                hasAttention: false,
-                agentStatus: 0,
-                isPinned: false,
-                tintColorRGB: 0,
-                icon: "",
-                label: "fallback.ex"
-            )
-        ])
-        let legacyOnlyRoot = ContentView(
-            gui: legacyOnlyGUI,
-            encoder: { nil },
-            editorGeometry: { .preview },
-            chrome: .preview,
-            onAgentChatVisibleChange: { _ in }
-        ) {
-            Color.clear
-        }
-        let legacyOnlyStrings = try legacyOnlyRoot.inspect()
-            .findAll(ViewType.Text.self)
-            .compactMap { try? $0.string() }
-
-        #expect(legacyOnlyStrings.contains("fallback.ex"))
-        #expect((try? legacyOnlyRoot.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) != nil)
+        #expect((try? root.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) == nil)
     }
 
     @Test(
@@ -3345,19 +3283,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiWindowContent(data: try nativeInteractionContent()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(
-            id: 1,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "before.ex"
-        )]))
+        dispatcher.dispatch(.shellWitness(["before.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         dispatcher.promoteVisibleEditorSnapshot(try #require(dispatcher.committedEditorSnapshot))
 
@@ -3466,19 +3392,7 @@ struct ContentViewTests {
         #expect(before.scrollWindowId != nil)
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(
-            id: 2,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "after.ex"
-        )]))
+        dispatcher.dispatch(.shellWitness(["after.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -3726,7 +3640,7 @@ struct ContentViewTests {
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
         let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: SpyEncoder())
         let root = VStack {
-            Text(gui.tabBarState.tabs.first?.label ?? "no tab")
+            Text(gui.workspaceState.shellWitnessLabels.first ?? "no path")
             EditorView(editorNSView: editorView)
         }
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -3758,19 +3672,14 @@ struct ContentViewTests {
         let selectedRange = fieldEditor.selectedRange()
         let markedRange = fieldEditor.markedRange()
 
-        gui.tabBarState.update(activeIndex: 0, entries: [Wire.TabEntry(
-            id: 1,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "updated.ex"
-        )])
+        gui.workspaceState.install(WorkspacePresentationSnapshot(
+            version: 1,
+            activeWorkspaceId: 0,
+            mode: .editor,
+            flags: [],
+            workspaces: [],
+            visibleTabs: [Wire.WorkspaceTabEntry(id: 1, workspaceId: 0, kind: 0, flags: 0, pathHash: 1, tintColorRGB: 0, icon: "", label: "updated.ex", path: "/tmp/updated.ex")]
+        ))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
         await Task.yield()

@@ -49,7 +49,11 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @type open_or_activate_result ::
           {:ok, state(), pid(), open_or_activate_status()} | {:error, term()}
 
-  @typep placement :: {:pane, Tab.id(), Window.id()} | {:background, Tab.id()} | :new_tab
+  @typep placement ::
+           {:pane, Tab.id(), Window.id()}
+           | {:background, Tab.id()}
+           | {:editor, Tab.id()}
+           | :new_tab
   @typep project_open_result :: {:ok, state()} | {:error, state(), term()}
 
   # ── Public functions ──────────────────────────────────────────────────
@@ -282,7 +286,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     open_tab =
       if conversation_in_front?(state),
         do: nil,
-        else: file_tab_for_path_in_active_workspace(state, abs_path)
+        else: tab_showing_path(state, abs_path)
 
     case open_tab do
       %Tab{id: id} -> {:ok, TabWorkflow.switch(state, id)}
@@ -363,7 +367,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     placement =
       case preferred_manual_pane(TabBar.visible_file_tabs(tabs, 0), [buffer]) do
         {%Tab{id: id}, {window, ^buffer}} -> {:pane, id, window}
-        nil -> :new_tab
+        nil -> editor_placement(tabs)
       end
 
     with {:ok, switch, focused, prepared, _cursor} <-
@@ -424,24 +428,20 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  @spec file_tab_for_path_in_active_workspace(state(), String.t()) :: Tab.t() | nil
-  def file_tab_for_path_in_active_workspace(
-        %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-        path
-      ) do
-    file_ref = file_ref_for_path(state, path)
+  @doc """
+  Returns the tab in front when its focused window already shows the file at `path`, or nil.
 
-    if active_buffer_matches_file_ref?(state, file_ref) do
-      Runtime.active_tab(state.shell_runtime)
-    else
-      workspace_id = TabBar.active_workspace_id(tb)
-
-      TabBar.find_file_tab_in_workspace(tb, workspace_id, file_ref) ||
-        find_file_tab_by_live_path(tb, workspace_id, path)
-    end
+  The editor keeps one window tree, so a file that is open but not shown has no tab of its own: opening it shows it in
+  the focused window instead.
+  """
+  @spec tab_showing_path(state(), String.t()) :: Tab.t() | nil
+  def tab_showing_path(%{shell_runtime: %{state: %{tab_bar: %TabBar{}}}} = state, path) do
+    if active_buffer_matches_file_ref?(state, file_ref_for_path(state, path)),
+      do: Runtime.active_tab(state.shell_runtime),
+      else: nil
   end
 
-  def file_tab_for_path_in_active_workspace(_state, _path), do: nil
+  def tab_showing_path(_state, _path), do: nil
 
   @doc """
   Returns the buffer a path should reuse from the active workspace, or nil to acquire it by path.
@@ -461,7 +461,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   """
   @spec open_path_in_focused_window(state(), String.t()) :: state()
   def open_path_in_focused_window(state, abs_path) do
-    case file_tab_for_path_in_active_workspace(state, abs_path) do
+    case tab_showing_path(state, abs_path) do
       %Tab{} = tab ->
         open_tab_buffer_in_active_window(state, tab, abs_path)
 
@@ -644,12 +644,29 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       {%Tab{id: id}, buffer} ->
         {:ok, buffer, :existing, {:background, id}}
 
+      # No pane shows it, so it may be open only for Minga's edits and closing as its last lease ends. Claiming it
+      # first means you never get a buffer that is about to go; one that went is replaced by a fresh one.
       nil when buffers != [] ->
-        {:ok, Enum.min(buffers), :existing, :new_tab}
+        buffer = Enum.min(buffers)
+
+        case Buffer.opened_by_you(buffer) do
+          :ok -> {:ok, buffer, :existing, editor_placement(tabs)}
+          :stopped -> acquire_manual_file(state, tabs, path, size)
+          {:error, _reason} = error -> error
+        end
 
       nil ->
         with {:ok, buffer, acquisition} <- start_manual_file(state, path, size),
-             do: {:ok, buffer, acquisition, :new_tab}
+             do: {:ok, buffer, acquisition, editor_placement(tabs)}
+    end
+  end
+
+  # A file no pane shows opens in the focused window of the project's editor, which starts the first time.
+  @spec editor_placement(TabBar.t()) :: {:editor, Tab.id()} | :new_tab
+  defp editor_placement(tabs) do
+    case TabBar.editor_tab(tabs, 0) do
+      %Tab{id: id} -> {:editor, id}
+      nil -> :new_tab
     end
   end
 
@@ -700,7 +717,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       prepared =
         focused
         |> WindowFocus.prepared_buffer_focus_state()
-        |> remember_conversation_return(origin, placement, ref)
+        |> remember_conversation_return(origin, placement, {ref, buffer})
 
       {:ok, switch, focused, prepared, cursor}
     end
@@ -769,6 +786,9 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   defp stage_manual_switch(state, _tabs, _ref, _buffer, {:background, tab}),
     do: TabWorkflow.stage_switch(state, tab)
 
+  defp stage_manual_switch(state, _tabs, _ref, _buffer, {:editor, tab}),
+    do: TabWorkflow.stage_switch(state, tab)
+
   @spec stage_manual_focus(state(), pid(), placement()) ::
           {:ok, WindowFocus.prepared_buffer_focus(), SessionState.position() | nil}
           | {:error, term()}
@@ -796,6 +816,19 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       %Buffers{} ->
         {:error, :file_changed}
     end
+  end
+
+  defp stage_manual_focus(state, buffer, {:editor, _}) do
+    buffers =
+      case Buffers.switch_to_pid(state.workspace.buffers, buffer) do
+        %Buffers{active: ^buffer} = selection -> selection
+        %Buffers{} = current -> Buffers.add(current, buffer)
+      end
+
+    workspace =
+      SessionState.activate_buffer(state.workspace, buffers, replace_window_content?: true)
+
+    stage_active_file_pane(%{state | workspace: workspace}, buffer)
   end
 
   defp stage_manual_focus(state, buffer, :new_tab), do: stage_active_file_pane(state, buffer)
@@ -963,14 +996,14 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     :exit, _reason -> false
   end
 
-  # Reuse a pane already showing the buffer, preferring a split, then a tab that holds it.
-  # Otherwise the file opens in a new tab.
+  # Reuse a pane already showing the buffer, then the editor that holds it.
+  # Otherwise the file opens in the focused window of the project's editor.
   @spec conversation_file_placement(TabBar.t(), pid()) :: placement()
   defp conversation_file_placement(tabs, buffer) do
     case manual_file_destination(TabBar.visible_file_tabs(tabs, 0), [buffer]) do
       {%Tab{id: id}, {window, ^buffer}} -> {:pane, id, window}
       {%Tab{id: id}, ^buffer} -> {:background, id}
-      nil -> :new_tab
+      nil -> editor_placement(tabs)
     end
   end
 
@@ -992,14 +1025,14 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           state(),
           Tab.Agent.navigation_target() | nil,
           placement(),
-          FileRef.t()
+          {FileRef.t(), pid()}
         ) ::
           state()
-  defp remember_conversation_return(state, origin, placement, ref) do
+  defp remember_conversation_return(state, origin, placement, {ref, buffer}) do
     workspace = SessionState.set_keymap_scope(state.workspace, :editor)
     state = refresh_background_selection(%{state | workspace: workspace}, placement)
     tabs = Runtime.traditional_tab_bar(state.shell_runtime)
-    tab = tabs |> TabBar.active() |> conversation_return(origin)
+    tab = tabs |> TabBar.active() |> conversation_return(origin, buffer)
     tabs = TabBar.accept_tab(tabs, tab)
     tabs = if placement == :new_tab, do: TabBar.retarget_tab_file(tabs, tab.id, ref), else: tabs
     install_live_tab_bar(state, tabs)
@@ -1007,12 +1040,14 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   # Without an identifiable conversation, an older receipt on the tab would return to a conversation the user did not
   # just leave.
-  @spec conversation_return(Tab.file(), Tab.Agent.navigation_target() | nil) :: Tab.file()
-  defp conversation_return(tab, nil), do: Tab.retire_conversation_return(tab)
-  defp conversation_return(tab, origin), do: Tab.remember_conversation_return(tab, origin)
+  @spec conversation_return(Tab.file(), Tab.Agent.navigation_target() | nil, pid()) :: Tab.file()
+  defp conversation_return(tab, nil, _buffer), do: Tab.retire_conversation_return(tab)
+
+  defp conversation_return(tab, origin, buffer),
+    do: Tab.remember_conversation_return(tab, origin, buffer)
 
   @spec refresh_background_selection(state(), placement()) :: state()
-  defp refresh_background_selection(state, {:background, _tab}) do
+  defp refresh_background_selection(state, {kind, _tab}) when kind in [:background, :editor] do
     {runtime, workspace} = Runtime.route_buffer_switched(state.shell_runtime, state.workspace)
     %{state | shell_runtime: runtime, workspace: workspace}
   end
@@ -1025,11 +1060,15 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end
 
+  # The editor monitors every buffer it shows or keeps, so this is where a buffer Minga opened for its edits becomes
+  # yours: no lease closes it from now on (ADR-0012, decision 8).
   @spec record_monitor(state(), pid()) :: state()
   defp record_monitor(%EditorState{} = state, pid) do
     if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
       state
     else
+      # A buffer that stopped first reaches the editor as this monitor's DOWN; a busy one still takes the request later.
+      _claimed = Buffer.opened_by_you(pid)
       EditorState.record_buffer_monitor(state, pid, Process.monitor(pid))
     end
   end
@@ -1061,11 +1100,15 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   end
 
   @spec activate_path_buffer(state(), pid(), :buffer | :tab) :: open_or_activate_result()
+  # A tab behind the one in front that shows the buffer is brought forward. Otherwise the buffer shows in the focused
+  # window of the editor; the tab in front can name the buffer as its active one from an older snapshot, so it is never
+  # trusted to show it already.
   defp activate_path_buffer(state, pid, :tab) do
     {state, tab} = ShellWorkflow.resolve_tab_by_buffer(state, pid)
+    active = Runtime.active_tab(state.shell_runtime)
 
     case tab do
-      %Tab{id: tab_id} ->
+      %Tab{id: tab_id} when tab != active ->
         {:ok, TabWorkflow.switch(state, tab_id), pid, :switched_tab}
 
       _ ->
@@ -1217,13 +1260,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  @spec find_file_tab_by_live_path(TabBar.t(), non_neg_integer(), String.t()) :: Tab.t() | nil
-  defp find_file_tab_by_live_path(tab_bar, workspace_id, path) do
-    tab_bar
-    |> TabBar.visible_file_tabs(workspace_id)
-    |> Enum.find(&tab_path_matches?(&1, path))
-  end
-
   @spec file_ref_for_path(state(), String.t()) :: FileRef.t()
   defp file_ref_for_path(state, path) when is_binary(path) do
     case state.workspace.file_tree.project_root do
@@ -1285,13 +1321,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   end
 
   defp active_buffer_matches_file_ref?(_state, _file_ref), do: false
-
-  @spec tab_path_matches?(Tab.t(), String.t()) :: boolean()
-  defp tab_path_matches?(%Tab{context: context}, path) do
-    Enum.any?(TabContext.buffer_pids(context), &buffer_path_matches?(&1, path))
-  end
-
-  defp tab_path_matches?(_tab, _path), do: false
 
   @spec buffer_path_matches?(pid(), String.t()) :: boolean()
   defp buffer_path_matches?(pid, path) do

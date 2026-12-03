@@ -795,11 +795,13 @@ final class CommandDispatcher {
         replay(effects)
     }
 
-    /// Emits the window's unsaved indicator once every tab command in the
-    /// publication has been installed, so a frame that carries both
-    /// `gui_tab_bar` and `gui_workspaces` emits at most one settled value.
+    /// Emits the window's unsaved indicator once every command in the
+    /// publication has been installed, so a frame emits at most one settled value.
+    /// The status bar describes the focused window's buffer, so its dirty flag is
+    /// the window's unsaved state; a conversation is never "unsaved".
     private func appendDocumentEditedEffect(effects: inout [CommitEffect]) {
-        let edited = guiState.tabBarState.activeTabHasUnsavedChanges
+        let status = guiState.statusBarState
+        let edited = status.isDirty && !status.isAgentWindow
         guard edited != lastDocumentEdited else { return }
         lastDocumentEdited = edited
         effects.append(.application(.documentEditedChanged(edited)))
@@ -1200,6 +1202,9 @@ final class CommandDispatcher {
         case .guiOutputDrawer(let drawer):
             guiState.outputDrawerState.update(drawer)
 
+        case .guiQuickfixDrawer(let drawer):
+            guiState.quickfixDrawerState.update(drawer)
+
         case .guiTheme(let slots):
             guiState.replaceTheme(slots: slots)
             let tc = guiState.themeColors
@@ -1216,9 +1221,6 @@ final class CommandDispatcher {
                 gitDeletedFg: tc.gitDeletedFgRGB
             )
 
-        case .guiTabBar(let activeIndex, let tabs):
-            guiState.tabBarState.update(activeIndex: activeIndex, entries: tabs)
-
         case .guiEmptyState(let visible, let header, let focusedId, let sections):
             if visible {
                 guiState.emptyStateState.update(header: header, focusedId: focusedId, sections: sections)
@@ -1229,7 +1231,6 @@ final class CommandDispatcher {
         case .guiWorkspaces(let version, let activeWorkspaceId, let mode, let flags, let workspaces, let visibleTabs):
             let snapshot = WorkspacePresentationSnapshot(version: version, activeWorkspaceId: activeWorkspaceId, mode: mode, flags: flags, workspaces: workspaces, visibleTabs: visibleTabs)
             guiState.workspaceState.install(snapshot)
-            guiState.tabBarState.install(snapshot)
 
         case .guiIndentGuides:
             // Indent guides are owned by the committed snapshot's surfaces; the

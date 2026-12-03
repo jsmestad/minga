@@ -5,8 +5,8 @@
 /// types represent the raw wire format; view model types in `*State.swift`
 /// files add `Identifiable`, computed properties, and Swift-native types.
 ///
-/// Example: `Wire.TabEntry` is the decoded struct from the binary protocol.
-/// `TabEntry` in `TabBarState.swift` is the SwiftUI view model.
+/// Example: `Wire.WorkspaceEntry` is the decoded struct from the binary protocol.
+/// `WorkspacePresentationEntry` is the SwiftUI view model.
 ///
 /// These value types live in the MingaProtocol framework (Metal-free,
 /// Foundation-only) so the app and the MingaUI preview framework can share
@@ -355,6 +355,52 @@ public enum Wire {
         )
     }
 
+    /// One quickfix row: where it is and what was found there. Its id is its index plus one.
+    public struct QuickfixDrawerRow: Identifiable, Equatable, Sendable {
+        public let id: UInt32
+        public let location: String
+        public let text: String
+
+        public init(id: UInt32, location: String, text: String) {
+            self.id = id
+            self.location = location
+            self.text = text
+        }
+    }
+
+    /// One committed quickfix drawer update. Metadata-only updates retain rows from the same offer.
+    public struct QuickfixDrawer: Equatable, Sendable {
+        public let offer: UInt64
+        public let focused: Bool
+        public let selectedID: UInt32
+        public let currentID: UInt32
+        public let title: String
+        public let hints: [TasksDrawer.Hint]
+        public let replaceRows: Bool
+        public var rows: [QuickfixDrawerRow]
+
+        /// Builds the decoded update without applying it to a frontend's resident rows.
+        public init(
+            offer: UInt64, focused: Bool, selectedID: UInt32, currentID: UInt32, title: String,
+            hints: [TasksDrawer.Hint], replaceRows: Bool, rows: [QuickfixDrawerRow]
+        ) {
+            self.offer = offer
+            self.focused = focused
+            self.selectedID = selectedID
+            self.currentID = currentID
+            self.title = title
+            self.hints = hints
+            self.replaceRows = replaceRows
+            self.rows = rows
+        }
+
+        /// A hidden quickfix drawer that retains no rows.
+        public static let hidden = QuickfixDrawer(
+            offer: 0, focused: false, selectedID: 0, currentID: 0, title: "", hints: [],
+            replaceRows: true, rows: []
+        )
+    }
+
     /// Rendered log text and row identity; source authority never leaves the editor.
     public struct OutputDrawerRow: Identifiable, Equatable, Sendable {
         public let id: UInt32
@@ -679,55 +725,6 @@ public enum Wire {
             self.key = key
             self.command = command
             self.description = description
-        }
-    }
-
-    // MARK: - Tab bar
-
-    /// A single tab entry decoded from the gui_tab_bar protocol message.
-    ///
-    /// Flag bits 4-6 are kind-scoped: agent tabs carry the agent status
-    /// there; file tabs use bit 4 as the ephemeral (not-on-disk) marker.
-    public struct TabEntry: Sendable {
-        public let id: UInt32
-        public let groupId: UInt16
-        public let flags: TabFlags
-        public let tintColorRGB: UInt32
-        public let icon: String
-        public let label: String
-
-        public var isActive: Bool { flags.contains(.active) }
-        public var isDirty: Bool { flags.contains(.dirty) }
-        public var isAgent: Bool { flags.contains(.agent) }
-        public var hasAttention: Bool { flags.contains(.attention) }
-        public var agentStatus: AgentStatus { flags.agentStatus }
-        public var isPinned: Bool { flags.contains(.pinned) }
-        public var isEphemeral: Bool { flags.isEphemeralFile }
-
-        public init(id: UInt32, groupId: UInt16, flags: TabFlags, tintColorRGB: UInt32, icon: String, label: String) {
-            self.id = id
-            self.groupId = groupId
-            self.flags = flags
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
-        }
-
-        public init(id: UInt32, groupId: UInt16, isActive: Bool, isDirty: Bool, isAgent: Bool, hasAttention: Bool, agentStatus: UInt8, isPinned: Bool, isEphemeral: Bool = false, tintColorRGB: UInt32, icon: String, label: String) {
-            self.id = id
-            self.groupId = groupId
-            var rawFlags: UInt8 = 0
-            if isActive { rawFlags |= TabFlags.active.rawValue }
-            if isDirty { rawFlags |= TabFlags.dirty.rawValue }
-            if isAgent { rawFlags |= TabFlags.agent.rawValue }
-            if hasAttention { rawFlags |= TabFlags.attention.rawValue }
-            if isAgent { rawFlags |= (agentStatus & 0x07) << 4 }
-            if isEphemeral && !isAgent { rawFlags |= TabFlags.ephemeralFile.rawValue }
-            if isPinned { rawFlags |= TabFlags.pinned.rawValue }
-            self.flags = TabFlags(rawValue: rawFlags)
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
         }
     }
 
@@ -1302,12 +1299,16 @@ public enum Wire {
     public struct HoverOffer: Sendable, Equatable {
         public let id: UInt64
         public let showsActions: Bool
+        /// The Open action's verb, for example "Open conversation". Empty means no Open action.
         public let openLabel: String
+        /// The key that runs the Open action, for example "↩". Empty means no key runs it.
+        public let openKey: String
 
-        public init(id: UInt64, showsActions: Bool, openLabel: String) {
+        public init(id: UInt64, showsActions: Bool, openLabel: String, openKey: String = "") {
             self.id = id
             self.showsActions = showsActions
             self.openLabel = openLabel
+            self.openKey = openKey
         }
 
         public static let hidden = HoverOffer(id: 0, showsActions: false, openLabel: "")
@@ -1471,13 +1472,9 @@ public enum Wire {
         case gitAdded = 1
         case gitModified = 2
         case gitDeleted = 3
-        case diagError = 4
-        case diagWarning = 5
-        case diagInfo = 6
-        case diagHint = 7
+        // 4 to 7 and 10 were diagnostic signs, retired in protocol_version 74: diagnostics never take the sign column.
         case annotation = 8
         case gitRemoved = 9
-        case diagAdvisory = 10
     }
 
     /// A single gutter entry for one visible line.
@@ -1765,6 +1762,37 @@ public enum Wire {
         }
     }
 
+    /// One scrollbar overview mark: a source line where a diagnostic starts and the most severe severity there.
+    public struct DiagnosticOverviewMark: Sendable, Equatable {
+        public let line: UInt32
+        public let severity: GUIDiagnosticSeverity
+
+        public init(line: UInt32, severity: GUIDiagnosticSeverity) {
+            self.line = line
+            self.severity = severity
+        }
+    }
+
+    /// The whole document's diagnostics for the scrollbar overview, from one publication revision.
+    ///
+    /// Marks are in strictly ascending line order. The gutter carries them for windowed and resident panes alike,
+    /// so the overview never depends on which rows the frontend holds.
+    public struct DiagnosticOverview: Sendable, Equatable {
+        public let revision: UInt64
+        public let marks: [DiagnosticOverviewMark]
+
+        public init(revision: UInt64, marks: [DiagnosticOverviewMark]) {
+            self.revision = revision
+            self.marks = marks
+        }
+    }
+
+    /// How one gutter command carries the overview: the whole overview, or the committed one of the same revision.
+    public enum DiagnosticOverviewUpdate: Sendable, Equatable {
+        case replace(DiagnosticOverview)
+        case retain(revision: UInt64)
+    }
+
     /// Gutter data for one window, including its screen position.
     /// One message per window arrives each frame.
     public struct WindowGutter: Sendable {
@@ -1788,6 +1816,8 @@ public enum Wire {
         public let signColWidth: UInt8
         public let entries: GutterEntries
         public let authorship: GutterAuthorship?
+        /// The document's diagnostics for the scrollbar overview, or nil when it has none.
+        public let diagnosticOverview: DiagnosticOverview?
 
         /// Creates resolved gutter state from dense visual-row entries.
         public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entries: [GutterEntry]) {
@@ -1801,7 +1831,7 @@ public enum Wire {
         }
 
         /// Creates resolved gutter state from an immutable entry collection.
-        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entries: GutterEntries, authorship: GutterAuthorship? = nil, cursorDiagnostic: String? = nil) {
+        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entries: GutterEntries, authorship: GutterAuthorship? = nil, cursorDiagnostic: String? = nil, diagnosticOverview: DiagnosticOverview? = nil) {
             self.windowId = windowId
             self.contentRow = contentRow
             self.contentCol = contentCol
@@ -1815,6 +1845,7 @@ public enum Wire {
             self.signColWidth = signColWidth
             self.entries = entries
             self.authorship = authorship
+            self.diagnosticOverview = diagnosticOverview
         }
     }
 
@@ -1842,9 +1873,10 @@ public enum Wire {
         public let signColWidth: UInt8
         public let entryUpdate: GutterEntryUpdate
         public let authorshipUpdate: GutterAuthorshipUpdate?
+        public let diagnosticOverviewUpdate: DiagnosticOverviewUpdate?
 
         /// Creates one unresolved gutter transition from decoded wire fields.
-        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entryUpdate: GutterEntryUpdate, authorshipUpdate: GutterAuthorshipUpdate? = nil, cursorDiagnostic: String? = nil) {
+        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entryUpdate: GutterEntryUpdate, authorshipUpdate: GutterAuthorshipUpdate? = nil, cursorDiagnostic: String? = nil, diagnosticOverviewUpdate: DiagnosticOverviewUpdate? = nil) {
             self.windowId = windowId
             self.contentRow = contentRow
             self.contentCol = contentCol
@@ -1858,6 +1890,7 @@ public enum Wire {
             self.signColWidth = signColWidth
             self.entryUpdate = entryUpdate
             self.authorshipUpdate = authorshipUpdate
+            self.diagnosticOverviewUpdate = diagnosticOverviewUpdate
         }
 
         /// Creates a replacement transition from resolved gutter state.
@@ -1870,7 +1903,8 @@ public enum Wire {
                 lineNumberWidth: gutter.lineNumberWidth, signColWidth: gutter.signColWidth,
                 entryUpdate: .replace(gutter.entries),
                 authorshipUpdate: gutter.authorship.map { .snapshot(revision: $0.revision, regions: $0.index.map(\.region)) },
-                cursorDiagnostic: gutter.cursorDiagnostic
+                cursorDiagnostic: gutter.cursorDiagnostic,
+                diagnosticOverviewUpdate: gutter.diagnosticOverview.map { .replace($0) }
             )
         }
 
@@ -1907,12 +1941,26 @@ public enum Wire {
                 authorship = nil
             }
 
+            // A retained overview names the revision this window already committed; anything else rejects the frame.
+            let diagnosticOverview: DiagnosticOverview?
+            switch diagnosticOverviewUpdate {
+            case nil:
+                diagnosticOverview = nil
+            case .replace(let overview):
+                diagnosticOverview = overview
+            case .retain(let revision):
+                guard previous?.windowId == windowId, let committed = previous?.diagnosticOverview,
+                      committed.revision == revision else { return nil }
+                diagnosticOverview = committed
+            }
+
             return WindowGutter(
                 windowId: windowId, contentRow: contentRow, contentCol: contentCol,
                 contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
                 cursorLine: cursorLine, lineNumberStyle: lineNumberStyle,
                 lineNumberWidth: lineNumberWidth, signColWidth: signColWidth,
-                entries: entries, authorship: authorship, cursorDiagnostic: cursorDiagnostic
+                entries: entries, authorship: authorship, cursorDiagnostic: cursorDiagnostic,
+                diagnosticOverview: diagnosticOverview
             )
         }
     }

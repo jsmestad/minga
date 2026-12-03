@@ -48,7 +48,7 @@ defmodule MingaAgent.Tools.DiagnosticFeedback do
 
     # The server publishes diagnostics under the URI it opened the document
     # with, which can name a symlink rather than the agent's real path.
-    case LspBridge.document_for_path(abs_path) do
+    case LspBridge.diagnostics_document_for_path(abs_path) do
       {:ok, %{uri: uri}} -> {:ok, do_await(uri, timeout, quiet_ms)}
       {:error, _reason} -> {:skip, "No LSP diagnostics available for this file."}
     end

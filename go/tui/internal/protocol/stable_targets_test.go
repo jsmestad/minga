@@ -15,8 +15,6 @@ import (
 // adding an index-addressed sender back into events.go fails this inventory.
 func TestGUISendersUseOnlyRemainingActions(t *testing.T) {
 	remaining := map[string]bool{
-		"GUIActionSelectTab":               false,
-		"GUIActionTabReorder":              false,
 		"GUIActionFileTreeDrop":            false,
 		"GUIActionExecuteCommand":          false,
 		"GUIActionAgentToolToggle":         false,
@@ -34,6 +32,7 @@ func TestGUISendersUseOnlyRemainingActions(t *testing.T) {
 		"GUIActionAgentStartRemedy":           false,
 		"GUIActionTasksDrawerAction":          false,
 		"GUIActionDiagnosticsDrawerAction":    false,
+		"GUIActionQuickfixDrawerAction":       false,
 		"GUIActionOutputDrawerAction":         false,
 		"GUIActionSemanticItemActivate":       false,
 		"GUIActionHoverOpenAction":            false,

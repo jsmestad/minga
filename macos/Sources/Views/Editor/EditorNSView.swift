@@ -2114,6 +2114,14 @@ final class EditorNSView: MTKView {
             encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
             return
         }
+        // A focused quickfix drawer closes on a click outside it; once a jump hands the keyboard to the file,
+        // clicks in the file only move the cursor and the drawer stays.
+        let quickfix = dispatcher.guiState.quickfixDrawerState.drawer
+        if label == nil, quickfix.focused, quickfix.offer != 0 {
+            consumeLeftGestureTail = true
+            encoder.send(.quickfixDrawerAction(offer: quickfix.offer, kind: 0, row: 0))
+            return
+        }
         if handleReviewRibbonPress(at: point, secondary: false) {
             consumeLeftGestureTail = true
             return
@@ -3361,8 +3369,8 @@ final class EditorNSView: MTKView {
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
             if let wholeDocument {
-                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last row at the top,
-                // from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
+                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last line of text at
+                // the top, from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
                 payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
             } else if visibleRows > 0 {
                 payloadAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
@@ -3410,9 +3418,13 @@ final class EditorNSView: MTKView {
         guard let windowContent, let totalLines = windowContent.paneGeometry?.viewport.totalLines,
               EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: totalLines) else { return nil }
         // Count the payload's rows, as the BEAM counts visible lines: a closed fold is one row, so its hidden lines never
-        // stretch the limit. The last row may come to the top.
+        // stretch the limit. The last line of text may come to the top, or further down when the rows from it do not fit
+        // the pane (`Viewport.last_scroll_top/3`).
         let top = CoreTextMetalRenderer.presentationOverscanBeforeRows(windowContent)
-        return (top, max(windowContent.presentationRowCount - 1, top))
+        let count = windowContent.presentationRowCount
+        let lastLine = windowContent.windowedLastTextLineIndex ?? max(count - 1, 0)
+        let visibleRows = Int(windowContent.paneGeometry?.viewport.rows ?? 0)
+        return (top, max(lastLine, count - visibleRows, top))
     }
 
     nonisolated static func presentationScrollBoundaryAvailability(

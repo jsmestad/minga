@@ -255,7 +255,7 @@ struct SemanticPopupViewTests {
                 Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "Current hover"),
             ]),
         ])
-        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "↩ conversation"))
+        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "Open conversation", openKey: "↩"))
 
         let strings = try HoverPopupOverlay(state: state, sendAction: nil)
             .environment(\.themeColors, ThemeColors())
@@ -263,8 +263,30 @@ struct SemanticPopupViewTests {
             .findAll(ViewInspectorQuery.text)
             .compactMap { try? $0.string() }
 
-        #expect(strings.contains("↩ conversation"))
-        #expect(strings.contains("g. actions"))
+        #expect(strings.contains("Open conversation"))
+        #expect(strings.contains("↩"))
+        #expect(strings.contains("Actions"))
+        #expect(strings.contains("g."))
+    }
+
+    @Test("Each hover footer label runs the action its key runs")
+    @MainActor func hoverFooterLabelsActivateTheirActions() throws {
+        let state = HoverPopupState()
+        state.update(visible: true, anchorRow: 2, anchorCol: 3, focused: false, scrollOffset: 0, rawLines: [
+            Wire.HoverLine(lineType: .text, segments: [
+                Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "Current hover"),
+            ]),
+        ])
+        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "Open conversation", openKey: "↩"))
+        var actions: [HoverPopupOverlay.Action] = []
+        let overlay = HoverPopupOverlay(state: state, sendAction: { actions.append($0) })
+            .environment(\.themeColors, ThemeColors())
+
+        let buttons = try overlay.inspect().findAll(ViewType.Button.self)
+        #expect(try buttons.map { try $0.accessibilityLabel().string() } == ["Open conversation", "Actions"])
+        try buttons[0].tap()
+        try buttons[1].tap()
+        #expect(actions == [.activate(offer: 45, action: 0), .activate(offer: 45, action: 1)])
     }
 
     @Test("Native hover selection copies across logical lines, styling and link text")
@@ -747,383 +769,6 @@ struct StatusBarViewViewTests {
             #expect(status.spineState == state)
             #expect(status.label == (state?.word ?? "Idle"))
         }
-    }
-}
-
-// MARK: - TabBarView
-
-@Suite("TabBarView View Structure")
-struct TabBarViewViewTests {
-
-    @MainActor private func workspaceSnapshot(id: UInt16, label: String) -> WorkspacePresentationSnapshot {
-        WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: id,
-            mode: .editor,
-            flags: [],
-            workspaces: [
-                Wire.WorkspaceEntry(
-                    id: id,
-                    kind: 0,
-                    status: 0,
-                    flags: 0,
-                    colorR: 0,
-                    colorG: 0,
-                    colorB: 255,
-                    tabCount: 1,
-                    draftCount: 0,
-                    conflictCount: 0,
-                    runningBackgroundCount: 0,
-                    label: label,
-                    icon: "folder"
-                ),
-            ],
-            visibleTabs: []
-        )
-    }
-
-    private func wireTab(id: UInt32, groupId: UInt16 = 0, isActive: Bool = false, isPinned: Bool = false, label: String? = nil) -> Wire.TabEntry {
-        Wire.TabEntry(id: id, groupId: groupId, isActive: isActive, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: isPinned, tintColorRGB: 0, icon: "", label: label ?? "tab-\(id).ex")
-    }
-
-    @MainActor private func tab(id: UInt32, groupId: UInt16 = 0, isActive: Bool = false, isPinned: Bool = false, label: String? = nil) -> TabEntry {
-        TabEntry(id: id, groupId: groupId, isActive: isActive, isDirty: false, isAgent: false, hasAttention: false, agentStatus: .idle, isPinned: isPinned, tintColor: nil, icon: "", label: label ?? "tab-\(id).ex")
-    }
-
-    @Test("Tab bar shows all tab labels")
-    @MainActor func showsAllTabs() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "editor.ex"),
-            Wire.TabEntry(id: 2, groupId: 0, isActive: false, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "test.ex"),
-        ])
-
-        let sut = TabBarView(tabBarState: state, sendAction: nil)
-        let body = try sut.environment(\.themeColors, ThemeColors()).inspect()
-        let texts = body.findAll(ViewInspectorQuery.text)
-        let strings = texts.compactMap { try? $0.string() }
-
-        #expect(strings.contains("editor.ex"))
-        #expect(strings.contains("test.ex"))
-    }
-
-    @Test("Tabs expose active modified state and a distinct close control")
-    @MainActor func tabAccessibilityContract() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            Wire.TabEntry(id: 41, groupId: 0, isActive: true, isDirty: true, isAgent: false,
-                          hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "editor.ex"),
-        ])
-        let body = try TabBarView(tabBarState: state, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-            .inspect()
-        let tab = try #require(body.findAll(ViewType.HStack.self).first {
-            (try? $0.accessibilityLabel().string()) == "File tab editor.ex"
-        })
-        let close = try #require(body.findAll(ViewType.Button.self).first {
-            (try? $0.accessibilityLabel().string()) == "Close editor.ex"
-        })
-
-        #expect(try tab.accessibilityValue().string() == "active, modified")
-        #expect(try close.accessibilityLabel().string() == "Close editor.ex")
-    }
-
-    @Test("Workspace indicator controls have explicit native actions")
-    @MainActor func workspaceIndicatorAccessibilityContract() throws {
-        let snapshot = WorkspacePresentationSnapshot(
-            version: 1, activeWorkspaceId: 7, mode: .editor, flags: [],
-            workspaces: [
-                Wire.WorkspaceEntry(id: 7, kind: 0, status: 1, flags: 0, colorR: 0, colorG: 0, colorB: 255,
-                                    tabCount: 2, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0,
-                                    label: "Project", icon: "folder"),
-            ],
-            visibleTabs: []
-        )
-        let workspace = try #require(snapshot.workspaces.first)
-        let owner = TabBarState()
-        owner.install(snapshot)
-        let recorder = LocalActionRecorder<WorkspaceIndicatorView.Action>()
-        let body = try WorkspaceIndicatorView(
-            workspace: workspace,
-            presentationRevision: owner.workspacePresentationRevision,
-            owner: owner,
-            sendAction: recorder.handler,
-            barHeight: 34
-        )
-            .environment(\.themeColors, ThemeColors())
-            .inspect()
-        let buttons = body.findAll(ViewType.Button.self)
-        let workspaceList = try #require(buttons.first {
-            (try? $0.accessibilityLabel().string()) == "Show workspace list"
-        })
-
-        #expect(buttons.contains { (try? $0.accessibilityLabel().string()) == "Change icon for workspace Project" })
-        try workspaceList.tap()
-        #expect(recorder.actions == [.executeCommand(name: "workspace_list")])
-    }
-
-    @Test("Retained workspace actions reject a same-ID replacement")
-    @MainActor func retainedWorkspaceActionsRejectSameIDReplacement() throws {
-        let original = workspaceSnapshot(id: 7, label: "Project")
-        let owner = TabBarState()
-        owner.install(original)
-        let recorder = LocalActionRecorder<WorkspaceIndicatorView.Action>()
-        let workspace = try #require(original.workspaces.first)
-        let sut = WorkspaceIndicatorView(
-            workspace: workspace,
-            presentationRevision: owner.workspacePresentationRevision,
-            owner: owner,
-            sendAction: recorder.handler,
-            barHeight: 34
-        )
-
-        owner.install(workspaceSnapshot(id: 7, label: "Project"))
-        sut.performTargetedAction(.setIcon("star"))
-        sut.performTargetedAction(.rename("Renamed"))
-        sut.performTargetedAction(.close)
-
-        #expect(recorder.actions.isEmpty)
-    }
-
-    @Test("Native close buttons emit the represented tab IDs without selecting them")
-    @MainActor func closeButtonsEmitRepresentedTabIds() throws {
-        let spy = SpyEncoder()
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            wireTab(id: 41, isActive: true, label: "active.ex"),
-            wireTab(id: 73, label: "inactive.ex"),
-        ])
-        let sut = TabBarView(tabBarState: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
-        let buttons = try sut.environment(\.themeColors, ThemeColors()).inspect().findAll(ViewType.Button.self)
-
-        for button in buttons {
-            try button.tap()
-        }
-
-        let closedIds = spy.actions.compactMap { action -> UInt32? in
-            if case let .closeTab(id) = action { return id }
-            return nil
-        }
-
-        #expect(closedIds.sorted() == [41, 73])
-        #expect(!spy.actions.contains(.selectTab(id: 73)))
-    }
-
-    @Test("Retained tab close control cannot close a replacement tab")
-    @MainActor func staleCloseControlIsRejected() throws {
-        let spy = SpyEncoder()
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [wireTab(id: 41, isActive: true, label: "original.ex")])
-        let sut = TabBarView(tabBarState: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
-            .environment(\.themeColors, ThemeColors())
-        let close = try #require(sut.inspect().findAll(ViewType.Button.self).first {
-            (try? $0.accessibilityLabel().string()) == "Close original.ex"
-        })
-
-        state.update(activeIndex: 0, entries: [wireTab(id: 41, isActive: true, label: "replacement.ex")])
-        try close.tap()
-
-        #expect(spy.actions.isEmpty)
-    }
-    @Test("Native tab transfer preserves stable identity")
-    @available(macOS 15.2, *)
-    func tabDragPayloadSupportsNativeDataTransfer() async throws {
-        let original = TabDragPayload(id: 42)
-        let bytes = try await original.exported(as: TabDragPayload.contentType)
-        let decoded = try await TabDragPayload(importing: bytes, contentType: TabDragPayload.contentType)
-        #expect(decoded == original)
-    }
-
-
-    @Test("Inactive tab context menu actions use id-scoped events")
-    @MainActor func inactiveTabContextMenuActionsUseIdScopedEvents() throws {
-        let spy = SpyEncoder()
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            wireTab(id: 1, isActive: true),
-            wireTab(id: 2),
-            wireTab(id: 3, isPinned: true),
-        ])
-        let sut = TabBarView(tabBarState: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
-        let inactive = tab(id: 2)
-        let pinnedInactive = tab(id: 3, isPinned: true)
-
-        sut.performTabContextMenuAction(.pin, for: inactive)
-        sut.performTabContextMenuAction(.unpin, for: pinnedInactive)
-        sut.performTabContextMenuAction(.moveLeft, for: inactive)
-        sut.performTabContextMenuAction(.moveRight, for: inactive)
-
-        #expect(spy.actions == [
-            .tabPin(id: 2),
-            .tabUnpin(id: 3),
-            .tabMoveLeft(id: 2),
-            .tabMoveRight(id: 2)
-        ])
-        #expect(!spy.actions.contains(.selectTab(id: 2)))
-        #expect(!spy.actions.contains { action in
-            if case .executeCommand = action { return true }
-            return false
-        })
-    }
-
-    @Test("Tab context menu disables impossible pinned-bucket moves")
-    @MainActor func tabContextMenuMoveEnablementHonorsPinnedBuckets() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            wireTab(id: 1, isActive: true, isPinned: true),
-            wireTab(id: 2, isPinned: true),
-            wireTab(id: 3),
-            wireTab(id: 4),
-            wireTab(id: 5, groupId: 1),
-        ])
-
-        #expect(!state.canMoveTabLeft(tab(id: 1, isActive: true, isPinned: true)))
-        #expect(state.canMoveTabRight(tab(id: 1, isActive: true, isPinned: true)))
-        #expect(state.canMoveTabLeft(tab(id: 2, isPinned: true)))
-        #expect(!state.canMoveTabRight(tab(id: 2, isPinned: true)))
-        #expect(!state.canMoveTabLeft(tab(id: 3)))
-        #expect(state.canMoveTabRight(tab(id: 3)))
-        #expect(state.canMoveTabLeft(tab(id: 4)))
-        #expect(!state.canMoveTabRight(tab(id: 4)))
-        #expect(!state.canMoveTabLeft(tab(id: 5, groupId: 1)))
-        #expect(!state.canMoveTabRight(tab(id: 5, groupId: 1)))
-    }
-
-    @Test("Tab context menu move actions use bucket edge rules")
-    @MainActor func tabContextMenuMoveActionsUseBucketEdgeRules() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            wireTab(id: 1, isActive: true, isPinned: true, label: "pinned-1.ex"),
-            wireTab(id: 2, isPinned: true, label: "pinned-2.ex"),
-            wireTab(id: 3, label: "plain-1.ex"),
-            wireTab(id: 4, label: "plain-2.ex"),
-        ])
-        let sut = TabBarView(tabBarState: state, sendAction: nil)
-        let tabs = [
-            tab(id: 1, isActive: true, isPinned: true, label: "pinned-1.ex"),
-            tab(id: 2, isPinned: true, label: "pinned-2.ex"),
-            tab(id: 3, label: "plain-1.ex"),
-            tab(id: 4, label: "plain-2.ex")
-        ]
-        let moveItems = tabs.map { sut.tabContextMenuMoveItems(for: $0) }
-
-        #expect(moveItems.map { $0.map(\.title) } == Array(repeating: ["Move Tab Left", "Move Tab Right"], count: 4))
-        #expect(moveItems.map { $0.map(\.isDisabled) } == [[true, false], [false, true], [true, false], [false, true]])
-    }
-
-    @Test("Tab drag payload stays private and drops only accept tab payloads in the same bucket")
-    @MainActor func tabDragPayloadAndDropGuard() throws {
-        let spy = SpyEncoder()
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            wireTab(id: 1, isPinned: true, label: "pinned-1.ex"),
-            wireTab(id: 2, isPinned: true, label: "pinned-2.ex"),
-            wireTab(id: 3, label: "plain-1.ex"),
-            wireTab(id: 4, label: "plain-2.ex"),
-            wireTab(id: 5, groupId: 1, label: "other-group.ex"),
-        ])
-        let sut = TabBarView(tabBarState: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
-        let target = tab(id: 3, label: "plain-1.ex")
-
-        #expect(TabDragPayload.contentType.identifier == "com.minga.tab-id")
-        #expect(TabDragPayload.contentType != UTType.plainText)
-
-        if let reorder = state.tabDropReorder(droppedTabs: [], target: target, visibleIndex: 1) {
-            Issue.record("Expected empty payload to be rejected, got \(reorder)")
-        }
-        if let reorder = state.tabDropReorder(droppedTabs: [TabDragPayload(id: 5)], target: target, visibleIndex: 1) {
-            Issue.record("Expected cross-workspace payload to be rejected, got \(reorder)")
-        }
-        if let reorder = state.tabDropReorder(droppedTabs: [TabDragPayload(id: 1)], target: target, visibleIndex: 1) {
-            Issue.record("Expected pinned-bucket mismatch to be rejected, got \(reorder)")
-        }
-
-        let dropTarget = tab(id: 4, label: "plain-2.ex")
-        #expect(state.visibleFileTabIndex(for: dropTarget) == 3)
-        #expect(state.tabDropReorder(droppedTabs: [TabDragPayload(id: 3)], target: dropTarget, visibleIndex: 3)?.newIndex == 3)
-
-        let accepted = sut.handleTabDrop(droppedTabs: [TabDragPayload(id: 3)], target: dropTarget, visibleIndex: 3)
-
-        #expect(accepted)
-        #expect(spy.actions == [.tabReorder(id: 3, newIndex: 3)])
-    }
-
-    @Test("Canonical drag reorder ignores the leading agent tab")
-    @MainActor func canonicalDragReorderIgnoresLeadingAgentTab() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: true, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "cpu", label: "Agent"),
-            wireTab(id: 2, label: "file-a.ex"),
-            wireTab(id: 3, label: "file-b.ex")
-        ])
-
-        #expect(state.movableFileTabIndex(for: tab(id: 2, label: "file-a.ex")) == 0)
-        #expect(state.movableFileTabIndex(for: tab(id: 3, label: "file-b.ex")) == 1)
-        #expect(state.movableFileTabIndex(for: TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: true, hasAttention: false, agentStatus: .idle, isPinned: false, tintColor: nil, icon: "cpu", label: "Agent")) == nil)
-        #expect(state.tabDropReorder(droppedTabs: [TabDragPayload(id: 2)], target: tab(id: 3, label: "file-b.ex"), visibleIndex: 2)?.newIndex == 1)
-    }
-
-    @Test("Tab bar uses canonical active-workspace visible tabs")
-    @MainActor func usesCanonicalVisibleTabs() throws {
-        let state = TabBarState()
-        state.update(activeIndex: 0, entries: [
-            Wire.TabEntry(id: 1, groupId: 1, isActive: true, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "legacy-agent-chat"),
-            Wire.TabEntry(id: 2, groupId: 2, isActive: false, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "background.ex")
-        ])
-        state.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 1, mode: .agent, flags: [], workspaces: [
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Active", icon: "cpu"),
-            Wire.WorkspaceEntry(id: 2, kind: 1, status: 1, flags: 0, colorR: 0x44, colorG: 0x55, colorB: 0x66,
-                                tabCount: 3, draftCount: 0, conflictCount: 0, runningBackgroundCount: 1, label: "Research", icon: "cpu")
-        ], visibleTabs: [
-            Wire.WorkspaceTabEntry(id: 42, workspaceId: 1, kind: 0, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "", label: "active.ex", path: "/tmp/active.ex")
-        ]))
-
-        let sut = TabBarView(tabBarState: state, sendAction: nil)
-        let strings = try sut.environment(\.themeColors, ThemeColors()).inspect().findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
-
-        #expect(strings.contains("active.ex"))
-        #expect(!strings.contains("legacy-agent-chat"))
-        #expect(!strings.contains("background.ex"))
-        #expect(!strings.contains("Research"))
-    }
-
-    @Test("Canonical workspace tabs render agent entries with the agent icon")
-    @MainActor func canonicalWorkspaceTabsRenderAgentEntriesWithAgentIcon() throws {
-        let fileState = TabBarState()
-        fileState.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 1, mode: .agent, flags: [], workspaces: [
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Active", icon: "cpu")
-        ], visibleTabs: [
-            Wire.WorkspaceTabEntry(id: 42, workspaceId: 1, kind: 0, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "󰈙", label: "active.ex", path: "/tmp/active.ex")
-        ]))
-
-        let agentState = TabBarState()
-        agentState.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 1, mode: .agent, flags: [], workspaces: [
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Active", icon: "cpu")
-        ], visibleTabs: [
-            Wire.WorkspaceTabEntry(id: 42, workspaceId: 1, kind: 1, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "cpu", label: "Agent", path: "")
-        ]))
-
-        let fileImages = try TabBarView(tabBarState: fileState, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-            .inspect()
-            .find(ViewType.ScrollView.self)
-            .findAll(ViewType.Image.self)
-            .count
-        let agentImages = try TabBarView(tabBarState: agentState, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-            .inspect()
-            .find(ViewType.ScrollView.self)
-            .findAll(ViewType.Image.self)
-            .count
-
-        #expect(agentImages == fileImages + 1)
     }
 }
 

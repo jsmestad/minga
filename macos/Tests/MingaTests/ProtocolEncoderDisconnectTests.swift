@@ -32,7 +32,6 @@ struct EncoderDisconnectTests {
                             eventType: 0, clickCount: 1))
         encoder.send(.paste("hello"))
         encoder.send(.log(level: 1, message: "test"))
-        encoder.send(.selectTab(id: 1))
         encoder.send(.executeCommand(name: "quit"))
         #expect(encoder.waitForPendingWritesForTesting())
 

@@ -144,23 +144,6 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(fullRow <= SidebarSizing.defaultWidth, "full header row width \(fullRow)")
     }
 
-    @Test("The narrow tab bar menu dispatches both split commands",
-          arguments: [("Split Right", "split_vertical"), ("Split Below", "split_horizontal")])
-    func narrowTabBarMenuDispatchesSplits(label: String, command: String) throws {
-        let recorder = LocalActionRecorder<TabBarView.Action>()
-        let tabs = TabBarState()
-        PreviewFixtures.populateTabBar(tabs)
-        let tabBar = TabBarView(tabBarState: tabs, sendAction: recorder.handler)
-            .environment(\.themeColors, ThemeColors())
-        let button = try tabBar.inspect().find(ViewType.Button.self) { button in
-            (try? button.find(text: label)) != nil
-        }
-
-        try button.tap()
-
-        #expect(recorder.actions == [.executeCommand(name: command)])
-    }
-
     @Test("A registered but hidden sidebar leaves the whole width to the editor")
     func hiddenSidebarLeavesEditorAtLeftEdge() throws {
         let gui = agentWorkspaceGUI()

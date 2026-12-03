@@ -135,7 +135,8 @@ public enum ResidentRenderPreparation {
         }
         let clipEnd = min(clipLimit, column)
         guard clipStart < clipEnd else {
-            return (rebuilt(row, text: "", spans: [], scrollLeft: scrollLeft), text.utf16.count, clipStart)
+            return (rebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
+                            startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }
         // Reuse a whole unscrolled row only when every span survives normalization.
         if clipStart == 0, start == text.startIndex, end == text.endIndex,
@@ -154,18 +155,26 @@ public enum ResidentRenderPreparation {
             return GUIHighlightSpan(startCol: newStart, endCol: newEnd, fg: span.fg, bg: span.bg,
                                     attrs: span.attrs, fontWeight: span.fontWeight, fontId: span.fontId)
         }
-        return (rebuilt(row, text: clippedText, spans: clippedSpans, scrollLeft: scrollLeft),
-                start.utf16Offset(in: text), startColumn)
+        let startUTF16 = start.utf16Offset(in: text)
+        return (rebuilt(row, text: clippedText, spans: clippedSpans,
+                        startColumn: startColumn, endColumn: clipEnd, startUTF16: startUTF16),
+                startUTF16, startColumn)
     }
 
+    /// A rebuilt row is a slice of its source, so its hash covers the slice's extent as well as the source content.
+    /// Text layouts and atlas textures are retained by row identity and hash; a row clipped at a narrower pane width
+    /// must not hash like the same row clipped wider, or a widened pane keeps drawing the narrow slice (#4791).
     private static func rebuilt(_ row: GUIVisualRow, text: String,
-                                spans: [GUIHighlightSpan], scrollLeft: Int) -> GUIVisualRow {
+                                spans: [GUIHighlightSpan], startColumn: Int, endColumn: Int,
+                                startUTF16: Int) -> GUIVisualRow {
         var hasher = Hasher()
         hasher.combine(row.contentHash)
-        hasher.combine(scrollLeft)
-        let hash = scrollLeft > 0 ? UInt32(truncatingIfNeeded: hasher.finalize()) : row.contentHash
+        hasher.combine(startColumn)
+        hasher.combine(endColumn)
+        hasher.combine(startUTF16)
+        hasher.combine(text.utf16.count)
         return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
-                            contentHash: hash, text: text, spans: spans)
+                            contentHash: UInt32(truncatingIfNeeded: hasher.finalize()), text: text, spans: spans)
     }
 
     private static func displayColumnWidth(_ character: Character) -> Int {

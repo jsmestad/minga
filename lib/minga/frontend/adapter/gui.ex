@@ -16,6 +16,7 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.CursorAnimationEncoder
   alias Minga.Frontend.Adapter.GUI.EditTimelineEncoder
   alias Minga.Frontend.Adapter.GUI.DiagnosticsDrawerEncoder
+  alias Minga.Frontend.Adapter.GUI.QuickfixDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.TasksDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.EmptyStateEncoder
   alias Minga.Frontend.Adapter.GUI.EncodedFrame
@@ -37,7 +38,6 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.SidebarsEncoder
   alias Minga.Frontend.Adapter.GUI.SplitSeparatorsEncoder
   alias Minga.Frontend.Adapter.GUI.StatusBarEncoder
-  alias Minga.Frontend.Adapter.GUI.TabBarEncoder
   alias Minga.Frontend.Adapter.GUI.ThemeEncoder
   alias Minga.Frontend.Adapter.GUI.WhichKeyEncoder
   alias Minga.Frontend.Adapter.GUI.WindowEncoder
@@ -56,7 +56,6 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:git_status, GitStatusEncoder},
     {:status_bar, StatusBarEncoder},
     {:observatory, ObservatoryEncoder},
-    {:tab_bar, TabBarEncoder},
     {:workspaces, WorkspacesEncoder},
     {:sidebars, SidebarsEncoder},
     {:file_tree, FileTreeEncoder},
@@ -78,6 +77,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:edit_timeline, EditTimelineEncoder},
     {:tasks_drawer, TasksDrawerEncoder},
     {:diagnostics_drawer, DiagnosticsDrawerEncoder},
+    {:quickfix_drawer, QuickfixDrawerEncoder},
     {:extension_overlay, ExtensionOverlayEncoder},
     {:extension_panel, ExtensionPanelEncoder},
     {:hover_popup, HoverPopupEncoder},
@@ -182,11 +182,24 @@ defmodule Minga.Frontend.Adapter.GUI do
     {file_identity_update, caches} =
       Caches.prepare_file_identity(caches, window.window_id, window.file_identity)
 
+    {overview, caches} =
+      Caches.prepare_diagnostic_overview(
+        caches,
+        window.window_id,
+        window.gutter,
+        window.full_refresh
+      )
+
     {retain_gutter?, authored_change, caches} =
       Caches.prepare_gutter(caches, window.window_id, window.gutter, window.full_refresh)
 
     {metadata, metadata_metrics} =
-      WindowEncoder.encode_frame_metadata_with_metrics(window, retain_gutter?, authored_change)
+      WindowEncoder.encode_frame_metadata_with_metrics(
+        window,
+        retain_gutter?,
+        authored_change,
+        overview
+      )
 
     previous_content_fp = Map.get(caches.last_window_content_fps, window.window_id)
     previous_overlay_fp = Map.get(caches.last_window_overlay_fps, window.window_id)

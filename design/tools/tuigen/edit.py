@@ -21,11 +21,11 @@ L=[
  (237,[("end",KW)],None,("┃",PURPLED)),
  (238,[],None,None),
  (239,[("defp ",KW),("usage_limit",FN),("(ws) ",CODE),("do",KW)],None,None),
- (240,[("  ws |> ",CODE),("payload",FN),("() |> ",CODE),("limit_label",FN,"u"),("()",CODE,"u")],("E",RED),None),
+ (240,[("  ws |> ",CODE),("payload",FN),("() |> ",CODE),("limit_label",FN,"u"),("()",CODE,"u")],None,None),
  (241,[("end",KW)],None,None),
  (242,[],None,None),
  (243,[("def ",KW),("agent_label",FN),("(%{state: ",CODE),(":working",MOD),(", action: a}), ",CODE),("do",KW),(": a",CODE)],None,("│",GHOST)),
- (244,[("def ",KW),("agent_label",FN),("(%{state: ",CODE),(":needs_you",MOD),("}), ",CODE),("do",KW),(": ",CODE),('"Needs you"',STR,"ud")],("W",SAND),("│",GHOST)),
+ (244,[("def ",KW),("agent_label",FN),("(%{state: ",CODE),(":needs_you",MOD),("}), ",CODE),("do",KW),(": ",CODE),('"Needs you"',STR,"ud")],None,("│",GHOST)),
  (245,[("def ",KW),("agent_label",FN),("(%{state: ",CODE),(":done",MOD),("}), ",CODE),("do",KW),(": ",CODE),('"Done"',STR)],None,None),
  (246,[("def ",KW),("agent_label",FN),("(_), ",CODE),("do",KW),(': ""',STR)],None,None),
  (247,[],None,None),
@@ -99,7 +99,7 @@ for lab,f in [("Truecolor",None),("256 colours",to256),("16 colours",to16)]:
 body=term(open("edit_grid.html").read(),"Editing, then SPC a and a pause","150 × 38 cells, truecolor")
 body=body[:-6]+f'<div style="margin-top:12px;font-size:12px;color:#e6e4df;font-weight:600">Colour profiles <span style="font-weight:400;color:#a5a39e">same modeline, degraded by colorprofile</span></div>{"".join(strips)}</div>'
 annot="""<h4>What renders what</h4>
-<div class="it"><span class="k">Gutter</span> number, sign, authorship: three fixed columns in one <code>lipgloss.JoinHorizontal</code>. E and W signs bold. The twist is one cell with two strands as foreground and background colour (<code>▐</code>, light over shade); the first line swaps sides with a quadrant block (<code>▚</code>), so the strands cross. Blue thin strand for you, faint when kept. On Kitty, Ghostty, WezTerm and iTerm2 the gutter can draw the exact twist with the graphics protocol instead.</div>
+<div class="it"><span class="k">Gutter</span> number, sign, authorship: three fixed columns in one <code>lipgloss.JoinHorizontal</code>. The sign column holds Git signs and extension icons; diagnostics never take it. The twist is one cell with two strands as foreground and background colour (<code>▐</code>, light over shade); the first line swaps sides with a quadrant block (<code>▚</code>), so the strands cross. Blue thin strand for you, faint when kept. On Kitty, Ghostty, WezTerm and iTerm2 the gutter can draw the exact twist with the graphics protocol instead.</div>
 <div class="it"><span class="k">Diagnostics</span> Lip Gloss v2 <code>UnderlineStyle(Curly)</code> + <code>UnderlineColor(Red)</code> for errors (SGR 4:3, 58:2); <code>UnderlineStyle(Dotted)</code> in sand for warnings (line 244). Plain underline where the terminal lacks styled underlines.</div>
 <div class="it"><span class="k">Cursor line</span> <code>Surface</code> tint across the row; its diagnostic as faint italic text after the code. Other lines stay clean.</div>
 <div class="it"><span class="k">Minga chip</span> reverse video: purple background, dark text, <code>Padding(0,1)</code>.</div>

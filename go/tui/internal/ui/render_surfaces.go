@@ -96,6 +96,7 @@ const (
 	surfaceIDAgentHelp        uint16 = 27
 	surfaceIDTasksDrawer      uint16 = 28
 	surfaceIDDiagnostics      uint16 = 29
+	surfaceIDQuickfix         uint16 = 30
 )
 
 // overlayCandidate is one floating surface that may occupy the single active
@@ -301,23 +302,34 @@ func (m Model) renderCodeHover(hover protocol.HoverPopup, action protocol.HoverA
 	return lines
 }
 
+// hoverFooter draws each footer action as its verb label, the click target in the accent colour, followed by its
+// key dimmed, the way menus show their shortcuts. An action that does not fit is left out whole.
 func (m Model) hoverFooter(action protocol.HoverAction, style lipgloss.Style, width int) (string, int) {
-	const actions = "g. actions"
-	label := style.Underline(true)
+	label := style.Foreground(m.palette().Accent())
+	key := hoverFooterText.style(m.palette()).Inherit(style)
 	footer, cells := "", 0
-	openWidth := xansi.StringWidth(action.OpenLabel)
-	if openWidth > 0 && openWidth <= width {
-		footer = m.zones.Mark(zoneIDHoverAction(action.Offer, 0), label.Render(action.OpenLabel))
-		cells = openWidth
+	item := func(id uint16, text, shortcut string) {
+		rendered := m.zones.Mark(zoneIDHoverAction(action.Offer, id), label.Render(text))
+		itemWidth := xansi.StringWidth(text)
+		if shortcut != "" {
+			rendered += style.Render(gap(spaceXS)) + key.Render(shortcut)
+			itemWidth += xansi.StringWidth(gap(spaceXS)) + xansi.StringWidth(shortcut)
+		}
+		separator := ""
+		if cells > 0 {
+			separator = gap(spacePanel)
+		}
+		if cells+xansi.StringWidth(separator)+itemWidth > width {
+			return
+		}
+		footer += style.Render(separator) + rendered
+		cells += xansi.StringWidth(separator) + itemWidth
 	}
-	separator := ""
-	if cells > 0 {
-		separator = gap(spacePanel)
+	if action.OpenLabel != "" {
+		item(0, action.OpenLabel, action.OpenKey)
 	}
-	actionsWidth := len(actions) + xansi.StringWidth(separator)
-	if action.Actions && cells+actionsWidth <= width {
-		footer += style.Render(separator) + m.zones.Mark(zoneIDHoverAction(action.Offer, 1), label.Render(actions))
-		cells += actionsWidth
+	if action.Actions {
+		item(1, "Actions", "g.")
 	}
 	return footer, cells
 }

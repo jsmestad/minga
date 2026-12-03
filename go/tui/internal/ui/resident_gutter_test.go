@@ -260,17 +260,17 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 	}
 }
 
-func TestDiagnosticGutterSignsUseSeverityGlyphAndColor(t *testing.T) {
+// Diagnostics never take the sign column (docs/design/marks.md, "Diagnostics"): it holds Git signs, beside the fold mark.
+func TestGitGutterSignsSitBetweenTheNumberAndTheFoldMark(t *testing.T) {
 	theme := testThemeCommand()
-	theme.Chrome.Theme.Colors[themeDiagnosticError] = 0xC04020
-	theme.Chrome.Theme.Colors[themeWarningFG] = 0xE0B040
+	theme.Chrome.Theme.Colors[themeGitAddedFG] = 0x30A040
+	theme.Chrome.Theme.Colors[themeGitModifiedFG] = 0xE0B040
 	model := applyTo(t, New(26, 6, nil), beginFrame(1, 0), theme, commitFrame(1))
 	gutter := protocol.Gutter{SignColWidth: 3, LineNumberWidth: 4, LineNumberStyle: 1}
 	for _, tc := range []struct {
 		sign  uint8
-		glyph string
 		color string
-	}{{4, "E", "#C04020"}, {5, "W", "#E0B040"}} {
+	}{{1, "#30A040"}, {2, "#E0B040"}} {
 		entry := protocol.GutterEntry{BufferLine: 1, DisplayType: 1, SignType: tc.sign}
 		line := model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, false, 0)
 		canvas := lipgloss.NewCanvas(gutterRenderWidth(gutter), 1).Compose(lipgloss.NewLayer(line))
@@ -280,22 +280,22 @@ func TestDiagnosticGutterSignsUseSeverityGlyphAndColor(t *testing.T) {
 		}
 		sign := canvas.CellAt(gutterFoldCell(gutter)-1, 0)
 		if fold := canvas.CellAt(gutterFoldCell(gutter), 0); fold == nil || fold.Content != "▸" {
-			t.Fatalf("diagnostic sign displaced fold control at column %d: %+v", gutterFoldCell(gutter), fold)
+			t.Fatalf("the sign displaced the fold control at column %d: %+v", gutterFoldCell(gutter), fold)
 		}
-		if sign == nil || sign.Content != tc.glyph || !strings.EqualFold(effectiveStyle(sign.Style, "", "").fg, tc.color) {
-			t.Errorf("diagnostic sign = %+v; want %s in %s", sign, tc.glyph, tc.color)
+		if sign == nil || sign.Content != "│" || !strings.EqualFold(effectiveStyle(sign.Style, "", "").fg, tc.color) {
+			t.Errorf("git sign = %+v; want │ in %s", sign, tc.color)
 		}
 	}
 }
 
-func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
+func TestFoldClickKeepsTheFlushedColumnBesideASign(t *testing.T) {
 	const windowID, epoch = 7, 10
 	window := residentWindowCommand(windowID, epoch, 3, protocol.CommandWindowContent)
 	window.Window.AccessibilityGeneration = 41
 	window.Window.Geometry.ContentRect = protocol.Rect{Width: 32, Height: 3}
 	window.Window.Geometry.ViewportRows = 3
 	gutter := residentGutterCommand(windowID, epoch, 3, false, map[uint32]protocol.GutterEntry{
-		0: {BufferLine: 0, DisplayType: 1, SignType: 4, FoldEndLine: 2},
+		0: {BufferLine: 0, DisplayType: 1, SignType: 1, FoldEndLine: 2},
 	})
 	gutter.Chrome.WindowGutter.LineNumberWidth = 4
 	gutter.Chrome.WindowGutter.SignColWidth = 3
@@ -318,7 +318,7 @@ func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
 	}{
 		{"old chevron", shown, 5, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
 		{"old chevron menu", shown, 5, tea.MouseRight, protocol.EncodeGUIActMenuFoldTarget(windowID, 41, 0)},
-		{"old diagnostic cell", shown, 4, tea.MouseLeft, nil},
+		{"old sign cell", shown, 4, tea.MouseLeft, nil},
 		{"new chevron", model.View(), 6, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
 	} {
 		click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + tc.col, Y: model.layout.body.Y, Button: tc.button})

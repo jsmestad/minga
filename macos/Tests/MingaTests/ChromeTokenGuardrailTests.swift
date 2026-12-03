@@ -115,7 +115,7 @@ struct ChromeTokenGuardrailTests {
                     Comment(rawValue: source))
         }
         #expect(!Self.isGuarded("Editor/EditorScrollTrack.swift"))
-        #expect(Self.isGuarded("EditorChrome/TabBarView.swift"))
+        #expect(Self.isGuarded("EditorChrome/StatusBarView.swift"))
         #expect(ChromeLiteralScanner.metricParameters(in: "func row(leadingPadding: CGFloat) {}").contains("leadingPadding"))
     }
 

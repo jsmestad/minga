@@ -75,7 +75,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
            presentation_id,
            {buffer, snapshot.version, basis, Window.authoritative_scroll_seq(window)},
            rank,
-           fitted
+           {fitted, RenderSnapshot.last_text_line(snapshot)}
          ) do
       {:ok, {top, offset}, at_bottom?} ->
         viewport = Viewport.put_top_visual(viewport, top, offset, offset + 1)
@@ -144,8 +144,11 @@ defmodule MingaEditor.Mouse.BufferScroll do
           {Window.t(), Buffer.position()}
   defp advance_logical(window, source, delta) do
     # A closed fold shows one row for all the lines it covers.
-    rows = MingaEditor.FoldMap.visible_line_count(window.fold_map, source.line_count)
-    {Window.scroll_buffer_viewport(window, delta, rows), source.cursor}
+    folds = window.fold_map
+    rows = MingaEditor.FoldMap.visible_line_count(folds, source.line_count)
+    last_row = MingaEditor.FoldMap.buffer_to_visible(folds, RenderSnapshot.last_text_line(source))
+    last_top = Viewport.last_scroll_top(last_row, rows, Viewport.content_rows(window.viewport))
+    {Window.scroll_buffer_viewport(window, delta, rows, last_top), source.cursor}
   end
 
   @spec advance_rows(Window.t(), RowLayout.t(), RenderSnapshot.t(), integer()) ::
@@ -153,9 +156,12 @@ defmodule MingaEditor.Mouse.BufferScroll do
   defp advance_rows(window, layout, source, delta) do
     viewport = window.viewport
     total = RowLayout.total_rows(layout)
-    bottom_page = max(total - Viewport.content_rows(viewport), 0)
+    visible = Viewport.content_rows(viewport)
+    bottom_page = max(total - visible, 0)
     rank = RowLayout.top_rank(layout, viewport, window.fold_map)
-    target = (rank + delta) |> max(0) |> min(Viewport.last_scroll_top(total))
+    last_row = RowLayout.line_rank(layout, RenderSnapshot.last_text_line(source))
+    target = Viewport.scroll_top(rank, delta, Viewport.last_scroll_top(last_row, total, visible))
+
     viewport = RowLayout.put_top_rank(layout, viewport, window.fold_map, target)
     {install_viewport(window, viewport, delta, target >= bottom_page), source.cursor}
   end
@@ -218,12 +224,10 @@ defmodule MingaEditor.Mouse.BufferScroll do
       case resident_anchor(
              reader,
              window.id,
-             buffer,
-             source.version,
-             basis,
+             {buffer, source.version, basis},
              anchor,
              delta,
-             rows
+             {rows, RenderSnapshot.last_text_line(source)}
            ) do
         {:ok, {top, offset}, at_bottom?} ->
           viewport = Viewport.put_top_visual(viewport, top, offset, offset + 1)
@@ -264,37 +268,16 @@ defmodule MingaEditor.Mouse.BufferScroll do
   @spec resident_anchor(
           Reader.t() | nil,
           Window.id(),
-          pid(),
-          non_neg_integer(),
-          tuple(),
+          {pid(), non_neg_integer(), tuple()},
           {non_neg_integer(), non_neg_integer()},
           integer(),
-          pos_integer()
+          {pos_integer(), non_neg_integer()}
         ) ::
           {:ok, {non_neg_integer(), non_neg_integer()}, boolean()} | :error
-  defp resident_anchor(nil, _id, _buffer, _version, _basis, _anchor, _delta, _rows),
-    do: :error
+  defp resident_anchor(nil, _id, _source, _anchor, _delta, _rows), do: :error
 
-  defp resident_anchor(
-         reader,
-         id,
-         buffer,
-         version,
-         basis,
-         anchor,
-         delta,
-         rows
-       ) do
-    Reader.scroll_anchor(
-      reader,
-      id,
-      buffer,
-      version,
-      basis,
-      anchor,
-      delta,
-      rows
-    )
+  defp resident_anchor(reader, id, {buffer, version, basis}, anchor, delta, {rows, last_line}) do
+    Reader.scroll_anchor(reader, id, {buffer, version, basis}, anchor, delta, {rows, last_line})
   end
 
   @spec advance_windowed(
@@ -339,9 +322,13 @@ defmodule MingaEditor.Mouse.BufferScroll do
           |> List.to_tuple()
 
         {viewport, at_bottom?} =
-          Viewport.scroll_visual_rows(viewport, delta, snapshot.line_count, fn line ->
-            elem(counts, line - first)
-          end)
+          Viewport.scroll_visual_rows(
+            viewport,
+            delta,
+            snapshot.line_count,
+            fn line -> elem(counts, line - first) end,
+            {RenderSnapshot.last_text_line(snapshot), 0}
+          )
 
         {install_viewport(window, viewport, delta, at_bottom?), snapshot.cursor}
 

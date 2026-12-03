@@ -432,7 +432,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
         %GutterEntry{
           buf_line: 4,
           display_type: :fold_open,
-          sign_type: :diag_warning,
+          sign_type: :git_modified,
           fold_end_line: 9
         }
       ]

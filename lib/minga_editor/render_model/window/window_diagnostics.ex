@@ -2,7 +2,7 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
   @moduledoc """
   Renderer-retained view of one URI's committed diagnostics.
 
-  The value keeps the publication revision, the raw merged list in published order, the gutter signs published with it, and a line interval index. It is rebuilt only when `Minga.Diagnostics` reports a different revision, so an unchanged frame reuses the same terms without copying a diagnostic list. Windows showing the same URI share one value per frame.
+  The value keeps the publication revision, the raw merged list in published order, the document-wide overview (the most severe diagnostic starting on each line, in line order) and a line interval index. It is rebuilt only when `Minga.Diagnostics` reports a different revision, so an unchanged frame reuses the same terms without copying a diagnostic list. Windows showing the same URI share one value per frame.
 
   `visible/3` returns the diagnostics whose line span can touch a source line range, in original published order with duplicates preserved. Callers apply their own exact predicate to that bounded candidate set, so per-window work follows the visible matches rather than the URI's total diagnostic count.
   """
@@ -13,13 +13,16 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
 
   @max_cursor_message_bytes 4096
 
-  @enforce_keys [:revision, :diagnostics, :signs, :index]
+  @enforce_keys [:revision, :diagnostics, :overview, :index]
   defstruct @enforce_keys
+
+  @typedoc "One overview mark: a source line and the most severe diagnostic that starts on it."
+  @type mark :: {non_neg_integer(), Diagnostic.severity()}
 
   @type t :: %__MODULE__{
           revision: Diagnostics.revision(),
           diagnostics: [Diagnostic.t()],
-          signs: Diagnostics.gutter_signs(),
+          overview: [mark()],
           index: IntervalTree.t()
         }
 
@@ -30,19 +33,19 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
 
   @doc "Returns the value for a URI with no diagnostics (revision 0)."
   @spec empty() :: t()
-  def empty, do: %__MODULE__{revision: 0, diagnostics: [], signs: %{}, index: nil}
+  def empty, do: %__MODULE__{revision: 0, diagnostics: [], overview: [], index: nil}
 
   @doc "Applies a conditional lookup result. An unchanged revision returns the same value."
   @spec apply_change(t(), change()) :: t()
   def apply_change(%__MODULE__{} = current, :unchanged), do: current
   def apply_change(%__MODULE__{}, {:changed, 0, [], _signs}), do: empty()
 
-  def apply_change(%__MODULE__{}, {:changed, revision, diagnostics, signs})
-      when is_integer(revision) and revision > 0 and is_list(diagnostics) and is_map(signs) do
+  def apply_change(%__MODULE__{}, {:changed, revision, diagnostics, _signs})
+      when is_integer(revision) and revision > 0 and is_list(diagnostics) do
     %__MODULE__{
       revision: revision,
       diagnostics: diagnostics,
-      signs: signs,
+      overview: build_overview(diagnostics),
       index: build_index(diagnostics)
     }
   end
@@ -118,6 +121,16 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
 
   defp fit_cursor_message(text) do
     String.byte_slice(text, 0, @max_cursor_message_bytes - byte_size("…")) <> "…"
+  end
+
+  # The scrollbar overview marks where a diagnostic starts, with the most severe one on that line.
+  @spec build_overview([Diagnostic.t()]) :: [mark()]
+  defp build_overview(diagnostics) do
+    diagnostics
+    |> Enum.reduce(%{}, fn %Diagnostic{range: range, severity: severity}, marks ->
+      Map.update(marks, range.start_line, severity, &Diagnostic.more_severe(&1, severity))
+    end)
+    |> Enum.sort()
   end
 
   @spec build_index([Diagnostic.t()]) :: IntervalTree.t()

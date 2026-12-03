@@ -614,4 +614,35 @@ defmodule Minga.Buffer.RendererAPITest do
     assert delta.inserted_text == "three\nfour\n"
     assert consumed.line_count == before.line_count + 2
   end
+
+  describe "the last line of text" do
+    for {content, line_count, last} <- [
+          {"a\nb\nc\n", 4, 2},
+          {"a\nb\nc", 3, 2},
+          {"a\nb\n\n", 4, 2},
+          {"", 1, 0},
+          {"\n", 2, 0}
+        ] do
+      test "#{inspect(content)} has #{line_count} lines and its last line of text is #{last}" do
+        buffer = start_supervised!({Buffer, content: unquote(content)})
+        snapshot = Buffer.render_snapshot(buffer, 0, 0)
+
+        assert snapshot.line_count == unquote(line_count)
+        assert snapshot.ends_with_newline == String.ends_with?(unquote(content), "\n")
+        assert RenderSnapshot.last_text_line(snapshot) == unquote(last)
+      end
+    end
+
+    test "an edit that adds or removes the final newline moves it" do
+      buffer = start_supervised!({Buffer, content: "a\nb"})
+      assert RenderSnapshot.last_text_line(Buffer.render_snapshot(buffer, 0, 0)) == 1
+
+      :ok = Buffer.move_to(buffer, {1, 1})
+      :ok = Buffer.insert_text(buffer, "\n")
+      assert RenderSnapshot.last_text_line(Buffer.render_snapshot(buffer, 0, 0)) == 1
+
+      :ok = Buffer.insert_text(buffer, "c")
+      assert RenderSnapshot.last_text_line(Buffer.render_snapshot(buffer, 0, 0)) == 2
+    end
+  end
 end

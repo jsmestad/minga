@@ -1219,7 +1219,7 @@ defmodule MingaAgent.Providers.Native do
       inference_routes: state.inference_routes
     }
 
-    task = Task.async(fn -> run_agent_loop(loop_context, :initial) end)
+    task = Task.async(fn -> run_agent_loop(%{loop_context | turn_pid: self()}, :initial) end)
     execution = ExecutionState.start(state.execution, task, request)
     %{state | execution: execution}
   end
@@ -3098,8 +3098,7 @@ defmodule MingaAgent.Providers.Native do
   @spec execute_live_tool(loop_ctx(), map(), Invocation.t(), ToolContext.t()) ::
           approved_tool_result()
   defp execute_live_tool(lctx, tool_call, invocation, tool_context) do
-    tool_context =
-      tool_context_with_call_metadata(tool_context, tool_call, lctx.provider_pid, lctx.request)
+    tool_context = tool_context_with_call_metadata(tool_context, tool_call, lctx)
 
     {result, mutation} =
       ToolExecutor.execute_session(lctx.session_pid, invocation,
@@ -3134,9 +3133,10 @@ defmodule MingaAgent.Providers.Native do
 
   defp emit_receipt_preview(_lctx, _tool_call, _mutation), do: :ok
 
-  @spec tool_context_with_call_metadata(ToolContext.t(), map(), pid(), Request.t()) ::
-          ToolContext.t()
-  defp tool_context_with_call_metadata(%ToolContext{} = context, tool_call, provider_pid, request) do
+  @spec tool_context_with_call_metadata(ToolContext.t(), map(), loop_ctx()) :: ToolContext.t()
+  defp tool_context_with_call_metadata(%ToolContext{} = context, tool_call, lctx) do
+    %LoopCtx{provider_pid: provider_pid, request: request} = lctx
+
     # A file edit that waits for the user to save shows it as the call's partial result (ADR-0012, decision 4).
     save_wait_callback = fn path, buffer ->
       send_agent_event(provider_pid, request, %Event.ToolWaitingForSave{
@@ -3150,10 +3150,17 @@ defmodule MingaAgent.Providers.Native do
     metadata =
       context.metadata
       |> Map.put(:save_wait_callback, save_wait_callback)
+      |> put_lease_holder(lctx.turn_pid)
       |> put_shell_output_callback(tool_call, provider_pid, request)
 
     %{context | metadata: metadata}
   end
+
+  # The turn holds the leases on the buffers its edits use, so a buffer opened only for Minga stays open between the
+  # turn's tool calls and closes when the turn ends (ADR-0012, decision 8).
+  @spec put_lease_holder(map(), pid()) :: map()
+  defp put_lease_holder(metadata, turn) when is_pid(turn),
+    do: Map.put(metadata, :lease_holder, turn)
 
   @spec put_shell_output_callback(map(), map(), pid(), Request.t()) :: map()
   defp put_shell_output_callback(metadata, %{name: "shell"} = tool_call, provider_pid, request) do

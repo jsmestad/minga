@@ -29,6 +29,7 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
     :queue,
     :tasks,
     :diagnostics,
+    :quickfix,
     :output
   ]
 
@@ -44,7 +45,7 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
     cond do
       surface not in @surfaces -> :overlay
       # The focused list drawers take keys ahead of other surfaces and do not take text.
-      surface in [:tasks, :diagnostics, :output] -> :no_text
+      surface in [:tasks, :diagnostics, :quickfix, :output] -> :no_text
       surface == :queue -> :no_text
       workspace.keymap_scope == :subagent_peek -> :no_text
       side_panel_composer?(workspace) -> {:composer, workspace.agent_ui.panel.prompt_buffer}

@@ -8,66 +8,6 @@ import (
 	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
-func decodeTabBar(payload []byte) (TabBar, string, int) {
-	if len(payload) < 3 {
-		return TabBar{}, "", len(payload)
-	}
-
-	tabBar := TabBar{ActiveIndex: payload[1]}
-	count := int(payload[2])
-	offset := 3
-	labels := make([]string, 0, count)
-	tabBar.Tabs = make([]Tab, 0, count)
-
-	for i := 0; i < count && len(payload) >= offset+8; i++ {
-		flags := payload[offset]
-		id := u32(payload, offset+1)
-		groupID := u16(payload, offset+5)
-		offset += 1 + 4 + 2
-		icon, next, ok := readString8(payload, offset)
-		if !ok {
-			break
-		}
-		offset = next
-		label, next, ok := readString16(payload, offset)
-		if !ok || len(payload) < next+4 {
-			break
-		}
-		tint := u32(payload, next)
-		offset = next + 4
-		// Bits 4-6 are kind-scoped: agent status for agent tabs, ephemeral
-		// (not-on-disk) marker in bit 4 for file tabs.
-		isAgent := flags&0x04 != 0
-		agentStatus := byte(0)
-		if isAgent {
-			agentStatus = (flags >> 4) & 0x07
-		}
-		tab := Tab{
-			Flags:       flags,
-			ID:          id,
-			GroupID:     groupID,
-			Icon:        icon,
-			Label:       label,
-			Tint:        tint,
-			Active:      flags&0x01 != 0,
-			Dirty:       flags&0x02 != 0,
-			Agent:       isAgent,
-			Attention:   flags&0x08 != 0,
-			AgentStatus: agentStatus,
-			Ephemeral:   !isAgent && flags&0x10 != 0,
-			Pinned:      flags&0x80 != 0,
-		}
-		tabBar.Tabs = append(tabBar.Tabs, tab)
-		prefix := " "
-		if byte(i) == tabBar.ActiveIndex || tab.Active {
-			prefix = "*"
-		}
-		labels = append(labels, prefix+icon+" "+label)
-	}
-
-	return tabBar, stringsJoin(labels, "  "), offset
-}
-
 func decodeWorkspaces(payload []byte) (WorkspaceBar, string, int) {
 	if len(payload) < 3 {
 		return WorkspaceBar{}, "", len(payload)

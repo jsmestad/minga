@@ -24,6 +24,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow
   alias MingaEditor.State
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
@@ -155,11 +156,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec quickfix_source?(Quickfix.t(), :all | Buffer.t()) :: boolean()
   defp quickfix_source?(_list, :all), do: true
 
-  defp quickfix_source?(%Quickfix{entries: entries}, buffer) do
-    Enum.any?(0..(tuple_size(entries) - 1)//1, fn index ->
-      match?({_, _, {:review_unit, ^buffer, _}}, elem(entries, index))
-    end)
-  end
+  defp quickfix_source?(%Quickfix{} = list, buffer),
+    do: Enum.any?(Quickfix.entries(list), &match?({_, _, {:review_unit, ^buffer, _}}, &1))
 
   @spec refresh_needed?(State.t()) :: boolean()
   defp refresh_needed?(state),
@@ -190,7 +188,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec open(State.t()) :: State.t()
   def open(%State{} = state), do: open(state, :open)
 
-  @doc "Opens the task review and publishes its unreviewed locations to the editor's shared quickfix list."
+  @doc "Lists the task's unreviewed changes in the editor's shared quickfix list and shows them in the quickfix drawer."
   @spec open_quickfix(State.t()) :: State.t()
   def open_quickfix(%State{} = state), do: open(state, :open_with_quickfix)
 
@@ -748,13 +746,19 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     source = {:task_review, review.task, effect.tab, effect.target}
 
     if state.interaction.quickfix.source == source do
-      State.put_quickfix(state, Quickfix.replace(source, TaskReview.locations(review)))
+      State.put_quickfix(state, review_quickfix(state, source, review))
     else
       state
     end
   end
 
   defp reconcile_hidden_decision(state, _effect, _done), do: state
+
+  @spec review_quickfix(State.t(), Quickfix.source(), TaskReview.t()) :: Quickfix.t()
+  defp review_quickfix(state, source, review) do
+    rows = for location <- TaskReview.locations(review), do: {location, "Minga change"}
+    Quickfix.replace(source, ":Minga review", rows, SessionState.project_root(state.workspace))
+  end
 
   @spec timeout(State.t(), Outcome.t(), t()) :: {State.t(), Outcome.t()}
   defp timeout(state, outcome, %{action: {:decide, pane, _, _}} = effect) do
@@ -804,9 +808,15 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   defp install_result(state, %{action: {:refresh, pane}}, {:opened, review}),
     do: publish_inventory(state, review, pane)
 
+  # `:Minga review` lists the unreviewed changes in the quickfix drawer instead of the review pane.
+  defp install_result(state, %{action: :open_with_quickfix}, {:opened, review}) do
+    list = review_quickfix(state, quickfix_source(state, review), review)
+    QuickfixDrawerWorkflow.show(state, list)
+  end
+
   defp install_result(state, effect, {:opened, review}) do
     state = mount(state, effect.anchor, review, effect.target, effect.origin)
-    publish_quickfix(state, review, effect.action == :open_with_quickfix)
+    publish_quickfix(state, review)
   end
 
   defp install_result(state, %{action: {:decide, pane, _, _}}, {:decided, review, failures}) do
@@ -832,7 +842,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec publish_inventory(State.t(), TaskReview.t(), pane() | nil) :: State.t()
   defp publish_inventory(state, review, pane) do
     state = if pane_present?(state, pane), do: display(state, pane, review, false), else: state
-    publish_quickfix(state, review, false)
+    publish_quickfix(state, review)
   end
 
   @spec decision_feedback(State.t(), [{Buffer.t(), term()}]) :: State.t()
@@ -854,16 +864,20 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   def render?(%Outcome{value: {tag, _}}) when tag in [:completed, :failed], do: true
   def render?(%Outcome{}), do: false
 
-  @spec publish_quickfix(State.t(), TaskReview.t(), boolean()) :: State.t()
-  defp publish_quickfix(state, review, replace?) do
-    source = {:task_review, review.task, tab(state), connection_target(state)}
+  @spec publish_quickfix(State.t(), TaskReview.t()) :: State.t()
+  defp publish_quickfix(state, review) do
+    source = quickfix_source(state, review)
 
-    if replace? or state.interaction.quickfix.source == source do
-      State.put_quickfix(state, Quickfix.replace(source, TaskReview.locations(review)))
+    if state.interaction.quickfix.source == source do
+      State.put_quickfix(state, review_quickfix(state, source, review))
     else
       state
     end
   end
+
+  @spec quickfix_source(State.t(), TaskReview.t()) :: Quickfix.source()
+  defp quickfix_source(state, review),
+    do: {:task_review, review.task, tab(state), connection_target(state)}
 
   @spec observe_buffer(Buffer.t(), String.t() | nil, TaskReview.t()) ::
           {:ok, TaskReview.file_offer()} | {:unavailable, String.t()} | :skip

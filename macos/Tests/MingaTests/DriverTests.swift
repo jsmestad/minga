@@ -34,6 +34,7 @@ struct DriverScriptParsingTests {
         #expect(try DriverCommand.parse(line: #"{"action":"resize","width":900,"height":600}"#) == .resize(width: 900, height: 600))
         #expect(try DriverCommand.parse(line: #"{"action":"capture","path":"/tmp/x"}"#) == .capture(path: "/tmp/x"))
         #expect(try DriverCommand.parse(line: #"{"action":"quit"}"#) == .quit)
+        #expect(try DriverCommand.parse(line: #"{"action":"placement"}"#) == .placement)
 
         let wheel = try DriverCommand.parse(line: #"{"action":"wheel","dy":-12,"phase":"changed","momentumPhase":"none","row":3}"#)
         #expect(wheel == .wheel(DriverWheel(dy: -12, precise: true, phase: .changed, at: .cell(row: 3, col: 0))))
@@ -142,6 +143,39 @@ struct DriverDragAndWindowTests {
         #expect(DriverWindows.stackingOrder([30, 40, 10], frontToBack: [10]) == [2, 0, 1])
         #expect(DriverWindows.isDecoration(className: "AppKit._NSGlassEffectWindow"))
         #expect(!DriverWindows.isDecoration(className: "_NSAlertPanel"))
+    }
+}
+
+@Suite("minga-drive background placement")
+struct DriverBackgroundTests {
+    @Test("a parked window aims past the bottom-right corner of the right-most, lowest screen (#4795)")
+    func parking() {
+        let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let left = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
+        let right = CGRect(x: 1512, y: -300, width: 1920, height: 1080)
+        #expect(DriverBackground.cornerScreen([laptop, left]) == 0)
+        #expect(DriverBackground.cornerScreen([left, laptop, right]) == 2)
+        #expect(DriverBackground.cornerScreen([]) == nil)
+
+        let wanted = DriverBackground.beyondCorner(size: CGSize(width: 1100, height: 760), of: laptop)
+        #expect(wanted.origin == CGPoint(x: 1512 + DriverBackground.gap, y: -760 - DriverBackground.gap))
+        #expect(DriverBackground.onScreenFraction(wanted, screens: [laptop, left]) == 0)
+    }
+
+    @Test("the on-screen fraction counts the part of a window on each screen")
+    func onScreenFraction() {
+        let screens = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 100, y: 0, width: 100, height: 100)]
+        #expect(DriverBackground.onScreenFraction(CGRect(x: 50, y: 50, width: 100, height: 100), screens: screens) == 0.5)
+        #expect(DriverBackground.onScreenFraction(CGRect(x: 10, y: 10, width: 20, height: 20), screens: screens) == 1)
+        #expect(DriverBackground.onScreenFraction(CGRect(x: 300, y: 0, width: 20, height: 20), screens: screens) == 0)
+    }
+
+    @Test("a window is in front of another app's window only when the window server lists it first")
+    func inFront() {
+        #expect(DriverBackground.isInFront(5, of: [9], frontToBack: [5, 9]))
+        #expect(!DriverBackground.isInFront(5, of: [9], frontToBack: [9, 5]))
+        #expect(!DriverBackground.isInFront(5, of: [9], frontToBack: [9]))
+        #expect(!DriverBackground.isInFront(5, of: [], frontToBack: [5]))
     }
 }
 

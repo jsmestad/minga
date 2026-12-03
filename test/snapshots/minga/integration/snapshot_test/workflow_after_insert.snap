@@ -1,11 +1,11 @@
 # Screen: 80x24
-# Cursor: (2, 9) block
+# Cursor: (1, 9) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
-00│[[no file] [+]]
-01│    1 line one
-02│    2 liXYne two
-03│    1 line three
+00│    1 line one
+01│    2 liXYne two
+02│    1 line three
+03│      ~
 04│      ~
 05│      ~
 06│      ~

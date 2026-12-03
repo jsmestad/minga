@@ -150,7 +150,8 @@ struct ResidentClipParityTests {
         }
         let clipEnd = min(clipLimit, column)
         guard clipStart < clipEnd else {
-            return (referenceRebuilt(row, text: "", spans: [], scrollLeft: scrollLeft), text.utf16.count, clipStart)
+            return (referenceRebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
+                                     startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }
         // Prepared commands position text and styles at the retained glyph's origin,
         // while the standalone clip API rebases styles to the requested viewport column.
@@ -167,17 +168,28 @@ struct ResidentClipParityTests {
             return GUIHighlightSpan(startCol: newStart, endCol: newEnd, fg: span.fg, bg: span.bg,
                                     attrs: span.attrs, fontWeight: span.fontWeight, fontId: span.fontId)
         }
-        return (referenceRebuilt(row, text: String(text[start..<end]), spans: spans, scrollLeft: scrollLeft),
-                start.utf16Offset(in: text), startColumn)
+        // A slice that keeps the whole row and every span unchanged is the source row, hash included.
+        if clipStart == 0, start == text.startIndex, end == text.endIndex, spans == row.spans {
+            return (row, 0, 0)
+        }
+        let startUTF16 = start.utf16Offset(in: text)
+        return (referenceRebuilt(row, text: String(text[start..<end]), spans: spans,
+                                 startColumn: startColumn, endColumn: clipEnd, startUTF16: startUTF16),
+                startUTF16, startColumn)
     }
 
-    private static func referenceRebuilt(_ row: GUIVisualRow, text: String, spans: [GUIHighlightSpan], scrollLeft: Int) -> GUIVisualRow {
+    /// Any other slice hashes its extent, so the same row clipped at two widths never shares a cached texture.
+    private static func referenceRebuilt(
+        _ row: GUIVisualRow, text: String, spans: [GUIHighlightSpan], startColumn: Int, endColumn: Int, startUTF16: Int
+    ) -> GUIVisualRow {
         var hasher = Hasher()
         hasher.combine(row.contentHash)
-        hasher.combine(scrollLeft)
-        let hash = scrollLeft > 0 ? UInt32(truncatingIfNeeded: hasher.finalize()) : row.contentHash
+        hasher.combine(startColumn)
+        hasher.combine(endColumn)
+        hasher.combine(startUTF16)
+        hasher.combine(text.utf16.count)
         return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
-                            contentHash: hash, text: text, spans: spans)
+                            contentHash: UInt32(truncatingIfNeeded: hasher.finalize()), text: text, spans: spans)
     }
 
     private static func referenceWidth(_ character: Character) -> Int {

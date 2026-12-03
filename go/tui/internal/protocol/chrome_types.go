@@ -2,28 +2,6 @@ package protocol
 
 import "github.com/getminga/minga/go/tui/internal/generated"
 
-type TabBar struct {
-	ActiveIndex byte
-	Tabs        []Tab
-}
-
-type Tab struct {
-	Flags     byte
-	ID        uint32
-	GroupID   uint16
-	Icon      string
-	Label     string
-	Tint      uint32
-	Active    bool
-	Dirty     bool
-	Agent     bool
-	Attention bool
-	Pinned    bool
-	// Ephemeral marks a file tab backed by no file on disk (e.g. Untitled-1).
-	Ephemeral   bool
-	AgentStatus byte
-}
-
 type WorkspaceBar struct {
 	Version  byte
 	ActiveID uint16
@@ -333,10 +311,13 @@ type HoverPopup struct {
 	Lines        []RichLine
 }
 
+// HoverAction is the footer of the visible hover offer. OpenLabel is the Open action's verb and OpenKey the key
+// that runs it, empty when no key does.
 type HoverAction struct {
 	Offer     uint64
 	Actions   bool
 	OpenLabel string
+	OpenKey   string
 }
 
 type SignatureHelp struct {

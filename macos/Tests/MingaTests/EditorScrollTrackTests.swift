@@ -35,6 +35,49 @@ struct EditorScrollTrackTests {
         )
     }
 
+    @Test("the diagnostic overview spans the whole track and keeps the most severe of overlapping marks")
+    func overviewMarksSpanTheTrack() throws {
+        let surface = try unwrappedSurface(top: 40)
+        let metrics = try #require(EditorScrollTrack.metrics(surface: surface, localTransform: nil, rowPitch: 10))
+        let overview = Wire.DiagnosticOverview(revision: 1, marks: [
+            .init(line: 0, severity: .hint), .init(line: 1, severity: .error),
+            .init(line: 50, severity: .warning), .init(line: 99, severity: .info),
+        ])
+        let marks = EditorScrollTrack.overviewMarks(overview, viewHeight: 100, metrics: metrics) {
+            EditorScrollTrack.trackPosition(ofSourceLine: $0, in: surface.content, metrics: metrics)
+        }
+        #expect(marks == [
+            .init(y: 0, severity: .error),
+            .init(y: 50, severity: .warning),
+            .init(y: 98, severity: .info),
+        ])
+        // A publication older than an edit can name a line past the end; it takes the last line.
+        #expect(EditorScrollTrack.trackPosition(ofSourceLine: 500, in: surface.content, metrics: metrics) == 99)
+    }
+
+    @Test("a re-wrap that keeps the row count, epoch and layout generation still re-places the overview")
+    func overviewPlacementFollowsRewrappedRows() throws {
+        // Both stores hold eight rows under content epoch 8 and layout generation 1; lines 0 and 1 swap their wraps.
+        let before = try WrappedScrollFixture(groups: [3, 1, 4]).content(top: 0, continuation: 0)
+        let after = try WrappedScrollFixture(groups: [1, 3, 4]).content(top: 0, continuation: 0)
+        func placement(_ content: GUIWindowContent) throws -> (EditorScrollTrack.OverviewPlacementKey, Int?) {
+            let geometry = try #require(content.paneGeometry)
+            let surface = PresentedWindowSurface(content: content, gutter: .none, paneGeometry: geometry, indentGuides: nil)
+            let metrics = try #require(EditorScrollTrack.metrics(surface: surface, localTransform: nil, rowPitch: 10))
+            let key = EditorScrollTrack.OverviewPlacementKey(
+                windowId: 1, revision: 1, metrics: metrics, viewHeight: 100, content: content
+            )
+            return (key, EditorScrollTrack.trackPosition(ofSourceLine: 1, in: content, metrics: metrics))
+        }
+        let (beforeKey, beforeRank) = try placement(before)
+        let (afterKey, afterRank) = try placement(after)
+        #expect(beforeRank == 3)
+        #expect(afterRank == 1)
+        #expect(beforeKey != afterKey)
+        // The same rows keep the key, so an unchanged pane reuses its placed marks.
+        #expect(try placement(before).0 == beforeKey)
+    }
+
     @Test("active surface viewport and local transform produce one thumb metric")
     func surfaceMetricsIncludeLocalScroll() throws {
         let surface = try unwrappedSurface(top: 40)
@@ -57,9 +100,10 @@ struct EditorScrollTrackTests {
         #expect(abs(thumb.y - (42.5 / 99 * 80)) < 0.001)
     }
 
-    @Test("wrapped residence uses rank, reaches past the end to the last row, and clamps only the matching pane's offset")
+    @Test("wrapped residence uses rank, reaches past the end to the last line, and clamps only the matching pane's offset")
     @MainActor func wrappedThumbUsesResidentRank() throws {
-        let fixture = WrappedScrollFixture()
+        // Line 3, the last line, has two rows starting at rank 6.
+        let fixture = WrappedScrollFixture(groups: [3, 1, 2, 2])
         let content = try fixture.content(top: 0, continuation: 1)
         let geometry = try #require(content.paneGeometry)
         let surface = PresentedWindowSurface(content: content, gutter: .none, paneGeometry: geometry, indentGuides: nil)
@@ -76,13 +120,14 @@ struct EditorScrollTrackTests {
         #expect(matching.totalRows == 8)
         #expect(matching.visibleRows == 3)
         #expect(matching.displayedTop == 2.5)
-        // Like Neovim, Zed and VS Code, the view may scroll past the end until the last row, rank 7, is the top row.
-        #expect(matching.maxTop == 7)
+        // Like Neovim, Zed and VS Code, the view may scroll past the end until the last line's first row, rank 6, is the
+        // top row.
+        #expect(matching.maxTop == 6)
         #expect(matching.presentsLocally)
         #expect(try metrics(windowID: 2, offset: 30).displayedTop == 1)
-        #expect(try metrics(windowID: 1, offset: 200).displayedTop == 7)
+        #expect(try metrics(windowID: 1, offset: 200).displayedTop == 6)
         #expect(try metrics(windowID: 1, offset: -200).displayedTop == 0)
-        #expect(EditorScrollTrack.target(forDraggedY: 100, dragOffset: 0, viewHeight: 100, metrics: matching) == 7)
+        #expect(EditorScrollTrack.target(forDraggedY: 100, dragOffset: 0, viewHeight: 100, metrics: matching) == 6)
     }
 
     @Test("windowed wrapping has no track without an absolute visual rank")

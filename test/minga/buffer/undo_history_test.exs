@@ -1321,6 +1321,49 @@ defmodule Minga.Buffer.UndoHistoryTest do
       end
     end
 
+    # Compaction merged task-0's first step into the step that rewrote it. A press on task-1 takes that rewrite, and so
+    # the whole class, where the plain press leaves the first step behind. The text after the press is the same, so the
+    # comparison has to see the split class at the press; your next undo brings the first step's "a" back only in plain.
+    test "a press that takes a merged class differs at the press, not at the undo after it" do
+      commands = [
+        {:minga, 0, 0, ["a"], 0},
+        {:minga, 0, 0, ["a"], 3},
+        {:minga, 0, 2, ["o", "o", "\n", "a", "b"], 2},
+        {:minga, 0, 4, [], 3},
+        {:user, 2, 3, ["é", "\n", "r", "\n", "a", "o", "f"], 3},
+        :press,
+        :undo
+      ]
+
+      [plain, compacted] =
+        for budget <- [1_000_000, 3] do
+          world = world("", run_budget: budget, shadow: false)
+          world = %{world | history: trace_history(world.history)}
+
+          commands
+          |> Enum.take(5)
+          |> Enum.reduce(world, fn edit, world ->
+            edit |> grapheme_op(world) |> compact_fully(5)
+          end)
+        end
+
+      {operations, compacted} = take_history_trace(compacted)
+      assert for({:absorb, _old, _new} = absorb <- operations, do: absorb) == [{:absorb, 1, 3}]
+
+      {{:pressed, false}, plain} = twin_apply(:press, plain)
+      {{:pressed, false}, compacted} = twin_apply(:press, compacted)
+      assert plain.pressed == [2, 3, 4]
+      assert compacted.pressed == [2, 3, 4]
+      assert text(compacted) == text(plain)
+
+      assert {:ok, plain, _restore} = step(plain, :undo)
+      assert {:ok, compacted, _restore} = step(compacted, :undo)
+      assert text(plain) == "a"
+      assert text(compacted) == ""
+
+      emoji_twins(commands)
+    end
+
     test "compacting a superseded step does not change the user undo sequence after a press" do
       edits = [
         {:minga, 0, 0, ["aa"], 1},
@@ -2652,7 +2695,8 @@ defmodule Minga.Buffer.UndoHistoryTest do
       taken = pressed_steps(compacted, absorbed)
 
       if compacted_outcome == plain_outcome and text(compacted) == text(plain) and
-           reverted == taken do
+           reverted == taken and
+           not absorbed_left?(left_behind(plain_before, plain), taken, absorbed) do
         {:cont, {plain, compacted}}
       else
         assert command == :press and
@@ -2680,23 +2724,9 @@ defmodule Minga.Buffer.UndoHistoryTest do
     missing = MapSet.difference(reverted, taken)
     provenance = UndoHistory.provenance(compacted_before.history)
 
-    %{groups: groups} = UndoHistory.provenance(plain_before.history)
-
-    plain_groups =
-      for {id, %{author: {:minga, task}, applied: true}} <- groups, is_binary(task), do: id
-
-    left = plain_groups -- Map.get(plain, :pressed, [])
+    left = left_behind(plain_before, plain)
     left_behind = finals.(left)
-
-    # Consequence 1 with the same steps after mapping: the compacted press reverted a step the plain press left
-    # behind that an absorbed step merged into, or one a step it left behind was absorbed into.
-    absorbers = absorbed |> Map.values() |> MapSet.new()
-
-    absorbed_left? =
-      Enum.any?(left, fn group ->
-        into = final_step(group, absorbed)
-        into in taken and (into != group or group in absorbers)
-      end)
+    absorbed_left? = absorbed_left?(left, taken, absorbed)
 
     from_class? = fn step ->
       Enum.any?(
@@ -2729,6 +2759,28 @@ defmodule Minga.Buffer.UndoHistoryTest do
         Enum.all?(missing, &(&1 in held_back or needs_held?.(&1)))
 
     takes_class? or held_class?
+  end
+
+  # The Minga steps applied before a press that the plain press left behind.
+  defp left_behind(plain_before, plain) do
+    %{groups: groups} = UndoHistory.provenance(plain_before.history)
+
+    plain_groups =
+      for {id, %{author: {:minga, task}, applied: true}} <- groups, is_binary(task), do: id
+
+    plain_groups -- Map.get(plain, :pressed, [])
+  end
+
+  # Consequence 1 with the same steps after mapping: the compacted press reverted a step the plain press left behind
+  # that an absorbed step merged into, or one a step it left behind was absorbed into. The reverted sets then agree
+  # after mapping, and the text may too, so this is a difference the set comparison alone does not see.
+  defp absorbed_left?(left, taken, absorbed) do
+    absorbers = absorbed |> Map.values() |> MapSet.new()
+
+    Enum.any?(left, fn group ->
+      into = final_step(group, absorbed)
+      into in taken and (into != group or group in absorbers)
+    end)
   end
 
   defp held_closure(provenance, merges, steps, absorbed) do

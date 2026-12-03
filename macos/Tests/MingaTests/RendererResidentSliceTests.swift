@@ -9,7 +9,7 @@ struct RendererResidentSliceTests {
             contentEpoch: 8,
             lineCount: 100_000,
             overrides: [Wire.GutterEntry(
-                bufLine: 42, displayType: .foldOpen, signType: .diagWarning
+                bufLine: 42, displayType: .foldOpen, signType: .gitModified
             )]
         ))
 
@@ -23,7 +23,7 @@ struct RendererResidentSliceTests {
         #expect(retainedSuffixRow.bufLine == 41)
         #expect(gutter.bufLine == 42)
         #expect(gutter.displayType == .foldOpen)
-        #expect(gutter.signType == .diagWarning)
+        #expect(gutter.signType == .gitModified)
         #expect(entries.entry(rowIndex: 99_999)?.signType == Wire.GutterSignType.none)
     }
 
@@ -59,7 +59,7 @@ struct RendererResidentSliceTests {
         let semantics = try ResidentSemanticStore().applying(update, content: content)
         let entries = try #require(Wire.GutterEntries.resident(
             contentEpoch: 8, lineCount: 3,
-            overrides: [Wire.GutterEntry(bufLine: 2, displayType: .normal, signType: .diagError)]
+            overrides: [Wire.GutterEntry(bufLine: 2, displayType: .normal, signType: .gitAdded)]
         ))
         let gutter = Wire.WindowGutter(
             windowId: 1, contentRow: 0, contentCol: 0, contentHeight: fixture.fittedRows,
@@ -86,7 +86,7 @@ struct RendererResidentSliceTests {
         #expect(prepared.commands.first?.row.rowType == .wrapContinuation)
         #expect(surface.gutterEntry(atRowIndex: anchor) == nil)
         if earlierSourceLine {
-            #expect(surface.gutterEntry(atRowIndex: anchor + 3)?.signType == .diagError)
+            #expect(surface.gutterEntry(atRowIndex: anchor + 3)?.signType == .gitAdded)
         }
         #expect(presented.residentSemanticSlice?.cursor?.row == rank)
         #expect(presented.residentSemanticSlice?.cursorline?.row == rank)
@@ -124,7 +124,7 @@ struct RendererResidentSliceTests {
         let small = try content(rowCount: 5_000, visibleStart: 2_000, visibleRows: 40, visualOffset: 3)
         let large = try content(rowCount: 65_536, visibleStart: 2_000, visibleRows: 40, visualOffset: 3)
         let entries = (0..<65_536).map {
-            Wire.GutterEntry(bufLine: UInt32($0), displayType: .normal, signType: $0.isMultiple(of: 7) ? .diagError : .none)
+            Wire.GutterEntry(bufLine: UInt32($0), displayType: .normal, signType: $0.isMultiple(of: 7) ? .gitAdded : .none)
         }
         let smallGutter = gutter(entries: Array(entries.prefix(5_000)))
         let largeGutter = gutter(entries: entries)

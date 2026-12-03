@@ -53,6 +53,31 @@ defmodule MingaEditor.ResultList do
   @spec targets(t()) :: [Quickfix.entry()]
   def targets(%__MODULE__{} = list), do: Enum.map(entries(list), &elem(&1, 0))
 
+  @doc """
+  The rows as quickfix rows: each target with what was found there, without the location the quickfix drawer already shows.
+
+  A file list describes nothing beyond the file. A location row reads `path:line:col  text`, so only the text after the location is kept.
+  """
+  @spec quickfix_rows(t()) :: [Quickfix.row()]
+  def quickfix_rows(%__MODULE__{kind: :files} = list),
+    do: Enum.map(entries(list), fn {target, _path} -> {target, ""} end)
+
+  def quickfix_rows(%__MODULE__{kind: :locations} = list),
+    do: Enum.map(entries(list), fn {target, text} -> {target, found_text(target, text)} end)
+
+  @spec found_text(Quickfix.entry(), String.t()) :: String.t()
+  defp found_text({path, {row, col}, _destination}, text) do
+    location = "#{path}:#{row + 1}:#{col + 1}"
+
+    if String.starts_with?(text, location) do
+      text
+      |> binary_part(byte_size(location), byte_size(text) - byte_size(location))
+      |> String.trim_leading()
+    else
+      text
+    end
+  end
+
   @spec one_line(String.t()) :: String.t()
   defp one_line(text) do
     text

@@ -293,17 +293,23 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   end
 
   @tag :tmp_dir
-  test "Ex review seeds the shared quickfix list, which survives closing the review pane", %{
+  test "Ex review lists its changes in the quickfix drawer, and the list survives closing it", %{
     tmp_dir: dir
   } do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
     change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
     send_keys_sync(ctx, ":Minga review<CR>")
-    review = await_review(ctx, :open_with_quickfix)
-    assert Buffer.buffer_name(review) == "*minga-review*"
+    assert await_review(ctx, :open_with_quickfix) == ctx.buffer
 
-    send_keys_sync(ctx, "q]q]q")
+    state = editor_state(ctx)
+    assert MingaEditor.FocusOwner.derive(state).surface == :quickfix
+    assert state.interaction.quickfix.origin == ":Minga review"
+    assert MingaEditor.Quickfix.size(state.interaction.quickfix) == 2
+
+    send_keys_sync(ctx, "q")
+    refute MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :quickfix
+    send_keys_sync(ctx, "]q]q")
     assert active_window_buffer(ctx) == ctx.buffer
     assert buffer_cursor(ctx) == {2, 0}
     send_keys_sync(ctx, "[q")

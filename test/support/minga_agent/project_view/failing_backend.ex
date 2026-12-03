@@ -18,9 +18,10 @@ defmodule MingaAgent.Test.ProjectView.FailingBackend do
           ProjectView.t(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:error, :unsupported}
-  def conditional_mutate(%ProjectView{}, _relative_path, _expected, _operation),
+  def conditional_mutate(%ProjectView{}, _relative_path, _expected, _operation, _opts),
     do: {:error, :unsupported}
 
   @impl true

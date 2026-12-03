@@ -709,6 +709,33 @@ defmodule Minga.ProjectTest do
       assert "lib/app.ex" in recent
     end
 
+    test "a file opened only for Minga's edits is not a recent file; one you open is", %{
+      tmp_dir: tmp
+    } do
+      project = Path.join(tmp, "minga_only_recent")
+      File.mkdir_p!(project)
+      File.write!(Path.join(project, "mix.exs"), "")
+      minga = Path.join(project, "minga.ex")
+      yours = Path.join(project, "yours.ex")
+      File.write!(minga, "")
+      File.write!(yours, "")
+
+      {_pid, name} = start_project!()
+      Project.switch(name, project)
+      flush(name)
+
+      for {file, author} <- [{minga, {:minga, "task", "step"}}, {yours, :you}] do
+        send(
+          name,
+          {:minga_event, :buffer_opened,
+           %Minga.Events.BufferEvent{buffer: self(), path: file, author: author}}
+        )
+      end
+
+      flush(name)
+      assert Project.recent_files(name) == ["yours.ex"]
+    end
+
     test "root-scoped recording updates captured project history without switching workspaces", %{
       tmp_dir: tmp
     } do

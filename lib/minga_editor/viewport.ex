@@ -245,16 +245,38 @@ defmodule MingaEditor.Viewport do
   end
 
   @doc """
-  The last top a scroll may reach in `row_count` rows: the last row at the top of the pane.
+  The last top a scroll may reach in `row_count` rows: the row that carries the last line of text, at the top of the
+  pane, or further down when the rows from it to the end do not fit the pane's `visible_rows`.
 
-  Like Neovim, Zed and VS Code, a scroll may go past the end of the file until the last row is the top row, with wrap
-  on or off. Both frontends stop a local scroll at the same row, so the BEAM's echo of a scroll never moves the view.
-  An unwrapped pane counts visible rows: a closed fold is one, and a virtual line is one. A wrapped pane counts visual
-  rows, so a long line's continuation rows count too.
+  Like Neovim, Zed and VS Code, a scroll may go past the end of the file until the last line of text is the top row,
+  with wrap on or off. A newline at the end of the file does not add a line to scroll to
+  (`Minga.Buffer.RenderSnapshot.last_text_line/1`), and a wrapped last line stops on its first screen row, so the whole
+  line shows. When that line and the rows after it are taller than the pane, the scroll goes on until the last row is
+  on the bottom row, so the end of the line can still be read. Both frontends stop a local scroll at the same row, so
+  the BEAM's echo of a scroll never moves the view.
+
+  `last_line_row` is the rank of the row that carries the last line of text in the pane's layout: the visible line in
+  an unwrapped pane, where a closed fold is one row (`MingaEditor.FoldMap.buffer_to_visible/2`); the line's own row
+  after the virtual lines above it (`MingaEditor.RenderModel.Window.RowLayout.line_rank/2`); or a wrapped line's first
+  screen row. A line a closed fold hides answers with the fold's header.
   """
-  @spec last_scroll_top(non_neg_integer()) :: non_neg_integer()
-  def last_scroll_top(row_count) when is_integer(row_count) and row_count >= 0,
-    do: max(row_count - 1, 0)
+  @spec last_scroll_top(non_neg_integer(), non_neg_integer(), pos_integer()) :: non_neg_integer()
+  def last_scroll_top(last_line_row, row_count, visible_rows)
+      when is_integer(last_line_row) and last_line_row >= 0 and is_integer(row_count) and
+             is_integer(visible_rows) and visible_rows > 0,
+      do: max(last_line_row, row_count - visible_rows)
+
+  @doc """
+  Moves a top `delta` rows, as a scroll does, stopping at `last_top` (`last_scroll_top/3`).
+
+  A top already past `last_top`, which following the cursor or `zt` can leave in a short pane, is not pulled back by a
+  scroll down; it stays until a scroll up moves it. Both frontends apply the same rule to a committed top.
+  """
+  @spec scroll_top(non_neg_integer(), integer(), non_neg_integer()) :: non_neg_integer()
+  def scroll_top(top, delta, last_top)
+      when is_integer(top) and top >= 0 and is_integer(delta) and is_integer(last_top) and
+             last_top >= 0,
+      do: (top + delta) |> max(0) |> min(max(last_top, top))
 
   @doc """
   The top a frame keeps after following the cursor, in rows.
@@ -275,7 +297,7 @@ defmodule MingaEditor.Viewport do
              is_integer(visible_rows) do
     bottom_page = max(row_count - visible_rows, 0)
     top = if followed > previous, do: min(followed, max(previous, bottom_page)), else: followed
-    min(top, last_scroll_top(row_count))
+    min(top, max(row_count - 1, 0))
   end
 
   @doc """
@@ -300,16 +322,51 @@ defmodule MingaEditor.Viewport do
   @doc """
   Moves the top by `delta` display rows, as a wheel scroll or a page key does, and says whether the last row shows.
 
-  Like Neovim, Zed and VS Code, a wrapped view may scroll past the end of the file until the last visual row is the top
-  row, the wrapped counterpart of `last_scroll_top/1`. Both frontends stop a local scroll at the same row. The boolean
-  is true when the view shows the last visual row, which pins the window to the bottom.
+  Like Neovim, Zed and VS Code, a wrapped view may scroll past the end of the file until `last_top`, the row that
+  carries the last line of text as a line and a row within it, is the top row: `last_scroll_top/3` for an anchor. When
+  the rows from `last_top` to the end do not fit the pane, it goes on until the last row is on the bottom row. A view
+  already past that point is not pulled back by a scroll down (`scroll_top/3`). Both frontends stop a local scroll at
+  the same row. The boolean is true when the view shows the last visual row, which pins the window to the bottom.
   """
-  @spec scroll_visual_rows(t(), integer(), pos_integer(), (non_neg_integer() -> pos_integer())) ::
-          {t(), boolean()}
-  def scroll_visual_rows(%__MODULE__{} = vp, delta, line_count, row_count) do
-    {top, offset} = visual_anchor(vp, line_count, row_count)
-    {top, offset} = shift_visual_anchor(top, offset, delta, line_count, row_count)
+  @spec scroll_visual_rows(
+          t(),
+          integer(),
+          pos_integer(),
+          (non_neg_integer() -> pos_integer()),
+          {non_neg_integer(), non_neg_integer()}
+        ) :: {t(), boolean()}
+  def scroll_visual_rows(%__MODULE__{} = vp, delta, line_count, row_count, last_top) do
+    {top, offset} = anchor = visual_anchor(vp, line_count, row_count)
+    shifted = shift_visual_anchor(top, offset, delta, line_count, row_count)
+
+    # Rows past `last_top` are measured only when the scroll reaches them.
+    {top, offset} =
+      if delta > 0 and shifted > last_top,
+        do: shifted |> min(last_visual_top(vp, last_top, line_count, row_count)) |> max(anchor),
+        else: shifted
+
     {put_source_anchor(vp, top, offset), shows_last_row?(vp, top, offset, line_count, row_count)}
+  end
+
+  @doc """
+  The last top a scroll may reach in a wrapped pane, as a line and a row within it: the first screen row of
+  `last_line`, the last line of text, or further down when the rows from it to the end do not fit the pane
+  (`last_scroll_top/3`). It measures only `last_line` and the lines after it.
+  """
+  @spec last_visual_top(
+          t(),
+          non_neg_integer() | {non_neg_integer(), non_neg_integer()},
+          pos_integer(),
+          (non_neg_integer() -> pos_integer())
+        ) :: {non_neg_integer(), non_neg_integer()}
+  def last_visual_top(%__MODULE__{} = vp, last_line, line_count, row_count)
+      when is_integer(last_line) and last_line >= 0 and is_integer(line_count) and
+             line_count > last_line,
+      do: last_visual_top(vp, {last_line, 0}, line_count, row_count)
+
+  def last_visual_top(%__MODULE__{} = vp, {line, offset}, line_count, row_count) do
+    tail = row_count.(line) - offset + Enum.sum_by((line + 1)..(line_count - 1)//1, row_count)
+    shift_visual_anchor(line, offset, max(tail - content_rows(vp), 0), line_count, row_count)
   end
 
   @doc """
@@ -452,31 +509,32 @@ defmodule MingaEditor.Viewport do
   @doc """
   Scrolls down by one visual row when wrapping is active.
 
-  Like a wheel scroll, it may go past the end of the file until the last visual row is the top row.
+  Like a wheel scroll, it may go past the end of the file until `last_top` is the top row (`last_visual_top/4`). A top
+  already there or past it stays.
   """
-  @spec scroll_visual_row_down(t(), pos_integer(), non_neg_integer(), non_neg_integer()) :: t()
-  def scroll_visual_row_down(%__MODULE__{} = vp, top_line_visual_rows, total_lines, _margin)
-      when is_integer(top_line_visual_rows) and top_line_visual_rows > 0 and
-             is_integer(total_lines) and total_lines >= 0 do
-    max_top = max(total_lines - 1, 0)
-    max_offset = top_line_visual_rows - 1
+  @spec scroll_visual_row_down(
+          t(),
+          pos_integer(),
+          {non_neg_integer(), non_neg_integer()},
+          non_neg_integer()
+        ) :: t()
+  def scroll_visual_row_down(
+        %__MODULE__{} = vp,
+        top_line_visual_rows,
+        {_line, _offset} = last_top,
+        _margin
+      )
+      when is_integer(top_line_visual_rows) and top_line_visual_rows > 0 do
+    cond do
+      {vp.top, vp.visual_row_offset} >= last_top ->
+        vp
 
-    advance_visual_row_down(vp, top_line_visual_rows, max_top, max_offset)
-  end
+      vp.visual_row_offset + 1 < top_line_visual_rows ->
+        %{vp | visual_row_offset: vp.visual_row_offset + 1}
 
-  @spec advance_visual_row_down(t(), pos_integer(), non_neg_integer(), non_neg_integer()) :: t()
-  defp advance_visual_row_down(vp, _top_line_visual_rows, max_top, max_offset)
-       when vp.top >= max_top and vp.visual_row_offset >= max_offset do
-    %{vp | visual_row_offset: min(vp.visual_row_offset, max_offset)}
-  end
-
-  defp advance_visual_row_down(vp, top_line_visual_rows, _max_top, _max_offset)
-       when vp.visual_row_offset + 1 < top_line_visual_rows do
-    %{vp | visual_row_offset: vp.visual_row_offset + 1}
-  end
-
-  defp advance_visual_row_down(vp, _top_line_visual_rows, max_top, _max_offset) do
-    put_top(vp, min(vp.top + 1, max_top))
+      true ->
+        put_top(vp, vp.top + 1)
+    end
   end
 
   @doc "Scrolls up by one visual row when wrapping is active."
@@ -675,12 +733,13 @@ defmodule MingaEditor.Viewport do
   The cursor line is clamped to remain visible and respect scroll_margin.
   When scrolling down, the cursor is pushed away from the top edge to
   maintain the margin, matching vim's scrolloff behavior for Ctrl-E.
+  Like a wheel scroll, it stops with the last line of text at the top, `last_top` (`last_scroll_top/3`).
   Returns `{updated_viewport, clamped_cursor_line}`.
   """
   @spec scroll_line_down(t(), non_neg_integer(), non_neg_integer()) ::
           {t(), non_neg_integer()}
-  def scroll_line_down(%__MODULE__{} = vp, cursor_line, total_lines) do
-    scroll_line_down(vp, cursor_line, total_lines, default_scroll_margin())
+  def scroll_line_down(%__MODULE__{} = vp, cursor_line, last_top) do
+    scroll_line_down(vp, cursor_line, last_top, default_scroll_margin())
   end
 
   @doc """
@@ -688,9 +747,9 @@ defmodule MingaEditor.Viewport do
   """
   @spec scroll_line_down(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
           {t(), non_neg_integer()}
-  def scroll_line_down(%__MODULE__{} = vp, cursor_line, total_lines, margin) do
+  def scroll_line_down(%__MODULE__{} = vp, cursor_line, last_top, margin) do
     visible = content_rows(vp)
-    new_top = min(vp.top + 1, last_scroll_top(total_lines))
+    new_top = scroll_top(vp.top, 1, last_top)
     effective_margin = min(margin, div(visible - 1, 2))
 
     # Scrolling down: enforce top margin (push cursor away from top edge)
@@ -740,13 +799,13 @@ defmodule MingaEditor.Viewport do
   @doc """
   Centers the viewport on the given cursor line (`zz` in vim).
 
-  Like Neovim, it may scroll past the end of the file, as far as `last_scroll_top/1`.
+  Like Neovim, it may scroll past the end of the file, as far as the last line at the top.
   """
   @spec center_on(t(), non_neg_integer(), non_neg_integer()) :: t()
   def center_on(%__MODULE__{} = vp, cursor_line, total_lines) do
     visible = content_rows(vp)
     target_top = cursor_line - div(visible, 2)
-    new_top = min(max(target_top, 0), last_scroll_top(total_lines))
+    new_top = min(max(target_top, 0), max(total_lines - 1, 0))
     put_top(vp, new_top)
   end
 
@@ -754,14 +813,14 @@ defmodule MingaEditor.Viewport do
   Scrolls so the cursor line is at the top of the viewport (`zt` in vim).
 
   Respects scroll_margin by placing the cursor `margin` lines from the top. Like Neovim, it may scroll past the end
-  of the file, as far as `last_scroll_top/1`.
+  of the file, as far as its cursor line at the top.
   """
   @spec top_on(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) :: t()
   def top_on(%__MODULE__{} = vp, cursor_line, total_lines, margin \\ 0) do
     visible = content_rows(vp)
     effective_margin = min(margin, div(visible - 1, 2))
     target_top = max(cursor_line - effective_margin, 0)
-    new_top = min(target_top, last_scroll_top(total_lines))
+    new_top = min(target_top, max(total_lines - 1, 0))
     put_top(vp, new_top)
   end
 

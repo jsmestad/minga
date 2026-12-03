@@ -6,7 +6,7 @@ def code41(n=None, you_line=235, minga_line=236, cursor_msg=True):
     rows=CODE if n is None else CODE[:n]
     for num,flag,mark,text,extra in rows:
         sign=''
-        if flag=="err": sign=f'<span style="display:block;width:3px;height:12px;border-radius:1.5px;background:{R};margin:0 auto"></span>'
+        # Diagnostics never take the sign column (docs/design/marks.md, Diagnostics).
         cur=''; bg=''
         if num==minga_line:
             cur=f'<span style="display:inline-block;width:2px;height:16px;background:{P};vertical-align:-3px;margin-left:1px"></span><span style="margin-left:6px;padding:0 6px;border-radius:4px;background:{P};color:#fff;font-family:-apple-system,sans-serif;font-size:10.5px;line-height:16px;vertical-align:1px">Minga</span>'

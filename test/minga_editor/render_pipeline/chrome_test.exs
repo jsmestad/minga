@@ -38,7 +38,6 @@ defmodule MingaEditor.RenderPipeline.ChromeTest do
 
       chrome = state.intent.frame.shell.build_chrome(state, layout, scrolls, cursor_info)
 
-      assert chrome.tab_bar_click_regions == []
       assert chrome.modeline_click_regions == []
       assert chrome.overlays == []
     end

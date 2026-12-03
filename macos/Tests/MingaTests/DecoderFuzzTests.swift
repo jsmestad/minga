@@ -85,21 +85,6 @@ private func randomGuiTheme() -> Data {
     return data
 }
 
-/// Builds a valid gui_tab_bar payload with random tabs.
-private func randomGuiTabBar() -> Data {
-    let tabCount = UInt8.random(in: 0...5)
-    var data = Data([OP_GUI_TAB_BAR, UInt8.random(in: 0...tabCount), tabCount])
-    for _ in 0..<tabCount {
-        data.append(UInt8.random(in: 0...0xFF))  // flags
-        appendRandomU32(&data)  // id
-        appendRandomU16(&data)  // group_id
-        data.append(randomString8Field(maxLen: 4))  // icon
-        data.append(randomString16Field(maxLen: 20))  // label
-        appendRandomU32(&data) // tint_color_rgb
-    }
-    return data
-}
-
 private func randomGuiWorkspaces() -> Data {
     let wsCount = UInt8.random(in: 0...4)
     let tabCount = UInt16.random(in: 0...4)
@@ -228,16 +213,6 @@ struct DecoderFuzzVariableLengthTests {
         }
     }
 
-    @Test("gui_tab_bar with random tabs never crashes")
-    func fuzzGuiTabBar() throws {
-        for _ in 0..<fuzzIterations {
-            let data = randomGuiTabBar()
-            let (cmd, size) = try decodeCommand(data: data, offset: 0)
-            #expect(size == data.count)
-            guard case .guiTabBar = cmd else { Issue.record("Expected .guiTabBar"); return }
-        }
-    }
-
     @Test("gui_workspaces with random workspaces never crashes")
     func fuzzGuiWorkspaces() throws {
         for _ in 0..<fuzzIterations {
@@ -262,10 +237,10 @@ struct DecoderFuzzVariableLengthTests {
 @Suite("Decoder Fuzz: Truncation at Every Byte Position")
 struct DecoderFuzzTruncationTests {
 
-    @Test("gui_tab_bar truncated at every position throws, never crashes")
-    func truncateGuiTabBar() {
+    @Test("gui_workspaces truncated at every position throws, never crashes")
+    func truncateGuiWorkspaces() {
         for _ in 0..<100 {
-            let full = randomGuiTabBar()
+            let full = randomGuiWorkspaces()
             guard full.count > 1 else { continue }
             for cutoff in 1..<full.count {
                 let truncated = full.prefix(cutoff)

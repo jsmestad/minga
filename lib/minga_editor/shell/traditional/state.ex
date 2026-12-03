@@ -21,6 +21,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.Shell.Traditional.InputState
   alias MingaEditor.Shell.Traditional.Notice
   alias MingaEditor.Shell.Traditional.Observatory
+  alias MingaEditor.Shell.Traditional.QuickfixDrawer
   alias MingaEditor.Shell.Traditional.Sidebars
   alias MingaEditor.Shell.Traditional.SpaceLeader
   alias MingaEditor.Shell.Traditional.ToolPrompts
@@ -39,8 +40,6 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   @type git_status_panel :: GitStatusPanel.t()
   @type git_status_tui_state :: Sidebars.git_status_tui_state()
-  @type tab_bar_command :: ClickRegions.tab_bar_command()
-  @type tab_bar_click_region :: ClickRegions.tab_bar_region()
   @type blocked_review :: {pid(), Minga.Buffer.Process.review_target()}
 
   @type t :: %__MODULE__{
@@ -54,6 +53,7 @@ defmodule MingaEditor.Shell.Traditional.State do
           output: OutputDrawer.t() | nil,
           drawers: Drawers.t(),
           diagnostics_drawer: DiagnosticsDrawer.t() | nil,
+          quickfix_drawer: QuickfixDrawer.t() | nil,
           sidebars: Sidebars.t(),
           git_toast: GitToast.t(),
           tab_bar: TabBar.t() | nil,
@@ -75,6 +75,7 @@ defmodule MingaEditor.Shell.Traditional.State do
             output: nil,
             drawers: %Drawers{},
             diagnostics_drawer: nil,
+            quickfix_drawer: nil,
             sidebars: %Sidebars{},
             git_toast: %GitToast{},
             tab_bar: nil,
@@ -395,6 +396,7 @@ defmodule MingaEditor.Shell.Traditional.State do
     case Drawers.hidden_under(state.drawers, :tasks) do
       :output -> OutputDrawer.title(state.output)
       :diagnostics -> DiagnosticsDrawer.title(state.diagnostics_drawer)
+      :quickfix -> "Quickfix"
       nil -> nil
     end
   end
@@ -428,6 +430,31 @@ defmodule MingaEditor.Shell.Traditional.State do
     case diagnostics_drawer(state) do
       nil -> state
       drawer -> %{state | diagnostics_drawer: DiagnosticsDrawer.move(drawer, direction)}
+    end
+  end
+
+  @doc "Returns the quickfix drawer's presentation state only while it is on screen."
+  @spec quickfix_drawer(t()) :: QuickfixDrawer.t() | nil
+  def quickfix_drawer(%__MODULE__{} = state) do
+    if Drawers.showing?(state.drawers, :quickfix), do: state.quickfix_drawer
+  end
+
+  @doc "Shows the quickfix drawer with the keyboard, highlighting the list's current entry."
+  @spec open_quickfix_drawer(t()) :: t()
+  def open_quickfix_drawer(%__MODULE__{} = state),
+    do: %{open_drawer(state, :quickfix) | quickfix_drawer: QuickfixDrawer.new()}
+
+  @doc "Closes the quickfix drawer and restores the drawer it covered. The list itself stays."
+  @spec close_quickfix_drawer(t(), OutputDrawer.offer() | nil) :: t()
+  def close_quickfix_drawer(%__MODULE__{} = state, revealed_offer),
+    do: %{close_drawer(state, :quickfix, revealed_offer) | quickfix_drawer: nil}
+
+  @doc "Moves the visible quickfix drawer's highlight one row in `list`."
+  @spec move_quickfix_selection(t(), MingaEditor.Quickfix.t(), :previous | :next) :: t()
+  def move_quickfix_selection(%__MODULE__{} = state, list, direction) do
+    case quickfix_drawer(state) do
+      nil -> state
+      drawer -> %{state | quickfix_drawer: QuickfixDrawer.move(drawer, list, direction)}
     end
   end
 
@@ -814,30 +841,18 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec click_regions(t()) :: ClickRegions.t()
   def click_regions(%__MODULE__{input: input}), do: InputState.click_regions(input)
 
-  @doc "Installs both click-region sets from one render."
+  @doc "Installs the modeline click regions from one render, or one already-correlated click-region value."
   @spec install_click_regions(
           t(),
-          [MingaEditor.Shell.Traditional.Modeline.click_region()],
-          [ClickRegions.tab_bar_region()]
+          [MingaEditor.Shell.Traditional.Modeline.click_region()] | ClickRegions.t()
         ) :: t()
-  def install_click_regions(%__MODULE__{} = state, modeline, tab_bar),
-    do: %{state | input: InputState.install_click_regions(state.input, modeline, tab_bar)}
-
-  @doc "Installs one already-correlated click-region value."
-  @spec install_click_regions(t(), ClickRegions.t()) :: t()
-  def install_click_regions(%__MODULE__{} = state, %ClickRegions{} = regions),
+  def install_click_regions(%__MODULE__{} = state, regions),
     do: %{state | input: InputState.install_click_regions(state.input, regions)}
 
   @doc "Returns the modeline command under a rendered column."
   @spec modeline_command_at(t(), non_neg_integer()) :: atom() | nil
   def modeline_command_at(%__MODULE__{input: input}, col),
     do: InputState.modeline_command_at(input, col)
-
-  @doc "Returns the tab-bar command under a rendered cell."
-  @spec tab_bar_command_at(t(), non_neg_integer(), non_neg_integer()) ::
-          tab_bar_command() | nil
-  def tab_bar_command_at(%__MODULE__{input: input}, row, col),
-    do: InputState.tab_bar_command_at(input, row, col)
 
   @doc "Resets all renderer-authored click regions."
   @spec reset_click_regions(t()) :: t()

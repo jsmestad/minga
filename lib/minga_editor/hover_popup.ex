@@ -246,12 +246,30 @@ defmodule MingaEditor.HoverPopup do
   def open_action?(%__MODULE__{open_action: nil}), do: false
   def open_action?(%__MODULE__{open_action: _action}), do: true
 
-  @doc "Returns the user-visible label for the popup's direct action."
+  @doc "Returns the verb label for the popup's direct action, without its key."
   @spec open_action_label(open_action() | nil) :: String.t() | nil
   def open_action_label(nil), do: nil
-  def open_action_label({:open_session, _session_id, _tool_call_id}), do: "↩ conversation"
+  def open_action_label({:open_session, _session_id, _tool_call_id}), do: "Open conversation"
   def open_action_label({:goto_location, _uri, _line, _col}), do: "Open location"
   def open_action_label(action) when is_atom(action), do: "Open"
+
+  @doc """
+  Returns true when Enter runs the popup's direct Open action.
+
+  Enter opens a code hover's target straight away and any other popup's target once it has focus. While a focused popup has a link selected, Enter opens that link instead. Key handling and the footer's key both read this, so the footer never shows a key that does something else.
+  """
+  @spec enter_runs_open?(t()) :: boolean()
+  def enter_runs_open?(%__MODULE__{open_action: nil}), do: false
+  def enter_runs_open?(%__MODULE__{focused: true, selected_link: id}) when id != nil, do: false
+  def enter_runs_open?(%__MODULE__{focused: true}), do: true
+  def enter_runs_open?(%__MODULE__{code_source: source}) when source != nil, do: true
+  def enter_runs_open?(%__MODULE__{}), do: false
+
+  @doc "Returns the key that runs the popup's direct action, or nil when no key does."
+  @spec open_action_key(t()) :: String.t() | nil
+  def open_action_key(%__MODULE__{} = popup) do
+    if enter_runs_open?(popup), do: "↩", else: nil
+  end
 
   @doc "Returns the complete displayed document as plain text, regardless of scroll."
   @spec copy_text(t()) :: String.t()

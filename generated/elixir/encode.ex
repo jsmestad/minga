@@ -381,6 +381,17 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gutter_diagnostic_mark(map()) :: iodata()
+  def encode_gutter_diagnostic_mark(model), do: encode_gutter_diagnostic_mark(model, :gutter_diagnostic_mark, [])
+
+  @spec encode_gutter_diagnostic_mark(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gutter_diagnostic_mark(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :line)),
+      (fn value -> validate_uint!(command, [:severity | path], value, 255); <<value::8>> end).(Map.fetch!(model, :severity)),
+    ]
+  end
+
   @spec encode_gutter_authored_region(map()) :: iodata()
   def encode_gutter_authored_region(model), do: encode_gutter_authored_region(model, :gutter_authored_region, [])
 
@@ -429,21 +440,6 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:compact | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :compact)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:key | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :key)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:label | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :label)),
-    ]
-  end
-
-  @spec encode_tab_entry(map()) :: iodata()
-  def encode_tab_entry(model), do: encode_tab_entry(model, :tab_entry, [])
-
-  @spec encode_tab_entry(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_tab_entry(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
-      (fn value -> validate_uint!(command, [:id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :id)),
-      (fn value -> validate_uint!(command, [:workspace_id | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :workspace_id)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:icon | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :icon)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:label | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :label)),
-      (fn value -> validate_uint!(command, [:tint_color | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :tint_color)),
     ]
   end
 
@@ -642,6 +638,17 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:message | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :message)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:location | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :location)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:producer | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :producer)),
+    ]
+  end
+
+  @spec encode_quickfix_drawer_row(map()) :: iodata()
+  def encode_quickfix_drawer_row(model), do: encode_quickfix_drawer_row(model, :quickfix_drawer_row, [])
+
+  @spec encode_quickfix_drawer_row(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_quickfix_drawer_row(model, command, path) do
+    [
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:location | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :location)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
     ]
   end
 
@@ -1304,6 +1311,27 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_gutter_diagnostic_overview(map()) :: iodata()
+  def encode_gui_gutter_diagnostic_overview(model), do: encode_gui_gutter_diagnostic_overview(model, :gui_gutter, [:diagnostic_overview])
+
+  @spec encode_gui_gutter_diagnostic_overview(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_gutter_diagnostic_overview(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:revision | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :revision)),
+      (fn value -> validate_uint!(command, [:retain | path], value, 255); <<value::8>> end).(Map.fetch!(model, :retain)),
+    ]
+  end
+
+  @spec encode_gui_gutter_diagnostic_overview_marks([term()]) :: iodata()
+  def encode_gui_gutter_diagnostic_overview_marks(items) when is_list(items), do: encode_gui_gutter_diagnostic_overview_marks(items, :gui_gutter, [:diagnostic_overview_marks])
+
+  @spec encode_gui_gutter_diagnostic_overview_marks([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_gutter_diagnostic_overview_marks(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 65535)
+    [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_gutter_diagnostic_mark(value, command, [index | path]) end)]
+  end
+
   @spec encode_gui_window_viewport_delta_header(map()) :: iodata()
   def encode_gui_window_viewport_delta_header(model), do: encode_gui_window_viewport_delta_header(model, :gui_window_viewport_delta, [:header])
 
@@ -1625,17 +1653,6 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
-  @spec encode_gui_tab_bar(map()) :: iodata()
-  def encode_gui_tab_bar(model), do: encode_gui_tab_bar(model, :gui_tab_bar, [])
-
-  @spec encode_gui_tab_bar(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_tab_bar(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:active_index | path], value, 255); <<value::8>> end).(Map.fetch!(model, :active_index)),
-      (fn value -> validate_uint!(command, [:tab_count | path], value, 255); <<value::8>> end).(Map.fetch!(model, :tab_count)),
-    ]
-  end
-
   @spec encode_gui_theme(map()) :: iodata()
   def encode_gui_theme(model), do: encode_gui_theme(model, :gui_theme, [])
 
@@ -1847,6 +1864,23 @@ defmodule Minga.Protocol.Encode do
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
       (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_diagnostics_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
+    ]
+  end
+
+  @spec encode_gui_quickfix_drawer(map()) :: iodata()
+  def encode_gui_quickfix_drawer(model), do: encode_gui_quickfix_drawer(model, :gui_quickfix_drawer, [])
+
+  @spec encode_gui_quickfix_drawer(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_quickfix_drawer(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer)),
+      (fn value -> validate_uint!(command, [:focused | path], value, 255); <<value::8>> end).(Map.fetch!(model, :focused)),
+      (fn value -> validate_uint!(command, [:selected_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :selected_id)),
+      (fn value -> validate_uint!(command, [:current_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :current_id)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:hints | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:hints | path]]) end)] end).(Map.fetch!(model, :hints)),
+      (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_quickfix_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
     ]
   end
 

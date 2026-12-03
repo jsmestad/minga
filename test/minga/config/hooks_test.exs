@@ -488,6 +488,32 @@ defmodule Minga.Config.HooksTest do
       assert_receive {^ref, :open_hook, ^buf, "/opened.ex"}, 500
     end
 
+    test "a buffer opened only for Minga's edits runs no after_open hook", %{
+      registry: registry,
+      hooks: hooks
+    } do
+      test_pid = self()
+      ref = make_ref()
+
+      Hooks.register(hooks, :after_open, fn _buf, path ->
+        send(test_pid, {ref, :after_open, path})
+      end)
+
+      Events.broadcast(
+        :buffer_opened,
+        %Events.BufferEvent{buffer: self(), path: "/minga.ex", author: {:minga, "task", "step"}},
+        registry: registry
+      )
+
+      Events.broadcast(:buffer_opened, %Events.BufferEvent{buffer: self(), path: "/yours.ex"},
+        registry: registry
+      )
+
+      # Hooks run in arrival order, so once your open's hook ran, a hook for Minga's open would have run first.
+      assert_receive {^ref, :after_open, "/yours.ex"}, 500
+      refute_received {^ref, :after_open, "/minga.ex"}
+    end
+
     test "mode_changed event triggers on_mode_change hooks through the configured registry", %{
       registry: registry,
       hooks: hooks

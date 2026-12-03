@@ -145,6 +145,8 @@ defmodule Minga.Test.KeyGrammar do
     {:task_review, :cua} => :special_cua,
     {:diagnostics, :normal} => :special,
     {:diagnostics, :cua} => :special_cua,
+    {:quickfix, :normal} => :special,
+    {:quickfix, :cua} => :special_cua,
     {:tasks, :normal} => :special,
     {:tasks, :cua} => :special_cua
   }

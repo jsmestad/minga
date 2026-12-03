@@ -82,6 +82,12 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiGutterCursorDiagnostic":
 		v, n, err := DecodeGuiGutterCursorDiagnostic(payload, 0, len(payload))
 		return v, n, err
+	case "GuiGutterDiagnosticOverview":
+		v, n, err := DecodeGuiGutterDiagnosticOverview(payload, 0, len(payload))
+		return v, n, err
+	case "GuiGutterDiagnosticOverviewMarks":
+		v, n, err := DecodeGuiGutterDiagnosticOverviewMarks(payload, 0, len(payload))
+		return v, n, err
 	case "GuiGutterEntries":
 		v, n, err := DecodeGuiGutterEntries(payload, 0, len(payload))
 		return v, n, err
@@ -135,6 +141,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiPickerQuery":
 		v, n, err := DecodeGuiPickerQuery(payload, 0, len(payload))
+		return v, n, err
+	case "GuiQuickfixDrawerFields":
+		v, n, err := DecodeGuiQuickfixDrawerFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiSearchStateFields":
 		v, n, err := DecodeGuiSearchStateFields(payload, 0, len(payload))
@@ -201,9 +210,6 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiSurfaceLayoutPlacements":
 		v, n, err := DecodeGuiSurfaceLayoutPlacements(payload, 0, len(payload))
-		return v, n, err
-	case "GuiTabBarFields":
-		v, n, err := DecodeGuiTabBarFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiTasksDrawerFields":
 		v, n, err := DecodeGuiTasksDrawerFields(payload, 0, len(payload))

@@ -81,7 +81,7 @@ One surface answers "what is this?" for everything: code, diagnostics, Minga's l
 - **Order:** the most urgent first: the diagnostic, then the signature, then the docs, then attribution ("Minga · 4 min ago · task · change 1 of 2 · unreviewed").
 - **Calm:** fixed position with no jitter, never covers the cursor line, a maximum size and then scrolling, no animation under Reduce Motion.
 - **It teaches keys:** hovering a modeline segment or a glyph shows its meaning and its key ("1 task needs you · SPC a a"). In the terminal the text goes to the echo area instead of a floating tooltip, and only when the terminal reports pointer motion.
-- **One source of actions:** the footer reads "`g.` actions" instead of carrying buttons. Content arrives as BEAM-styled spans, so markdown renders identically in both frontends.
+- **One source of actions:** the footer offers "Actions `g.`", which opens the act menu, plus at most one direct Open action such as "Open conversation `↩`", rather than repeating the act menu's actions. Each item is a clickable verb with its key beside it ([anatomy](anatomy.md#hover-popover)). Content arrives as BEAM-styled spans, so markdown renders identically in both frontends.
 
 ## Act menu
 
@@ -247,7 +247,7 @@ Only needs-you escalates, and nothing steals focus.
 
 ## Quitting
 
-`SPC q q` or ⌘Q quits at once when nothing is at stake. Otherwise a minibuffer prompt lists what is at stake ("2 unsaved files · Minga is editing chrome_state.ex") and offers `s` save all and quit, `d` discard and quit, `esc` cancel: explicit keys, no y/n ambiguity. Quitting never discards Minga's unreviewed changes: `d` drops only your unsaved edits, and Minga's work waits for review next time. The farewell is one line, "Ciao.", shown in the modeline as the macOS window fades and printed after the TUI restores the terminal so it stays in scrollback.
+`SPC q q` or ⌘Q quits at once when nothing is at stake. Otherwise a minibuffer prompt lists what is at stake ("2 unsaved files · Minga is editing chrome_state.ex") and offers `s` save all and quit, `d` discard and quit, `esc` cancel: explicit keys, no y/n ambiguity. Quitting never discards Minga's unreviewed changes: `d` drops only your unsaved edits, and Minga's work waits for review next time. The one exception is `:q!` (and `:qa!`), which gives Minga's unreviewed changes up as Vim's force quit gives up edits; when `:q!` asks because other files are unsaved or Minga is working, its prompt says the task's changes are discarded, and it neither counts nor saves the file you gave up. The farewell is one line, "Ciao.", shown in the modeline as the macOS window fades and printed after the TUI restores the terminal so it stays in scrollback.
 
 ## Colour roles still to fix
 

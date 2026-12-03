@@ -15,6 +15,7 @@ defmodule MingaEditor.ResultListWorkflow do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.{ActMenu, ActMenuWorkflow, NoticeWorkflow}
+  alias MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow
   alias MingaEditor.State
   alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.Buffers
@@ -253,16 +254,11 @@ defmodule MingaEditor.ResultListWorkflow do
   defp run_action(state, _source, list, entries, placement) when placement in [:open, :splits],
     do: start_open(leave_selection(state), ResultList.kind(list), entries, placement, nil)
 
-  defp run_action(state, _source, _list, entries, :quickfix) do
-    list =
-      ResultList.new(
-        :locations,
-        "Result list selection",
-        Enum.map(entries, fn {target, _description} -> {target, location_text(target)} end)
-      )
+  defp run_action(state, _source, list, entries, :quickfix) do
+    selection =
+      ResultList.new(ResultList.kind(list), "#{ResultList.name(list)} selection", entries)
 
-    {next, _result} = export(state, list, ResultList.content(list))
-    next
+    send_to_quickfix(leave_selection(state), selection)
   end
 
   defp run_action(state, _source, _list, entries, :copy) do
@@ -294,13 +290,30 @@ defmodule MingaEditor.ResultListWorkflow do
   @spec location_text(Quickfix.entry()) :: String.t()
   defp location_text({path, {row, col}, _target}), do: "#{path}:#{row + 1}:#{col + 1}"
 
+  @doc "Replaces the shared quickfix list with the captured rows and shows them in the quickfix drawer."
+  @spec send_to_quickfix(State.t(), ResultList.t()) :: State.t()
+  def send_to_quickfix(state, list) do
+    root = SessionState.project_root(state.workspace)
+    rows = ResultList.quickfix_rows(list)
+
+    QuickfixDrawerWorkflow.show(
+      state,
+      Quickfix.replace(:captured, ResultList.origin(list), rows, root)
+    )
+  end
+
   @spec publish_locations(State.t(), ResultList.t(), pid()) :: State.t()
   defp publish_locations(state, list, buffer) do
     case ResultList.kind(list) do
       :locations ->
         State.put_quickfix(
           state,
-          Quickfix.replace({:result_list, buffer}, ResultList.targets(list))
+          Quickfix.replace(
+            {:result_list, buffer},
+            ResultList.origin(list),
+            ResultList.quickfix_rows(list),
+            SessionState.project_root(state.workspace)
+          )
         )
 
       :files ->

@@ -37,7 +37,6 @@ defmodule Minga.Test.HeadlessPort do
   @op_gui_window_rows_delta Opcodes.gui_window_rows_delta()
   @op_gui_resident_semantics Opcodes.gui_resident_semantics()
   @op_gui_gutter Opcodes.gui_gutter()
-  @op_gui_tab_bar Opcodes.gui_tab_bar()
   @op_gui_status_bar Opcodes.gui_status_bar()
   @op_gui_minibuffer Opcodes.gui_minibuffer()
   @op_gui_file_tree Opcodes.gui_file_tree()
@@ -87,7 +86,6 @@ defmodule Minga.Test.HeadlessPort do
       windows: %{},
       row_cache: %{},
       gutters: %{},
-      tab_bar: nil,
       status_bar: nil,
       minibuffer: nil,
       file_tree: nil,
@@ -113,7 +111,6 @@ defmodule Minga.Test.HeadlessPort do
             windows: map(),
             row_cache: map(),
             gutters: map(),
-            tab_bar: map() | nil,
             status_bar: map() | nil,
             minibuffer: map() | nil,
             file_tree: map() | nil,
@@ -284,17 +281,6 @@ defmodule Minga.Test.HeadlessPort do
   @spec frame_count(GenServer.server()) :: non_neg_integer()
   def frame_count(server) do
     GenServer.call(server, :frame_count)
-  end
-
-  @doc """
-  Returns the number of screen rows this port stacks above the editor surface
-  (the tab-bar row). A real frontend subtracts this from terminal mouse
-  coordinates before forwarding them to the BEAM, which addresses the editor in
-  its own (offset-free) coordinate space.
-  """
-  @spec editor_row_offset(GenServer.server()) :: non_neg_integer()
-  def editor_row_offset(server) do
-    GenServer.call(server, :editor_row_offset)
   end
 
   @doc """
@@ -484,10 +470,6 @@ defmodule Minga.Test.HeadlessPort do
     {:reply, state.frame_count, state}
   end
 
-  def handle_call(:editor_row_offset, _from, state) do
-    {:reply, top_chrome_offset(state), state}
-  end
-
   def handle_call(:reset, _from, state) do
     {:reply, :ok,
      %{
@@ -497,7 +479,6 @@ defmodule Minga.Test.HeadlessPort do
          windows: %{},
          row_cache: %{},
          gutters: %{},
-         tab_bar: nil,
          status_bar: nil,
          minibuffer: nil,
          file_tree: nil,
@@ -726,9 +707,6 @@ defmodule Minga.Test.HeadlessPort do
     gutter = resolve_resident_gutter(gutter, state)
     %{state | gutters: Map.put(state.gutters, gutter.window_id, gutter)}
   end
-
-  defp apply_command(<<@op_gui_tab_bar, rest::binary>>, state),
-    do: %{state | tab_bar: decode_tab_bar(rest)}
 
   defp apply_command(<<@op_gui_status_bar, rest::binary>>, state),
     do: %{state | status_bar: decode_status_bar(rest)}
@@ -1000,7 +978,6 @@ defmodule Minga.Test.HeadlessPort do
     state = %{state | grid: blank_grid(state.width, state.height)}
     state = draw_file_tree(state, state.file_tree)
     state = draw_windows(state)
-    state = draw_tab_bar(state, state.tab_bar)
     state = draw_agent_chat(state, state.agent_chat)
     state = draw_status_bar(state, state.status_bar)
     draw_minibuffer(state, state.minibuffer)
@@ -1040,46 +1017,35 @@ defmodule Minga.Test.HeadlessPort do
 
   @spec draw_windows(State.t()) :: State.t()
   defp draw_windows(state) do
-    offset = top_chrome_offset(state)
-
     state.windows
     |> Map.values()
     |> Enum.sort_by(fn window -> window_origin(window) end)
     |> Enum.reduce(state, fn window, acc ->
-      acc = draw_window_gutter(acc, window, Map.get(acc.gutters, window.window_id), offset)
-      draw_window_rows(acc, window, offset)
+      acc = draw_window_gutter(acc, window, Map.get(acc.gutters, window.window_id))
+      draw_window_rows(acc, window)
     end)
   end
 
-  # The BEAM's semantic GUI layout reserves no editor rows for the tab bar or
-  # status bar (`Layout.TUI` was deleted in #2235); the emitted window fills the
-  # viewport minus the minibuffer row. Like the production Go TUI, this headless
-  # port renders a one-row tab bar above the editor and a status bar +
-  # minibuffer below it, then clips the taller emitted window to the rows that
-  # remain (the Go `bodyHeight` clip). Window content shifts down by the tab-bar
-  # height and is clamped to the content region; the file tree already starts at
-  # the first editor row.
-  @spec top_chrome_offset(State.t()) :: non_neg_integer()
-  defp top_chrome_offset(%{tab_bar: nil}), do: 0
-  defp top_chrome_offset(_state), do: 1
-
+  # The BEAM's semantic GUI layout reserves no editor rows for the status bar (`Layout.TUI` was deleted in #2235); the
+  # emitted window fills the viewport minus the minibuffer row. Like the production Go TUI, this headless port renders
+  # a status bar + minibuffer below the editor and clips the taller emitted window to the rows that remain (the Go
+  # `bodyHeight` clip). Nothing sits above the editor, so window content starts at the first row.
   # Rows reserved below the editor: the status bar (rows-2) and minibuffer (rows-1).
   @bottom_chrome_rows 2
 
   # Number of editor rows the port shows after reserving top and bottom chrome.
-  @spec content_region_height(State.t(), non_neg_integer()) :: non_neg_integer()
-  defp content_region_height(state, offset) do
-    max(state.height - offset - @bottom_chrome_rows, 0)
+  @spec content_region_height(State.t()) :: non_neg_integer()
+  defp content_region_height(state) do
+    max(state.height - @bottom_chrome_rows, 0)
   end
 
-  @spec draw_window_rows(State.t(), map(), non_neg_integer()) :: State.t()
-  defp draw_window_rows(state, %{rows: rows} = window, offset) do
+  @spec draw_window_rows(State.t(), map()) :: State.t()
+  defp draw_window_rows(state, %{rows: rows} = window) do
     gutter = Map.get(state.gutters, window.window_id)
     rows = visible_resident_rows(rows, gutter, window)
     window = project_resident_overlays(window, length(rows))
     {row0, col0} = window_text_origin(window)
-    row0 = row0 + offset
-    region = content_region_height(state, offset)
+    region = content_region_height(state)
 
     state =
       rows
@@ -1104,10 +1070,10 @@ defmodule Minga.Test.HeadlessPort do
     rows
     |> length()
     |> draw_window_tildes(state, window, row0, col0, region)
-    |> put_window_cursor(window, offset)
+    |> put_window_cursor(window)
   end
 
-  defp draw_window_rows(state, _window, _offset), do: state
+  defp draw_window_rows(state, _window), do: state
 
   defp draw_cursor_diagnostic(
          state,
@@ -1250,17 +1216,17 @@ defmodule Minga.Test.HeadlessPort do
     end)
   end
 
-  @spec draw_window_gutter(State.t(), map(), map() | nil, non_neg_integer()) :: State.t()
-  defp draw_window_gutter(state, _window, nil, _offset), do: state
+  @spec draw_window_gutter(State.t(), map(), map() | nil) :: State.t()
+  defp draw_window_gutter(state, _window, nil), do: state
 
-  defp draw_window_gutter(state, window, gutter, offset) do
-    region = content_region_height(state, offset)
+  defp draw_window_gutter(state, window, gutter) do
+    region = content_region_height(state)
 
     visible_gutter_entries(gutter, window)
     |> Enum.with_index(gutter.content_row)
     |> Enum.reduce(state, fn {entry, display_row}, acc ->
       if display_row - gutter.content_row < region do
-        draw_text(acc, display_row + offset, gutter.content_col, gutter_entry_text(gutter, entry))
+        draw_text(acc, display_row, gutter.content_col, gutter_entry_text(gutter, entry))
       else
         acc
       end
@@ -1299,14 +1265,13 @@ defmodule Minga.Test.HeadlessPort do
     }
   end
 
-  @spec put_window_cursor(State.t(), map(), non_neg_integer()) :: State.t()
-  defp put_window_cursor(state, window, offset) do
+  @spec put_window_cursor(State.t(), map()) :: State.t()
+  defp put_window_cursor(state, window) do
     # A window whose cursor is hidden (e.g. while a minibuffer input mode owns
     # the cursor) must not position the terminal cursor. Mirrors the Zig
     # `windowCursorPosition`, which returns null when `cursor_visible` is false.
     if Map.get(window, :cursor_visible, true) do
       {row0, col0} = window_text_origin(window)
-      row0 = row0 + offset
       cursor_shape = Map.get(window, :cursor_shape, :block)
 
       %{
@@ -1318,20 +1283,6 @@ defmodule Minga.Test.HeadlessPort do
     else
       state
     end
-  end
-
-  @spec draw_tab_bar(State.t(), map() | nil) :: State.t()
-  defp draw_tab_bar(state, nil), do: state
-
-  defp draw_tab_bar(state, %{tabs: tabs}) do
-    text =
-      tabs
-      |> Enum.map_join(" ", fn tab ->
-        label = tab.label <> if(tab.dirty?, do: " [+]", else: "")
-        if(tab.active?, do: "[" <> label <> "]", else: " " <> label <> " ")
-      end)
-
-    draw_text(state, 0, 0, text)
   end
 
   @spec draw_status_bar(State.t(), map() | nil) :: State.t()
@@ -1846,38 +1797,7 @@ defmodule Minga.Test.HeadlessPort do
   defp sign_text(:git_modified), do: "~"
   defp sign_text(:git_deleted), do: "-"
   defp sign_text(:git_removed), do: "-"
-  defp sign_text(:diag_error), do: "!"
-  defp sign_text(:diag_warning), do: "!"
-  defp sign_text(:diag_info), do: "i"
-  defp sign_text(:diag_hint), do: "?"
   defp sign_text(_sign_type), do: ""
-
-  @spec decode_tab_bar(binary()) :: map()
-  defp decode_tab_bar(<<_active_index::8, count::8, rest::binary>>) do
-    {tabs, <<>>} = decode_tab_entries(rest, count, [])
-    %{tabs: tabs}
-  end
-
-  defp decode_tab_entries(rest, 0, acc), do: {Enum.reverse(acc), rest}
-
-  defp decode_tab_entries(
-         <<flags::8, id::32, workspace_id::16, icon_len::8, icon::binary-size(icon_len),
-           label_len::16, label::binary-size(label_len), tint::32, rest::binary>>,
-         remaining,
-         acc
-       ) do
-    tab = %{
-      id: id,
-      workspace_id: workspace_id,
-      icon: icon,
-      label: label,
-      tint: tint,
-      active?: (flags &&& 1) == 1,
-      dirty?: (flags &&& 2) == 2
-    }
-
-    decode_tab_entries(rest, remaining - 1, [tab | acc])
-  end
 
   @spec decode_status_bar(binary()) :: map()
   defp decode_status_bar(<<section_count::8, rest::binary>>) do
@@ -2249,10 +2169,6 @@ defmodule Minga.Test.HeadlessPort do
   defp decode_sign_type(1), do: :git_added
   defp decode_sign_type(2), do: :git_modified
   defp decode_sign_type(3), do: :git_deleted
-  defp decode_sign_type(4), do: :diag_error
-  defp decode_sign_type(5), do: :diag_warning
-  defp decode_sign_type(6), do: :diag_info
-  defp decode_sign_type(7), do: :diag_hint
   defp decode_sign_type(8), do: :annotation
   defp decode_sign_type(9), do: :git_removed
   defp decode_sign_type(_), do: :none

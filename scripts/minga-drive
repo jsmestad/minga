@@ -14,6 +14,9 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
         Checks the editor state of capture NAME. See ASSERTIONS below.
     {"action": "assert", "that": "exited", "message": "..."}
         Holds once the app has quit by itself, such as after a click on a quit prompt's Discard; it waits for the app to exit, up to the run's timeout.
+    {"action": "assert", "that": "staysBehind", "message": "..."}
+        Holds while the instance stays out of the way (#4795): it is neither the active nor the frontmost app, its activation policy keeps it that way, and each of its windows is tucked past a screen corner (at most a tenth of it on a screen), behind every window of the frontmost app and not key. The `placement` action returns the facts it reads.
+        It proves the instance is not frontmost, not that the app frontmost at launch still is, so a person switching apps during a run does not fail it.
 
 Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
@@ -266,6 +269,36 @@ def rows_match_file(rows, file_lines):
                 ok = squashed == whole
         if not ok:
             return f"row {index} shows {shown!r} for line {line}, which is {expected!r}"
+    return None
+
+
+# AppKit keeps a sliver of a titled window on its screen, so a parked window shows a corner a few dozen points across; a whole window, or a large part of one, means it was not parked.
+MOST_OFF_SCREEN = 0.1
+
+
+def stays_behind(report):
+    """None when a `placement` report shows the instance out of the user's way, otherwise why it is not."""
+    if not report.get("ok"):
+        return f"placement failed: {report.get('error')}"
+    if report.get("active"):
+        return "the instance is the active app"
+    if report.get("activationPolicy") != "prohibited":
+        return f"the activation policy is {report.get('activationPolicy')!r}, so the instance can become active and shows in the Dock"
+    # Only the instance itself counts: the person at the machine may switch apps during a run.
+    if (report.get("frontmost") or {}).get("pid") == report.get("pid"):
+        return "the instance is the frontmost app"
+    windows = report.get("windows") or []
+    if not windows:
+        return "the instance shows no window, so there is nothing to prove behind the frontmost app"
+    for window in windows:
+        name = f"window {window.get('number')} ({window.get('class')})"
+        shown = window.get("onScreenFraction", 1)
+        if shown > MOST_OFF_SCREEN:
+            return f"{shown:.0%} of {name} is on a screen, at {window.get('frame')}"
+        if window.get("inFrontOfFrontmost"):
+            return f"{name} is in front of a window of the frontmost app"
+        if window.get("key"):
+            return f"{name} is the key window"
     return None
 
 
@@ -703,7 +736,13 @@ class Instance:
             where = f"{self.script_name}:{number}"
             if kind == "assert":
                 self.assertions += 1
-                problem = driven.exited() if action.get("that") == "exited" else check(action, captures, file_lines)
+                that = action.get("that")
+                if that == "exited":
+                    problem = driven.exited()
+                elif that == "staysBehind":
+                    problem = stays_behind(driven.send({"action": "placement"}))
+                else:
+                    problem = check(action, captures, file_lines)
                 driven.note({"assert": action, "problem": problem})
                 if problem is None:
                     self.passed += 1

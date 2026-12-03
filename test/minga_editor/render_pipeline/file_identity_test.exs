@@ -9,7 +9,6 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
   alias Minga.Project.FileTree
   alias Minga.Session.BufferEntry
   alias Minga.Session.Snapshot
-  alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.SessionRestore
@@ -29,20 +28,18 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
 
   @moduletag :tmp_dir
 
-  test "one pane names both identical files as focus jumps, then drops the qualifier when the other tab closes",
+  test "one pane names both identical files as focus jumps, then drops the qualifier when the other file closes",
        %{tmp_dir: root} do
     api_path = write_file(root, "apps/api/config/config.exs")
     web_path = write_file(root, "apps/web/config/config.exs")
     state = editor_with_tabs(root)
     api = start_buffer(state, file_path: api_path)
     state = BufferRegistry.add_buffer(state, api)
-    api_tab = Runtime.active_tab(state.shell_runtime).id
 
     assert file_segment(Intent.from_editor_state(state), state).text == "config.exs"
 
     web = start_buffer(state, file_path: web_path)
     state = BufferRegistry.add_buffer(state, web)
-    web_tab = Runtime.active_tab(state.shell_runtime).id
     intent = Intent.from_editor_state(state)
 
     assert intent.workspace.file_identities == %{
@@ -51,7 +48,8 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
 
     assert file_segment(intent, state).text == "config.exs  web/config"
 
-    jumped = MingaEditor.TabWorkflow.switch(state, api_tab)
+    # Opening the other file again brings it into the same window.
+    jumped = BufferRegistry.add_buffer(state, api)
     intent = Intent.from_editor_state(jumped)
 
     assert intent.workspace.file_identities == %{
@@ -63,11 +61,10 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
     refute Buffer.dirty?(api)
     refute Buffer.dirty?(web)
 
-    closed = BufferManagement.execute(jumped, {:close_tab, web_tab})
-    assert Process.alive?(web)
+    assert {:ok, closed} = BufferRegistry.close_if_clean(jumped, web)
     assert file_segment(Intent.from_editor_state(closed), closed).text == "config.exs"
 
-    reopened = BufferRegistry.add_buffer(closed, web)
+    reopened = BufferRegistry.add_buffer(closed, start_buffer(closed, file_path: web_path))
 
     assert file_segment(Intent.from_editor_state(reopened), reopened).text ==
              "config.exs  web/config"
@@ -281,7 +278,7 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
            }
   end
 
-  test "closing a file tab retains identities owned only by a surviving Agent snapshot",
+  test "closing a file retains identities owned only by a surviving Agent snapshot",
        %{tmp_dir: root} do
     api_path = write_file(root, "apps/api/config/config.exs")
     web_path = write_file(root, "apps/web/config/config.exs")
@@ -291,7 +288,7 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
     web = start_buffer(state, file_path: web_path)
     other = start_buffer(state, file_path: other_path)
     state = BufferRegistry.add_buffer(state, api)
-    api_tab = Runtime.active_tab(state.shell_runtime)
+    editor_tab = Runtime.active_tab(state.shell_runtime)
 
     {tabs, agent_tab} =
       TabWorkflow.insert_agent(
@@ -306,15 +303,14 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
       |> MingaEditor.WorkspaceWorkflow.install_tab_bar(tabs)
       |> TabWorkflow.switch(agent_tab.id)
       |> BufferRegistry.register_buffer_background(web, web_path)
-      |> TabWorkflow.switch(api_tab.id)
+      |> TabWorkflow.switch(editor_tab.id)
       |> BufferRegistry.add_buffer(other)
+      |> BufferRegistry.add_buffer(api)
 
-    other_tab = Runtime.active_tab(state.shell_runtime)
-    state = TabWorkflow.switch(state, api_tab.id)
     refute web in BufferRegistry.buffer_inventory(state)
 
-    closed = BufferManagement.execute(state, {:close_tab, other_tab.id})
-    refute TabBar.has_tab?(Runtime.traditional_tab_bar(closed.shell_runtime), other_tab.id)
+    assert {:ok, closed} = BufferRegistry.close_if_clean(state, other)
+    refute other in BufferRegistry.buffer_inventory(closed)
     refute web in BufferRegistry.buffer_inventory(closed)
 
     intent = Intent.from_editor_state(closed)

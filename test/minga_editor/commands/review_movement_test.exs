@@ -238,9 +238,10 @@ defmodule MingaEditor.Commands.ReviewMovementTest do
 
     wait_until(ctx, &is_nil(&1.interaction.keep_requests))
 
+    # Reopening the file shows it in the same window; the held dot runs before the next key does.
     assert :ok = MingaEditor.open_file(ctx.editor, Path.join(root, "review.txt"))
-    assert_receive {:reading_keep, second}, 1_000
     send_keys_sync(ctx, "j")
+    assert_receive {:reading_keep, second}, 1_000
     send(second, :publish)
     assert_receive {:minga_event, :buffer_review_changed, %Events.BufferEvent{buffer: ^reviewed}}
     assert :empty = Buffer.prepare_review(reviewed, {:at_byte, 3})

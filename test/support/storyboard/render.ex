@@ -281,7 +281,7 @@ defmodule Minga.Test.Storyboard.Render do
   # Git status are a native sidebar beside the editor. Drawers and the minibuffer are native views below it,
   # so the grid shrinks while they are open. The Diagnostics split uses the same initial height as Tasks.
   # Output uses the same native below-editor band as the other drawers.
-  # The native project home has no file tabs, so its grid can differ from an editor window's.
+  # The native project home's grid can differ from an editor window's.
   # A target's `chrome_grid` maps the grid-changing chrome open at the reached frame, joined with "+", to the grid the
   # frontend reports then. The capture does what that report does in production: it resizes the editor to that grid.
   @grid_chrome [
@@ -290,6 +290,7 @@ defmodule Minga.Test.Storyboard.Render do
     :git_status,
     :tasks_drawer,
     :diagnostics_drawer,
+    :quickfix_drawer,
     :output_drawer,
     :minibuffer,
     :agent_chat,
@@ -302,6 +303,7 @@ defmodule Minga.Test.Storyboard.Render do
     :git_status,
     :tasks_drawer,
     :diagnostics_drawer,
+    :quickfix_drawer,
     :output_drawer,
     :minibuffer,
     :agent_chat,
@@ -324,7 +326,8 @@ defmodule Minga.Test.Storyboard.Render do
     %{
       target
       | grid_cols: cols - tui_left_cols(ui, cols),
-        grid_rows: max(rows - tui_header_rows(ui), 1)
+        # Go's headerChrome is always one row: the workspace bar or the title.
+        grid_rows: max(rows - 1, 1)
     }
   end
 
@@ -355,16 +358,6 @@ defmodule Minga.Test.Storyboard.Render do
         target
     end
   end
-
-  # Match Go's headerChrome.height: only two simultaneously visible bars cost a second row.
-  @spec tui_header_rows(term()) :: 1 | 2
-  defp tui_header_rows(%{
-         workspaces: %{visible?: true, workspaces: [_, _ | _]},
-         tab_bar: %{visible?: true, tabs: [_ | _]}
-       }),
-       do: 2
-
-  defp tui_header_rows(_ui), do: 1
 
   # Match Go's leftChromeWidth: the file tree includes its border; other sidebars add a separator.
   @spec tui_left_cols(term(), pos_integer()) :: non_neg_integer()

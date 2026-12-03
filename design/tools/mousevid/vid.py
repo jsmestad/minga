@@ -30,10 +30,10 @@ CODE=[(229,"defp chrome_state(ws) do",None,None),
       (236,"  ws |> payload() |> AgentPresence.of()","body",None),
       (237,"end","last",None),(238,"",None,None),
       (239,"defp usage_limit(ws) do",None,None),
-      (240,"  ws |> payload() |> limit_label()",None,"E"),
+      (240,"  ws |> payload() |> limit_label()",None,None),
       (241,"end",None,None),(242,"",None,None),
       (243,"def agent_label(%{state: :working, action: a}), do: a",None,None),
-      (244,"def agent_label(%{state: :needs_you}), do: \"Needs you\"",None,"W"),
+      (244,"def agent_label(%{state: :needs_you}), do: \"Needs you\"",None,None),
       (245,"def agent_label(%{state: :done}), do: \"Done\"",None,None),
       (246,"def agent_label(_), do: \"\"",None,None)]
 ERR=(240,21,34)

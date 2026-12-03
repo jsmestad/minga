@@ -148,13 +148,13 @@ defmodule MingaEditor.Handlers.SessionRestore do
     state = Enum.reduce(session.buffers, state, &restore_session_buffer/2)
     restored = length(state.workspace.buffers.list) - length(pre_restore_buffers)
 
-    # Resolve every reopened file before switching tabs: each tab keeps its own buffer list.
+    # Resolve every reopened file before showing the focused one.
     opened = opened_buffers(state)
     {layout, focus} = surviving_layout(session, opened)
 
     state =
       state
-      |> restore_active_file(focused_file(session, layout, focus))
+      |> restore_active_file(focused_file(session, layout, focus), opened)
       |> restore_layout(layout, focus, opened)
 
     if state.frontend.backend != :headless and state.workspace.buffers.list != pre_restore_buffers do
@@ -218,12 +218,12 @@ defmodule MingaEditor.Handlers.SessionRestore do
     end
   end
 
-  # The focused window's file decides which tab the layout lands in.
+  # The focused window's file is the one the editor shows first.
   @spec focused_file(Snapshot.t(), Layout.t() | nil, non_neg_integer()) :: String.t() | nil
   defp focused_file(session, nil, _focus), do: session.active_file
   defp focused_file(_session, layout, focus), do: Enum.at(Layout.panes(layout), focus).file
 
-  # Rebuilds the saved splits in the active tab: the first pane reuses the focused window, the rest get new windows.
+  # Rebuilds the saved splits in the editor: the first pane reuses the focused window, the rest get new windows.
   @spec restore_layout(state(), Layout.t() | nil, non_neg_integer(), %{String.t() => pid()}) ::
           state()
   defp restore_layout(state, nil, _focus, _opened), do: state
@@ -256,8 +256,8 @@ defmodule MingaEditor.Handlers.SessionRestore do
     %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
   end
 
-  # Every buffer a restored window shows joins the active tab's buffer list.
-  # A window never shows a buffer its tab does not hold.
+  # Every buffer a restored window shows joins the editor's buffer list.
+  # A window never shows a buffer the editor does not hold.
   @spec adopt_layout_buffers(state(), Layout.t(), %{String.t() => pid()}) :: state()
   defp adopt_layout_buffers(state, layout, opened) do
     buffers =
@@ -410,15 +410,16 @@ defmodule MingaEditor.Handlers.SessionRestore do
     :exit, _ -> ""
   end
 
-  @spec restore_active_file(state(), String.t() | nil) :: state()
-  defp restore_active_file(state, nil), do: state
+  # The focused window's file comes back in the focused window of the editor.
+  @spec restore_active_file(state(), String.t() | nil, %{String.t() => pid()}) :: state()
+  defp restore_active_file(state, nil, _opened), do: state
 
-  defp restore_active_file(state, active_file) do
-    case BufferRegistry.file_tab_for_path_in_active_workspace(state, active_file) do
-      %{id: tab_id} ->
-        MingaEditor.TabWorkflow.switch(state, tab_id)
+  defp restore_active_file(state, active_file, opened) do
+    case Map.fetch(opened, active_file) do
+      {:ok, buffer} ->
+        BufferRegistry.register_buffer(state, buffer, active_file, schedule_lsp_refresh?: false)
 
-      nil ->
+      :error ->
         Minga.Log.warning(:editor, "Session active file no longer exists: #{active_file}")
         state
     end
@@ -503,11 +504,11 @@ defmodule MingaEditor.Handlers.SessionRestore do
     end
   end
 
-  # The user asked for this text, so its file takes the screen.
+  # The user asked for this text, so its file takes the focused window.
   @spec show_in_front(state(), pid(), String.t()) :: state()
   defp show_in_front(state, buffer, file_path) do
-    case BufferRegistry.file_tab_for_path_in_active_workspace(state, file_path) do
-      %{id: tab_id} -> MingaEditor.TabWorkflow.switch(state, tab_id)
+    case BufferRegistry.tab_showing_path(state, file_path) do
+      %{} -> state
       nil -> BufferRegistry.register_buffer(state, buffer, file_path)
     end
   end

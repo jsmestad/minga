@@ -28,7 +28,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.RenderModel.UI.SplitSeparatorsBuilder
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.RenderModel.UI.StatusBarBuilder
-  alias MingaEditor.RenderModel.UI.TabBarBuilder
   alias MingaEditor.RenderModel.UI.SubagentPeekBuilder
   alias MingaEditor.RenderModel.UI.ThemeBuilder
   alias MingaEditor.RenderModel.UI.WhichKeyBuilder
@@ -52,7 +51,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
       git_status: build_git_status(ctx),
       status_bar: build_status_bar(sb_data, ctx),
       observatory: ObservatoryBuilder.build(ctx.intent.frame.shell_state),
-      tab_bar: TabBarBuilder.build(ctx),
       workspaces: WorkspacesBuilder.build(ctx),
       sidebars: SidebarsBuilder.build(ctx),
       file_tree: FileTreeBuilder.build(ctx),
@@ -69,6 +67,7 @@ defmodule MingaEditor.RenderModel.UI.Builder do
       edit_timeline: EditTimelineBuilder.build(ctx),
       tasks_drawer: ctx.intent.frame.tasks_drawer || Minga.RenderModel.UI.TasksDrawer.hidden(),
       diagnostics_drawer: ctx.intent.frame.diagnostics_drawer,
+      quickfix_drawer: ctx.intent.frame.quickfix_drawer,
       output_drawer: ctx.intent.frame.output_drawer || RenderModel.UI.OutputDrawer.hidden(),
       extension_overlay: ExtensionOverlayBuilder.build(ctx),
       extension_panel: ExtensionPanelBuilder.build(ctx),
