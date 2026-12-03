@@ -1326,6 +1326,9 @@ defmodule MingaEditor.Commands.Movement do
     state = scroll_window(state, window, buf, distance)
 
     Buffer.apply_motion(buf, fn doc, _pos ->
+      # An edit may have removed the viewport's anchor since the last frame.
+      {line, col} = start
+      start = {min(line, Document.line_count(doc) - 1), col}
       walk_visual_rows(doc, start, steps, content_w, opts)
     end)
 
