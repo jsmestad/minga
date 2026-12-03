@@ -123,6 +123,8 @@ enum DriverNativePanel {
             case filename
             case parentFolder(URL)
             case page(down: Bool)
+            case newFolderButton
+            case newFolderConfirmation
         }
 
         let title: String
@@ -147,12 +149,13 @@ enum DriverNativePanel {
             case .filename: "field"
             case .parentFolder: "navigation"
             case .page: "scroll"
+            case .newFolderButton, .newFolderConfirmation: "button"
             }
         }
 
         nonisolated var action: String {
             switch kind {
-            case .press, .viewOptions, .viewChoice, .folder, .parentFolder, .page: "activate"
+            case .press, .viewOptions, .viewChoice, .folder, .parentFolder, .page, .newFolderButton, .newFolderConfirmation: "activate"
             case .file: "select"
             case .filename: "set_filename"
             }
@@ -165,6 +168,8 @@ enum DriverNativePanel {
         case pressed
         case changedContents
         case openedFolder(URL)
+        case openedNewFolder
+        case dismissedNewFolder
     }
 
     struct Scan: Sendable {
@@ -194,6 +199,14 @@ enum DriverNativePanel {
         case .press(let role):
             try query.perform(control.element, kAXPressAction)
             return role == "button" ? .pressed : .changedContents
+        case .newFolderButton, .newFolderConfirmation:
+            do {
+                try query.perform(control.element, kAXPressAction)
+            } catch Failure.action(.attributeUnsupported), Failure.action(.cannotComplete) {
+                // The remote panel may change its sheet before acknowledging the press.
+            }
+            if case .newFolderButton = control.kind { return .openedNewFolder }
+            return .dismissedNewFolder
         case .viewOptions:
             try query.perform(control.element, kAXPressAction)
             try await waitForViewMenu(control.element, isOpen: true)
@@ -272,6 +285,12 @@ enum DriverNativePanel {
         if let outline { try query.set(outline, kAXSelectedRowsAttribute, rows as CFArray) }
     }
 
+    private nonisolated static func supportsWritingName(_ element: AXUIElement, query: Query) throws -> Bool {
+        try query.prepare(element)
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success && writable.boolValue
+    }
+
     nonisolated static func setFilename(_ control: Control, filename: String) throws {
         let query = try queryForAction(control, "set_filename")
         try query.set(control.element, kAXValueAttribute, filename as CFString)
@@ -286,7 +305,8 @@ enum DriverNativePanel {
         return query
     }
 
-    nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool, directory: URL?) throws -> Scan {
+    nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool, directory: URL?,
+                                    newFolderFrame: CGRect? = nil, newFolderTitle: String? = nil) throws -> Scan {
         guard AXIsProcessTrusted() else { throw Failure.denied }
         let app = AXUIElementCreateApplication(getpid())
         let query = Query()
@@ -297,6 +317,11 @@ enum DriverNativePanel {
                 && abs(rect.width - editorFrame.width) <= 2 && abs(rect.height - editorFrame.height) <= 2
         }.flatMap { try query.children($0) }.filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
         guard sheets.count == 1, let sheet = sheets.first else { return Scan(controls: [], fileWarning: nil) }
+        if let newFolderFrame {
+            let nested = try query.children(sheet).filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
+            guard let newFolderTitle, nested.count == 1, let dialog = nested.first else { return Scan(controls: [], fileWarning: nil) }
+            return try newFolderControls(dialog, frame: newFolderFrame, title: newFolderTitle, query: query)
+        }
 
         var found: [Control] = []
         var fileList: AXUIElement?
@@ -316,8 +341,13 @@ enum DriverNativePanel {
                 guard let title = try query.attribute(element, titleAttribute) as? String, !title.isEmpty,
                       let frame = try query.visibleEnabledFrame(element, in: panelFrame),
                       try query.supportsPress(element) else { continue }
-                found.append(Control(title: title, screenFrame: frame, element: element,
-                                     kind: .press(role: isDisclosure ? "disclosure" : "button")))
+                let kind: Control.Kind
+                if !isDisclosure, try query.attribute(element, kAXIdentifierAttribute) as? String == "NewFolderButton" {
+                    kind = .newFolderButton
+                } else {
+                    kind = .press(role: isDisclosure ? "disclosure" : "button")
+                }
+                found.append(Control(title: title, screenFrame: frame, element: element, kind: kind))
             case kAXMenuButtonRole:
                 guard try query.attribute(element, kAXIdentifierAttribute) as? String == "View Options",
                       let frame = try query.visibleEnabledFrame(element, in: panelFrame),
@@ -361,6 +391,36 @@ enum DriverNativePanel {
         // Never guess which native control to use when two share a name.
         let counts = Dictionary(found.map { ($0.name, 1) }, uniquingKeysWith: +)
         return Scan(controls: found.filter { counts[$0.name] == 1 }, fileWarning: fileWarning)
+    }
+
+    private nonisolated static func newFolderControls(_ dialog: AXUIElement, frame: CGRect, title: String, query: Query) throws -> Scan {
+        var field: Control?
+        var buttons: [Control] = []
+        var buttonNames: Set<String> = []
+        var headingMatches = false
+        for element in try query.children(dialog, limit: 16) {
+            guard let bounds = try query.frame(element), frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { continue }
+            let enabled = try query.attribute(element, kAXEnabledAttribute) as? Bool == true
+            switch try query.attribute(element, kAXRoleAttribute) as? String {
+            case kAXStaticTextRole:
+                if try query.attribute(element, kAXValueAttribute) as? String == title { headingMatches = true }
+            case kAXTextFieldRole where try supportsWritingName(element, query: query):
+                guard field == nil else { return Scan(controls: [], fileWarning: nil) }
+                if enabled { field = Control(title: "folder name", screenFrame: bounds, element: element, kind: .filename) }
+            case kAXButtonRole:
+                guard let title = try query.attribute(element, kAXTitleAttribute) as? String, !title.isEmpty else { continue }
+                buttonNames.insert(title)
+                if enabled, try query.supportsPress(element) {
+                    buttons.append(Control(title: title, screenFrame: bounds, element: element, kind: .newFolderConfirmation))
+                }
+            default:
+                break
+            }
+        }
+        guard headingMatches, let field, buttonNames.count == 2 else {
+            return Scan(controls: [], fileWarning: nil)
+        }
+        return Scan(controls: [field] + buttons, fileWarning: nil)
     }
 
     private struct Query: Sendable {

@@ -39,6 +39,9 @@ final class DriverSession {
     /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
     private var hoveredAreas: [NSTrackingArea] = []
     private weak var listedNativePanel: NSSavePanel?
+    private weak var listedNativeWindow: NSWindow?
+    private weak var nativeNewFolderPanel: NSSavePanel?
+    private var nativeNewFolderTitle: String?
     private var listedNativeDirectory: URL?
     private var listedNativeControls: [DriverNativePanel.Control] = []
     private var targetReferences: [String: ListedTarget] = [:]
@@ -144,6 +147,18 @@ final class DriverSession {
             case .openedFolder(let directory):
                 listedNativeControls.removeAll()
                 try await confirmNativeDirectory(directory, window: try requireWindow())
+            case .openedNewFolder:
+                guard let panel = listedNativePanel else { throw DriverNativePanel.Failure.missing(target) }
+                listedNativeControls.removeAll()
+                nativeNewFolderPanel = panel
+                nativeNewFolderTitle = control.title
+                try await confirmNewFolderSheet(over: panel, opened: true)
+            case .dismissedNewFolder:
+                guard let panel = listedNativePanel else { throw DriverNativePanel.Failure.missing(target) }
+                listedNativeControls.removeAll()
+                try await confirmNewFolderSheet(over: panel, opened: false)
+                nativeNewFolderPanel = nil
+                nativeNewFolderTitle = nil
             }
             return ["target": target]
         case .selectNativeFiles(let targets):
@@ -182,17 +197,21 @@ final class DriverSession {
             if !overlays.isEmpty { reply["windows"] = overlays }
             listedNativePanel = nil
             listedNativeControls.removeAll()
-            if let panel = nativePanel(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
+            if let (panel, top) = nativePanelSurface(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
                 let editorFrame = axFrame(window.frame, screenTop: screenTop)
                 let panelFrame = axFrame(panel.frame, screenTop: screenTop)
+                let newFolderFrame = top === panel ? nil : axFrame(top.frame, screenTop: screenTop)
+                let newFolderTitle = nativeNewFolderTitle
                 let isOpen = panel is NSOpenPanel
                 let directory = observedPanelDirectory(panel)
                 do {
                     let native = try await Task.detached {
-                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen, directory: directory)
+                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen,
+                                                       directory: directory, newFolderFrame: newFolderFrame, newFolderTitle: newFolderTitle)
                     }.value
-                    if nativePanel(in: window) === panel {
+                    if nativePanelSurface(in: window)?.top === top {
                         listedNativePanel = panel
+                        listedNativeWindow = top
                         listedNativeDirectory = directory
                         listedNativeControls = native.controls
                         reply["nativeWarning"] = native.fileWarning
@@ -446,9 +465,43 @@ final class DriverSession {
         DriverWindows.layers(of: window).first?.window as? NSSavePanel
     }
 
+    private func nativePanelSurface(in window: NSWindow) -> (panel: NSSavePanel, top: NSWindow)? {
+        let layers = DriverWindows.layers(of: window)
+        guard let top = layers.first?.window else { return nil }
+        if let panel = top as? NSSavePanel { return (panel, top) }
+        guard layers.count > 1, let panel = layers[1].window as? NSSavePanel,
+              panel === nativeNewFolderPanel else { return nil }
+        return (panel, top)
+    }
+
+    private func confirmNewFolderSheet(over panel: NSSavePanel, opened: Bool) async throws {
+        let window = try requireWindow()
+        let deadline = clock.now + .seconds(2)
+        repeat {
+            let layers = DriverWindows.layers(of: window)
+            if let top = layers.first?.window {
+                if opened, layers.count > 1, layers[1].window === panel, let screenTop = NSScreen.screens.first?.frame.maxY {
+                    let editorFrame = axFrame(window.frame, screenTop: screenTop)
+                    let panelFrame = axFrame(panel.frame, screenTop: screenTop)
+                    let nestedFrame = axFrame(top.frame, screenTop: screenTop)
+                    let title = nativeNewFolderTitle
+                    let scan = try await Task.detached {
+                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: false,
+                                                       directory: nil, newFolderFrame: nestedFrame, newFolderTitle: title)
+                    }.value
+                    if !scan.controls.isEmpty, nativePanelSurface(in: window)?.top === top { return }
+                }
+                if !opened, top === panel { return }
+            }
+            try await clock.sleep(for: .milliseconds(30))
+        } while clock.now < deadline
+        throw Failure.timeout("The native New Folder sheet did not \(opened ? "open" : "close"). Refresh list_targets.")
+    }
+
     private func listedControl(_ target: String) throws -> DriverNativePanel.Control {
         let window = try requireWindow()
-        guard let panel = listedNativePanel, nativePanel(in: window) === panel,
+        guard let panel = listedNativePanel, let top = listedNativeWindow, let surface = nativePanelSurface(in: window),
+              surface.panel === panel, surface.top === top,
               let control = listedNativeControls.first(where: { $0.name == target }) else {
             throw DriverNativePanel.Failure.missing(target)
         }
