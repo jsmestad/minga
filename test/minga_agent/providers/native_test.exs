@@ -2704,7 +2704,7 @@ defmodule MingaAgent.Providers.NativeTest do
       refute_tool_started(gate, overflow)
 
       Enum.each(workers, &release_tool(gate, &1))
-      overflow_worker = assert_tool_started(gate, overflow)
+      assert_receive {^gate, :started, ^overflow, overflow_worker}
       release_tool(gate, overflow_worker)
 
       events = collect_run_events()
