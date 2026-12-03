@@ -66,7 +66,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 | `activate` | Activates a native file-panel control from `list_targets.nativeTargets`, including navigation controls. Does not send a mouse event. |
 | `select` | Replaces the native Open panel selection without opening anything. Pass one exact file name as `target`, or several exact file names as `targets`. |
-| `set_filename` | Sets the filename in a native Save As panel without saving it. |
+| `set_filename` | Sets the name in a native Save As or New Folder sheet without saving or creating anything. |
 
 In a summary, `focus.window` names the window the driver routes keys to. `focus.committedResponder`, when present, is the editor core's last reported responder kind. `focus.control`, when available from AppKit, identifies the current native control separately. An instance's normal transcript records both kinds of capture.
 
@@ -157,6 +157,8 @@ While an alert or sheet is open it takes every click, so targets behind it are c
 Named file entries appear in the native panel's List view. If the panel is showing Icons or Columns, activate View Options, re-list, then activate the List menu item.
 
 To reach an offscreen file, activate Next page or Previous page from `nativeTargets` and re-list. Each page overlaps the previous one so partially visible rows are not skipped. Activate Parent folder to go up one directory.
+
+To create a folder from Save As, expand the panel if needed, activate New Folder, and re-list. Use `set_filename` on the folder name field, then activate Create or Cancel. The Save As controls become available again once the New Folder sheet closes.
 
 While a native alert or sheet is open, pointer actions cannot reach windows beneath it, even when given raw window points or editor cells. Editor cells still mean the editor, not a position in the sheet. To point into a sheet, use a reachable named target or window points inside it.
 

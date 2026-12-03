@@ -868,7 +868,7 @@ def mcp_tools():
             "targets": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 128, "uniqueItems": True, "description": "Exact native file names, instead of target."},
             **SETTLE_SCHEMA,
         }, ["instance"]),
-        tool("set_filename", "Set the Save As filename field by exact name from list_targets.nativeTargets where action is set_filename. This does not save. Activate the enabled Save button to confirm.", {
+        tool("set_filename", "Set a native Save As filename or New Folder name by exact field name from list_targets.nativeTargets where action is set_filename. This does not save or create anything.", {
             **INSTANCE_SCHEMA,
             "target": {"type": "string", "description": "Exact native filename field name returned by list_targets."},
             "filename": {"type": "string", "description": "File name only, not a path. Navigate the panel to choose a folder."},
