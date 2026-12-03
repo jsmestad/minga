@@ -97,14 +97,28 @@ defmodule Minga.Extension.CompileCacheTest do
     assert module.marker() == :retried
   end
 
-  test "cache hits repeat complete validation and preserve the admitted generation", context do
+  test "cache hits revalidate artifacts and enforce current-generation admission", context do
     module = unique_module("CacheHit")
     file = write_module(context.root, module, ":v1")
 
     assert {:ok, %{source: :compiled, modules: [^module]}} =
              load(context, [file], :cache_hit, compiler: fixture_compiler(file))
 
-    assert {:ok, %{source: :cache, modules: [^module]}} = load(context, [file], :cache_hit)
+    compiler = fn _files, _dir, _opts -> {:error, "must not recompile a valid cache hit"} end
+
+    assert {:ok, %{source: :cache, modules: [^module]}} =
+             load(context, [file], :cache_hit, compiler: compiler)
+
+    assert {:error, capacity_error} =
+             load(context, [file], :cache_hit,
+               host_atom_reserve: :erlang.system_info(:atom_limit),
+               compiler: compiler
+             )
+
+    assert capacity_error =~ "host_atom_capacity_exceeded"
+
+    assert {:error, ownership_error} = load(context, [file], :second_owner, compiler: compiler)
+    assert ownership_error =~ "module_owned_by_source"
     assert module.marker() == :v1
   end
 
@@ -112,10 +126,10 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("Corrupt")
     file = write_module(context.root, module, ":good")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :corrupt)
+    compiler = fixture_compiler(file)
+    assert {:ok, %{source: :compiled}} = load(context, [file], :corrupt, compiler: compiler)
     [beam_path] = Path.wildcard(Path.join(context.cache, "**/*.beam"))
     bytecode = File.read!(beam_path)
-    compiler = staged_compiler([{module, bytecode}])
     File.write!(beam_path, "not a beam")
 
     assert {:ok, %{source: :compiled, modules: [^module]}} =
@@ -125,32 +139,50 @@ defmodule Minga.Extension.CompileCacheTest do
     assert module.marker() == :good
   end
 
-  test "unexpected and incomplete cache contents are never loaded as a hit", context do
+  test "invalid cache layouts force recompilation without following symlinks", context do
     module = unique_module("Completeness")
     file = write_module(context.root, module, ":complete")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :completeness)
-    [cache_key] = Path.wildcard(Path.join(context.cache, "*/*"))
-    File.write!(Path.join(cache_key, "surprise.txt"), "hostile")
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :completeness, compiler: fixture_compiler(file))
 
-    compiler = fn _files, _dir, _opts -> {:error, "recompile requested"} end
-
-    assert {:error, "recompile requested"} =
-             load(context, [file], :completeness, compiler: compiler)
-
-    File.rm!(Path.join(cache_key, "surprise.txt"))
+    cache_key = cache_key_dir(context.cache)
     [beam] = Path.wildcard(Path.join(cache_key, "*.beam"))
-    File.rm!(beam)
+    manifest = Path.join(cache_key, ArtifactInventory.manifest_filename())
 
-    assert {:error, "recompile requested"} =
-             load(context, [file], :completeness, compiler: compiler)
+    assert_cache_miss = fn diagnostic ->
+      compiler = fn _files, _dir, _opts -> {:error, diagnostic} end
+      assert {:error, ^diagnostic} = load(context, [file], :completeness, compiler: compiler)
+    end
+
+    unexpected = Path.join(cache_key, "surprise.txt")
+    File.write!(unexpected, "unexpected cache entry")
+    assert_cache_miss.("unexpected entry forces compilation")
+    File.rm!(unexpected)
+
+    for artifact <- [beam, manifest] do
+      external = Path.join(context.root, Path.basename(artifact))
+      File.rename!(artifact, external)
+      File.ln_s!(external, artifact)
+      assert_cache_miss.("symlinked #{Path.basename(artifact)} forces compilation")
+      File.rm!(artifact)
+      File.rename!(external, artifact)
+    end
+
+    File.rm!(beam)
+    assert_cache_miss.("missing artifact forces compilation")
+
+    File.mkdir!(beam)
+    assert_cache_miss.("non-regular artifact forces compilation")
   end
 
   test "filename and internal module disagreement invalidates the cache", context do
     module = unique_module("Filename")
     file = write_module(context.root, module, ":filename")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :filename)
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :filename, compiler: fixture_compiler(file))
+
     [beam] = Path.wildcard(Path.join(context.cache, "**/*.beam"))
     renamed = Path.join(Path.dirname(beam), "Elixir.WrongArtifactName.beam")
     File.rename!(beam, renamed)
@@ -160,7 +192,7 @@ defmodule Minga.Extension.CompileCacheTest do
              load(context, [file], :filename, compiler: compiler)
   end
 
-  test "bounded artifact count rejects hostile compiler output before loading", context do
+  test "artifact count limit rejects excess staging output before loading", context do
     first = unique_module("LimitA")
     second = unique_module("LimitB")
     file = Path.join(context.root, "many.ex")
@@ -174,21 +206,12 @@ defmodule Minga.Extension.CompileCacheTest do
     end
     """)
 
-    assert {:error, message} = load(context, [file], :limit, max_artifacts: 1)
+    assert {:error, message} =
+             load(context, [file], :limit, max_artifacts: 1, compiler: fixture_compiler(file))
+
     assert message =~ "artifact_limit_exceeded"
     refute Code.ensure_loaded?(first)
     refute Code.ensure_loaded?(second)
-  end
-
-  test "declared atom count is rejected before decoding an oversized table", context do
-    module = unique_module("AtomCount")
-    file = write_module(context.root, module, ":atom_count")
-
-    assert {:error, message} =
-             load(context, [file], :atom_count, max_atoms_per_artifact: 1)
-
-    assert message =~ "atom_limit_exceeded"
-    refute Code.ensure_loaded?(module)
   end
 
   test "host atom headroom is audited before BEAM metadata creates module atoms", context do
@@ -207,31 +230,6 @@ defmodule Minga.Extension.CompileCacheTest do
     assert_raise ArgumentError, fn -> String.to_existing_atom(module_name) end
   end
 
-  test "host atom capacity failure on a cache hit is terminal rather than a cache miss",
-       context do
-    module = unique_module("CachedAtomCapacity")
-    file = write_module(context.root, module, ":cached_atom_capacity")
-
-    assert {:ok, %{source: :compiled}} =
-             load(context, [file], :cached_atom_capacity, compiler: fixture_compiler(file))
-
-    parent = self()
-
-    compiler = fn _files, _staging, _opts ->
-      send(parent, :atom_capacity_compiler_called)
-      {:error, "must not recompile for host capacity"}
-    end
-
-    assert {:error, message} =
-             load(context, [file], :cached_atom_capacity,
-               host_atom_reserve: :erlang.system_info(:atom_limit),
-               compiler: compiler
-             )
-
-    assert message =~ "host_atom_capacity_exceeded"
-    refute_received :atom_capacity_compiler_called
-  end
-
   test "ordinary non-Elixir internal names are rejected before host loading", context do
     invalid = String.to_atom("artifact_internal_#{System.unique_integer([:positive])}")
     file = Path.join(context.root, "internal.ex")
@@ -245,57 +243,16 @@ defmodule Minga.Extension.CompileCacheTest do
     refute :code.is_loaded(invalid)
   end
 
-  test "symlinked, non-regular, and symlink-directory cache artifacts force safe recompilation",
-       context do
-    module = unique_module("CacheTypes")
-    file = write_module(context.root, module, ":cache_types")
-
-    assert {:ok, %{source: :compiled}} = load(context, [file], :cache_types)
-    cache_key = cache_key_dir(context.cache)
-    [beam] = Path.wildcard(Path.join(cache_key, "*.beam"))
-    external = Path.join(context.root, "external.beam")
-    File.cp!(beam, external)
-    File.rm!(beam)
-    File.ln_s!(external, beam)
-
-    compiler = fn _files, _dir, _opts -> {:error, "symlink cache forced compile"} end
-
-    assert {:error, "symlink cache forced compile"} =
-             load(context, [file], :cache_types, compiler: compiler)
-
-    File.rm!(beam)
-    File.mkdir!(beam)
-
-    compiler = fn _files, _dir, _opts -> {:error, "directory cache forced compile"} end
-
-    assert {:error, "directory cache forced compile"} =
-             load(context, [file], :cache_types, compiler: compiler)
-  end
-
-  test "a symlinked cache manifest is never followed", context do
-    module = unique_module("ManifestSymlink")
-    file = write_module(context.root, module, ":manifest_symlink")
-
-    assert {:ok, %{source: :compiled}} = load(context, [file], :manifest_symlink)
-    cache_key = cache_key_dir(context.cache)
-    manifest = Path.join(cache_key, "inventory.etf")
-    external = Path.join(context.root, "external-inventory.etf")
-    File.cp!(manifest, external)
-    File.rm!(manifest)
-    File.ln_s!(external, manifest)
-
-    compiler = fn _files, _dir, _opts -> {:error, "manifest symlink forced compile"} end
-
-    assert {:error, "manifest symlink forced compile"} =
-             load(context, [file], :manifest_symlink, compiler: compiler)
-  end
-
   test "an unsafe symlinked extension cache root is terminal without invoking the compiler",
        context do
     module = unique_module("UnsafeCacheRoot")
     file = write_module(context.root, module, ":unsafe_cache_root")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :unsafe_cache_root)
+    compiler = fn _files, _dir, _opts -> {:error, "no artifacts produced"} end
+
+    assert {:error, "no artifacts produced"} =
+             load(context, [file], :unsafe_cache_root, compiler: compiler)
+
     [ext_dir] = Path.wildcard(Path.join(context.cache, "*"))
     external = Path.join(context.root, "external-cache")
     File.mkdir_p!(external)
@@ -461,8 +418,10 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("UnexpectedStage")
     file = write_module(context.root, module, ":unexpected_stage")
 
+    compile_fixture = fixture_compiler(file)
+
     compiler = fn files, staging, opts ->
-      with {:ok, report} <- Minga.Extension.IsolatedCompiler.compile(files, staging, opts) do
+      with {:ok, report} <- compile_fixture.(files, staging, opts) do
         File.write!(Path.join(staging, "unexpected.txt"), "hostile")
         {:ok, report}
       end
@@ -511,82 +470,6 @@ defmodule Minga.Extension.CompileCacheTest do
     assert generated.marker() == :trusted_generated
     assert :code.which(Minga.Buffer) == before
     refute function_exported?(Minga.Buffer, :hostile, 0)
-  end
-
-  test "cross-extension ownership conflict on a valid cache hit is terminal without recompiling",
-       context do
-    module = unique_module("Owner")
-    file = write_module(context.root, module, ":owner")
-
-    assert {:ok, %{source: :compiled}} =
-             load(context, [file], :first_owner, compiler: fixture_compiler(file))
-
-    parent = self()
-
-    compiler = fn _files, _dir, _opts ->
-      send(parent, :compiler_called)
-      {:error, "must not compile"}
-    end
-
-    assert {:error, message} = load(context, [file], :second_owner, compiler: compiler)
-    assert message =~ "module_owned_by_source"
-    refute_received :compiler_called
-    assert module.marker() == :owner
-  end
-
-  test "partial load failure unloads only this attempt and releases only its claims", context do
-    first = unique_module("PartialA")
-    second = unique_module("PartialB")
-    file = Path.join(context.root, "partial.ex")
-
-    File.write!(file, """
-    defmodule #{inspect(first)} do
-      def marker, do: :first
-    end
-    defmodule #{inspect(second)} do
-      def marker, do: :second
-    end
-    """)
-
-    compiler = fixture_compiler(file)
-
-    loader = fn module, path, binary ->
-      if module == second,
-        do: {:error, :injected_failure},
-        else: :code.load_binary(module, path, binary)
-    end
-
-    assert {:error, message} =
-             load(context, [file], :partial, compiler: compiler, artifact_loader: loader)
-
-    assert message =~ "artifact_load_failed"
-    refute Code.ensure_loaded?(first)
-    refute Code.ensure_loaded?(second)
-
-    source = {:extension, source_name(:partial)}
-    assert :error = ArtifactAdmission.source_modules(source, server: context.admission)
-
-    assert {:ok, %{modules: modules}} = load(context, [file], :partial, compiler: compiler)
-    assert Enum.sort(modules) == Enum.sort([first, second])
-  end
-
-  test "failed changed generation preserves the prior good cache and loaded code", context do
-    module = unique_module("PriorGood")
-    v2 = context.root |> write_module(module, ":v2") |> fixture_compiler()
-    file = write_module(context.root, module, ":v1")
-
-    assert {:ok, %{source: :compiled}} =
-             load(context, [file], :prior_good, compiler: fixture_compiler(file))
-
-    old_beams = Path.wildcard(Path.join(context.cache, "**/*.beam"))
-    assert old_beams != []
-
-    write_module(context.root, module, ":v2")
-
-    assert {:error, message} = load(context, [file], :prior_good, compiler: v2)
-    assert message =~ "source_artifact_changed"
-    assert module.marker() == :v1
-    assert Path.wildcard(Path.join(context.cache, "**/*.beam")) == old_beams
   end
 
   test "load failure preserves a previous good cache key and removes the failed candidate",
@@ -821,25 +704,21 @@ defmodule Minga.Extension.CompileCacheTest do
 
   test "artifact and manifest limits are honored across cache validation and fresh staging",
        context do
-    module = ArtifactInventory
-    module_name = Atom.to_string(module)
-    beam_name = module_name <> ".beam"
-    {^module, beam, _path} = :code.get_object_code(module)
+    module = unique_module("Limits")
     file = write_module(context.root, module, ":limits")
+    beams = fixture_beams(file)
+    [{^module, beam}] = beams
+    module_name = Atom.to_string(module)
+    compiler = staged_compiler(beams)
 
     cache_dir = Path.join(context.root, "limit_cache")
     File.mkdir!(cache_dir)
-    File.write!(Path.join(cache_dir, beam_name), beam)
+    File.write!(Path.join(cache_dir, module_name <> ".beam"), beam)
 
     assert {:ok, inventory} =
              ArtifactInventory.validate_in_disposable(cache_dir, {:staging, [module_name]}, [])
 
     assert :ok = ArtifactInventory.write_manifest(cache_dir, inventory)
-
-    compiler = fn _files, staging, _opts ->
-      File.write!(Path.join(staging, beam_name), beam)
-      {:ok, %{expected_modules: [module_name], diagnostics: []}}
-    end
 
     for {option, limit, expected} <- [
           {:max_artifact_bytes, 1, "artifact_too_large"},
@@ -856,6 +735,7 @@ defmodule Minga.Extension.CompileCacheTest do
                load(context, [file], :fresh_limit, [{:compiler, compiler}, {option, limit}])
 
       assert message =~ expected
+      refute Code.ensure_loaded?(module)
     end
   end
 
@@ -873,9 +753,13 @@ defmodule Minga.Extension.CompileCacheTest do
              load(context, [file], :snapshot, compiler: compiler)
 
     assert module.marker() == :v1
+    prior_beams = Path.wildcard(Path.join(context.cache, "**/*.beam"))
+    assert [_beam] = prior_beams
+
     assert {:error, changed} = load(context, [file], :snapshot, compiler: changed_compiler)
     assert changed =~ "source_artifact_changed"
     assert module.marker() == :v1
+    assert Path.wildcard(Path.join(context.cache, "**/*.beam")) == prior_beams
   end
 
   test "source snapshots are removed when isolated compilation exits on timeout", context do
@@ -910,8 +794,10 @@ defmodule Minga.Extension.CompileCacheTest do
     defmodule #{inspect(second)}, do: def(marker, do: :second)
     """)
 
+    compile_fixture = fixture_compiler(file)
+
     compiler = fn files, staging, opts ->
-      with {:ok, report} <- Minga.Extension.IsolatedCompiler.compile(files, staging, opts) do
+      with {:ok, report} <- compile_fixture.(files, staging, opts) do
         File.rm!(Path.join(staging, Atom.to_string(second) <> ".beam"))
         {:ok, report}
       end
@@ -966,7 +852,8 @@ defmodule Minga.Extension.CompileCacheTest do
              )
   end
 
-  test "partial-load rollback preserves unrelated loaded code and committed claim", context do
+  test "partial-load rollback releases only its claims and preserves unrelated loaded code",
+       context do
     unrelated = unique_module("Unrelated")
     unrelated_source = {:extension, source_name(:unrelated)}
     fingerprint = :crypto.hash(:sha256, "unrelated")
@@ -991,15 +878,19 @@ defmodule Minga.Extension.CompileCacheTest do
     defmodule #{inspect(second)}, do: def(marker, do: :second)
     """)
 
+    compiler = fixture_compiler(file)
+
     loader = fn module, path, binary ->
       if module == second, do: {:error, :stop}, else: :code.load_binary(module, path, binary)
     end
 
-    assert {:error, _message} =
+    assert {:error, message} =
              load(context, [file], :rollback_isolation,
-               compiler: fixture_compiler(file),
+               compiler: compiler,
                artifact_loader: loader
              )
+
+    assert message =~ "artifact_load_failed"
 
     assert unrelated.marker() == :unrelated
     refute Code.ensure_loaded?(first)
@@ -1023,6 +914,11 @@ defmodule Minga.Extension.CompileCacheTest do
              )
 
     assert :ok = ArtifactAdmission.abort_attempt(replacement_claim, server: context.admission)
+
+    assert {:ok, %{modules: modules}} =
+             load(context, [file], :rollback_isolation, compiler: compiler)
+
+    assert Enum.sort(modules) == Enum.sort([first, second])
   end
 
   defp assert_commit_failure_rollback(context, cache_mode, failure_mode) do
@@ -1143,7 +1039,9 @@ defmodule Minga.Extension.CompileCacheTest do
 
   # Only substitute compilation of trusted test source. The staged bytecode still
   # goes through the real validator, admission, loader, and cache promotion.
-  defp fixture_compiler(file) do
+  defp fixture_compiler(file), do: file |> fixture_beams() |> staged_compiler()
+
+  defp fixture_beams(file) do
     beams = Code.compile_file(file)
 
     for {module, _bytecode} <- beams do
@@ -1156,7 +1054,7 @@ defmodule Minga.Extension.CompileCacheTest do
       end)
     end
 
-    staged_compiler(beams)
+    beams
   end
 
   defp staged_compiler(beams) do

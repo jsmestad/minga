@@ -1,6 +1,6 @@
 defmodule Minga.Test.MockLSPServer do
   @moduledoc """
-  A minimal LSP server for testing, implemented as an Elixir script.
+  A minimal LSP server for testing, launched as a precompiled Elixir module.
 
   Speaks JSON-RPC 2.0 over stdin/stdout with Content-Length framing.
   Responds to `initialize` with basic capabilities, accepts document
@@ -11,17 +11,9 @@ defmodule Minga.Test.MockLSPServer do
 
   ## Usage
 
-  Start via `Port.open/2` pointing at `elixir` with this script as arg.
-  The mock server reads from stdin and writes responses to stdout.
+  Pass `server_config/1` to `LSP.Client` or `LSP.Supervisor` to start the
+  mock through the same native stdio transport as any language server.
   """
-
-  @doc """
-  Returns the path to the mock server script.
-  """
-  @spec script_path() :: String.t()
-  def script_path do
-    Path.join([__DIR__, "mock_lsp_server_script.exs"])
-  end
 
   @typedoc "Options for the mock server config."
   @type server_config_opt ::
@@ -34,12 +26,13 @@ defmodule Minga.Test.MockLSPServer do
           | {:semantic_tokens, boolean()}
           | {:stderr_banner, boolean()}
           | {:position_encoding, String.t()}
+          | {:initialize, :stall | {:gate, Path.t()}}
           | {:settings, map()}
 
   @doc """
   Returns a ServerConfig struct suitable for `LSP.Client.start_link/1`.
 
-  Uses a small Elixir VM with the mock script as the argument.
+  Launches a small BEAM directly, without starting the Elixir CLI or compiling a script.
   """
   @spec server_config([server_config_opt()]) :: Minga.LSP.ServerRegistry.server_config()
   def server_config(opts \\ []) do
@@ -60,11 +53,35 @@ defmodule Minga.Test.MockLSPServer do
         {false, _arg} -> []
       end)
 
+    erl = Path.join(to_string(:code.root_dir()), "bin/erl")
+    elixir_ebin = Path.join(to_string(:code.lib_dir(:elixir)), "ebin")
+    fixture_ebin = Path.dirname(Path.expand(to_string(:code.which(__MODULE__))))
+    startup_args = initialize_args(Keyword.get(opts, :initialize))
+
     %Minga.LSP.ServerConfig{
       name: :mock_lsp,
-      command: "elixir",
-      args: ["--erl", "+S 2:2 +A 1", script_path() | request_args],
+      command: erl,
+      args: [
+        "+S",
+        "1:1",
+        "+A",
+        "1",
+        "+SDio",
+        "1",
+        "-noshell",
+        "-pa",
+        elixir_ebin,
+        fixture_ebin,
+        "-s",
+        "Elixir.Minga.Test.MockLSPServer.Script",
+        "run",
+        "-extra" | startup_args ++ request_args
+      ],
       settings: Keyword.get(opts, :settings, %{})
     }
   end
+
+  defp initialize_args(nil), do: []
+  defp initialize_args(:stall), do: ["--stall-initialize"]
+  defp initialize_args({:gate, path}), do: ["--initialize-gate=#{path}"]
 end

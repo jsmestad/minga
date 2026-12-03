@@ -12,22 +12,24 @@
 # - Optional semantic tokens: one `variable` token at the start of every non-empty line
 # - shutdown/exit lifecycle
 
-defmodule MockServer do
+defmodule Minga.Test.MockLSPServer.Script do
   @moduledoc false
 
+  @spec run() :: no_return()
   def run do
-    # Set stdout to binary mode and suppress Logger output so teardown
-    # of the parent port doesn't produce noisy :epipe errors.
+    # Use the bare runtime's stdio and suppress log output on pipe teardown.
     :io.setopts(:standard_io, binary: true, encoding: :latin1)
-    Logger.configure(level: :none)
+    :logger.set_primary_config(:level, :none)
+    Process.put(:args, Enum.map(:init.get_plain_arguments(), &List.to_string/1))
     Process.put(:documents, %{})
     Process.put(:transcript, [])
     if stderr_banner?(), do: IO.puts(:standard_error, "mock lsp stderr banner")
     loop()
+    System.halt(0)
   end
 
   defp loop do
-    with length when is_integer(length) <- read_content_length(""),
+    with length when is_integer(length) <- read_content_length(nil),
          json when is_binary(json) and byte_size(json) == length <- IO.binread(:stdio, length) do
       handle_message(JSON.decode!(json))
       loop()
@@ -36,48 +38,40 @@ defmodule MockServer do
     end
   end
 
-  # The header ends at CRLF CRLF. Read exactly the declared body, so a read
-  # never blocks on bytes from the next request.
-  defp read_content_length(headers) do
-    case IO.binread(:stdio, 1) do
-      byte when is_binary(byte) ->
-        headers = headers <> byte
+  # Read only the header as lines. The body still uses the exact wire byte count.
+  defp read_content_length(length) do
+    case IO.binread(:stdio, :line) do
+      line when line in ["\n", "\r\n"] ->
+        length
 
-        case :binary.split(headers, "\r\n\r\n") do
-          [headers, <<>>] -> parse_content_length(headers)
-          [_partial] -> read_content_length(headers)
-        end
+      "Content-Length: " <> value ->
+        read_content_length(value |> String.trim() |> String.to_integer())
+
+      line when is_binary(line) ->
+        read_content_length(length)
 
       _eof_or_error ->
         nil
     end
   end
 
-  defp parse_content_length(headers) do
-    headers
-    |> String.split("\r\n")
-    |> Enum.find_value(fn
-      "Content-Length: " <> value -> String.to_integer(String.trim(value))
-      _header -> nil
-    end)
-  end
-
   defp handle_message(%{"method" => "initialize", "id" => id}) do
     cond do
-      "--reject-initialize" in System.argv() ->
+      "--reject-initialize" in args() ->
         write_message(%{
           "jsonrpc" => "2.0",
           "id" => id,
           "error" => %{"code" => -32603, "message" => "Initialization rejected"}
         })
 
-      "--malformed-initialize" in System.argv() ->
+      "--malformed-initialize" in args() ->
         send_response(id, %{"capabilities" => nil})
 
-      "--stall-initialize" in System.argv() ->
+      "--stall-initialize" in args() ->
         :ok
 
       true ->
+        await_initialize_gate()
         send_initialize_response(id)
     end
   end
@@ -145,6 +139,15 @@ defmodule MockServer do
     record_transcript("mock/stall", %{"id" => id})
   end
 
+  defp handle_message(%{
+         "method" => "mock/finish",
+         "id" => id,
+         "params" => %{"requestId" => request_id}
+       }) do
+    send_response(request_id, "finished")
+    send_response(id, nil)
+  end
+
   # Declares a body larger than the client's framing limit without sending it, so the client stops on the header.
   # A one-shot request, unlike a startup flag, keeps the restarted mock healthy.
   defp handle_message(%{"method" => "mock/oversized_frame", "id" => _id}) do
@@ -179,6 +182,15 @@ defmodule MockServer do
     send_response(id, %{"data" => data})
   end
 
+  defp handle_message(%{
+         "method" => "mock/document_text",
+         "id" => id,
+         "params" => %{"textDocument" => %{"uri" => uri}}
+       }) do
+    document = Process.get(:documents) |> Map.fetch!(uri)
+    send_response(id, document["text"])
+  end
+
   defp handle_message(%{"method" => "mock/transcript", "id" => id} = request) do
     documents = Process.get(:documents, %{})
     events = Process.get(:transcript, [])
@@ -199,10 +211,13 @@ defmodule MockServer do
       end
 
     documents =
-      documents
-      |> Map.new(fn {uri, document} ->
-        {uri, Map.put(document, "bytes", :binary.bin_to_list(document["text"]))}
-      end)
+      if get_in(request, ["params", "includeBytes"]) do
+        Map.new(documents, fn {uri, document} ->
+          {uri, Map.put(document, "bytes", :binary.bin_to_list(document["text"]))}
+        end)
+      else
+        documents
+      end
 
     send_response(id, %{
       "events" => events,
@@ -359,31 +374,31 @@ defmodule MockServer do
   end
 
   defp request_configuration? do
-    "--request-configuration" in System.argv()
+    "--request-configuration" in args()
   end
 
   defp request_unknown? do
-    "--request-unknown" in System.argv()
+    "--request-unknown" in args()
   end
 
   defp stderr_banner? do
-    "--stderr-banner" in System.argv()
+    "--stderr-banner" in args()
   end
 
   defp show_message? do
-    "--show-message" in System.argv()
+    "--show-message" in args()
   end
 
   defp show_message_request? do
-    "--show-message-request" in System.argv()
+    "--show-message-request" in args()
   end
 
   defp incremental_sync? do
-    "--incremental-sync" in System.argv()
+    "--incremental-sync" in args()
   end
 
   defp with_semantic_tokens(result) do
-    if "--semantic-tokens" in System.argv() do
+    if "--semantic-tokens" in args() do
       provider = %{
         "legend" => %{"tokenTypes" => ["variable"], "tokenModifiers" => []},
         "full" => true
@@ -396,14 +411,40 @@ defmodule MockServer do
   end
 
   defp report_cancellations? do
-    "--report-cancellations" in System.argv()
+    "--report-cancellations" in args()
   end
 
   defp position_encoding do
-    Enum.find_value(System.argv(), "utf-8", fn
+    Enum.find_value(args(), "utf-8", fn
       "--position-encoding=" <> encoding -> encoding
       _ -> nil
     end)
+  end
+
+  defp args, do: Process.get(:args)
+
+  # The editor can queue document work before allowing the child to answer initialize.
+  defp await_initialize_gate do
+    gate =
+      Enum.find_value(args(), fn
+        "--initialize-gate=" <> path -> path
+        _argument -> nil
+      end)
+
+    if gate, do: await_gate(gate, System.monotonic_time(:millisecond) + 10_000)
+  end
+
+  defp await_gate(path, deadline) do
+    unless File.exists?(path) do
+      if System.monotonic_time(:millisecond) >= deadline do
+        raise "mock LSP initialize gate never opened: #{path}"
+      end
+
+      receive do
+      after
+        1 -> await_gate(path, deadline)
+      end
+    end
   end
 
   defp put_document(uri, text, version) do
@@ -507,5 +548,3 @@ defmodule MockServer do
     end
   end
 end
-
-MockServer.run()

@@ -1,7 +1,9 @@
 defmodule MingaEditor.LspWorkspaceTranscriptTest do
+  # async: false because the guarded stdio fixture launches a native child process.
   use ExUnit.Case, async: false
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Diagnostics
@@ -18,53 +20,50 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
 
   @ready_timeout 10_000
 
-  for {wire_encoding, encoding, expected_character} <- [
-        {"utf-8", :utf8, 4},
-        {"utf-16", :utf16, 2},
-        {"utf-32", :utf32, 1}
-      ] do
-    @wire_encoding wire_encoding
-    @encoding encoding
-    @expected_character expected_character
+  test "rename preserves synchronization and exact emoji positions in all negotiated encodings" do
+    diagnostics =
+      start_supervised!(
+        {Diagnostics, name: :"transcript_diag_#{System.unique_integer([:positive])}"}
+      )
 
-    test "rename transcript preserves synchronization and emoji positions for #{@wire_encoding}" do
-      path =
-        Path.join(
-          System.tmp_dir!(),
-          "lsp-transcript-#{@wire_encoding}-#{System.unique_integer([:positive])}.ex"
-        )
+    Minga.Events.subscribe(:lsp_status_changed)
+
+    # Launch all children before waiting for handshakes; each still crosses real guarded stdio.
+    fixtures =
+      for {wire_encoding, encoding, expected_character} <- [
+            {"utf-8", :utf8, 4},
+            {"utf-16", :utf16, 2},
+            {"utf-32", :utf32, 1}
+          ] do
+        root = Minga.Test.TempDir.create!()
+
+        client =
+          start_supervised!(
+            {Client,
+             server_config: MockLSPServer.server_config(position_encoding: wire_encoding),
+             root_path: root,
+             diagnostics: diagnostics},
+            id: {:transcript_client, encoding}
+          )
+
+        {client, root, encoding, expected_character}
+      end
+
+    for {client, root, encoding, expected_character} <- fixtures do
+      path = Path.join(root, "transcript.ex")
 
       original = "😀foo!\n"
       synchronized = "😀foo!?\n"
       expected = "😀bar!?\n"
       File.write!(path, original)
-      on_exit(fn -> File.rm(path) end)
-
-      diagnostics =
-        start_supervised!(
-          {Diagnostics, name: :"transcript_diag_#{System.unique_integer([:positive])}"}
-        )
-
-      Minga.Events.subscribe(:lsp_status_changed)
-
-      client =
-        start_supervised!(
-          Supervisor.child_spec(
-            {Client,
-             server_config: MockLSPServer.server_config(position_encoding: @wire_encoding),
-             root_path: System.tmp_dir!(),
-             diagnostics: diagnostics},
-            id: {:transcript_client, @encoding}
-          )
-        )
 
       wait_until_ready(client)
-      assert Client.encoding(client) == @encoding
+      assert Client.encoding(client) == encoding
 
       buffer =
         start_supervised!(
           {BufferProcess, file_path: path, content: original},
-          id: {:transcript_buffer, @encoding}
+          id: {:transcript_buffer, encoding}
         )
 
       uri = SyncServer.path_to_uri(path)
@@ -80,7 +79,7 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
 
       assert_receive {:lsp_response, ref, {:ok, workspace_edit}}, @ready_timeout
 
-      transcript_ref = Client.request(client, "mock/transcript", %{})
+      transcript_ref = Client.request(client, "mock/transcript", %{"includeBytes" => true})
       assert_receive {:lsp_response, ^transcript_ref, {:ok, transcript}}, @ready_timeout
 
       assert Enum.map(transcript["events"], & &1["method"]) == [
@@ -94,7 +93,7 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
       assert change_event["version"] == 2
       assert change_event["changeKind"] == "full"
       assert rename_event["documentVersion"] == 2
-      assert rename_event["position"] == %{"line" => 0, "character" => @expected_character}
+      assert rename_event["position"] == %{"line" => 0, "character" => expected_character}
       assert rename_event["documentBytes"] == :binary.bin_to_list(synchronized)
       assert transcript["documents"][uri]["bytes"] == :binary.bin_to_list(synchronized)
 
@@ -132,13 +131,16 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
         :ok
 
       _status ->
+        {_name, root} = Client.server_key(client)
+        uri = "file://#{root}"
+
         assert_receive {:minga_event, :lsp_status_changed,
-                        %Minga.Events.LspStatusEvent{name: :mock_lsp, status: :ready}},
+                        %Minga.Events.LspStatusEvent{name: :mock_lsp, uri: ^uri, status: :ready}},
                        @ready_timeout
     end
   end
 
-  # Registers fake clients in the shared SyncServer registry and removes only this buffer's entry.
+  # Registers each real client in the shared registry and removes only its own buffer's entry.
   defp attach_clients(buffer, clients) do
     SyncServer.put_clients(buffer, clients)
     on_exit(fn -> SyncServer.remove_buffer(buffer) end)

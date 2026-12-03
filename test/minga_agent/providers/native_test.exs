@@ -13,6 +13,8 @@ defmodule MingaAgent.Providers.NativeTest do
   alias ReqLLM.StreamChunk
   alias MingaAgent.Providers.Native.ReqLLMAdapter
   alias MingaAgent.Tool.Registry, as: ToolRegistry
+  alias MingaAgent.Tool.Output
+  alias MingaAgent.Tool.Output.Range
   alias MingaAgent.Session.Request
   alias MingaAgent.Tool.Spec
   alias MingaAgent.Test.NativeProviderFixture
@@ -287,6 +289,36 @@ defmodule MingaAgent.Providers.NativeTest do
           terminal_replies
         )
 
+      {:drain_provider_events, provider} = message ->
+        case Native.get_state(provider) do
+          {:ok, %{is_streaming: false}} ->
+            # The provider replied after sending its final events to this subscriber.
+            # Queue the acknowledgement after those events, not before forwarding them.
+            send(self(), {:provider_events_drained, provider})
+
+          {:ok, %{is_streaming: true}} ->
+            Process.send_after(self(), message, 1)
+        end
+
+        effect_barrier_subscriber_loop(
+          owner,
+          owner_ref,
+          checkpoint_reply,
+          admission_reply,
+          terminal_replies
+        )
+
+      {:provider_events_drained, _provider} = acknowledgement ->
+        send(owner, acknowledgement)
+
+        effect_barrier_subscriber_loop(
+          owner,
+          owner_ref,
+          checkpoint_reply,
+          admission_reply,
+          terminal_replies
+        )
+
       {:DOWN, ^owner_ref, :process, ^owner, _reason} ->
         :ok
     end
@@ -312,7 +344,7 @@ defmodule MingaAgent.Providers.NativeTest do
       receive do
         {^gate_ref, :release} ->
           on_release.()
-          {:ok, "#{name} result"}
+          inline_tool_result("#{name} result")
       end
     end
   end
@@ -349,9 +381,22 @@ defmodule MingaAgent.Providers.NativeTest do
     worker
   end
 
-  # Bounded negative wait: proves a tool has not been admitted while an earlier effect is blocked.
-  defp refute_tool_started(gate_ref, name) do
-    refute_receive {^gate_ref, :started, ^name, _worker}, 150
+  defp drain_provider_events(subscriber, provider) do
+    send(subscriber, {:drain_provider_events, provider})
+    assert_receive {:provider_events_drained, ^provider}, 1_000
+  end
+
+  defp inline_tool_result(text) do
+    # Scheduling tests exercise the result protocol without timing physical artifact writes.
+    size = byte_size(text)
+    {:ok, range} = Range.new(:full, :bytes, 0, size, size)
+    Output.new(text, :complete, range)
+  end
+
+  defp start_scheduling_provider(opts) do
+    {approval_tools, opts} = Keyword.pop(opts, :approval_tools, [])
+    subscriber = start_provider_subscriber(self(), nil, approval_tools)
+    start_provider(Keyword.put(opts, :subscriber, subscriber))
   end
 
   defp release_tool(gate_ref, worker), do: send(worker, {gate_ref, :release})
@@ -825,7 +870,7 @@ defmodule MingaAgent.Providers.NativeTest do
     end
 
     test "checkpoint persistence failure prevents admission and tool execution", %{tmp_dir: dir} do
-      test_pid = self()
+      marker = Path.join(dir, "checkpoint-barrier-effect-ran")
 
       tool =
         ReqLLM.Tool.new!(
@@ -833,7 +878,7 @@ defmodule MingaAgent.Providers.NativeTest do
           description: "Must not execute without a durable provider checkpoint",
           parameter_schema: [],
           callback: fn _args ->
-            send(test_pid, :checkpoint_barrier_effect_executed)
+            File.write!(marker, "ran")
             {:ok, "executed"}
           end
         )
@@ -872,8 +917,9 @@ defmodule MingaAgent.Providers.NativeTest do
       assert assistant_message.role == :assistant
       assert Enum.map(assistant_message.tool_calls, & &1.id) == ["tc_checkpoint_failure"]
       assert call.tool_call_id == "tc_checkpoint_failure"
-      refute_receive {:admission_attempt, _, _, _, _, _}, 100
-      refute_receive :checkpoint_barrier_effect_executed, 100
+      drain_provider_events(subscriber, pid)
+      refute_received {:admission_attempt, _, _, _, _, _}
+      refute File.exists?(marker)
     end
 
     test "ambiguous admission failure aborts before execution and model continuation", %{
@@ -2087,89 +2133,47 @@ defmodule MingaAgent.Providers.NativeTest do
     end
 
     test "registration failure cleans up unstarted concurrent tool workers", %{tmp_dir: dir} do
-      previous_trap = Process.flag(:trap_exit, true)
+      reject = make_ref()
+      names = ["registration_cleanup_one", "registration_cleanup_two"]
+      markers = Enum.map(names, &Path.join(dir, &1))
 
-      try do
-        test_pid = self()
-        release_ref = make_ref()
-        marker_one = Path.join(dir, "registration-worker-one-ran.txt")
-        marker_two = Path.join(dir, "registration-worker-two-ran.txt")
+      tools =
+        Enum.zip_with(names, markers, fn name, marker ->
+          declared_tool(name, :read_only, fn _args ->
+            File.write!(marker, "ran")
+            {:ok, "ran"}
+          end)
+        end)
 
-        tool_one =
-          declared_tool(
-            "registration_cleanup_one",
-            :read_only,
-            fn _args ->
-              File.write!(marker_one, "ran")
-              send(test_pid, :registration_cleanup_one_ran)
-              {:ok, "ran one"}
-            end
-          )
-
-        tool_two =
-          declared_tool(
-            "registration_cleanup_two",
-            :read_only,
-            fn _args ->
-              File.write!(marker_two, "ran")
-              send(test_pid, :registration_cleanup_two_ran)
-              {:ok, "ran two"}
-            end
-          )
-
-        response =
-          build_stream_response([
-            ReqLLM.StreamChunk.tool_call("registration_cleanup_one", %{}, %{
-              id: "tc_registration_one",
-              index: 0
-            }),
-            ReqLLM.StreamChunk.tool_call("registration_cleanup_two", %{}, %{
-              id: "tc_registration_two",
-              index: 1
-            }),
-            ReqLLM.StreamChunk.meta(%{finish_reason: :tool_use})
-          ])
-
-        client = fn _model, _messages, _opts ->
-          send(test_pid, {:registration_cleanup_client_waiting, release_ref})
-
+      manager =
+        start_effect_registration_manager(self(), fn ->
           receive do
-            {^release_ref, :release} -> response
+            ^reject -> {:error, :registration_rejected}
           end
-        end
+        end)
 
-        manager = start_effect_registration_manager(self(), {:error, :registration_rejected})
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          subscriber: start_provider_subscriber(self(), nil, []),
+          llm_client: tool_call_batch_client(names),
+          tools: tools,
+          session_manager: manager
+        )
 
-        {:ok, pid} =
-          start_provider(
-            tmp_dir: dir,
-            llm_client: client,
-            tools: [tool_one, tool_two],
-            session_manager: manager
-          )
+      assert :ok = send_prompt(pid, "Run both tools")
 
-        assert :ok = send_prompt(pid, "Run both tools")
-        assert_receive {:agent_provider_event, %Event.AgentStart{}}, 1_000
-        assert_receive {:registration_cleanup_client_waiting, ^release_ref}, 1_000
+      assert_receive {:session_effect_workers_registered, _session, ^pid, [first, second]},
+                     1_000
 
-        %{execution: %{task: %Task{pid: task_pid}}} = :sys.get_state(pid)
+      first_ref = Process.monitor(first)
+      second_ref = Process.monitor(second)
+      send(manager, reject)
 
-        send(task_pid, {release_ref, :release})
-        assert_receive {:session_effect_workers_registered, _session, ^pid, worker_pids}, 1_000
-        assert length(worker_pids) == 2
-        worker_refs = Enum.map(worker_pids, &Process.monitor/1)
+      assert_receive {:DOWN, ^first_ref, :process, ^first, _reason}, 7_000
+      assert_receive {:DOWN, ^second_ref, :process, ^second, _reason}, 7_000
 
-        for {worker_ref, worker_pid} <- Enum.zip(worker_refs, worker_pids) do
-          assert_receive {:DOWN, ^worker_ref, :process, ^worker_pid, _reason}, 7_000
-        end
-
-        refute_receive :registration_cleanup_one_ran, 50
-        refute_receive :registration_cleanup_two_ran, 50
-        refute File.exists?(marker_one)
-        refute File.exists?(marker_two)
-      after
-        Process.flag(:trap_exit, previous_trap)
-      end
+      for marker <- markers, do: refute(File.exists?(marker))
     end
 
     test "uses ProjectView-backed tools when project_view is passed to Native.start_link", %{
@@ -2509,10 +2513,13 @@ defmodule MingaAgent.Providers.NativeTest do
     test "surfaces a single failure exactly once", %{tmp_dir: dir} do
       # Regression: the agent loop emitted the error, and the Task-completion
       # handler emitted it again, so a single failure showed up twice in the
-      # transcript. collect_run_events/1 stops at the first AgentEnd, so we
-      # drain afterward to prove no second Error (or AgentEnd) follows.
+      # transcript. Wait for both the provider's terminal task handling and
+      # its subscriber's relay before looking for duplicates.
       client = fake_error_client("boom once")
-      {:ok, pid} = start_provider(tmp_dir: dir, llm_client: client, max_retries: 0)
+      subscriber = start_effect_barrier_subscriber(self(), :unused, :unused)
+
+      {:ok, pid} =
+        start_provider(tmp_dir: dir, llm_client: client, max_retries: 0, subscriber: subscriber)
 
       assert :ok = send_prompt(pid, "Hello")
 
@@ -2524,8 +2531,9 @@ defmodule MingaAgent.Providers.NativeTest do
 
       assert_receive {:agent_provider_event, %Event.AgentEnd{}}, 1_000
 
-      refute_receive {:agent_provider_event, %Event.Error{}}, 200
-      refute_receive {:agent_provider_event, %Event.AgentEnd{}}, 50
+      drain_provider_events(subscriber, pid)
+      refute_received {:agent_provider_event, %Event.Error{}}
+      refute_received {:agent_provider_event, %Event.AgentEnd{}}
     end
   end
 
@@ -2576,7 +2584,7 @@ defmodule MingaAgent.Providers.NativeTest do
         end
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["approval_gate", "ordered_write", "ordered_read"]),
           tools: tools,
@@ -2637,7 +2645,12 @@ defmodule MingaAgent.Providers.NativeTest do
       end
 
       {:ok, pid} =
-        start_provider(tmp_dir: dir, llm_client: client, tools: tools, session_manager: manager)
+        start_scheduling_provider(
+          tmp_dir: dir,
+          llm_client: client,
+          tools: tools,
+          session_manager: manager
+        )
 
       assert :ok = send_prompt(pid, "Run the mixed batch")
       assert [read_a, read_b] = assert_effect_batch(pid, gate, 0)
@@ -2673,7 +2686,7 @@ defmodule MingaAgent.Providers.NativeTest do
         end
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(names),
           tools: tools,
@@ -2699,6 +2712,7 @@ defmodule MingaAgent.Providers.NativeTest do
     test "SDK tools without a Minga effect declaration run one at a time", %{tmp_dir: dir} do
       test_pid = self()
       gate = make_ref()
+      {manager, mark_finished} = observe_effect_batches(gate)
 
       tools =
         Enum.map(["undeclared_first", "undeclared_second"], fn name ->
@@ -2706,23 +2720,25 @@ defmodule MingaAgent.Providers.NativeTest do
             name: name,
             description: "Declares no effect",
             parameter_schema: [],
-            callback: gated_callback(test_pid, gate, name)
+            callback: gated_callback(test_pid, gate, name, mark_finished)
           )
         end)
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["undeclared_first", "undeclared_second"]),
-          tools: tools
+          tools: tools,
+          session_manager: manager
         )
 
       assert :ok = send_prompt(pid, "Run undeclared tools")
-      first = assert_tool_started(gate, "undeclared_first")
-      refute_tool_started(gate, "undeclared_second")
+      assert [first] = assert_effect_batch(pid, gate, 0)
+      assert ^first = assert_tool_started(gate, "undeclared_first")
 
       release_tool(gate, first)
-      second = assert_tool_started(gate, "undeclared_second")
+      assert [second] = assert_effect_batch(pid, gate, 1)
+      assert ^second = assert_tool_started(gate, "undeclared_second")
       release_tool(gate, second)
       collect_run_events()
     end
@@ -2732,24 +2748,32 @@ defmodule MingaAgent.Providers.NativeTest do
     } do
       test_pid = self()
       gate = make_ref()
+      {manager, mark_finished} = observe_effect_batches(gate)
 
       tools = [
-        declared_tool("known_reader", :read_only, gated_callback(test_pid, gate, "known_reader"))
+        declared_tool(
+          "known_reader",
+          :read_only,
+          gated_callback(test_pid, gate, "known_reader", mark_finished)
+        )
       ]
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["known_reader", "unregistered_tool"]),
-          tools: tools
+          tools: tools,
+          session_manager: manager
         )
 
       assert :ok = send_prompt(pid, "Call a known and an unknown tool")
-      reader = assert_tool_started(gate, "known_reader")
+      assert [reader] = assert_effect_batch(pid, gate, 0)
+      assert ^reader = assert_tool_started(gate, "known_reader")
       assert_receive {:effect_admitted, "tc_known_reader"}, 1_000
-      refute_receive {:effect_admitted, "tc_unregistered_tool"}, 150
 
       release_tool(gate, reader)
+      assert [_unknown_worker] = assert_effect_batch(pid, gate, 1)
+      assert_receive {:effect_admitted, "tc_unregistered_tool"}, 1_000
       collect_run_events()
     end
 
@@ -2762,7 +2786,7 @@ defmodule MingaAgent.Providers.NativeTest do
       tools = Enum.map(names, &declared_tool(&1, :read_only, gated_callback(test_pid, gate, &1)))
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(names),
           tools: tools,
@@ -2797,56 +2821,58 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   describe "tool-call timeout scope" do
-    test "a hung read expires while its approved sibling is still running", %{
-      tmp_dir: dir
-    } do
-      test_pid = self()
-      gate = make_ref()
-      clock = make_ref()
-      tool_timeout = 200
+    for {order, name} <- [
+          {:after_timeout,
+           "a hung read expires while an approved sibling completes independently"},
+          {:before_timeout,
+           "a timed-out read does not cancel a sibling already executing after approval"}
+        ] do
+      test name, %{tmp_dir: dir} do
+        test_pid = self()
+        gate = make_ref()
+        clock = make_ref()
 
-      tools = [
-        declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
-        declared_tool("held_read", :read_only, gated_callback(test_pid, gate, "held_read"))
-      ]
+        tools = [
+          declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
+          declared_tool("held_read", :read_only, gated_callback(test_pid, gate, "held_read"))
+        ]
 
-      {:ok, pid} =
-        start_provider(
-          tmp_dir: dir,
-          llm_client: tool_call_batch_client(["hung_read", "held_read"]),
-          tools: tools,
-          approval_tools: ["held_read"],
-          tool_deadline_clock: {test_pid, clock, 0},
-          config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
-        )
+        {:ok, pid} =
+          start_scheduling_provider(
+            tmp_dir: dir,
+            llm_client: tool_call_batch_client(["hung_read", "held_read"]),
+            tools: tools,
+            approval_tools: ["held_read"],
+            tool_deadline_clock: {test_pid, clock, 0},
+            config: agent_config(tool_call_timeout_ms: 200, approval_timeout_ms: 10_000)
+          )
 
-      assert :ok = send_prompt(pid, "Run a hung read beside an approval")
-      hung = assert_tool_started(gate, "hung_read")
-      hung_ref = Process.monitor(hung)
-      assert_receive {^clock, :tool_clock_ready, turn}, 10_000
-      assert_receive {^clock, :tool_deadline, ^turn, ^hung, 200}, 10_000
+        assert :ok = send_prompt(pid, "Run a hung read beside an approval")
+        hung = assert_tool_started(gate, "hung_read")
+        hung_ref = Process.monitor(hung)
+        assert_receive {^clock, :tool_clock_ready, turn}, 10_000
+        assert_receive {^clock, :tool_deadline, ^turn, ^hung, 200}, 10_000
 
-      assert_receive {:agent_provider_event,
-                      %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
-                     2_000
+        assert_receive {:agent_provider_event,
+                        %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
+                       2_000
 
-      assert advance_tool_clock(turn, clock, 100) == 100
-      send(held, {:tool_approval_response, "tc_held_read", :approve})
-      assert ^held = assert_tool_started(gate, "held_read")
-      assert_receive {^clock, :tool_deadline, ^turn, ^held, 300}, 10_000
-      assert advance_tool_clock(turn, clock, 199) == 1
-      assert advance_tool_clock(turn, clock, 200) == 100
-      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
-      release_tool(gate, held)
-      events = collect_run_events()
+        approve_sibling(unquote(order), {turn, clock}, {hung, hung_ref}, {held, gate})
 
-      assert Enum.any?(
-               events,
-               &match?(%Event.ToolEnd{is_error: false, result: "held_read result"}, &1)
-             )
+        release_tool(gate, held)
+        events = collect_run_events()
 
-      refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
-      assert Enum.any?(events, &match?(%Event.Error{}, &1))
+        assert Enum.any?(
+                 events,
+                 &match?(
+                   %Event.ToolEnd{name: "held_read", is_error: false, result: "held_read result"},
+                   &1
+                 )
+               )
+
+        refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
+        assert Enum.any?(events, &match?(%Event.Error{}, &1))
+      end
     end
 
     test "a read held for Session approval does not spend its tool-call timeout waiting", %{
@@ -2859,11 +2885,11 @@ defmodule MingaAgent.Providers.NativeTest do
       reader =
         declared_tool("approved_read", :read_only, fn _args ->
           send(test_pid, {approval, :executed})
-          {:ok, "read"}
+          inline_tool_result("read")
         end)
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["approved_read"]),
           tools: [reader],
@@ -2899,7 +2925,7 @@ defmodule MingaAgent.Providers.NativeTest do
       tool = declared_tool("long_write", :mutating, gated_callback(test_pid, gate, "long_write"))
 
       {:ok, pid} =
-        start_provider(
+        start_scheduling_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["long_write"]),
           tools: [tool],
@@ -2917,6 +2943,33 @@ defmodule MingaAgent.Providers.NativeTest do
       events = collect_run_events()
       assert Enum.any?(events, &match?(%Event.ToolEnd{name: "long_write", is_error: false}, &1))
     end
+  end
+
+  @spec approve_sibling(
+          :before_timeout | :after_timeout,
+          {pid(), reference()},
+          {pid(), reference()},
+          {pid(), reference()}
+        ) :: term()
+  defp approve_sibling(:before_timeout, {turn, clock}, {hung, hung_ref}, {held, gate}) do
+    assert advance_tool_clock(turn, clock, 100) == 100
+    send(held, {:tool_approval_response, "tc_held_read", :approve})
+    assert ^held = assert_tool_started(gate, "held_read")
+    assert_receive {^clock, :tool_deadline, ^turn, ^held, 300}, 10_000
+
+    assert advance_tool_clock(turn, clock, 199) == 1
+    assert advance_tool_clock(turn, clock, 200) == 100
+    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
+  end
+
+  defp approve_sibling(:after_timeout, {turn, clock}, {hung, hung_ref}, {held, gate}) do
+    assert advance_tool_clock(turn, clock, 199) == 1
+    assert advance_tool_clock(turn, clock, 200) == :infinity
+    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
+
+    send(held, {:tool_approval_response, "tc_held_read", :approve})
+    assert ^held = assert_tool_started(gate, "held_read")
+    assert_receive {^clock, :tool_deadline, ^turn, ^held, 400}, 10_000
   end
 
   describe "abort" do
@@ -3047,7 +3100,7 @@ defmodule MingaAgent.Providers.NativeTest do
         build_stream_response(chunks)
       end
 
-      {:ok, pid} = start_provider(tmp_dir: dir, llm_client: client, tools: [tool])
+      {:ok, pid} = start_scheduling_provider(tmp_dir: dir, llm_client: client, tools: [tool])
 
       assert :ok = send_prompt(pid, "First request")
       first = Process.get({NativeProviderFixture, pid, :active_request})
@@ -3692,7 +3745,13 @@ defmodule MingaAgent.Providers.NativeTest do
     end
 
     test "keeps explicit zero usage values", %{tmp_dir: dir} do
-      usage = %{input_tokens: 0, input: 1100, output_tokens: 0, output: 550, total_cost: 0.0}
+      usage = %{input_tokens: 0, input: 1100, output_tokens: 0, output: 550}
+
+      selection =
+        ModelSelectionFixture.selection(request_provider: :openai_codex, model_id: "gpt-6.1-sol")
+
+      # This checks usage field precedence, not metered catalog pricing.
+      selection = %{selection | policy: %{selection.policy | cost_mode: :subscription}}
 
       client =
         fake_llm_client(
@@ -3700,14 +3759,19 @@ defmodule MingaAgent.Providers.NativeTest do
           usage
         )
 
-      {:ok, pid} = start_provider(tmp_dir: dir, llm_client: client, max_cost: 5.0)
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          llm_client: client,
+          model_selection: selection,
+          max_cost: 5.0
+        )
+
       :ok = send_prompt(pid, "test")
       events = collect_run_events()
 
-      assert %Event.AgentEnd{usage: %TurnUsage{input: 0, output: 0, cost: cost}} =
+      assert %Event.AgentEnd{usage: %TurnUsage{input: 0, output: 0}} =
                Enum.find(events, &match?(%Event.AgentEnd{}, &1))
-
-      assert cost == 0.0
     end
 
     test "budget can be read, changed, disabled, and reset by new_session", %{tmp_dir: dir} do

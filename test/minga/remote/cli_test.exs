@@ -1,18 +1,14 @@
 defmodule Minga.Remote.CLITest do
   # Uses Application env and a real distributed peer node, so this file must stay serial.
-  use Minga.Test.DistributedCase, async: false
+  use ExUnit.Case, async: false
 
   @moduletag :heavy
 
   import ExUnit.CaptureIO
+  import Minga.Test.DistributedCase
 
   alias Minga.Remote.Bootstrap
   alias Minga.Remote.CLI
-
-  setup_all do
-    System.cmd("epmd", ["-daemon"])
-    :ok
-  end
 
   defmodule StubEditor do
     use GenServer
@@ -122,6 +118,12 @@ defmodule Minga.Remote.CLITest do
   end
 
   test "detach uses the local control endpoint to reach the running editor node" do
+    unless Node.alive?() do
+      {_output, 0} = System.cmd("epmd", ["-daemon"])
+    end
+
+    :ok = ensure_local_node()
+
     peer_name = :"minga_editor_control_#{System.unique_integer([:positive])}@127.0.0.1"
     {:ok, peer} = start_peer_node(peer_name)
     on_exit(fn -> stop_peer_node(peer) end)
@@ -134,10 +136,8 @@ defmodule Minga.Remote.CLITest do
     File.write!(control_path, "#{peer.node}\n")
     on_exit(fn -> File.rm(control_path) end)
 
-    {:ok, editor_pid} =
+    {:ok, _editor_pid} =
       :erpc.call(peer.node, Minga.Test.RemoteControlEditor, :start_link, [self()])
-
-    on_exit(fn -> :erpc.call(peer.node, Process, :exit, [editor_pid, :kill]) end)
 
     output = capture_io(fn -> assert :ok = CLI.detach() end)
     assert output =~ "Detached local frontend"

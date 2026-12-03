@@ -7,8 +7,6 @@ defmodule MingaAgent.Tools.OutputLimitTest do
   alias MingaAgent.Tools.OutputLimit
   alias MingaAgent.Tools.OutputLimit.Result
 
-  @moduletag :tmp_dir
-
   test "UTF-8 preview keeps the valid prefix before invalid or split binary bytes" do
     assert OutputLimit.utf8_prefix("a€b", 3) == "a"
     assert OutputLimit.utf8_prefix("a€b", 4) == "a€"
@@ -59,9 +57,9 @@ defmodule MingaAgent.Tools.OutputLimitTest do
       assert output == ""
     end
 
-    test "timeout and byte exhaustion kill a producer that ignores closed output", %{
-      tmp_dir: root
-    } do
+    test "timeout and byte exhaustion kill a producer that ignores closed output" do
+      root = Minga.Test.TempDir.create!()
+
       for {status, reason, opts} <- [
             {:timeout, :timeout, [max_bytes: 64, timeout_ms: 250]},
             {:terminated, :capture_byte_limit, [max_bytes: 3, timeout_ms: 5_000]}

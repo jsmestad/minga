@@ -18,7 +18,7 @@ defmodule MingaAgent.Tools.ProjectViewRoutingTest do
   alias MingaAgent.Tools
   alias MingaAgent.Tools.Git, as: GitTools
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   setup %{tmp_dir: dir} do
     root = Path.join(dir, "root")

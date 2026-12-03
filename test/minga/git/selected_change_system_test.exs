@@ -69,15 +69,15 @@ defmodule Minga.Git.SelectedChangeSystemTest do
 
     write!(root, "main.txt", "kept\n")
     git!(root, ["commit", "-qam", "same"])
-    assert {:ok, {^ref, kept, _}} = GitSystem.review_ref(root)
     git!(root, ["commit", "--allow-empty", "-qm", "same"])
     assert {:ok, {^ref, tip, _} = latest} = GitSystem.review_ref(root)
+    kept = git_oid!(root, "HEAD^")
 
     assert {:ok, [{:unborn, ^base}, {^base, ^kept}, {^kept, ^tip}]} =
-             GitSystem.review_transitions(root, unborn)
+             GitSystem.review_transitions(root, unborn, latest)
 
     assert {:ok, [{^base, ^kept}, {^kept, ^tip}]} =
-             GitSystem.review_transitions(root, baseline)
+             GitSystem.review_transitions(root, baseline, latest)
 
     assert {:ok, []} = GitSystem.review_transitions(root, latest)
     git!(root, ["checkout", "-qb", "review-other"])
@@ -99,32 +99,32 @@ defmodule Minga.Git.SelectedChangeSystemTest do
     write!(root, "unrelated.txt", "unrelated\n")
     git!(root, ["add", "--", "unrelated.txt"])
     git!(root, ["commit", "-qm", "diverged branch"])
-    assert {:ok, {^ref, diverged, _}} = GitSystem.review_ref(root)
     git!(root, ["merge", "--no-ff", "-qm", "merged", baseline])
-    assert {:ok, {^ref, merge, _}} = GitSystem.review_ref(root)
+    assert {:ok, {^ref, merge, _} = latest} = GitSystem.review_ref(root)
+    diverged = git_oid!(root, "HEAD^")
 
-    assert :error = GitSystem.review_transitions(root, kept)
+    assert :error = GitSystem.review_transitions(root, kept, latest)
 
     assert {:ok, [{^ancestor, ^diverged}, {^diverged, ^merge}]} =
-             GitSystem.review_transitions(root, original)
+             GitSystem.review_transitions(root, original, latest)
   end
 
   test "moving a branch to an existing descendant is not a new commit", %{tmp_dir: root} do
     commit!(root, [{"main.txt", "ab"}])
-    assert {:ok, {ref, parent, _}} = GitSystem.review_ref(root)
+    parent = git_oid!(root, "HEAD")
     commit!(root, [{"main.txt", "aXb"}])
-    assert {:ok, {^ref, included_before_keep, _}} = GitSystem.review_ref(root)
+    included_before_keep = git_oid!(root, "HEAD")
 
     git!(root, ["reset", "--hard", parent])
-    assert {:ok, baseline} = GitSystem.review_ref(root)
+    assert {:ok, {ref, ^parent, _} = baseline} = GitSystem.review_ref(root)
     git!(root, ["reset", "--hard", included_before_keep])
     assert {:ok, []} = GitSystem.review_transitions(root, baseline)
 
     commit!(root, [{"main.txt", "aXYb"}])
-    assert {:ok, {^ref, committed_after_keep, _}} = GitSystem.review_ref(root)
+    assert {:ok, {^ref, committed_after_keep, _} = latest} = GitSystem.review_ref(root)
 
     assert {:ok, [{^included_before_keep, ^committed_after_keep}]} =
-             GitSystem.review_transitions(root, baseline)
+             GitSystem.review_transitions(root, baseline, latest)
   end
 
   test "review scope follows a symlink to the file Git actually tracks", %{tmp_dir: root} do
@@ -400,6 +400,8 @@ defmodule Minga.Git.SelectedChangeSystemTest do
   end
 
   defp write!(root, path, content), do: File.write!(Path.join(root, path), content)
+
+  defp git_oid!(root, revision), do: root |> git!(["rev-parse", revision]) |> String.trim()
 
   defp git!(root, args, expected_status \\ 0) do
     {output, status} =

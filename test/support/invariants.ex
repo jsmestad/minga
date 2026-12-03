@@ -6,6 +6,7 @@ defmodule Minga.Test.Invariants do
   with a descriptive message. `assert_all!/1` runs them all.
   """
 
+  alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
 
   @valid_modes [
@@ -42,8 +43,9 @@ defmodule Minga.Test.Invariants do
 
   @spec collect_from_buffer(atom(), pid()) :: map()
   defp collect_from_buffer(mode, buffer) do
-    {cursor_line, cursor_col} = BufferProcess.cursor(buffer)
-    content = BufferProcess.content(buffer)
+    document = BufferProcess.snapshot(buffer)
+    {cursor_line, cursor_col} = Document.cursor(document)
+    content = Document.content(document)
     lines = String.split(content, "\n")
 
     %{

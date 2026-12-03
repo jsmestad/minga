@@ -56,17 +56,11 @@ defmodule Minga.Chaos.EditorActions do
 
   @doc "Sends dd (delete line)."
   @spec delete_line(map()) :: map()
-  def delete_line(ctx) do
-    send_key_sync(ctx, ?d, 0)
-    send_key_and_collect(ctx, ?d, 0)
-  end
+  def delete_line(ctx), do: send_keys_and_collect(ctx, [?d, ?d])
 
   @doc "Sends yy (yank line)."
   @spec yank_line(map()) :: map()
-  def yank_line(ctx) do
-    send_key_sync(ctx, ?y, 0)
-    send_key_and_collect(ctx, ?y, 0)
-  end
+  def yank_line(ctx), do: send_keys_and_collect(ctx, [?y, ?y])
 
   @doc "Sends x (delete char at cursor)."
   @spec delete_char(map()) :: map()
@@ -152,7 +146,6 @@ defmodule Minga.Chaos.EditorActions do
   @spec wheel_up(map()) :: map()
   def wheel_up(%{editor: editor} = ctx) do
     send(editor, {:minga_input, {:mouse_event, 10, 10, :wheel_up, 0, :press, 1}})
-    sync_barrier(editor)
     Invariants.collect_result(ctx)
   end
 
@@ -160,7 +153,6 @@ defmodule Minga.Chaos.EditorActions do
   @spec wheel_down(map()) :: map()
   def wheel_down(%{editor: editor} = ctx) do
     send(editor, {:minga_input, {:mouse_event, 10, 10, :wheel_down, 0, :press, 1}})
-    sync_barrier(editor)
     Invariants.collect_result(ctx)
   end
 
@@ -229,7 +221,6 @@ defmodule Minga.Chaos.EditorActions do
   def resize(%{editor: editor, port: port} = ctx, width, height) do
     HeadlessPort.resize(port, width, height)
     send(editor, {:minga_input, {:resize, width, height}})
-    sync_barrier(editor)
     Invariants.collect_result(ctx)
   end
 
@@ -237,20 +228,18 @@ defmodule Minga.Chaos.EditorActions do
   @spec mouse_click(map(), non_neg_integer(), non_neg_integer()) :: map()
   def mouse_click(%{editor: editor} = ctx, row, col) do
     send(editor, {:minga_input, {:mouse_event, row, col, :left, 0, :press, 1}})
-    sync_barrier(editor)
     Invariants.collect_result(ctx)
   end
 
   # ── Private helpers ────────────────────────────────────────────────────────
 
-  defp send_leader_and_collect(%{editor: editor} = ctx, keys) do
-    # Send SPC (leader) then each subsequent key, with sync barrier after each.
-    send(editor, {:minga_input, {:key_press, 32, 0}})
-    sync_barrier(editor)
+  defp send_leader_and_collect(ctx, keys), do: send_keys_and_collect(ctx, [32 | keys])
 
+  @spec send_keys_and_collect(map(), [non_neg_integer()]) :: map()
+  defp send_keys_and_collect(%{editor: editor} = ctx, keys) do
+    # The mode query in collect_result/1 follows every input from this process.
     Enum.each(keys, fn key ->
       send(editor, {:minga_input, {:key_press, key, 0}})
-      sync_barrier(editor)
     end)
 
     Invariants.collect_result(ctx)
@@ -258,21 +247,7 @@ defmodule Minga.Chaos.EditorActions do
 
   defp send_key_and_collect(%{editor: editor} = ctx, codepoint, mods) do
     send(editor, {:minga_input, {:key_press, codepoint, mods}})
-    sync_barrier(editor)
     Invariants.collect_result(ctx)
-  end
-
-  defp send_key_sync(%{editor: editor}, codepoint, mods) do
-    send(editor, {:minga_input, {:key_press, codepoint, mods}})
-    sync_barrier(editor)
-  end
-
-  @spec sync_barrier(pid()) :: :ok | :dead
-  defp sync_barrier(pid) do
-    GenServer.call(pid, :api_mode, 500)
-    :ok
-  catch
-    :exit, _ -> :dead
   end
 
   defp motion_codepoint(:h), do: ?h

@@ -33,6 +33,16 @@ defmodule Minga.BenchNativeRenderPerformanceAbTest do
   set -u
   mode=$1
   shift
+  count_calls() {
+    local prefix=$1 call
+    count=0
+    while IFS= read -r call; do
+      if [[ $call == "$prefix"* ]]; then
+        ((count += 1))
+      fi
+    done < "$STUB_LOG"
+  }
+
   case "$mode" in
     --build)
       echo "build" >> "$STUB_LOG"
@@ -40,15 +50,19 @@ defmodule Minga.BenchNativeRenderPerformanceAbTest do
     --measure)
       echo "measure" >> "$STUB_LOG"
       echo "{}" > "$2"
-      if [[ "$(grep -c '^measure$' "$STUB_LOG")" == "${STUB_FAIL_MEASURE_AT:-0}" ]]; then
-        exit 2
+      if [[ ${STUB_FAIL_MEASURE_AT:-0} != 0 ]]; then
+        count_calls measure
+        if [[ "$count" == "$STUB_FAIL_MEASURE_AT" ]]; then
+          exit 2
+        fi
       fi
       ;;
     --compare)
       shift
       echo "compare $*" >> "$STUB_LOG"
       read -r -a statuses <<< "$STUB_COMPARE_STATUSES"
-      exit "${statuses[$(grep -c '^compare ' "$STUB_LOG") - 1]}"
+      count_calls 'compare '
+      exit "${statuses[count - 1]}"
       ;;
   esac
   """

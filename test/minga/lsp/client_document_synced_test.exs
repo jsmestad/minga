@@ -9,6 +9,7 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
   use ExUnit.Case, async: false
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.TextSnapshot
   alias Minga.Diagnostics
@@ -26,8 +27,14 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
     events = :"client_synced_events_#{System.unique_integer([:positive])}"
     start_supervised!(Events.child_spec(name: events))
     Events.subscribe(:lsp_document_synced, events)
-    client = start_client(events, Map.get(context, :semantic_tokens, true))
-    %{client: client, events: events}
+    Events.subscribe(:lsp_status_changed, events)
+
+    if context[:custom_client] do
+      %{events: events}
+    else
+      client = start_client(events, semantic_tokens: Map.get(context, :semantic_tokens, true))
+      %{client: client, events: events}
+    end
   end
 
   describe "the synced document signal" do
@@ -35,7 +42,7 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
          %{
            client: client
          } do
-      await_ready(client)
+      await_ready()
       buffer = self()
 
       Client.did_open(client, @uri, "elixir", buffer, snapshot("one\n", 7, 3))
@@ -85,25 +92,33 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
              ]
     end
 
+    @tag custom_client: true
     test "an open queued before the server is ready is published once, when the client flushes it",
          %{
            events: events
          } do
-      client = start_client(events, true, :late_client)
+      root = Minga.Test.TempDir.create!()
+      gate = Path.join(root, "initialize")
+
+      client =
+        start_client(events, [semantic_tokens: true, initialize: {:gate, gate}], root: root)
+
       Client.did_open(client, @uri, "elixir", self(), snapshot("one\n", 7, 3))
 
       # The status call is answered after the open was handled, and the client was not ready for it.
       refute Client.status(client) == :ready
       refute_received {:minga_event, :lsp_document_synced, _event}
 
-      await_ready(client)
+      File.touch!(gate)
+      await_ready()
       assert_synced(client, 3, 1, 7)
+      assert Client.status(client) == :ready
       refute_received {:minga_event, :lsp_document_synced, _event}
     end
 
     test "announcing a buffer's document publishes it once more, with the text the server holds, and sends nothing",
-         %{client: client, events: events} do
-      await_ready(client)
+         %{client: client} do
+      await_ready()
       buffer = self()
       Client.did_open(client, @uri, "elixir", buffer, snapshot("one\n", 7, 3))
       Client.did_change(client, @uri, buffer, snapshot("two\n", 8, 4))
@@ -122,17 +137,11 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
                {"textDocument/didOpen", 1},
                {"textDocument/didChange", 2}
              ]
-
-      # A client that is not ready announces nothing; its queued open is published when the server is ready.
-      late = start_client(events, true, :announce_late_client)
-      Client.announce_document(late, buffer)
-      refute Client.status(late) == :ready
-      refute_received {:minga_event, :lsp_document_synced, _event}
     end
 
     @tag semantic_tokens: false
     test "a server without semantic tokens publishes no legend", %{client: client} do
-      await_ready(client)
+      await_ready()
       Client.did_open(client, @uri, "elixir", self(), snapshot("one\n", 7, 3))
 
       assert_receive {:minga_event, :lsp_document_synced,
@@ -145,29 +154,20 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
   end
 
   describe "requesting semantic tokens for a synced document" do
-    test "a request for the text the server holds is sent once and answers tokens for that text",
+    test "only current document contexts send a request and get tokens for the exact text",
          %{
            client: client
          } do
-      await_ready(client)
+      await_ready()
       Client.did_open(client, @uri, "elixir", self(), snapshot("one\n\ntwo\n", 7, 3))
-      context = assert_synced(client, 3, 1, 7)
-
-      ref = Client.request_semantic_tokens(context)
+      first = assert_synced(client, 3, 1, 7)
+      ref = Client.request_semantic_tokens(first)
 
       assert_receive {:lsp_response, ^ref, {:ok, %{"data" => [0, 0, 1, 0, 0, 2, 0, 1, 0, 0]}}},
                      @response_timeout
 
       assert semantic_requests(client) == [1]
-    end
 
-    test "a request for text the server no longer holds sends nothing and answers stale_document",
-         %{
-           client: client
-         } do
-      await_ready(client)
-      Client.did_open(client, @uri, "elixir", self(), snapshot("one\n", 7, 3))
-      first = assert_synced(client, 3, 1, 7)
       Client.did_change(client, @uri, self(), snapshot("one\ntwo\n", 7, 4))
       second = assert_synced(client, 4, 2, 7)
 
@@ -182,15 +182,25 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
       unknown = Client.request_semantic_tokens(%{second | uri: "file:///tmp/never-opened.ex"})
       assert_receive {:lsp_response, ^unknown, {:error, :stale_document}}, @response_timeout
 
-      assert semantic_requests(client) == []
+      assert semantic_requests(client) == [1]
 
       current = Client.request_semantic_tokens(second)
-      assert_receive {:lsp_response, ^current, {:ok, %{"data" => _data}}}, @response_timeout
-      assert semantic_requests(client) == [2]
+
+      assert_receive {:lsp_response, ^current,
+                      {:ok, %{"data" => [0, 0, 1, 0, 0, 1, 0, 1, 0, 0]}}},
+                     @response_timeout
+
+      assert semantic_requests(client) == [1, 2]
     end
 
+    @tag custom_client: true
     test "a client that is not ready answers client_not_ready", %{events: events} do
-      client = start_client(events, true, :unready_client)
+      client = start_client(events, semantic_tokens: true, initialize: :stall)
+
+      # Before initialization it cannot announce a buffer's document either.
+      Client.announce_document(client, self())
+      refute Client.status(client) == :ready
+      refute_received {:minga_event, :lsp_document_synced, _event}
 
       context = %DocumentContext{
         client: client,
@@ -209,20 +219,18 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
 
   # ── Helpers ──────────────────────────────────────────────────────────────
 
-  defp start_client(events, semantic_tokens?, id \\ :client) do
+  defp start_client(events, server_opts, opts \\ []) do
     diagnostics =
       start_supervised!(
-        {Diagnostics, name: :"client_synced_diag_#{System.unique_integer([:positive])}"},
-        id: {:diagnostics, id}
+        {Diagnostics, name: :"client_synced_diag_#{System.unique_integer([:positive])}"}
       )
 
     start_supervised!(
       {Client,
-       server_config: MockLSPServer.server_config(semantic_tokens: semantic_tokens?),
-       root_path: System.tmp_dir!(),
+       server_config: MockLSPServer.server_config(server_opts),
+       root_path: Keyword.get_lazy(opts, :root, &System.tmp_dir!/0),
        diagnostics: diagnostics,
-       events_registry: events},
-      id: id
+       events_registry: events}
     )
   end
 
@@ -267,20 +275,8 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
         do: event["documentVersion"]
   end
 
-  # Polls the client's own status, so readiness of another client cannot satisfy the wait.
-  defp await_ready(client, attempts \\ 500) do
-    case Client.status(client) do
-      :ready ->
-        :ok
-
-      _status when attempts > 0 ->
-        receive do
-        after
-          20 -> await_ready(client, attempts - 1)
-        end
-
-      status ->
-        flunk("client never became ready, last status #{inspect(status)}")
-    end
+  defp await_ready do
+    assert_receive {:minga_event, :lsp_status_changed, %Events.LspStatusEvent{status: :ready}},
+                   @response_timeout
   end
 end

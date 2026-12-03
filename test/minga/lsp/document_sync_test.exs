@@ -10,6 +10,7 @@ defmodule Minga.LSP.DocumentSyncTest do
   use ExUnitProperties
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
@@ -26,7 +27,6 @@ defmodule Minga.LSP.DocumentSyncTest do
   @response_timeout 10_000
   @filetype :document_sync_mock
   @root_marker "document-sync-root"
-  @hover "textDocument/hover"
 
   # Each test owns its LSP supervisor, diagnostics store, event bus, options and SyncServer.
   setup context do
@@ -47,13 +47,17 @@ defmodule Minga.LSP.DocumentSyncTest do
 
     root = RootDetector.find_root(Path.join(dir, "probe.txt"), config.root_markers)
 
+    Events.subscribe(:lsp_status_changed, events)
+
     {:ok, client} =
       LSPSupervisor.ensure_client(lsp_supervisor, config, root,
         diagnostics: diagnostics,
         events_registry: events
       )
 
-    await_ready(client)
+    assert_receive {:minga_event, :lsp_status_changed, %Events.LspStatusEvent{status: :ready}},
+                   @response_timeout
+
     assert Client.sync_kind(client) == sync_kind
     assert Client.encoding(client) == :utf8
 
@@ -74,18 +78,6 @@ defmodule Minga.LSP.DocumentSyncTest do
     describe "#{sync_kind} sync" do
       @describetag sync_kind: sync_kind
 
-      test "an edit and its undo, flushed after each, leave the server with the buffer's text",
-           ctx do
-        doc = open_document(ctx, "base\n")
-
-        :ok = BufferProcess.insert_text(doc.buffer, "x")
-        assert_synced(ctx, doc)
-
-        assert :ok = BufferProcess.undo(doc.buffer)
-        assert BufferProcess.content(doc.buffer) == "base\n"
-        assert_synced(ctx, doc)
-      end
-
       test "several undos and redos inside one debounce window reach the server", ctx do
         doc = open_document(ctx, "base\n")
         edit_lines(doc.buffer, ["one\n", "two\n", "three\n"])
@@ -102,8 +94,14 @@ defmodule Minga.LSP.DocumentSyncTest do
         assert_synced(ctx, doc)
       end
 
-      test "undos and redos flushed one at a time reach the server", ctx do
+      test "each flushed edit, undo and redo reaches the server", ctx do
         doc = open_document(ctx, "base\n")
+        :ok = BufferProcess.insert_text(doc.buffer, "x")
+        assert_synced(ctx, doc)
+        history(doc.buffer, :undo)
+        assert BufferProcess.content(doc.buffer) == "base\n"
+        assert_synced(ctx, doc)
+
         edit_lines(doc.buffer, ["one\n", "two\n"])
         assert_synced(ctx, doc)
 
@@ -150,8 +148,13 @@ defmodule Minga.LSP.DocumentSyncTest do
         Enum.each(changes, &send(ctx.sync.name, {:minga_event, :buffer_changed, &1}))
         flush(ctx, doc)
 
-        assert server_text(ctx.client, doc.uri) == BufferProcess.content(doc.buffer)
-        assert did_change_count(ctx.client, doc.uri) == 1
+        transcript = transcript(ctx.client, doc.uri)
+        assert transcript["documents"][doc.uri]["text"] == BufferProcess.content(doc.buffer)
+
+        assert document_versions(transcript, doc.uri) == [
+                 {"textDocument/didOpen", 1},
+                 {"textDocument/didChange", 2}
+               ]
       end
 
       test "wire versions only grow across undo, redo, reload and an agent's write", ctx do
@@ -193,34 +196,38 @@ defmodule Minga.LSP.DocumentSyncTest do
                  Enum.reverse(document_events(ctx.client, doc.uri))
       end
 
-      test "a replacement with identical text sends nothing", ctx do
+      test "keeping the same text sends nothing unless the buffer advances its version", ctx do
         doc = open_document(ctx, "same\n")
         :ok = BufferProcess.insert_text(doc.buffer, "x")
-        assert_synced(ctx, doc)
-        sent = did_change_count(ctx.client, doc.uri)
+        flush(ctx, doc)
+
+        assert document_versions(ctx.client, doc.uri) == [
+                 {"textDocument/didOpen", 1},
+                 {"textDocument/didChange", 2}
+               ]
 
         :ok = BufferProcess.replace_content(doc.buffer, BufferProcess.content(doc.buffer))
-        assert_synced(ctx, doc)
+        flush(ctx, doc)
+        unchanged = transcript(ctx.client, doc.uri)
+        assert unchanged["documents"][doc.uri]["text"] == BufferProcess.content(doc.buffer)
 
-        assert did_change_count(ctx.client, doc.uri) == sent
-      end
+        assert document_versions(unchanged, doc.uri) == [
+                 {"textDocument/didOpen", 1},
+                 {"textDocument/didChange", 2}
+               ]
 
-      # Accepting the text the buffer already has moves its version, and the buffer publishes one empty edit (#4498).
-      # The client sends it like any change, so the request validation revision stays exact.
-      test "a version change with identical text sends one change that leaves the text as it was",
-           ctx do
-        doc = open_document(ctx, "same\n")
-        :ok = BufferProcess.insert_text(doc.buffer, "x")
-        assert_synced(ctx, doc)
-
-        [{"textDocument/didOpen", 1}, {"textDocument/didChange", 2}] =
-          document_versions(ctx.client, doc.uri)
-
+        # Accepting the same saved content moves the version and publishes one empty edit (#4498).
+        # The client sends it so that request validation still uses the exact buffer revision.
         :ok = BufferProcess.accept_saved_content(doc.buffer, BufferProcess.content(doc.buffer))
-        assert_synced(ctx, doc)
+        flush(ctx, doc)
+        saved = transcript(ctx.client, doc.uri)
+        assert saved["documents"][doc.uri]["text"] == BufferProcess.content(doc.buffer)
 
-        assert [{"textDocument/didChange", 3} | _earlier] =
-                 Enum.reverse(document_versions(ctx.client, doc.uri))
+        assert document_versions(saved, doc.uri) == [
+                 {"textDocument/didOpen", 1},
+                 {"textDocument/didChange", 2},
+                 {"textDocument/didChange", 3}
+               ]
 
         assert_admitted(ctx, doc)
       end
@@ -516,25 +523,24 @@ defmodule Minga.LSP.DocumentSyncTest do
     :sys.get_state(doc.buffer)
     revision = BufferProcess.version(doc.buffer)
 
-    params = %{
-      "textDocument" => %{"uri" => doc.uri},
-      "position" => %{"line" => 0, "character" => 0}
-    }
+    # Use the mock's document query as the request so the reply captures the text
+    # when the request was handled, not at a later transcript barrier.
+    params = %{"textDocument" => %{"uri" => doc.uri}}
 
     assert {:ok, ref, context} =
              SyncServer.request_document(
                doc.buffer,
                ctx.client,
                revision,
-               @hover,
+               "mock/document_text",
                params,
                ctx.sync.name
              )
 
-    assert_receive {:lsp_response, ^ref, {:ok, nil}}, @response_timeout
+    expected = BufferProcess.content(doc.buffer)
+    assert_receive {:lsp_response, ^ref, {:ok, ^expected}}, @response_timeout
     assert context.buffer_revision == revision
     assert Client.context_current?(context)
-    assert server_text(ctx.client, doc.uri) == BufferProcess.content(doc.buffer)
   end
 
   # The buffer publishes its changes after it replies, so wait for it, then for the sync server, then flush.
@@ -602,24 +608,5 @@ defmodule Minga.LSP.DocumentSyncTest do
   defp sync_server(sync) do
     :sys.get_state(sync.name)
     :ok
-  end
-
-  # Polls the client's own status, so a readiness event from an earlier client cannot satisfy the wait.
-  defp await_ready(client, attempts \\ 500) do
-    case Client.status(client) do
-      :ready ->
-        :ok
-
-      status when attempts > 0 ->
-        _ = status
-
-        receive do
-        after
-          20 -> await_ready(client, attempts - 1)
-        end
-
-      status ->
-        flunk("client never became ready, last status #{inspect(status)}")
-    end
   end
 end
