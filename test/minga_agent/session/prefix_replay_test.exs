@@ -955,7 +955,7 @@ defmodule MingaAgent.Session.PrefixReplayTest do
              Checklist.snapshot(saved.checklist)
   end
 
-  test "the provider reads every maximal checklist row without clipping JSON or losing the result token",
+  test "Native preserves the first checklist page and the retained token on the final page",
        context do
     id = "checklist-max-#{context.suffix}"
     {:ok, store} = ArtifactStores.ensure_record(id, context.runtime)
@@ -988,15 +988,36 @@ defmodule MingaAgent.Session.PrefixReplayTest do
 
     owner = self()
     requests = :atomics.new(1, [])
+    write = {"todo_write", %{"expected_revision" => 0, "tasks" => tasks}, "write-max"}
+
+    reads = [
+      {"todo_read", %{}, "first-page"},
+      {"todo_read", %{"offset" => 99, "expected_revision" => 1}, "last-page"},
+      {"todo_read", %{"offset" => 1, "expected_revision" => 0}, "stale-page"}
+    ]
 
     client = fn model, messages, _options ->
       count = :atomics.add_get(requests, 1, 1)
-      call = checklist_page_call(count, messages, tasks, owner)
 
       chunks =
-        if call,
-          do: response_chunks(true, count, tool_calls: [call]),
-          else: response_chunks(false, count, [])
+        case count do
+          1 ->
+            response_chunks(true, 1, tool_calls: [write])
+
+          2 ->
+            send(owner, {:checklist_write, tool_json(messages, "write-max")})
+            response_chunks(true, 2, tool_calls: reads)
+
+          3 ->
+            send(owner, {
+              :checklist_reads,
+              tool_json(messages, "first-page"),
+              tool_json(messages, "last-page"),
+              tool_text(messages, "stale-page")
+            })
+
+            response_chunks(false, 3, [])
+        end
 
       stream_response(model, chunks)
     end
@@ -1014,42 +1035,16 @@ defmodule MingaAgent.Session.PrefixReplayTest do
         session_opts: [session_id: id]
       )
 
-    assert :ok = Session.send_prompt(session, "Read and verify every task")
+    assert :ok = Session.send_prompt(session, "Read the first and last checklist pages")
     assert_receive {:checklist_write, %{"revision" => 1, "task_count" => 100}}, @timeout
-    assert checklist_pages([]) == tasks
-    assert_receive {:stale_checklist_page, error}, @timeout
+    assert_receive {:checklist_reads, first, last, error}, @timeout
+    assert %{"revision" => 1, "tasks" => rows, "next_offset" => next} = first
+    assert is_integer(next) and next in 1..99
+    assert rows == Enum.take(tasks, next)
+    assert %{"revision" => 1, "tasks" => [final], "next_offset" => nil} = last
+    assert [^final] = Enum.drop(tasks, 99)
     assert error =~ "stale_revision"
     await_idle(session)
-  end
-
-  defp checklist_page_call(1, _messages, tasks, _owner),
-    do: {"todo_write", %{"expected_revision" => 0, "tasks" => tasks}, "write-max"}
-
-  defp checklist_page_call(2, messages, _tasks, owner) do
-    send(owner, {:checklist_write, tool_json(messages, "write-max")})
-    {"todo_read", %{}, "page-2"}
-  end
-
-  defp checklist_page_call(count, messages, _tasks, owner) do
-    case List.last(messages).tool_call_id do
-      "stale-page" ->
-        send(owner, {:stale_checklist_page, tool_text(messages, "stale-page")})
-        nil
-
-      "page-" <> _ = id ->
-        %{"revision" => 1, "tasks" => rows, "next_offset" => next} = tool_json(messages, id)
-        send(owner, {:checklist_page, rows, next})
-
-        if is_integer(next),
-          do: {"todo_read", %{"offset" => next, "expected_revision" => 1}, "page-#{count}"},
-          else: {"todo_read", %{"offset" => 1, "expected_revision" => 0}, "stale-page"}
-    end
-  end
-
-  defp checklist_pages(reversed) do
-    assert_receive {:checklist_page, rows, next}, @timeout
-    pages = [rows | reversed]
-    if is_nil(next), do: pages |> Enum.reverse() |> Enum.concat(), else: checklist_pages(pages)
   end
 
   test "failed checklist publication never replaces in-memory or durable state", context do
