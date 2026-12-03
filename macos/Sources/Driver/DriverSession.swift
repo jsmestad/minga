@@ -39,6 +39,7 @@ final class DriverSession {
     /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
     private var hoveredAreas: [NSTrackingArea] = []
     private weak var listedNativePanel: NSSavePanel?
+    private var listedNativeDirectory: URL?
     private var listedNativeControls: [DriverNativePanel.Control] = []
     private var targetReferences: [String: ListedTarget] = [:]
     private static let targetReferencePrefix = "target-ref:"
@@ -126,6 +127,14 @@ final class DriverSession {
             return try await sendDrag(drag)
         case .activate(let target):
             let control = try listedControl(target)
+            if control.navigatesPanel {
+                // A failed action may have moved the native panel. Require a fresh listing either way.
+                listedNativeControls.removeAll()
+                guard let panel = listedNativePanel, let directory = listedNativeDirectory,
+                      observedPanelDirectory(panel)?.standardizedFileURL == directory.standardizedFileURL else {
+                    throw DriverNativePanel.Failure.missing(target)
+                }
+            }
             let activation = try await Task.detached { try await DriverNativePanel.activate(control) }.value
             switch activation {
             case .pressed:
@@ -177,12 +186,14 @@ final class DriverSession {
                 let editorFrame = axFrame(window.frame, screenTop: screenTop)
                 let panelFrame = axFrame(panel.frame, screenTop: screenTop)
                 let isOpen = panel is NSOpenPanel
+                let directory = observedPanelDirectory(panel)
                 do {
                     let native = try await Task.detached {
-                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen)
+                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen, directory: directory)
                     }.value
                     if nativePanel(in: window) === panel {
                         listedNativePanel = panel
+                        listedNativeDirectory = directory
                         listedNativeControls = native.controls
                         reply["nativeWarning"] = native.fileWarning
                         reply["nativeTargets"] = native.controls.map { control in

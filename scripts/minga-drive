@@ -857,7 +857,7 @@ def mcp_tools():
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
-        tool("activate", "Activate a native file-panel button, folder, disclosure, or view option by its exact name from list_targets.nativeTargets. Re-list after navigating to a folder or changing what the panel shows.", {
+        tool("activate", "Activate a native file-panel control by its exact name from list_targets.nativeTargets. Use Next page or Previous page to reach hidden files in List view, or Parent folder to go up. Re-list after navigating.", {
             **INSTANCE_SCHEMA,
             "target": {"type": "string", "description": "Exact native control name returned by list_targets."},
             **SETTLE_SCHEMA,
