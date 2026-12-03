@@ -2790,16 +2790,20 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   describe "tool-call timeout scope" do
-    test "a hung read expires while an approved sibling still gets its own execution timeout", %{
+    test "a hung read expires while an approved sibling completes independently", %{
       tmp_dir: dir
     } do
       test_pid = self()
       gate = make_ref()
-      tool_timeout = 1_000
+      tool_timeout = 200
+      held_started = make_ref()
 
       tools = [
         declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
-        declared_tool("held_read", :read_only, fn _args -> {:ok, "held"} end)
+        declared_tool("held_read", :read_only, fn _args ->
+          send(test_pid, {held_started, :ran})
+          {:ok, "held"}
+        end)
       ]
 
       {:ok, pid} =
@@ -2819,13 +2823,11 @@ defmodule MingaAgent.Providers.NativeTest do
                       %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
                      2_000
 
-      # The hung sibling must expire independently, and the approved read must remain pending
-      # for at least a full execution budget measured from its own approval request.
-      Process.send_after(self(), {gate, :approval_held_past_tool_deadline}, tool_timeout + 1)
-      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
-      assert_receive {^gate, :approval_held_past_tool_deadline}
-
       send(held, {:tool_approval_response, "tc_held_read", :approve})
+      assert_receive {^held_started, :ran}, 2_000
+
+      # The hung sibling must expire without cancelling the approved sibling's result.
+      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
       events = collect_run_events()
 
       assert Enum.any?(
@@ -2835,6 +2837,47 @@ defmodule MingaAgent.Providers.NativeTest do
 
       refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
       assert Enum.any?(events, &match?(%Event.Error{}, &1))
+    end
+
+    test "a read held for Session approval does not spend its tool-call timeout waiting", %{
+      tmp_dir: dir
+    } do
+      test_pid = self()
+      approval = make_ref()
+      tool_timeout = 200
+
+      reader =
+        declared_tool("approved_read", :read_only, fn _args ->
+          send(test_pid, {approval, :executed})
+          {:ok, "read"}
+        end)
+
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          llm_client: tool_call_batch_client(["approved_read"]),
+          tools: [reader],
+          approval_tools: ["approved_read"],
+          config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
+        )
+
+      assert :ok = send_prompt(pid, "Read with approval")
+
+      assert_receive {:agent_provider_event,
+                      %Event.ToolApproval{tool_call_id: "tc_approved_read", reply_to: worker}},
+                     2_000
+
+      Process.send_after(self(), {approval, :past_deadline}, tool_timeout + 1)
+      assert_receive {^approval, :past_deadline}, 2_000
+      send(worker, {:tool_approval_response, "tc_approved_read", :approve})
+
+      assert_receive {^approval, :executed}, 2_000
+      events = collect_run_events()
+
+      assert Enum.any?(
+               events,
+               &match?(%Event.ToolEnd{name: "approved_read", is_error: false, result: "read"}, &1)
+             )
     end
 
     test "a sequential call runs past the tool-call timeout until it finishes", %{tmp_dir: dir} do
