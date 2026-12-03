@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 74
+  def protocol_version, do: 75
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -286,6 +286,8 @@ defmodule Minga.Protocol.Opcodes do
   def gui_diagnostics_drawer, do: 0xB3
   @spec gui_output_drawer() :: non_neg_integer()
   def gui_output_drawer, do: 0xB4
+  @spec gui_quickfix_drawer() :: non_neg_integer()
+  def gui_quickfix_drawer, do: 0xB5
 
 
   # GUI action sub-opcodes (Frontend to BEAM)
@@ -457,5 +459,7 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_diagnostics_drawer_action, do: 0x7B
   @spec gui_action_output_drawer_action() :: non_neg_integer()
   def gui_action_output_drawer_action, do: 0x7C
+  @spec gui_action_quickfix_drawer_action() :: non_neg_integer()
+  def gui_action_quickfix_drawer_action, do: 0x7D
 
 end

@@ -121,6 +121,13 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
+    public static func outbound(_ action: QuickfixDrawerView.Action) -> OutboundAction {
+        switch action {
+        case .close(let offer): .quickfixDrawerAction(offer: offer, kind: 0, row: 0)
+        case .visit(let offer, let row): .quickfixDrawerAction(offer: offer, kind: 1, row: row)
+        }
+    }
+
     private static func diagnosticsRemedyKind(_ action: Wire.DiagnosticRecovery) -> UInt8 {
         switch action {
         case .check: 2

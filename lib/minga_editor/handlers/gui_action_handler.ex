@@ -184,6 +184,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
     do: DiagnosticsDrawerWorkflow.click(state, offer, action)
 
+  defp dispatch_action(state, {:quickfix_drawer_action, offer, action}),
+    do: MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow.click(state, offer, action)
+
   defp dispatch_action(state, {:output_drawer_action, offer, stream, action}),
     do: OutputDrawerWorkflow.click(state, offer, stream, action)
 

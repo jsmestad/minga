@@ -79,6 +79,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xB2 | gui_file_location_action | macOS-only effect, outside frame transactions. Reveals a path in Finder or opens a directory in Terminal after validating the exact file-tree offer. |
 | 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
 | 0xB4 | gui_output_drawer | Messages or Warnings with matching retained rows and an exact source action. |
+| 0xB5 | gui_quickfix_drawer | The shared quickfix list in the `*quickfix*` drawer: its rows, highlight and current entry. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -616,6 +617,16 @@ The `len32` packet carries `offer`, `stream_instance`, keyboard focus, title, le
 Focus surface 18 uses the editor responder. Placement ID 12 identifies the output drawer in the terminal grid. Every pointer action includes the displayed offer and stream. A source action adds the row ID. The editor checks that the row still belongs to the offered view and resolves its own source. If the row expired, nothing opens. The generic bottom-panel opcode and its dismiss/resize actions are retired.
 
 The `output_drawer_action` GUI action (0x7C) starts with `offer(u64) + stream_instance(u32) + kind(u8)`. Close (0), reset filters (5), follow latest (7), open query (10), open level chooser (11), and open subsystem chooser (12) have no payload. Visit (1) and select (9) carry a row ID (`u32`). Scroll away (6) carries the first visible row ID and a positive scroll sequence (`u32` each). Observe viewport (13) carries the first visible row ID and the committed resume generation (`u32` each); it never changes follow state. Toggle level (2) and toggle subsystem (3) carry a zero-based index (`u8`). Set query (4) carries a `string16`. Resize (8) carries a height percentage (`u8`, 10 to 60).
+
+### 0xB5 `gui_quickfix_drawer`
+
+The quickfix drawer shows the editor's shared quickfix list, which `⌃Q` in a picker, **Send to quickfix** on result rows and `:Minga review` fill. The offer is the identity of one published list. A producer that replaces the list sends a new offer; stepping with `]q` / `[q`, moving the highlight, or a change of keyboard focus only updates metadata. The drawer stays on screen after a jump, without the keyboard, so its rows keep answering clicks.
+
+The command is `len32` framed. Its payload is `offer(u64) + focused(u8) + selected_id(u32) + current_id(u32) + title(string16) + hints + replace_rows(u8) + rows`. An offer of zero hides the drawer. Rows carry no ID: a row's ID is its index plus one, and a selected or current ID of zero means none. The title names the count and the source ("Quickfix 4 · from :Minga review").
+
+With `replace_rows = 1`, install all rows for the named offer. A keyframe always replaces them. With `replace_rows = 0`, the array is empty and the frontend keeps only the rows it already has for the same offer. The array carries a `u32` count. Each row is `location(string16) + text(string32)`: the location as `path:line`, relative to the project when it is inside it, and the text found there, which may be empty.
+
+Focus surface 19 uses the editor responder. The terminal placement has surface ID 30. The `quickfix_drawer_action` GUI action (0x7D) carries `offer(u64) + kind(u8) + row(u32)`. Kind 0 closes the drawer and 1 visits the row with that ID; only a visit carries a nonzero row. The BEAM ignores an action whose offer is no longer the current list, so a click on a replaced list never visits another entry. Closing the drawer never clears the list.
 
 ### 0xAC: gui_tasks_drawer
 

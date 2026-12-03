@@ -50,6 +50,7 @@ defmodule Minga.Protocol.GoldenFields do
     "GuiPickerModePrefix" => [{"text", "Text", :string}],
     "GuiPickerPreviewHeader" => [{"visible", "Visible", :scalar}, {"kind", "Kind", :scalar}, {"title", "Title", :string}],
     "GuiPickerQuery" => [{"text", "Text", :string}, {"generation", "Generation", :scalar}, {"acknowledged_edit_seq", "AcknowledgedEditSeq", :scalar}],
+    "GuiQuickfixDrawerFields" => [{"offer", "Offer", :scalar}, {"focused", "Focused", :scalar}, {"selected_id", "SelectedID", :scalar}, {"current_id", "CurrentID", :scalar}, {"title", "Title", :string}, {"hints", "Hints", {:array, {:struct, [{"key", "Key", :string}, {"label", "Label", :string}]}}}, {"replace_rows", "ReplaceRows", :scalar}, {"rows", "Rows", {:array, {:struct, [{"location", "Location", :string}, {"text", "Text", :string}]}}}],
     "GuiSearchStateFields" => [{"active", "Active", :scalar}, {"match_count", "MatchCount", :scalar}, {"current_index", "CurrentIndex", :scalar}, {"flags", "Flags", :scalar}, {"query", "Query", :string}, {"session_id", "SessionID", :scalar}, {"acknowledged_edit_seq", "AcknowledgedEditSeq", :scalar}, {"status", "Status", :scalar}],
     "GuiSidebarsFields" => [{"visible", "Visible", :scalar}, {"sidebar_count", "SidebarCount", :scalar}],
     "GuiSignatureHelpFields" => [{"visible", "Visible", :scalar}],

@@ -16,6 +16,7 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.CursorAnimationEncoder
   alias Minga.Frontend.Adapter.GUI.EditTimelineEncoder
   alias Minga.Frontend.Adapter.GUI.DiagnosticsDrawerEncoder
+  alias Minga.Frontend.Adapter.GUI.QuickfixDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.TasksDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.EmptyStateEncoder
   alias Minga.Frontend.Adapter.GUI.EncodedFrame
@@ -76,6 +77,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:edit_timeline, EditTimelineEncoder},
     {:tasks_drawer, TasksDrawerEncoder},
     {:diagnostics_drawer, DiagnosticsDrawerEncoder},
+    {:quickfix_drawer, QuickfixDrawerEncoder},
     {:extension_overlay, ExtensionOverlayEncoder},
     {:extension_panel, ExtensionPanelEncoder},
     {:hover_popup, HoverPopupEncoder},

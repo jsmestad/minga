@@ -43,6 +43,7 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.TaskReview
   alias MingaEditor.Input.TasksDrawer
   alias MingaEditor.Input.DiagnosticsDrawer
+  alias MingaEditor.Input.QuickfixDrawer
   alias MingaEditor.Input.ToolApproval
   alias MingaEditor.Input.WhichKey
 
@@ -66,6 +67,7 @@ defmodule MingaEditor.Input do
     # The drawer answers the task it selects, so it runs ahead of the conversation's approval keys.
     {TasksDrawer, 15},
     {DiagnosticsDrawer, 15},
+    {QuickfixDrawer, 15},
     {OutputDrawer, 15},
     {SubagentPeek, 16},
     {TaskReview, 17},

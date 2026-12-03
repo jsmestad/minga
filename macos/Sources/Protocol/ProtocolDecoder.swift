@@ -119,6 +119,7 @@ enum RenderCommand: Sendable {
     case guiTasksDrawer(Wire.TasksDrawer)
     case guiDiagnosticsDrawer(Wire.DiagnosticsDrawer)
     case guiOutputDrawer(Wire.OutputDrawer)
+    case guiQuickfixDrawer(Wire.QuickfixDrawer)
     /// Resident agent-chat transcript stream (0x86, #2654). `mode` is 0=full_replace, 1=append.
     /// `truncated` marks older messages sitting outside the resident byte-cap window. On append,
     /// `trimFront` messages are first evicted from the store front, then over the remainder
@@ -3001,7 +3002,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         }
         let start = rest + 2
         let surface = data[start + 1]
-        guard data[start] <= 3, surface <= Wire.FocusOwner.outputSurface,
+        guard data[start] <= 3, surface <= Wire.FocusOwner.quickfixSurface,
               surface < Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
             throw ProtocolDecodeError.malformed
         }
@@ -3168,6 +3169,29 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             replaceRows: fields.replaceRows != 0, rows: rows
         )
         return (.guiDiagnosticsDrawer(drawer), 5 + payloadLength)
+
+    case .guiQuickfixDrawer:
+        guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }
+        let payloadLength = Int(try readU32(data, rest))
+        let start = rest + 4
+        let end = start + payloadLength
+        guard end <= data.count else { throw ProtocolDecodeError.malformed }
+        let (fields, next) = try GeneratedProtocol.decodeGuiQuickfixDrawerFields(data, start, end)
+        guard next == end, fields.replaceRows <= 1,
+              fields.replaceRows != 0 || fields.rows.isEmpty else {
+            throw ProtocolDecodeError.malformed
+        }
+        try FrameDecodeAccounting.reserve(.arrayEntries, fields.rows.count)
+        let rows = fields.rows.enumerated().map { index, row in
+            Wire.QuickfixDrawerRow(id: UInt32(index + 1), location: row.location, text: row.text)
+        }
+        let drawer = Wire.QuickfixDrawer(
+            offer: fields.offer, focused: fields.focused != 0, selectedID: fields.selectedID,
+            currentID: fields.currentID, title: fields.title,
+            hints: fields.hints.map { Wire.TasksDrawer.Hint(key: $0.key, label: $0.label) },
+            replaceRows: fields.replaceRows != 0, rows: rows
+        )
+        return (.guiQuickfixDrawer(drawer), 5 + payloadLength)
 
     case .guiOutputDrawer:
         var header = try ByteCursor(data, range: rest..<data.endIndex)

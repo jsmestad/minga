@@ -39,7 +39,7 @@ extension GUIFrameImpact {
 
         case .guiFileTree, .guiFileTreeSelection, .guiObservatory,
              .guiGitStatus, .guiWorkspaces,
-             .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer,
+             .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer, .guiQuickfixDrawer,
              .guiMinibuffer, .guiSearchState, .guiSidebars:
             return .shell
 
@@ -624,7 +624,7 @@ struct PreparedFrameTransactionBuilder {
                 trimFront: Int(trimFront), baseCount: Int(baseCount), messages: messages, child: true
             )
 
-        case .guiOutputDrawer, .guiExtensionRuntime, .guiDiagnosticsDrawer:
+        case .guiOutputDrawer, .guiExtensionRuntime, .guiDiagnosticsDrawer, .guiQuickfixDrawer:
             // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
@@ -1170,6 +1170,7 @@ private extension RenderCommand {
         case .guiActMenu: 72
         case .guiFileLocationAction: 73
         case .guiDiagnosticsDrawer: 74
+        case .guiQuickfixDrawer: 75
         }
     }
 }

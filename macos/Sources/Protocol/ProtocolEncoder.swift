@@ -201,6 +201,11 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
                 return .invalidPayload("Diagnostics actions need a displayed offer and visits need a row")
             }
             return nil
+        case .quickfixDrawerAction(let offer, let kind, let row):
+            guard offer != 0, kind <= 1, (kind == 1) == (row != 0) else {
+                return .invalidPayload("Quickfix actions need a displayed list and visits need a row")
+            }
+            return nil
         case .outputDrawerAction(let offer, let stream, let intent):
             guard offer != 0, stream != 0 else {
                 return .invalidPayload("Output actions need a displayed offer and stream")
@@ -413,6 +418,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .tasksDrawerAction(let rowID, let action): encodeTasksDrawerAction(rowID: rowID, action: action)
         case .diagnosticsDrawerAction(let offer, let kind, let row):
             encodeDiagnosticsDrawerAction(offer: offer, kind: kind, row: row)
+        case .quickfixDrawerAction(let offer, let kind, let row):
+            encodeQuickfixDrawerAction(offer: offer, kind: kind, row: row)
         case .outputDrawerAction(let offer, let stream, let intent):
             encodeOutputDrawerAction(offer: offer, streamInstance: stream, intent: intent)
         case .agentNotificationOpen(let alert): encodeAgentNotificationOpen(alert: alert)
@@ -953,6 +960,16 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         writeU64(&buf, 2, offer)
         buf[10] = kind
         writeU64(&buf, 11, row)
+        writeFrame(buf)
+    }
+
+    private func encodeQuickfixDrawerAction(offer: UInt64, kind: UInt8, row: UInt32) {
+        var buf = Data(count: 15)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_QUICKFIX_DRAWER_ACTION
+        writeU64(&buf, 2, offer)
+        buf[10] = kind
+        writeU32(&buf, 11, row)
         writeFrame(buf)
     }
 

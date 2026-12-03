@@ -925,6 +925,14 @@ public struct ContentView<EditorSurface: View>: View {
                 )
             }
 
+            if input.quickfixDrawerState.drawer.offer != 0 {
+                QuickfixDrawerView(
+                    state: input.quickfixDrawerState,
+                    sendAction: translatedAction(FrontendActionComposition.outbound),
+                    availableHeight: rightPaneHeight
+                )
+            }
+
             if input.outputDrawerState.presentation != nil {
                 OutputDrawerView(
                     state: input.outputDrawerState,

@@ -69,6 +69,7 @@ defmodule MingaEditor.Layout do
           edit_timeline: rect() | nil,
           tasks_drawer: rect() | nil,
           diagnostics_drawer: rect() | nil,
+          quickfix_drawer: rect() | nil,
           output_drawer: rect() | nil,
           minibuffer: rect()
         }
@@ -87,6 +88,7 @@ defmodule MingaEditor.Layout do
     edit_timeline: nil,
     tasks_drawer: nil,
     diagnostics_drawer: nil,
+    quickfix_drawer: nil,
     output_drawer: nil
   ]
 

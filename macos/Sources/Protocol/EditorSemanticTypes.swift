@@ -299,6 +299,9 @@ public extension Wire.FocusOwner {
     static let outputSurface: UInt8 = 18
     var ownsOutputDrawer: Bool { surface == Self.outputSurface }
 
+    /// The quickfix drawer routes its keys through the editor view, like Diagnostics.
+    static let quickfixSurface: UInt8 = 19
+
     /// An unfocused hover leaves keyboard ownership in the editor. A focused hover still routes through the editor view.
     var retainsNativeHoverSelection: Bool { responderKind == .editorView && (surface == 0 || surface == 12) }
 }

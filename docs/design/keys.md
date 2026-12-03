@@ -294,6 +294,7 @@ When nothing matches, the picker says so and offers its next steps as rows in th
 
 | Keys | Action |
 |---|---|
+| `j` / `k` | Move the highlight |
 | `↩` | Jump to the item; the drawer stays open |
 | `]q` / `[q` | Next / previous item, also after the drawer closes |
 | `:cdo` / `:cfdo` | Run a command on every item or file (hints in which-key) |
