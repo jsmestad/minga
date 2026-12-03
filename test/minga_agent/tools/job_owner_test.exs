@@ -52,9 +52,21 @@ defmodule MingaAgent.Tools.JobOwnerTest do
     end
 
     test "a timeout settles as timeout without an exit code", %{owner: owner} do
-      record = record("job-1", "sleep 30", timeout_secs: 1)
+      timeout_secs = 15
+      record = record("job-1", "printf 'started'; sleep 30", timeout_secs: timeout_secs)
+      offset = :atomics.new(1, signed: false)
 
-      assert {:error, {:incomplete, :timeout, _output}} = JobOwner.start_foreground(owner, record)
+      opts = [
+        monotonic_ms: fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end,
+        on_output: fn
+          "started" -> :atomics.put(offset, 1, timeout_secs * 1_000)
+          _chunk -> :ok
+        end
+      ]
+
+      assert {:error, {:incomplete, :timeout, "started"}} =
+               JobOwner.start_foreground(owner, record, opts)
+
       assert_received {:job_settled, "job-1", @epoch, :timeout, nil, _output}
     end
 

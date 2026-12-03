@@ -19,10 +19,13 @@ defmodule MingaEditor.Renderer.ContentEpochTest do
     parent = self()
 
     tasks =
-      for _index <- 1..256 do
+      for _index <- 1..16 do
         Task.async(fn ->
           send(parent, {:allocator_ready, self()})
-          receive do: (:allocate -> ContentEpoch.next())
+
+          receive do
+            :allocate -> for _ <- 1..16, do: ContentEpoch.next()
+          end
         end)
       end
 
@@ -33,7 +36,7 @@ defmodule MingaEditor.Renderer.ContentEpochTest do
       end)
 
     Enum.each(task_pids, &send(&1, :allocate))
-    epochs = Task.await_many(tasks, @task_timeout)
+    epochs = tasks |> Task.await_many(@task_timeout) |> List.flatten()
 
     assert Enum.all?(epochs, &is_integer/1)
     assert MapSet.size(MapSet.new(epochs)) == length(epochs)

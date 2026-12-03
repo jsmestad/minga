@@ -310,8 +310,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert Task.await(late) == {:minga_highlight, {:parser_unavailable, 0}}
 
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 400
-      refute Manager.available?(server)
+      assert_waits_for_manual_restart(server)
 
       assert :ok = Manager.restart(server)
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
@@ -323,10 +322,10 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert Manager.restart(server) == {:error, :binary_not_found}
       assert_receive {:minga_highlight, {:parser_unavailable, 0}}
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 400
+      assert_waits_for_manual_restart(server)
     end
 
-    test "a restart that finds it gone schedules no retry", ctx do
+    test "a restart that finds it gone does not retry after the executable comes back", ctx do
       path = Path.join(ctx.tmp_dir, "minga-parser")
       File.cp!(System.find_executable("cat"), path)
       server = start_manager(ctx, parser_path: path)
@@ -340,13 +339,21 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       refute Manager.available?(server)
 
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 600
-      refute_received {:minga_highlight, {:parser_unavailable, _index}}
+      assert_waits_for_manual_restart(server)
 
       assert :ok = Manager.restart(server)
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
       assert {_token, :full} = await_snapshot(a)
     end
+  end
+
+  defp assert_waits_for_manual_restart(server) do
+    # Deliver the automatic backoff tick after restoring the executable.
+    # Whether it was missing at startup or on restart, only a manual restart can revive it.
+    send(server, :restart_parser)
+    refute Manager.available?(server)
+    refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
+    refute_received {:minga_highlight, {:parser_unavailable, _index}}
   end
 
   describe "a parser that stops answering" do

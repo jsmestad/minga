@@ -9,8 +9,8 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
   alias MingaAgent.Providers.Native
   alias ReqLLM.Message.ContentPart
 
-  @moduletag :tmp_dir
   @moduletag :heavy
+  @receive_timeout 10_000
 
   describe "init, context, and thinking level" do
     test "has no folder, and never the process working directory, when no project is active" do
@@ -34,14 +34,11 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
   end
 
   describe "send_prompt with tool calls" do
-    test "tracks an atomic edit batch as a file change through fork routing for an open buffer",
-         %{
-           tmp_dir: dir
-         } do
+    test "tracks an atomic edit batch as a file change through fork routing for an open buffer" do
+      dir = Minga.Test.TempDir.create!()
       path = Path.join(dir, "patch-me.txt")
-      absolute_path = path
-      File.write!(absolute_path, "one\ntwo\n")
-      buffer = start_supervised!({BufferProcess, file_path: absolute_path})
+      File.write!(path, "one\ntwo\n")
+      buffer = start_supervised!({BufferProcess, file_path: path})
 
       :ok =
         Minga.Config.Advice.register(:around, :edit_file, fn inner, state ->
@@ -68,7 +65,7 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
                     Minga.Buffer.FileMutation.revision(
                       "one\ntwo\n",
                       nil,
-                      {:project_view, absolute_path}
+                      {:project_view, path}
                     ),
                   "edits" => [%{"old_text" => "two", "new_text" => "TWO"}]
                 },
@@ -100,22 +97,28 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
         )
 
       assert :ok = send_prompt(pid, "Patch the file")
-      events = collect_run_events()
 
-      assert Enum.any?(events, &match?(%Event.ToolStart{name: "edit_file"}, &1))
-      assert Enum.any?(events, &match?(%Event.ToolEnd{name: "edit_file", is_error: false}, &1))
+      assert_receive {:agent_provider_event, %Event.ToolStart{name: "edit_file"}},
+                     @receive_timeout
 
-      file_changed = Enum.find(events, &match?(%Event.ToolFileChanged{}, &1))
-      assert file_changed != nil
-      assert file_changed.path == absolute_path
+      assert_receive {:agent_provider_event, %Event.ToolEnd{name: "edit_file", is_error: false}},
+                     @receive_timeout
+
+      assert_receive {:agent_provider_event, %Event.ToolFileChanged{} = file_changed},
+                     @receive_timeout
+
+      assert file_changed.path == path
       assert file_changed.before_content == "one\ntwo\n"
       assert file_changed.after_content == "one\nTWO\n"
-      assert_receive {:edit_round, %ReqLLM.Message{content: [%ContentPart{text: outbound_text}]}}
+
+      assert_receive {:edit_round, %ReqLLM.Message{content: [%ContentPart{text: outbound_text}]}},
+                     @receive_timeout
+
       assert outbound_text =~ "advised:"
       refute outbound_text =~ "two"
       refute outbound_text =~ "TWO"
       assert BufferProcess.content(buffer) == "one\ntwo\n"
-      assert File.read!(absolute_path) == "one\ntwo\n"
+      assert File.read!(path) == "one\ntwo\n"
     end
   end
 end

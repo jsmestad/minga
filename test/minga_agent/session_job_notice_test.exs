@@ -35,10 +35,8 @@ defmodule MingaAgent.SessionJobNoticeTest do
   end
 
   describe "during an active turn" do
-    @describetag :tmp_dir
-
-    test "a job that ends mid-turn enters the next model call once", %{tmp_dir: dir} do
-      session = start_native_session(dir)
+    test "a job that ends mid-turn enters the next model call once" do
+      session = start_native_session(Minga.Test.TempDir.create!())
       assert :ok = Session.set_tool_trust(session, "read_file", :session)
       assert :ok = Session.send_prompt(session, "read test.txt")
 
@@ -58,14 +56,13 @@ defmodule MingaAgent.SessionJobNoticeTest do
 
       # The turn ends with the notice already delivered, so no host request follows.
       await_idle(session)
-      refute_receive {:model_call, 2, _worker, _messages}, 200
+      refute_received {:model_call, 2, _worker, _messages}
       assert notice_entries(session) == 1
       refute Enum.any?(Session.messages(session), &match?({:user, "Host notice" <> _}, &1))
     end
 
-    test "a notice is held while an approval is outstanding and delivered after it resolves",
-         %{tmp_dir: dir} do
-      session = start_native_session(dir, approval: :all)
+    test "a notice is held while an approval is outstanding and delivered after it resolves" do
+      session = start_native_session(Minga.Test.TempDir.create!(), approval: :all)
       assert :ok = Session.send_prompt(session, "read test.txt")
       assert_receive {:model_call, 0, worker, _first}, @durable_timeout
       send(worker, :proceed)
@@ -84,7 +81,7 @@ defmodule MingaAgent.SessionJobNoticeTest do
       assert job_id == record.id
       send(worker, :proceed)
       await_idle(session)
-      refute_receive {:model_call, 2, _worker, _messages}, 200
+      refute_received {:model_call, 2, _worker, _messages}
     end
 
     test "jobs that end before one boundary arrive as one batched message" do
@@ -127,7 +124,7 @@ defmodule MingaAgent.SessionJobNoticeTest do
       refute Enum.any?(messages, &(elem(&1, 0) == :user))
       assert notice_entries(session) == 1
       assert {:ok, %Record{notice: :delivered}} = Session.job(session, record.id)
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
     end
 
     test "a failed turn holds the notice until the next turn ends" do
@@ -140,7 +137,7 @@ defmodule MingaAgent.SessionJobNoticeTest do
 
       record = run_background(session, "make build")
       await_notice(session, record.id, :pending)
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
 
       assert :ok = Session.send_prompt(session, "try again")
       assert_receive {:continuation_request, retry}, @event_timeout
@@ -167,13 +164,13 @@ defmodule MingaAgent.SessionJobNoticeTest do
       record = run_background(session, "make build")
       await_notice(session, record.id, :pending)
 
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
       assert Session.status(session) == :stopped
       assert Session.get_queued_messages(session) == {[], ["then test it"]}
     end
 
-    @tag :tmp_dir
-    test "a delivered notice is not delivered again after save and load", %{tmp_dir: dir} do
+    test "a delivered notice is not delivered again after save and load" do
+      dir = Minga.Test.TempDir.create!()
       runtime = start_artifact_runtime(Path.join(dir, "artifacts"))
       first = start_persistent_session(dir, runtime)
       id = Session.session_id(first)
@@ -187,15 +184,15 @@ defmodule MingaAgent.SessionJobNoticeTest do
       second = start_persistent_session(dir, runtime)
       assert :ok = Session.load_session(second, id)
       assert {:ok, %Record{notice: :delivered}} = Session.job(second, record.id)
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
 
       assert :ok = Session.send_prompt(second, "what happened?")
       assert_receive {:continuation_request, next}, @event_timeout
       assert Enum.count(next.messages, &JobNotice.notice?/1) == 1
     end
 
-    @tag :tmp_dir
-    test "delivery is saved with the host request before the turn ends", %{tmp_dir: dir} do
+    test "delivery is saved with the host request before the turn ends" do
+      dir = Minga.Test.TempDir.create!()
       runtime = start_artifact_runtime(Path.join(dir, "artifacts"))
       first = start_persistent_session(dir, runtime)
       id = Session.session_id(first)
@@ -208,21 +205,24 @@ defmodule MingaAgent.SessionJobNoticeTest do
       second = start_persistent_session(dir, runtime)
       assert :ok = Session.load_session(second, id)
       assert {:ok, %Record{notice: :delivered}} = Session.job(second, record.id)
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
 
       assert :ok = Session.send_prompt(second, "what happened?")
       assert_receive {:continuation_request, next}, @event_timeout
       assert Enum.count(next.messages, &JobNotice.notice?/1) == 1
     end
 
-    @tag :tmp_dir
-    test "a job interrupted by restart wakes the agent when the session loads, once",
-         %{tmp_dir: dir} do
+    test "a job interrupted by restart wakes the agent when the session loads, once" do
+      dir = Minga.Test.TempDir.create!()
       runtime = start_artifact_runtime(Path.join(dir, "artifacts"))
       first = start_persistent_session(dir, runtime)
       id = Session.session_id(first)
       record = run_background(first, "block")
-      assert eventually(fn -> saved_status(dir, runtime, id, record.id) == :running end)
+
+      # Flush the real debounced save before reading its record, without contending for its lock.
+      send(first, :save_session)
+      assert {:ok, %Record{status: :running}} = Session.job(first, record.id)
+      assert saved_status(dir, runtime, id, record.id) == :running
       stop_session(first)
 
       second = start_persistent_session(dir, runtime)
@@ -239,7 +239,7 @@ defmodule MingaAgent.SessionJobNoticeTest do
       third = start_persistent_session(dir, runtime)
       assert :ok = Session.load_session(third, id)
       assert {:ok, %Record{notice: :delivered}} = Session.job(third, record.id)
-      refute_receive {:continuation_request, _request}, 200
+      refute_received {:continuation_request, _request}
     end
 
     test "a refused notice request reports the failure and keeps the notices pending" do
@@ -249,7 +249,8 @@ defmodule MingaAgent.SessionJobNoticeTest do
       expected =
         "Could not deliver background job results to the agent: :offline. They will be retried at the next turn boundary."
 
-      assert eventually(fn -> {:system, expected, :error} in Session.messages(session) end)
+      assert_receive {:agent_event, ^session, {:error, ^expected}}, @event_timeout
+      assert {:system, expected, :error} in Session.messages(session)
       assert Session.status(session) == :error
       assert {:ok, %Record{notice: :pending}} = Session.job(session, record.id)
       assert notice_entries(session) == 0
@@ -300,6 +301,8 @@ defmodule MingaAgent.SessionJobNoticeTest do
   end
 
   defp run_background(session, command) do
+    :ok = :sys.install(session, {:job_settlement, &observe_job_settlement/3, self()})
+
     spec = %{command: command, cwd: "/tmp", background?: true, timeout_secs: 30}
     {:ok, record, owner} = Session.admit_job(session, spec)
     assert :ok = JobOwner.start_background(owner, record, process_backend: InstantBackend)
@@ -409,6 +412,8 @@ defmodule MingaAgent.SessionJobNoticeTest do
 
   defp await_idle(session) do
     assert_receive {:agent_event, ^session, {:status_changed, :idle}}, @durable_timeout
+    # The idle event precedes the same callback's decision to wake for any pending notices.
+    assert Session.status(session) == :idle
   end
 
   defp notice_entries(session) do
@@ -419,9 +424,8 @@ defmodule MingaAgent.SessionJobNoticeTest do
   end
 
   defp await_notice(session, job_id, expected) do
-    assert eventually(fn ->
-             match?({:ok, %Record{notice: ^expected}}, Session.job(session, job_id))
-           end)
+    assert_receive {:job_settling, ^session, ^job_id}, @event_timeout
+    assert {:ok, %Record{notice: ^expected}} = Session.job(session, job_id)
   end
 
   defp stop_session(session) do
@@ -449,17 +453,12 @@ defmodule MingaAgent.SessionJobNoticeTest do
     runtime
   end
 
-  # Job reports come from the JobOwner process, so poll the public query.
-  @spec eventually((-> boolean()), non_neg_integer()) :: boolean()
-  defp eventually(fun, attempts \\ 300)
-  defp eventually(_fun, 0), do: false
-
-  defp eventually(fun, attempts) do
-    if fun.() do
-      true
-    else
-      Process.sleep(10)
-      eventually(fun, attempts - 1)
-    end
+  # A pending notice is deliberately silent. Observe the real JobOwner report, then query the
+  # ledger so the assertion runs after the Session processes it.
+  defp observe_job_settlement(test_pid, {:in, {:job_settled, id, _epoch, _, _, _}}, _state) do
+    send(test_pid, {:job_settling, self(), id})
+    test_pid
   end
+
+  defp observe_job_settlement(test_pid, _event, _state), do: test_pid
 end

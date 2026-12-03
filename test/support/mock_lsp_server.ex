@@ -39,7 +39,7 @@ defmodule Minga.Test.MockLSPServer do
   @doc """
   Returns a ServerConfig struct suitable for `LSP.Client.start_link/1`.
 
-  Uses `elixir` as the command with the mock script as the argument.
+  Uses a small Elixir VM with the mock script as the argument.
   """
   @spec server_config([server_config_opt()]) :: Minga.LSP.ServerRegistry.server_config()
   def server_config(opts \\ []) do
@@ -63,7 +63,7 @@ defmodule Minga.Test.MockLSPServer do
     %Minga.LSP.ServerConfig{
       name: :mock_lsp,
       command: "elixir",
-      args: [script_path() | request_args],
+      args: ["--erl", "+S 2:2 +A 1", script_path() | request_args],
       settings: Keyword.get(opts, :settings, %{})
     }
   end

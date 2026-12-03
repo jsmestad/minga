@@ -1723,9 +1723,8 @@ defmodule MingaAgent.SessionPersistenceTest do
     end
   end
 
-  @tag :tmp_dir
-  test "loading a retained tool result uses the session's configured artifact runtime after restart",
-       %{tmp_dir: dir} do
+  test "loading a retained tool result uses the session's configured artifact runtime after restart" do
+    dir = Minga.Test.TempDir.create!()
     suffix = System.unique_integer([:positive])
 
     artifact_opts = [

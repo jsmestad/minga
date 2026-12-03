@@ -83,7 +83,16 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     # An edit that keeps the fatal text is not parsed, so the parser does not die on it again.
     flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, 0, "# still bad\n")
-    refute_receive {:minga_highlight, {:parser_crashed, _index, _buffers}}, 1_000
+
+    # Process the bad edit before round-tripping a fresh edit through the same parser.
+    :sys.get_state(bad)
+    :ok = Minga.Buffer.apply_edit(good_json, 0, 0, 0, 0, " ")
+    {_buffer_version, sequence} = Minga.Buffer.sync_revision(good_json)
+
+    assert {_generation, _version, ^sequence} =
+             Syntax.parse(await_records(good_json, sequence - 1))
+
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
 
     refute_received {:minga_event, :buffer_syntax_changed,
                      %Events.BufferSyntaxEvent{buffer: ^bad}}
@@ -168,12 +177,14 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
   end
 
   # The buffer's next publication with highlight records.
-  defp await_records(buffer) do
+  defp await_records(buffer, after_sequence \\ -1) do
     assert_receive {:minga_event, :buffer_syntax_changed,
                     %Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    5_000
 
-    if Syntax.has_records?(syntax), do: syntax, else: await_records(buffer)
+    if Syntax.has_records?(syntax) and elem(Syntax.parse(syntax), 2) > after_sequence,
+      do: syntax,
+      else: await_records(buffer, after_sequence)
   end
 
   # The buffer's publication of the syntax the parser turned off: settled, with no records.

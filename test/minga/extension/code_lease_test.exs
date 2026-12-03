@@ -1,5 +1,6 @@
 defmodule Minga.Extension.CodeLeaseTest do
-  use ExUnit.Case, async: true
+  # The path-source stop test starts real disposable BEAM OS processes.
+  use ExUnit.Case, async: false
 
   alias Minga.Command.Registry, as: CommandRegistry
   alias Minga.Extension.ArtifactAdmission
@@ -7,6 +8,9 @@ defmodule Minga.Extension.CodeLeaseTest do
   alias Minga.Extension.Registry, as: ExtRegistry
   alias Minga.Extension.Supervisor, as: ExtSupervisor
   alias Minga.Keymap.Active, as: KeymapActive
+  alias Minga.Test.ExtensionFixture
+
+  @moduletag timeout: 30_000
 
   @event_timeout 5_000
 
@@ -85,20 +89,9 @@ defmodule Minga.Extension.CodeLeaseTest do
 
   test "registered command callback holds a lease while executing", ctx do
     ext_ctx = start_extension_context()
-    callback_name = :"leased_command_callback_#{System.unique_integer([:positive])}"
-    # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-    Process.register(self(), callback_name)
 
-    on_exit(fn ->
-      try do
-        Process.unregister(callback_name)
-      rescue
-        ArgumentError -> :ok
-      end
-    end)
-
-    {path, cleanup} =
-      make_extension("LeasedCommand", """
+    module =
+      ExtensionFixture.resident!("""
       defmodule Minga.TestExtensions.LeasedCommand do
         use Minga.Extension
 
@@ -117,8 +110,8 @@ defmodule Minga.Extension.CodeLeaseTest do
         def init(_config), do: {:ok, %{}}
 
         @spec run(map()) :: map()
-        def run(state) do
-          send(Process.whereis(#{inspect(callback_name)}), {:callback_entered, self()})
+        def run(%{test_pid: test_pid} = state) do
+          send(test_pid, {:callback_entered, self()})
 
           receive do
             :continue -> state
@@ -127,13 +120,7 @@ defmodule Minga.Extension.CodeLeaseTest do
       end
       """)
 
-    on_exit(fn ->
-      cleanup.()
-      :code.purge(Minga.TestExtensions.LeasedCommand)
-      :code.delete(Minga.TestExtensions.LeasedCommand)
-    end)
-
-    :ok = ExtRegistry.register(ext_ctx.registry, :leased_command, path, [])
+    :ok = ExtRegistry.register_module(ext_ctx.registry, :leased_command, module, [])
     {:ok, entry} = ExtRegistry.get(ext_ctx.registry, :leased_command)
 
     assert {:ok, _pid} =
@@ -151,7 +138,8 @@ defmodule Minga.Extension.CodeLeaseTest do
     {:ok, running_entry} = ExtRegistry.get(ext_ctx.registry, :leased_command)
     {:ok, command} = CommandRegistry.lookup(ext_ctx.command_registry, :leased_command_run)
 
-    task = Task.async(fn -> command.execute.(%{}) end)
+    state = %{test_pid: self()}
+    task = Task.async(fn -> command.execute.(state) end)
     assert_receive {:callback_entered, callback_pid}, 5_000
     assert_eventually_lease_count(running_entry.module, ctx.code_lease, 1, 20)
 
@@ -174,8 +162,7 @@ defmodule Minga.Extension.CodeLeaseTest do
     callback_module = running_entry.module
 
     assert {:extension_callback, {:extension, :leased_command}, ^callback_module, :run,
-            {:ok, %{}}} =
-             Task.await(task)
+            {:ok, ^state}} = Task.await(task)
 
     assert :ok = Task.await(stop_task)
     assert Code.ensure_loaded?(running_entry.module)

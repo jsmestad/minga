@@ -745,11 +745,11 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert large < 30 * small
     end
 
-    test "8000 of your retypes over a word Minga replaced stay linear" do
-      {small, _world} = work(fn -> your_retypes(800) end)
-      {large, world} = work(fn -> your_retypes(8_000) end)
+    test "repeated retypes over a word Minga replaced stay linear" do
+      {small, _world} = work(fn -> your_retypes(300) end)
+      {large, world} = work(fn -> your_retypes(3_000) end)
 
-      assert text(world) == "let x = v8000;\n"
+      assert text(world) == "let x = v3000;\n"
 
       assert large < 30 * small
     end

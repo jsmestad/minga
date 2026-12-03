@@ -1,6 +1,8 @@
-# This module launches shell commands and Git in isolated temporary repositories.
 defmodule Minga.DoneGateTest do
+  # System.cmd launches shell commands and Git in isolated temporary repositories.
   use ExUnit.Case, async: false
+
+  alias Minga.Test.TempDir
 
   @moduletag :heavy
   @moduletag timeout: 30_000
@@ -15,12 +17,22 @@ defmodule Minga.DoneGateTest do
     {"CREDO_CHANGED_BASE_REF", "main"}
   ]
 
-  setup do
-    dir = Path.join(System.tmp_dir!(), "minga-done-#{System.unique_integer([:positive])}")
+  setup_all do
+    {root, 0} = System.cmd("pwd", ["-P"], cd: TempDir.create!())
+    root = String.trim(root)
+    template = Path.join(root, "template")
+    build_fixture!(template)
+    {:ok, root: root, template: template}
+  end
+
+  setup %{root: root, template: template} do
+    dir = Path.join(root, "test-#{System.unique_integer([:positive])}")
+    File.cp_r!(template, dir)
+    {:ok, dir: dir, env: [{"PATH", Path.join(dir, "bin")}]}
+  end
+
+  defp build_fixture!(dir) do
     File.mkdir_p!(Path.join(dir, "scripts/lib"))
-    {canonical_dir, 0} = System.cmd("pwd", ["-P"], cd: dir)
-    dir = String.trim(canonical_dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
 
     for path <- [
           "scripts/lint",
@@ -32,7 +44,7 @@ defmodule Minga.DoneGateTest do
     end
 
     File.cp!(Path.join(@root, ".tool-versions"), Path.join(dir, ".tool-versions"))
-    git!(dir, ["init", "-b", "main"])
+    git!(dir, ["-c", "init.templateDir=", "init", "-b", "main"])
     git!(dir, ["config", "core.hooksPath", "/dev/null"])
     write!(dir, ".gitignore", "bin/\nresults/\n")
     write!(dir, "lib/deleted.ex", "baseline\n")
@@ -61,7 +73,7 @@ defmodule Minga.DoneGateTest do
     esac
     """)
 
-    {:ok, dir: dir, env: [{"PATH", bin}]}
+    write_xcresult_fixtures!(dir)
   end
 
   test "both change formats include all four sources and preserve unusual paths", %{dir: dir} do
@@ -371,8 +383,7 @@ defmodule Minga.DoneGateTest do
       write!(dir, path, "Synthetic native accounting fixture, not UI evidence.\n")
     end
 
-    executable!(dir, "xcodebuild", ~S"""
-    python3 - "$@" <<'PY'
+    python = ~S"""
     import json, os, plistlib, shutil, sys
     from pathlib import Path
     args = sys.argv[1:]
@@ -428,35 +439,81 @@ defmodule Minga.DoneGateTest do
         Path(args[args.index("-resultBundlePath") + 1]).mkdir(parents=True)
     status = int(os.environ.get("SWIFT_EXIT", "0"))
     sys.exit(status)
-    PY
-    """)
+    """
+
+    executable!(dir, "xcodebuild", python, "#!/usr/bin/env python3")
 
     executable!(dir, "xcrun", ~S"""
-    python3 - "$@" <<'PY'
-    import json, os, sys
-    from pathlib import Path
-    args = sys.argv[1:]
-    action = Path(args[-1]).stem
-    failed = action == "ordinary" and os.environ.get("SWIFT_EXIT", "0") != "0"
-    policy_functions = ["pickerBeforeKeyWindow","promptAfterNativeModal","inlineHierarchyRebuild","keyframeRestoresOwner","nativeFieldDefersOwner","dismantlingFieldAppliesPendingOwner","markedTextDefersOwner","localLeasesDeferLatestOwner","iconSearchMirrorFocusesNativeField","lifecycleAppliesOnlyDecodedOwner","inlineStemSelectionPrecedesTyping","productionInlineRebuildDoesNotCommit","productionFieldsRegisterAfterLateInjection","actMenuReclaimsAndReturnsQueryFocus","hoverSelectionHandsOffToFind","pendingPasteWaitsAcrossFocus"]
-    if "summary" in args:
-        total = len(policy_functions) if action == "focus-policy" else 2
-        print(json.dumps({"totalTestCount":total,"passedTests":total-int(failed),"failedTests":int(failed),"result":"Failed" if failed else "Passed"}))
-        sys.exit(0)
-    def case(identifier, result="Passed"):
-        return {"nodeType":"Test Case","nodeIdentifier":identifier,"result":result}
-    if action == "focus-policy":
-        node = {"nodeType":"Test Suite","nodeIdentifier":"EditorFocusPolicyTests","result":"Passed","children":[case(f"EditorFocusPolicyTests/{name}()") for name in policy_functions]}
-    elif action == "focus-replay":
-        replay = case("FocusReplayWindowTests/replay(_:)")
-        replay["children"] = [{"nodeType":"Arguments","name":name,"result":"Passed"} for name in ["picker_open_close","search_open_close","rename_confirm","rename_cancel","agent_toggle","reattach_keyframe","hover_and_empty"]]
-        node = {"nodeType":"Test Suite","nodeIdentifier":"FocusReplayWindowTests","result":"Passed","children":[case("FocusReplayWindowTests/corpusIsEnumerated()"),replay]}
-    else:
-        result = "Failed" if failed else "Passed"
-        node = {"nodeType":"Test Suite","result":result,"children":[case("RenderingTests/testCaret()",result),case("RenderingTests/testPassing()")]}
-    print(json.dumps({"testNodes":[node]}))
-    PY
+    bundle=${!#}
+    action=${bundle##*/}
+    action=${action%.xcresult}
+    if [[ $action == ordinary && ${SWIFT_EXIT:-0} != 0 ]]; then
+      action=ordinary-failed
+    fi
+
+    kind=tests
+    if [[ $4 == summary ]]; then
+      kind=summary
+    fi
+    exec cat "${0%/*}/xcresults/$action/$kind.json"
     """)
+  end
+
+  defp write_xcresult_fixtures!(dir) do
+    policy =
+      Enum.map(
+        ~w(pickerBeforeKeyWindow promptAfterNativeModal inlineHierarchyRebuild keyframeRestoresOwner
+           nativeFieldDefersOwner dismantlingFieldAppliesPendingOwner markedTextDefersOwner
+           localLeasesDeferLatestOwner iconSearchMirrorFocusesNativeField lifecycleAppliesOnlyDecodedOwner
+           inlineStemSelectionPrecedesTyping productionInlineRebuildDoesNotCommit productionFieldsRegisterAfterLateInjection
+           actMenuReclaimsAndReturnsQueryFocus hoverSelectionHandsOffToFind pendingPasteWaitsAcrossFocus),
+        &test_case("EditorFocusPolicyTests/#{&1}()")
+      )
+
+    arguments =
+      for name <- ~w(picker_open_close search_open_close rename_confirm rename_cancel
+                     agent_toggle reattach_keyframe hover_and_empty) do
+        %{nodeType: "Arguments", name: name, result: "Passed"}
+      end
+
+    replay = [
+      test_case("FocusReplayWindowTests/corpusIsEnumerated()"),
+      Map.put(test_case("FocusReplayWindowTests/replay(_:)"), :children, arguments)
+    ]
+
+    write_xcresult!(dir, "focus-policy", policy, "EditorFocusPolicyTests")
+    write_xcresult!(dir, "focus-replay", replay, "FocusReplayWindowTests")
+
+    write_xcresult!(dir, "ordinary", [
+      test_case("RenderingTests/testCaret()"),
+      test_case("RenderingTests/testPassing()")
+    ])
+
+    write_xcresult!(dir, "ordinary-failed", [
+      test_case("RenderingTests/testCaret()", "Failed"),
+      test_case("RenderingTests/testPassing()")
+    ])
+  end
+
+  defp test_case(identifier, result \\ "Passed"),
+    do: %{nodeType: "Test Case", nodeIdentifier: identifier, result: result}
+
+  defp write_xcresult!(dir, name, cases, identifier \\ nil) do
+    total = length(cases)
+    failed = Enum.count(cases, &(&1.result == "Failed"))
+    result = if failed == 0, do: "Passed", else: "Failed"
+    suite = %{nodeType: "Test Suite", result: result, children: cases}
+    suite = if identifier, do: Map.put(suite, :nodeIdentifier, identifier), else: suite
+
+    summary = %{
+      totalTestCount: total,
+      passedTests: total - failed,
+      failedTests: failed,
+      result: result
+    }
+
+    write!(dir, "bin/xcresults/#{name}/summary.json", Jason.encode!(summary))
+    write!(dir, "bin/xcresults/#{name}/tests.json", Jason.encode!(%{testNodes: [suite]}))
   end
 
   defp native_results(dir) do
@@ -480,9 +537,9 @@ defmodule Minga.DoneGateTest do
     )
   end
 
-  defp executable!(dir, name, body) do
+  defp executable!(dir, name, body, shebang \\ "#!/usr/bin/env bash") do
     path = Path.join([dir, "bin", name])
-    File.write!(path, "#!/usr/bin/env bash\n#{body}\n")
+    File.write!(path, "#{shebang}\n#{body}\n")
     File.chmod!(path, 0o755)
   end
 

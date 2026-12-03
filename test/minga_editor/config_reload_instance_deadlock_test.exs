@@ -13,60 +13,58 @@ defmodule MingaEditor.ConfigReloadInstanceDeadlockTest do
   alias Minga.Extension.Supervisor, as: ExtSupervisor
   alias Minga.Keymap.Active, as: KeymapActive
   alias MingaEditor.Commands.BufferManagement
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
 
   @timeout 15_000
 
+  defmodule ReloadAckExtension do
+    use Minga.Extension
+
+    @impl true
+    def name, do: :config_reload_instance_ack
+    @impl true
+    def description, do: "Config reload Instance ack"
+    @impl true
+    def version, do: "1.0.0"
+    @impl true
+    def init(_config), do: {:ok, %{}}
+  end
+
   test "EffectScheduler worker can reload Config through Instance stop and asynchronous Editor ack" do
-    ctx = start_editor("reload ack")
+    ctx = start_editor("reload ack", name: MingaEditor)
     suffix = System.unique_integer([:positive])
-    name = :config_reload_instance_ack
-    config_home = Path.join(System.tmp_dir!(), "minga_reload_ack_#{suffix}")
+    name = ReloadAckExtension.name()
+    application = :minga_config_reload_ack_fixture
+    persistence_key = {__MODULE__, suffix}
+
+    # Use Minga's resident-module admission: this test exercises stop and reload,
+    # not compilation of an extension's sources.
+    assert :ok =
+             :application.load(
+               {:application, application,
+                [modules: [ReloadAckExtension], applications: [:kernel, :stdlib]]}
+             )
+
+    on_exit(fn ->
+      RootSupervisor.terminate_root(Minga.Extension.RootSupervisor, name)
+      ExtRegistry.unregister(name)
+      ArtifactGenerationState.reset_for_test(persistence_key)
+      _result = Application.stop(application)
+      assert :ok = Application.unload(application)
+    end)
+
+    assert {:ok, _started} = Application.ensure_all_started(application)
+
+    config_home = Minga.Test.TempDir.create!()
     config_dir = Path.join(config_home, "minga")
-    extension_dir = Path.join(config_home, "extension")
-    File.mkdir_p!(config_dir)
-    File.mkdir_p!(extension_dir)
-    File.write!(Path.join(config_dir, "config.exs"), "use Minga.Config\n")
-
-    module = Minga.TestExtensions.ConfigReloadInstanceAck
-
-    File.write!(Path.join(extension_dir, "extension.ex"), """
-    defmodule #{inspect(module)} do
-      use Minga.Extension
-
-      @impl true
-      def name, do: :config_reload_instance_ack
-      @impl true
-      def description, do: "Config reload Instance ack"
-      @impl true
-      def version, do: "1.0.0"
-      @impl true
-      def init(_config), do: {:ok, %{}}
-    end
-    """)
+    File.mkdir!(config_dir)
 
     File.write!(Path.join(config_dir, "config.exs"), """
     use Minga.Config
-    extension #{inspect(name)}, path: #{inspect(extension_dir)}
+    extension #{inspect(ReloadAckExtension)}
     """)
 
-    previous_load_extensions = Application.get_env(:minga, :load_extensions)
-    # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-    Application.put_env(:minga, :load_extensions, false)
-
-    on_exit(fn ->
-      case previous_load_extensions do
-        nil ->
-          # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-          Application.delete_env(:minga, :load_extensions)
-
-        value ->
-          # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-          Application.put_env(:minga, :load_extensions, value)
-      end
-    end)
-
     owner = :"reload_ack_artifacts_#{suffix}"
-    persistence_key = {__MODULE__, suffix}
 
     start_supervised!(
       {ArtifactGenerationState, name: owner, persistence_key: persistence_key},
@@ -101,6 +99,7 @@ defmodule MingaEditor.ConfigReloadInstanceDeadlockTest do
 
     opts = [
       artifact_admission: admission,
+      runtime_application: application,
       code_lease: code_lease,
       callback_registry: callbacks,
       keymap: keymap
@@ -123,36 +122,11 @@ defmodule MingaEditor.ConfigReloadInstanceDeadlockTest do
     )
 
     assert_receive {:DOWN, ^runtime_ref, :process, ^runtime, _reason}, @timeout
-    assert_registry_stopped(name)
 
-    on_exit(fn ->
-      ExtSupervisor.stop_all()
-      ExtRegistry.unregister(name)
-      RootSupervisor.terminate_root(Minga.Extension.RootSupervisor, name)
-      ArtifactGenerationState.reset_for_test(persistence_key)
-      File.rm_rf!(config_home)
-      :code.purge(module)
-      :code.delete(module)
-    end)
-  end
+    wait_until(ctx, &(NoticeWorkflow.message(&1) == "Config reloaded"),
+      message: "config did not finish reloading after the editor's acknowledgement"
+    )
 
-  @spec assert_registry_stopped(atom(), non_neg_integer()) :: :ok
-  defp assert_registry_stopped(name, attempts \\ 1_000)
-
-  defp assert_registry_stopped(name, attempts) when attempts > 0 do
-    case ExtRegistry.get(name) do
-      {:ok, %{status: :stopped, pid: nil, last_error: nil}} ->
-        :ok
-
-      _projection ->
-        receive do
-        after
-          10 -> assert_registry_stopped(name, attempts - 1)
-        end
-    end
-  end
-
-  defp assert_registry_stopped(name, 0) do
-    flunk("expected stopped extension projection, got #{inspect(ExtRegistry.get(name))}")
+    assert {:ok, %{status: :stopped, pid: nil, last_error: nil}} = ExtRegistry.get(name)
   end
 end
