@@ -96,7 +96,7 @@ func (f *frontend) newPane(id uint16) *pane {
 			p.sendHit(p.drag, p.dragButton, mods, protocol.MouseDrag, 1, sx, sy, x, y)
 			f.collectPresentations()
 		} else if hit, ok := p.shown.hit(x, y, f.rowHeight); ok && y >= float64(p.shown.textY) && y < float64(p.shown.textEnd) {
-			p.sendHit(hit, 3, mods, protocol.MouseMotion, 0, 0, 0, x, y)
+			p.sendHit(hit, 3, mods, protocol.MouseMotion, 1, 0, 0, x, y)
 		}
 	})
 	p.view.AddController(motion)

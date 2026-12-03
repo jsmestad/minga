@@ -111,7 +111,9 @@ func (f *frontend) installInput() {
 			return true
 		}
 		unicodeChord := mods == protocol.ModCtrl|protocol.ModShift && (keyval == gdk.KEY_u || keyval == gdk.KEY_U)
-		if (i.composing || f.acceptsText() && (plain || unicodeChord)) && filterInputMethod(i.im, keys) {
+		// Committed modal keys are not text. A running preedit can still consume Return to finish composition.
+		textKey := plain && keyval != gdk.KEY_Escape && keyval != gdk.KEY_Return && keyval != gdk.KEY_KP_Enter
+		if (i.composing || f.acceptsText() && (textKey || unicodeChord)) && filterInputMethod(i.im, keys) {
 			return true
 		}
 		r, mods := keyCode(keyval, mods)
