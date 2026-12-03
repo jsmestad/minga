@@ -181,21 +181,33 @@ defmodule MingaAgent.Tools.LspCodeActions do
       offer ->
         action = resolve_edit(client, offer)
 
-        replay = fn ->
-          with {:ok, new_actions, fresh} <- fetch.(),
-               true <- Map.fetch!(observed, uri) == Map.fetch!(fresh, uri),
-               {:ok, new_offer} <- same_offer(offer, actions, new_actions),
-               %{"edit" => edit} = resolved <- resolve_edit(client, new_offer),
-               true <- is_map(edit) and Map.get(action, "command") == Map.get(resolved, "command") do
-            {:ok, edit, fresh}
-          else
-            _changed ->
-              {:error,
-               "The code action changed or is ambiguous. No edits were made. Rerun code actions."}
-          end
-        end
+        primary = {uri, Map.fetch!(observed, uri)}
+        command = Map.get(action, "command")
+        replay = fn -> replay_selected_action(fetch, primary, offer, actions, client, command) end
 
         do_apply_action(client, action, observed, encoding, replay, context)
+    end
+  end
+
+  @spec replay_selected_action(
+          fetch(),
+          {String.t(), Client.OpenDocument.t()},
+          map(),
+          [map()],
+          pid(),
+          term()
+        ) :: {:ok, map(), Client.workspace_baselines()} | {:error, String.t()}
+  defp replay_selected_action(fetch, {uri, primary}, offer, actions, client, command) do
+    with {:ok, new_actions, fresh} <- fetch.(),
+         ^primary <- Map.fetch!(fresh, uri),
+         {:ok, new_offer} <- same_offer(offer, actions, new_actions),
+         %{"edit" => edit} = resolved when is_map(edit) <- resolve_edit(client, new_offer),
+         ^command <- Map.get(resolved, "command") do
+      {:ok, edit, fresh}
+    else
+      _changed ->
+        {:error,
+         "The code action changed or is ambiguous. No edits were made. Rerun code actions."}
     end
   end
 

@@ -35,23 +35,29 @@ defmodule MingaAgent.Tools.LspRename do
       when is_binary(path) and is_integer(line) and is_integer(col) and is_binary(new_name) do
     abs_path = Path.expand(path)
 
-    case LspBridge.document_for_path(abs_path) do
-      {:ok, %{client: client} = document} ->
-        encoding = Client.encoding(client)
-
-        with {:ok, prepared} <- prepare_rename(document, abs_path, line, col, encoding),
-             fetch = fn -> rename_documents(document, line, col, new_name, encoding, prepared) end,
-             {:ok, documents, observed} <- fetch.(),
-             {:ok, result} <- apply_rename(documents, observed, encoding, context, fetch) do
-          finish_rename(result, new_name)
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, %{client: client} = document} <- LspBridge.document_for_path(abs_path),
+         encoding = Client.encoding(client),
+         {:ok, prepared} <- prepare_rename(document, abs_path, line, col, encoding) do
+      fetch = fn -> rename_documents(document, line, col, new_name, encoding, prepared) end
+      rename_from_offer(fetch, encoding, context, new_name)
     end
   end
 
   # ── Private ────────────────────────────────────────────────────────────────
+
+  @spec rename_from_offer(
+          (-> {:ok, [WorkspaceEdit.Document.t()], Client.workspace_baselines()}
+              | {:error, String.t()}),
+          Minga.LSP.PositionEncoding.encoding(),
+          ToolContext.t(),
+          String.t()
+        ) :: {:ok, String.t()} | {:error, String.t()}
+  defp rename_from_offer(fetch, encoding, context, new_name) do
+    with {:ok, documents, observed} <- fetch.(),
+         {:ok, result} <- apply_rename(documents, observed, encoding, context, fetch) do
+      finish_rename(result, new_name)
+    end
+  end
 
   @spec prepare_rename(
           LspBridge.document(),
@@ -139,19 +145,21 @@ defmodule MingaAgent.Tools.LspRename do
         ) ::
           {:ok, [WorkspaceEdit.Document.t()], Client.workspace_baselines()} | {:error, String.t()}
   defp rename_documents(%{uri: uri} = document, line, col, name, encoding, prepared) do
+    prepared_primary = Map.fetch!(prepared, uri)
+
     with {:ok, workspace_edit, observed} <- do_rename(document, line, col, name, encoding),
-         true <- Map.fetch!(prepared, uri) == Map.fetch!(observed, uri),
+         ^prepared_primary <- Map.fetch!(observed, uri),
          {:ok, documents} <- WorkspaceEdit.parse(workspace_edit) do
       {:ok, documents, observed}
     else
-      false ->
-        {:error, "The file changed after prepare rename; no files were changed"}
-
       {:error, reason} when is_binary(reason) ->
         {:error, reason}
 
       {:error, reason} ->
         {:error, "Rename returned an invalid workspace edit: #{inspect(reason)}"}
+
+      _changed ->
+        {:error, "The file changed after prepare rename; no files were changed"}
     end
   end
 
@@ -166,16 +174,18 @@ defmodule MingaAgent.Tools.LspRename do
   defp apply_rename(documents, observed, encoding, context, fetch) do
     case WorkspaceEditApplier.apply(documents, observed, encoding, context) do
       {:recompute, replay} ->
-        with {:ok, fresh_documents, fresh_observed} <- fetch.() do
-          WorkspaceEditApplier.apply_replayed(
-            fresh_documents,
-            fresh_observed,
-            replay,
-            encoding,
-            context
-          )
-        else
-          {:error, reason} -> {:error, "#{reason}. Rerun rename."}
+        case fetch.() do
+          {:ok, fresh_documents, fresh_observed} ->
+            WorkspaceEditApplier.apply_replayed(
+              fresh_documents,
+              fresh_observed,
+              replay,
+              encoding,
+              context
+            )
+
+          {:error, reason} ->
+            {:error, "#{reason}. Rerun rename."}
         end
 
       result ->

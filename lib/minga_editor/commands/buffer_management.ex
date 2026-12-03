@@ -1827,8 +1827,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp close_agent_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
     state =
       case TabBar.active_workspace(tb) do
-        %WorkspaceModel{id: id, payload: %WorkspaceAgent{project_view: view}}
-        when not is_nil(view) ->
+        %WorkspaceModel{id: id, payload: %WorkspaceAgent{project_view: %MingaAgent.ProjectView{}}} ->
           state
           |> cleanup_agent_session()
           |> WorkspaceWorkflow.install_tab_bar(TabBar.remove_workspace(tb, id))
@@ -1851,13 +1850,15 @@ defmodule MingaEditor.Commands.BufferManagement do
     state = Workflow.ensure_available(state)
 
     if quit_would_exit_editor?(state) do
-      with {:ok, state} <- FileTreeMutation.require_idle(state) do
-        ask_or_quit(
-          state,
-          &with_durable_drafts(&1, :all, fn state -> close_tab_or_quit(state) end)
-        )
-      else
-        {_refused, state} -> state
+      case FileTreeMutation.require_idle(state) do
+        {:ok, state} ->
+          ask_or_quit(
+            state,
+            &with_durable_drafts(&1, :all, fn state -> close_tab_or_quit(state) end)
+          )
+
+        {_refused, state} ->
+          state
       end
     else
       with_durable_drafts(state, :active, &close_tab_or_quit/1)
@@ -1865,10 +1866,12 @@ defmodule MingaEditor.Commands.BufferManagement do
   end
 
   defp maybe_confirm_quit(%MingaEditor.State{} = state, :quit_all) do
-    with {:ok, state} <- FileTreeMutation.require_idle(state) do
-      ask_or_quit(state, &with_durable_drafts(&1, :all, fn state -> shutdown_editor(state) end))
-    else
-      {_refused, state} -> state
+    case FileTreeMutation.require_idle(state) do
+      {:ok, state} ->
+        ask_or_quit(state, &with_durable_drafts(&1, :all, fn state -> shutdown_editor(state) end))
+
+      {_refused, state} ->
+        state
     end
   end
 

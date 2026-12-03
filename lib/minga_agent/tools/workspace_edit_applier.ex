@@ -109,17 +109,31 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
         encoding,
         %Context{project_root: root} = context
       ) do
-    with {:ok, targets} <- contain(documents, root),
-         true <- target_keys(targets) == replay.targets,
-         true <- observed_targets(observed, targets) == replay.open do
-      planned = Enum.map(targets, &plan(&1, observed, replay.closed, encoding, context))
+    case contain(documents, root) do
+      {:ok, targets} ->
+        if target_keys(targets) == replay.targets and
+             observed_targets(observed, targets) == replay.open do
+          targets
+          |> Enum.map(&plan(&1, observed, replay.closed, encoding, context))
+          |> apply_replay_plan(context)
+        else
+          replay_target_changed()
+        end
 
-      case Enum.find(planned, fn {_path, action} -> match?({:error, _}, action) end) do
-        nil -> {:ok, apply_in_order(planned, context)}
-        {path, {:error, reason}} -> {:error, replay_error("#{path}: #{format_error(reason)}")}
-      end
-    else
-      _changed -> {:error, replay_error("the target set or an open document changed")}
+      {:error, _errors} ->
+        replay_target_changed()
+    end
+  end
+
+  @spec replay_target_changed() :: {:error, String.t()}
+  defp replay_target_changed,
+    do: {:error, replay_error("the target set or an open document changed")}
+
+  @spec apply_replay_plan([planned()], Context.t()) :: {:ok, result()} | {:error, String.t()}
+  defp apply_replay_plan(planned, context) do
+    case Enum.find(planned, fn {_path, action} -> match?({:error, _}, action) end) do
+      nil -> {:ok, apply_in_order(planned, context)}
+      {path, {:error, reason}} -> {:error, replay_error("#{path}: #{format_error(reason)}")}
     end
   end
 
@@ -140,27 +154,45 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   defp capture_closed(targets, observed) do
     Enum.reduce_while(targets, {:ok, %{}}, fn
       {%Document{edits: [_ | _], uri: uri, version: nil}, {shown, path}}, {:ok, captured} ->
-        if is_map_key(observed, uri) or is_map_key(captured, uri) or
-             Buffer.pid_for_file(path) != :not_found do
-          {:cont, {:ok, captured}}
-        else
-          case read_stable_file(path) do
-            {:ok, stamp, bytes} ->
-              # Replay compares the same bytes before decoding any LSP positions.
-              if String.valid?(bytes) do
-                {:cont, {:ok, Map.put(captured, uri, {stamp, bytes})}}
-              else
-                {:halt, {:error, {shown, "the unopened file is not valid UTF-8"}}}
-              end
-
-            {:error, reason} ->
-              {:halt, {:error, {shown, "cannot capture the disk file (#{inspect(reason)})"}}}
-          end
-        end
+        capture_closed_target(captured, observed, uri, shown, path)
 
       _other, result ->
         {:cont, result}
     end)
+  end
+
+  @spec capture_closed_target(
+          closed_files(),
+          Client.workspace_baselines(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: {:cont, {:ok, closed_files()}} | {:halt, {:error, {String.t(), String.t()}}}
+  defp capture_closed_target(captured, observed, uri, shown, path) do
+    if is_map_key(observed, uri) or is_map_key(captured, uri) or
+         Buffer.pid_for_file(path) != :not_found do
+      {:cont, {:ok, captured}}
+    else
+      case capture_closed_file(path) do
+        {:ok, baseline} -> {:cont, {:ok, Map.put(captured, uri, baseline)}}
+        {:error, reason} -> {:halt, {:error, {shown, reason}}}
+      end
+    end
+  end
+
+  @spec capture_closed_file(String.t()) ::
+          {:ok, {PublicationTarget.stamp(), binary()}} | {:error, String.t()}
+  defp capture_closed_file(path) do
+    case read_stable_file(path) do
+      {:ok, stamp, bytes} ->
+        # Replay compares the same bytes before decoding any LSP positions.
+        if String.valid?(bytes),
+          do: {:ok, {stamp, bytes}},
+          else: {:error, "the unopened file is not valid UTF-8"}
+
+      {:error, reason} ->
+        {:error, "cannot capture the disk file (#{inspect(reason)})"}
+    end
   end
 
   @spec read_stable_file(String.t()) ::
@@ -252,7 +284,7 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   end
 
   defp baseline(document, path, observed, _closed) do
-    case {Buffer.pid_for_file(path), Map.get(observed, document.uri)} do
+    case {Buffer.editable_file_owner(path), Map.get(observed, document.uri)} do
       {{:ok, buffer}, %OpenDocument{buffer: buffer} = server_doc} ->
         %TextSnapshot{} = text = Buffer.text_snapshot(buffer)
         wire_version = document.version || server_doc.version
@@ -267,6 +299,9 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
                ),
              {:ok, stamp} <- PublicationTarget.file_stamp(path),
              do: {:ok, text.content, buffer, stamp}
+
+      {{:error, :ambiguous_file_owner} = error, _} ->
+        error
 
       {:not_found, _} when is_integer(document.version) ->
         {:error, "cannot verify document version for a closed file"}
@@ -392,6 +427,9 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
       :write_target_changed ->
         "the file no longer matches the language server's planned destination"
 
+      :ambiguous_file_owner ->
+        "is open in more than one buffer. Close the duplicate buffer and retry."
+
       :read_only ->
         "buffer is read-only"
 
@@ -438,14 +476,12 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   @doc "Reports which files reached disk and why the others did not."
   @spec file_report(result()) :: [String.t()]
   def file_report(result) do
-    report = [
-      "  Written: " <> paths(result.written),
-      "  Not written: " <> paths(result.unwritten)
-    ]
+    written = "  Written: " <> paths(result.written)
+    unwritten = "  Not written: " <> paths(result.unwritten)
 
     case result.unconfirmed do
-      [] -> result.errors ++ report
-      files -> result.errors ++ report ++ ["  Unconfirmed files: " <> paths(files)]
+      [] -> result.errors ++ [written, unwritten]
+      files -> result.errors ++ [written, unwritten, "  Unconfirmed files: " <> paths(files)]
     end
   end
 

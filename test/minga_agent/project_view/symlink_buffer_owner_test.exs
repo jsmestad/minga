@@ -23,80 +23,113 @@ defmodule MingaAgent.ProjectView.SymlinkBufferOwnerTest do
     File.ln_s!("real.ex", Path.join(root, "lib/link.ex"))
     File.ln_s!("lib", Path.join(root, "linked"))
 
-    {:ok, view} = ProjectView.overlay(root)
+    {:ok, view} = ProjectView.direct(root)
     on_exit(fn -> ProjectView.close(view) end)
     retained = RetainedContextFixture.new(root, "symlink-owner")
+    owner = self()
 
     context =
-      Context.new(project_root: root, project_view: view, artifact_store: retained.artifact_store)
+      Context.new(
+        project_root: root,
+        project_view: view,
+        artifact_store: retained.artifact_store,
+        metadata: %{
+          save_wait_callback: fn path, buffer -> send(owner, {:waiting, path, buffer}) end
+        }
+      )
 
-    %{root: root, real_path: real_path, view: view, context: context}
+    %{root: root, real_path: real_path, context: context}
   end
 
   for {kind, opened} <- [final: "lib/link.ex", directory: "linked/real.ex"] do
     @opened opened
 
-    test "write_file to a file open through a #{kind} symlink is staged in that buffer's fork",
+    test "write_file through a #{kind} symlink waits for the open backing buffer to be saved",
          ctx do
       buffer = open_with_unsaved_edit(ctx.root, @opened)
+      revision = full_revision(ctx.context, @opened)
 
-      assert {:ok, _} =
-               call(ctx.context, "write_file", %{
-                 "path" => @opened,
-                 "mode" => "replace",
-                 "content" => "agent\n",
-                 "expected_revision" => full_revision(ctx.context, @opened)
-               })
+      write =
+        Task.async(fn ->
+          call(ctx.context, "write_file", %{
+            "path" => @opened,
+            "mode" => "replace",
+            "content" => "agent\n",
+            "expected_revision" => revision
+          })
+        end)
 
-      assert {:ok, %{owner: {:fork, fork}}} = ProjectView.resolve_source(ctx.view, "lib/real.ex")
-      assert Fork.content(fork) == "agent\n"
+      assert_receive {:waiting, @opened, ^buffer}
       assert Buffer.content(buffer) == "saved\nunsaved\n"
       assert File.read!(ctx.real_path) == "saved\n"
 
-      assert :ok = ProjectView.promote(ctx.view, :project_root)
+      assert :ok = Buffer.save(buffer)
+      assert {:ok, _} = Task.await(write)
       assert Buffer.content(buffer) == "agent\n"
+      assert File.read!(ctx.real_path) == "agent\n"
     end
 
-    test "edit_file to a file open through a #{kind} symlink edits the buffer's unsaved content",
-         ctx do
+    test "edit_file preserves the unsaved bytes it read through a #{kind} symlink", ctx do
       buffer = open_with_unsaved_edit(ctx.root, @opened)
+      edit = Task.async(fn -> edit_unsaved(ctx.context, "edited") end)
 
-      assert {:ok, _} =
-               call(ctx.context, "edit_file", %{
-                 "path" => "lib/real.ex",
-                 "expected_revision" => full_revision(ctx.context, "lib/real.ex"),
-                 "edits" => [%{"old_text" => "unsaved", "new_text" => "edited"}]
-               })
-
-      assert {:ok, %{owner: {:fork, fork}}} = ProjectView.resolve_source(ctx.view, "lib/real.ex")
-      assert Fork.content(fork) == "saved\nedited\n"
-      assert Buffer.content(buffer) == "saved\nunsaved\n"
+      assert_receive {:waiting, "lib/real.ex", ^buffer}
       assert File.read!(ctx.real_path) == "saved\n"
+
+      assert :ok = Buffer.save(buffer)
+      assert {:ok, _} = Task.await(edit)
+      assert Buffer.content(buffer) == "saved\nedited\n"
+      assert File.read!(ctx.real_path) == "saved\nedited\n"
     end
   end
 
-  test "a file open by its real path and by a symlink path has one staging owner", ctx do
+  test "competing real and alias buffers refuse a baseline until one owner remains", ctx do
     by_link = open_with_unsaved_edit(ctx.root, "lib/link.ex")
-    by_real = start_supervised!({Buffer.Process, file_path: ctx.real_path}, id: :by_real)
+    path = "lib/real.ex"
+    assert {:ok, "saved\nunsaved\n"} = Context.read_file(ctx.context, path)
+    before_duplicate = full_revision(ctx.context, path)
+    by_real = start_supervised!({Buffer.Process, file_path: ctx.real_path}, id: :competing_real)
+    assert Buffer.content(by_real) == "saved\n"
 
-    for path <- ["lib/link.ex", "linked/real.ex", "lib/real.ex"] do
-      assert {:ok, _} =
-               call(ctx.context, "write_file", %{
-                 "path" => path,
-                 "mode" => "replace",
-                 "content" => "agent via #{path}\n",
-                 "expected_revision" => full_revision(ctx.context, path)
-               })
+    for spelling <- [path, "lib/link.ex", "linked/real.ex"] do
+      assert {:error, message} = call(ctx.context, "read_file", %{"path" => spelling})
+      assert message =~ spelling
+      assert message =~ "Close the duplicate buffer and retry."
     end
 
-    assert {:ok, %{owner: {:fork, fork}} = source} =
-             ProjectView.resolve_source(ctx.view, "lib/real.ex")
-
-    assert Fork.content(fork) == "agent via lib/real.ex\n"
-    assert {:ok, [%{path: "lib/real.ex"}]} = ProjectView.diff(ctx.view)
-    assert {:ok, ^source} = ProjectView.resolve_source(ctx.view, "lib/real.ex")
+    assert {:error, message} = edit_unsaved(ctx.context, "edited", before_duplicate)
+    assert message =~ "Close the duplicate buffer and retry."
+    refute_received {:waiting, _, _}
     assert Buffer.content(by_link) == "saved\nunsaved\n"
-    assert Buffer.content(by_real) == "saved\n"
+    assert File.read!(ctx.real_path) == "saved\n"
+
+    :ok = stop_supervised(:competing_real)
+    assert :ok = Buffer.replace_content(by_link, "saved\nunsaved\nextra user text\n", :user)
+    assert {:error, message} = edit_unsaved(ctx.context, "edited", before_duplicate)
+    assert message =~ "stale revision"
+    refute_received {:waiting, _, _}
+    assert {:ok, "saved\nunsaved\nextra user text\n"} = Context.read_file(ctx.context, path)
+
+    task = Task.async(fn -> edit_unsaved(ctx.context, "edited") end)
+    assert_receive {:waiting, ^path, ^by_link}
+    assert File.read!(ctx.real_path) == "saved\n"
+    assert :ok = Buffer.save(by_link)
+    assert {:ok, _} = Task.await(task)
+    assert File.read!(ctx.real_path) == "saved\nedited\nextra user text\n"
+    assert {:ok, "real.ex"} = File.read_link(Path.join(ctx.root, "lib/link.ex"))
+  end
+
+  test "opening a second owner during a save wait refuses the parked edit", ctx do
+    by_link = open_with_unsaved_edit(ctx.root, "lib/link.ex")
+    task = Task.async(fn -> edit_unsaved(ctx.context, "edited") end)
+    assert_receive {:waiting, "lib/real.ex", ^by_link}
+
+    start_supervised!({Buffer.Process, file_path: ctx.real_path}, id: :competing_real)
+    assert :ok = Buffer.save(by_link)
+    assert {:error, message} = Task.await(task)
+    assert message =~ "Close the duplicate buffer and retry."
+    assert File.read!(ctx.real_path) == "saved\nunsaved\n"
+    assert Buffer.content(by_link) == "saved\nunsaved\n"
   end
 
   test "without a project view, edit_file reaches a buffer opened through a symlink", ctx do
@@ -136,10 +169,14 @@ defmodule MingaAgent.ProjectView.SymlinkBufferOwnerTest do
   end
 
   @spec edit_unsaved(Context.t(), String.t()) :: term()
-  defp edit_unsaved(context, replacement) do
+  defp edit_unsaved(context, replacement),
+    do: edit_unsaved(context, replacement, full_revision(context, "lib/real.ex"))
+
+  @spec edit_unsaved(Context.t(), String.t(), String.t()) :: term()
+  defp edit_unsaved(context, replacement, revision) do
     call(context, "edit_file", %{
       "path" => "lib/real.ex",
-      "expected_revision" => full_revision(context, "lib/real.ex"),
+      "expected_revision" => revision,
       "edits" => [%{"old_text" => "unsaved", "new_text" => replacement}]
     })
   end

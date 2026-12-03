@@ -63,9 +63,10 @@ defmodule MingaAgent.ProjectView.Direct do
            PublicationTarget.read_path(view.project_root, relative_path, @file_system) do
       source_id = source_id(view, relative_path)
 
-      case Buffer.pid_for_file(source_id) do
+      case Buffer.editable_file_owner(source_id) do
         {:ok, buffer} -> {:ok, Source.buffer(source_id, buffer)}
         :not_found -> {:ok, Source.disk(source_id, real_path)}
+        {:error, :ambiguous_file_owner} = error -> error
       end
     end
   end
@@ -90,7 +91,8 @@ defmodule MingaAgent.ProjectView.Direct do
          checked =
            {target,
             fn path, phase ->
-              with {:ok, current} <-
+              with :ok <- validate_edit_owner(source_id, buffer),
+                   {:ok, current} <-
                      checked_destination(view, relative_path, operation, source_id, path),
                    :ok <- validate_planned_path(view, current, planned),
                    :ok <- validate_planned_stamp(planned, phase),
@@ -267,6 +269,16 @@ defmodule MingaAgent.ProjectView.Direct do
       {:ok, target}
     else
       _ -> {:error, :write_target_changed}
+    end
+  end
+
+  @spec validate_edit_owner(String.t(), pid()) ::
+          :ok | {:error, :ambiguous_file_owner | :write_target_changed}
+  defp validate_edit_owner(path, buffer) do
+    case Buffer.editable_file_owner(path) do
+      {:ok, ^buffer} -> :ok
+      {:error, :ambiguous_file_owner} = error -> error
+      _owner_changed -> {:error, :write_target_changed}
     end
   end
 

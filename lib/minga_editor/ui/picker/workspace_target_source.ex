@@ -121,23 +121,24 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
 
   @spec do_move(map(), term()) :: term()
   defp do_move(context, state) do
-    with {:ok, tab_bar, source, destination} <- fetch_transfer_workspaces(state, context) do
-      file_ref = Map.fetch!(context, :file_ref)
+    case fetch_transfer_workspaces(state, context) do
+      {:ok, tab_bar, source, destination} ->
+        file_ref = Map.fetch!(context, :file_ref)
+        source = Workspace.remove_file(source, file_ref)
 
-      source = Workspace.remove_file(source, file_ref)
+        tab_bar =
+          tab_bar
+          |> TabBar.accept_workspace(source)
+          |> TabBar.add_workspace_file(destination.id, file_ref)
 
-      tab_bar =
-        tab_bar
-        |> TabBar.accept_workspace(source)
-        |> TabBar.add_workspace_file(destination.id, file_ref)
+        state
+        |> WorkspaceWorkflow.install_tab_bar(tab_bar)
+        |> NoticeWorkflow.publish(
+          "Moved `#{FileRef.display_label(file_ref)}` to `#{destination.label}`"
+        )
 
-      state
-      |> WorkspaceWorkflow.install_tab_bar(tab_bar)
-      |> NoticeWorkflow.publish(
-        "Moved `#{FileRef.display_label(file_ref)}` to `#{destination.label}`"
-      )
-    else
-      {:error, message} -> NoticeWorkflow.publish(state, message)
+      {:error, message} ->
+        NoticeWorkflow.publish(state, message)
     end
   end
 

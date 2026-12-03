@@ -40,7 +40,7 @@ export interface MenuSpec {
  */
 export const MENUS: Readonly<Record<MenuId, MenuSpec>> = {
   top: { groups: ["a", "b", "c", "f", "g", "h", "o", "p", "q", "s", "t", "w"], leaves: [LEADER, ",", ":", ";", "/", "1", "2", "3", "4"] },
-  a: { groups: ["q", "x", "S"], leaves: ["a", "v", "r", "n", "i", "w", "s", "y", "d", "u", "?", "e", "W", "A", "p"] },
+  a: { groups: ["q", "x", "S"], leaves: ["a", "v", "r", "n", "i", "w", "s", "y", "d", "u", "?", "e", "W", "A"] },
   a_q: { groups: [], leaves: ["q", "f"] },
   a_x: { groups: [], leaves: ["b", "f", "d", "l"] },
   a_S: { groups: [], leaves: ["h", "R", "m", "t", "l", "H", "k", "s"] },

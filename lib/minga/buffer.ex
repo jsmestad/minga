@@ -61,6 +61,22 @@ defmodule Minga.Buffer do
   @spec local_file_pids(String.t()) :: [pid()]
   defdelegate local_file_pids(path), to: BufferProcess
 
+  @doc """
+  Looks up the sole local buffer that can supply a baseline for editing the file at `path`.
+
+  Distinct open buffers for the same backing file are ambiguous, even if they currently agree.
+  An edit must not choose by spelling or PID and bypass the other buffer's unsaved text.
+  """
+  @spec editable_file_owner(String.t()) ::
+          {:ok, pid()} | :not_found | {:error, :ambiguous_file_owner}
+  def editable_file_owner(path) do
+    case local_file_pids(BufferProcess.file_identity(path)) do
+      [pid] -> {:ok, pid}
+      [] -> :not_found
+      [_ | _] -> {:error, :ambiguous_file_owner}
+    end
+  end
+
   @doc "Checks the exact local backing file and captures its registry entry without changing it."
   @spec validate_local_file_navigation(t(), String.t()) ::
           {:ok, String.t(), local_file_visit()} | {:error, :file_changed | :buffer_unavailable}
@@ -120,7 +136,7 @@ defmodule Minga.Buffer do
 
   Those of `ensure_for_path/3`, and for a Minga edit (ADR-0012, decisions 3 and 8):
 
-  - `:lease`: the process whose life the lease lasts, normally the task's turn. The buffer monitors it, whether this call started the buffer or found it, and a found buffer is the one that visits the same file, through any symlink. A buffer this call starts is Minga's: it has no window, its `:buffer_opened` event names Minga as `author` so listeners for your opens skip it, and it closes when its last lease ends unless the editor showed it. A buffer you have open is never closed by a lease.
+  - `:lease`: the process whose life the lease lasts, normally the task's turn. The buffer monitors it, whether this call started the buffer or found it. A found buffer must be the sole buffer visiting the backing file, including through any symlink. A buffer this call starts is Minga's: it has no window, its `:buffer_opened` event names Minga as `author` so listeners for your opens skip it, and it closes when its last lease ends unless the editor showed it. A buffer you have open is never closed by a lease.
   - `:author`: who opens the file for Minga, for the `:buffer_opened` event. Defaults to `:minga`.
   """
   @spec acquire_file(String.t(), Minga.Events.registry(), keyword()) ::
@@ -155,7 +171,7 @@ defmodule Minga.Buffer do
   @spec acquire_leased(String.t(), Minga.Events.registry(), keyword(), pid()) ::
           {:ok, pid(), :existing | :started} | {:error, term()}
   defp acquire_leased(abs_path, events_registry, opts, holder) do
-    with {:ok, pid} <- file_buffer(abs_path),
+    with {:ok, pid} <- editable_file_owner(abs_path),
          :ok <- lease_found(pid, holder) do
       {:ok, pid, :existing}
     else
@@ -165,7 +181,7 @@ defmodule Minga.Buffer do
     end
   end
 
-  # The buffer that visits the file, opened under this path or through any symlink to it (ADR-0012, decision 4).
+  # Editor opens prefer the spelling being opened, then fall back to a buffer visiting the same file.
   @spec file_buffer(String.t()) :: {:ok, pid()} | :not_found
   defp file_buffer(abs_path) do
     case pid_for_path(abs_path) do

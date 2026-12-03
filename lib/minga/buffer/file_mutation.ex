@@ -140,21 +140,26 @@ defmodule Minga.Buffer.FileMutation do
   defp prepare_ranges([{start, length, text} | rest], content, size, cursor, chunks, splices)
        when is_integer(start) and start >= cursor and is_integer(length) and length >= 0 and
               start + length <= size and is_binary(text) do
-    removed = binary_part(content, start, length)
-    untouched = binary_part(content, cursor, start - cursor)
-
     with {:ok, _} <- validate_content(text),
-         true <- String.valid?(removed) and String.valid?(untouched) do
+         {:ok, removed, untouched} <- split_utf8_range(content, cursor, start, length) do
       splices = if removed == text, do: splices, else: [{start, removed, text} | splices]
       prepare_ranges(rest, content, size, start + length, [text, untouched | chunks], splices)
-    else
-      false -> {:error, :invalid_range}
-      {:error, _} = error -> error
     end
   end
 
   defp prepare_ranges(_, _content, _size, _cursor, _chunks, _splices),
     do: {:error, :invalid_range}
+
+  @spec split_utf8_range(binary(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, binary(), binary()} | {:error, :invalid_range}
+  defp split_utf8_range(content, cursor, start, length) do
+    removed = binary_part(content, start, length)
+    untouched = binary_part(content, cursor, start - cursor)
+
+    if String.valid?(removed) and String.valid?(untouched),
+      do: {:ok, removed, untouched},
+      else: {:error, :invalid_range}
+  end
 
   @spec prepare_edits(binary(), list(), pos_integer(), touched(), [splice()]) :: preparation()
   defp prepare_edits(content, [], _index, _touched, splices), do: {:ok, content, splices}

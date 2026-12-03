@@ -212,4 +212,3 @@ export function mountArchFaultMap(root: HTMLElement): void {
   if (controls) controls.hidden = false;
   render();
 }
-

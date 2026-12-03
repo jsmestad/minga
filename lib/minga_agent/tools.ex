@@ -241,7 +241,11 @@ defmodule MingaAgent.Tools do
 
         fn args ->
           path = checked_tool_path!(root, args["path"], :requested)
-          ReadFile.capture(context, path, build_read_opts(args))
+
+          case ReadFile.capture(context, path, build_read_opts(args)) do
+            {:error, :ambiguous_file_owner} -> {:error, duplicate_file_buffer(path)}
+            result -> result
+          end
         end
       end
     )
@@ -540,6 +544,9 @@ defmodule MingaAgent.Tools do
       :revision_required ->
         "stale revision: expected_revision is required for #{path}"
 
+      :ambiguous_file_owner ->
+        duplicate_file_buffer(path)
+
       :recovered_unsaved_text ->
         "#{path} has recovered unsaved text the user has not restored or discarded. Your edit was not made. Ask the user to restore or discard it with SPC q u."
 
@@ -562,6 +569,10 @@ defmodule MingaAgent.Tools do
         "file mutation rejected for #{path}: #{inspect(reason)}"
     end
   end
+
+  @spec duplicate_file_buffer(String.t()) :: String.t()
+  defp duplicate_file_buffer(path),
+    do: "#{path} is open in more than one buffer. Close the duplicate buffer and retry."
 
   @spec list_directory() :: Spec.t()
   defp list_directory do

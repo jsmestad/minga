@@ -565,15 +565,17 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   # Closing a workspace ends its session. Preserve its unsent composer draft first.
   defp dispatch_action(state, {:workspace_close, owner} = action) do
-    with {:ok, state} <- DraftWorkflow.before_close(state, owner) do
-      transitioned = handle_shell_gui_action(state, action)
+    case DraftWorkflow.before_close(state, owner) do
+      {:ok, state} ->
+        transitioned = handle_shell_gui_action(state, action)
 
-      state
-      |> WorkspaceWorkflow.persist_changes(transitioned)
-      |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
-      |> EditorState.prune_buffer_identities()
-    else
-      {_refused, state} -> state
+        state
+        |> WorkspaceWorkflow.persist_changes(transitioned)
+        |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+        |> EditorState.prune_buffer_identities()
+
+      {_refused, state} ->
+        state
     end
   end
 

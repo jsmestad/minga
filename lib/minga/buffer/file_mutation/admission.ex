@@ -7,7 +7,7 @@ defmodule Minga.Buffer.FileMutation.Admission do
   @type effect :: {:file, String.t()} | :lsp_command
   @type outcome :: :written | :dispatched | {:error, term()}
   @type t :: %__MODULE__{
-          gate: reference(),
+          gate: :atomics.atomics_ref(),
           session: pid(),
           call: String.t(),
           ref: reference(),

@@ -175,6 +175,14 @@ defmodule MingaAgent.Tools.LspSymlinkTest do
         GenServer.reply(from, :utf16)
         fake_client_loop(responses, owner)
 
+      {:"$gen_call", from,
+       {:request_document, uri, buffer, snapshot, method, params, caller, ref, :workspace}} ->
+        baseline = Minga.LSP.Client.OpenDocument.open(uri, buffer, snapshot)
+        GenServer.reply(from, {:ok, ref, %{uri => baseline}})
+        send(owner, {:lsp_request, self(), method, params})
+        send(caller, {:lsp_response, ref, Map.fetch!(responses, method)})
+        fake_client_loop(responses, owner)
+
       {:"$gen_cast", {:async_request, method, params, caller, ref}} ->
         send(owner, {:lsp_request, self(), method, params})
         send(caller, {:lsp_response, ref, Map.fetch!(responses, method)})

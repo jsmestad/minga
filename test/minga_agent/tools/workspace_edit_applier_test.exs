@@ -79,6 +79,27 @@ defmodule MingaAgent.Tools.WorkspaceEditApplierTest do
     assert {:ok, "real.ex"} = File.read_link(linked)
   end
 
+  test "does not use an LSP baseline when another buffer visits the same file", %{
+    root: root,
+    context: context
+  } do
+    real = write!(Path.join(root, "lib/real.ex"))
+    link = Path.join(root, "lib/linked.ex")
+    File.ln_s!("real.ex", link)
+    by_link = start_supervised!({BufferProcess, file_path: link})
+    :ok = Buffer.replace_content(by_link, "old_name\nunsaved alias text\n", :user)
+    start_supervised!({BufferProcess, file_path: real}, id: :competing_real)
+
+    assert {:ok, %{written: [], unwritten: ["lib/real.ex"], errors: [message]}} =
+             apply_edit(context, [real])
+
+    assert message =~ "lib/real.ex"
+    assert message =~ "Close the duplicate buffer and retry."
+    refute_received {:waiting_for_save, _, _}
+    assert File.read!(real) == "old_name\n"
+    assert Buffer.content(by_link) == "old_name\nunsaved alias text\n"
+  end
+
   for replacement <- [:retarget_symlink, :replace_inode] do
     test "a later destination stays pinned while the first file waits (#{replacement})", %{
       root: root,

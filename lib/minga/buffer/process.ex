@@ -3938,11 +3938,15 @@ defmodule Minga.Buffer.Process do
   end
 
   @spec check_minga_target(state(), FileMutation.target() | nil, FileMutation.target_phase()) ::
-          :ok | {:error, :write_target_changed}
+          :ok | {:error, :write_target_changed | :ambiguous_file_owner}
   defp check_minga_target(_state, nil, _phase), do: :ok
 
   defp check_minga_target(%{file_path: path}, {original, resolve}, phase) do
-    if resolve.(path, phase) == {:ok, original}, do: :ok, else: {:error, :write_target_changed}
+    case resolve.(path, phase) do
+      {:ok, ^original} -> :ok
+      {:error, :ambiguous_file_owner} = error -> error
+      _changed -> {:error, :write_target_changed}
+    end
   end
 
   # Only you can decide recovered text, so Minga is refused at once instead of waiting (ADR-0012, decision 13).
@@ -4147,7 +4151,7 @@ defmodule Minga.Buffer.Process do
          read,
          {new, geometry},
          source,
-         {entry, backing} = target,
+         target,
          admission
        ) do
     receipt = FileMutation.Receipt.committed(read, new)
@@ -4158,24 +4162,36 @@ defmodule Minga.Buffer.Process do
         {{:ok, receipt}, state}
 
       disk_edit ->
-        with :ok <- Admission.claim(admission) do
-          case write_admitted_minga_edit(state, target, disk_edit, source, geometry) do
-            {:ok, next} ->
-              Admission.settled(admission, :written)
+        case Admission.claim(admission) do
+          :ok ->
+            state
+            |> write_admitted_minga_edit(target, disk_edit, source, geometry)
+            |> report_minga_write(target, source, admission, receipt)
 
-              if entry == backing,
-                do: broadcast_buffer_saved(next, next.file_path, written_by(source))
-
-              {{:ok, receipt}, next}
-
-            {:error, reason, previous} ->
-              Admission.settled(admission, {:error, reason})
-              {{:error, reason}, previous}
-          end
-        else
-          {:error, :stopped} = error -> {error, state}
+          {:error, :stopped} = error ->
+            {error, state}
         end
     end
+  end
+
+  @spec report_minga_write(
+          {:ok, state()} | {:error, term(), state()},
+          FileMutation.destination(),
+          BufState.edit_source(),
+          Admission.t() | nil,
+          FileMutation.Receipt.t()
+        ) :: {minga_reply(), state()}
+  defp report_minga_write({:ok, next}, {entry, backing}, source, admission, receipt) do
+    Admission.settled(admission, :written)
+
+    if entry == backing, do: broadcast_buffer_saved(next, next.file_path, written_by(source))
+
+    {{:ok, receipt}, next}
+  end
+
+  defp report_minga_write({:error, reason, previous}, _target, _source, admission, _receipt) do
+    Admission.settled(admission, {:error, reason})
+    {{:error, reason}, previous}
   end
 
   @spec write_admitted_minga_edit(
