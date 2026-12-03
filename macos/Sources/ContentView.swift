@@ -473,44 +473,72 @@ private final class TitleBarDragNSView: NSView {
     }
 }
 
-/// The focused-file title occupies space in the existing custom toolbar.
+/// What the title bar shows after the traffic lights: the wordmark at the leading edge and the title centred on the window.
+struct TitleBarContent: View {
+    let focusedFile: GUIFileIdentity?
+    /// The window's semantic title, shown when no file has focus.
+    let semanticTitle: String?
+    let theme: ThemeColors
+    /// Where the wordmark starts: after the traffic lights, or at the leading edge in full screen.
+    let leadingInset: CGFloat
+
+    var body: some View {
+        ZStack {
+            TitleBarWordmark()
+                .padding(.leading, leadingInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            title
+                // The same inset on both sides keeps the title centred on the window and clear of the wordmark.
+                .padding(.horizontal, leadingInset + TitleBarMetrics.wordmarkWidth + Spacing.lg)
+        }
+        // Clicks and double-clicks reach the drag region underneath, as on the native title bar.
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var title: some View {
+        if let focusedFile {
+            FocusedFileTitleView(identity: focusedFile, theme: theme)
+        } else if let semanticTitle {
+            Text(verbatim: semanticTitle)
+                .font(Typography.font(.body, weight: .semibold))
+                .foregroundStyle(theme.roleColor(.text))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityIdentifier("workspace-semantic-title")
+        }
+    }
+}
+
+/// The focused file's basename, then its project-relative directory in the secondary colour.
 private struct FocusedFileTitleView: View {
     let identity: GUIFileIdentity
     let theme: ThemeColors
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            title(directory: identity.displayDirectory)
-                .fixedSize(horizontal: true, vertical: false)
-            if !identity.qualifier.isEmpty, identity.qualifier != identity.displayDirectory {
-                title(directory: identity.qualifier)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            title(directory: identity.qualifier)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(identity.accessibilityName)
-        .accessibilityIdentifier("workspace-focused-file")
-    }
-
-    private func title(directory: String) -> some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.sm) {
             Text(verbatim: identity.basename)
                 .font(Typography.font(.body, weight: .semibold))
                 .foregroundStyle(theme.roleColor(.text))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .layoutPriority(1)
                 .anatomyPart("titleBar.basename", text: identity.basename, font: .body)
+
+            let directory = identity.displayDirectory
             if !directory.isEmpty {
                 Text(verbatim: directory)
-                    .font(Typography.font(.small, weight: .medium))
-                    .foregroundStyle(theme.roleColor(.text))
+                    .font(Typography.font(.body))
+                    .foregroundStyle(theme.roleColor(.textMuted))
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-                    .anatomyPart("titleBar.directory", text: directory, font: .small)
+                    .truncationMode(.head)
+                    .anatomyPart("titleBar.directory", text: directory, font: .body)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(identity.accessibilityName)
+        .accessibilityIdentifier("workspace-focused-file")
     }
 }
 
@@ -523,9 +551,8 @@ private struct FocusedFileTitleView: View {
 ///     windowOverlays
 ///   }
 ///
-/// The unified toolbar is a single row spanning the full window width,
-/// containing the sidebar header (project name/branch) and the tab bar.
-/// One shared background eliminates visual seams between sidebar and editor.
+/// The title bar is a single row spanning the full window width: the traffic lights, the wordmark and the centred focused-file title.
+/// The active sidebar's header sits at the top of the sidebar column, below it.
 public struct ContentView<EditorSurface: View>: View {
     let gui: GUIState
     let encoderProvider: () -> OutboundActionEncoding?
@@ -610,21 +637,6 @@ public struct ContentView<EditorSurface: View>: View {
         }
     }
 
-    private var titleBarLeadingPadding: CGFloat {
-        chrome.isFullScreen ? 10 : TitleBarMetrics.windowControlClearance
-    }
-
-    private var sidebarHeaderLeadingPadding: CGFloat {
-        chrome.isFullScreen ? Spacing.lg : TitleBarMetrics.windowControlClearance
-    }
-
-    private func projectName(_ input: ShellHostInput) -> String {
-        if !input.fileTreeState.projectRoot.isEmpty {
-            return (input.fileTreeState.projectRoot as NSString).lastPathComponent
-        }
-        return "Minga"
-    }
-
     private func notificationCenterBottomInset(_ input: WindowOverlayHostInput) -> CGFloat {
         let statusBarHeight: CGFloat = 24
         let panelHeight: CGFloat
@@ -707,146 +719,39 @@ public struct ContentView<EditorSurface: View>: View {
         )
     }
 
-    // MARK: - Unified Toolbar
+    // MARK: - Title Bar
 
-    /// Single toolbar row spanning the full window width. Contains the
-    /// sidebar header (when visible) and the tab bar, sharing one background.
-    private let contentHeight: CGFloat = 34
-
-    private var toolbarTopPadding: CGFloat {
-        max(chrome.trafficLightMidY - contentHeight / 2, 0)
-    }
-
-    private var unifiedToolbarHeight: CGFloat {
-        contentHeight + toolbarTopPadding + Spacing.xs
-    }
-
+    /// Traffic lights, the wordmark, and the centred focused-file title (docs/design/surfaces.md, "Title bar"). Nothing else.
     @ViewBuilder
     private func unifiedToolbar(_ input: ShellHostInput, focusedFile: GUIFileIdentity?) -> some View {
         let theme = input.currentTheme
-        let toolbarHeight = contentHeight
-        ZStack(alignment: .bottom) {
-            HStack(spacing: 0) {
-                if let activeSidebar = input.sidebarHostState.activeSidebar {
-                    // Same layout and leading widths as the body row, so the header narrows with the sidebar below it.
-                    SidebarSplitLayout(contentMinimum: SidebarSizing.contentMinWidth) {
-                        // The same widths as the sidebar body, whose resize handle takes no layout width, so the header ends where the tree ends.
-                        sidebarHeaderContent(input, activeSidebar: activeSidebar)
-                            .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
-
-                        HStack(spacing: 0) {
-                            Rectangle()
-                                .fill(theme.tabSeparatorFg.opacity(0.4))
-                                .frame(width: 1, height: 16)
-
-                            toolbarTrailingContent(input, focusedFile: focusedFile)
-                        }
-                    }
-                } else {
-                    if !input.workspaceState.shouldShowHeader {
-                        compactProjectBranchHeader(input)
-                    } else {
-                        Color.clear.frame(width: titleBarLeadingPadding)
-                    }
-
-                    toolbarTrailingContent(input, focusedFile: focusedFile)
-                }
-            }
-            .frame(height: toolbarHeight)
-            .padding(.top, toolbarTopPadding)
-            .frame(maxHeight: .infinity, alignment: .top)
-
-            Rectangle()
-                .fill(theme.tabSeparatorFg.opacity(0.3))
-                .frame(height: 1)
-        }
-        .frame(height: unifiedToolbarHeight)
+        TitleBarContent(
+            focusedFile: focusedFile,
+            semanticTitle: chrome.title == "Minga" ? nil : chrome.title,
+            theme: theme,
+            leadingInset: chrome.titleBarLeadingInset
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: chrome.titleBarHeight)
+        .offset(y: chrome.titleBarCenterY - chrome.titleBarHeight / 2)
         .background {
             ZStack {
-                theme.tabBg
+                theme.roleColor(.surfaceBar)
                 TitleBarDragRegion()
                     .accessibilityHidden(true)
             }
         }
-    }
-
-    /// The workspace header, right of the sidebar header or the title bar inset.
-    @ViewBuilder
-    private func toolbarTrailingContent(_ input: ShellHostInput, focusedFile: GUIFileIdentity?) -> some View {
-        HStack(spacing: 0) {
-            if input.workspaceState.shouldShowHeader {
-                WorkspaceHeaderView(
-                    workspaceState: input.workspaceState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound)
-                )
-                // Ideal width up to 280 pt, compressing before the tabs when the window is narrow.
-                .compressibleIdealWidth(maximum: 280)
-                .layoutPriority(1)
-            }
-
-            if let focusedFile {
-                FocusedFileTitleView(identity: focusedFile, theme: input.currentTheme)
-                    .compressibleIdealWidth(maximum: 220)
-                    .padding(.horizontal, Spacing.xs)
-            } else if chrome.title != "Minga" {
-                Text(verbatim: chrome.title)
-                    .font(Typography.font(.body, weight: .semibold))
-                    .foregroundStyle(input.currentTheme.roleColor(.text))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, Spacing.xs)
-                    .accessibilityIdentifier("workspace-semantic-title")
-            }
-
-            Spacer()
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.tabSeparatorFg.opacity(0.3))
+                .frame(height: 1)
+                .allowsHitTesting(false)
         }
         .background {
             if let frameProbe {
                 WorkspaceFrameProbe(state: input.workspaceState, frameProbe: frameProbe)
             }
         }
-    }
-
-    /// Renders the header for the BEAM-selected semantic sidebar.
-    private func sidebarHeaderContent(_ input: ShellHostInput, activeSidebar: SidebarItem) -> some View {
-        NativeSidebarHeader(
-            input: input,
-            item: activeSidebar,
-            sendAction: translatedAction(FrontendActionComposition.outbound),
-            projectName: projectName(input),
-            gitBranch: input.statusBarState.gitBranch,
-            leadingPadding: sidebarHeaderLeadingPadding
-        )
-    }
-
-    private func compactProjectBranchHeader(_ input: ShellHostInput) -> some View {
-        let theme = input.currentTheme
-        let branch = input.statusBarState.gitBranch
-        return HStack(spacing: 6) {
-            Text("\u{F0256}")
-                .font(.custom("Symbols Nerd Font Mono", size: 12))
-                .foregroundStyle(theme.treeDirFg.opacity(0.7))
-
-            Text(projectName(input))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.tabActiveFg.opacity(0.7))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            if !branch.isEmpty {
-                Text("\u{E725}")
-                    .font(.custom("Symbols Nerd Font Mono", size: 12))
-                    .foregroundStyle(theme.treeDirFg.opacity(0.7))
-
-                Text(branch)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(theme.tabActiveFg.opacity(0.7))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        }
-        .padding(.leading, titleBarLeadingPadding)
-        .padding(.trailing, 12)
     }
 
     // MARK: - Sidebar Body
@@ -1302,7 +1207,7 @@ public struct ContentView<EditorSurface: View>: View {
             sendAction: translatedAction(FrontendActionComposition.outbound),
             sendKey: sendPickerKey
         )
-        .padding(.top, unifiedToolbarHeight)
+        .padding(.top, chrome.titleBarHeight)
         .background {
             frameProbeView(
                 .windowOverlay,

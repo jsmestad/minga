@@ -2,6 +2,7 @@
 /// Metal-owning types (`EditorNSView`, `FrameState`, `CoreTextMetalRenderer`,
 /// `AppState`) that cannot live in the `MingaUI` framework.
 
+import AppKit
 import MingaUI
 import SwiftUI
 
@@ -36,13 +37,27 @@ extension EditorGeometry {
     }
 }
 
+extension NativeTitleBarGeometry {
+    @MainActor
+    init?(window: NSWindow) {
+        guard let close = window.standardWindowButton(.closeButton) else { return nil }
+        let trailing = window.standardWindowButton(.zoomButton) ?? close
+        let frame = close.convert(close.bounds, to: nil).union(trailing.convert(trailing.bounds, to: nil))
+        let windowTop = window.frame.height
+        self.init(
+            nativeHeight: windowTop - window.contentLayoutRect.maxY,
+            trafficLightFrame: CGRect(x: frame.minX, y: windowTop - frame.maxY, width: frame.width, height: frame.height)
+        )
+    }
+}
+
 extension WindowChrome {
     /// Snapshots the window chrome metrics off the `@Observable` `AppState`.
     @MainActor
     init(appState: AppState) {
         self.init(
             isFullScreen: appState.isFullScreen,
-            trafficLightMidY: appState.trafficLightMidY,
+            nativeTitleBar: appState.nativeTitleBar,
             title: appState.windowTitle,
             backgroundIsDark: appState.windowBgIsDark
         )

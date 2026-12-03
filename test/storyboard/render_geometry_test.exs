@@ -40,7 +40,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
       {mac, [:tasks_drawer], {181, 32}},
       {mac, [:tasks_drawer, :agent_chat], {183, 31}},
-      {mac, [:output_drawer], {181, 35}},
+      {mac, [:output_drawer], {181, 36}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
       {mac, [:task_review], {181, 45}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
@@ -60,7 +60,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   test "native prompts with different numbers of choices reserve their measured grid" do
     mac = target(:macos, "1440")
 
-    for {count, rows} <- [{2, 40}, {3, 39}] do
+    for {count, rows} <- [{2, 41}, {3, 39}] do
       choices = Enum.map(1..count, &%Candidate{label: "Choice #{&1}"})
       minibuffer = %Minibuffer{visible?: true, mode: :text_prompt, candidates: choices}
       model = Model.from_ui(%UI{minibuffer: minibuffer})

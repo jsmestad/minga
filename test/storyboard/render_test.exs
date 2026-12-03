@@ -198,13 +198,21 @@ defmodule Minga.Storyboard.RenderTest do
       assert length(manifest["scenarios"]) == length(@designed)
 
       review = Enum.find(manifest["journeys"], &(&1["name"] == "review and keep a change"))
-      confirm = Enum.find(review["frames"], &(&1["scenario"] == "minga.review.keep_all.confirm"))
 
-      frame =
-        Path.join([dir, "transcripts", confirm["name"], "macos-catppuccin_frappe-1440.json"])
+      {before, [confirm | _]} =
+        Enum.split_while(review["frames"], &(&1["scenario"] != "minga.review.keep_all.confirm"))
 
-      # The journey starts with three units and keeps one. Y then opens a prompt, reducing native row fit.
-      assert %{"grid_rows" => 40} = frame |> File.read!() |> JSON.decode!()
+      [review_rows, prompt_rows] =
+        for frame <- [List.last(before), confirm] do
+          Path.join([dir, "transcripts", frame["name"], "macos-catppuccin_frappe-1440.json"])
+          |> File.read!()
+          |> JSON.decode!()
+          |> Map.fetch!("grid_rows")
+        end
+
+      target = Enum.find(Render.strip_targets(), &(&1.frontend == :macos))
+      assert prompt_rows == get_in(target.chrome_grid, ["minibuffer:2+task_review", "rows"])
+      assert prompt_rows < review_rows
     end
   end
 

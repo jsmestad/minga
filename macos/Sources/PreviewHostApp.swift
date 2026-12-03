@@ -4,6 +4,7 @@
 
 import AppKit
 import CoreText
+import MingaUI
 import ScreenCaptureKit
 import SwiftUI
 
@@ -97,6 +98,15 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Storyboard and preview renders draw the title bar wordmark and devicons in the faces the app bundles.
+        if let failure = WordmarkFont.registerBundledFont() {
+            fputs("warning: wordmark font did not load: \(failure)\n", stderr)
+        }
+        if NSFont(name: "Symbols Nerd Font Mono", size: 12) == nil,
+           let url = Bundle.main.resourceURL?.appendingPathComponent("Fonts/SymbolsNerdFontMono-Regular.ttf"),
+           !CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) {
+            fputs("warning: Symbols Nerd Font Mono did not load from \(url.path)\n", stderr)
+        }
         guard ProcessInfo.processInfo.environment["PREVIEW_VIEW"] == "Storyboard" else { return }
         // StoryboardCapture creates its own windows. A restored or suppressed SwiftUI scene must not gate it.
         Task { @MainActor in

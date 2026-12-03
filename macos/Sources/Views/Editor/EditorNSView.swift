@@ -47,8 +47,8 @@ final class EditorNSView: MTKView {
     /// Called when the view moves to a display with a different backing scale factor.
     var onScaleFactorChanged: ((CGFloat) -> Void)?
 
-    /// Notifies SwiftUI of the traffic light vertical center for toolbar alignment.
-    var onTrafficLightMeasured: ((CGFloat) -> Void)?
+    /// Notifies SwiftUI of the native title extent and the window controls' frame.
+    var onTitleBarMeasured: ((NativeTitleBarGeometry) -> Void)?
 
     /// Tracks BEAM responsiveness and handles Ctrl-G recovery.
     var recoveryManager: RecoveryManager?
@@ -1100,7 +1100,7 @@ final class EditorNSView: MTKView {
         window.titleVisibility = .hidden
         window.styleMask.insert(.fullSizeContentView)
 
-        measureTrafficLightPosition(in: window)
+        measureTitleBar(in: window)
         installWindowObserversIfNeeded(for: window)
         focusPolicy.attach(to: window)
 
@@ -1177,13 +1177,10 @@ final class EditorNSView: MTKView {
         PortLogger.info("\(reason): \(grid.cols)x\(grid.rows) rows")
     }
 
-    private func measureTrafficLightPosition(in window: NSWindow) {
-        guard let closeButton = window.standardWindowButton(.closeButton),
-              let titleBarView = closeButton.superview else { return }
-        let buttonInTitleBar = closeButton.frame
-        let titleBarHeight = titleBarView.frame.height
-        let topDownMidY = titleBarHeight - buttonInTitleBar.midY
-        onTrafficLightMeasured?(topDownMidY)
+    private func measureTitleBar(in window: NSWindow) {
+        if let geometry = NativeTitleBarGeometry(window: window) {
+            onTitleBarMeasured?(geometry)
+        }
     }
 
     /// Registers for key-window notifications exactly once per window.
@@ -1324,7 +1321,7 @@ final class EditorNSView: MTKView {
 
     @objc private func windowDidExitFullScreen(_ notification: Notification) {
         onFullScreenChanged?(false)
-        if let window { measureTrafficLightPosition(in: window) }
+        if let window { measureTitleBar(in: window) }
     }
 
     @objc private func windowDidResignKey(_ notification: Notification) {

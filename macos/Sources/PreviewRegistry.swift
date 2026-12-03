@@ -355,7 +355,6 @@ enum PreviewRegistry {
             appState.windowTitle = "Minga"
         }
         appState.windowBgIsDark = true
-        appState.trafficLightMidY = 14
 
         let encoder = PreviewFixtures.encoder()
         appState.encoder = encoder
@@ -651,7 +650,6 @@ enum PreviewRegistry {
         let appState = AppState()
         appState.windowTitle = "Minga"
         appState.windowBgIsDark = true
-        appState.trafficLightMidY = 14
 
         let encoder = PreviewFixtures.encoder()
         appState.encoder = encoder

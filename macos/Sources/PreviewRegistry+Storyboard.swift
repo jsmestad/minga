@@ -153,6 +153,7 @@ enum StoryboardCapture {
             : NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        appState.nativeTitleBar = NativeTitleBarGeometry(window: window) ?? .standard
         window.isReleasedWhenClosed = false
         window.ignoresMouseEvents = !tooltip
         window.acceptsMouseMovedEvents = tooltip

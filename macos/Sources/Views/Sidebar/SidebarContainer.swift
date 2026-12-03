@@ -1,6 +1,6 @@
 /// Sidebar body container that renders the BEAM-active semantic sidebar.
 ///
-/// The header is rendered separately in the unified toolbar row (see ContentView). This container owns only the body content and the resize handle so all panels share a single width. Dragging the resize handle persists across panel switches, matching Zed/VS Code behavior.
+/// The container owns the active sidebar's header, its body and the resize handle, so all panels share a single width. The header sits at the top of the sidebar column, below the title bar, which carries only the wordmark and the focused file (docs/design/surfaces.md). Dragging the resize handle persists across panel switches, matching Zed/VS Code behavior.
 ///
 /// The resize handle takes no layout width: like the sash in VS Code and Zed it is an overlay that straddles the boundary between the sidebar and the content beside it, so the only thing between them is the handle's 1px separator line.
 
@@ -45,8 +45,13 @@ public enum SidebarSizing {
     public static let resizeHandleWidth: CGFloat = 8
 
     /// The narrowest the sidebar is ever presented, below the 180 pt drag minimum.
-    /// Its header still fits the traffic lights, project icon, and overflow actions.
+    /// Its header still fits the project icon and overflow actions.
     public static let narrowMinWidth: CGFloat = 140
+
+    /// The height of the sidebar's header row at the top of its column.
+    public static let headerHeight: CGFloat = 30
+    /// The header's leading inset, which matches the rows' leading edge below it.
+    public static let headerLeadingInset: CGFloat = Spacing.lg
 
     /// The width the content beside the sidebar keeps before the sidebar narrows.
     /// 280 pt holds about 35 characters of 13 pt Agent transcript text after the card insets, which reads as prose rather than one word per line.
@@ -99,6 +104,16 @@ public struct SidebarContainer: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            NativeSidebarHeader(
+                input: input,
+                item: activeSidebar,
+                sendAction: sendAction,
+                projectName: projectName,
+                gitBranch: input.statusBarState.gitBranch,
+                leadingPadding: SidebarSizing.headerLeadingInset
+            )
+            .frame(height: SidebarSizing.headerHeight)
+
             NativeSidebarBody(
                 input: input,
                 item: activeSidebar,
@@ -108,7 +123,8 @@ public struct SidebarContainer: View {
         }
         // Narrows below the user's width only when SidebarSplitLayout offers less; never wider.
         .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
-        .background(theme.treeBg)
+        // The sidebar starts below the title bar; its paint must not extend into the window's top safe area.
+        .background(theme.treeBg, ignoresSafeAreaEdges: [])
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -119,6 +135,11 @@ public struct SidebarContainer: View {
             resizeHandle
                 .offset(x: SidebarSizing.resizeHandleWidth / 2)
         }
+    }
+
+    private var projectName: String {
+        let root = input.fileTreeState.projectRoot
+        return root.isEmpty ? "Minga" : (root as NSString).lastPathComponent
     }
 
     // MARK: - Resize handle

@@ -747,8 +747,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             handles = (.standardInput, .standardOutput)
         }
 
-        // Register the bundled Nerd Font for devicon rendering.
+        // Register the bundled Nerd Font for devicon rendering and the title bar wordmark's face.
         registerBundledFonts()
+        if let failure = WordmarkFont.registerBundledFont() {
+            PortLogger.report(.warning, "Wordmark font did not load; the title bar uses the system serif italic", to: fontRegistrationLogger, privateDetail: failure)
+        }
 
 #if DEBUG
         // A driven instance stays a background app that never asks for focus (#4795), so the user keeps the keyboard while scripts run.
@@ -887,9 +890,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState?.isFullScreen = isFullScreen
             }
         }
-        nsView.onTrafficLightMeasured = { [weak appState] midY in
+        nsView.onTitleBarMeasured = { [weak appState] geometry in
             Task { @MainActor in
-                appState?.trafficLightMidY = midY
+                appState?.nativeTitleBar = geometry
             }
         }
         nsView.recoveryManager = recovery

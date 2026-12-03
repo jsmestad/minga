@@ -187,6 +187,8 @@ Click a **Started** row in the parent conversation to inspect that child. From t
 
 **Workspaces (`SPC TAB`)**
 
+On macOS, use these keys rather than a title-bar control. The title bar names the focused file, not the workspace.
+
 | Keys | Action |
 |------|--------|
 | `SPC TAB TAB` | Switch to the workspace you used last |
