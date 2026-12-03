@@ -81,7 +81,7 @@ func decodedPromptCommand(t *testing.T, rows []protocol.WindowRow, cursorRow, cu
 	geometry = binary.BigEndian.AppendUint16(geometry, uint16(min(len(rows), 8)))
 	geometry = binary.BigEndian.AppendUint16(geometry, 100)
 	geometry = binary.BigEndian.AppendUint32(geometry, lastLine+1)
-	geometry = binary.BigEndian.AppendUint16(geometry, continuation)
+	geometry = binary.BigEndian.AppendUint32(geometry, uint32(continuation))
 	geometry = binary.BigEndian.AppendUint32(geometry, uint32(len(rows)))
 	geometry = append(geometry, 0, 0, 0, 0, 0)
 	body := []byte{5}
