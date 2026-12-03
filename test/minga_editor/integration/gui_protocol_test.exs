@@ -18,7 +18,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   alias Minga.Frontend.Adapter.GUI.PickerEncoder
   alias Minga.Frontend.Adapter.GUI.ThemeEncoder
   alias Minga.Frontend.Adapter.GUI.WhichKeyEncoder
-  alias Minga.Frontend.Adapter.GUI.TabBarEncoder
   alias Minga.Frontend.Adapter.GUI.StatusBarEncoder
   alias Minga.Frontend.Adapter.GUI.WindowEncoder
   alias Minga.Protocol.Opcodes
@@ -31,8 +30,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   alias Minga.RenderModel.UI.FileTree.Row
   alias Minga.RenderModel.UI.EmptyList
   alias Minga.RenderModel.UI.Picker, as: PickerModel
-  alias Minga.RenderModel.UI.TabBar
-  alias Minga.RenderModel.UI.TabBar.Tab
   alias Minga.RenderModel.UI.StatusBar
   alias Minga.RenderModel.UI.StatusBar.Agent
   alias Minga.RenderModel.UI.StatusBar.Cursor
@@ -675,40 +672,6 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert is_integer(editor_bg_slot["b"])
     end
 
-    test "gui_tab_bar encodes and decodes correctly", %{harness: harness} do
-      model = %TabBar{
-        visible?: true,
-        active_tab_id: 1,
-        tabs: [
-          %Tab{id: 1, workspace_id: 1, kind: :file, label: "editor.ex", icon: ""},
-          %Tab{
-            id: 2,
-            workspace_id: 2,
-            kind: :agent,
-            label: "Agent",
-            icon: "󰚩",
-            agent_status: :thinking
-          }
-        ]
-      }
-
-      cmd = TabBarEncoder.encode_command(model)
-      decoded = round_trip(harness, cmd, "gui_tab_bar")
-
-      assert decoded["type"] == "gui_tab_bar"
-      assert decoded["active_index"] == 0
-      assert Enum.count(decoded["tabs"]) == 2
-
-      [t1, t2] = decoded["tabs"]
-      assert t1["id"] == 1
-      assert t1["label"] == "editor.ex"
-      assert t1["is_active"] == true
-      assert t1["is_agent"] == false
-      assert t2["id"] == 2
-      assert t2["is_agent"] == true
-      assert t2["agent_status"] == 1
-    end
-
     test "a notice's next steps round-trip after the message, and a plain message carries none",
          %{
            harness: harness
@@ -1149,7 +1112,7 @@ defmodule Minga.Integration.GUIProtocolTest do
           entries: [
             %GutterEntry{buf_line: 8, display_type: :normal, sign_type: :git_added},
             %GutterEntry{buf_line: 9, display_type: :fold_start, sign_type: :none},
-            %GutterEntry{buf_line: 10, display_type: :wrap_continuation, sign_type: :diag_error}
+            %GutterEntry{buf_line: 10, display_type: :wrap_continuation, sign_type: :git_added}
           ]
         }
       }
@@ -1180,7 +1143,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert e2["display_type"] == 1
       assert e2["fold_end_line"] == nil
       assert e3["display_type"] == 3
-      assert e3["sign_type"] == 4
+      assert e3["sign_type"] == 1
     end
 
     test "the adapter rejects a cursor diagnostic above the wire byte limit" do
@@ -1204,7 +1167,7 @@ defmodule Minga.Integration.GUIProtocolTest do
 
       model =
         resident_window(300, 7, [
-          %GutterEntry{buf_line: 120, display_type: :normal, sign_type: :diag_error}
+          %GutterEntry{buf_line: 120, display_type: :normal, sign_type: :git_added}
         ])
         |> then(fn window ->
           %{
@@ -1219,7 +1182,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert replaced["content_epoch"] == 7
       assert replaced["line_count"] == 300
       assert replaced["retain_overrides"] == false
-      assert [%{"buf_line" => 120, "sign_type" => 4}] = replaced["entries"]
+      assert [%{"buf_line" => 120, "sign_type" => 1}] = replaced["entries"]
       assert replaced["cursor_line"] == 120
       assert replaced["cursor_diagnostic"] == "Expert: undefined"
 

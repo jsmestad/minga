@@ -6,14 +6,13 @@ defmodule MingaEditor.RenderModel.UI.ChromeBuildersParityTest do
   alias Minga.Buffer.Process, as: BufferProcess
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.RenderPipeline.TestHelpers
-  alias MingaEditor.RenderModel.UI.TabBarBuilder
   alias MingaEditor.RenderModel.UI.WorkspacesBuilder
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
 
-  test "tab bar and workspaces preserve the same committed chrome tab projection", %{
+  test "workspaces project the committed chrome tab", %{
     tmp_dir: tmp_dir
   } do
     first = file_tab(1, "first.ex", Path.join(tmp_dir, "first.ex"), dirty?: true, pinned?: true)
@@ -44,20 +43,7 @@ defmodule MingaEditor.RenderModel.UI.ChromeBuildersParityTest do
     }
 
     ctx = context(tab_bar, active)
-    tab_bar_model = TabBarBuilder.build(ctx)
     workspaces_model = WorkspacesBuilder.build(ctx)
-
-    assert Enum.map(tab_bar_model.tabs, & &1.id) == [3, 1, 2]
-
-    assert tab_bar_model.tabs |> Enum.find(&(&1.id == 2)) |> tab_projection() == %{
-             id: 2,
-             workspace_id: 1,
-             label: "second.ex",
-             kind: :file,
-             dirty?: true,
-             attention?: false,
-             pinned?: false
-           }
 
     assert workspaces_model.visible_tabs |> Enum.find(&(&1.id == 2)) |> workspace_tab_projection() ==
              %{
@@ -89,10 +75,6 @@ defmodule MingaEditor.RenderModel.UI.ChromeBuildersParityTest do
       |> Tab.set_pinned(opts[:pinned?] || false)
 
     if opts[:return_buffer?], do: {tab, buffer}, else: tab
-  end
-
-  defp tab_projection(tab) do
-    Map.take(tab, [:id, :workspace_id, :label, :kind, :dirty?, :attention?, :pinned?])
   end
 
   defp workspace_tab_projection(tab) do

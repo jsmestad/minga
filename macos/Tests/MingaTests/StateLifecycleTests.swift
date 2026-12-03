@@ -491,61 +491,6 @@ private func stateWireFileTreeEntry(
     )
 }
 
-// MARK: - TabBarState
-
-@Suite("TabBarState Lifecycle")
-struct TabBarStateLifecycleTests {
-    @Test("update() converts raw tab entries")
-    @MainActor func updateConverts() {
-        let state = TabBarState()
-        let raw = [
-            Wire.TabEntry(id: 42, groupId: 0, isActive: true, isDirty: true, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "editor.ex"),
-            Wire.TabEntry(id: 99, groupId: 0, isActive: false, isDirty: false, isAgent: true,
-                       hasAttention: true, agentStatus: 1, isPinned: false, tintColorRGB: 0, icon: "", label: "Agent")
-        ]
-        state.update(activeIndex: 0, entries: raw)
-
-        #expect(state.activeIndex == 0)
-        #expect(state.tabs.count == 2)
-        #expect(state.tabs[0].id == 42)
-        #expect(state.tabs[0].isActive == true)
-        #expect(state.tabs[0].isDirty == true)
-        #expect(state.tabs[0].label == "editor.ex")
-        #expect(state.tabs[1].isAgent == true)
-        #expect(state.tabs[1].hasAttention == true)
-    }
-
-    @Test("install() marks canonical agent tabs")
-    @MainActor func installMarksCanonicalAgentTabs() {
-        let state = TabBarState()
-        state.install(WorkspacePresentationSnapshot(version: 1, activeWorkspaceId: 1, mode: .agent, flags: [], workspaces: [
-            Wire.WorkspaceEntry(id: 1, kind: 1, status: 0, flags: 0, colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                                tabCount: 2, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Agent", icon: "cpu")
-        ], visibleTabs: [
-            Wire.WorkspaceTabEntry(id: 7, workspaceId: 1, kind: 1, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "cpu", label: "Agent", path: ""),
-            Wire.WorkspaceTabEntry(id: 8, workspaceId: 1, kind: 0, flags: 0, pathHash: 0, tintColorRGB: 0, icon: "󰈙", label: "agent.ex", path: "/tmp/agent.ex")
-        ]))
-
-        #expect(state.workspaceTabs.count == 2)
-        #expect(state.workspaceTabs[0].isAgent == true)
-        #expect(state.workspaceTabs[1].isAgent == false)
-    }
-
-    @Test("hide() clears all tab state")
-    @MainActor func hideClearsAll() {
-        let state = TabBarState()
-        state.update(activeIndex: 1, entries: [
-            Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false,
-                       hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "", label: "a")
-        ])
-        state.hide()
-
-        #expect(state.tabs.isEmpty)
-        #expect(state.activeIndex == 0)
-    }
-}
-
 // MARK: - AgentChatState
 
 @Suite("AgentChatState Lifecycle")

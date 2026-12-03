@@ -16,6 +16,7 @@ defmodule MingaEditor.Handlers.BufferRegistryNavigationTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Windows
   alias MingaEditor.Window
 
   @moduletag :tmp_dir
@@ -90,27 +91,53 @@ defmodule MingaEditor.Handlers.BufferRegistryNavigationTest do
     assert TabBar.active(new_state.shell_runtime.state.tab_bar).id == 2
   end
 
-  test "opens a tab when tab preference has no matching tab", %{
-    tmp_dir: tmp_dir
-  } do
+  test "with tab preference and no tab behind showing it, the file shows in the focused window",
+       %{
+         tmp_dir: tmp_dir
+       } do
     target_path = write_file!(tmp_dir, "target-without-tab.txt")
     active_path = write_file!(tmp_dir, "active-without-tab.txt")
     target = file_buffer!(target_path)
     active = file_buffer!(active_path)
     state = state_with_buffers([target, active], 1) |> with_active_tab(active, "active.txt")
 
-    original_tab = TabBar.active(state.shell_runtime.state.tab_bar)
-
     assert {:ok, new_state, ^target, :opened_tab} =
              BufferRegistry.open_or_activate_path(state, target_path, existing_target: :tab)
 
     assert new_state.workspace.buffers.active == target
-    assert new_state.workspace.buffers.active_index == 0
-    assert TabBar.count(new_state.shell_runtime.state.tab_bar) == 2
-    assert TabBar.active(new_state.shell_runtime.state.tab_bar).context.buffers.active == target
+    assert TabBar.count(new_state.shell_runtime.state.tab_bar) == 1
 
-    assert TabBar.get(new_state.shell_runtime.state.tab_bar, original_tab.id).context.buffers.active ==
-             active
+    assert {:ok, %{content: {:buffer, ^target}}} =
+             Windows.fetch(new_state.workspace.windows, new_state.workspace.windows.active)
+  end
+
+  test "with tab preference, a front tab whose older snapshot names the buffer still shows it", %{
+    tmp_dir: tmp_dir
+  } do
+    target_path = write_file!(tmp_dir, "target-snapshot.txt")
+    active_path = write_file!(tmp_dir, "active-snapshot.txt")
+    target = file_buffer!(target_path)
+    active = file_buffer!(active_path)
+
+    # The editor tab was last snapshotted showing the target; the live editor has since moved to the other file.
+    state = state_with_buffers([target, active], 0) |> with_active_tab(target, "target.txt")
+
+    live =
+      SessionState.set_buffers(
+        state.workspace,
+        Buffers.switch_to_pid(state.workspace.buffers, active)
+      )
+
+    state = %{state | workspace: SessionState.activate_buffer(live, live.buffers)}
+    assert state.workspace.buffers.active == active
+
+    assert {:ok, new_state, ^target, _status} =
+             BufferRegistry.open_or_activate_path(state, target_path, existing_target: :tab)
+
+    assert new_state.workspace.buffers.active == target
+
+    assert {:ok, %{content: {:buffer, ^target}}} =
+             Windows.fetch(new_state.workspace.windows, new_state.workspace.windows.active)
   end
 
   test "returns a start error without mutating buffers", %{tmp_dir: tmp_dir} do

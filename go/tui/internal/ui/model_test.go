@@ -760,31 +760,17 @@ func TestHeaderUsesTitleOnlyWhenSemanticHeaderIsAbsent(t *testing.T) {
 	}
 
 	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiTabBar: {
-			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Icon: "󰈙", Label: "main.ex", Active: true}}},
+		generated.OPGuiWorkspaces: {
+			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Active: true}, {ID: 2, Label: "Tests"}}},
 		},
 	}
 
 	lines := model.headerLines()
-	if len(lines) != 1 || !strings.Contains(ansi.Strip(lines[0]), "▌ 󰈙 main.ex") || strings.Contains(ansi.Strip(lines[0]), title) {
-		t.Fatalf("wide terminal should render a single tab row instead of the title: %q", lines)
+	if len(lines) != 1 || !strings.Contains(ansi.Strip(lines[0]), "Tests") || strings.Contains(ansi.Strip(lines[0]), title) {
+		t.Fatalf("wide terminal should render a single workspace row instead of the title: %q", lines)
 	}
 	if got := model.View().WindowTitle; got != title {
 		t.Fatalf("terminal window title = %q, want %q", got, title)
-	}
-}
-
-func TestHeaderTruncatesLongTabLabels(t *testing.T) {
-	model := New(120, 24, nil)
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiTabBar: {
-			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Icon: "󰈙", Label: "signature_help_builder_test.exs", Active: true}}},
-		},
-	}
-
-	header := ansi.Strip(strings.Join(model.headerLines(), "\n"))
-	if !strings.Contains(header, "signature_help_builder_…") || strings.Contains(header, "signature_help_builder_test.exs") {
-		t.Fatalf("header should truncate long tab labels, got %q", header)
 	}
 }
 
@@ -2699,19 +2685,18 @@ func TestSemanticWindowsRespectHeaderRowOffset(t *testing.T) {
 	}
 }
 
-func TestSemanticWindowsDoNotClipFirstRowWithWorkspaceAndTabHeaders(t *testing.T) {
+func TestSemanticWindowsDoNotClipFirstRowWithWorkspaceHeader(t *testing.T) {
 	model := New(80, 8, nil)
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiWorkspaces: {Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Icon: "folder", Active: true, TabCount: 1}, {ID: 2, Label: "Tests", Icon: "beaker"}}}},
-		generated.OPGuiTabBar:     {Tabs: protocol.TabBar{ActiveIndex: 0, Tabs: []protocol.Tab{{ID: 1, Label: "Untitled-1", Active: true, Dirty: true}}}},
 	}
 	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "Hey this is a thing"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 24, Height: 1}}})
 	updated, _ := model.Update(port.PacketMsg{})
 	model = updated.(Model)
 
 	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
-	if len(lines) < 3 || !strings.Contains(lines[2], "Hey this is a thing") {
-		t.Fatalf("semantic editor row 0 should render below workspace and tab headers: %+v", lines)
+	if len(lines) < 2 || !strings.Contains(lines[1], "Hey this is a thing") {
+		t.Fatalf("semantic editor row 0 should render below the workspace header: %+v", lines)
 	}
 }
 
@@ -2814,7 +2799,6 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	model := New(120, 12, out)
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiStatusBar:  {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
-		generated.OPGuiTabBar:     {Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 41, Icon: "󰈙", Label: "one.ex"}, {ID: 42, Icon: "󰈙", Label: "two.ex", Active: true}}}},
 		generated.OPGuiFileTree:   {Tree: protocol.FileTree{Visible: true, Generation: 9, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}, {ID: "row-1", Name: "row-1"}}}},
 		generated.OPGuiWorkspaces: {Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files"}, {ID: 2, Label: "Agent"}}}},
 	}
@@ -2832,18 +2816,9 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 		t.Fatalf("non-left clicks should fall back")
 	}
 
-	tabZone := waitForZone(t, model, zoneIDTab(42))
-	if tabZone.StartY != 1 {
-		t.Fatalf("tab hit zone row = %d, want 1 below workspaces", tabZone.StartY)
-	}
-	cmd, ok = model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: tabZone.StartX + 1, Y: tabZone.StartY}))
-	if !ok || !bytes.Equal(cmd, protocol.EncodeGUISelectTab(42)) {
-		t.Fatalf("tab click should route select-tab packet, ok=%v packet=%v", ok, cmd)
-	}
-
 	rowZone := waitForZone(t, model, zoneIDFileTreeRow(0))
-	if rowZone.StartY != 2 {
-		t.Fatalf("first tree hit zone row = %d, want 2 below workspaces and tabs", rowZone.StartY)
+	if rowZone.StartY != 1 {
+		t.Fatalf("first tree hit zone row = %d, want 1 below workspaces", rowZone.StartY)
 	}
 	_, _ = updateFromPublishedView(model, shown, clickAt(rowZone))
 	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("row-0")))
@@ -3755,7 +3730,7 @@ func TestPublishedHoverRoutesEachVisibleActionAndWrappedLink(t *testing.T) {
 			{Segments: []protocol.RichSegment{{Style: 1, Text: "Read "}, {Style: 14, LinkID: 2, Text: "Documentation"}}},
 			{Segments: []protocol.RichSegment{{Style: 14, LinkID: 2, Text: "continued"}}},
 		}}},
-		generated.OPGuiHoverAction: {HoverAction: protocol.HoverAction{Offer: 51, Actions: true, OpenLabel: "Open documentation"}},
+		generated.OPGuiHoverAction: {HoverAction: protocol.HoverAction{Offer: 51, Actions: true, OpenLabel: "Open documentation", OpenKey: "↩"}},
 	}
 	// The hover popup is registry-placed now (#2281): it renders at its BEAM
 	// placement rect and its hover-action zone is scanned from there.
@@ -3764,7 +3739,7 @@ func TestPublishedHoverRoutesEachVisibleActionAndWrappedLink(t *testing.T) {
 	}
 	shown := model.View()
 	rendered := ansi.Strip(shown.Content)
-	if !strings.Contains(rendered, "Read Documentation") || !strings.Contains(rendered, "Open documentation   g. actions") {
+	if !strings.Contains(rendered, "Read Documentation") || !strings.Contains(rendered, "Open documentation ↩   Actions g.") {
 		t.Fatalf("rendered hover hides a styled span or footer action:\n%s", rendered)
 	}
 
@@ -4271,4 +4246,25 @@ func commandQuits(cmd tea.Cmd) bool {
 		}
 	}
 	return false
+}
+
+func TestHoverFooterShowsAccentLabelsWithDimmedShortcuts(t *testing.T) {
+	model := New(60, 16, nil)
+	style := model.panelStyle().Width(0)
+	footer, cells := model.hoverFooter(protocol.HoverAction{Offer: 7, Actions: true, OpenLabel: "Open conversation", OpenKey: "↩"}, style, 56)
+	if got := ansi.Strip(footer); got != "Open conversation ↩   Actions g." || cells != len([]rune(got)) {
+		t.Fatalf("footer = %q (%d cells)", got, cells)
+	}
+	label := style.Foreground(model.palette().Accent())
+	key := hoverFooterText.style(model.palette()).Inherit(style)
+	for _, part := range []string{label.Render("Open conversation"), label.Render("Actions"), key.Render("↩"), key.Render("g.")} {
+		if !strings.Contains(footer, part) {
+			t.Fatalf("footer %q lacks styled part %q", footer, part)
+		}
+	}
+
+	narrow, _ := model.hoverFooter(protocol.HoverAction{Offer: 7, Actions: true, OpenLabel: "Open conversation", OpenKey: "↩"}, style, 20)
+	if got := ansi.Strip(narrow); got != "Open conversation ↩" {
+		t.Fatalf("narrow footer = %q, want only the item that fits whole", got)
+	}
 }

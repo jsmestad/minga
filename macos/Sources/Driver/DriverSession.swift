@@ -35,6 +35,8 @@ final class DriverSession {
     private let clock = ContinuousClock()
     /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
     private var hoveredAreas: [NSTrackingArea] = []
+    private weak var listedNativePanel: NSSavePanel?
+    private var listedNativeButtons: [DriverNativePanel.Button] = []
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
@@ -59,6 +61,16 @@ final class DriverSession {
                 }
             }
             return later.isEmpty ? ["keys": keys.count] : ["keys": keys.count, "deferred": later.count]
+        case .keyChord(let held, let tapped):
+            let window = DriverWindows.keyLayer(try layers()).window
+            let timestamp = uptime
+            let outer = DriverEvents.keyEvents(held, windowNumber: window.windowNumber, timestamp: timestamp)
+            let inner = DriverEvents.keyEvents(tapped, windowNumber: window.windowNumber, timestamp: timestamp)
+            guard outer.count == 2, inner.count == 2 else { throw Failure.eventUnavailable("held-key") }
+            window.sendEvent(outer[0])
+            for event in inner { window.sendEvent(event) }
+            window.sendEvent(outer[1])
+            return ["keys": 2]
         case .text(let text):
             for character in text { try sendKey(DriverKey(base: .character(character), modifiers: [])) }
             return ["characters": text.count]
@@ -85,13 +97,21 @@ final class DriverSession {
             if let point = aim.point { click.at = point }
             try sendClick(click)
             return aim.reply
-        case .hover(let at):
+        case .hover(let at, let modifiers):
             let aim = try aim(at, in: try requireWindow())
             let (window, location) = try route(editorPoint(aim.point))
-            try sendHover(at: location, in: window)
+            try sendHover(at: location, in: window, modifiers: modifiers)
             return aim.reply
         case .drag(let drag):
             return try await sendDrag(drag)
+        case .activate(let target):
+            let window = try requireWindow()
+            guard let panel = listedNativePanel, nativePanel(in: window) === panel,
+                  let button = listedNativeButtons.first(where: { $0.name == target }) else {
+                throw DriverNativePanel.Failure.missing(target)
+            }
+            try await Task.detached { try DriverNativePanel.activate(button) }.value
+            return ["target": target]
         case .targets(let all):
             let window = try requireWindow()
             let scan = DriverTargets.scan(editor, in: window)
@@ -108,6 +128,28 @@ final class DriverSession {
             if let problem = scan.tree.swiftUIProblem { reply["warning"] = problem }
             let overlays = DriverCapture.windows(scan.tree.layers, editor: window)
             if !overlays.isEmpty { reply["windows"] = overlays }
+            listedNativePanel = nil
+            listedNativeButtons.removeAll()
+            if let panel = nativePanel(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
+                let editorFrame = axFrame(window.frame, screenTop: screenTop)
+                let panelFrame = axFrame(panel.frame, screenTop: screenTop)
+                do {
+                    let buttons = try await Task.detached {
+                        try DriverNativePanel.buttons(editorFrame: editorFrame, panelFrame: panelFrame)
+                    }.value
+                    if nativePanel(in: window) === panel {
+                        listedNativePanel = panel
+                        listedNativeButtons = buttons
+                        reply["nativeTargets"] = buttons.map { button in
+                            let rect = button.screenFrame
+                            let frame = [rect.minX - window.frame.minX, rect.minY + window.frame.maxY - screenTop, rect.width, rect.height]
+                            return ["name": button.name, "label": button.title, "role": "button", "surface": "sheet", "frame": frame, "action": "activate"] as [String: Any]
+                        }
+                    }
+                } catch {
+                    reply["nativeWarning"] = String(describing: error)
+                }
+            }
             return reply
         case .resize(let width, let height):
             let window = try requireWindow()
@@ -119,6 +161,8 @@ final class DriverSession {
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
         case .capture(let path):
             return try await DriverCapture.write(editor: editor, window: try requireWindow(), to: path)
+        case .placement:
+            return DriverBackground.report()
         case .quit:
             // Reply first; the app quits on a later run loop turn. Not from a main queue block: a quit that waits in
             // terminateLater for Minga's quit prompt would then block the main queue, and later actions could not answer it.
@@ -169,12 +213,24 @@ final class DriverSession {
     private func sendKey(_ key: DriverKey) throws {
         let window = DriverWindows.keyLayer(try layers()).window
         let events = DriverEvents.keyEvents(key, windowNumber: window.windowNumber, timestamp: uptime)
+        if key.modifiers.contains(.command) { Self.updateMainMenu() }
         for event in events {
             if event.type == .keyDown, event.modifierFlags.contains(.command),
                window.performKeyEquivalent(with: event) || NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
                 continue
             }
             window.sendEvent(event)
+        }
+    }
+
+    /// Brings the main menu's items up to date, as AppKit does before it opens a menu.
+    ///
+    /// SwiftUI refreshes the menu bar's items (whether Open… is enabled, say) only while the app is active, and a driven instance never is (#4795), so without this a key equivalent would meet the items as they were at launch, before the editor core connected.
+    private static func updateMainMenu() {
+        for item in NSApp.mainMenu?.items ?? [] {
+            guard let menu = item.submenu else { continue }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
         }
     }
 
@@ -189,7 +245,7 @@ final class DriverSession {
     /// Moves the pointer to `location` (window points, bottom-left origin) as AppKit would: every tracking area the pointer leaves gets `mouseExited`, every one it enters `mouseEntered`, and the areas under it that follow motion `mouseMoved`.
     ///
     /// AppKit tracks a real pointer for the key window only, and a driven window is never key, so the session tracks the areas itself.
-    private func sendHover(at location: NSPoint, in window: NSWindow) throws {
+    private func sendHover(at location: NSPoint, in window: NSWindow, modifiers: DriverModifiers) throws {
         guard let content = window.contentView else { throw Failure.noWindow }
         var areas: [NSTrackingArea] = []
         var views: [NSView] = [content]
@@ -202,8 +258,9 @@ final class DriverSession {
             views.append(contentsOf: view.subviews)
         }
         let timestamp = uptime
+        let flags = DriverEvents.modifierFlags(modifiers)
         func enterExit(_ type: NSEvent.EventType, _ area: NSTrackingArea) -> NSEvent? {
-            NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [], timestamp: timestamp,
+            NSEvent.enterExitEvent(with: type, location: location, modifierFlags: flags, timestamp: timestamp,
                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0,
                                    userData: nil)
         }
@@ -215,7 +272,7 @@ final class DriverSession {
         }
         hoveredAreas = areas
         guard let moved = NSEvent.mouseEvent(
-            with: .mouseMoved, location: location, modifierFlags: [], timestamp: timestamp,
+            with: .mouseMoved, location: location, modifierFlags: flags, timestamp: timestamp,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
         ) else { throw Failure.eventUnavailable("mouse-moved") }
         var owners: [ObjectIdentifier] = []
@@ -318,6 +375,14 @@ final class DriverSession {
     }
 
     // MARK: - Targets
+
+    private func nativePanel(in window: NSWindow) -> NSSavePanel? {
+        DriverWindows.layers(of: window).first?.window as? NSSavePanel
+    }
+
+    private func axFrame(_ frame: CGRect, screenTop: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
+    }
 
     /// Resolves a named target to the window point at its centre, after checking that a pointer there lands on it. Other points pass through unchanged.
     private func aim(_ point: DriverPoint?, in window: NSWindow) throws -> (point: DriverPoint?, reply: [String: Any]) {

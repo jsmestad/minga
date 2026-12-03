@@ -14,13 +14,41 @@ defmodule MingaEditor.QuickfixWorkflow do
   alias MingaEditor.State.Windows
   alias MingaEditor.{Window, WindowFocus}
 
+  @doc "Visits the next or previous entry, announcing an empty list or an unavailable location."
   @spec step(State.t(), :next | :previous) :: State.t()
-  def step(state, direction) do
+  def step(state, direction), do: state |> step_result(direction) |> elem(1)
+
+  @doc """
+  Like `step/2`, and says whether the visit reached its location.
+
+  `:error` means the list was empty or the location was unavailable; the state then carries the notice that says so.
+  """
+  @spec step_result(State.t(), :next | :previous) :: {:ok | :error, State.t()}
+  def step_result(state, direction) do
     case Quickfix.move(state.interaction.quickfix, direction) do
-      :empty -> NoticeWorkflow.publish(state, "The quickfix list is empty")
-      {entry, list} -> state |> State.put_quickfix(list) |> visit(entry) |> announce_visit()
+      :empty ->
+        {:error, NoticeWorkflow.publish(state, "The quickfix list is empty")}
+
+      {entry, list} ->
+        state |> State.put_quickfix(list) |> visit(entry) |> announced()
     end
   end
+
+  @doc """
+  Makes row `index` of the list `id` names current and visits it, the way `]q` visits the next one.
+
+  A list that was replaced since the caller saw it returns `:stale` and moves nothing. `:error` means the location was unavailable; the state then carries the notice that says so.
+  """
+  @spec jump(State.t(), Quickfix.id(), non_neg_integer()) :: {:ok | :error, State.t()} | :stale
+  def jump(state, id, index) do
+    case Quickfix.select(state.interaction.quickfix, id, index) do
+      :stale -> :stale
+      {entry, list} -> state |> State.put_quickfix(list) |> visit(entry) |> announced()
+    end
+  end
+
+  @spec announced({:ok | :error, State.t()}) :: {:ok | :error, State.t()}
+  defp announced({result, _state} = visited), do: {result, announce_visit(visited)}
 
   @doc "Runs one Ex command per current location. Refuses to run on a stale or different target."
   @spec each(State.t(), String.t()) :: State.t()

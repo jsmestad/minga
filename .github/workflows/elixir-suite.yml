@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       lane:
-        description: 'Mix partition (1 to 4), isolated, or highlight'
+        description: 'Mix partition (1 or 2), isolated, or highlight'
         required: true
         type: string
 
@@ -26,11 +26,6 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-      - uses: mlugg/setup-zig@v2
-        if: inputs.lane == 'highlight'
-        with:
-          version: 0.17.1
-          cache-key: elixir-highlight
       - name: Identify Linux dependency cache platform
         id: linux-deps-platform
         run: |
@@ -58,7 +53,7 @@ jobs:
           MIX_TEST_PARTITION: ${{ inputs.lane }}
         run: |
           status=0
-          mix test --no-compile --partitions 4 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
+          mix test --no-compile --partitions 2 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
             --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
             2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
           if [ "$status" -ne 0 ]; then
@@ -79,15 +74,44 @@ jobs:
         if: inputs.lane == 'isolated'
         run: python3 test/scripts/lsp_process_cleanup_test.py
 
-      - name: Build ReleaseSafe parser and highlight benchmark
+      - name: Identify highlight benchmark build inputs
         if: inputs.lane == 'highlight'
+        id: highlight-inputs
+        run: |
+          zig_tree=$(git rev-parse HEAD:zig)
+          # zig/src/queries links to priv/queries, whose contents are embedded in the executables.
+          queries_tree=$(git rev-parse HEAD:priv/queries)
+          printf 'zig-tree=%s\nqueries-tree=%s\n' "$zig_tree" "$queries_tree" >> "$GITHUB_OUTPUT"
+
+      - name: Restore ReleaseSafe parser and highlight benchmark
+        if: inputs.lane == 'highlight'
+        id: highlight-binaries
+        uses: actions/cache/restore@v6
+        with: &highlight-binary-cache
+          path: |
+            _build/highlight_bench/ReleaseSafe/bin/minga-parser
+            _build/highlight_bench/ReleaseSafe/bin/highlight-bench
+          key: elixir-highlight-binaries-v1-${{ steps.linux-deps-platform.outputs.image }}-${{ runner.arch }}-${{ steps.highlight-inputs.outputs.zig-tree }}-${{ steps.highlight-inputs.outputs.queries-tree }}-${{ hashFiles('.tool-versions', '.github/workflows/elixir-suite.yml') }}
+
+      - uses: mlugg/setup-zig@v2
+        if: inputs.lane == 'highlight' && steps.highlight-binaries.outputs.cache-hit != 'true'
+        with:
+          version: 0.17.1
+          cache-key: elixir-highlight
+
+      - name: Build ReleaseSafe parser and highlight benchmark
+        if: inputs.lane == 'highlight' && steps.highlight-binaries.outputs.cache-hit != 'true'
         working-directory: zig
         env:
-          # setup-zig restores the workspace cache, not zig/.zig-cache.
           ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
         run: |
-          zig build install highlight-bench-install -Doptimize=ReleaseSafe \
+          zig build parser-install highlight-bench-install -Doptimize=ReleaseSafe -Dcpu=baseline \
             --prefix "$GITHUB_WORKSPACE/_build/highlight_bench/ReleaseSafe" --summary all
+
+      - name: Save ReleaseSafe parser and highlight benchmark
+        if: inputs.lane == 'highlight' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.highlight-binaries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: *highlight-binary-cache
 
       # Counts gate; wall-clock measurements are informational on a shared runner.
       - name: Run highlight pipeline benchmark

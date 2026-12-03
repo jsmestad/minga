@@ -7,6 +7,8 @@ import Foundation
 enum DriverCommand: Equatable, Sendable {
     /// Presses each key of a Vim-notation sequence, such as `gg`, `<C-u>` or `<Esc>`.
     case key([DriverKey])
+    /// Holds one key down while another key is pressed and released.
+    case keyChord(held: DriverKey, tapped: DriverKey)
     /// Types text one character at a time through the editor's text input path.
     case text(String)
     /// One scroll-wheel event, as a mouse wheel (`precise` false, line deltas) or a trackpad (`precise` true, point deltas).
@@ -16,17 +18,20 @@ enum DriverCommand: Equatable, Sendable {
     /// A left, right or middle click.
     case click(DriverClick)
     /// Moves the pointer to a point, as a mouse does, without pressing a button.
-    case hover(DriverPoint)
+    case hover(DriverPoint, modifiers: DriverModifiers = [])
     /// Presses a button at one point, moves the pointer to another with the button held, and releases it there (#4742).
     case drag(DriverDrag)
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
     case targets(all: Bool)
+    case activate(target: String)
     /// Sets the window's content size in points.
     case resize(width: Double, height: Double)
     /// Waits until the BEAM has drained this instance's input and the last committed frame is on screen.
     case waitFrame(timeoutMilliseconds: Int, quietMilliseconds: Int)
     /// Writes `<path>.png` and `<path>.json` for the window as it is now.
     case capture(path: String)
+    /// Reports whether the instance stayed out of the user's way (#4795): whether it is active, which app is frontmost, and where its windows sit.
+    case placement
     /// Quits the instance.
     case quit
 }
@@ -228,6 +233,15 @@ extension DriverCommand {
         switch action {
         case "key":
             return .key(try DriverKey.sequence(fields.string("keys")))
+        case "keyChord":
+            let heldKeys = try DriverKey.sequence(fields.string("hold"))
+            let keys = try DriverKey.sequence(fields.string("tap"))
+            guard keys.count == 1, let tapped = keys.first, !tapped.modifiers.contains(.command),
+                  heldKeys.count == 1, let held = heldKeys.first, KeyStroke(held).flags.isEmpty,
+                  KeyStroke(held).keyCode != KeyStroke(tapped).keyCode else {
+                throw DriverParseError.invalid("keyChord: hold one unmodified key and tap one different key without Command")
+            }
+            return .keyChord(held: held, tapped: tapped)
         case "text":
             let text = try fields.string("text")
             guard !text.isEmpty else { throw DriverParseError.invalid("text: \"text\" is empty") }
@@ -284,11 +298,16 @@ extension DriverCommand {
             guard let at = try fields.point() else {
                 throw DriverParseError.invalid("hover: give target, x and y (window points), or row and col (editor cells)")
             }
-            return .hover(at)
+            return .hover(at, modifiers: try DriverModifiers(names: fields.optionalStrings("modifiers") ?? []))
         case "drag":
             return .drag(try fields.drag())
         case "targets":
             return .targets(all: try fields.optionalBool("all") ?? false)
+        case "activate":
+            guard let target = try fields.optionalString("target"), !target.isEmpty else {
+                throw DriverParseError.invalid("activate: give a native target name from list_targets")
+            }
+            return .activate(target: target)
         case "resize":
             let width = try fields.double("width")
             let height = try fields.double("height")
@@ -303,6 +322,8 @@ extension DriverCommand {
             let path = try fields.string("path")
             guard path.hasPrefix("/") else { throw DriverParseError.invalid("capture: \"path\" is absolute") }
             return .capture(path: path)
+        case "placement":
+            return .placement
         case "quit":
             return .quit
         default:

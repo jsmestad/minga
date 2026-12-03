@@ -202,12 +202,6 @@ defmodule MingaEditor.Commands do
     Editing.set_active_register(state, name)
   end
 
-  # Tab bar mouse selection uses id-scoped tuple commands so click targets stay
-  # stable even when visible positions are reordered by pinning.
-  def execute(state, {:tab_goto_id, tab_id}) when is_integer(tab_id) and tab_id > 0 do
-    MingaEditor.TabWorkflow.switch(state, tab_id)
-  end
-
   # Notification actions carry the workspace they describe, so a click acts on
   # that workspace even when another one is active.
   def execute(state, {:agent_edits_publish, workspace_id})

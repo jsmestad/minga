@@ -250,6 +250,30 @@ defmodule MingaEditor.ProjectHomeTest do
     refute showing_home?(editor)
   end
 
+  test "SPC , on the home over a split opens the file in the focused window and brings the split back",
+       ctx do
+    editor = open_home(ctx)
+    send_keys_sync(editor, "1")
+    send_keys_sync(editor, ":vsplit<CR>")
+    send_keys_sync(editor, ":e #{Path.join(ctx.root, "lib/b.ex")}<CR>")
+
+    send_keys_sync(editor, "<Space>ph")
+    assert showing_home?(editor)
+
+    send_keys_sync(editor, "<Space>,")
+    await_picker_fetch(editor)
+    send_keys_sync(editor, "a.ex")
+    send_keys_sync(editor, "<CR>")
+
+    refute showing_home?(editor)
+    assert has_split?(editor)
+
+    assert Minga.Buffer.file_path(editor_state(editor).workspace.buffers.active) ==
+             Path.join(ctx.root, "lib/a.ex")
+
+    assert [_editor] = file_tab_ids(editor)
+  end
+
   test "a task started from the home returns to the home and its row opens it again", ctx do
     {editor, session} = start_task_and_return_home(ctx)
     send(editor.editor, {:agent_event, session, {:title_changed, "Add tests"}})
@@ -339,17 +363,7 @@ defmodule MingaEditor.ProjectHomeTest do
     assert showing_home?(editor)
   end
 
-  test "closing a tab from the tab bar while the home shows keeps the home", ctx do
-    editor = home_with_two_files(ctx)
-    [first, second] = file_tab_ids(editor)
-
-    send(editor.editor, {:minga_input, {:gui_action, {:close_tab, first}}})
-
-    assert showing_home?(editor)
-    assert file_tab_ids(editor) == [second]
-  end
-
-  test "killing a file via the buffer picker action closes its tab and keeps the home", ctx do
+  test "killing a file via the buffer picker keeps the home", ctx do
     editor = home_with_two_files(ctx)
     state = editor_state(editor)
     [buffer | _] = MingaEditor.Handlers.BufferRegistry.buffer_inventory(state)
@@ -364,6 +378,7 @@ defmodule MingaEditor.ProjectHomeTest do
     state = editor_state(editor)
 
     assert MingaEditor.Input.EmptyState.showing_home?(state)
+    refute buffer in MingaEditor.Handlers.BufferRegistry.buffer_inventory(state)
     assert [_] = file_tab_ids(editor)
   end
 
@@ -375,7 +390,7 @@ defmodule MingaEditor.ProjectHomeTest do
     send_keys_sync(editor, "<Esc><Esc><Esc>")
 
     assert showing_home?(editor)
-    assert [_, _] = file_tab_ids(editor)
+    assert [_] = file_tab_ids(editor)
   end
 
   defp start_task_and_return_home(ctx) do

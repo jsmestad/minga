@@ -283,7 +283,7 @@ defmodule Minga.Buffer.AuthorshipTest do
       assert_receive {:minga_event, :log_message,
                       %{
                         text:
-                          "Reverted Minga task t1, with Minga task t2, in this buffer (2 step(s))"
+                          "Reverted Minga task t1, with Minga task t2, in [no file] (2 step(s))"
                       }}
 
       assert BufferProcess.undo_agent_session(buffer) == :empty

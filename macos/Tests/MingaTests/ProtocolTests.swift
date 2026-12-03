@@ -164,7 +164,7 @@ struct ProtocolDecoderTests {
                 _ = try decodeCommand(data: Data(complete.prefix(count)), offset: 0)
             }
         }
-        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 19), (1, 16), (2, 17), (3, 18), (255, 255)]
+        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 20), (1, 16), (2, 17), (3, 18), (1, 19), (255, 255)]
         for (responder, surface) in invalidValues {
             var packet = complete
             packet[3] = responder
@@ -219,6 +219,52 @@ struct ProtocolDecoderTests {
         #expect(state.drawer.offer == 96)
         #expect(!state.drawer.focused)
         #expect(state.drawer.rows.map(\.message) == ["Undefined function"])
+    }
+
+    @Test("Quickfix metadata keeps rows only for the same list and numbers rows from one")
+    @MainActor func decodeQuickfixDrawer() throws {
+        func packet(offer: UInt64, focused: Bool, selected: UInt32, rows: [(String, String)]?) -> Data {
+            var payload = Data()
+            appendWireU64(&payload, offer)
+            payload.append(focused ? 1 : 0)
+            appendWireU32(&payload, selected)
+            appendWireU32(&payload, 2)
+            appendWireString16(&payload, "Quickfix 2 · from :Minga review")
+            payload.append(0)
+            payload.append(rows == nil ? 0 : 1)
+            appendWireU32(&payload, UInt32(rows?.count ?? 0))
+            for (location, text) in rows ?? [] {
+                appendWireString16(&payload, location)
+                appendWireU32(&payload, UInt32(text.utf8.count))
+                payload.append(contentsOf: text.utf8)
+            }
+            var result = Data([OP_GUI_QUICKFIX_DRAWER])
+            appendWireU32(&result, UInt32(payload.count))
+            result.append(payload)
+            return result
+        }
+
+        let state = QuickfixDrawerState()
+        for (offer, focused, selected, rows) in [
+            (UInt64(31), true, UInt32(1), [("lib/a.ex:4", "Minga change"), ("lib/b.ex:9", "")]),
+            (UInt64(31), false, UInt32(2), nil),
+            (UInt64(32), true, UInt32(1), nil)
+        ] {
+            let bytes = packet(offer: offer, focused: focused, selected: selected, rows: rows)
+            let (command, consumed) = try decodeCommand(data: bytes, offset: 0)
+            #expect(consumed == bytes.count)
+            guard case .guiQuickfixDrawer(let drawer) = command else {
+                Issue.record("Expected quickfix drawer packet")
+                return
+            }
+            state.update(drawer)
+        }
+        #expect(state.drawer.offer == 31)
+        #expect(!state.drawer.focused)
+        #expect(state.drawer.selectedID == 2)
+        #expect(state.drawer.currentID == 2)
+        #expect(state.drawer.rows.map(\.id) == [1, 2])
+        #expect(state.drawer.rows.map(\.location) == ["lib/a.ex:4", "lib/b.ex:9"])
     }
 
     @Test("Resident semantics decode all 65,536 guide runs")

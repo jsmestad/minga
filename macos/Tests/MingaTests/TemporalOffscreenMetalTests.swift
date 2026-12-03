@@ -119,7 +119,7 @@ struct TemporalOffscreenMetalTests {
         }
     }
 
-    @Test("diagnostics draw error waves and solid signs, warning dots and hollow signs")
+    @Test("diagnostics draw error waves and warning dots and leave the sign column empty")
     @MainActor
     func diagnosticMarkShapes() async throws {
         guard let (device, queue) = requireDevice() else { return }
@@ -151,11 +151,14 @@ struct TemporalOffscreenMetalTests {
             windowId: 1, contentRow: 0, contentCol: 0,
             contentHeight: rows, isActive: true, contentWidth: cols,
             cursorLine: 2, lineNumberStyle: .absolute, lineNumberWidth: 4, signColWidth: 3,
-            entries: [
-                .init(bufLine: 0, displayType: .normal, signType: .diagError),
-                .init(bufLine: 1, displayType: .normal, signType: .diagWarning),
+            entries: Wire.GutterEntries([
+                .init(bufLine: 0, displayType: .normal, signType: .none),
+                .init(bufLine: 1, displayType: .normal, signType: .none),
                 .init(bufLine: 2, displayType: .normal, signType: .none),
-            ]
+            ]),
+            diagnosticOverview: Wire.DiagnosticOverview(revision: 1, marks: [
+                .init(line: 0, severity: .error), .init(line: 1, severity: .warning),
+            ])
         )
         let outcome = await waiter.awaitOutcome {
             renderer.render(
@@ -173,13 +176,14 @@ struct TemporalOffscreenMetalTests {
         let signCenterX = Int((Float(CoreTextMetalRenderer.gutterLeftMarginPt) + 4) * scale + 4 * cellW)
         let errorY = Int(cellH * 0.5)
         let warningY = Int(cellH * 1.5)
-        let errorInk = Self.expectedColor(frameState.gutterColors.errorFg)
-        let warningInk = Self.expectedColor(frameState.gutterColors.warningFg)
-        #expect(image.pixel(x: signCenterX, y: errorY).rgbDistanceSquared(to: errorInk) < 0.025)
-        #expect(image.pixel(x: signCenterX - 3, y: warningY).rgbDistanceSquared(to: warningInk) < 0.025)
-        #expect(image.pixel(x: signCenterX, y: warningY).rgbDistanceSquared(to: warningInk) > 0.025)
-
         let background = Self.expectedColor(Self.neutral)
+        // Diagnostics never take the sign column: it stays background beside both lines.
+        for y in [errorY, warningY] {
+            for x in (signCenterX - 4)...(signCenterX + 4) {
+                #expect(image.pixel(x: x, y: y).rgbDistanceSquared(to: background) < 0.025)
+            }
+        }
+
         func markHeights(row: Int) -> [Int?] {
             let bottom = Int(Float(row + 1) * cellH)
             return (Int(10 * cellW)..<Int(26 * cellW)).map { x in
@@ -1817,6 +1821,88 @@ struct TemporalOffscreenMetalTests {
             )
             #expect(gutterOccupancy > 0, "frame \(index) gutter has no line-number occupancy")
         }
+    }
+
+    @Test("the scrollbar overview marks the document's diagnostics while the thumb is hidden")
+    @MainActor
+    func scrollbarOverviewMarksDiagnostics() async throws {
+        guard let (device, queue) = requireDevice() else { return }
+        let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
+        let waiter = PresentationWaiter()
+        var factories = nativeTestFactories()
+        factories.reportFailure = { waiter.fail($0) }
+        guard let renderer = makeRenderer(factories: factories, fontManager: fontManager) else {
+            Issue.record("renderer unavailable"); return
+        }
+        renderer.scrollIndicatorAlpha = 0
+
+        let cols: UInt16 = 24, rowCount: UInt16 = 8
+        let cellW = Float(fontManager.cellWidth)
+        let cellH = Float(fontManager.cellHeight)
+        let width = Int((Float(cols) * cellW).rounded(.up))
+        let height = Int((Float(rowCount) * cellH).rounded(.up))
+
+        var frameState = FrameState(cols: cols, rows: rowCount)
+        frameState.defaultBg = Self.neutral
+        frameState.totalLineCount = 100
+        let plain = gutter(windowId: 1, cols: cols, rows: rowCount, lineNumberWidth: 0)
+        // Lines far outside the windowed rows (50 to 57): the overview covers the whole document.
+        let overviewGutter = Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: rowCount, isActive: true, contentWidth: cols,
+            cursorLine: 50, lineNumberStyle: .absolute, lineNumberWidth: 0, signColWidth: 1, entries: plain.entries,
+            diagnosticOverview: Wire.DiagnosticOverview(revision: 3, marks: [
+                .init(line: 0, severity: .error), .init(line: 90, severity: .warning),
+            ])
+        )
+
+        let rows = (0..<Int(rowCount)).map { bandRow(rowId: UInt64($0), text: " ", bg: Self.neutral) }
+        let rect = GUICellRect(row: 0, col: 0, width: cols, height: rowCount)
+        let content = try windowWithGutter(
+            windowId: 1,
+            rows: rows,
+            paneGeometry: GUIPaneGeometry(
+                windowId: 1, totalRect: rect, contentRect: rect,
+                textRect: GUICellRect(row: 0, col: 1, width: cols - 1, height: rowCount),
+                gutterRect: GUICellRect(row: 0, col: 0, width: 1, height: rowCount),
+                clipRect: rect,
+                viewport: GUIViewportSummary(
+                    top: 50, left: 0, rows: rowCount, cols: cols - 1,
+                    totalLines: 100, visualRowOffset: 0, totalVisualRows: 100
+                ),
+                gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 1),
+                hitRegions: []
+            )
+        )
+        guard let texture = OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height) else {
+            Issue.record("drawable texture allocation failed"); return
+        }
+        let drawable = ReadbackDrawable(texture: texture)
+        let outcome = await waiter.awaitOutcome {
+            renderer.render(
+                frameState: frameState, fontManager: fontManager,
+                windowContents: [1: content], windowGutters: [1: overviewGutter], drawableProvider: { drawable },
+                viewportSize: CGSize(width: width, height: height), contentScale: 1,
+                scrollOffset: .zero, presentationWindowId: 1, presentationInputSeq: 100,
+                onPresented: { waiter.succeed($0) }
+            )
+        }
+        guard case .presented = outcome,
+              let image = await OffscreenReadback.read(texture: texture, queue: queue) else {
+            Issue.record("overview frame did not present"); return
+        }
+
+        let markX = width - 5
+        let background = Self.expectedColor(Self.neutral)
+        let errorInk = Self.expectedColor(frameState.gutterColors.errorFg)
+        #expect(image.pixel(x: markX, y: 1).rgbDistanceSquared(to: errorInk) < 0.05, "no error mark at the top")
+        // The track holds height / 2 marks; line 90 of 100 takes the mark 90% of the way down them.
+        let markHeight = Int(EditorScrollTrack.overviewMarkHeight)
+        let warningY = Int(0.9 * Double(height / markHeight)) * markHeight + markHeight / 2
+        let warning = image.pixel(x: markX, y: warningY)
+        #expect(warning.rgbDistanceSquared(to: background) > 0.01, "no warning mark at line 90 of 100")
+        #expect(warning.rgbDistanceSquared(to: errorInk) > 0.05, "the warning mark took the error colour")
+        #expect(image.pixel(x: markX, y: height / 2).rgbDistanceSquared(to: background) < 0.01,
+                "a mark where the document has no diagnostic")
     }
 
     @Test("scrollbar track masks editor glyphs beneath the thumb overlay")

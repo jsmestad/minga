@@ -7,6 +7,12 @@ defmodule Minga.RenderModel.Window.Gutter do
 
   @type line_number_style :: :hybrid | :absolute | :relative | :none
 
+  @typedoc """
+  The whole document's diagnostics for the scrollbar overview: the publication revision and one mark per source line where a diagnostic starts, with the most severe severity there, in ascending line order. Nil when the document has none.
+  """
+  @type diagnostic_overview ::
+          {pos_integer(), [{non_neg_integer(), :error | :warning | :info | :hint}]} | nil
+
   @enforce_keys [
     :window_id,
     :content_row,
@@ -28,6 +34,7 @@ defmodule Minga.RenderModel.Window.Gutter do
             content_width: 0,
             cursor_line: 0,
             cursor_diagnostic: nil,
+            diagnostic_overview: nil,
             line_number_style: :none,
             line_number_width: 0,
             sign_col_width: 0,
@@ -43,6 +50,7 @@ defmodule Minga.RenderModel.Window.Gutter do
           content_width: non_neg_integer(),
           cursor_line: non_neg_integer(),
           cursor_diagnostic: String.t() | nil,
+          diagnostic_overview: diagnostic_overview(),
           line_number_style: line_number_style(),
           line_number_width: non_neg_integer(),
           sign_col_width: non_neg_integer(),

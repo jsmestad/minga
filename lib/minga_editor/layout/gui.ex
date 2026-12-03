@@ -99,6 +99,7 @@ defmodule MingaEditor.Layout.GUI do
       edit_timeline: edit_timeline,
       tasks_drawer: if(drawer_kind == :tasks, do: drawer),
       diagnostics_drawer: if(drawer_kind == :diagnostics, do: drawer),
+      quickfix_drawer: if(drawer_kind == :quickfix, do: drawer),
       output_drawer: if(match?({:output, _}, drawer_kind), do: drawer),
       minibuffer: minibuffer
     }
@@ -168,7 +169,7 @@ defmodule MingaEditor.Layout.GUI do
        when height < @editor_min_rows + @diagnostics_min_rows,
        do: {height, nil}
 
-  defp reserve_drawer(height, cols, false, kind) when kind in [:tasks, :diagnostics] do
+  defp reserve_drawer(height, cols, false, kind) when kind in [:tasks, :diagnostics, :quickfix] do
     minimum = if kind == :diagnostics, do: @diagnostics_min_rows, else: @drawer_min_rows
 
     rows =

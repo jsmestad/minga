@@ -111,15 +111,12 @@ defmodule MingaEditor.Input.Hover do
       else: {:handled, state}
   end
 
-  # An attributed code hover offers its conversation immediately. Other popups require focus.
-  defp popup_key(
-         %HoverPopup{focused: focused, code_source: source, open_action: action},
-         @key_enter,
-         mods,
-         state
-       )
-       when action != nil and (focused or source != nil),
-       do: open_unless_chorded(state, mods)
+  # HoverPopup owns when Enter runs Open, so the footer's ↩ always matches this key.
+  defp popup_key(%HoverPopup{} = popup, @key_enter, mods, state) do
+    if HoverPopup.enter_runs_open?(popup),
+      do: open_unless_chorded(state, mods),
+      else: dismiss_and_pass(state)
+  end
 
   # When focused, o toggles an expandable popup (e.g. full vs truncated thinking).
   defp popup_key(%HoverPopup{focused: true} = popup, ?o, 0, state) do

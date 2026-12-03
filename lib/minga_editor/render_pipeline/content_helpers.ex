@@ -627,9 +627,9 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       ctx.visual_selection,
       ctx.search_matches,
       highlight_fingerprint(ctx.highlight),
-      # Signs, not the revision: a message-only republication must not
+      # The overview, not the revision: a message-only republication must not
       # invalidate text. The retained term compares by identity when unchanged.
-      ctx.diagnostics.signs,
+      ctx.diagnostics.overview,
       ctx.git_signs,
       ctx.viewport.cols,
       ctx.content_w,

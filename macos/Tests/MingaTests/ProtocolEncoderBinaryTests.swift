@@ -453,25 +453,6 @@ struct EncoderLogMessageTests {
 
 @Suite("Encoder Binary: GUI Actions")
 struct EncoderGUIActionTests {
-    @Test("select_tab encodes action type and tab ID")
-    func selectTabLayout() {
-        let payload = captureFrame { $0.send(.selectTab(id: 42)) }
-
-        #expect(payload.count == 6)
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_SELECT_TAB)
-        #expect(readU32(payload, 2) == 42)
-    }
-
-    @Test("close_tab encodes action type and tab ID")
-    func closeTabLayout() {
-        let payload = captureFrame { $0.send(.closeTab(id: 99)) }
-
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_CLOSE_TAB)
-        #expect(readU32(payload, 2) == 99)
-    }
-
     @Test("chat pin intents encode opcode and sub-opcode with no payload")
     func chatPinIntentLayout() {
         let awayPayload = captureFrame { $0.send(.chatScrolledAwayFromBottom) }
@@ -544,7 +525,7 @@ struct EncoderGUIActionTests {
 
     @Test("hover footer decoder preserves offer and keyboard hint independently of a direct action")
     func hoverOfferLayout() throws {
-        let data = Data([OP_GUI_HOVER_ACTION, 0, 12, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0])
+        let data = Data([OP_GUI_HOVER_ACTION, 0, 14, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0, 0, 0])
         let (command, used) = try decodeCommand(data: data, offset: 0)
         #expect(used == data.count)
         guard case .guiHoverAction(let offer) = command else {
@@ -552,6 +533,24 @@ struct EncoderGUIActionTests {
             return
         }
         #expect(offer == .init(id: 0xE102_0304_0506_0708, showsActions: true, openLabel: ""))
+        #expect(throws: ProtocolDecodeError.self) {
+            _ = try decodeCommand(data: Data(data.dropLast()), offset: 0)
+        }
+    }
+
+    @Test("hover footer decoder keeps the Open verb and its key apart")
+    func hoverOfferOpenKeyLayout() throws {
+        var data = Data([OP_GUI_HOVER_ACTION, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9, 0])
+        data.append(contentsOf: [0, 4] + Array("Open".utf8))
+        data.append(contentsOf: [0, 3] + Array("↩".utf8))
+        data[2] = UInt8(data.count - 3)
+        let (command, used) = try decodeCommand(data: data, offset: 0)
+        #expect(used == data.count)
+        guard case .guiHoverAction(let offer) = command else {
+            Issue.record("Expected hover offer")
+            return
+        }
+        #expect(offer == .init(id: 9, showsActions: false, openLabel: "Open", openKey: "↩"))
         #expect(throws: ProtocolDecodeError.self) {
             _ = try decodeCommand(data: Data(data.dropLast()), offset: 0)
         }
@@ -570,34 +569,6 @@ struct EncoderGUIActionTests {
         #expect(segment.style == .selectedLink)
         #expect(segment.linkID == 9)
         #expect(segment.text == "L")
-    }
-
-    @Test("tab_reorder encodes action type, tab ID, and visible index")
-    func tabReorderLayout() {
-        let payload = captureFrame { $0.send(.tabReorder(id: 42, newIndex: 3)) }
-
-        #expect(payload.count == 8)
-        #expect(payload[0] == OP_GUI_ACTION)
-        #expect(payload[1] == GUI_ACTION_TAB_REORDER)
-        #expect(readU32(payload, 2) == 42)
-        #expect(readU16(payload, 6) == 3)
-    }
-
-    @Test("tab id-scoped actions encode action type and tab ID")
-    func tabIdScopedActionLayouts() {
-        let cases: [(Data, UInt8, UInt32)] = [
-            (captureFrame { $0.send(.tabPin(id: 7)) }, GUI_ACTION_TAB_PIN, 7),
-            (captureFrame { $0.send(.tabUnpin(id: 8)) }, GUI_ACTION_TAB_UNPIN, 8),
-            (captureFrame { $0.send(.tabMoveLeft(id: 9)) }, GUI_ACTION_TAB_MOVE_LEFT, 9),
-            (captureFrame { $0.send(.tabMoveRight(id: 10)) }, GUI_ACTION_TAB_MOVE_RIGHT, 10)
-        ]
-
-        for (payload, action, id) in cases {
-            #expect(payload.count == 6)
-            #expect(payload[0] == OP_GUI_ACTION)
-            #expect(payload[1] == action)
-            #expect(readU32(payload, 2) == id)
-        }
     }
 
     @Test("file_tree_drop encodes stable target identity and sources")
@@ -751,14 +722,6 @@ struct EncoderGUIActionTests {
         #expect(payload.count == 3)
         #expect(payload[1] == GUI_ACTION_TOGGLE_PANEL)
         #expect(payload[2] == 2)
-    }
-
-    @Test("new_tab is just opcode + action_type")
-    func newTabLayout() {
-        let payload = captureFrame { $0.send(.newTab) }
-
-        #expect(payload.count == 2)
-        #expect(payload[1] == GUI_ACTION_NEW_TAB)
     }
 
     @Test("system_will_sleep is just opcode + action_type")

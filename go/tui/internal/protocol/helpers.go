@@ -93,8 +93,6 @@ func payloadLen32Size(payload []byte) int {
 
 func opcodeName(opcode byte) string {
 	switch opcode {
-	case generated.OPGuiTabBar:
-		return "tabs"
 	case generated.OPGuiWorkspaces:
 		return "workspaces"
 	case generated.OPGuiSidebars:
@@ -151,6 +149,8 @@ func opcodeName(opcode byte) string {
 		return "tasks drawer"
 	case generated.OPGuiDiagnosticsDrawer:
 		return "diagnostics drawer"
+	case generated.OPGuiQuickfixDrawer:
+		return "quickfix drawer"
 	case generated.OPGuiOutputDrawer:
 		return "output drawer"
 	case generated.OPGuiGutterSep:

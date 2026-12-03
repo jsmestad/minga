@@ -112,7 +112,6 @@ pub const OP_HIGHLIGHT_LINE_SPANS = opcodes.OP_HIGHLIGHT_LINE_SPANS;
 pub const OP_BUDGET_EXCEEDED = opcodes.OP_BUDGET_EXCEEDED;
 
 // Gui Chrome
-pub const OP_GUI_TAB_BAR = opcodes.OP_GUI_TAB_BAR;
 pub const OP_GUI_WHICH_KEY = opcodes.OP_GUI_WHICH_KEY;
 pub const OP_GUI_COMPLETION = opcodes.OP_GUI_COMPLETION;
 pub const OP_GUI_THEME = opcodes.OP_GUI_THEME;
@@ -171,11 +170,9 @@ pub const OP_GUI_ACT_MENU = opcodes.OP_GUI_ACT_MENU;
 pub const OP_GUI_FILE_LOCATION_ACTION = opcodes.OP_GUI_FILE_LOCATION_ACTION;
 pub const OP_GUI_DIAGNOSTICS_DRAWER = opcodes.OP_GUI_DIAGNOSTICS_DRAWER;
 pub const OP_GUI_OUTPUT_DRAWER = opcodes.OP_GUI_OUTPUT_DRAWER;
+pub const OP_GUI_QUICKFIX_DRAWER = opcodes.OP_GUI_QUICKFIX_DRAWER;
 
-pub const GUI_ACTION_SELECT_TAB = opcodes.GUI_ACTION_SELECT_TAB;
-pub const GUI_ACTION_CLOSE_TAB = opcodes.GUI_ACTION_CLOSE_TAB;
 pub const GUI_ACTION_TOGGLE_PANEL = opcodes.GUI_ACTION_TOGGLE_PANEL;
-pub const GUI_ACTION_NEW_TAB = opcodes.GUI_ACTION_NEW_TAB;
 pub const GUI_ACTION_OPEN_FILE = opcodes.GUI_ACTION_OPEN_FILE;
 pub const GUI_ACTION_FILE_TREE_COLLAPSE_ALL = opcodes.GUI_ACTION_FILE_TREE_COLLAPSE_ALL;
 pub const GUI_ACTION_FILE_TREE_REFRESH = opcodes.GUI_ACTION_FILE_TREE_REFRESH;
@@ -206,7 +203,6 @@ pub const GUI_ACTION_GIT_PULL = opcodes.GUI_ACTION_GIT_PULL;
 pub const GUI_ACTION_GIT_FETCH = opcodes.GUI_ACTION_GIT_FETCH;
 pub const GUI_ACTION_GIT_COMMIT_AMEND = opcodes.GUI_ACTION_GIT_COMMIT_AMEND;
 pub const GUI_ACTION_GIT_PULL_AND_RETRY = opcodes.GUI_ACTION_GIT_PULL_AND_RETRY;
-pub const GUI_ACTION_TAB_COPY_PATH = opcodes.GUI_ACTION_TAB_COPY_PATH;
 pub const GUI_ACTION_HOVER_OPEN_ACTION = opcodes.GUI_ACTION_HOVER_OPEN_ACTION;
 pub const GUI_ACTION_FILE_TREE_DROP = opcodes.GUI_ACTION_FILE_TREE_DROP;
 pub const GUI_ACTION_FOLD_TOGGLE_AT_LINE = opcodes.GUI_ACTION_FOLD_TOGGLE_AT_LINE;
@@ -216,11 +212,6 @@ pub const GUI_ACTION_CONFIG_QUERY = opcodes.GUI_ACTION_CONFIG_QUERY;
 pub const GUI_ACTION_NOTIFICATION_DISMISS = opcodes.GUI_ACTION_NOTIFICATION_DISMISS;
 pub const GUI_ACTION_NOTIFICATION_ACTION = opcodes.GUI_ACTION_NOTIFICATION_ACTION;
 pub const GUI_ACTION_POWER_THERMAL_STATE = opcodes.GUI_ACTION_POWER_THERMAL_STATE;
-pub const GUI_ACTION_TAB_REORDER = opcodes.GUI_ACTION_TAB_REORDER;
-pub const GUI_ACTION_TAB_PIN = opcodes.GUI_ACTION_TAB_PIN;
-pub const GUI_ACTION_TAB_UNPIN = opcodes.GUI_ACTION_TAB_UNPIN;
-pub const GUI_ACTION_TAB_MOVE_LEFT = opcodes.GUI_ACTION_TAB_MOVE_LEFT;
-pub const GUI_ACTION_TAB_MOVE_RIGHT = opcodes.GUI_ACTION_TAB_MOVE_RIGHT;
 pub const GUI_ACTION_OBSERVATORY_INSPECT = opcodes.GUI_ACTION_OBSERVATORY_INSPECT;
 pub const GUI_ACTION_FONT_SIZE_ADJUST = opcodes.GUI_ACTION_FONT_SIZE_ADJUST;
 pub const GUI_ACTION_EXTENSION_PANEL_ACTION = opcodes.GUI_ACTION_EXTENSION_PANEL_ACTION;
@@ -265,6 +256,7 @@ pub const GUI_ACTION_REVIEW_RIBBON_ACT = opcodes.GUI_ACTION_REVIEW_RIBBON_ACT;
 pub const GUI_ACTION_ACT_MENU_TARGET = opcodes.GUI_ACTION_ACT_MENU_TARGET;
 pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION = opcodes.GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION;
 pub const GUI_ACTION_OUTPUT_DRAWER_ACTION = opcodes.GUI_ACTION_OUTPUT_DRAWER_ACTION;
+pub const GUI_ACTION_QUICKFIX_DRAWER_ACTION = opcodes.GUI_ACTION_QUICKFIX_DRAWER_ACTION;
 // END GENERATED OPCODE EXPORTS.
 
 // Log levels
@@ -1436,7 +1428,6 @@ fn customCommandSize(payload: []const u8) usize {
             }
             break :blk offset;
         },
-        OP_GUI_TAB_BAR => guiTabBarSize(payload),
         OP_GUI_WHICH_KEY => guiWhichKeySize(payload),
         OP_GUI_COMPLETION => guiCompletionSize(payload),
         OP_GUI_THEME => guiThemeSize(payload),
@@ -1474,25 +1465,6 @@ fn customCommandSize(payload: []const u8) usize {
         else => parserCommandSize(payload) orelse 1,
     };
     return @min(decoded_size, payload.len);
-}
-
-fn guiTabBarSize(payload: []const u8) usize {
-    if (payload.len < 3) return payload.len;
-    const count = payload[2];
-    var offset: usize = 3;
-    var i: u8 = 0;
-    while (i < count) : (i += 1) {
-        if (payload.len < offset + 8) return payload.len;
-        const icon_len: usize = payload[offset + 7];
-        offset += 8;
-        if (payload.len < offset + icon_len + 2) return payload.len;
-        offset += icon_len;
-        const label_len: usize = std.mem.readInt(u16, payload[offset..][0..2], .big);
-        offset += 2;
-        if (payload.len < offset + label_len + 4) return payload.len;
-        offset += label_len + 4;
-    }
-    return offset;
 }
 
 fn fixedCommandSize(payload: []const u8, size: usize) usize {
@@ -2258,7 +2230,6 @@ test "decode gui_sidebars as noop in TUI" {
 
 test "all generated GUI render opcodes are accounted for by TUI semantic noops" {
     inline for (.{
-        &[_]u8{ OP_GUI_TAB_BAR, 0, 0 },
         &[_]u8{ OP_GUI_WHICH_KEY, 0 },
         &[_]u8{ OP_GUI_COMPLETION, 0 },
         &[_]u8{ OP_GUI_THEME, 0 },
@@ -2619,21 +2590,6 @@ test "commandSize: fixed-size commands clamp to available payload" {
 test "commandSize: set_cursor_shape is 2 bytes" {
     const data = [_]u8{ OP_SET_CURSOR_SHAPE, CURSOR_BLOCK };
     try std.testing.expectEqual(@as(usize, 2), commandSize(&data));
-}
-
-test "commandSize: gui_tab_bar custom packet" {
-    const data = [_]u8{
-        OP_GUI_TAB_BAR, 0,    1,
-        0x01,           0,    0,
-        0,              1,    0,
-        0,              1,    'e',
-        0,              7,    'm',
-        'a',            'i',  'n',
-        '.',            'e',  'x',
-        0x11,           0x22, 0x33,
-        0x44,
-    };
-    try std.testing.expectEqual(data.len, commandSize(&data));
 }
 
 test "commandSize: gui_which_key custom packet" {
@@ -3939,14 +3895,6 @@ test "encodeRequestReparse buffer too small returns error" {
     var buf: [4]u8 = undefined;
     const result = encodeRequestReparse(&buf, 1);
     try std.testing.expectError(error.Malformed, result);
-}
-
-test "tab GUI action re-exports stay wired to generated opcodes" {
-    try std.testing.expectEqual(opcodes.GUI_ACTION_TAB_REORDER, GUI_ACTION_TAB_REORDER);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_TAB_PIN, GUI_ACTION_TAB_PIN);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_TAB_UNPIN, GUI_ACTION_TAB_UNPIN);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_TAB_MOVE_LEFT, GUI_ACTION_TAB_MOVE_LEFT);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_TAB_MOVE_RIGHT, GUI_ACTION_TAB_MOVE_RIGHT);
 }
 
 test {

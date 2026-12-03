@@ -870,17 +870,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # the group of that hidden line; the anchor then names the hidden line, and the row it names still shows.
   defp resident_anchor(store, %WindowScroll{wrap_on: false, viewport: viewport} = scroll) do
     layout = scroll.row_layout
-    last = Viewport.last_scroll_top(RowLayout.total_rows(layout))
+    last = max(RowLayout.total_rows(layout) - 1, 0)
     rank = min(RowLayout.top_rank(layout, viewport, scroll.window.fold_map), last)
     {rank, ResidentStore.anchor_at(store, RowLayout.store_index(layout, rank))}
   end
 
   # A wrapped viewport names a source line and a row within it. The scroll stage already stopped a followed cursor with
-  # the last row on the bottom row; a scroll may leave the view past the end, as far as the last row at the top.
+  # the last row on the bottom row, and a scroll at the first row of the last line of text at the top
+  # (`Viewport.last_scroll_top/3`); a top that following the cursor left further down still names a row of the store.
   defp resident_anchor(store, %WindowScroll{wrap_on: true, viewport: viewport}) do
     line = min(viewport.top, ResidentStore.line_count(store) - 1)
     {first, count} = ResidentStore.line_extent(store, line)
-    last = Viewport.last_scroll_top(ResidentStore.size(store))
+    last = max(ResidentStore.size(store) - 1, 0)
     rank = min(first + min(viewport.visual_row_offset, count - 1), last)
     {rank, ResidentStore.anchor_at(store, rank)}
   end
@@ -3627,6 +3628,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         if(is_active and content_kind == :buffer,
           do: WindowDiagnostics.cursor_message(ctx.diagnostics, max(cursor_line, 0))
         ),
+      diagnostic_overview: diagnostic_overview(ctx.diagnostics, content_kind),
       line_number_style: line_number_style,
       line_number_width: line_number_width,
       sign_col_width: sign_col_width,
@@ -3637,6 +3639,17 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp build_gutter(_scroll, _ctx, _content_kind, _visual_entries, _mode, _frame_seq), do: nil
+
+  # Diagnostics stay out of the gutter's columns (docs/design/marks.md); the gutter
+  # carries the whole document's marks only for the frontend's scrollbar overview.
+  @spec diagnostic_overview(WindowDiagnostics.t(), RenderWindow.content_kind()) ::
+          Gutter.diagnostic_overview()
+  defp diagnostic_overview(%WindowDiagnostics{overview: []}, _content_kind), do: nil
+
+  defp diagnostic_overview(%WindowDiagnostics{revision: revision, overview: marks}, :buffer),
+    do: {revision, marks}
+
+  defp diagnostic_overview(_diagnostics, _content_kind), do: nil
 
   @spec gutter_authorship(
           WindowScroll.t(),
@@ -4067,12 +4080,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           annotation.kind == :gutter_icon,
           do: annotation.line
 
-    diagnostic_lines =
-      for {line, sign} <- ctx.diagnostics.signs, sign not in [:info, :hint], do: line
-
     overrides =
       (Map.keys(ctx.git_signs) ++
-         diagnostic_lines ++
          MapSet.to_list(fold_start_lines) ++ closed_fold_lines ++ annotation_lines)
       |> Enum.uniq()
       |> Enum.filter(&(&1 >= 0 and &1 < line_count))
@@ -4154,7 +4163,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          line_count
        )
        when buf_line < line_count do
-    sign_type = resolve_sign_type(buf_line, ctx.diagnostics.signs, ctx.git_signs)
+    sign_type = resolve_git_sign(buf_line, ctx.git_signs)
     display_type = resolve_display_type(row_type, fold_start_lines, buf_line)
     fold_end_line = Map.get(fold_end_by_start, buf_line, 0xFFFF_FFFF)
 
@@ -4250,18 +4259,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     }
   end
 
-  @spec resolve_sign_type(non_neg_integer(), %{non_neg_integer() => atom()}, %{
-          non_neg_integer() => atom()
-        }) :: GutterEntry.sign_type()
-  defp resolve_sign_type(buf_line, diag_signs, git_signs) do
-    case Map.get(diag_signs, buf_line) do
-      :error -> :diag_error
-      :warning -> :diag_warning
-      :diag_advisory -> :diag_advisory
-      severity when severity in [nil, :info, :hint] -> resolve_git_sign(buf_line, git_signs)
-    end
-  end
-
+  # Only Git takes the sign cell. Diagnostics never replace it: they are underlines in the
+  # text and marks on the scrollbar overview (docs/design/marks.md, "Diagnostics").
   @spec resolve_git_sign(non_neg_integer(), %{non_neg_integer() => atom()}) ::
           GutterEntry.sign_type()
   defp resolve_git_sign(buf_line, git_signs) do

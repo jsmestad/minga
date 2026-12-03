@@ -7,3 +7,5 @@ lib/minga/buffer/file_mutation.ex
 lib/minga/session/swap.ex
 lib/minga/session/swap/*.ex
 lib/minga_agent/tool_router.ex
+lib/minga/buffer/task_reject.ex
+lib/minga_editor/shell/traditional/reject_workflow.ex

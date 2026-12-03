@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- `⌃Q` in a picker, **Send to quickfix** on selected result rows, and `:Minga review` now open the `*quickfix*` drawer on macOS and in the terminal. Its header names the count and where the list came from. `↩` or a click jumps to an item and leaves the drawer open, `]q` / `[q` step through the list, and `q` or `esc` closes the drawer while the list stays for `]q` / `[q`.
 - If startup stalls on macOS, choose **Restart in Safe Mode** to replace the editor core without loading user configuration or extensions.
 - macOS and terminal startup show the extension name when Minga needs to compile it.
 - Subscription model routes can show a setup row in `/model` that checks the route's sign-in off the editor and reports the exact command to run, show their plan usage and reset time on model rows, and refresh their model list whenever Minga checks them. Routes can declare a `short_name` such as "Claude" for these sentences. When a plan limit is reached, the chat says when it resets and, on macOS, offers a "Choose another model" action that keeps the draft.
@@ -31,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- Diagnostics no longer take the gutter's sign column, so Git and authorship marks always show on a line with an error or warning. Diagnostics stay underlined in the text, and on macOS the scrollbar marks every error, warning and hint in the file, in the same colours as the underlines. The terminal keeps the underlines, `]e` / `[e` and the Diagnostics drawer.
 - On macOS, Agent chat no longer copies the whole retained history into a new array each time the transcript changes. Rows are read from the stored history on demand. In an offscreen benchmark with 10,000 retained messages, the CPU for each file-change update fell by about 30%. Message identity, dividers, the draft, and scroll position are unchanged.
 - Adversarial, Knowledge Graph, and Ghost Cursors are now opt-in. [Add the corresponding Git install line](docs/CONFIGURATION.md#optional-extensions) and restart to keep using them. Existing Knowledge Graph data stays in place.
 - GitExtended replaces bundled Git porcelain. [Add its Git install line](docs/CONFIGURATION.md#optional-extensions) in place of `extension :git_porcelain` and restart to enable Git workflows and their `SPC g` bindings. The modeline branch, gutter signs, and file tree status work without it.

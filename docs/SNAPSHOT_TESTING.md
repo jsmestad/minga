@@ -10,7 +10,7 @@ To run the tests, read a failure, and regenerate baselines, follow [Update scree
 - Modeline format changed (added a segment, changed spacing)
 - Gutter rendering changed (line number format, relative numbers)
 - Tilde row style changed
-- Tab bar or minibuffer layout changed
+- Minibuffer layout changed
 - Theme color names changed (snapshots don't capture colors, but cursor shape names appear in metadata)
 - New chrome elements added (status indicators, breadcrumbs)
 

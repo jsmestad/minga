@@ -56,16 +56,16 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     :ok
   end
 
-  test "failed :wq keeps the active tab open and preserves the save notice" do
+  test "failed :wq keeps the window open and preserves the save notice" do
     ctx = start_editor("")
     send_ex_sync(ctx, "new")
     active_before = active_buffer(ctx)
-    labels_before = tab_labels(ctx)
+    windows_before = editor_state(ctx).workspace.windows.tree
 
     send_ex_sync(ctx, "wq")
 
     assert active_buffer(ctx) == active_before
-    assert tab_labels(ctx) == labels_before
+    assert editor_state(ctx).workspace.windows.tree == windows_before
     assert notice_message(ctx) == "No file name — use :w <filename>"
     refute_received {:shutdown, 0}
   end
@@ -157,22 +157,23 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert :ok = Task.await(cleanup)
   end
 
-  test "successful :wq saves and closes the active tab", %{tmp_dir: root} do
+  test ":wq in a split saves and closes that window, keeping the other", %{tmp_dir: root} do
     first_path = Path.join(root, "first.txt")
     second_path = Path.join(root, "second.txt")
     File.write!(first_path, "first")
     File.write!(second_path, "second")
 
     ctx = start_editor("first", file_path: first_path)
+    first_buffer = active_buffer(ctx)
+    send_ex_sync(ctx, "vsplit")
     :ok = MingaEditor.open_file(ctx.editor, second_path)
-    second_buffer = active_buffer(ctx)
-    :ok = Buffer.insert_text(second_buffer, " edited")
+    :ok = Buffer.insert_text(active_buffer(ctx), " edited")
 
     send_ex_sync(ctx, "wq")
 
     assert File.read!(second_path) == " editedsecond"
-    assert [_remaining_tab] = visible_file_tabs(ctx, active_workspace_id(ctx))
-    refute "second.txt" in tab_labels(ctx)
+    assert {:leaf, _only} = editor_state(ctx).workspace.windows.tree
+    assert active_buffer(ctx) == first_buffer
     refute_received {:shutdown, 0}
   end
 
@@ -233,15 +234,11 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert File.read!(path) == " editedfile"
   end
 
-  test "async :wq restores the completion-time active file tab after the user switches tabs", %{
+  test "async :wq in a split closes the window it was typed in once its format finishes", %{
     tmp_dir: root
   } do
     first_path = Path.join(root, "first.txt")
-    c_path = Path.join(root, "c.txt")
-    b_path = Path.join(root, "b.txt")
     File.write!(first_path, "first")
-    File.write!(c_path, "c")
-    File.write!(b_path, "b")
 
     ctx = start_editor("first", file_path: first_path)
     first_buffer = active_buffer(ctx)
@@ -251,35 +248,23 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     assert {:ok, _previous} = BufferProcess.set_option(first_buffer, :format_on_save, true)
     :ok = Buffer.insert_text(first_buffer, " edited")
-    :ok = MingaEditor.open_file(ctx.editor, c_path)
-    c_buffer = active_buffer(ctx)
-    :ok = MingaEditor.open_file(ctx.editor, b_path)
-    b_buffer = active_buffer(ctx)
-    run_command(ctx, "tab_prev")
-    assert active_buffer(ctx) == c_buffer
-    run_command(ctx, "tab_prev")
-    assert active_buffer(ctx) == first_buffer
+    send_ex_sync(ctx, "vsplit")
 
     send_ex_sync(ctx, "wq")
 
     assert_receive {:format_request, ref, _caller}
     assert File.read!(first_path) == "first"
-    run_command(ctx, "tab_next")
-    run_command(ctx, "tab_next")
-    assert active_buffer(ctx) == b_buffer
+    assert {:split, _, _, _, _} = editor_state(ctx).workspace.windows.tree
 
     send(ctx.editor, {:lsp_format_timeout, ref})
     :sys.get_state(ctx.editor)
 
     assert File.read!(first_path) == " editedfirst"
-    refute "first.txt" in tab_labels(ctx)
-    assert "c.txt" in tab_labels(ctx)
-    assert "b.txt" in tab_labels(ctx)
-    assert active_buffer(ctx) == b_buffer
+    assert {:leaf, _only} = editor_state(ctx).workspace.windows.tree
     refute_received {:shutdown, 0}
   end
 
-  test "async :wq restores a completion-time active agent tab without shutdown", %{
+  test "async :wq whose format finishes after you moved to the other window only saves", %{
     tmp_dir: root
   } do
     first_path = Path.join(root, "first.txt")
@@ -295,33 +280,28 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     assert {:ok, _previous} = BufferProcess.set_option(first_buffer, :format_on_save, true)
     :ok = Buffer.insert_text(first_buffer, " edited")
+    send_ex_sync(ctx, "vsplit")
     :ok = MingaEditor.open_file(ctx.editor, c_path)
     c_buffer = active_buffer(ctx)
-    state = put_inactive_agent_tab(ctx, "Agent B")
-    agent_tab_id = state.shell_runtime.state.tab_bar.active_id
-    run_command(ctx, "tab_prev")
-    assert active_buffer(ctx) == c_buffer
-    run_command(ctx, "tab_prev")
+    run_command(ctx, "window_right")
     assert active_buffer(ctx) == first_buffer
 
     send_ex_sync(ctx, "wq")
 
     assert_receive {:format_request, ref, _caller}
-    :sys.replace_state(ctx.editor, &MingaEditor.TabWorkflow.switch(&1, agent_tab_id))
-    assert TabBar.active(editor_state(ctx).shell_runtime.state.tab_bar).kind == :agent
+    run_command(ctx, "window_left")
+    assert active_buffer(ctx) == c_buffer
+
     send(ctx.editor, {:lsp_format_timeout, ref})
     :sys.get_state(ctx.editor)
 
-    tb = editor_state(ctx).shell_runtime.state.tab_bar
     assert File.read!(first_path) == " editedfirst"
-    refute "first.txt" in tab_labels(ctx)
-    assert "c.txt" in tab_labels(ctx)
-    assert TabBar.active(tb).kind == :agent
-    assert tb.active_id == agent_tab_id
+    assert {:split, _, _, _, _} = editor_state(ctx).workspace.windows.tree
+    assert active_buffer(ctx) == c_buffer
     refute_received {:shutdown, 0}
   end
 
-  test "async :wq with the last file tab restores a completion-time active agent tab", %{
+  test "async :wq whose format finishes while a conversation is in front only saves", %{
     tmp_dir: root
   } do
     first_path = Path.join(root, "first.txt")
@@ -350,100 +330,8 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     tb = editor_state(ctx).shell_runtime.state.tab_bar
     assert File.read!(first_path) == " editedfirst"
-    refute "first.txt" in tab_labels(ctx)
-    assert TabBar.active(tb).kind == :agent
+    assert TabBar.has_tab?(tb, first_tab_id)
     assert tb.active_id == agent_tab_id
-    refute_received {:shutdown, 0}
-  end
-
-  test "async :wq falls back when the completion-time preferred tab disappeared", %{
-    tmp_dir: root
-  } do
-    first_path = Path.join(root, "first.txt")
-    c_path = Path.join(root, "c.txt")
-    b_path = Path.join(root, "b.txt")
-    File.write!(first_path, "first")
-    File.write!(c_path, "c")
-    File.write!(b_path, "b")
-
-    ctx = start_editor("first", file_path: first_path)
-    first_buffer = active_buffer(ctx)
-    client = fake_lsp_client(self())
-    Minga.LSP.SyncServer.put_clients(first_buffer, [client])
-    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(first_buffer) end)
-
-    assert {:ok, _previous} = BufferProcess.set_option(first_buffer, :format_on_save, true)
-    :ok = Buffer.insert_text(first_buffer, " edited")
-    :ok = MingaEditor.open_file(ctx.editor, c_path)
-    c_buffer = active_buffer(ctx)
-    c_tab_id = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    :ok = MingaEditor.open_file(ctx.editor, b_path)
-    b_tab_id = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    run_command(ctx, "tab_prev")
-    run_command(ctx, "tab_prev")
-    assert active_buffer(ctx) == first_buffer
-
-    send_ex_sync(ctx, "wq")
-
-    assert_receive {:format_request, ref, _caller}
-
-    :sys.replace_state(ctx.editor, fn state ->
-      {:ok, tb} = TabBar.remove(state.shell_runtime.state.tab_bar, b_tab_id)
-      state |> install_tab_bar(tb) |> MingaEditor.TabWorkflow.switch(c_tab_id)
-    end)
-
-    assert active_buffer(ctx) == c_buffer
-
-    send(ctx.editor, {:lsp_format_timeout, ref})
-    :sys.get_state(ctx.editor)
-
-    assert File.read!(first_path) == " editedfirst"
-    refute "first.txt" in tab_labels(ctx)
-    assert "c.txt" in tab_labels(ctx)
-    refute "b.txt" in tab_labels(ctx)
-    assert active_buffer(ctx) == c_buffer
-    refute_received {:shutdown, 0}
-  end
-
-  test "async :wq completion does not close the current tab when the origin tab disappeared", %{
-    tmp_dir: root
-  } do
-    first_path = Path.join(root, "first.txt")
-    second_path = Path.join(root, "second.txt")
-    File.write!(first_path, "first")
-    File.write!(second_path, "second")
-
-    ctx = start_editor("first", file_path: first_path)
-    first_buffer = active_buffer(ctx)
-    client = fake_lsp_client(self())
-    Minga.LSP.SyncServer.put_clients(first_buffer, [client])
-    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(first_buffer) end)
-
-    assert {:ok, _previous} = BufferProcess.set_option(first_buffer, :format_on_save, true)
-    :ok = Buffer.insert_text(first_buffer, " edited")
-    origin_tab_id = :sys.get_state(ctx.editor).shell_runtime.state.tab_bar.active_id
-    :ok = MingaEditor.open_file(ctx.editor, second_path)
-    second_buffer = active_buffer(ctx)
-    run_command(ctx, "tab_prev")
-
-    send_ex_sync(ctx, "wq")
-
-    assert_receive {:format_request, ref, _caller}
-    run_command(ctx, "tab_next")
-    assert active_buffer(ctx) == second_buffer
-
-    :sys.replace_state(ctx.editor, fn state ->
-      {:ok, tb} = TabBar.remove(state.shell_runtime.state.tab_bar, origin_tab_id)
-      install_tab_bar(state, tb)
-    end)
-
-    send(ctx.editor, {:lsp_format_timeout, ref})
-    :sys.get_state(ctx.editor)
-
-    assert File.read!(first_path) == " editedfirst"
-    refute "first.txt" in tab_labels(ctx)
-    assert "second.txt" in tab_labels(ctx)
-    assert active_buffer(ctx) == second_buffer
     refute_received {:shutdown, 0}
   end
 
@@ -1086,22 +974,71 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       end
     end
 
-    test ":q with another tab open closes the tab without asking, even with unsaved text", %{
-      tmp_dir: root
-    } do
-      other_path = Path.join(root, "other.txt")
-      File.write!(other_path, "other")
+    test ":q in a split closes the window without asking, even with unsaved text" do
       ctx = start_editor("draft")
       :ok = Buffer.insert_text(active_buffer(ctx), " changed")
-      {:ok, other} = BufferProcess.start_link(file_path: other_path)
-      _state = put_inactive_file_tab(ctx, other, "other.txt")
-      tabs_before = length(tab_labels(ctx))
+      send_ex_sync(ctx, "vsplit")
 
       state = BufferManagement.execute(editor_state(ctx), :quit)
 
       assert state.session.pending_quit == nil
-      assert length(TabBar.visible_file_tabs(state.shell_runtime.state.tab_bar)) < tabs_before
+      assert {:leaf, _only} = state.workspace.windows.tree
       refute_received {:shutdown, 0}
+    end
+
+    test ":wq on the last window asks about another unsaved file and keeps it", %{tmp_dir: root} do
+      {ctx, a_path, b_path} = two_unsaved_files(root)
+      a = buffer_for_path(ctx, a_path)
+
+      send_ex_sync(ctx, "wq")
+
+      assert %QuitPrompt{origin: :editor, unsaved: 1} = editor_state(ctx).session.pending_quit
+      assert File.read!(b_path) == "b edit\nb\n"
+      assert File.read!(a_path) == "a\n"
+      assert Buffer.dirty?(a)
+      refute_received {:shutdown, 0}
+
+      send_keys_sync(ctx, "<Esc>")
+
+      assert editor_state(ctx).session.pending_quit == nil
+      assert Buffer.dirty?(a)
+      refute_received {:shutdown, 0}
+    end
+
+    test ":q! on the last window gives up only the file in front and asks about the others", %{
+      tmp_dir: root
+    } do
+      {ctx, a_path, b_path} = two_unsaved_files(root)
+      a = buffer_for_path(ctx, a_path)
+
+      send_ex_sync(ctx, "q!")
+
+      assert %QuitPrompt{origin: {:force_quit, _b}, unsaved: 1} =
+               editor_state(ctx).session.pending_quit
+
+      assert Buffer.dirty?(a)
+      refute_received {:shutdown, 0}
+
+      send_keys_sync(ctx, "s")
+
+      assert File.read!(a_path) == "a edit\na\n"
+      assert File.read!(b_path) == "b\n"
+      assert_received {:shutdown, 0}
+    end
+
+    test ":q! on the last window quits at once when only the file in front is unsaved", %{
+      tmp_dir: root
+    } do
+      path = Path.join(root, "only.txt")
+      File.write!(path, "only\n")
+      ctx = start_editor("only\n", file_path: path)
+      :ok = Buffer.insert_text(active_buffer(ctx), "dropped ")
+
+      send_ex_sync(ctx, "q!")
+
+      assert editor_state(ctx).session.pending_quit == nil
+      assert File.read!(path) == "only\n"
+      assert_received {:shutdown, 0}
     end
 
     test "s saves every unsaved file, then quits", %{tmp_dir: root} do
@@ -1249,6 +1186,32 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       _state = MingaEditor.Input.Router.route_key(state, ?d, 0)
       assert_received {:shutdown, 0}
     end
+
+    test ":q! while Minga is working says the task's changes are discarded, not kept for review" do
+      ctx = start_editor("clean")
+
+      :sys.replace_state(ctx.editor, fn state ->
+        {tb, workspace} =
+          TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Fix the parser")
+
+        install_tab_bar(state, TabBar.set_workspace_agent_status(tb, workspace.id, :thinking))
+      end)
+
+      state = BufferManagement.execute(editor_state(ctx), :force_quit)
+
+      assert %QuitPrompt{origin: {:force_quit, _buffer}, working: ["Fix the parser"]} =
+               prompt = state.session.pending_quit
+
+      assert QuitPrompt.question(prompt) =~ "Minga's task stops; its changes are discarded."
+      refute QuitPrompt.question(prompt) =~ "review next time"
+      refute_received {:shutdown, 0}
+
+      # `:q` asked the same way still keeps the changes for review.
+      quit = BufferManagement.execute(editor_state(ctx), :quit)
+
+      assert QuitPrompt.question(quit.session.pending_quit) =~
+               "its changes stay for review next time"
+    end
   end
 
   describe "staged agent edits quit guard" do
@@ -1378,6 +1341,25 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     end)
 
     {ctx, path, view}
+  end
+
+  # `a.txt` and `b.txt` are both edited and unsaved, and `b.txt` is in front in the editor's only window.
+  defp two_unsaved_files(root) do
+    a_path = Path.join(root, "a.txt")
+    b_path = Path.join(root, "b.txt")
+    File.write!(a_path, "a\n")
+    File.write!(b_path, "b\n")
+    ctx = start_editor("a\n", file_path: a_path)
+    :ok = Buffer.insert_text(active_buffer(ctx), "a edit\n")
+    send_ex_sync(ctx, "e #{b_path}")
+    assert Buffer.file_path(active_buffer(ctx)) == b_path
+    :ok = Buffer.insert_text(active_buffer(ctx), "b edit\n")
+    assert {:leaf, _only} = editor_state(ctx).workspace.windows.tree
+    {ctx, a_path, b_path}
+  end
+
+  defp buffer_for_path(ctx, path) do
+    Enum.find(editor_state(ctx).workspace.buffers.list, &(Buffer.file_path(&1) == path))
   end
 
   defp put_inactive_file_tab(ctx, buffer, label) do

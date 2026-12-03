@@ -1344,9 +1344,11 @@ defmodule MingaEditor.PickerUI do
           MingaEditor.Effect.Outcome.t()
         ) ::
           ResultListWorkflow.applied() | {:pending_open, state()}
-  defp apply_match_action(state, action, {:result_list, list, content}, _outcome)
-       when action in [:export, :quickfix],
-       do: ResultListWorkflow.export(state, list, content)
+  defp apply_match_action(state, :export, {:result_list, list, content}, _outcome),
+    do: ResultListWorkflow.export(state, list, content)
+
+  defp apply_match_action(state, :quickfix, {:result_list, list, nil}, _outcome),
+    do: {ResultListWorkflow.send_to_quickfix(state, list), :ok}
 
   defp apply_match_action(state, :open, {:result_list, list, nil}, outcome),
     do: {:pending_open, ResultListWorkflow.open_all(state, list, outcome)}

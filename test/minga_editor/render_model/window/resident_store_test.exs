@@ -28,6 +28,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
   alias MingaEditor.Renderer.TextInteractionIndex.Reader
   alias MingaEditor.Renderer.TextPresentation
 
+  # A last line of text past every store here: the reader clamps it to the store's last line.
+  @last_line 1_000_000
+
   @max_rows 100
 
   # ── Generators ─────────────────────────────────────────────────────────
@@ -113,13 +116,44 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
     assert :ok = TextInteractionIndex.activate(index, 5, 7)
 
     assert {:ok, {1, 128}, true} =
-             Reader.scroll_anchor(reader, 5, buffer, 11, :width_basis, {1, 127}, 1, 4)
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 11, :width_basis},
+               {1, 127},
+               1,
+               {4, @last_line}
+             )
 
     assert {:ok, {1, 127}, false} =
-             Reader.scroll_anchor(reader, 5, buffer, 11, :width_basis, {1, 128}, -1, 4)
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 11, :width_basis},
+               {1, 128},
+               -1,
+               {4, @last_line}
+             )
 
-    assert :error = Reader.scroll_anchor(reader, 5, buffer, 10, :width_basis, {1, 128}, 1, 4)
-    assert :error = Reader.scroll_anchor(reader, 5, buffer, 11, :stale_width, {1, 128}, 1, 4)
+    assert :error =
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 10, :width_basis},
+               {1, 128},
+               1,
+               {4, @last_line}
+             )
+
+    assert :error =
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 11, :stale_width},
+               {1, 128},
+               1,
+               {4, @last_line}
+             )
 
     next_identity = {:wrapped_resident, :width_basis, 2, :identity}
 
@@ -128,7 +162,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
       |> TextPresentation.settle_scroll(4)
 
     index = TextInteractionIndex.publish(index, next_presentation)
-    assert :error = Reader.seek_scroll_rank(reader, 5, 7, {buffer, 11, :width_basis, 2}, 0, 4)
+
+    assert :error =
+             Reader.seek_scroll_rank(
+               reader,
+               5,
+               7,
+               {buffer, 11, :width_basis, 2},
+               0,
+               {4, @last_line}
+             )
 
     event =
       TextEvent.new(%{
@@ -147,7 +190,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
     assert {:ok, %{line: 1, byte: 128, source_version: 11}} = Reader.resolve(reader, event)
     _index = TextInteractionIndex.drop_buffer(index, buffer)
-    assert :error = Reader.scroll_anchor(reader, 5, buffer, 11, :width_basis, {1, 128}, 1, 4)
+
+    assert :error =
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 11, :width_basis},
+               {1, 128},
+               1,
+               {4, @last_line}
+             )
   end
 
   test "thumb seeks keep the displayed lease across echoes but reject it after a settled re-anchor" do
@@ -174,7 +226,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
     index = TextInteractionIndex.publish(index, echo)
 
-    assert {:ok, {1, 0}, false} = Reader.seek_scroll_rank(reader, 5, 7, scroll_context, 1, 1)
+    assert {:ok, {1, 0}, false} =
+             Reader.seek_scroll_rank(reader, 5, 7, scroll_context, 1, {1, @last_line})
 
     reanchored_identity = {:wrapped_resident, :width_basis, 1, :reanchored}
 
@@ -186,13 +239,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
     assert TextInteractionIndex.last_publication_nodes(index) == 0
     assert {:ok, {^buffer, 11}} = Reader.source(reader, 5, 7)
-    assert :error = Reader.seek_scroll_rank(reader, 5, 7, scroll_context, 1, 1)
+    assert :error = Reader.seek_scroll_rank(reader, 5, 7, scroll_context, 1, {1, @last_line})
 
     assert {:ok, {1, 0}, false} =
-             Reader.scroll_anchor(reader, 5, buffer, 11, :width_basis, {0, 0}, 1, 1)
+             Reader.scroll_anchor(
+               reader,
+               5,
+               {buffer, 11, :width_basis},
+               {0, 0},
+               1,
+               {1, @last_line}
+             )
 
     assert :ok = TextInteractionIndex.activate(index, 5, 9)
-    assert {:ok, {1, 0}, false} = Reader.seek_scroll_rank(reader, 5, 9, scroll_context, 1, 1)
+
+    assert {:ok, {1, 0}, false} =
+             Reader.seek_scroll_rank(reader, 5, 9, scroll_context, 1, {1, @last_line})
   end
 
   defp continuation_entry(offset) do
@@ -590,14 +652,35 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
       # From the group's last row, one row down is the line after the five the group stands for.
       assert {:ok, {6, 0}, _bottom?} =
-               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {1, 2}, 1, 1)
+               Reader.scroll_anchor(
+                 reader,
+                 5,
+                 {self(), 11, :width_basis},
+                 {1, 2},
+                 1,
+                 {1, @last_line}
+               )
 
       assert {:ok, {1, 2}, _bottom?} =
-               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {6, 0}, -1, 1)
+               Reader.scroll_anchor(
+                 reader,
+                 5,
+                 {self(), 11, :width_basis},
+                 {6, 0},
+                 -1,
+                 {1, @last_line}
+               )
 
       # An anchor on a line inside the group is read as the group.
       assert {:ok, {1, 1}, _bottom?} =
-               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {3, 0}, 1, 1)
+               Reader.scroll_anchor(
+                 reader,
+                 5,
+                 {self(), 11, :width_basis},
+                 {3, 0},
+                 1,
+                 {1, @last_line}
+               )
     end
 
     test "a full chunk of the largest entries still counts its lines exactly" do
@@ -656,7 +739,14 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
       next_line = line + 300
 
       assert {:ok, {^next_line, 0}, true} =
-               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {line + 299, 64}, 1, 1)
+               Reader.scroll_anchor(
+                 reader,
+                 5,
+                 {self(), 11, :width_basis},
+                 {line + 299, 64},
+                 1,
+                 {1, @last_line}
+               )
     end
   end
 

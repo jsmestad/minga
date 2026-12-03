@@ -367,6 +367,34 @@ struct WindowContentFrameMetricsTests {
         #expect(metrics.atlasHashChanges == 1)
     }
 
+    @Test("Widening the viewport re-slices a clipped row instead of reusing its narrow layout and texture")
+    @MainActor func wideningViewportReslicesClippedRow() throws {
+        guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
+        let row = GUIVisualRow(kind: .normal, rowId: 680, bufLine: 0, contentHash: 42, text: "abcdefghijklmnop", spans: [])
+        let narrow = renderer.clipRowToViewport(row, scrollLeft: 0, viewportCols: 4)
+        let wide = renderer.clipRowToViewport(row, scrollLeft: 0, viewportCols: 10)
+        let whole = renderer.clipRowToViewport(row, scrollLeft: 0, viewportCols: 80)
+
+        #expect(narrow.text == "abcd")
+        #expect(wide.text == "abcdefghij")
+        #expect(narrow.contentHash != wide.contentHash)
+        #expect(whole == row)
+
+        atlas.beginFrame()
+        var metrics = FrameMetrics()
+        _ = renderer.renderRowToAtlas(displayRow: 0, row: narrow, windowId: 2, atlas: atlas, metrics: &metrics)
+        #expect(metrics.bufferRowsRasterized == 1)
+
+        // The pane widened without a layout change: the same row identity must draw the wider slice.
+        atlas.beginFrame()
+        metrics.reset()
+        _ = renderer.renderRowToAtlas(displayRow: 0, row: wide, windowId: 2, atlas: atlas, metrics: &metrics)
+        #expect(metrics.bufferRowsRasterized == 1)
+        #expect(metrics.bufferRowsReused == 0)
+        let layout = renderer.textLayout(row: wide, windowId: 2, contentEpoch: 0)
+        #expect(CTLineGetStringRange(layout).length == wide.text.utf16.count)
+    }
+
     @Test("Atlas slot demand accounts for split-window texture entries")
     func atlasDemandCountsSplitWindows() throws {
         let rows = [GUIVisualRow(kind: .normal, rowId: 700, bufLine: 0, contentHash: 1, text: "row", spans: [])]
@@ -375,7 +403,7 @@ struct WindowContentFrameMetricsTests {
 
         var frameState = FrameState(cols: 80, rows: 2)
         let gutters: [UInt16: Wire.WindowGutter] = [
-            1: Wire.WindowGutter(windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 2, isActive: true, contentWidth: 40, cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 2, entries: [Wire.GutterEntry(bufLine: 0, displayType: .normal, signType: .diagError)]),
+            1: Wire.WindowGutter(windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 2, isActive: true, contentWidth: 40, cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 2, entries: [Wire.GutterEntry(bufLine: 0, displayType: .normal, signType: .gitAdded)]),
             2: Wire.WindowGutter(windowId: 2, contentRow: 0, contentCol: 40, contentHeight: 2, isActive: false, contentWidth: 40, cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 2, entries: [Wire.GutterEntry(bufLine: 0, displayType: .normal, signType: .annotation, signFg: 0xFFFFFF, signText: "●")])
         ]
         frameState.gutterSeparatorColor = 0x334455

@@ -532,6 +532,24 @@ func DecodeGutterEntry(data []byte, offset int, windowEnd int) (GutterEntry, int
 	}, pos, nil
 }
 
+func DecodeGutterDiagnosticMark(data []byte, offset int, windowEnd int) (GutterDiagnosticMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "line"); err != nil {
+		return GutterDiagnosticMark{}, offset, err
+	}
+	line := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "severity"); err != nil {
+		return GutterDiagnosticMark{}, offset, err
+	}
+	severity := data[pos]
+	pos++
+	return GutterDiagnosticMark{
+		Line:     line,
+		Severity: severity,
+	}, pos, nil
+}
+
 func DecodeGutterAuthoredRegion(data []byte, offset int, windowEnd int) (GutterAuthoredRegion, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "role"); err != nil {
@@ -680,46 +698,6 @@ func DecodeModelineSegment(data []byte, offset int, windowEnd int) (ModelineSegm
 		Compact: compact,
 		Key:     key,
 		Label:   label,
-	}, pos, nil
-}
-
-func DecodeTabEntry(data []byte, offset int, windowEnd int) (TabEntry, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	flags := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+4, "id"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	id := decodeU32(data, pos)
-	pos += 4
-	if err := decodeRequireWindow(windowEnd, pos+2, "workspace_id"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	workspaceID := decodeU16(data, pos)
-	pos += 2
-	icon, pos, err := decodeString8Window(data, pos, windowEnd)
-	if err != nil {
-		return TabEntry{}, offset, err
-	}
-	label, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return TabEntry{}, offset, err
-	}
-	if err := decodeRequireWindow(windowEnd, pos+4, "tint_color"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	tintColor := decodeU32(data, pos)
-	pos += 4
-	return TabEntry{
-		Flags:       flags,
-		ID:          id,
-		WorkspaceID: workspaceID,
-		Icon:        icon,
-		Label:       label,
-		TintColor:   tintColor,
 	}, pos, nil
 }
 
@@ -1182,6 +1160,22 @@ func DecodeDiagnosticsDrawerRow(data []byte, offset int, windowEnd int) (Diagnos
 		Message:  message,
 		Location: location,
 		Producer: producer,
+	}, pos, nil
+}
+
+func DecodeQuickfixDrawerRow(data []byte, offset int, windowEnd int) (QuickfixDrawerRow, int, error) {
+	pos := offset
+	location, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return QuickfixDrawerRow{}, offset, err
+	}
+	text, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return QuickfixDrawerRow{}, offset, err
+	}
+	return QuickfixDrawerRow{
+		Location: location,
+		Text:     text,
 	}, pos, nil
 }
 
@@ -2035,6 +2029,46 @@ func DecodeGuiGutterCursorDiagnostic(data []byte, offset int, windowEnd int) (Gu
 	return GuiGutterCursorDiagnostic{
 		Message: message,
 	}, pos, nil
+}
+
+func DecodeGuiGutterDiagnosticOverview(data []byte, offset int, windowEnd int) (GuiGutterDiagnosticOverview, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "revision"); err != nil {
+		return GuiGutterDiagnosticOverview{}, offset, err
+	}
+	revision := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "retain"); err != nil {
+		return GuiGutterDiagnosticOverview{}, offset, err
+	}
+	retain := data[pos]
+	pos++
+	return GuiGutterDiagnosticOverview{
+		Revision: revision,
+		Retain:   retain,
+	}, pos, nil
+}
+
+func DecodeGuiGutterDiagnosticOverviewMarks(data []byte, offset int, windowEnd int) ([]GutterDiagnosticMark, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+2, "diagnostic_overview_marks count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU16(data, pos))
+	pos += 2
+	if err := decodeRequireWindow(windowEnd, pos+count*5, "diagnostic_overview_marks"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]GutterDiagnosticMark, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeGutterDiagnosticMark(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Section decoders for gui_picker
@@ -3521,26 +3555,6 @@ func DecodeGuiWindowViewportDeltaFileIdentity(data []byte, offset int, windowEnd
 	}, pos, nil
 }
 
-// Command field decoder for gui_tab_bar
-
-func DecodeGuiTabBarFields(data []byte, offset int, windowEnd int) (GuiTabBarFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "active_index"); err != nil {
-		return GuiTabBarFields{}, offset, err
-	}
-	activeIndex := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "tab_count"); err != nil {
-		return GuiTabBarFields{}, offset, err
-	}
-	tabCount := data[pos]
-	pos++
-	return GuiTabBarFields{
-		ActiveIndex: activeIndex,
-		TabCount:    tabCount,
-	}, pos, nil
-}
-
 // Command field decoder for gui_theme
 
 func DecodeGuiThemeFields(data []byte, offset int, windowEnd int) (GuiThemeFields, int, error) {
@@ -4184,6 +4198,85 @@ func DecodeGuiDiagnosticsDrawerFields(data []byte, offset int, windowEnd int) (G
 		Title:       title,
 		Hints:       hints,
 		Empty:       empty,
+		ReplaceRows: replaceRows,
+		Rows:        rows,
+	}, pos, nil
+}
+
+// Command field decoder for gui_quickfix_drawer
+
+func DecodeGuiQuickfixDrawerFields(data []byte, offset int, windowEnd int) (GuiQuickfixDrawerFields, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "offer"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	offer := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "focused"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	focused := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "selected_id"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	selectedID := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "current_id"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	currentID := decodeU32(data, pos)
+	pos += 4
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "hints count"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	hintsCount := int(data[pos])
+	pos += 1
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/3 {
+		return GuiQuickfixDrawerFields{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]TasksDrawerHint, 0, hintsCount)
+	for i := 0; i < hintsCount; i++ {
+		item, nextPos, err := DecodeTasksDrawerHint(data, pos, windowEnd)
+		if err != nil {
+			return GuiQuickfixDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		hints = append(hints, item)
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "replace_rows"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	replaceRows := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "rows count"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	rowsCount := int(decodeU32(data, pos))
+	pos += 4
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/6 {
+		return GuiQuickfixDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
+	}
+	rows := make([]QuickfixDrawerRow, 0, rowsCount)
+	for i := 0; i < rowsCount; i++ {
+		item, nextPos, err := DecodeQuickfixDrawerRow(data, pos, windowEnd)
+		if err != nil {
+			return GuiQuickfixDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		rows = append(rows, item)
+	}
+	return GuiQuickfixDrawerFields{
+		Offer:       offer,
+		Focused:     focused,
+		SelectedID:  selectedID,
+		CurrentID:   currentID,
+		Title:       title,
+		Hints:       hints,
 		ReplaceRows: replaceRows,
 		Rows:        rows,
 	}, pos, nil

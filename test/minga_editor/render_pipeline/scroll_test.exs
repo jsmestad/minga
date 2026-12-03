@@ -70,8 +70,9 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
     max(content_width - gutter_width, 1)
   end
 
-  defp prepared_wrapped_wheel_state do
-    state = gui_state(rows: 8, cols: 18, content: String.duplicate("x", 320))
+  # One line of 320 columns, taller than the pane, which the wheel stops with its last row on the bottom row.
+  defp prepared_wrapped_wheel_state(rows \\ 8) do
+    state = gui_state(rows: rows, cols: 18, content: String.duplicate("x", 320))
     buffer = state.workspace.buffers.active
     assert {:ok, true} = BufferProcess.set_option(buffer, :wrap, true)
     assert {:ok, :absolute} = BufferProcess.set_option(buffer, :line_numbers, :absolute)
@@ -142,7 +143,8 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
     end
 
     test "windowed wrapping revalidates a detached continuation after the gutter width changes" do
-      state = prepared_wrapped_wheel_state()
+      # A pane short enough that the scrolled continuation is past the last row of the wider rewrap.
+      state = prepared_wrapped_wheel_state(4)
       id = state.workspace.windows.active
       buffer = state.workspace.buffers.active
       {before, _input, _layout} = run_through_scroll(state)
@@ -205,9 +207,10 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       editor = prepared_wrapped_wheel_state()
       buffer = editor.workspace.buffers.active
       id = editor.workspace.windows.active
-      # The wheel went past the end until the line's last row is the top row.
-      assert {0, last_row} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
-      assert last_row > 0
+
+      # The line is taller than the pane, so the wheel stopped with its last row on the bottom row.
+      assert {0, top_row} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
+      assert top_row > 0
 
       file = %FileRef{kind: :buffer, display_name: "scratch", buffer_pid: buffer}
       ask = InlineAsk.new(buffer, file, "scratch", 0, nil, "context")
@@ -217,27 +220,29 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
 
       {scrolls, input, _layout} = run_through_scroll(editor)
       assert %{wrap_on: true, full_residence: false, viewport: viewport} = scrolls[id]
-      assert Viewport.vertical_anchor(viewport) == {0, last_row}
+      assert Viewport.vertical_anchor(viewport) == {0, top_row}
       {[%{models: [model]}], nil, _input} = Content.build_content(input, scrolls)
-      assert [%{row_type: :wrap_continuation, visual_index: ^last_row} | _] = model.rows
-      assert Enum.at(model.rows, 1).row_type == :block
+      assert [%{row_type: :wrap_continuation, visual_index: ^top_row} | _] = model.rows
 
       # The Ask block's rows follow the line's last row, so the wheel goes on into them.
-      next = last_row + 1
+      next = top_row + 1
       editor = Mouse.handle_scroll_batch(editor, id, 1, :down)
       assert {0, ^next} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
 
+      # The line and the block are taller than the pane, so the wheel stops with the block's last row on the bottom row.
       at_bottom = Mouse.handle_scroll_batch(editor, id, 100, :down)
       {0, bottom} = Viewport.vertical_anchor(at_bottom.workspace.windows.map[id].viewport)
       assert bottom > next
       assert at_bottom.workspace.windows.map[id].pinned
+      {scrolls, input, _layout} = run_through_scroll(at_bottom)
+      {[%{models: [model]}], nil, _input} = Content.build_content(input, scrolls)
+      assert %{row_type: :block} = List.last(model.rows)
 
       reversed = Mouse.handle_scroll_batch(at_bottom, id, -1, :up)
       {scrolls, input, _layout} = run_through_scroll(reversed)
       {[%{models: [model]}], nil, _input} = Content.build_content(input, scrolls)
       assert Viewport.vertical_anchor(scrolls[id].viewport) == {0, bottom - 1}
-      # The view shows the Ask block's last two rows at its top.
-      assert [%{row_type: :block}, %{row_type: :block}] = Enum.take(model.rows, 2)
+      assert %{row_type: :wrap_continuation} = hd(model.rows)
       refute reversed.workspace.windows.map[id].pinned
       assert BufferProcess.cursor(buffer) == {0, 0}
     end
@@ -288,6 +293,21 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
 
       assert scroll.full_residence == true
       assert Enum.count(scroll.lines) == 500
+    end
+
+    test "only the frame that arms residence asks for the promoting frame (#4689)" do
+      state = base_state(rows: 10, cols: 40, content: long_content(500))
+
+      {_scrolls, armed, _layout} = run_through_scroll(state)
+      assert armed.residence_promotion?
+
+      # Each frame builds a fresh input, so the request does not carry over from the arming frame.
+      {scrolls, promoted, _layout} = run_through_scroll(%{armed | residence_promotion?: false})
+      assert [%{full_residence: true}] = Map.values(scrolls)
+      refute promoted.residence_promotion?
+
+      {_scrolls, settled, _layout} = run_through_scroll(promoted)
+      refute settled.residence_promotion?
     end
 
     test "wheel and paint keep wrapping the current line with a closed fold far offscreen" do

@@ -23,7 +23,7 @@ defmodule MingaAgent.Tools.LspDiagnostics do
   @spec execute(String.t(), keyword()) :: {:ok, String.t()}
   def execute(path, opts \\ []) when is_binary(path) do
     abs_path = Path.expand(path)
-    lookup = LspBridge.document_for_path(abs_path)
+    lookup = LspBridge.diagnostics_document_for_path(abs_path)
     shown = LspBridge.display_path(abs_path, Keyword.get(opts, :root))
 
     case lookup |> diagnostics_uri(abs_path) |> Diagnostics.for_uri() do

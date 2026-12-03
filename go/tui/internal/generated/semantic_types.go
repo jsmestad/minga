@@ -340,6 +340,11 @@ type GutterEntry struct {
 	SignText    string
 }
 
+type GutterDiagnosticMark struct {
+	Line     uint32
+	Severity uint8
+}
+
 type GutterAuthoredRegion struct {
 	Role        uint8
 	Unit        uint64
@@ -371,15 +376,6 @@ type ModelineSegment struct {
 	Compact string
 	Key     string
 	Label   string
-}
-
-type TabEntry struct {
-	Flags       uint8
-	ID          uint32
-	WorkspaceID uint16
-	Icon        string
-	Label       string
-	TintColor   uint32
 }
 
 type ThemeColor struct {
@@ -488,6 +484,11 @@ type DiagnosticsDrawerRow struct {
 	Message  string
 	Location string
 	Producer string
+}
+
+type QuickfixDrawerRow struct {
+	Location string
+	Text     string
 }
 
 type OutputDrawerRow struct {
@@ -602,6 +603,7 @@ const (
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11
 	SurfacePlacementSize     = 13
+	GutterDiagnosticMarkSize = 5
 	GutterAuthoredRegionSize = 21
 	ThemeColorSize           = 4
 	CompletionMatchRangeSize = 4
@@ -810,6 +812,11 @@ type GuiGutterCursorDiagnostic struct {
 	Message string
 }
 
+type GuiGutterDiagnosticOverview struct {
+	Revision uint64
+	Retain   uint8
+}
+
 type GuiWindowViewportDeltaHeader struct {
 	WindowID     uint16
 	ContentEpoch uint32
@@ -935,11 +942,6 @@ type GuiPickerPreviewHeader struct {
 	Title   string
 }
 
-type GuiTabBarFields struct {
-	ActiveIndex uint8
-	TabCount    uint8
-}
-
 type GuiThemeFields struct {
 	ColorCount uint8
 }
@@ -1056,6 +1058,17 @@ type GuiDiagnosticsDrawerFields struct {
 	Empty       EmptyList
 	ReplaceRows uint8
 	Rows        []DiagnosticsDrawerRow
+}
+
+type GuiQuickfixDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint32
+	CurrentID   uint32
+	Title       string
+	Hints       []TasksDrawerHint
+	ReplaceRows uint8
+	Rows        []QuickfixDrawerRow
 }
 
 type GuiOutputDrawerFields struct {

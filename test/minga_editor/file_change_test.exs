@@ -37,17 +37,17 @@ defmodule MingaEditor.FileChangeTest do
     path = Path.join(tmp_dir, "notes.md")
     File.write!(path, "alpha\nbeta\n")
     ctx = start_editor("alpha\nbeta\n", file_path: path, rendering: :enabled)
-    assert_row_contains(ctx, 1, "alpha")
+    assert_row_contains(ctx, 0, "alpha")
 
     File.write!(path, "gamma\ndelta\nepsilon\nzeta\n")
     notify_file_changed(ctx, path)
 
     send_keys_sync(ctx, "u")
-    assert_row_contains(ctx, 1, "gamma")
-    assert_row_contains(ctx, 4, "zeta")
+    assert_row_contains(ctx, 0, "gamma")
+    assert_row_contains(ctx, 3, "zeta")
 
     send_keys_sync(ctx, "Oinserted<Esc>u")
-    assert_row_contains(ctx, 1, "gamma")
+    assert_row_contains(ctx, 0, "gamma")
   end
 
   @tag :tmp_dir

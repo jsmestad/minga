@@ -520,7 +520,7 @@ defmodule MingaEditor.State.AgentWorkspaceLifecycleTest do
   test "with a file in front, a restarted Session is still the conversation shown last" do
     old = spawn_link(fn -> Process.sleep(:infinity) end)
 
-    # A replacement that disconnects before answering exercises the same missing-snapshot path without waiting for a call timeout.
+    # Disconnect on the snapshot request so the fallback runs without a call timeout.
     replacement =
       start_supervised!(
         {Task,

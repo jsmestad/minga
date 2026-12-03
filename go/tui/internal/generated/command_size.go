@@ -46,13 +46,13 @@ func CommandSize(payload []byte) (int, CommandSizeStatus) {
 		return fixedCommandSize(payload, 24)
 	case OPSetTitle, OPProtocolError, OPApplicationQuitResponse, OPGuiRequest, OPGuiIndentGuides, OPGuiLineSpacing, OPGuiFileTreeSelection, OPGuiCursorAnimation, OPGuiHoverAction, OPGuiConfigState, OPGuiWorkspaces, OPGuiNotifications, OPGuiEditTimeline, OPGuiExtensionOverlay, OPGuiExtensionPanel, OPGuiSearchState, OPGuiEmptyState, OPGuiCompletionSelection, OPGuiPickerSelection, OPGuiFocusOwner, OPGuiMenuBar, OPGuiFileLocationAction:
 		return len16CommandSize(payload)
-	case OPGuiWindowContent, OPGuiAgentTranscript, OPClipboardWrite, OPGuiFileTree, OPGuiObservatory, OPGuiSidebars, OPGuiExtensionRuntime, OPGuiResidentSemantics, OPGuiAgentHelp, OPGuiTasksDrawer, OPGuiAgentQueue, OPGuiSubagentPeek, OPGuiSubagentPeekTranscript, OPGuiActMenu, OPGuiDiagnosticsDrawer, OPGuiOutputDrawer:
+	case OPGuiWindowContent, OPGuiAgentTranscript, OPClipboardWrite, OPGuiFileTree, OPGuiObservatory, OPGuiSidebars, OPGuiExtensionRuntime, OPGuiResidentSemantics, OPGuiAgentHelp, OPGuiTasksDrawer, OPGuiAgentQueue, OPGuiSubagentPeek, OPGuiSubagentPeekTranscript, OPGuiActMenu, OPGuiDiagnosticsDrawer, OPGuiOutputDrawer, OPGuiQuickfixDrawer:
 		return len32CommandSize(payload)
 	case OPGuiStatusBar, OPGuiGutter, OPGuiSurfaceLayout:
 		return sectionedCommandSize(payload)
 	case OPGuiPicker, OPGuiWindowViewportDelta, OPGuiWindowRowsDelta:
 		return sectioned32CommandSize(payload)
-	case OPSetFont, OPSetFontFallback, OPRegisterFont, OPGuiTabBar, OPGuiWhichKey, OPGuiCompletion, OPGuiTheme, OPGuiAgentChat, OPGuiPickerPreview, OPGuiMinibuffer, OPGuiHoverPopup, OPGuiSignatureHelp, OPGuiFloatPopup, OPGuiSplitSeparators, OPGuiGitStatus, OPGuiWindowOverlayDelta:
+	case OPSetFont, OPSetFontFallback, OPRegisterFont, OPGuiWhichKey, OPGuiCompletion, OPGuiTheme, OPGuiAgentChat, OPGuiPickerPreview, OPGuiMinibuffer, OPGuiHoverPopup, OPGuiSignatureHelp, OPGuiFloatPopup, OPGuiSplitSeparators, OPGuiGitStatus, OPGuiWindowOverlayDelta:
 		return 0, CommandSizeCustom
 	default:
 		// Forward-compatibility: opcodes >= 0x90 carry a u16 length prefix.

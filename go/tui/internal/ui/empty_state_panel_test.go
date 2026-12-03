@@ -169,13 +169,10 @@ func TestEmptyStateMouseClickActivatesRow(t *testing.T) {
 	}
 }
 
-func TestEmptyStateHidesTabBar(t *testing.T) {
+func TestEmptyStateHeaderIsOneTitleRow(t *testing.T) {
 	model := modelWithEmptyState(80, 30, returningUserEmptyState())
-	if _, ok := model.tabBar(); ok {
-		t.Fatalf("no tab chrome should exist in the empty state; tab bar must self-hide")
-	}
-	// The header collapses to the plain title row (no phantom tab row).
+	// The header is the plain title row (no phantom tab row).
 	if got := len(model.headerLines()); got != 1 {
-		t.Fatalf("header should be a single title row with no tabs, got %d lines", got)
+		t.Fatalf("header should be a single title row, got %d lines", got)
 	}
 }

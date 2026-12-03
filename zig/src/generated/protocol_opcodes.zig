@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 71;
+pub const PROTOCOL_VERSION: u16 = 75;
 
 // Input
 
@@ -99,7 +99,6 @@ pub const OP_BUDGET_EXCEEDED: u8 = 0x45;
 
 // Gui Chrome
 
-pub const OP_GUI_TAB_BAR: u8 = 0x71;
 pub const OP_GUI_WHICH_KEY: u8 = 0x72;
 pub const OP_GUI_COMPLETION: u8 = 0x73;
 pub const OP_GUI_THEME: u8 = 0x74;
@@ -159,13 +158,11 @@ pub const OP_GUI_ACT_MENU: u8 = 0xB1;
 pub const OP_GUI_FILE_LOCATION_ACTION: u8 = 0xB2;
 pub const OP_GUI_DIAGNOSTICS_DRAWER: u8 = 0xB3;
 pub const OP_GUI_OUTPUT_DRAWER: u8 = 0xB4;
+pub const OP_GUI_QUICKFIX_DRAWER: u8 = 0xB5;
 
 // GUI action sub-opcodes.
 
-pub const GUI_ACTION_SELECT_TAB: u8 = 0x01;
-pub const GUI_ACTION_CLOSE_TAB: u8 = 0x02;
 pub const GUI_ACTION_TOGGLE_PANEL: u8 = 0x07;
-pub const GUI_ACTION_NEW_TAB: u8 = 0x08;
 pub const GUI_ACTION_OPEN_FILE: u8 = 0x0C;
 pub const GUI_ACTION_FILE_TREE_COLLAPSE_ALL: u8 = 0x0F;
 pub const GUI_ACTION_FILE_TREE_REFRESH: u8 = 0x10;
@@ -196,7 +193,6 @@ pub const GUI_ACTION_GIT_PULL: u8 = 0x39;
 pub const GUI_ACTION_GIT_FETCH: u8 = 0x3A;
 pub const GUI_ACTION_GIT_COMMIT_AMEND: u8 = 0x3B;
 pub const GUI_ACTION_GIT_PULL_AND_RETRY: u8 = 0x3C;
-pub const GUI_ACTION_TAB_COPY_PATH: u8 = 0x3E;
 pub const GUI_ACTION_HOVER_OPEN_ACTION: u8 = 0x3F;
 pub const GUI_ACTION_FILE_TREE_DROP: u8 = 0x40;
 pub const GUI_ACTION_FOLD_TOGGLE_AT_LINE: u8 = 0x41;
@@ -206,11 +202,6 @@ pub const GUI_ACTION_CONFIG_QUERY: u8 = 0x44;
 pub const GUI_ACTION_NOTIFICATION_DISMISS: u8 = 0x45;
 pub const GUI_ACTION_NOTIFICATION_ACTION: u8 = 0x46;
 pub const GUI_ACTION_POWER_THERMAL_STATE: u8 = 0x47;
-pub const GUI_ACTION_TAB_REORDER: u8 = 0x48;
-pub const GUI_ACTION_TAB_PIN: u8 = 0x49;
-pub const GUI_ACTION_TAB_UNPIN: u8 = 0x4A;
-pub const GUI_ACTION_TAB_MOVE_LEFT: u8 = 0x4B;
-pub const GUI_ACTION_TAB_MOVE_RIGHT: u8 = 0x4C;
 pub const GUI_ACTION_OBSERVATORY_INSPECT: u8 = 0x4D;
 pub const GUI_ACTION_FONT_SIZE_ADJUST: u8 = 0x4E;
 pub const GUI_ACTION_EXTENSION_PANEL_ACTION: u8 = 0x50;
@@ -255,3 +246,4 @@ pub const GUI_ACTION_REVIEW_RIBBON_ACT: u8 = 0x79;
 pub const GUI_ACTION_ACT_MENU_TARGET: u8 = 0x7A;
 pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION: u8 = 0x7B;
 pub const GUI_ACTION_OUTPUT_DRAWER_ACTION: u8 = 0x7C;
+pub const GUI_ACTION_QUICKFIX_DRAWER_ACTION: u8 = 0x7D;

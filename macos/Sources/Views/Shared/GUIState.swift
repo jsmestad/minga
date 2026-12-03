@@ -45,7 +45,7 @@ public final class GUIState {
     /// Stable shell-scoped input created and owned by this GUI state.
     @ObservationIgnored public lazy private(set) var shellInput = ShellHostInput(
         theme: themeBacking,
-        tabBarState: tabBarState, emptyStateState: emptyStateState,
+        emptyStateState: emptyStateState,
         workspaceState: workspaceState, sidebarHostState: sidebarHostState,
         fileTreeState: fileTreeState, gitStatusState: gitStatusState,
         observatoryState: observatoryState,
@@ -54,7 +54,7 @@ public final class GUIState {
         minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
-        diagnosticsDrawerState: diagnosticsDrawerState
+        diagnosticsDrawerState: diagnosticsDrawerState, quickfixDrawerState: quickfixDrawerState
     )
 
     /// Stable editor-scoped input created and owned by this GUI state.
@@ -101,7 +101,6 @@ public final class GUIState {
         presentFocusedFile(nil)
         settingsState.replaceConnection()
         notificationCenterState.update(rawNotifications: [])
-        tabBarState.hide()
         emptyStateState.hide()
         workspaceState.hide()
         sidebarHostState.update(activeId: "", sidebars: [])
@@ -125,6 +124,7 @@ public final class GUIState {
         editTimelineState.update(visible: false, viewingIndex: 0xFFFF, wireEntries: [], wireFiles: [], generation: 0)
         tasksDrawerState.hide()
         diagnosticsDrawerState.hide()
+        quickfixDrawerState.hide()
         extensionOverlayState.update([])
         extensionPanelState.update([])
         searchState.reset()
@@ -139,7 +139,6 @@ public final class GUIState {
     public let notificationCenterState = NotificationCenterState()
 
     /// Tab bar state.
-    public let tabBarState = TabBarState()
 
     /// Launchpad empty state (0xA5), shown when zero buffers are open.
     public let emptyStateState = EmptyStateState()
@@ -215,6 +214,9 @@ public final class GUIState {
     /// The Diagnostics drawer's committed offer and resident rows.
     public let diagnosticsDrawerState = DiagnosticsDrawerState()
 
+    /// The quickfix drawer's committed list and resident rows.
+    public let quickfixDrawerState = QuickfixDrawerState()
+
     /// Extension overlay state (0x9C).
     public let extensionOverlayState = ExtensionOverlayState()
 
@@ -256,7 +258,6 @@ public final class GUIState {
 /// Stable explicit references used only by shell consumers.
 public final class ShellHostInput {
     fileprivate let theme: GUIThemeBacking
-    public let tabBarState: TabBarState
     public let emptyStateState: EmptyStateState
     public let workspaceState: WorkspaceState
     public let sidebarHostState: SidebarHostState
@@ -273,12 +274,13 @@ public final class ShellHostInput {
     public let searchState: SearchState
     public let tasksDrawerState: TasksDrawerState
     public let diagnosticsDrawerState: DiagnosticsDrawerState
+    public let quickfixDrawerState: QuickfixDrawerState
 
     public var currentTheme: ThemeColors { theme.current }
 
     fileprivate init(
         theme: GUIThemeBacking,
-        tabBarState: TabBarState, emptyStateState: EmptyStateState,
+        emptyStateState: EmptyStateState,
         workspaceState: WorkspaceState, sidebarHostState: SidebarHostState,
         fileTreeState: FileTreeState, gitStatusState: GitStatusState,
         observatoryState: ObservatoryState,
@@ -287,10 +289,9 @@ public final class ShellHostInput {
         minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
-        diagnosticsDrawerState: DiagnosticsDrawerState
+        diagnosticsDrawerState: DiagnosticsDrawerState, quickfixDrawerState: QuickfixDrawerState
     ) {
         self.theme = theme
-        self.tabBarState = tabBarState
         self.emptyStateState = emptyStateState
         self.workspaceState = workspaceState
         self.sidebarHostState = sidebarHostState
@@ -307,6 +308,7 @@ public final class ShellHostInput {
         self.searchState = searchState
         self.tasksDrawerState = tasksDrawerState
         self.diagnosticsDrawerState = diagnosticsDrawerState
+        self.quickfixDrawerState = quickfixDrawerState
     }
 }
 

@@ -8,7 +8,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   """
 
   @typedoc "A kind of drawer."
-  @type kind :: :tasks | :output | :diagnostics
+  @type kind :: :tasks | :output | :diagnostics | :quickfix
 
   @typedoc "What the tasks drawer shows: its list, or one row's request diff or output."
   @type view :: :list | {:diff, String.t()} | {:output, String.t()}
@@ -86,6 +86,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
     %{drawers | armed_at: nil, view: :list, offset: 0, pending: nil, empty_selected: 0}
   end
 
+  defp reset_closed_drawer(drawers, :quickfix), do: %{drawers | prefix: nil}
   defp reset_closed_drawer(drawers, _kind), do: drawers
 
   @doc "Gives the keyboard back to the window the drawer was opened from; the drawer stays on screen."

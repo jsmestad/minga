@@ -1134,15 +1134,10 @@ defmodule Minga.Test.EditorCase do
     _ = sync_editor(editor)
     ref = HeadlessPort.prepare_await(port)
 
-    # A real frontend translates terminal mouse coordinates into the BEAM's
-    # offset-free editor coordinate space before forwarding them. The headless
-    # port stacks a tab-bar row above the editor surface, so subtract that
-    # offset here (the semantic GUI layout addresses the editor from row 0).
-    beam_row = max(row - HeadlessPort.editor_row_offset(port), 0)
-
+    # Nothing sits above the editor surface, so screen rows are the BEAM's editor rows.
     send(
       editor,
-      {:minga_input, {:mouse_event, beam_row, col, button, mods, event_type, click_count}}
+      {:minga_input, {:mouse_event, max(row, 0), col, button, mods, event_type, click_count}}
     )
 
     {:ok, snapshot} = HeadlessPort.collect_frame(ref, @sync_timeout)

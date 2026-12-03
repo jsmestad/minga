@@ -247,22 +247,6 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
   end
 
   describe "decode_gui_action for context menu actions" do
-    test "decodes tab copy path" do
-      assert {:ok, {:tab_copy_path, 42}} == ProtocolGUI.decode_gui_action(0x3E, <<42::32>>)
-    end
-
-    test "decodes tab reorder" do
-      assert {:ok, {:tab_reorder, 42, 3}} ==
-               ProtocolGUI.decode_gui_action(0x48, <<42::32, 3::16>>)
-    end
-
-    test "decodes id-scoped tab context actions" do
-      assert {:ok, {:tab_pin, 42}} == ProtocolGUI.decode_gui_action(0x49, <<42::32>>)
-      assert {:ok, {:tab_unpin, 42}} == ProtocolGUI.decode_gui_action(0x4A, <<42::32>>)
-      assert {:ok, {:tab_move_left, 42}} == ProtocolGUI.decode_gui_action(0x4B, <<42::32>>)
-      assert {:ok, {:tab_move_right, 42}} == ProtocolGUI.decode_gui_action(0x4C, <<42::32>>)
-    end
-
     test "decodes scoped hover activation and refuses legacy and invalid offer identities" do
       assert {:ok, {:hover_open_action, 42, :open}} ==
                ProtocolGUI.decode_gui_action(0x3F, <<42::64, 0::16>>)

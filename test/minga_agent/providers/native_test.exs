@@ -3844,8 +3844,9 @@ defmodule MingaAgent.Providers.NativeTest do
           refute message =~ "provider_build_failed"
         end)
 
-      assert log =~ "agent loop detail:"
-      assert log =~ "[REDACTED]"
+      assert log =~
+               ~r/agent loop detail:[^\n]*Failed to build Anthropic stream request: api_key=\[REDACTED\]/
+
       refute log =~ "sk-testsecret123"
     end
   end

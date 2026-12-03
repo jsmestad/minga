@@ -40,26 +40,19 @@ func TestTerminalGridReportsCommittedHeaderFit(t *testing.T) {
 
 	resize(100, 16)
 	assertResize(0, 0)
-	tabs := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
-		Opcode: generated.OPGuiTabBar, Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Label: "document"}}},
-	}}
 	workspaces := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
 		Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
 	}}
-	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), tabs, commitFrame(1))
-	assertResize(0, 0) // The tab row replaces the title rather than expanding the header.
-	model = applyTo(t, model, beginFrame(2, 1), workspaces)
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), workspaces)
 	assertResize(0, 0) // Uncommitted chrome cannot change the measured grid.
-	model = applyTo(t, model, commitFrame(2))
-	assertResize(100, 14)
-	if model.layout.grid.Y != 2 || model.layout.body.Height != 13 || model.layout.footer.Y != 15 {
-		t.Fatalf("workspace and tab headers plus explicit footer do not fit 16 screen rows: %+v", model.layout)
+	model = applyTo(t, model, commitFrame(1))
+	assertResize(0, 0) // The workspace row replaces the title rather than expanding the header.
+	if model.layout.grid.Y != 1 || model.layout.body.Height != 14 || model.layout.footer.Y != 15 {
+		t.Fatalf("one header row plus explicit footer does not fit 16 screen rows: %+v", model.layout)
 	}
-	model = applyTo(t, model, beginFrame(3, 2), workspaces, commitFrame(3))
-	assertResize(0, 0)
 
 	resize(99, 16)
-	assertResize(99, 14)
+	assertResize(99, 15)
 	resize(99, 16)
 	assertResize(0, 0)
 
@@ -71,9 +64,9 @@ func TestTerminalGridReportsCommittedHeaderFit(t *testing.T) {
 			SurfaceID: surfaceIDEditTimeline, Rect: generated.Rect{Row: 9, Width: 99, Height: 3},
 		}},
 	}}
-	model = applyTo(t, model, beginFrame(4, 3), timelineMinibufferCommand(t, true), timeline, placement, commitFrame(4))
+	model = applyTo(t, model, beginFrame(2, 1), timelineMinibufferCommand(t, true), timeline, placement, commitFrame(2))
 	assertResize(0, 0)
-	if model.layout.body.Height != 9 || model.layout.timeline.Y != 11 || model.layout.footer.Y != 14 {
+	if model.layout.body.Height != 9 || model.layout.timeline.Y != 10 || model.layout.footer.Y != 14 {
 		t.Fatalf("timeline and minibuffer reservations must remain inside the grid: %+v", model.layout)
 	}
 	resize(99, 1)

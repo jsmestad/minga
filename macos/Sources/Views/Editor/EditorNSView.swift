@@ -96,6 +96,7 @@ final class EditorNSView: MTKView {
     /// redundant mouse move events.
     private var lastMoveRow: Int16 = -1
     private var lastMoveCol: Int16 = -1
+    private var lastMoveModifiers: UInt8 = 0
     private var lastPointerPoint: NSPoint?
 
     /// Gutter hover state used for fold chevron visibility and range highlight.
@@ -127,6 +128,7 @@ final class EditorNSView: MTKView {
     private var leftMouseDownPoint: NSPoint?
     private var textGestureWindows: [UInt8: UInt16] = [:]
     private var lastTextHover: EditorTextTarget?
+    private var lastTextHoverModifiers: UInt8 = 0
     private var leftMouseDragStarted: Bool = false
     private let textDragThreshold: CGFloat = 4.0
 
@@ -1971,22 +1973,8 @@ final class EditorNSView: MTKView {
         let commandHeld = event.modifierFlags.contains(.command)
         guard commandHeld != lastCommandHeld else { return }
         lastCommandHeld = commandHeld
-        resendMotionForModifierChange(event)
-    }
-
-    /// Re-sends a free MOUSE_MOTION at the current pointer cell with the latest
-    /// modifier bits. Used when the Command key toggles without pointer movement
-    /// so the BEAM can (re)resolve the Cmd+hover link preview (#2630).
-    private func resendMotionForModifierChange(_ event: NSEvent) {
-        let rawPoint = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(rawPoint) else { return }
-        lastPointerPoint = rawPoint
-        guard fileLabel(at: rawPoint) == nil else {
-            clearFileLabelPointerState()
-            return
-        }
-        let (row, col) = cellPosition(from: event)
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        mouseMoved(with: event)
     }
 
     /// Shows or hides the pointing-hand cursor for a navigable Cmd+hover symbol
@@ -2073,8 +2061,9 @@ final class EditorNSView: MTKView {
         }
         if eventType == MOUSE_PRESS { textGestureWindows[button] = hit.target.windowID }
         if eventType == MOUSE_MOTION {
-            guard lastTextHover != hit.target else { return true }
+            guard lastTextHover != hit.target || lastTextHoverModifiers != modifiers else { return true }
             lastTextHover = hit.target
+            lastTextHoverModifiers = modifiers
         }
         let row = eventType == MOUSE_MOTION ? Int16(clamping: Int(point.y / effectiveCellHeight)) : 0
         let col = eventType == MOUSE_MOTION ? cellColumn(at: point, row: row) : 0
@@ -2112,6 +2101,14 @@ final class EditorNSView: MTKView {
         if label == nil, diagnostics.focused, diagnostics.offer != 0 {
             consumeLeftGestureTail = true
             encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
+            return
+        }
+        // A focused quickfix drawer closes on a click outside it; once a jump hands the keyboard to the file,
+        // clicks in the file only move the cursor and the drawer stays.
+        let quickfix = dispatcher.guiState.quickfixDrawerState.drawer
+        if label == nil, quickfix.focused, quickfix.offer != 0 {
+            consumeLeftGestureTail = true
+            encoder.send(.quickfixDrawerAction(offer: quickfix.offer, kind: 0, row: 0))
             return
         }
         if handleReviewRibbonPress(at: point, secondary: false) {
@@ -2344,10 +2341,12 @@ final class EditorNSView: MTKView {
         let (row, col) = cellPosition(from: event)
         if sendPresentedText(event: event, button: MOUSE_BUTTON_NONE, eventType: MOUSE_MOTION, clickCount: 1) { return }
         lastTextHover = nil
-        guard row != lastMoveRow || col != lastMoveCol else { return }
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        guard row != lastMoveRow || col != lastMoveCol || modifiers != lastMoveModifiers else { return }
         lastMoveRow = row
         lastMoveCol = col
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        lastMoveModifiers = modifiers
+        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: modifiers, eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -3361,8 +3360,8 @@ final class EditorNSView: MTKView {
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
             if let wholeDocument {
-                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last row at the top,
-                // from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
+                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last line of text at
+                // the top, from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
                 payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
             } else if visibleRows > 0 {
                 payloadAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
@@ -3410,9 +3409,13 @@ final class EditorNSView: MTKView {
         guard let windowContent, let totalLines = windowContent.paneGeometry?.viewport.totalLines,
               EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: totalLines) else { return nil }
         // Count the payload's rows, as the BEAM counts visible lines: a closed fold is one row, so its hidden lines never
-        // stretch the limit. The last row may come to the top.
+        // stretch the limit. The last line of text may come to the top, or further down when the rows from it do not fit
+        // the pane (`Viewport.last_scroll_top/3`).
         let top = CoreTextMetalRenderer.presentationOverscanBeforeRows(windowContent)
-        return (top, max(windowContent.presentationRowCount - 1, top))
+        let count = windowContent.presentationRowCount
+        let lastLine = windowContent.windowedLastTextLineIndex ?? max(count - 1, 0)
+        let visibleRows = Int(windowContent.paneGeometry?.viewport.rows ?? 0)
+        return (top, max(lastLine, count - visibleRows, top))
     }
 
     nonisolated static func presentationScrollBoundaryAvailability(

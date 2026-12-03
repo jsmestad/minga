@@ -4,7 +4,6 @@ defmodule MingaEditor.RenderModel.UI.WorkspaceStatusProjectionTest do
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.WorkspaceStatus
   alias MingaEditor.Frontend.Emit.Context
-  alias MingaEditor.RenderModel.UI.TabBarBuilder
   alias MingaEditor.RenderModel.UI.WorkspacesBuilder
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
@@ -14,17 +13,16 @@ defmodule MingaEditor.RenderModel.UI.WorkspaceStatusProjectionTest do
   alias MingaEditor.State.Workspace
 
   describe "Agent status projection" do
-    test "the workspace pill and Agent tab agree on an error while the workspace shows a file tab" do
+    test "the workspace pill shows an error while the workspace shows a file tab" do
       # The workspace payload still holds the last status an event wrote; the
       # error lives only on the live shell presentation cache.
       errored = AgentState.set_status(%AgentState{}, :error)
       ctx = agent_workspace_context(errored, UIState.new(), active_tab: 3, stored_status: :idle)
 
       assert workspace_status(ctx) == :error
-      assert agent_tab_status(ctx) == :error
     end
 
-    test "the workspace pill and Agent tab agree on a failed start while the workspace shows a file tab" do
+    test "the workspace pill needs the user after a failed start while the workspace shows a file tab" do
       failure =
         MingaEditor.Agent.StartFailure.timed_out(MingaEditor.Agent.StartRequest.default())
 
@@ -33,10 +31,9 @@ defmodule MingaEditor.RenderModel.UI.WorkspaceStatusProjectionTest do
       ctx = agent_workspace_context(errored, failed_ui, active_tab: 3, stored_status: :error)
 
       assert workspace_status(ctx) == :needs_you
-      assert agent_tab_status(ctx) == :needs_you
     end
 
-    test "a pending question needs the user on the workspace pill, Agent tab and active workspace" do
+    test "a pending question needs the user on the workspace pill and active workspace" do
       {:ok, question} = MingaAgent.Question.new("Which file?", ["a.ex", "b.ex"])
 
       target = %MingaAgent.Question.Target{
@@ -55,7 +52,6 @@ defmodule MingaEditor.RenderModel.UI.WorkspaceStatusProjectionTest do
         agent_workspace_context(asking, UIState.new(), active_tab: 3, stored_status: :thinking)
 
       assert workspace_status(ctx) == :needs_you
-      assert agent_tab_status(ctx) == :needs_you
 
       # The status bar and the chat header read the active workspace's status here.
       assert WorkspaceStatus.active(
@@ -137,14 +133,6 @@ defmodule MingaEditor.RenderModel.UI.WorkspaceStatusProjectionTest do
     |> Map.fetch!(:workspaces)
     |> Enum.find(&(&1.id == 1))
     |> Map.fetch!(:status)
-  end
-
-  defp agent_tab_status(ctx) do
-    ctx
-    |> TabBarBuilder.build()
-    |> Map.fetch!(:tabs)
-    |> Enum.find(&(&1.id == 2))
-    |> Map.fetch!(:agent_status)
   end
 
   defp context(agent_ui, shell_state) do

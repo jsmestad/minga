@@ -605,7 +605,9 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           Check.new(
             "hover names the writer, exact task, review state and recorded age",
             fn model ->
-              assert %{actions?: true, open_label: "↩ conversation"} = model.ui.hover_popup
+              assert %{actions?: true, open_label: "Open conversation", open_key: "↩"} =
+                       model.ui.hover_popup
+
               assert ["Minga · Clarify the plan limit message", status] = hover_text(model)
               assert status =~ "Unreviewed · just now"
               model

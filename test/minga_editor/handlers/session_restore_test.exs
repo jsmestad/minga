@@ -9,6 +9,7 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
   alias Minga.Session
   alias Minga.Session.BufferEntry
   alias Minga.Session.Snapshot
+  alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.HighlightHandler
   alias MingaEditor.Handlers.SessionRestore
   alias MingaEditor.HighlightSync
@@ -18,7 +19,7 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
 
   setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
-  test "late parser results survive switching between restored tabs", %{tmp_dir: dir} do
+  test "late parser results survive switching between restored files", %{tmp_dir: dir} do
     first_path = Path.join(dir, "first.ex")
     second_path = Path.join(dir, "second.ex")
     File.write!(first_path, "defmodule First do\nend\n")
@@ -33,16 +34,12 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     assert :ok = Session.save(snapshot, session_dir: dir, project_root: dir)
 
     restored = dir |> initial_state() |> SessionRestore.restore_session()
-    assert [_, _] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
+    # Both files come back into the one editor, which shows the active file.
+    assert [_] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == first_path
 
-    second_tab =
-      Enum.find(TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar), fn tab ->
-        tab.label == "second.ex"
-      end)
-
-    second_buffer = second_tab.context.buffers.active
-    assert Minga.Buffer.file_path(second_buffer) == second_path
+    second_buffer =
+      Enum.find(restored.workspace.buffers.list, &(Minga.Buffer.file_path(&1) == second_path))
 
     assert Manager.buffer_id(second_buffer, restored.parser.parser_manager) > 0
 
@@ -59,7 +56,8 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     {with_spans, _effects} =
       HighlightHandler.handle(restored, {:minga_event, :buffer_syntax_changed, event})
 
-    switched = MingaEditor.TabWorkflow.switch(with_spans, second_tab.id)
+    switched = BufferRegistry.register_buffer(with_spans, second_buffer, second_path)
+    assert switched.workspace.buffers.active == second_buffer
     highlight = HighlightSync.get_highlight(switched, second_buffer)
 
     assert Highlight.capture_names(highlight) == {"keyword"}
@@ -86,7 +84,8 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
 
     assert {1, restored} = restore_and_count_refreshes(state)
 
-    assert [_, _] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
+    assert [_] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
+    assert [_, _] = restored.workspace.buffers.list
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == first_path
   end
 

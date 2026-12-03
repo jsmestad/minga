@@ -11,7 +11,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPSetWindowBg:               "set_window_bg",
 	OPProtocolError:             "protocol_error",
 	OPAgentDesktopNotification:  "agent_desktop_notification",
-	OPGuiTabBar:                 "gui_tab_bar",
 	OPGuiWhichKey:               "gui_which_key",
 	OPGuiCompletion:             "gui_completion",
 	OPGuiTheme:                  "gui_theme",
@@ -62,6 +61,7 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiActMenu:                "gui_act_menu",
 	OPGuiDiagnosticsDrawer:      "gui_diagnostics_drawer",
 	OPGuiOutputDrawer:           "gui_output_drawer",
+	OPGuiQuickfixDrawer:         "gui_quickfix_drawer",
 }
 
 var GoSkippedOpcodes = map[byte]string{

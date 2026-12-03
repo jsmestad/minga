@@ -393,50 +393,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert high.shell_runtime.state.output.height_percent == 60
   end
 
-  test "tab context actions target the requested tab without selecting it", %{
-    sidebar_registry: table
-  } do
-    tab1 = Tab.new_file(1, "a.ex")
-    tab2 = Tab.new_file(2, "b.ex")
-    tab3 = Tab.new_file(3, "c.ex")
-    tab_bar = %TabBar{tabs: [tab1, tab2, tab3], active_id: 1, next_id: 4}
-
-    state =
-      base_state(table)
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tab_bar
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
-
-    pinned = GuiActionHandler.dispatch(state, {:tab_pin, 3})
-    pinned_tab_bar = pinned.shell_runtime.state.tab_bar
-
-    assert pinned_tab_bar.active_id == 1
-    assert TabBar.get(pinned_tab_bar, 3).pinned?
-    assert Enum.map(TabBar.visible_file_tabs(pinned_tab_bar), & &1.id) == [3, 1, 2]
-
-    moved = GuiActionHandler.dispatch(pinned, {:tab_move_left, 2})
-    moved_tab_bar = moved.shell_runtime.state.tab_bar
-
-    assert moved_tab_bar.active_id == 1
-    assert Enum.map(TabBar.visible_file_tabs(moved_tab_bar), & &1.id) == [3, 2, 1]
-
-    unpinned = GuiActionHandler.dispatch(moved, {:tab_unpin, 3})
-    unpinned_tab_bar = unpinned.shell_runtime.state.tab_bar
-
-    assert unpinned_tab_bar.active_id == 1
-    refute TabBar.get(unpinned_tab_bar, 3).pinned?
-  end
-
   test "execute_command switches workspaces by exact workspace id", %{sidebar_registry: table} do
     manual_tab = Tab.new_file(1, "main.ex")
     agent_tab = Tab.new_agent(2, "Agent") |> Tab.set_group(7)
@@ -513,7 +469,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   end
 
   @tag :tmp_dir
-  test "TUI open closes Git status before switching tabs, but only for the exact row", %{
+  test "TUI open closes Git status before switching files, but only for the exact row", %{
     sidebar_registry: table,
     tmp_dir: root
   } do
@@ -560,12 +516,10 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert Minga.Buffer.file_path(opened.workspace.buffers.active) == target_path
     assert SidebarWorkflow.git_status_panel(opened) == nil
 
-    returned = GuiActionHandler.dispatch(opened, {:select_tab, previous_tab_id})
+    returned = BufferRegistry.open_file_by_path(opened, previous_path)
     assert Minga.Buffer.file_path(returned.workspace.buffers.active) == previous_path
     assert returned.workspace.keymap_scope == :editor
     assert SidebarWorkflow.git_status_panel(returned) == nil
-
-    target_tab_id = opened.shell_runtime.state.tab_bar.active_id
 
     focused =
       returned
@@ -575,11 +529,11 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
       |> then(&Sidebar.dispatch_action(table, &1, "git_status", "activate", %{}))
 
     offered_id = SidebarWorkflow.git_status_panel(focused).id
-    switched = GuiActionHandler.dispatch(focused, {:select_tab, target_tab_id})
+    switched = BufferRegistry.open_file_by_path(focused, target_path)
     closed = GuiActionHandler.dispatch(switched, {:git_open_file, offered_id, entry.path, 1})
     assert SidebarWorkflow.git_status_panel(closed) == nil
 
-    restored = GuiActionHandler.dispatch(closed, {:select_tab, previous_tab_id})
+    restored = BufferRegistry.open_file_by_path(closed, previous_path)
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == previous_path
     assert restored.workspace.keymap_scope == :editor
   end
@@ -1383,7 +1337,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
       )
 
     cases = [
-      {state, {:close_tab, 999}, :tab, :not_found},
       {state, {:focus_window, 1, window.accessibility_generation + 1}, :window,
        :stale_generation},
       {state, {:scroll_to_line, 1, window.accessibility_generation + 1, 2}, :window,
@@ -1681,90 +1634,6 @@ end
 defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
   use ExUnit.Case, async: true
   use Minga.Test.EditorCase
-
-  for operation <- [
-        :tab_pin,
-        :tab_unpin,
-        :tab_move_left,
-        :tab_move_right,
-        :tab_reorder,
-        :tab_copy_path,
-        :close_tab,
-        :select_tab
-      ] do
-    @operation operation
-    @tag :tmp_dir
-    test "#{operation} names the inactive tab rather than the current one", %{tmp_dir: root} do
-      first_path = Path.join(root, "first.txt")
-      target_path = Path.join(root, "target.txt")
-      active_path = Path.join(root, "active.txt")
-      File.write!(first_path, "first")
-      File.write!(target_path, "target")
-      File.write!(active_path, "active")
-      ctx = start_editor("first", file_path: first_path)
-      assert :ok = MingaEditor.open_file(ctx.editor, target_path)
-      assert :ok = MingaEditor.open_file(ctx.editor, active_path)
-      workspace = active_workspace_id(ctx)
-      tabs = visible_file_tabs(ctx, workspace)
-      target = Enum.find(tabs, &(&1.label == "target.txt"))
-      assert target
-      active = active_buffer(ctx)
-      before = Enum.map(tabs, & &1.id)
-
-      if @operation == :tab_unpin do
-        send_gui_action(ctx, {:tab_pin, target.id})
-        assert Enum.find(visible_file_tabs(ctx, workspace), &(&1.id == target.id)).pinned?
-      end
-
-      action =
-        if @operation == :tab_reorder,
-          do: {:tab_reorder, target.id, 0},
-          else: {@operation, target.id}
-
-      send_gui_action(ctx, action)
-      after_tabs = visible_file_tabs(ctx, workspace)
-      named = Enum.find(after_tabs, &(&1.id == target.id))
-
-      case @operation do
-        :tab_pin ->
-          assert named.pinned?
-
-        :tab_unpin ->
-          refute named.pinned?
-
-        :tab_move_left ->
-          assert Enum.find_index(after_tabs, &(&1.id == target.id)) ==
-                   Enum.find_index(tabs, &(&1.id == target.id)) - 1
-
-        :tab_move_right ->
-          assert Enum.find_index(after_tabs, &(&1.id == target.id)) ==
-                   Enum.find_index(tabs, &(&1.id == target.id)) + 1
-
-        :tab_reorder ->
-          assert hd(after_tabs).id == target.id
-
-        :tab_copy_path ->
-          assert notice_message(ctx) == "Copied #{target_path}"
-
-        :close_tab ->
-          refute named
-
-        :select_tab ->
-          assert active_content(ctx) == "target"
-      end
-
-      unless @operation == :select_tab do
-        assert active_buffer(ctx) == active
-        assert active_content(ctx) == "active"
-      end
-
-      if @operation in [:tab_copy_path, :select_tab],
-        do: assert(Enum.map(after_tabs, & &1.id) == before)
-
-      assert buffer_content(ctx) == "first"
-      assert File.read!(target_path) == "target"
-    end
-  end
 
   test "typing between render and command acceptance rejects the old identity without replacing input" do
     ctx = start_editor("unchanged")

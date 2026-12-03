@@ -17,7 +17,7 @@ os.makedirs(OUT, exist_ok=True)
 # ===== 1. code.diagnostics.hover: the diagnostic hover with its actions, both frontends
 m_diag = pop(psec(diag("Error", "elixir", f'{mono("Retry.after_ms/2")} is undefined. Did you mean {mono("after_ms/1")}?'), border=False)
              + psec(f'<div style="display:flex;gap:16px">{k("g.","Fix")}{k("SPC a ?","Ask Minga")}{k("y","Copy")}</div>')
-             + pfoot(("g.", "actions · 1 fix")), 292, 66, 420)
+             + afoot(("Actions", "g.")), 292, 66, 420)
 m1 = macwin(area("".join(mrow(n, t, bg="rgba(255,255,255,0.03)" if n == 239 else "", numcol="#ecebe8" if n == 239 else "#7a7c85") for n, t in R_CODE), m_diag)
             + modeline(file="retry.ex", right="Elixir", pos="239:32"), title="retry.ex", path="lib/minga_agent", w=684, h=360)
 mac = f'<div style="display:flex;gap:24px">{labeled("K or dwell on the error", "the diagnostic first, with its actions; V3Diagnostics shows the full macOS treatment", m1)}</div>'
@@ -30,7 +30,7 @@ def fd(d):
     d.segs(3, 3, [("Did you mean after_ms/1?", G.TXT)])
     d.put(4, 2, "─" * (d.w - 4), "#3a3c44")
     d.segs(5, 3, [("g.", G.PURPLE, None, "b"), (" Fix  ", G.CODE), ("SPC a ?", G.PURPLE, None, "b"), (" Ask Minga  ", G.CODE), ("y", G.PURPLE, None, "b"), (" Copy", G.CODE)])
-tpop(g1, 3, 14, 8, 46, [("Retry.after_ms/2", G.TXT, "b")], [("g.", G.TXT), (" actions  ", G.DIM), ("esc", G.TXT), (" close", G.DIM)], fd)
+tpop(g1, 3, 14, 8, 46, [("Retry.after_ms/2", G.TXT, "b")], None, fd, bottom_right=tfoot(("Actions", "g.")))
 tmode(g1, TH - 2, "NORMAL", [(" retry.ex ", G.TXT, "#30313a", "b"), (" E 1 ", G.RED, "#3a2328", "b")], " 239:32 ")
 write("Batch8_code_diagnostics_hover.dc.html", board(
     "Batch 8: hover on a diagnostic", ("Hover on a diagnostic", "the problem, then Fix, Ask Minga and Copy, on both frontends"), mac, "",

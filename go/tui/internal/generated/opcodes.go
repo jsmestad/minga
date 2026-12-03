@@ -4,7 +4,7 @@ package generated
 
 // ProtocolVersion is the wire-contract version the frontend exchanges with
 // the BEAM in the ready handshake. A mismatch yields an explicit protocol_error.
-const ProtocolVersion uint16 = 71
+const ProtocolVersion uint16 = 75
 
 const (
 	// Input
@@ -94,7 +94,6 @@ const (
 	OPBudgetExceeded         byte = 0x45
 
 	// Gui Chrome
-	OPGuiTabBar            byte = 0x71
 	OPGuiWhichKey          byte = 0x72
 	OPGuiCompletion        byte = 0x73
 	OPGuiTheme             byte = 0x74
@@ -153,11 +152,9 @@ const (
 	OPGuiFileLocationAction     byte = 0xB2
 	OPGuiDiagnosticsDrawer      byte = 0xB3
 	OPGuiOutputDrawer           byte = 0xB4
+	OPGuiQuickfixDrawer         byte = 0xB5
 
-	GUIActionSelectTab                  byte = 0x01
-	GUIActionCloseTab                   byte = 0x02
 	GUIActionTogglePanel                byte = 0x07
-	GUIActionNewTab                     byte = 0x08
 	GUIActionOpenFile                   byte = 0x0C
 	GUIActionFileTreeCollapseAll        byte = 0x0F
 	GUIActionFileTreeRefresh            byte = 0x10
@@ -188,7 +185,6 @@ const (
 	GUIActionGitFetch                   byte = 0x3A
 	GUIActionGitCommitAmend             byte = 0x3B
 	GUIActionGitPullAndRetry            byte = 0x3C
-	GUIActionTabCopyPath                byte = 0x3E
 	GUIActionHoverOpenAction            byte = 0x3F
 	GUIActionFileTreeDrop               byte = 0x40
 	GUIActionFoldToggleAtLine           byte = 0x41
@@ -198,11 +194,6 @@ const (
 	GUIActionNotificationDismiss        byte = 0x45
 	GUIActionNotificationAction         byte = 0x46
 	GUIActionPowerThermalState          byte = 0x47
-	GUIActionTabReorder                 byte = 0x48
-	GUIActionTabPin                     byte = 0x49
-	GUIActionTabUnpin                   byte = 0x4A
-	GUIActionTabMoveLeft                byte = 0x4B
-	GUIActionTabMoveRight               byte = 0x4C
 	GUIActionObservatoryInspect         byte = 0x4D
 	GUIActionFontSizeAdjust             byte = 0x4E
 	GUIActionExtensionPanelAction       byte = 0x50
@@ -247,4 +238,5 @@ const (
 	GUIActionActMenuTarget              byte = 0x7A
 	GUIActionDiagnosticsDrawerAction    byte = 0x7B
 	GUIActionOutputDrawerAction         byte = 0x7C
+	GUIActionQuickfixDrawerAction       byte = 0x7D
 )

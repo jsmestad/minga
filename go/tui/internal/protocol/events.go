@@ -265,23 +265,6 @@ func EncodeTextPresentationState(windowID uint16, presentationID uint64, state b
 	}
 }
 
-func EncodeGUISelectTab(id uint32) []byte {
-	return []byte{generated.OPGuiAction, generated.GUIActionSelectTab, byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)}
-}
-
-// EncodeGUITabReorder encodes a tab_reorder action. Wire format:
-// <gui_action, 0x48, tab_id:u32, new_index:u16>. Moves the visible tab `id` to
-// the zero-based slot `newIndex`, mirroring the macOS encoder
-// (ProtocolEncoder.swift sendTabReorder) and the BEAM decoder
-// (gui.ex decode_gui_action @gui_action_tab_reorder).
-func EncodeGUITabReorder(id uint32, newIndex uint16) []byte {
-	return []byte{
-		generated.OPGuiAction, generated.GUIActionTabReorder,
-		byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id),
-		byte(newIndex >> 8), byte(newIndex),
-	}
-}
-
 // EncodeGUIFileTreeDrop encodes a file_tree_drop action. Wire format:
 // <gui_action, 0x40, target_index:u16, target_path_hash:u32, target_kind:u8,
 // modifiers:u8, target_id(string16), target_path(string16), source_count:u16,
@@ -362,6 +345,15 @@ func EncodeGUIDiagnosticsDrawerAction(offer uint64, kind byte, row uint64) []byt
 	binary.BigEndian.PutUint64(packet[2:10], offer)
 	packet[10] = kind
 	binary.BigEndian.PutUint64(packet[11:19], row)
+	return packet[:]
+}
+
+// EncodeGUIQuickfixDrawerAction targets the offered quickfix list and, for a visit, the row id (its index plus one).
+func EncodeGUIQuickfixDrawerAction(offer uint64, kind byte, row uint32) []byte {
+	packet := [15]byte{generated.OPGuiAction, generated.GUIActionQuickfixDrawerAction}
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	packet[10] = kind
+	binary.BigEndian.PutUint32(packet[11:15], row)
 	return packet[:]
 }
 

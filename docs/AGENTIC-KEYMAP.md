@@ -149,8 +149,8 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | `SPC a e` | Rewrite the selection, inline |
 | `SPC a r` | Open the connected task's [review buffer](#in-the-task-review) beside the file |
 | `SPC a p` | Publish or discard the agent's staged edits, in one prompt |
-| `SPC a u` | Confirm rejection of all pending changes from the latest Minga task in this buffer. Your edits stay |
-| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection |
+| `SPC a u` | Confirm rejection of the latest Minga task in this buffer, in every file it edited, open or not. Your edits stay, and each file on disk is restored. With unsaved files it asks "Save N files and reject the task? (y/n)" first |
+| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection, and restore the file on disk. With unsaved edits it asks "Save <file> and reject the change? (y/n)" first |
 | `SPC a y` | Keep the pending Minga change at the cursor or all changes touched by the Visual selection |
 | `.` | Repeat the last successful file Keep or Reject at a new cursor position. A count such as `2SPC a y` applies to distinct changes in file order, and a count on `.` overrides the original count |
 | `SPC a W` | Why is this line like this? |
@@ -286,7 +286,7 @@ If signature help shows `PgDn details` while you type arguments, press `Page Dow
 | Keys | Action |
 |------|--------|
 | `⌃S` or `⌘S` | Save the file, in any mode. `⌘S` needs the macOS app or a terminal that reports `⌘` |
-| `⌃Q` | Close the tab. With desktop shortcuts, quit Minga |
+| `⌃Q` | Close the window, like `:q`. On the last window, quit Minga. With desktop shortcuts, quit Minga |
 
 ### While the completion menu is open
 
@@ -334,7 +334,7 @@ If you opened the review from a conversation, `↩` on a pending local change ta
 
 A jump from a conversation opens any folds covering the change. Window folds open only in the destination pane. Buffer decoration folds open in every pane showing that buffer.
 
-Use `:Minga review` to also put the unreviewed changes in the shared quickfix list. After you close the review, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
+Use `:Minga review` to put the unreviewed changes in the shared quickfix list and show them in the `*quickfix*` drawer instead of the review pane. After you close the drawer, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
 
 ## In the agent view
 
@@ -490,7 +490,7 @@ When the agent finishes a turn with staged edits, a notification says, for examp
 
 Publish writes the staged files to disk and merges them into any open buffer, then the agent keeps working in a fresh staging area. The agent itself confirms it is between turns before anything is published or discarded; if it is still working, or its staging area cannot be renewed, nothing changes and Minga says why. If you changed the same lines yourself in the meantime, Minga keeps both versions and opens the conflict review instead of overwriting your work. Discard drops the staged edits and leaves disk and buffers untouched. Both wait until the agent turn finishes; while it runs, Minga says so and changes nothing.
 
-Staged edits are never lost silently. Every ordinary way out stops and shows the same Publish and Discard choice: `:q` and `:wq` when they would close the last tab, `:qa`, `:wqa`, the quit confirmation prompt, and quitting the macOS app. `:wq` and `:wqa` still save your buffers first. The force and abort quits, `:q!` (when it would exit), `:qa!` and `:cq`, quit and discard staged agent edits on purpose. Quitting is never blocked when nothing is staged.
+Staged edits are never lost silently. Every ordinary way out stops and shows the same Publish and Discard choice: `:q` and `:wq` when they would close the last window, `:qa`, `:wqa`, the quit confirmation prompt, and quitting the macOS app. `:wq` and `:wqa` still save your buffers first. The force and abort quits, `:q!` (when it would exit), `:qa!` and `:cq`, quit and discard staged agent edits on purpose. Quitting is never blocked when nothing is staged.
 
 Staged edits also survive a crash or restart. If the editor restarts on its own (for example after the watchdog recovers a frozen editor), the staged edits are still running and come back to their workspace. If Minga itself exits without a publish or discard, such as after a crash, the next start for the same project restores them: `*Messages*` says how many files were restored, and the same Publish and Discard notification appears. Minga saves each staged edit together with the version of the file it was made against. If that file changed on disk while Minga was not running, `*Messages*` says so, and publishing merges the two or keeps the edit staged as a conflict; it never overwrites your change. A saved edit that cannot be restored is named in `*Messages*` as lost.
 
@@ -553,12 +553,26 @@ Find file, project search, the file switcher and every other list with a query l
 | `⌃.` | Open the shared act menu for the highlighted row |
 | `⌃V` | Open the highlighted file in a split (file switcher only) |
 | `⌃T` | Pin or unpin the highlighted file (file switcher and Find file) |
-| `⌃Q` | Send file or location matches to `*quickfix*` |
+| `⌃Q` | Send file or location matches to the `*quickfix*` drawer |
 | `esc` | Close the picker |
 
-Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`. To send file matches directly to `*quickfix*`, press `⌃Q` or choose **Send matches to Quickfix**.
+Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`. To send the matches to the quickfix list instead, press `⌃Q` or choose **Send matches to Quickfix**.
 
 In the exported buffer, `↩` opens the current row and `q` or `esc` closes the list. Select rows with `V` and a motion, then use `g.` or right-click inside the selection to act on those rows only. `Q` sends the selected rows to quickfix.
+
+### The quickfix drawer
+
+Sending results to quickfix opens the `*quickfix*` drawer below the editor. Its header names the count and where the list came from, such as "Quickfix 4 · from :Minga review".
+
+| Key | Action |
+|---|---|
+| `j` / `k` | Move the highlight |
+| `↩` | Jump to the highlighted item; the drawer stays open and the keyboard goes to the file |
+| `]q` / `[q` | Next / previous item, also after the drawer closes |
+| `q`, `esc` | Close the drawer; the list stays for `]q` / `[q` |
+| `⌃W j` | From the file, return the keyboard to the drawer after a jump |
+
+Click a row to jump to it, even after the keyboard has gone back to the file. A click outside the focused drawer closes it.
 
 ### File tree
 

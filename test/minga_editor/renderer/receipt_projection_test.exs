@@ -38,7 +38,7 @@ defmodule MingaEditor.Renderer.ReceiptProjectionTest do
     }
 
     runtime = Runtime.new(Runtime.default_entry(), %TraditionalState{})
-    regions = %ClickRegions{modeline: [{0, 3, :save}], tab_bar: [{0, 4, :tab_next}]}
+    regions = %ClickRegions{modeline: [{0, 3, :save}]}
     correlation = RenderCorrelation.frontend_ready(%RenderCorrelation{})
 
     receipt = %RenderReceipt{

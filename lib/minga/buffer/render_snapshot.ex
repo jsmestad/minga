@@ -25,7 +25,8 @@ defmodule Minga.Buffer.RenderSnapshot do
     :version,
     :options,
     :decorations,
-    :change_sequence
+    :change_sequence,
+    :ends_with_newline
   ]
   defstruct [{:extra_ranges, []}, {:cursor_text, nil} | @enforce_keys]
 
@@ -37,6 +38,9 @@ defmodule Minga.Buffer.RenderSnapshot do
           {first_line :: non_neg_integer(), first_line_byte_offset :: non_neg_integer(),
            lines :: [String.t()]}
 
+  # `ends_with_newline` is true when the document's text ends with a newline. The empty line after it counts in
+  # `line_count`, but it is not a line of text (`last_text_line/1`).
+  #
   # `cursor_text` is the text of the cursor's line, set on a changed snapshot. The changed ranges need not
   # include that line, and the renderer needs it to place the caret.
   @type t :: %__MODULE__{
@@ -56,8 +60,23 @@ defmodule Minga.Buffer.RenderSnapshot do
           decorations: Minga.Core.Decorations.t(),
           change_sequence: non_neg_integer(),
           extra_ranges: [extra_range()],
-          cursor_text: String.t() | nil
+          cursor_text: String.t() | nil,
+          ends_with_newline: boolean()
         }
+
+  @doc """
+  Returns the index of the document's last line of text.
+
+  A newline at the end of the document ends its last line rather than starting another, as in Neovim, so the empty
+  line after it is not a line of text, though `line_count` counts it. `"a\\nb\\n"` has 3 lines and its last line of
+  text is 1. An empty document, and one that is only a newline, have line 0 as their last line of text.
+  """
+  @spec last_text_line(t()) :: non_neg_integer()
+  def last_text_line(%__MODULE__{line_count: line_count, ends_with_newline: true})
+      when line_count > 1,
+      do: line_count - 2
+
+  def last_text_line(%__MODULE__{line_count: line_count}), do: max(line_count - 1, 0)
 
   @doc "Returns every line range the snapshot holds, ascending."
   @spec line_ranges(t()) :: [{non_neg_integer(), non_neg_integer()}]

@@ -42,14 +42,18 @@ struct DriverTarget: Equatable, Sendable {
     let node: Int?
     /// The surface whose elements draw this target, so landing on one of them reaches it: a split divider is drawn by the editor between its panes (#4742).
     var host: String?
+    /// The key printed next to this which-key action, when the target represents a row.
+    var keyHint: String?
 
     var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
     var json: [String: Any] {
-        [
+        var result: [String: Any] = [
             "name": name, "surface": surface, "role": role, "label": label,
             "frame": [frame.minX, frame.minY, frame.width, frame.height].map { (Double($0) * 2).rounded() / 2 },
         ]
+        if let keyHint { result["keyHint"] = keyHint }
+        return result
     }
 }
 
@@ -152,7 +156,7 @@ enum DriverTargets {
             drafts.append(Draft(surface: "editor", role: "divider", label: divider.vertical ? "vertical" : "horizontal",
                                 frame: divider.frame, node: nil, host: "editor"))
         }
-        return named(drafts)
+        return named(drafts, whichKeys: parts.filter { $0.name == "whichKey.entryKey" })
     }
 
     /// The target `name` names, or why there is none.
@@ -286,7 +290,7 @@ enum DriverTargets {
     }
 
     /// Gives every name that more than one target shares a `#n` suffix, numbered in visual order.
-    private static func named(_ drafts: [Draft]) -> [DriverTarget] {
+    private static func named(_ drafts: [Draft], whichKeys: [AnatomyPartFrame]) -> [DriverTarget] {
         let ordered = drafts.enumerated().sorted { lhs, rhs in
             let (a, b) = (lhs.element.frame, rhs.element.frame)
             if abs(a.minY - b.minY) > 0.5 { return a.minY < b.minY }
@@ -301,8 +305,12 @@ enum DriverTargets {
                 seen[draft.base, default: 0] += 1
                 name += "#\(seen[draft.base]!)"
             }
+            // The visible key belongs to this row even when AppKit gives the button only the command label.
+            let keyHint = draft.surface == "whichkey" ? whichKeys.first {
+                draft.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+            }?.text : nil
             return DriverTarget(name: name, surface: draft.surface, role: draft.role, label: draft.label,
-                                frame: draft.frame, node: draft.node, host: draft.host)
+                                frame: draft.frame, node: draft.node, host: draft.host, keyHint: keyHint)
         }
     }
 

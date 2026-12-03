@@ -52,7 +52,7 @@ def code_lines(n=None, cursor_msg=True):
     rows=CODE if n is None else CODE[:n]
     for num,flag,mark,text,extra in rows:
         sign=''
-        if flag=="err": sign=f'<span style="display:block;width:3px;height:11px;border-radius:1.5px;background:{R};margin:0 auto"></span>'
+        # Diagnostics never take the sign column (docs/design/marks.md, Diagnostics).
         cur=''
         bg=''
         if extra=='minga':

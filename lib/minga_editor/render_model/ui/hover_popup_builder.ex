@@ -32,7 +32,8 @@ defmodule MingaEditor.RenderModel.UI.HoverPopupBuilder do
       content_lines: lines,
       offer_id: popup.offer_id,
       actions?: popup.code_source != nil,
-      open_label: EditorHoverPopup.open_action_label(popup.open_action)
+      open_label: EditorHoverPopup.open_action_label(popup.open_action),
+      open_key: EditorHoverPopup.open_action_key(popup)
     }
   end
 

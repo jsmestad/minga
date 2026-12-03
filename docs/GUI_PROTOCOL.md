@@ -1,6 +1,6 @@
 # Semantic UI Protocol Specification
 
-The tab bar, file tree, pickers, status bar and agent conversation look and behave the same in the macOS app and in the terminal. That is because the editor core sends each frontend a description of what to show (which tabs, which rows, what is selected), and the frontend draws it in its own native way. This page specifies those descriptions. It is for people building or debugging a frontend; you do not need it to use or configure Minga.
+The file tree, pickers, status bar and agent conversation look and behave the same in the macOS app and in the terminal. That is because the editor core sends each frontend a description of what to show (which rows, what is selected), and the frontend draws it in its own native way. This page specifies those descriptions. It is for people building or debugging a frontend; you do not need it to use or configure Minga.
 
 This document specifies Minga's structured Semantic UI protocol for frontend-visible chrome and editor surfaces. It covers the wire format historically named `GUI` chrome opcodes, the `gui_action` input opcode, theme color slots, and the behavioral contract a semantic frontend must satisfy.
 
@@ -14,7 +14,7 @@ Minga's rendering pipeline produces two categories of output:
 
 1. **Legacy cell-grid commands** (opcodes 0x10-0x1B): draw_text, set_cursor, clear, batch_end, etc. These paint terminal-shaped content for legacy paths and temporary compatibility boundaries. They must not be used for new shared chrome.
 
-2. **Semantic UI commands** (opcodes 0x70+): structured data for chrome and editor surfaces (tab bar, file tree sidebar, status bar, bottom panel, which-key popup, cursorline, gutter, buffer window content, agent surfaces, etc.). Semantic-capable frontends render these models using their own surface primitives.
+2. **Semantic UI commands** (opcodes 0x70+): structured data for chrome and editor surfaces (file tree sidebar, status bar, bottom panel, which-key popup, cursorline, gutter, buffer window content, agent surfaces, etc.). Semantic-capable frontends render these models using their own surface primitives.
 
 Both categories may appear within the same render cycle while compatibility remains. New product UI should be represented by Semantic UI. Non-semantic shared UI frontend work is stale scope unless a ticket explicitly deletes old support or narrows a temporary compatibility boundary.
 
@@ -79,6 +79,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xB2 | gui_file_location_action | macOS-only effect, outside frame transactions. Reveals a path in Finder or opens a directory in Terminal after validating the exact file-tree offer. |
 | 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
 | 0xB4 | gui_output_drawer | Messages or Warnings with matching retained rows and an exact source action. |
+| 0xB5 | gui_quickfix_drawer | The shared quickfix list in the `*quickfix*` drawer: its rows, highlight and current entry. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -214,35 +215,6 @@ Flag bits:
   bit 0: focused
 
 Frontends should apply this only when `generation` matches the current file-tree model. If no full `gui_file_tree` payload has been received yet, or the generation is stale, the update is safe to ignore.
-
-### 0x71 — gui_tab_bar
-
-Visible file tabs for the active workspace.
-
-Only file tabs from the active workspace are sent here. Agent tabs and tabs from inactive workspaces are omitted; native GUI frontends use gui_workspaces (0x98) to render inactive workspace capsules and workspace switching UI.
-
-```
-opcode(1) + active_index(1) + tab_count(1) + entries...
-
-Per entry:
-  flags(1) + id(4) + group_id(2) + icon_len(1) + icon(icon_len) + label_len(2) + label(label_len) + tint_color_rgb(4)
-
-Flags bits:
-  bit 0: is_active
-  bit 1: is_dirty
-  bit 2: is_agent (always 0 in the active-workspace projection)
-  bit 3: has_attention
-  bits 4-6: kind-scoped status. When is_agent=1: agent_status (0=idle,
-            1=thinking, 2=tool_executing, 3=error, 4=plan, 5=approval_waiting,
-            6=needs_you, 7=stopped). When is_agent=0:
-            bit 4 = is_ephemeral (file tab backed by no file on disk, e.g.
-            Untitled-1); bits 5-6 reserved.
-  bit 7: is_pinned
-
-group_id: workspace id this tab belongs to. 0 = manual workspace. Non-zero values match workspace IDs from gui_workspaces (0x98). Frontends use this to keep file open/close/navigation scoped to the active workspace while rendering inactive workspace capsules from gui_workspaces. `tint_color_rgb` is `0` for no tint, otherwise `0xRRGGBB`.
-
-active_index: zero-based index into the visible tab entries, or 255 when the current active tab is not present in the visible list (for example, an active agent chat tab with only its workspace's file tabs shown).
-```
 
 ### 0x72 — gui_which_key
 
@@ -499,7 +471,7 @@ status is a short status chip (at most 24 display columns), such as a model row'
 status_tone is the chip's tone: 0 none (no chip), 1 ready, 2 warn, 3 error, 4 checking, 5 neutral. Frontends map the tone to their own colors and also show it as text or a glyph, never by color alone.
 Row layout: a row with a non-empty status always shows the chip. It keeps the start of its description (macOS stacks the description on a second line; the terminal shortens the description's end). A row without a status keeps today's inline layout and keeps the end of a long description, because paths matter most at their end.
 group is the section the item belongs to, such as a model's route ("ChatGPT"). It is empty when the item has no section. A frontend draws a section header row before an item whose group is not empty and differs from the previous item's group, and before the first drawn item when its group is not empty (so a scrolled list still names the section at its top). Headers are presentation only: they are not items, they have no activation_id, and selection, keyboard movement, clicks, scroll-to-selection and the "N/M" count address items only. The BEAM sends the items of one group next to each other, so each group has one header; a group with no matching item has no header. Pickers whose items have no group render exactly as before.
-subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 69). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
+subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 74). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
 match_positions is a list of uint16 character indices for highlighting matched characters.
 has_preview indicates whether the picker source supports preview (triggers split layout).
 filtered_count and total_count enable "X/Y" display in the search field.
@@ -646,6 +618,16 @@ Focus surface 18 uses the editor responder. Placement ID 12 identifies the outpu
 
 The `output_drawer_action` GUI action (0x7C) starts with `offer(u64) + stream_instance(u32) + kind(u8)`. Close (0), reset filters (5), follow latest (7), open query (10), open level chooser (11), and open subsystem chooser (12) have no payload. Visit (1) and select (9) carry a row ID (`u32`). Scroll away (6) carries the first visible row ID and a positive scroll sequence (`u32` each). Observe viewport (13) carries the first visible row ID and the committed resume generation (`u32` each); it never changes follow state. Toggle level (2) and toggle subsystem (3) carry a zero-based index (`u8`). Set query (4) carries a `string16`. Resize (8) carries a height percentage (`u8`, 10 to 60).
 
+### 0xB5 `gui_quickfix_drawer`
+
+The quickfix drawer shows the editor's shared quickfix list, which `⌃Q` in a picker, **Send to quickfix** on result rows and `:Minga review` fill. The offer is the identity of one published list. A producer that replaces the list sends a new offer; stepping with `]q` / `[q`, moving the highlight, or a change of keyboard focus only updates metadata. The drawer stays on screen after a jump, without the keyboard, so its rows keep answering clicks.
+
+The command is `len32` framed. Its payload is `offer(u64) + focused(u8) + selected_id(u32) + current_id(u32) + title(string16) + hints + replace_rows(u8) + rows`. An offer of zero hides the drawer. Rows carry no ID: a row's ID is its index plus one, and a selected or current ID of zero means none. The title names the count and the source ("Quickfix 4 · from :Minga review").
+
+With `replace_rows = 1`, install all rows for the named offer. A keyframe always replaces them. With `replace_rows = 0`, the array is empty and the frontend keeps only the rows it already has for the same offer. The array carries a `u32` count. Each row is `location(string16) + text(string32)`: the location as `path:line`, relative to the project when it is inside it, and the text found there, which may be empty.
+
+Focus surface 19 uses the editor responder. The terminal placement has surface ID 30. The `quickfix_drawer_action` GUI action (0x7D) carries `offer(u64) + kind(u8) + row(u32)`. Kind 0 closes the drawer and 1 visits the row with that ID; only a visit carries a nonzero row. The BEAM ignores an action whose offer is no longer the current list, so a click on a replaced list never visits another entry. Closing the drawer never clears the list.
+
 ### 0xAC: gui_tasks_drawer
 
 `*minga-tasks*` lists every task Minga is working on, so one place can show and answer all of them. The BEAM decides every word, the order (needs-you first), the selection, each row's actions and the drawer's views; frontends lay it out by the "Drawer" and "List row" anatomy in `docs/design/anatomy.md` and draw the state marks from the design tokens.
@@ -726,6 +708,8 @@ Structured gutter data for line numbers, signs, and authorship. Each editor pane
 | 0x07 | Authored regions added | region_count:u16 + authored regions, repeated as needed |
 | 0x08 | Authored regions removed | region_count:u16 + authored regions, repeated as needed |
 | 0x09 | Cursor diagnostic | message:string16, present only when the active window has a cursor-line diagnostic |
+| 0x0A | Diagnostic overview | revision:u64, retain:u8; present only when the document has diagnostics (protocol_version 74) |
+| 0x0B | Diagnostic overview marks | mark_count:u16 + marks, each line:u32 + severity:u8, repeated as needed |
 
 ```
 opcode(1) + window_id(2) + content_row(2) + content_col(2) + content_height(2) + is_active(1) + content_width(2)
@@ -754,6 +738,8 @@ The scrollbar uses pane viewport geometry plus the frontend's local scroll trans
 
 The cursor diagnostic updates independently of retained signs and authorship. Its message is one line of UTF-8 (at most 4096 bytes, no control characters) and applies to `cursor_line` in the same active gutter command. In a resident gutter, that line must be below `line_count`. Omitting section `0x09` clears the message, even when `retain_overrides = 1`. The frontend draws it after the last text segment of that source line or its visible fold header, clipped to the pane. It does not put the message into the resident text or move the cursor.
 
+The diagnostic overview is the whole document's diagnostics for the native scrollbar, in windowed and resident panes alike: one mark per source line where a diagnostic starts, with the most severe severity there (0 error, 1 warning, 2 info, 3 hint), in strictly ascending line order across all `0x0B` chunks. `revision` is the diagnostics publication the marks come from and is never zero. `retain = 0` replaces the window's committed overview and requires at least one `0x0B` section; `retain = 1` carries none and keeps the committed overview of the same window and revision, which producers send only after the frame that carried the snapshot was acknowledged. A retain that names another revision, or a window with no committed overview, rejects the frame. Omitting `0x0A` clears the overview. A mark's line can lie past the current line count when the publication predates an edit; the frontend places it on the last line. The Go TUI validates these sections and draws nothing from them: the terminal keeps underlines, `]e` / `[e` and the Diagnostics drawer instead.
+
 Line number style values:
 | Value | Style |
 |-------|-------|
@@ -779,14 +765,10 @@ Sign type values:
 | 1 | git added |
 | 2 | git modified |
 | 3 | git deleted |
-| 4 | diagnostic error |
-| 5 | diagnostic warning |
-| 6 | diagnostic info |
-| 7 | diagnostic hint |
 | 8 | annotation |
 | 9 | git removed |
 
-Diagnostics take priority over git signs (same line shows only the highest-priority sign). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
+Values 4 to 7 and 10 were diagnostic signs; protocol_version 74 retired them, because diagnostics never take the sign column (`docs/design/marks.md`, "Diagnostics"). They are underlines in the text and marks on the native scrollbar (sections `0x0A` and `0x0B`). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
 
 This opcode carries the authoritative semantic line-number, sign, and fold-entry path. The BEAM builds and encodes that model and retains shared gutter geometry helpers; the macOS GUI and Go TUI render the entries directly, with no gutter cell draws emitted.
 
@@ -1385,10 +1367,7 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 
 | Action Type | Name | Payload | Description |
 |-------------|------|---------|-------------|
-| 0x01 | select_tab | id(4) | User clicked a tab |
-| 0x02 | close_tab | id(4) | User closed a tab |
 | 0x07 | toggle_panel | panel(1) | User toggled a panel |
-| 0x08 | new_tab | (empty) | User requested a new tab |
 | 0x0C | open_file | path_len(2) + path(path_len) | Open or switch to a file |
 | 0x0F | file_tree_collapse_all | (empty) | Collapse all directories in tree |
 | 0x10 | file_tree_refresh | (empty) | Refresh file tree |
@@ -1417,11 +1396,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x45 | notification_dismiss | id_len(2) + id | Dismiss one notification |
 | 0x46 | notification_action | id_len(2) + id + action_id_len(2) + action_id | Invoke one inline notification action |
 | 0x47 | power_thermal_state | low_power(1) + thermal_state(1) | Report low power mode and thermal pressure changes. `thermal_state` is 0 nominal, 1 fair, 2 serious, 3 critical, 255 unknown. |
-| 0x48 | tab_reorder | tab_id(4) + new_index(2) | Move a visible tab to a zero-based visible index |
-| 0x49 | tab_pin | tab_id(4) | Pin a tab by id without selecting it first |
-| 0x4A | tab_unpin | tab_id(4) | Unpin a tab by id without selecting it first |
-| 0x4B | tab_move_left | tab_id(4) | Move a tab one visible slot left without selecting it first |
-| 0x4C | tab_move_right | tab_id(4) | Move a tab one visible slot right without selecting it first |
 | 0x4D | observatory_inspect | pid_len(2) + pid | Inspect a BEAM Observatory process PID |
 | 0x58 | extension_action | extension_id_len(2) + extension_id + action_len(2) + action + extension_payload | Invoke an extension-owned frontend action through the active shell; the trailing payload is opaque to shared GUI action decoding |
 | 0x59 | float_popup_dismiss | (empty) | Dismiss the active float popup |
@@ -1464,13 +1438,12 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x3A | git_fetch | panel_id(8) | Fetch remote refs for the offered Git Status panel |
 | 0x3B | git_commit_amend | panel_id(8) + msg_len(2) + msg(msg_len) | Scoped amend alias. Frontends use `git_commit` with `amend = 1`. |
 | 0x3C | git_pull_and_retry | toast_id(8) | Pull, then retry the push for the repository captured by that toast |
-| 0x3E | tab_copy_path | tab_id(4) | Copy a tab's file path |
 | 0x3F | hover_open_action | offer_id(8) + action_id(2) | Activate an action from the presented hover offer |
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
 
 `semantic_item_activate` surfaces are `1 = completion`, `2 = picker`, `3 = file_tree`, `4 = command_completion`, `5 = timeline`, and `6 = review`. Completion and command-completion intent `1` accepts the item. Picker intents are `1 = activate item`, `2 = activate action`, and `3 = dismiss`. Dismissal sends the visible picker's activation generation and an empty item ID. A stale dismissal cannot close a replacement picker. File-tree intents are `1 = primary`, `2 = toggle`, `3 = open in split`, `4 = delete`, `5 = rename`, `6 = duplicate`, `7 = new file`, and `8 = new folder`. Creation names the parent entry; an empty ID means the project root, not the cursor entry. Timeline intent `1` navigates to the named entry; intent `2` reviews the exact offered full file path. Review intents are `1 = back to chat` and `2 = review latest`. Review uses the opaque item ID and generation from status section 0x10, bound to the shell registration, workspace/session, tab, pane incarnation and selected source. Refresh is offered only while stale.
 
-All targeted handling resolves the BEAM-issued identity before applying the action. A stale generation or missing target leaves editor semantics unchanged, logs a warning with the surface, generation, ID, and reason, and resets frontend render observations so the next frame is authoritative. Tab actions retain their monotonic, non-reused tab IDs and separate sub-opcodes. Destination positions such as `tab_reorder.new_index` are not target identities.
+All targeted handling resolves the BEAM-issued identity before applying the action. A stale generation or missing target leaves editor semantics unchanged, logs a warning with the surface, generation, ID, and reason, and resets frontend render observations so the next frame is authoritative.
 
 The BEAM decoder constructs `%MingaEditor.Target{surface: surface, intent: intent, generation: generation, item_id: item_id}` for semantic activations. Handlers pass this value through resolution and application; they do not replace it with an index or reselect the subject from active editor state. EX9015 enforces this source contract without changing the wire format.
 
@@ -1689,10 +1662,10 @@ Fields:
 Optional action metadata for the visible hover. The content stays in `gui_hover_popup` (0x81). This sidecar carries the exact offer identity and tells either frontend what to show in its footer.
 
 ```
-opcode(1) + payload_len(2) + valid(1) + offer_id(8) + actions(1) + open_label(string16)
+opcode(1) + payload_len(2) + valid(1) + offer_id(8) + actions(1) + open_label(string16) + open_key(string16)
 ```
 
-When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, `actions` indicates whether the offer has a `g. actions` footer. An empty `open_label` means it has no direct Open action. A click sends the drawn offer ID and action ID: `0` for Open, `1` for the Act menu, or the ID carried by a documentation link. The BEAM refuses an activation for a different offer and resolves link IDs to validated URLs. Frontends never receive those URLs.
+When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, `actions` indicates whether the offer has an Actions item, which runs the act menu and shows the key `g.`. `open_label` is the verb for the direct Open action, for example `Open conversation` or `Open location`, and an empty `open_label` means it has no direct Open action. `open_key` is the key that runs that action, for example `↩`, and is empty when no key runs it; it is never sent without a label. Frontends draw each item as its label followed by its key, with the label as the click target in the accent colour and the key in the secondary colour, and render `open_label` and `open_key` exactly as sent. A click sends the drawn offer ID and action ID: `0` for Open, `1` for the Act menu, or the ID carried by a documentation link. The BEAM refuses an activation for a different offer and resolves link IDs to validated URLs. Frontends never receive those URLs.
 
 Hover segment styles `14` (link) and `15` (selected link) insert `link_action_id(2)` before the segment's text. Link IDs start at `2`.
 
@@ -1872,7 +1845,7 @@ A GUI frontend must satisfy these requirements:
 
 2. **Render cell-grid commands to a pixel surface** (Metal, OpenGL, Vulkan). The BEAM sends editor window content as cell-grid commands. The GUI frontend must maintain a cell grid and render it to a texture/surface.
 
-3. **Render GUI chrome natively.** Tab bar, file tree, status bar, breadcrumb, which-key, completion, picker, agent chat, hover popup, and signature help should be rendered using native UI frameworks (SwiftUI, GTK4, Qt). Do not render them from the cell grid.
+3. **Render GUI chrome natively.** File tree, status bar, breadcrumb, which-key, completion, picker, agent chat, hover popup, and signature help should be rendered using native UI frameworks (SwiftUI, GTK4, Qt). Do not render them from the cell grid.
 
 4. **Send `gui_action` events for user interactions with chrome.** When a user clicks a tab, selects a completion item, or toggles a panel, encode the action and send it to the BEAM on stdout.
 
@@ -1885,7 +1858,7 @@ A GUI frontend must satisfy these requirements:
 Within a single render cycle (one `{:packet, 4}` framed batch):
 
 1. Cell-grid commands: `clear`, `define_region`, `draw_text` (multiple), `set_cursor`, `set_cursor_shape`, `batch_end`
-2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
+2. GUI chrome commands: `gui_theme` (if changed), `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
 
 Note: GUI chrome commands are sent after `batch_end`. They are separate from the cell-grid frame because they update native UI state, not the pixel surface. The frontend should process them after committing the cell-grid frame to the GPU.
 

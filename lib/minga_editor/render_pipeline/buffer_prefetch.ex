@@ -368,10 +368,23 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
             line_identity: Window.line_identity(updated_window)
         }
 
-        st = Input.record_render_window(st, win_id, updated_window)
+        st =
+          st
+          |> Input.record_render_window(win_id, updated_window)
+          |> request_promotion(window, updated_window)
 
         {Map.put(acc, win_id, scroll), st}
     end
+  end
+
+  # A window this frame armed, and did not hold armed before it, is promoted by the next frame (#2679). Asking only
+  # on the arming frame gives one follow-up per arming, so a window that stays windowed (a wrapped store over the
+  # limit) asks once and never again until something disarms it.
+  @spec request_promotion(state(), Window.t(), Window.t()) :: state()
+  defp request_promotion(st, before, rendered) do
+    if Window.residence_armed?(rendered) and not Window.residence_armed?(before),
+      do: Input.request_residence_promotion(st),
+      else: st
   end
 
   # Wraps scroll_window with a catch for dead buffer processes. Returns
@@ -1222,7 +1235,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     do: {Viewport.source_rows(viewport), first}
 
   defp layout_anchor(viewport, _first, nil, false, line_count) do
-    viewport = Viewport.put_top(viewport, min(viewport.top, Viewport.last_scroll_top(line_count)))
+    viewport = Viewport.put_top(viewport, min(viewport.top, max(line_count - 1, 0)))
     {viewport, viewport.top}
   end
 
@@ -1411,9 +1424,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       |> List.to_tuple()
 
     {viewport, _shows_last_row?} =
-      Viewport.scroll_visual_rows(viewport, 0, snapshot.line_count, fn line ->
-        elem(counts, line - measured.first_line)
-      end)
+      Viewport.scroll_visual_rows(
+        viewport,
+        0,
+        snapshot.line_count,
+        &elem(counts, &1 - measured.first_line),
+        {RenderSnapshot.last_text_line(snapshot), 0}
+      )
 
     top = viewport.top
 

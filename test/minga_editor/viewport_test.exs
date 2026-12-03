@@ -236,6 +236,35 @@ defmodule MingaEditor.ViewportTest do
     end
   end
 
+  describe "last_scroll_top/3" do
+    test "is the row of the last line of text when the rows from it fit the pane" do
+      # 100 rows whose last line of text is at row 98, with the empty line after a final newline at 99.
+      assert Viewport.last_scroll_top(98, 100, 10) == 98
+    end
+
+    test "goes on to the last row on the bottom row when the rows from the last line do not fit" do
+      # A last line of 6 rows starting at row 94, in a 4-row pane.
+      assert Viewport.last_scroll_top(94, 100, 4) == 96
+    end
+
+    test "is 0 in a file of one line" do
+      assert Viewport.last_scroll_top(0, 1, 10) == 0
+    end
+  end
+
+  describe "scroll_top/3" do
+    test "moves by delta between the first row and the last top" do
+      assert Viewport.scroll_top(5, 3, 20) == 8
+      assert Viewport.scroll_top(5, 30, 20) == 20
+      assert Viewport.scroll_top(5, -30, 20) == 0
+    end
+
+    test "keeps a top past the last top on a scroll down, and moves it on a scroll up" do
+      assert Viewport.scroll_top(22, 3, 20) == 22
+      assert Viewport.scroll_top(22, -1, 20) == 21
+    end
+  end
+
   describe "scroll_line_down/4 with margin" do
     test "scrolls down and pushes cursor away from top edge" do
       # 10 visible rows, margin 3, effective = 3
@@ -245,7 +274,7 @@ defmodule MingaEditor.ViewportTest do
 
       # After scroll down: top = 6, visible range = {6, 15}
       # min_cursor = 6 + 3 = 9
-      {new_vp, clamped} = Viewport.scroll_line_down(vp, 5, 100, 3)
+      {new_vp, clamped} = Viewport.scroll_line_down(vp, 5, 99, 3)
 
       assert new_vp.top == 6
       # cursor 5 → first clamped to max(5, 6) = 6, then max(6, min(9, 15)) = 9
@@ -257,7 +286,7 @@ defmodule MingaEditor.ViewportTest do
       # top = 0, cursor = 10 (middle)
       vp = Viewport.new(20, 80, 0)
 
-      {new_vp, clamped} = Viewport.scroll_line_down(vp, 10, 100, 5)
+      {new_vp, clamped} = Viewport.scroll_line_down(vp, 10, 99, 5)
 
       assert new_vp.top == 1
       # min_cursor = 1 + 5 = 6. cursor 10 >= 6, so no push.
@@ -265,16 +294,15 @@ defmodule MingaEditor.ViewportTest do
     end
 
     test "repeated scroll_line_down reaches bottom with consistent cursor" do
-      # 10 visible rows, margin=3, 30 total lines
+      # 10 visible rows, margin=3, 30 total lines, so the last line can reach the top at 29
       vp = Viewport.new(10, 80, 0)
       cursor = 5
 
       {final_vp, final_cursor} =
         Enum.reduce(1..20, {vp, cursor}, fn _, {v, c} ->
-          Viewport.scroll_line_down(v, c, 30, 3)
+          Viewport.scroll_line_down(v, c, 29, 3)
         end)
 
-      # max_top = 30 - 10 = 20
       assert final_vp.top == 20
 
       # Verify render pipeline consistency
@@ -325,32 +353,45 @@ defmodule MingaEditor.ViewportTest do
 
     test "scroll_visual_row_down advances within wrapped logical line" do
       vp = Viewport.new(10, 80, 0) |> Viewport.put_top_visual(2, 0, 3)
-      vp = Viewport.scroll_visual_row_down(vp, 3, 20, 0)
+      vp = Viewport.scroll_visual_row_down(vp, 3, {19, 0}, 0)
       assert vp.top == 2
       assert vp.visual_row_offset == 1
     end
 
     test "scroll_visual_row_down rolls to next logical line" do
       vp = Viewport.new(10, 80, 0) |> Viewport.put_top_visual(2, 2, 3)
-      vp = Viewport.scroll_visual_row_down(vp, 3, 20, 0)
+      vp = Viewport.scroll_visual_row_down(vp, 3, {19, 0}, 0)
       assert vp.top == 3
       assert vp.visual_row_offset == 0
     end
 
-    test "scroll_visual_row_down stays at final visual row at eof" do
-      vp = Viewport.new(1, 80, 0) |> Viewport.put_top_visual(4, 2, 3)
-      vp = Viewport.scroll_visual_row_down(vp, 3, 5, 0)
-      assert vp.top == 4
-      assert vp.visual_row_offset == 2
+    test "scroll_visual_row_down stops with the first row of the last line of text at the top" do
+      vp = Viewport.new(5, 80, 0) |> Viewport.put_top_visual(3, 2, 3)
+      vp = Viewport.scroll_visual_row_down(vp, 3, {4, 0}, 0)
+      assert {vp.top, vp.visual_row_offset} == {4, 0}
+
+      vp = Viewport.scroll_visual_row_down(vp, 3, {4, 0}, 0)
+      assert {vp.top, vp.visual_row_offset} == {4, 0}
     end
 
-    test "scroll_visual_row_down goes past the end until the last visual row is the top row" do
-      vp = Viewport.new(5, 80, 0) |> Viewport.put_top_visual(4, 5, 10)
-      vp = Viewport.scroll_visual_row_down(vp, 10, 5, 0)
-      assert {vp.top, vp.visual_row_offset} == {4, 6}
+    test "scroll_visual_row_down keeps a top past the last top" do
+      vp = Viewport.new(1, 80, 0) |> Viewport.put_top_visual(4, 2, 3)
+      vp = Viewport.scroll_visual_row_down(vp, 3, {4, 0}, 0)
+      assert {vp.top, vp.visual_row_offset} == {4, 2}
+    end
 
-      vp = vp |> Viewport.put_top_visual(4, 9, 10) |> Viewport.scroll_visual_row_down(10, 5, 0)
-      assert {vp.top, vp.visual_row_offset} == {4, 9}
+    test "last_visual_top is the first row of the last line of text when the rest of the file fits the pane" do
+      # Lines of 3, 4 and 1 rows; line 2 is the empty line after a final newline.
+      count_rows = &elem({3, 4, 1}, &1)
+
+      assert Viewport.last_visual_top(Viewport.new(5, 80, 0), 1, 3, count_rows) == {1, 0}
+    end
+
+    test "last_visual_top goes on to the last row on the bottom row when the last line is taller than the pane" do
+      count_rows = &elem({3, 4, 1}, &1)
+
+      assert Viewport.last_visual_top(Viewport.new(3, 80, 0), 1, 3, count_rows) == {1, 2}
+      assert Viewport.last_visual_top(Viewport.new(1, 80, 0), 1, 3, count_rows) == {2, 0}
     end
 
     test "scroll_visual_row_up moves to previous logical line last visual row" do
@@ -360,22 +401,39 @@ defmodule MingaEditor.ViewportTest do
       assert vp.visual_row_offset == 3
     end
 
-    test "wheel moves within one logical line, stops with the last visual row at the top, and reverses" do
+    test "wheel stops with the first row of the last line of text at the top, and reverses" do
+      # Lines of 3, 2, 3 and 1 rows; line 3 is the empty line after a final newline, so line 2 is the last line of text.
+      vp = Viewport.new(4, 80, 0)
+      count_rows = &elem({3, 2, 3, 1}, &1)
+
+      assert {%{top: 0, visual_row_offset: 1} = vp, false} =
+               Viewport.scroll_visual_rows(vp, 1, 4, count_rows, {2, 0})
+
+      assert {%{top: 2, visual_row_offset: 0} = vp, true} =
+               Viewport.scroll_visual_rows(vp, 9, 4, count_rows, {2, 0})
+
+      assert {%{top: 2, visual_row_offset: 0}, true} =
+               Viewport.scroll_visual_rows(vp, 1, 4, count_rows, {2, 0})
+
+      assert {%{top: 1, visual_row_offset: 1}, false} =
+               Viewport.scroll_visual_rows(vp, -1, 4, count_rows, {2, 0})
+    end
+
+    test "wheel reads a last line taller than the pane to its end" do
       vp = Viewport.new(4, 80, 0)
       count_rows = fn 0 -> 6 end
 
-      assert {%{top: 0, visual_row_offset: 1} = vp, false} =
-               Viewport.scroll_visual_rows(vp, 1, 1, count_rows)
-
-      # Rows 2 to 5 fill the pane at offset 2; the wheel goes on past the end to the last row at offset 5.
+      # Rows 2 to 5 fill the pane at offset 2, the last row on the bottom row.
       assert {%{top: 0, visual_row_offset: 2}, true} =
-               Viewport.scroll_visual_rows(vp, 1, 1, count_rows)
+               Viewport.scroll_visual_rows(vp, 9, 1, count_rows, {0, 0})
+    end
 
-      assert {%{top: 0, visual_row_offset: 5} = vp, true} =
-               Viewport.scroll_visual_rows(vp, 9, 1, count_rows)
+    test "wheel keeps a view past the last top instead of moving it back up" do
+      vp = Viewport.new(4, 80, 0) |> Viewport.put_top_visual(3, 0, 1)
+      count_rows = &elem({3, 2, 3, 1}, &1)
 
-      assert {%{top: 0, visual_row_offset: 4}, true} =
-               Viewport.scroll_visual_rows(vp, -1, 1, count_rows)
+      assert {%{top: 3, visual_row_offset: 0}, true} =
+               Viewport.scroll_visual_rows(vp, 1, 4, count_rows, {2, 0})
     end
 
     test "after a reflow the wheel moves from the row the anchor names, not from the last full screen" do
@@ -383,7 +441,7 @@ defmodule MingaEditor.ViewportTest do
       count_rows = fn 0 -> 6 end
 
       assert {%{top: 0, visual_row_offset: 4}, true} =
-               Viewport.scroll_visual_rows(vp, -1, 1, count_rows)
+               Viewport.scroll_visual_rows(vp, -1, 1, count_rows, {0, 0})
     end
 
     test "following the cursor down stops with the last visual row on the bottom row" do
@@ -431,13 +489,13 @@ defmodule MingaEditor.ViewportTest do
       count_rows = &elem({3, 1, 3, 1}, &1)
 
       assert {%{top: 2, visual_row_offset: 0} = vp, true} =
-               Viewport.scroll_visual_rows(vp, 2, 4, count_rows)
+               Viewport.scroll_visual_rows(vp, 2, 4, count_rows, {3, 0})
 
       assert {%{top: 1, visual_row_offset: 0}, false} =
-               Viewport.scroll_visual_rows(vp, -1, 4, count_rows)
+               Viewport.scroll_visual_rows(vp, -1, 4, count_rows, {3, 0})
 
       assert {%{top: 0, visual_row_offset: 2}, false} =
-               Viewport.scroll_visual_rows(vp, -2, 4, count_rows)
+               Viewport.scroll_visual_rows(vp, -2, 4, count_rows, {3, 0})
     end
   end
 

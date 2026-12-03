@@ -1068,17 +1068,17 @@ defmodule MingaEditor.MouseTest do
       assert state.workspace.hover_observation.cell == nil
     end
 
-    test "switching tabs clears a standing link preview" do
-      {state, _buf1, _buf2} = start_two_tab_state()
-      [first_tab_id | _] = Enum.map(state.shell_runtime.state.tab_bar.tabs, & &1.id)
+    test "switching buffers clears a standing link preview" do
+      {state, buf1, _buf2} = start_two_buffer_state()
       {row, col} = buffer_screen_pos(state, 0, 2)
 
       state = mouse(state, row, col, :none, :motion, @super)
       assert state.workspace.hover_observation.link != nil
 
-      # A keyboard tab switch swaps the active buffer with no intervening motion;
+      # A keyboard buffer switch swaps the window's buffer with no intervening motion;
       # the link preview must not carry over to the new buffer's coordinates.
-      state = MingaEditor.TabWorkflow.switch(state, first_tab_id)
+      state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, buf1, context: :open)
+      assert state.workspace.buffers.active == buf1
       assert state.workspace.hover_observation.link == nil
       assert state.workspace.hover_observation.cell == nil
     end
@@ -1171,9 +1171,9 @@ defmodule MingaEditor.MouseTest do
     name
   end
 
-  defp start_two_tab_state do
+  defp start_two_buffer_state do
     {state, buf1} = start_mouse_state("hello", width: 80)
-    buf2 = start_test_buffer(state, "world", :two_tab)
+    buf2 = start_test_buffer(state, "world", :two_buffer)
     state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, buf2, context: :open)
     {state, buf1, buf2}
   end

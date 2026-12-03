@@ -52,7 +52,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     HeadlessPort.window(ctx.port, id)
   end
 
-  # Row 0 is the tab bar; the pane's rows follow it.
+  # The pane starts on the first screen row.
   defp screen_rows(ctx), do: Enum.map(0..23, &screen_row(ctx, &1))
 
   defp cursor_text(ctx) do
@@ -104,7 +104,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert length(window.rows) == @lines + length(@lenses)
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines
 
-    assert ctx |> screen_rows() |> Enum.slice(1, 5) |> Enum.map(&strip_number/1) ==
+    assert ctx |> screen_rows() |> Enum.slice(0, 5) |> Enum.map(&strip_number/1) ==
              ["lens two", "lens one", "line 0", "under the first", "line 1"]
 
     assert Enum.take(held_texts(ctx), -2) == ["line 59", "under the last"]
@@ -127,8 +127,8 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     end
 
     # At the top of the file the lenses above line 0 are on screen above the cursor.
-    assert ctx |> screen_row(1) |> strip_number() == "lens two"
-    assert screen_cursor(ctx) |> elem(0) == 3
+    assert ctx |> screen_row(0) |> strip_number() == "lens two"
+    assert screen_cursor(ctx) |> elem(0) == 2
 
     # At the end of the file the cursor is on the last line's row, the row below it is the store's last row, and the
     # top is the last page of rows. This frontend hides the pane's bottom rows behind its status bar, so the store
@@ -141,7 +141,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert cursor_rank == total - 2
     assert Enum.at(held_texts(ctx), total - 2) == "line 59"
 
-    assert ctx |> screen_row(1) |> strip_number() ==
+    assert ctx |> screen_row(0) |> strip_number() ==
              Enum.at(held_texts(ctx), total - window.geometry.viewport.rows)
   end
 
@@ -162,7 +162,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
   test "a wheel scroll through virtual rows moves the top one row per unit" do
     ctx = start_decorated(@lenses)
-    top = fn -> ctx |> screen_row(1) |> strip_number() end
+    top = fn -> ctx |> screen_row(0) |> strip_number() end
     assert top.() == "lens two"
 
     for expected <- ["lens one", "line 0", "under the first", "line 1"] do
@@ -185,13 +185,12 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert top.() == "line 20"
   end
 
-  test "a wheel scroll stops where the last row, below the last line, is at the top" do
+  test "a wheel scroll stops with the last line at the top, its lens below it" do
     ctx = start_decorated(@lenses)
     wheel(ctx, 5_000)
 
-    total = length(frontend_window(ctx).rows)
-
-    assert ctx |> screen_row(1) |> strip_number() == Enum.at(held_texts(ctx), total - 1)
+    assert ctx |> screen_row(0) |> strip_number() == "line 59"
+    assert ctx |> screen_row(1) |> strip_number() == "under the last"
 
     # Another batch does not move it.
     before = screen_rows(ctx)
@@ -203,7 +202,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     ctx = start_decorated(@lenses)
     wheel(ctx, 23)
     before = screen_rows(ctx)
-    assert ctx |> screen_row(1) |> strip_number() == "run test"
+    assert ctx |> screen_row(0) |> strip_number() == "run test"
 
     # A key that moves the cursor brings it back into view; frames that move nothing keep the top where it is.
     for _frame <- 1..3, do: redraw(ctx)
@@ -289,10 +288,10 @@ defmodule MingaEditor.VirtualRowResidenceTest do
       assert frontend_window(ctx).sequential_rows
       assert held_lines(ctx) == 9
       assert length(frontend_window(ctx).rows) == 9
-      assert ctx |> screen_row(9) |> strip_number() == "line 9"
+      assert ctx |> screen_row(8) |> strip_number() == "line 9"
 
       send_keys_sync(ctx, "ggiX<Esc>")
-      assert ctx |> screen_row(1) |> strip_number() == "Xline 0"
+      assert ctx |> screen_row(0) |> strip_number() == "Xline 0"
       assert held_lines(ctx) == 9
     end
 
@@ -308,7 +307,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
                Enum.filter(frontend_window(ctx).rows, &(&1.row_type == :fold_start))
 
       send_keys_sync(ctx, "ggiX<Esc>")
-      assert ctx |> screen_row(1) |> strip_number() == "Xline 0"
+      assert ctx |> screen_row(0) |> strip_number() == "Xline 0"
       assert held_lines(ctx) == 10
     end
   end
@@ -323,8 +322,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
       buffer = state.workspace.buffers.active
       gutter = HitTest.buffer_gutter_width(buffer, BufferProcess.line_count(buffer))
 
-      {row + HeadlessPort.editor_row_offset(ctx.port), col + gutter,
-       col + Gutter.fold_column_offset(gutter)}
+      {row, col + gutter, col + Gutter.fold_column_offset(gutter)}
     end
 
     defp click(ctx, local_row, col) do
@@ -353,8 +351,8 @@ defmodule MingaEditor.VirtualRowResidenceTest do
       wheel(ctx, 3)
 
       # The top is the row below line 0, inside line 0's group.
-      assert ctx |> screen_row(1) |> strip_number() == "under the first"
-      assert ctx |> screen_row(5) |> strip_number() == "lens four"
+      assert ctx |> screen_row(0) |> strip_number() == "under the first"
+      assert ctx |> screen_row(4) |> strip_number() == "lens four"
       assert cursor_line(ctx) == 0
 
       before = screen_rows(ctx)
@@ -372,8 +370,8 @@ defmodule MingaEditor.VirtualRowResidenceTest do
       wheel(ctx, 1)
 
       # Rows from the top: lens one, line 0, ..., line 4, then the header of lines 5 to 9.
-      assert ctx |> screen_row(1) |> strip_number() == "lens one"
-      assert ctx |> screen_row(6) |> strip_number() == "line 4"
+      assert ctx |> screen_row(0) |> strip_number() == "lens one"
+      assert ctx |> screen_row(5) |> strip_number() == "line 4"
 
       {_row, _text_col, fold_col} = text_origin(ctx)
       click(ctx, 6, fold_col)
@@ -393,7 +391,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
       {local_row, line} =
         Enum.find_value(0..5, fn local_row ->
-          case Regex.run(~r/^line (\d+)$/, ctx |> screen_row(local_row + 1) |> strip_number()) do
+          case Regex.run(~r/^line (\d+)$/, ctx |> screen_row(local_row) |> strip_number()) do
             [_text, line] -> {local_row, String.to_integer(line)}
             nil -> nil
           end
@@ -406,7 +404,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
     test "with the top at the start of a group, rows resolve as they are drawn" do
       ctx = start_decorated(@group_specs)
-      assert ctx |> screen_row(1) |> strip_number() == "lens two"
+      assert ctx |> screen_row(0) |> strip_number() == "lens two"
 
       click_text(ctx, 1)
       assert cursor_line(ctx) == 0
@@ -431,7 +429,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     ]
 
     ctx = start_decorated(specs)
-    top = fn -> ctx |> screen_row(1) |> strip_number() end
+    top = fn -> ctx |> screen_row(0) |> strip_number() end
     start = screen_rows(ctx)
 
     tops =

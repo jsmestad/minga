@@ -31,6 +31,7 @@ defmodule Minga.Test.Storyboard.Model do
           | :edit_timeline
           | :tasks_drawer
           | :diagnostics_drawer
+          | :quickfix_drawer
           | :output_drawer
           | :task_review
           | :observatory
@@ -129,6 +130,7 @@ defmodule Minga.Test.Storyboard.Model do
     :extension_overlay,
     :tasks_drawer,
     :diagnostics_drawer,
+    :quickfix_drawer,
     :output_drawer
   ]
 
@@ -227,10 +229,20 @@ defmodule Minga.Test.Storyboard.Model do
     is_binary(empty_title) and model.picker_title =~ title and empty_title =~ empty
   end
 
-  @doc "True when any transient surface is open."
+  @doc """
+  True when any transient surface is open.
+
+  The quickfix drawer stays on screen after `↩` jumps to an item, with the keyboard back in the file. The design calls that state plain editing (`search.quickfix` exits to `edit.plain`), so only a drawer that has the keyboard counts as open here.
+  """
   @spec transient_open?(t()) :: boolean()
-  def transient_open?(%__MODULE__{surfaces: surfaces}),
-    do: Enum.any?(surfaces, &(&1 in @transient))
+  def transient_open?(%__MODULE__{surfaces: surfaces} = model),
+    do: Enum.any?(surfaces, &(&1 in @transient and not resting?(model, &1)))
+
+  @spec resting?(t(), surface()) :: boolean()
+  defp resting?(%__MODULE__{ui: %{quickfix_drawer: %{focused?: false}}}, :quickfix_drawer),
+    do: true
+
+  defp resting?(%__MODULE__{}, _surface), do: false
 
   @doc "True when a key sequence (leader or prefix) is still pending."
   @spec key_pending?(t()) :: boolean()
@@ -296,6 +308,7 @@ defmodule Minga.Test.Storyboard.Model do
       edit_timeline: visible?(ui.edit_timeline),
       tasks_drawer: visible?(ui.tasks_drawer),
       diagnostics_drawer: match?(%{offer: offer} when offer > 0, ui.diagnostics_drawer),
+      quickfix_drawer: match?(%{offer: offer} when offer > 0, ui.quickfix_drawer),
       output_drawer: match?(%{offer: offer} when offer > 0, ui.output_drawer),
       observatory: visible?(ui.observatory),
       extension_overlay: visible?(ui.extension_overlay)

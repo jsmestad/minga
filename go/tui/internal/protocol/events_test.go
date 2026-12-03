@@ -7,14 +7,6 @@ import (
 	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
-func TestEncodeGUITabReorder(t *testing.T) {
-	got := EncodeGUITabReorder(0x01020304, 5)
-	want := []byte{generated.OPGuiAction, generated.GUIActionTabReorder, 0x01, 0x02, 0x03, 0x04, 0, 5}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("tab_reorder packet = %v, want %v", got, want)
-	}
-}
-
 func TestEncodeGUIFileTreeDrop(t *testing.T) {
 	got := EncodeGUIFileTreeDrop(2, 0xAABBCCDD, true, 0, "id", "p", []string{"src/a.ex"}, 0x01020304)
 	want := []byte{

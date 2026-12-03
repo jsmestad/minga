@@ -102,7 +102,6 @@ enum RenderCommand: Sendable {
     case setFontFallback(families: [String])
     case registerFont(id: UInt8, family: String)
     case guiTheme(slots: [(slotId: UInt8, r: UInt8, g: UInt8, b: UInt8)])
-    case guiTabBar(activeIndex: UInt8, tabs: [Wire.TabEntry])
     case guiFileTree(version: UInt8, treeFlags: UInt8, treeState: UInt8, generation: UInt32, selectedId: String, treeWidth: UInt16, rootPath: String, errorReason: String, entries: [Wire.FileTreeEntry], empty: Wire.EmptyList? = nil)
     case guiFileTreeSelection(generation: UInt32, selectedId: String, focused: Bool)
     case guiObservatory(visible: Bool, nodeCount: UInt16, nodes: [Wire.ObservatoryNode])
@@ -120,6 +119,7 @@ enum RenderCommand: Sendable {
     case guiTasksDrawer(Wire.TasksDrawer)
     case guiDiagnosticsDrawer(Wire.DiagnosticsDrawer)
     case guiOutputDrawer(Wire.OutputDrawer)
+    case guiQuickfixDrawer(Wire.QuickfixDrawer)
     /// Resident agent-chat transcript stream (0x86, #2654). `mode` is 0=full_replace, 1=append.
     /// `truncated` marks older messages sitting outside the resident byte-cap window. On append,
     /// `trimFront` messages are first evicted from the store front, then over the remainder
@@ -1064,42 +1064,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         guard pos + selectedIdLen == payloadStart + payloadLen else { throw ProtocolDecodeError.malformed }
         let selectedId = try decodeUTF8(data[pos..<(pos + selectedIdLen)]) ?? ""
         return (.guiFileTreeSelection(generation: generation, selectedId: selectedId, focused: flags & 0x01 != 0), 3 + payloadLen)
-
-    case .guiTabBar:
-        // active_index:1 (255 means the active tab is hidden from the visible tab list), tab_count:1, then per tab: flags:1, id:4, group_id:2, icon_len:1, icon, label_len:2, label, tint_color_rgb:4
-        guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }
-        let activeIndex = data[rest]
-        let tabCount = Int(data[rest + 1])
-        var tabs: [Wire.TabEntry] = []
-        try FrameDecodeAccounting.reserve(.arrayEntries, tabCount)
-        tabs.reserveCapacity(tabCount)
-        var pos = rest + 2
-        for _ in 0..<tabCount {
-            guard data.count >= pos + 8 else { throw ProtocolDecodeError.malformed }
-            let flags = data[pos]
-            let tabId = try readU32(data, pos + 1)
-            let groupId = try readU16(data, pos + 5)
-            let iconLen = Int(data[pos + 7])
-            guard data.count >= pos + 8 + iconLen + 2 else { throw ProtocolDecodeError.malformed }
-            let iconData = data[(pos + 8)..<(pos + 8 + iconLen)]
-            let icon = try decodeUTF8(iconData) ?? ""
-            let labelLen = Int(try readU16(data, pos + 8 + iconLen))
-            guard data.count >= pos + 8 + iconLen + 2 + labelLen + 4 else { throw ProtocolDecodeError.malformed }
-            let labelData = data[(pos + 10 + iconLen)..<(pos + 10 + iconLen + labelLen)]
-            let label = try decodeUTF8(labelData) ?? ""
-            let tintColorRGB = try readU32(data, pos + 10 + iconLen + labelLen)
-            try FrameDecodeAccounting.reserve(.arrayEntries, 1)
-            tabs.append(Wire.TabEntry(
-                id: tabId,
-                groupId: groupId,
-                flags: TabFlags(rawValue: flags),
-                tintColorRGB: tintColorRGB,
-                icon: icon,
-                label: label
-            ))
-            pos += 14 + iconLen + labelLen
-        }
-        return (.guiTabBar(activeIndex: activeIndex, tabs: tabs), pos - offset)
 
     case .guiTheme:
         // count:1, then count × (slot_id:1, r:1, g:1, b:1)
@@ -2105,6 +2069,9 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var authorshipHeader: (kind: UInt8, base: UInt64, revision: UInt64)?
         var addedRegions: [Wire.AuthoredGutterRegion] = []
         var removedRegions: [Wire.AuthoredGutterRegion] = []
+        var overviewHeader: (revision: UInt64, retain: Bool)?
+        var overviewMarks: [Wire.DiagnosticOverviewMark] = []
+        var sawOverviewMarks = false
 
         for _ in 0..<gutterSectionCount {
             guard data.count >= gutterPos + 3 else { throw ProtocolDecodeError.malformed }
@@ -2189,6 +2156,29 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 else { throw ProtocolDecodeError.malformed }
                 cursorDiagnostic = message
 
+            case 0x0A: // Diagnostic overview: revision(8) + retain(1)
+                guard overviewHeader == nil, gsLen == 9 else { throw ProtocolDecodeError.malformed }
+                let revision = try readU64(data, gsStart)
+                let retainByte = data[gsStart + 8]
+                guard revision != 0, retainByte <= 1 else { throw ProtocolDecodeError.malformed }
+                overviewHeader = (revision, retainByte == 1)
+
+            case 0x0B: // Overview marks: count(2) + (line(4) + severity(1))..., strictly ascending across chunks
+                guard let header = overviewHeader, !header.retain, gsLen >= 2 else { throw ProtocolDecodeError.malformed }
+                let count = Int(try readU16(data, gsStart))
+                guard gsLen == 2 + count * 5 else { throw ProtocolDecodeError.malformed }
+                try FrameDecodeAccounting.reserve(.arrayEntries, count)
+                overviewMarks.reserveCapacity(overviewMarks.count + count)
+                var markPos = gsStart + 2
+                for _ in 0..<count {
+                    let line = try readU32(data, markPos)
+                    guard let severity = GUIDiagnosticSeverity(rawValue: data[markPos + 4]),
+                          overviewMarks.last.map({ $0.line < line }) ?? true else { throw ProtocolDecodeError.malformed }
+                    overviewMarks.append(Wire.DiagnosticOverviewMark(line: line, severity: severity))
+                    markPos += 5
+                }
+                sawOverviewMarks = true
+
             default: break
             }
 
@@ -2230,6 +2220,16 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             }
         }
 
+        var overviewUpdate: Wire.DiagnosticOverviewUpdate?
+        if let overviewHeader {
+            if overviewHeader.retain {
+                overviewUpdate = .retain(revision: overviewHeader.revision)
+            } else {
+                guard sawOverviewMarks else { throw ProtocolDecodeError.malformed }
+                overviewUpdate = .replace(Wire.DiagnosticOverview(revision: overviewHeader.revision, marks: overviewMarks))
+            }
+        }
+
         if cursorDiagnostic != nil {
             guard sawWindow, sawConfig, isActive else { throw ProtocolDecodeError.malformed }
             if let residentIdentity, cursorLine >= residentIdentity.lineCount {
@@ -2242,7 +2242,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
             cursorLine: cursorLine, lineNumberStyle: style, lineNumberWidth: lnWidth,
             signColWidth: signWidth, entryUpdate: entryUpdate, authorshipUpdate: authorship,
-            cursorDiagnostic: cursorDiagnostic
+            cursorDiagnostic: cursorDiagnostic, diagnosticOverviewUpdate: overviewUpdate
         )
         return (.guiGutter(data: windowGutter), gutterPos - offset)
 
@@ -2575,14 +2575,20 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             guard payloadLen == 1 else { throw ProtocolDecodeError.malformed }
             return (.guiHoverAction(.hidden), size)
         }
-        guard data[payloadStart] == 1, payloadLen >= 12 else { throw ProtocolDecodeError.malformed }
+        // valid(1) + offer_id(8) + actions(1) + open_label(string16) + open_key(string16)
+        guard data[payloadStart] == 1, payloadLen >= 14 else { throw ProtocolDecodeError.malformed }
         let offer = try readU64(data, payloadStart + 1)
         let actions = data[payloadStart + 9]
         let labelLength = Int(try readU16(data, payloadStart + 10))
-        guard offer != 0, actions <= 1, payloadLen == 12 + labelLength else { throw ProtocolDecodeError.malformed }
+        guard offer != 0, actions <= 1, payloadLen >= 14 + labelLength else { throw ProtocolDecodeError.malformed }
         let labelStart = payloadStart + 12
         let label = try decodeUTF8(data[labelStart..<(labelStart + labelLength)]) ?? ""
-        return (.guiHoverAction(.init(id: offer, showsActions: actions == 1, openLabel: label)), size)
+        let keyLengthStart = labelStart + labelLength
+        let keyLength = Int(try readU16(data, keyLengthStart))
+        guard payloadLen == 14 + labelLength + keyLength else { throw ProtocolDecodeError.malformed }
+        let keyStart = keyLengthStart + 2
+        let key = try decodeUTF8(data[keyStart..<(keyStart + keyLength)]) ?? ""
+        return (.guiHoverAction(.init(id: offer, showsActions: actions == 1, openLabel: label, openKey: key)), size)
 
     case .guiSignatureHelp:
         // visible(1)
@@ -2996,7 +3002,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         }
         let start = rest + 2
         let surface = data[start + 1]
-        guard data[start] <= 3, surface <= Wire.FocusOwner.outputSurface,
+        guard data[start] <= 3, surface <= Wire.FocusOwner.quickfixSurface,
               surface < Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
             throw ProtocolDecodeError.malformed
         }
@@ -3163,6 +3169,29 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             replaceRows: fields.replaceRows != 0, rows: rows
         )
         return (.guiDiagnosticsDrawer(drawer), 5 + payloadLength)
+
+    case .guiQuickfixDrawer:
+        guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }
+        let payloadLength = Int(try readU32(data, rest))
+        let start = rest + 4
+        let end = start + payloadLength
+        guard end <= data.count else { throw ProtocolDecodeError.malformed }
+        let (fields, next) = try GeneratedProtocol.decodeGuiQuickfixDrawerFields(data, start, end)
+        guard next == end, fields.replaceRows <= 1,
+              fields.replaceRows != 0 || fields.rows.isEmpty else {
+            throw ProtocolDecodeError.malformed
+        }
+        try FrameDecodeAccounting.reserve(.arrayEntries, fields.rows.count)
+        let rows = fields.rows.enumerated().map { index, row in
+            Wire.QuickfixDrawerRow(id: UInt32(index + 1), location: row.location, text: row.text)
+        }
+        let drawer = Wire.QuickfixDrawer(
+            offer: fields.offer, focused: fields.focused != 0, selectedID: fields.selectedID,
+            currentID: fields.currentID, title: fields.title,
+            hints: fields.hints.map { Wire.TasksDrawer.Hint(key: $0.key, label: $0.label) },
+            replaceRows: fields.replaceRows != 0, rows: rows
+        )
+        return (.guiQuickfixDrawer(drawer), 5 + payloadLength)
 
     case .guiOutputDrawer:
         var header = try ByteCursor(data, range: rest..<data.endIndex)

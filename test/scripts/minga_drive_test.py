@@ -407,5 +407,59 @@ class ExitedAssertionTest(unittest.TestCase):
         self.assertEqual((instance.failures, instance.passed), ([], 1))
 
 
+class StaysBehindAssertionTest(unittest.TestCase):
+    """The script assertion that a driven instance stayed out of the way reads the instance's placement report (#4795)."""
+
+    def report(self, **changes):
+        report = {
+            "ok": True, "pid": 50, "active": False, "activationPolicy": "prohibited",
+            "frontmost": {"pid": 7, "bundleID": "com.example.other"}, "frontmostAtLaunch": {"pid": 7, "bundleID": "com.example.other"},
+            "windows": [{"number": 3, "class": "SwiftUI.AppKitWindow", "frame": [3032, -728, 1100, 760], "onScreenFraction": 0.0015, "key": False, "inFrontOfFrontmost": False}],
+        }
+        report.update(changes)
+        return report
+
+    def window(self, **changes):
+        return [dict(self.report()["windows"][0], **changes)]
+
+    def test_a_background_instance_holds(self):
+        self.assertIsNone(drive.stays_behind(self.report()))
+
+    def test_an_active_instance_fails(self):
+        self.assertEqual(drive.stays_behind(self.report(active=True)), "the instance is the active app")
+
+    def test_a_regular_app_fails_because_it_can_activate(self):
+        self.assertIn("can become active", drive.stays_behind(self.report(activationPolicy="0")))
+
+    def test_taking_the_front_from_another_app_fails(self):
+        self.assertEqual(drive.stays_behind(self.report(frontmost={"pid": 50, "bundleID": "com.minga.editor.dev"})), "the instance is the frontmost app")
+
+    def test_the_person_switching_apps_still_holds(self):
+        self.assertIsNone(drive.stays_behind(self.report(frontmost={"pid": 8, "bundleID": "com.example.third"})))
+
+    def test_a_window_on_a_screen_in_front_or_key_fails(self):
+        self.assertEqual(drive.stays_behind(self.report(windows=self.window(onScreenFraction=0.5, frame=[400, 200, 1100, 760]))),
+                         "50% of window 3 (SwiftUI.AppKitWindow) is on a screen, at [400, 200, 1100, 760]")
+        self.assertIn("in front of a window of the frontmost app", drive.stays_behind(self.report(windows=self.window(inFrontOfFrontmost=True))))
+        self.assertIn("is the key window", drive.stays_behind(self.report(windows=self.window(key=True))))
+
+    def test_an_instance_with_no_window_fails(self):
+        self.assertEqual(drive.stays_behind(self.report(windows=[])), "the instance shows no window, so there is nothing to prove behind the frontmost app")
+        report = self.report()
+        del report["windows"]
+        self.assertIsNotNone(drive.stays_behind(report))
+
+    def test_a_failed_placement_fails(self):
+        self.assertEqual(drive.stays_behind({"ok": False, "error": "unknown action placement"}), "placement failed: unknown action placement")
+
+    def test_the_runner_asks_the_instance_for_its_placement(self):
+        instance = drive.Instance(1, "behind", [(1, {"action": "launch"}), (2, {"action": "assert", "that": "staysBehind"})], Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), 0.5)
+        sent = []
+        instance.driven.start = lambda launch: None
+        instance.driven.send = lambda request, timeout=None: sent.append(request) or self.report()
+        instance._run()
+        self.assertEqual((sent, instance.failures, instance.passed), ([{"action": "placement"}], [], 1))
+
+
 if __name__ == "__main__":
     unittest.main()

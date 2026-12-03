@@ -258,7 +258,7 @@ defmodule MingaEditor.Mouse.HitTest do
   defp row_layout_position(buf, window, decs, visible_col, params) do
     layout = RowLayout.new(window.fold_map, decs, params.total_lines)
     viewport = window.viewport
-    last = Viewport.last_scroll_top(RowLayout.total_rows(layout))
+    last = max(RowLayout.total_rows(layout) - 1, 0)
     rank = min(RowLayout.top_rank(layout, viewport, window.fold_map), last) + params.local_row
 
     layout

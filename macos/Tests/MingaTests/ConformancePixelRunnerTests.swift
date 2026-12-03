@@ -61,7 +61,7 @@ struct ConformancePixelRunnerTests {
 
         result = nil
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: []))
+        dispatcher.dispatch(.shellWitness([]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         #expect(result == .applied(generation: 1, frameSeq: 2))
         let retained = try #require(dispatcher.committedEditorSnapshot)

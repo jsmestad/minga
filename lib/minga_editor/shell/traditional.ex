@@ -33,7 +33,6 @@ defmodule MingaEditor.Shell.Traditional do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Agent, as: TabAgent
-  alias MingaEditor.State.Tab.File, as: TabFile
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.TabBar
@@ -257,53 +256,31 @@ defmodule MingaEditor.Shell.Traditional do
   end
 
   defp do_on_buffer_added(
-         %ShellState{tab_bar: %TabBar{active_id: nil}} = shell_state,
-         _prev_workspace,
-         workspace,
-         %BufferMetadata{context: :preview}
-       ) do
-    # A preview from project home must not activate a parked file tab.
-    {shell_state, SessionState.activate_buffer(workspace, workspace.buffers)}
-  end
-
-  defp do_on_buffer_added(
          %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
          prev_workspace,
          workspace,
          %BufferMetadata{} = metadata
        ) do
-    case find_tab_for_buffer(tb, metadata) do
-      %Tab{id: tab_id} ->
-        switch_to_buffer_tab(shell_state, prev_workspace, workspace, tab_id)
+    case {metadata.context, TabBar.active(tb)} do
+      # A preview shows the buffer in the focused window and leaves the tabs alone.
+      {:preview, _tab} ->
+        {shell_state, SessionState.activate_buffer(workspace, workspace.buffers)}
 
-      nil ->
-        case {metadata.context, bar_active_tab_kind(tb)} do
-          {:preview, _} ->
-            # Preview: sync window content only, leave tab bar unchanged.
-            # The tab label stays as-is so confirm can detect "no tab for
-            # this buffer" and create a new one.
-            workspace = SessionState.activate_buffer(workspace, workspace.buffers)
-            {shell_state, workspace}
+      {_, %Tab{kind: :file}} ->
+        show_in_focused_window(shell_state, workspace)
 
-          {_, :agent} ->
-            open_buffer_from_agent_tab(shell_state, prev_workspace, workspace, metadata)
+      {_, %Tab{kind: :agent}} ->
+        open_buffer_from_agent_tab(shell_state, prev_workspace, workspace, metadata)
 
-          {_, :file} ->
-            open_buffer_in_file_tab(shell_state, prev_workspace, workspace, metadata)
+      # The project home is showing: the file goes back into the project's editor, or starts it.
+      {_, nil} ->
+        case TabBar.editor_tab(tb, 0) do
+          %Tab{id: editor_id} ->
+            enter_editor(shell_state, prev_workspace, workspace, editor_id)
 
-          # Empty tab bar: the first buffer opened from the launchpad
-          # (#2689) creates and activates the first file tab.
-          {_, nil} ->
+          nil ->
             open_buffer_in_new_tab(shell_state, workspace, metadata)
         end
-    end
-  end
-
-  @spec bar_active_tab_kind(TabBar.t()) :: Tab.kind() | nil
-  defp bar_active_tab_kind(tb) do
-    case TabBar.active(tb) do
-      %Tab{kind: kind} -> kind
-      nil -> nil
     end
   end
 
@@ -703,32 +680,9 @@ defmodule MingaEditor.Shell.Traditional do
     }
   end
 
-  @spec find_tab_for_buffer(TabBar.t(), BufferMetadata.t()) :: Tab.t() | nil
-  defp find_tab_for_buffer(%TabBar{} = tb, %BufferMetadata{} = metadata) do
-    find_visible_tab_for_file_ref(tb, metadata.file_ref) ||
-      find_visible_tab_for_buffer(tb, metadata.buffer_pid)
-  end
-
-  @spec find_visible_tab_for_file_ref(TabBar.t(), FileRef.t()) :: Tab.t() | nil
-  defp find_visible_tab_for_file_ref(%TabBar{} = tb, %FileRef{} = file_ref) do
-    tb
-    |> TabBar.visible_file_tabs()
-    |> Enum.find(fn
-      %Tab{payload: %TabFile{file_ref: %FileRef{} = tab_ref}} -> FileRef.equal?(tab_ref, file_ref)
-      %Tab{} -> false
-    end)
-  end
-
-  @spec find_visible_tab_for_buffer(TabBar.t(), pid()) :: Tab.t() | nil
-  defp find_visible_tab_for_buffer(%TabBar{} = tb, pid) when is_pid(pid) do
-    tb
-    |> TabBar.visible_file_tabs()
-    |> Enum.find(&tab_has_active_buffer?(&1, pid))
-  end
-
-  @spec switch_to_buffer_tab(ShellState.t(), SessionState.t(), SessionState.t(), Tab.id()) ::
+  @spec switch_to_tab(ShellState.t(), SessionState.t(), SessionState.t(), Tab.id()) ::
           {ShellState.t(), SessionState.t()}
-  defp switch_to_buffer_tab(
+  defp switch_to_tab(
          %ShellState{tab_bar: tb} = shell_state,
          prev_workspace,
          workspace,
@@ -755,9 +709,8 @@ defmodule MingaEditor.Shell.Traditional do
     end
   end
 
-  # Opens a file buffer when the active tab is an agent tab.
-  # Creates a new file tab, resets agent UI state, syncs the window, and stops
-  # the outgoing spinner through its owner API in the Editor process.
+  # Opens a buffer while a conversation is in front. The file shows in the focused window of the workspace's editor,
+  # which is created the first time. Stops the outgoing spinner through its owner API in the Editor process.
   @spec open_buffer_from_agent_tab(
           ShellState.t(),
           SessionState.t(),
@@ -765,6 +718,39 @@ defmodule MingaEditor.Shell.Traditional do
           BufferMetadata.t()
         ) :: {ShellState.t(), SessionState.t()}
   defp open_buffer_from_agent_tab(
+         %ShellState{tab_bar: tb} = shell_state,
+         prev_workspace,
+         workspace,
+         %BufferMetadata{} = metadata
+       ) do
+    workspace_id = TabBar.active_workspace_id(tb)
+
+    {shell_state, workspace} =
+      case TabBar.editor_tab(tb, workspace_id) do
+        %Tab{id: editor_id} ->
+          enter_editor(shell_state, prev_workspace, workspace, editor_id)
+
+        nil ->
+          start_editor_from_agent_tab(shell_state, prev_workspace, workspace, metadata)
+      end
+
+    shell_state =
+      ShellState.replace_agent(
+        shell_state,
+        shell_state |> ShellState.agent() |> AgentState.stop_spinner_timer()
+      )
+
+    {shell_state, workspace}
+  end
+
+  # The workspace has no editor yet, so the conversation's windows become its first editor tab.
+  @spec start_editor_from_agent_tab(
+          ShellState.t(),
+          SessionState.t(),
+          SessionState.t(),
+          BufferMetadata.t()
+        ) :: {ShellState.t(), SessionState.t()}
+  defp start_editor_from_agent_tab(
          %ShellState{tab_bar: tb} = shell_state,
          prev_workspace,
          workspace,
@@ -798,57 +784,38 @@ defmodule MingaEditor.Shell.Traditional do
       |> TabBar.retarget_tab_file(new_tab.id, metadata.file_ref)
       |> TabBar.update_context(new_tab.id, new_context)
 
-    shell_state =
-      ShellState.install_tab_bar(shell_state, tb)
-      |> then(fn current ->
-        ShellState.replace_agent(
-          current,
-          current |> ShellState.agent() |> AgentState.stop_spinner_timer()
-        )
-      end)
-
-    {shell_state, workspace}
+    {ShellState.install_tab_bar(shell_state, tb), workspace}
   end
 
-  # Opens a file buffer when the active tab is already a file tab.
-  # Creates a new file tab and syncs the buffer into the window.
-  # Used for permanent opens: file tree, `:e`, picker confirm, LSP jump.
-  @spec open_buffer_in_file_tab(
-          ShellState.t(),
-          SessionState.t(),
-          SessionState.t(),
-          BufferMetadata.t()
-        ) :: {ShellState.t(), SessionState.t()}
-  defp open_buffer_in_file_tab(
-         %ShellState{tab_bar: tb} = shell_state,
-         prev_workspace,
-         workspace,
-         %BufferMetadata{} = metadata
-       ) do
-    # Snapshot current tab before leaving
-    context = SessionState.to_tab_context(prev_workspace)
-    tb = TabBar.update_context(tb, tb.active_id, context)
+  # Brings an editor tab to the front and shows the opened buffer in its focused window, keeping its other windows.
+  # The buffer was registered in the outgoing tab's buffer list, so it joins the editor's list as it is shown.
+  @spec enter_editor(ShellState.t(), SessionState.t(), SessionState.t(), Tab.id()) ::
+          {ShellState.t(), SessionState.t()}
+  defp enter_editor(shell_state, prev_workspace, workspace, editor_id) do
+    opened = workspace.buffers.active
+    {shell_state, workspace} = switch_to_tab(shell_state, prev_workspace, workspace, editor_id)
 
-    workspace_id = TabBar.active_workspace_id(tb)
-
-    # Create file tab (TabBar.add auto-activates it)
-    {tb, new_tab} = TabBar.add(tb, :file, metadata.label)
-    tb = TabBar.move_tab_to_workspace(tb, new_tab.id, workspace_id)
+    buffers =
+      case opened do
+        pid when is_pid(pid) -> Buffers.add(workspace.buffers, pid)
+        nil -> workspace.buffers
+      end
 
     workspace =
       workspace
-      |> SessionState.activate_buffer(workspace.buffers)
+      |> SessionState.set_keymap_scope(:editor)
+      |> SessionState.activate_buffer(buffers, replace_window_content?: true)
       |> SessionState.clear_keep_input()
 
-    # Snapshot the new tab's context
-    new_context = SessionState.to_tab_context(workspace)
+    show_in_focused_window(shell_state, workspace)
+  end
 
-    tb =
-      tb
-      |> TabBar.retarget_tab_file(new_tab.id, metadata.file_ref)
-      |> TabBar.update_context(new_tab.id, new_context)
-
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
+  # Shows the active buffer in the focused window of the editor in front, keeping the rest of its split layout.
+  @spec show_in_focused_window(ShellState.t(), SessionState.t()) ::
+          {ShellState.t(), SessionState.t()}
+  defp show_in_focused_window(shell_state, workspace) do
+    workspace = SessionState.activate_buffer(workspace, workspace.buffers)
+    on_buffer_switched(shell_state, workspace)
   end
 
   @spec sync_file_tab_ref(TabBar.t(), Tab.id(), pid() | nil, SessionState.t()) :: TabBar.t()

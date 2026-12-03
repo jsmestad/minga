@@ -36,7 +36,6 @@ defmodule MingaEditor.Shell.Traditional.Chrome.GUITest do
 
       assert chrome.overlays == []
       assert chrome.modeline_click_regions == []
-      assert chrome.tab_bar_click_regions == []
     end
 
     test "status bar data is computed for GUI emission via 0x76 opcode" do

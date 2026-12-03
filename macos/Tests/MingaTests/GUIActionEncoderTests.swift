@@ -12,51 +12,7 @@ struct GUIActionEncoderTests {
     func deliberatePreviewDiscard() {
         let encoder = ClosureOutboundActionEncoder { _ in .accepted }
 
-        #expect(encoder.send(.newTab) == .accepted)
-    }
-
-    @Test("sendSelectTab records tab ID")
-    func selectTab() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.selectTab(id: 42))
-
-        #expect(spy.actions == [.selectTab(id: 42)])
-    }
-
-    @Test("sendCloseTab records tab ID")
-    func closeTab() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.closeTab(id: 99))
-
-        #expect(spy.actions == [.closeTab(id: 99)])
-    }
-
-    @Test("tab context menu actions record tab IDs")
-    func tabContextMenuActions() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.tabPin(id: 7))
-        encoder.send(.tabUnpin(id: 8))
-        encoder.send(.tabMoveLeft(id: 9))
-        encoder.send(.tabMoveRight(id: 10))
-
-        #expect(spy.actions == [
-            .tabPin(id: 7),
-            .tabUnpin(id: 8),
-            .tabMoveLeft(id: 9),
-            .tabMoveRight(id: 10)
-        ])
-    }
-
-    @Test("sendNewTab records action")
-    func newTab() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.newTab)
-
-        #expect(spy.actions == [.newTab])
+        #expect(encoder.send(.systemWillSleep) == .accepted)
     }
 
     @Test("sendSystemWillSleep records action")
@@ -108,28 +64,6 @@ struct GUIActionEncoderTests {
         encoder.send(.togglePanel(panel: 2))
 
         #expect(spy.actions == [.togglePanel(panel: 0), .togglePanel(panel: 2)])
-    }
-
-    @Test("sendSidebarAction records semantic action")
-    func sidebarAction() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle"))
-
-        #expect(spy.actions == [.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle")])
-    }
-
-    @Test("panel actions record correctly")
-    func panelActions() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.panelDismiss)
-        encoder.send(.panelResize(heightPercent: 40))
-
-        #expect(spy.actions == [
-            .panelDismiss,
-            .panelResize(heightPercent: 40)
-        ])
     }
 
     @Test("file tree management actions record correctly")
@@ -244,7 +178,7 @@ struct GUIActionEncoderTests {
     func mixedActions() {
         let spy = SpyEncoder()
         let encoder: OutboundActionEncoding = spy
-        encoder.send(.selectTab(id: 1))
+        encoder.send(.togglePanel(panel: 1))
         encoder.send(.paste("hello"))
         encoder.send(.semanticItemActivate(surface: .fileTree, intent: 1, generation: 1, itemID: Data("row-0".utf8)))
 

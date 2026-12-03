@@ -159,10 +159,6 @@ public enum PreviewFixtures {
         state.updateDraft("feat(macos): polish preview snapshots", for: state.snapshot.panelID)
     }
 
-    public static func populateTabBar(_ state: TabBarState) {
-        state.update(activeIndex: 0, entries: tabs())
-    }
-
     /// Project home fixture matching what the BEAM builder emits for a project with recents and a task (#4056).
     public static func emptyStateReturningUser() -> [Wire.EmptyStateSection] {
         [
@@ -241,7 +237,6 @@ public enum PreviewFixtures {
             ]
         )
         gui.workspaceState.install(snapshot)
-        gui.tabBarState.install(snapshot)
         let files: [Wire.TimelineFile] = ["lib/minga/editor.ex", "macos/Sources/Views/NotificationCenterView.swift"].map { path in
             Wire.TimelineFile(path: path, entryCount: 1, linesAdded: 12, linesRemoved: 3, reviewStatus: 0)
         }
@@ -293,16 +288,6 @@ public enum PreviewFixtures {
     }
 
     // MARK: - Data Builders
-
-    public static func tabs() -> [Wire.TabEntry] {
-        [
-            Wire.TabEntry(id: 1, groupId: 0, isActive: true, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "\u{E62D}", label: "buffer.ex"),
-            Wire.TabEntry(id: 2, groupId: 0, isActive: false, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "\u{E62D}", label: "document.ex"),
-            Wire.TabEntry(id: 3, groupId: 0, isActive: false, isDirty: true, isAgent: false, hasAttention: true, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "\u{E755}", label: "ContentView.swift"),
-            Wire.TabEntry(id: 4, groupId: 0, isActive: false, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "\u{F0219}", label: "README.md"),
-            Wire.TabEntry(id: 5, groupId: 0, isActive: false, isDirty: false, isAgent: false, hasAttention: false, agentStatus: 0, isPinned: false, tintColorRGB: 0, icon: "\u{E7A8}", label: "main.rs"),
-        ]
-    }
 
     public static func completionItems() -> [Wire.CompletionItem] {
         [

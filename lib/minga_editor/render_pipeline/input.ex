@@ -39,7 +39,8 @@ defmodule MingaEditor.RenderPipeline.Input do
     :composed_highlights,
     edit_histories: %{},
     prompt: nil,
-    frame_admission: nil
+    frame_admission: nil,
+    residence_promotion?: false
   ]
 
   @type t :: %__MODULE__{
@@ -55,7 +56,8 @@ defmodule MingaEditor.RenderPipeline.Input do
           composed_highlights: Intent.displayed_highlights(),
           edit_histories: %{optional(pid()) => MingaEditor.Renderer.EditHistory.t()},
           prompt: MingaEditor.Agent.View.PromptFrame.t() | nil,
-          frame_admission: MingaEditor.Frontend.Adapter.frame_admission() | nil
+          frame_admission: MingaEditor.Frontend.Adapter.frame_admission() | nil,
+          residence_promotion?: boolean()
         }
 
   @type workspace :: WorkspaceIntent.t()
@@ -168,6 +170,17 @@ defmodule MingaEditor.RenderPipeline.Input do
       ) do
     %{input | windows: Windows.set_map(windows, Map.put(windows.map, id, window))}
   end
+
+  @doc """
+  Records that this frame armed a window for residence it does not hold yet (#4689).
+
+  First-paint-then-promote (#2679) paints a newly eligible window windowed and promotes it on the next frame, so a
+  frame that arms a window needs one follow-up frame. Input is built fresh for every frame, so the fact covers this
+  frame only.
+  """
+  @spec request_residence_promotion(t()) :: t()
+  def request_residence_promotion(%__MODULE__{} = input),
+    do: %{input | residence_promotion?: true}
 
   @spec with_frame_seq(t(), non_neg_integer()) :: t()
   def with_frame_seq(%__MODULE__{} = input, frame_seq)

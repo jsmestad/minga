@@ -106,8 +106,6 @@ enum PreviewRegistry {
             completionPreview()
         case "StatusBarView":
             statusBarPreview()
-        case "TabBarView":
-            tabBarPreview()
         case "EmptyStateView":
             emptyStatePreview()
         case "EmptyStateFirstRun":
@@ -156,8 +154,6 @@ enum PreviewRegistry {
             signatureHelpPreview()
         case "DiagnosticsEditorView":
             diagnosticsEditorPreview()
-        case "TabBarOverflow":
-            tabBarOverflowPreview()
         case "InsertModeEditorView":
             insertModeEditorPreview()
         case "HoverEditorView":
@@ -181,8 +177,6 @@ enum PreviewRegistry {
             migrationWorkspaceIconPickerPreview()
         case "WorkspaceHeaderView":
             migrationWorkspaceHeaderPreview()
-        case "WorkspaceIndicatorView":
-            migrationWorkspaceIndicatorPreview()
         case "ExtensionOverlayView":
             migrationExtensionOverlayPreview()
         case "ExtensionPanelView":
@@ -333,7 +327,6 @@ enum PreviewRegistry {
                 visibleTabs: tabs
             )
             let _ = appState.gui.workspaceState.install(snapshot)
-            let _ = appState.gui.tabBarState.install(snapshot)
             let _ = appState.gui.replaceTheme(slots: [])
             productionContentView(appState)
                 .frame(width: longName ? 800 : 1280, height: longName ? 600 : 800)
@@ -371,7 +364,6 @@ enum PreviewRegistry {
         PreviewFixtures.populateFileTree(appState.gui.fileTreeState)
         PreviewFixtures.populateGitStatus(appState.gui.gitStatusState)
         appState.gui.gitStatusState.hide()
-        PreviewFixtures.populateTabBar(appState.gui.tabBarState)
         appState.gui.statusBarState.update(from: PreviewFixtures.statusBarUpdate(agentVisible: agentVisible, mode: mode, motionFrozen: agentVisible))
 
         if agentVisible {
@@ -668,7 +660,6 @@ enum PreviewRegistry {
         PreviewFixtures.populateFileTree(appState.gui.fileTreeState)
         PreviewFixtures.populateGitStatus(appState.gui.gitStatusState)
         appState.gui.gitStatusState.hide()
-        PreviewFixtures.populateTabBar(appState.gui.tabBarState)
         appState.gui.statusBarState.update(from: PreviewFixtures.statusBarUpdate(agentVisible: false))
 
         guard let editorNSView = previewDiagnosticsEditorNSView(appState: appState, encoder: encoder) else { return nil }
@@ -748,9 +739,6 @@ enum PreviewRegistry {
         (38...59).map { line in
             let sign: Wire.GutterSignType
             switch line {
-            case 42: sign = .diagError
-            case 43: sign = .diagWarning
-            case 39: sign = .diagInfo
             case 47: sign = .gitModified
             default: sign = .none
             }

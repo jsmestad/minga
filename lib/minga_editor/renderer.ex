@@ -101,7 +101,7 @@ defmodule MingaEditor.Renderer do
     seq = System.unique_integer([:positive, :monotonic])
 
     case RendererServer.reset_sync(renderer, submission, seq) do
-      {:ok, receipt} -> EditorState.integrate_synchronous_renderer_receipt(state, receipt)
+      {:ok, receipt} -> integrate_synchronous_receipt(state, receipt)
       {:error, error} -> log_synchronous_error(state, seq, error)
     end
   end
@@ -174,7 +174,7 @@ defmodule MingaEditor.Renderer do
 
     case dispatch_render_buffer(renderer, submission, seq, keyframe?, state.frontend.backend) do
       :async -> state
-      {:ok, receipt} -> EditorState.integrate_synchronous_renderer_receipt(state, receipt)
+      {:ok, receipt} -> integrate_synchronous_receipt(state, receipt)
       {:error, error} -> log_synchronous_error(state, seq, error)
     end
   end
@@ -236,6 +236,14 @@ defmodule MingaEditor.Renderer do
        state
        | render: MingaEditor.State.Render.connect_renderer(state.render, renderer, reader)
      }, renderer}
+  end
+
+  # A synchronous frame runs inside the editor's own render, so a frame that armed a window for residence asks
+  # the editor for its follow-up by message rather than rendering again from inside this one (#4689).
+  @spec integrate_synchronous_receipt(state(), MingaEditor.Renderer.RenderReceipt.t()) :: state()
+  defp integrate_synchronous_receipt(state, receipt) do
+    if receipt.residence_promotion?, do: send(self(), :residence_promotion)
+    EditorState.integrate_synchronous_renderer_receipt(state, receipt)
   end
 
   @spec log_synchronous_error(state(), non_neg_integer(), Exception.t()) :: state()

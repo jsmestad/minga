@@ -74,7 +74,9 @@ defmodule Minga.Storyboard.RenderTest do
       Render.drive("minga.conversation", target, ["esc esc SPC a v"], "conversation-header")
 
     refute Minga.Test.Storyboard.Model.open?(Session.model(session), :agent_chat)
-    assert Enum.count(Session.screen_text(session)) == 22
+
+    # The workspace bar is the TUI's one header row at 80 columns, so the editor gets the other 23.
+    assert Enum.count(Session.screen_text(session)) == 23
     Session.stop(session)
   end
 

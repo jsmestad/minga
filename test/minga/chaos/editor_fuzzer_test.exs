@@ -202,9 +202,7 @@ defmodule Minga.Chaos.EditorFuzzerTest do
       {1, {:window_down, []}},
       {1, {:window_up, []}},
       {1, {:buffer_next, []}},
-      {1, {:buffer_prev, []}},
-      {1, {:tab_next, []}},
-      {1, {:tab_prev, []}}
+      {1, {:buffer_prev, []}}
     ])
   end
 

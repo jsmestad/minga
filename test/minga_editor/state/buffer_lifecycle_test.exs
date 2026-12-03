@@ -133,7 +133,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
   end
 
   describe "register_buffer/3" do
-    test "adds buffers with no tab bar, opens file tabs, previews without overwriting context, and avoids duplicate monitors" do
+    test "adds buffers with no tab bar, opens files in the focused window, previews without overwriting context, and avoids duplicate monitors" do
       no_tab = base_state()
       new_buf = start_buffer("new file")
 
@@ -150,11 +150,12 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       {opened, result} = register_buffer(state, opened_buf, :open)
       tb = opened.shell_runtime.state.tab_bar
       assert result == {:monitor, opened_buf}
-      assert TabBar.count(tb) == 2
-      assert tb.active_id == 2
-      assert %Buffers{active: ^original_buf} = TabBar.get(tb, 1).context.buffers
-      assert %Buffers{active: ^opened_buf} = TabBar.get(tb, 2).context.buffers
+      # The file opens in the editor's focused window; no tab is added.
+      assert TabBar.count(tb) == 1
+      assert tb.active_id == 1
       assert opened.workspace.buffers.active == opened_buf
+      assert original_buf in opened.workspace.buffers.list
+      assert active_window(opened).content == {:buffer, opened_buf}
 
       preview_buf = start_buffer("preview")
 
@@ -213,7 +214,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
     end
 
     @tag :tmp_dir
-    test "file identity uses real paths, not just basenames, and existing tabs are reactivated without monitor effects",
+    test "file identity uses real paths, not just basenames, and reopening an open file shows it without monitor effects",
          %{tmp_dir: tmp_dir} do
       path1 = Path.join(tmp_dir, "one.ex")
       path2 = Path.join(tmp_dir, "two.ex")
@@ -225,14 +226,10 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       {reactivated, :already_registered} =
         register_buffer(state, buf1, :open)
 
-      assert reactivated.shell_runtime.state.tab_bar.active_id == 1
+      assert TabBar.count(reactivated.shell_runtime.state.tab_bar) == 1
       assert reactivated.workspace.buffers.active == buf1
-
-      assert %Buffers{active: ^buf1} =
-               TabBar.get(reactivated.shell_runtime.state.tab_bar, 1).context.buffers
-
-      assert %Buffers{active: ^buf2} =
-               TabBar.get(reactivated.shell_runtime.state.tab_bar, 2).context.buffers
+      assert active_window(reactivated).content == {:buffer, buf1}
+      assert buf2 in reactivated.workspace.buffers.list
 
       dir1 = Path.join(tmp_dir, "one")
       dir2 = Path.join(tmp_dir, "two")
@@ -243,18 +240,13 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       {state, same_buf1} = state_with_file_tab_for_path(same1, "one")
       same_buf2 = start_file_buffer(same2, "two")
 
+      # A file with the same name in another directory is its own buffer, never the open one.
       {distinct, {:monitor, ^same_buf2}} =
         register_buffer(state, same_buf2, :open)
 
-      assert TabBar.count(distinct.shell_runtime.state.tab_bar) == 2
-      assert TabBar.get(distinct.shell_runtime.state.tab_bar, 1).label == "same.ex"
-      assert TabBar.get(distinct.shell_runtime.state.tab_bar, 2).label == "same.ex"
-
-      assert %Buffers{active: ^same_buf1} =
-               TabBar.get(distinct.shell_runtime.state.tab_bar, 1).context.buffers
-
-      assert %Buffers{active: ^same_buf2} =
-               TabBar.get(distinct.shell_runtime.state.tab_bar, 2).context.buffers
+      assert TabBar.count(distinct.shell_runtime.state.tab_bar) == 1
+      assert distinct.workspace.buffers.active == same_buf2
+      assert same_buf1 in distinct.workspace.buffers.list
     end
 
     test "agent chat windows without tab bars keep their content when a file buffer is added" do

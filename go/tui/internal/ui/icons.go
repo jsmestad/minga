@@ -15,13 +15,6 @@ type uiIcon struct {
 	color string
 }
 
-func tabIcon(tab protocol.Tab) uiIcon {
-	if strings.TrimSpace(tab.Icon) != "" {
-		return uiIcon{glyph: strings.TrimSpace(tab.Icon)}
-	}
-	return devIconForPath(tab.Label, false)
-}
-
 func fileTreeIcon(row protocol.FileTreeRow, selected bool) uiIcon {
 	if strings.TrimSpace(row.Icon) != "" {
 		// The BEAM sends the glyph plus a per-row icon color resolved from the

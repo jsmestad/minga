@@ -6,6 +6,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
   alias MingaEditor.EffectScheduler
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.RenderModel.UI.DiagnosticsDrawerBuilder
+  alias MingaEditor.RenderModel.UI.QuickfixDrawerBuilder
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ActMenu
   alias MingaEditor.Shell.Traditional.State, as: ShellState
@@ -54,6 +55,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
                 home_tasks: [],
                 tasks_drawer: nil,
                 diagnostics_drawer: nil,
+                quickfix_drawer: nil,
                 output_drawer: nil,
                 quit_prompt: nil
               ]
@@ -93,6 +95,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           home_tasks: [MingaEditor.State.Launchpad.task()],
           tasks_drawer: Minga.RenderModel.UI.TasksDrawer.t() | nil,
           diagnostics_drawer: Minga.RenderModel.UI.DiagnosticsDrawer.t() | nil,
+          quickfix_drawer: Minga.RenderModel.UI.QuickfixDrawer.t() | nil,
           output_drawer: OutputDrawer.t() | nil,
           quit_prompt: MingaEditor.State.QuitPrompt.t() | nil
         }
@@ -138,6 +141,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       home_tasks: home_tasks(state),
       tasks_drawer: tasks_drawer(state, focus_owner.surface == :tasks),
       diagnostics_drawer: diagnostics_drawer(state, focus_owner.surface == :diagnostics),
+      quickfix_drawer: quickfix_drawer(state, focus_owner.surface == :quickfix),
       output_drawer: output_drawer(state),
       quit_prompt: state.session.pending_quit
     }
@@ -192,6 +196,20 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   defp diagnostics_drawer(%EditorState{}, _focused?),
     do: %Minga.RenderModel.UI.DiagnosticsDrawer{}
+
+  @spec quickfix_drawer(EditorState.t(), boolean()) :: Minga.RenderModel.UI.QuickfixDrawer.t()
+  defp quickfix_drawer(
+         %EditorState{shell_runtime: %Runtime{state: %ShellState{} = shell}} = state,
+         focused?
+       ) do
+    QuickfixDrawerBuilder.build(
+      ShellState.quickfix_drawer(shell),
+      state.interaction.quickfix,
+      focused?
+    )
+  end
+
+  defp quickfix_drawer(%EditorState{}, _focused?), do: %Minga.RenderModel.UI.QuickfixDrawer{}
 
   @spec output_drawer(EditorState.t()) :: OutputDrawer.t() | nil
   defp output_drawer(%EditorState{shell_runtime: %Runtime{state: %ShellState{} = shell}} = state),

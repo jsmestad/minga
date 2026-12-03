@@ -19,6 +19,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
   alias MingaEditor.RenderModel.Window.BuildResult
   alias MingaEditor.RenderModel.Window.ResidentStore
   alias MingaEditor.RenderModel.Window.VisualRow
+  alias MingaEditor.RenderModel.Window.WindowDiagnostics
   alias MingaEditor.RenderPipeline.BufferPrefetch
   alias MingaEditor.RenderPipeline.Content
   alias MingaEditor.RenderPipeline.Input
@@ -325,7 +326,9 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     end
 
     @tag :tmp_dir
-    test "resident gutters reserve diagnostic signs for errors and warnings", %{tmp_dir: tmp_dir} do
+    test "diagnostics leave the gutter's signs and fill the scrollbar overview", %{
+      tmp_dir: tmp_dir
+    } do
       state = gui_state(rows: 12, content: Enum.map_join(1..120, "\n", &"line #{&1}"))
       buffer = state.workspace.buffers.active
       path = Path.join(tmp_dir, "severity.txt")
@@ -350,10 +353,12 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       {[_arming], _, state} = build_content(state)
       {[hydrated], _, state} = build_content(state)
 
-      assert %{overrides: overrides} = hydrated.window_model.gutter.entries
+      assert %{overrides: []} = hydrated.window_model.gutter.entries
 
-      assert Enum.map(overrides, &{&1.buf_line, &1.sign_type}) ==
-               [{0, :diag_error}, {1, :diag_warning}]
+      assert {revision, [{0, :error}, {1, :warning}, {2, :info}, {3, :hint}]} =
+               hydrated.window_model.gutter.diagnostic_overview
+
+      assert revision == Diagnostics.revision(uri)
 
       assert {:replace, underlines} = hydrated.window_model.resident_semantics.diagnostics
       assert Enum.map(underlines, & &1.start_row) == [0, 1, 2, 3]
@@ -768,6 +773,34 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert wf.window_model.content_epoch == epoch
       assert hd(wf.window_model.rows).row_id == row_id
       assert wf.window_model.full_refresh == true
+    end
+
+    test "a diagnostic never replaces the Git sign on its line" do
+      state = gui_state(content: "added\nmodified\nclean")
+
+      diagnostics =
+        WindowDiagnostics.apply_change(
+          WindowDiagnostics.empty(),
+          {:changed, 5,
+           for {severity, line} <- [error: 0, warning: 1, error: 2] do
+             %Diagnostic{
+               range: %{start_line: line, start_col: 0, end_line: line, end_col: 1},
+               severity: severity,
+               message: "m"
+             }
+           end, %{}}
+        )
+
+      model =
+        build_window_model(state,
+          git_signs: %{0 => :added, 1 => :modified},
+          diagnostics: diagnostics
+        )
+
+      assert Enum.map(model.gutter.entries, & &1.sign_type) == [:git_added, :git_modified, :none]
+
+      assert model.gutter.diagnostic_overview ==
+               {5, [{0, :error}, {1, :warning}, {2, :error}]}
     end
 
     test "removed diff signs survive in gutter entries" do

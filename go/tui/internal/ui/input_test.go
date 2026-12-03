@@ -216,26 +216,17 @@ func mouseCol(packet []byte) int16 {
 	return int16(uint16(packet[3])<<8 | uint16(packet[4]))
 }
 
-// tabBarModel renders tabs alone or below the workspace row.
-func tabBarModel(headerRows int) Model {
-	if headerRows != 1 && headerRows != 2 {
-		panic("tabBarModel: expected tabs alone or workspaces and tabs")
-	}
+// headerModel mounts the header chrome a terminal grid can render: the workspace row, which is always one row.
+func headerModel() Model {
 	model := New(120, 24, nil)
-	chrome := map[byte]protocol.ChromePayload{
-		generated.OPGuiTabBar: {
-			Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Icon: "󰈙", Label: "main.ex", Active: true}}},
+	model.chrome = map[byte]protocol.ChromePayload{
+		generated.OPGuiWorkspaces: {
+			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
 		},
 	}
-	if headerRows == 2 {
-		chrome[generated.OPGuiWorkspaces] = protocol.ChromePayload{
-			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
-		}
-	}
-	model.chrome = chrome
 	model.layout = model.computeLayout()
-	if model.layout.header.Height != headerRows {
-		panic("tabBarModel: cached header height does not match requested rows")
+	if model.layout.header.Height != 1 {
+		panic("headerModel: the header must be one row")
 	}
 	return model
 }
@@ -278,8 +269,8 @@ func TestMousePacketSubtractsHeaderOffset(t *testing.T) {
 
 // Mouse rows must use the physical origin of the rendered primary grid.
 func TestMousePacketOffsetMirrorsRenderedHeader(t *testing.T) {
-	for _, rows := range []int{1, 2} {
-		model := tabBarModel(rows)
+	for _, rows := range []int{1} {
+		model := headerModel()
 		if got, want := model.layout.grid.Y, len(model.headerLines()); got != want {
 			t.Fatalf("grid origin = %d, rendered header height = %d; must match", got, want)
 		}
@@ -299,8 +290,8 @@ func TestMousePacketOffsetMirrorsRenderedHeader(t *testing.T) {
 // zone-routed) is suppressed instead of becoming a phantom editor row-0 click
 // (ticket #2256).
 func TestMousePacketSuppressesHeaderRegionClick(t *testing.T) {
-	model := tabBarModel(2)
-	for _, y := range []int{0, 1} {
+	model := headerModel()
+	for _, y := range []int{0} {
 		msg := tea.MouseClickMsg(tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft})
 		if packet, ok := model.mousePacket(msg); ok {
 			t.Fatalf("click at header row %d should be suppressed, got row %d", y, mouseRow(packet))
@@ -314,12 +305,12 @@ func TestMousePacketSuppressesHeaderRegionClick(t *testing.T) {
 // extending at the top visible line, and the release still terminates the
 // BEAM's drag state) rather than suppressed (ticket #2256 review note).
 func TestMousePacketClampsHeaderRegionDragAndRelease(t *testing.T) {
-	model := tabBarModel(2)
+	model := headerModel()
 	steps := []struct {
 		msg     tea.MouseMsg
 		wantRow int16
 	}{
-		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 3, Button: tea.MouseLeft}), wantRow: 1},
+		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 3, Button: tea.MouseLeft}), wantRow: 2},
 		{msg: tea.MouseMotionMsg(tea.Mouse{X: 2, Y: 0, Button: tea.MouseLeft}), wantRow: 0},
 		{msg: tea.MouseReleaseMsg(tea.Mouse{X: 2, Y: 0, Button: tea.MouseLeft}), wantRow: 0},
 	}
@@ -339,14 +330,14 @@ func TestMousePacketClampsHeaderRegionDragAndRelease(t *testing.T) {
 // header offset so a selection anchored on the visually-Nth line stays aligned
 // (ticket #2256).
 func TestMousePacketTranslatesDragSequence(t *testing.T) {
-	model := tabBarModel(2)
+	model := headerModel()
 	steps := []struct {
 		msg     tea.MouseMsg
 		wantRow int16
 	}{
-		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 4, Button: tea.MouseLeft}), wantRow: 2},
-		{msg: tea.MouseMotionMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 5},
-		{msg: tea.MouseReleaseMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 5},
+		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 4, Button: tea.MouseLeft}), wantRow: 3},
+		{msg: tea.MouseMotionMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 6},
+		{msg: tea.MouseReleaseMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 6},
 	}
 	for _, step := range steps {
 		packet, ok := model.mousePacket(step.msg)
@@ -417,15 +408,15 @@ func TestMousePacketClampsPresentationScrollOffsetInsideWindow(t *testing.T) {
 }
 
 func TestMousePacketTranslatesWheelOverBody(t *testing.T) {
-	model := tabBarModel(2)
+	model := headerModel()
 
 	bodyWheel := tea.MouseWheelMsg(tea.Mouse{X: 4, Y: 5, Button: tea.MouseWheelDown})
 	packet, ok := model.mousePacket(bodyWheel)
 	if !ok {
 		t.Fatal("body wheel should encode a packet")
 	}
-	if got := mouseRow(packet); got != 3 {
-		t.Fatalf("body wheel row = %d, want 3 (5 - two header rows)", got)
+	if got := mouseRow(packet); got != 4 {
+		t.Fatalf("body wheel row = %d, want 4 (5 - one header row)", got)
 	}
 	if packet[5] != 0x41 {
 		t.Fatalf("wheel button = %#x, want wheel-down 0x41", packet[5])

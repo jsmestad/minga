@@ -46,6 +46,11 @@ public final class AnatomyPartRecorder {
 
     func record(_ id: UUID, _ frame: AnatomyPartFrame) { parts[id] = frame }
 
+    func recordText(_ id: UUID, _ text: String?) {
+        guard let part = parts[id] else { return }
+        parts[id] = AnatomyPartFrame(name: part.name, frame: part.frame, text: text, baseline: part.baseline)
+    }
+
     func forget(_ id: UUID) { parts[id] = nil }
 }
 
@@ -75,6 +80,7 @@ private struct AnatomyPartModifier: ViewModifier {
                 } action: { frame in
                     recorder.record(id, AnatomyPartFrame(name: name, frame: frame, text: text, baseline: baseline(in: frame)))
                 }
+                .onChange(of: text) { _, text in recorder.recordText(id, text) }
                 .onDisappear { recorder.forget(id) }
         } else {
             content

@@ -87,14 +87,16 @@ defmodule MingaEditor.Commands.Agent do
   def toggle_agent_split(state) do
     state = ShellWorkflow.ensure_available(state)
 
-    case Runtime.active_tab(state.shell_runtime) do
-      %Tab{kind: :agent} ->
+    active = Runtime.active_tab(state.shell_runtime)
+
+    case {active, conversation_return(state, active)} do
+      {%Tab{kind: :agent}, _target} ->
         return_to_editor(state)
 
-      %Tab{group_id: 0, payload: %Tab.File{conversation_return: {_, _, _} = target}} = file ->
+      {%Tab{} = file, {_, _, _} = target} ->
         case TabWorkflow.resolve_conversation(state, target) do
           {:ok, tab_id} ->
-            state |> reveal_agent_view(tab_id) |> scope_focus_input()
+            return_to_conversation(state, tab_id)
 
           {:error, :conversation_temporarily_unavailable} ->
             NoticeWorkflow.publish(
@@ -110,10 +112,36 @@ defmodule MingaEditor.Commands.Agent do
             )
         end
 
-      _ ->
+      _no_return ->
         CatalogStartup.continue(state, {:toggle, catalog_destination(state)})
     end
   end
+
+  @doc """
+  Returns the conversation the file in front was opened from, when it is still there to go back to.
+
+  `:q` on the editor's last window uses this to step back to that conversation instead of quitting Minga.
+  """
+  @spec origin_conversation(state()) :: {:ok, Tab.id()} | :none
+  def origin_conversation(state) do
+    with {_, _, _} = target <- conversation_return(state, Runtime.active_tab(state.shell_runtime)),
+         {:ok, tab_id} <- TabWorkflow.resolve_conversation(state, target) do
+      {:ok, tab_id}
+    else
+      _none -> :none
+    end
+  end
+
+  @spec conversation_return(state(), Tab.t() | nil) :: Tab.Agent.navigation_target() | nil
+  defp conversation_return(_state, nil), do: nil
+
+  defp conversation_return(state, %Tab{} = tab),
+    do: Tab.conversation_return(tab, state.workspace.buffers.active)
+
+  @doc "Shows a conversation with its composer focused, as `SPC a v` does from a file opened from it."
+  @spec return_to_conversation(state(), Tab.id()) :: state()
+  def return_to_conversation(state, tab_id),
+    do: state |> reveal_agent_view(tab_id) |> scope_focus_input()
 
   @doc "Identifies the current Agent tab and conversation before the model catalog loads."
   @spec catalog_destination(state()) :: CatalogStartup.destination()

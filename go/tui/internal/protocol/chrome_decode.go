@@ -11,8 +11,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 	chrome := ChromePayload{Opcode: opcode, Name: opcodeName(opcode), Bytes: len(payload)}
 
 	switch opcode {
-	case generated.OPGuiTabBar:
-		chrome.Tabs, chrome.Summary, chrome.Bytes = decodeTabBar(payload)
 	case generated.OPGuiWorkspaces:
 		chrome.Spaces, chrome.Summary, chrome.Bytes = decodeWorkspaces(payload)
 	case generated.OPGuiMinibuffer:
@@ -158,6 +156,19 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 			last = row.ID
 		}
 		chrome.DiagnosticsDrawer, chrome.Summary, chrome.Bytes = drawer, "diagnostics drawer", size
+	case generated.OPGuiQuickfixDrawer:
+		size := payloadLen32Size(payload)
+		if size == 0 {
+			return ChromePayload{}, true, fmt.Errorf("malformed quickfix drawer: truncated payload")
+		}
+		drawer, end, err := generated.DecodeGuiQuickfixDrawerFields(payload, 5, size)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
+		if end != size || drawer.ReplaceRows > 1 || drawer.ReplaceRows == 0 && len(drawer.Rows) != 0 {
+			return ChromePayload{}, true, fmt.Errorf("malformed quickfix drawer: invalid row update")
+		}
+		chrome.QuickfixDrawer, chrome.Summary, chrome.Bytes = drawer, "quickfix drawer", size
 	case generated.OPGuiOutputDrawer:
 		drawer, size, err := decodeOutputDrawer(payload)
 		if err != nil {

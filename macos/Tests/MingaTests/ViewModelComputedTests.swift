@@ -71,24 +71,19 @@ struct WorkspacePresentationSnapshotTests {
         #expect(snapshot.visibleTabs[1].isEphemeral)
     }
 
-    @Test("owners install shared values but retain canonical-payload semantics")
-    @MainActor func ownersRetainPresentationBehavior() {
+    @Test("the workspace owner installs shared values but keeps canonical-payload semantics")
+    @MainActor func ownerRetainsPresentationBehavior() {
         let snapshot = WorkspacePresentationSnapshot(version: 0, activeWorkspaceId: 0, mode: .fileTree, flags: WorkspaceFlags(rawValue: 3), workspaces: [], visibleTabs: [])
         let workspaceState = WorkspaceState()
-        let tabBarState = TabBarState()
 
         workspaceState.install(snapshot)
-        tabBarState.install(snapshot)
 
-        #expect(workspaceState.activeWorkspaceId == tabBarState.activeWorkspaceId)
-        #expect(workspaceState.viewMode == tabBarState.workspaceMode)
-        #expect(workspaceState.flags == tabBarState.workspaceFlags)
+        #expect(workspaceState.activeWorkspaceId == 0)
+        #expect(workspaceState.viewMode == .fileTree)
+        #expect(workspaceState.flags == WorkspaceFlags(rawValue: 3))
         #expect(workspaceState.workspaces.isEmpty)
-        #expect(tabBarState.workspaces.isEmpty)
         #expect(workspaceState.visibleTabs.isEmpty)
-        #expect(tabBarState.workspaceTabs.isEmpty)
         #expect(!workspaceState.hasCanonicalPayload)
-        #expect(tabBarState.hasCanonicalWorkspaceTabs)
     }
 }
 

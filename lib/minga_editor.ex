@@ -1479,6 +1479,9 @@ defmodule MingaEditor do
     {:noreply, RenderHandler.handle_render_done(state, receipt)}
   end
 
+  # A synchronous (headless) frame armed a window for residence; the follow-up frame promotes it (#4689).
+  def handle_info(:residence_promotion, state), do: {:noreply, schedule_render(state, 16)}
+
   # The connected renderer rejected a transcript update and kept its last good
   # root. The next submission seeds it from the Editor's projection.
   def handle_info({:renderer_transcript_reseed, renderer}, state) when is_pid(renderer) do

@@ -35,7 +35,7 @@ struct GUIFrameRoutingTests {
         let gui = GUIState(windowContents: [1: content])
         let original = try #require(gui.editorInput.windowContent(for: 1)?.rowStore)
 
-        gui.tabBarState.update(activeIndex: 0, entries: [])
+        gui.workspaceState.hide()
         let afterShell = try #require(gui.editorInput.windowContent(for: 1)?.rowStore)
         #expect(afterShell.sharesStorage(with: original))
 

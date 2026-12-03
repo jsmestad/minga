@@ -53,9 +53,10 @@ defmodule MingaAgent.ProjectView.RecordingBackend do
           ProjectView.t(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:error, :unsupported}
-  def conditional_mutate(%ProjectView{} = view, relative_path, expected, operation) do
+  def conditional_mutate(%ProjectView{} = view, relative_path, expected, operation, _opts) do
     record(view, {:conditional_mutate, relative_path, expected, operation})
     {:error, :unsupported}
   end

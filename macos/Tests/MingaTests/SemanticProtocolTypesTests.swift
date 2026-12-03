@@ -206,29 +206,6 @@ struct SemanticProtocolTypesTests {
         #expect(tab.unknownBits == 0x8000)
     }
 
-    @Test("Legacy tab flags interpret kind-scoped bits without data loss")
-    func legacyTabFlags() {
-        let file = TabFlags(rawValue: 0xF3)
-        #expect(file.contains(.active))
-        #expect(file.contains(.dirty))
-        #expect(file.isEphemeralFile)
-        #expect(file.contains(.pinned))
-        #expect(file.unknownBits == 0x60)
-        #expect(file.rawValue == 0xF3)
-
-        let agent = TabFlags(rawValue: 0xBC)
-        #expect(agent.contains(.agent))
-        #expect(agent.contains(.attention))
-        #expect(agent.agentStatus == .error)
-        #expect(agent.contains(.pinned))
-        #expect(!agent.isEphemeralFile)
-        #expect(agent.unknownBits == 0)
-
-        let futureAgentStatus = TabFlags(rawValue: 0x7C)
-        #expect(futureAgentStatus.agentStatus == .unknown(rawValue: 7))
-        #expect(futureAgentStatus.rawValue == 0x7C)
-    }
-
     @Test("Wire view models decode semantic fields at construction")
     func wireViewModels() {
         let completion = Wire.CompletionItem(kind: 7, label: "when", detail: "keyword")
