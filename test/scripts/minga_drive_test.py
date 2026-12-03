@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -459,6 +460,95 @@ class StaysBehindAssertionTest(unittest.TestCase):
         instance.driven.send = lambda request, timeout=None: sent.append(request) or self.report()
         instance._run()
         self.assertEqual((sent, instance.failures, instance.passed), ([{"action": "placement"}], [], 1))
+
+
+class ExpectToolTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.server = drive.McpServer(Path(tmp.name) / "out", 5, build_first=False)
+        self.addCleanup(drive.shutil.rmtree, self.server.workspace, True)
+        self.driven = self.instance("1")
+        self.state = {
+            "editor": {"frameSeq": 10, "active": {"buffer": "report.ex", "viewport": {"cols": 80}}},
+            "windows": [{"kind": "sheet"}],
+        }
+        self.driven.send = self.reply
+
+    def instance(self, key, server=None):
+        server = server or self.server
+        driven = drive.Driven(server.workspace / key, server.out_root / key, 5)
+        driven.out.mkdir(parents=True)
+        server.instances[key] = driven
+        return driven
+
+    def reply(self, request):
+        if request["action"] == "captureSummary":
+            return {"ok": True, **self.state}
+        self.assertEqual(request["action"], "capture")
+        path = request["path"]
+        png, metadata = path + ".png", path + ".json"
+        Path(png).write_bytes(b"capture")
+        Path(metadata).write_text(json.dumps(self.state))
+        return {"ok": True, "png": png, "json": metadata}
+
+    def tool(self, name, /, instance="1", **args):
+        return self.server.call_tool({"name": name, "arguments": {"instance": instance, **args}})
+
+    def verdict(self, **args):
+        reply = self.tool("expect", **args)
+        self.assertFalse(reply["isError"], reply)
+        return json.loads(reply["content"][0]["text"])
+
+    def test_open_sheet_mismatch_is_not_a_tool_error(self):
+        result = self.verdict(that="windows", value=[])
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["actual"], [{"kind": "sheet"}])
+        self.assertEqual(result["expected"], [])
+        self.assertEqual(result["evidence"]["frameSeq"], 10)
+
+    def test_relative_assertion_uses_earlier_capture_even_if_current_pane_changes(self):
+        self.assertFalse(self.tool("capture", name="before.resize")["isError"])
+        self.state["editor"]["active"]["viewport"]["cols"] = 61
+        too_wide = self.verdict(that="viewport.cols", op="<=", baseline="before.resize", plus=-20)
+        self.assertFalse(too_wide["passed"])
+        self.assertEqual((too_wide["actual"], too_wide["expected"]), (61, 60))
+        self.state["editor"]["active"]["viewport"]["cols"] = 60
+        narrowed = self.verdict(that="viewport.cols", op="<=", baseline="before.resize", plus=-20)
+        self.assertTrue(narrowed["passed"])
+        self.assertEqual(narrowed["evidence"]["baseline"]["name"], "before.resize")
+
+    def test_named_capture_is_instance_local(self):
+        self.assertFalse(self.tool("capture", name="before")["isError"])
+        self.instance("2")
+        result = self.tool("expect", instance="2", capture="before", that="buffer", value="report.ex")
+        self.assertTrue(result["isError"], result)
+        self.assertIn("in this instance", result["content"][0]["text"])
+
+    def test_automatic_capture_cannot_overwrite_named_evidence(self):
+        self.assertFalse(self.tool("capture", name="capture-2")["isError"])
+        self.state["editor"]["active"]["buffer"] = "different.ex"
+        self.assertFalse(self.tool("capture")["isError"])
+        result = self.verdict(capture="capture-2", that="buffer", value="report.ex")
+        self.assertTrue(result["passed"])
+        metadata = json.loads(Path(result["evidence"]["capture"]["json"]).read_text())
+        self.assertEqual(metadata["editor"]["active"]["buffer"], result["actual"])
+
+    def test_incomparable_values_return_a_tool_error(self):
+        result = self.tool("expect", that="viewport.cols", op="<=", value="not a width")
+        self.assertTrue(result["isError"], result)
+        self.assertIn("cannot be compared", result["content"][0]["text"])
+
+    def test_two_servers_with_the_same_output_parent_keep_capture_evidence_separate(self):
+        self.assertFalse(self.tool("capture", name="before")["isError"])
+        first = self.verdict(capture="before", that="buffer", value="report.ex")
+        other = drive.McpServer(self.server.out_root.parent, 5, build_first=False)
+        self.addCleanup(drive.shutil.rmtree, other.workspace, True)
+        self.instance("1", other).send = self.reply
+        self.state["editor"]["active"]["buffer"] = "other.ex"
+        self.assertFalse(other.call_tool({"name": "capture", "arguments": {"instance": "1", "name": "before"}})["isError"])
+        metadata = json.loads(Path(first["evidence"]["capture"]["json"]).read_text())
+        self.assertEqual(metadata["editor"]["active"]["buffer"], "report.ex")
 
 
 if __name__ == "__main__":

@@ -328,32 +328,51 @@ def check(action, captures, file_lines):
         bottom = pane.get("bottomRank")
         total = pane["viewport"]["totalVisualRows"]
         return None if bottom == total - 1 else f"the bottom row is visual row {bottom}, the last is {total - 1}"
+    reference = None
+    value = action.get("value")
+    if isinstance(value, str) and value.startswith("$"):
+        other, _, path = value[1:].partition(".")
+        reference = other, path
+    return compare_capture_values(action, captures, reference).get("problem")
+
+
+def capture_field(snapshot, path):
+    if path == "windows":
+        return snapshot[path]
+    return field(snapshot.get("active"), path)
+
+
+def compare_capture_values(action, captures, reference=None):
+    """Compare a presented value with a literal or a field in another capture."""
+    that = action.get("that")
     if not isinstance(that, str) or not that:
-        return f"\"that\" names a field path or a check, not {that!r}"
+        return {"problem": '"that" names a field path or a check'}
+    op = action.get("op", "==")
+    if op not in ("==", "!=", "<", "<=", ">", ">="):
+        return {"problem": f"unknown op {op!r}; use ==, !=, <, <=, > or >="}
     try:
-        actual = field(pane, that)
-        expected = action["value"]
-        if isinstance(expected, str) and expected.startswith("$"):
-            other, _, path = expected[1:].partition(".")
-            if other not in captures or captures[other].get("active") is None:
-                return f"no capture named {other!r} with an active pane"
-            expected = field(captures[other]["active"], path)
+        actual = capture_field(captures[action["capture"]], that)
+        if reference is None:
+            expected = action["value"]
+        else:
+            other, path = reference
+            if other not in captures:
+                return {"problem": f"no capture named {other!r}"}
+            expected = capture_field(captures[other], path)
         if "plus" in action:
             expected = expected + action["plus"]
     except KeyError as error:
-        return f"no field {error.args[0]!r}"
+        return {"problem": f"no field {error.args[0]!r}"}
     except TypeError:
-        return f"{that}: cannot add plus {action.get('plus')!r} to {expected!r}"
-    op = action.get("op", "==")
-    if op not in ("==", "!=", "<", "<=", ">", ">="):
-        return f"unknown op {op!r}; use ==, !=, <, <=, > or >="
+        return {"problem": f"{that}: cannot add plus {action.get('plus')!r} to {expected!r}"}
+    result = {"actual": actual, "expected": expected, "op": op}
     try:
         holds = compare(actual, op, expected)
     except TypeError:
-        return f"{that} is {actual!r}, which cannot be compared with {op} {expected!r}"
-    if holds:
-        return None
-    return f"{that} is {actual}, expected {op} {expected}"
+        return {"problem": f"{that} is {actual!r}, which cannot be compared with {op} {expected!r}"}
+    if not holds:
+        result["problem"] = f"{that} is {actual}, expected {op} {expected}"
+    return result
 
 
 # ── One instance ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -414,6 +433,8 @@ class Driven:
         self.project = self.workspace / "project"
         self.socket_path = self.workspace / "driver.sock"
         self.opened = None
+        self.named_captures = {}
+        self.capture_lock = threading.Lock()
         self.process = None
         self.connection = None
         self.reader = None
@@ -814,6 +835,8 @@ MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance h
 
 A session: launch (returns an instance id), list_targets, then click, hover, scroll or drag with a target name from that list (or act for keys and text), capture to see the window, and quit. Input tools wait for the editor to settle before they return unless settle is false.
 
+Use expect to verify presented state, such as the active buffer, open windows, or a pane size measured against an earlier named capture. A successful tool call can report passed: false.
+
 Launch runs the server's own checkout unless "checkout" names another worktree of the repository: a path inside it, its branch name, or a ticket number in its branch or folder name. Instances from different checkouts can run at once.
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
@@ -915,6 +938,15 @@ def mcp_tools():
             "name": {"type": "string", "description": "File name for the capture in the instance's output folder."},
             "format": {"type": "string", "enum": ["full", "summary"], "description": "Full (default) writes PNG and JSON files; summary returns only window and editor state."},
         }, ["instance"]),
+        tool("expect", "Check the presented editor without sending input. Use that=buffer or viewport.cols for the active pane, windows for overlays (value=[] means closed), or staysBehind for background placement. Without capture, reads the current summary. Returns passed plus the evidence and values.", {
+            **INSTANCE_SCHEMA,
+            "that": {"type": "string", "description": "Active-pane field path, windows, or staysBehind."},
+            "capture": {"type": "string", "description": "Name of an earlier full capture in this instance, instead of the current summary."},
+            "op": {"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">="], "description": "Comparison, defaults to ==."},
+            "value": {"description": "Expected JSON value, instead of baseline."},
+            "baseline": {"type": "string", "description": "Use the same field from this earlier named full capture instead of a literal value."},
+            "plus": {"type": "number", "description": "Add this amount to the expected value before comparing."},
+        }, ["instance", "that"]),
     ]
 
 
@@ -924,7 +956,8 @@ class ToolError(Exception):
 
 class McpServer:
     def __init__(self, out_root, timeout, build_first):
-        self.out_root = out_root
+        out_root.mkdir(parents=True, exist_ok=True)
+        self.out_root = Path(tempfile.mkdtemp(prefix="mcp-", dir=out_root))
         self.timeout = timeout
         self.build_first = build_first
         self.instances = {}
@@ -1015,7 +1048,8 @@ class McpServer:
                  "list_targets": self.tool_list_targets, "click": self.tool_click, "hover": self.tool_hover,
                  "activate": self.tool_activate,
                  "select": self.tool_select, "set_filename": self.tool_set_filename,
-                 "scroll": self.tool_scroll, "drag": self.tool_drag, "act": self.tool_act, "capture": self.tool_capture}
+                 "scroll": self.tool_scroll, "drag": self.tool_drag, "act": self.tool_act, "capture": self.tool_capture,
+                 "expect": self.tool_expect}
         if name not in tools:
             raise ValueError(f"unknown tool {name!r}")
         if not isinstance(arguments, dict):
@@ -1128,7 +1162,7 @@ class McpServer:
             raise ToolError("action is an object with an \"action\" field, such as {\"action\": \"key\", \"keys\": \"gg\"}")
         kind = action["action"]
         if kind == "assert":
-            raise ToolError("assert is a script action; read a capture instead")
+            raise ToolError("use expect to check a capture or background placement")
         if kind in ("launch", "capture", "quit"):
             raise ToolError(f"use the {kind} tool for {kind}")
         return self.drive(arguments, dict(action))
@@ -1144,19 +1178,86 @@ class McpServer:
             raise ToolError("format is full or summary")
         with self.lock:
             self.captures += 1
-            name = arguments.get("name") or f"capture-{self.captures}"
+            number = self.captures
+        requested_name = arguments.get("name")
+        name = requested_name or f"capture-{number}"
         if not isinstance(name, str) or "/" in name or name.startswith("."):
             raise ToolError("name is a plain file name")
-        reply = driven.send({"action": "capture", "path": str(driven.out / name)})
-        if not reply.get("ok"):
-            return self.reply(reply)
-        png = Path(reply["png"]).read_bytes()
-        capture = json.loads(Path(reply["json"]).read_text())
-        capture["files"] = {"png": reply["png"], "json": reply["json"]}
+        with driven.capture_lock:
+            # Preserve prior evidence even if a custom name collides with the next automatic name.
+            path = driven.out / name
+            suffix = number
+            while any(os.path.lexists(f"{path}{ext}") for ext in (".png", ".json")):
+                path = driven.out / f"{name}-{suffix}"
+                suffix += 1
+            reply = driven.send({"action": "capture", "path": str(path)})
+            if not reply.get("ok"):
+                return self.reply(reply)
+            png = Path(reply["png"]).read_bytes()
+            capture = json.loads(Path(reply["json"]).read_text())
+            capture["files"] = {"png": reply["png"], "json": reply["json"]}
+            if requested_name:
+                with self.lock:
+                    driven.named_captures[name] = (self.expect_snapshot(capture), capture["files"])
         return {"content": [
             {"type": "image", "data": base64.b64encode(png).decode("ascii"), "mimeType": "image/png"},
             {"type": "text", "text": json.dumps(capture)},
         ], "isError": False}
+
+    @staticmethod
+    def expect_snapshot(capture):
+        return {**capture["editor"], "windows": capture["windows"]}
+
+    def tool_expect(self, arguments):
+        driven = self.instance(arguments)
+        that = arguments.get("that")
+        if not isinstance(that, str) or not that:
+            raise ToolError("expect: give a field name or staysBehind")
+        if that == "staysBehind":
+            if any(key in arguments for key in ("capture", "value", "baseline", "op", "plus")):
+                raise ToolError("expect: staysBehind checks live placement and takes no comparison arguments")
+            report = driven.send({"action": "placement"})
+            if not report.get("ok"):
+                return self.reply(report)
+            problem = stays_behind(report)
+            outcome = {"actual": problem is None, "expected": True}
+            if problem:
+                outcome["problem"] = problem
+            evidence = {"placement": report}
+        else:
+            name = arguments.get("capture")
+            if "capture" in arguments and (not isinstance(name, str) or not name):
+                raise ToolError("expect: capture must be the name of an earlier full capture")
+            baseline = arguments.get("baseline")
+            if "baseline" in arguments and (not isinstance(baseline, str) or not baseline):
+                raise ToolError("expect: baseline must be the name of an earlier full capture")
+            if ("value" in arguments) == (baseline is not None):
+                raise ToolError("expect: give value or baseline, not both")
+            snapshots = {}
+            files = {}
+            with self.lock:
+                for entry in (name, baseline):
+                    if entry is None or entry in snapshots:
+                        continue
+                    if entry not in driven.named_captures:
+                        raise ToolError(f"expect: no capture named {entry!r} in this instance; make a named full capture first")
+                    snapshots[entry], files[entry] = driven.named_captures[entry]
+            if name is None:
+                capture = driven.send({"action": "captureSummary"})
+                if not capture.get("ok"):
+                    return self.reply(capture)
+                snapshots[None] = self.expect_snapshot(capture)
+            reference = (baseline, that) if baseline is not None else None
+            outcome = compare_capture_values({**arguments, "capture": name}, snapshots, reference)
+            if "actual" not in outcome:
+                raise ToolError(f"expect: {outcome['problem']}")
+            evidence = {"frameSeq": snapshots[name].get("frameSeq")}
+            if name is not None:
+                evidence["capture"] = {"name": name, **files[name]}
+            if baseline is not None:
+                evidence["baseline"] = {"name": baseline, "frameSeq": snapshots[baseline].get("frameSeq"), **files[baseline]}
+        verdict = {"ok": True, "passed": "problem" not in outcome, "that": that, **outcome, "evidence": evidence}
+        return self.reply(verdict)
 
     # Helpers
 
@@ -1229,7 +1330,7 @@ def install_exit_signals():
 
 
 def serve_mcp(args):
-    out = (args.out or ROOT / "tmp" / "drive" / f"mcp-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
+    out = (args.out or ROOT / "tmp" / "drive").resolve()
     server = McpServer(out, args.timeout, build_first=not args.no_build)
 
     install_exit_signals()
@@ -1252,7 +1353,7 @@ def main(argv):
     run.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
     mcp = commands.add_parser("mcp", help="serve the Model Context Protocol on stdio, for agents to drive instances live")
     mcp.add_argument("--out", type=Path, default=None,
-                     help="folder for each instance's captures and logs (default tmp/drive/mcp-<time>-<pid>)")
+                     help="parent for each server's private captures and logs directory (default tmp/drive)")
     mcp.add_argument("--no-build", action="store_true", help="use each checkout's existing debug app and BEAM build instead of building it at every launch")
     mcp.add_argument("--timeout", type=float, default=120, help="seconds an instance may take to show its first frame")
     args = parser.parse_args(argv)
