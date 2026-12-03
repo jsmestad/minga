@@ -205,7 +205,8 @@ defmodule Minga.Buffer.UndoHistory do
             step_ticks: %{},
             merges: %{},
             absorbed_steps: %{},
-            inline_merged: []
+            inline_merged: [],
+            creations: %{}
 
   @opaque t :: %__MODULE__{
             provenance: Provenance.t(),
@@ -240,7 +241,8 @@ defmodule Minga.Buffer.UndoHistory do
             step_ticks: %{Provenance.group_id() => Entry.tick()},
             merges: %{Provenance.group_id() => MapSet.t(Provenance.group_id())},
             absorbed_steps: absorbed_steps(),
-            inline_merged: [{minga_group(), minga_group()}]
+            inline_merged: [{minga_group(), minga_group()}],
+            creations: %{minga_group() => true}
           }
 
   @doc """
@@ -373,6 +375,7 @@ defmodule Minga.Buffer.UndoHistory do
         saved_origins:
           Map.new(history.saved_origins, fn {id, origins} -> {id, MapSet.to_list(origins)} end),
         kept_review: Ledger.snapshot(history.kept_review),
+        creations: pending_creations(history),
         provenance: Provenance.snapshot(provenance)
       }
     })
@@ -493,7 +496,8 @@ defmodule Minga.Buffer.UndoHistory do
       }
 
       restored = Enum.reduce(steps, restored, fn {id, key}, acc -> add_pending(acc, id, key) end)
-      {:ok, add_pending_groups(restored, untasked)}
+      restored = add_pending_groups(restored, untasked)
+      {:ok, restore_creations(restored, Map.get(snapshot, :creations, []))}
     else
       {:error, _reason} -> {:error, :invalid_history}
     end
@@ -1310,6 +1314,86 @@ defmodule Minga.Buffer.UndoHistory do
 
   def next_reject(%__MODULE__{task_ticks: ticks}),
     do: ticks |> Enum.max_by(&elem(&1, 1)) |> elem(0)
+
+  @doc """
+  Reverts, like `undo_agent_session/3`, every step of `task` that can be reverted exactly, together with any newer task that rewrote its text, whether or not `task` edited this buffer most recently.
+
+  `SPC a u` uses it in every file the task edited, so one task is rejected in each of them. Returns `:empty` when the task has no steps left here.
+  """
+  @spec undo_agent_task(t(), task(), Document.t()) ::
+          {:ok, Restore.t(), t(), reject_summary()}
+          | :empty
+          | {:blocked, {:overlaps, :you}, task(), hold()}
+          | {:error, UndoPatch.apply_error()}
+  def undo_agent_task(%__MODULE__{} = history, task, %Document{} = document) do
+    if is_map_key(history.task_ticks, task),
+      do: history |> reject_steps(task, document, %{}) |> elem(0),
+      else: :empty
+  end
+
+  @doc "The tasks whose changes a prepared review target covers, each once."
+  @spec review_target_tasks(review_target()) :: [task()]
+  def review_target_tasks({_revision, units}) when is_list(units),
+    do: units |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+  @doc """
+  Records that Minga's newest step created the file this history describes, so a reject of that step can delete the file again (ADR-0012, decision 6).
+  """
+  @spec mark_created(t()) :: t()
+  def mark_created(%__MODULE__{pending_groups: pending} = history) when map_size(pending) == 0,
+    do: history
+
+  def mark_created(%__MODULE__{pending_groups: pending, creations: creations} = history) do
+    {_group, key} = Enum.max_by(pending, &elem(&1, 0))
+    %{history | creations: Map.put(creations, key, true)}
+  end
+
+  @doc "True when the step that created the file was pending in `before` and is not in `later`: a reject took it out."
+  @spec creation_reverted?(t(), t()) :: boolean()
+  def creation_reverted?(%__MODULE__{creations: creations} = before, %__MODULE__{} = later) do
+    pending_before = pending_keys(before)
+    pending_after = pending_keys(later)
+
+    Enum.any?(creations, fn {key, true} ->
+      MapSet.member?(pending_before, key) and not MapSet.member?(pending_after, key)
+    end)
+  end
+
+  @doc """
+  The byte offset where step `key`'s text starts now, or `nil` when the step has no text left in this buffer.
+
+  A refused reject names the line of the later step that holds it.
+  """
+  @spec step_offset(t(), minga_group()) :: non_neg_integer() | nil
+  def step_offset(%__MODULE__{} = history, key) do
+    history.groups_by_step
+    |> Map.get(key, MapSet.new())
+    |> Enum.flat_map(&Provenance.regions(history.provenance, &1))
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.min(fn -> nil end)
+  end
+
+  @spec pending_keys(t()) :: MapSet.t(minga_group())
+  defp pending_keys(%__MODULE__{pending_groups: pending}), do: MapSet.new(Map.values(pending))
+
+  # Only a step still under review can be rejected, so only those creations are kept in the record.
+  @spec pending_creations(t()) :: [minga_group()]
+  defp pending_creations(%__MODULE__{creations: creations} = history) do
+    pending = pending_keys(history)
+    for {key, true} <- creations, MapSet.member?(pending, key), do: key
+  end
+
+  @spec restore_creations(t(), term()) :: t()
+  defp restore_creations(history, keys) when is_list(keys) do
+    pending = pending_keys(history)
+
+    %{
+      history
+      | creations: for(key <- keys, MapSet.member?(pending, key), into: %{}, do: {key, true})
+    }
+  end
+
+  defp restore_creations(history, _invalid), do: history
 
   @spec reject_steps(t(), task(), Document.t(), RejectSelection.exclusions()) ::
           {{:ok, Restore.t(), t(), reject_summary()}

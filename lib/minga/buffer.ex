@@ -798,6 +798,18 @@ defmodule Minga.Buffer do
           | {:error, BufferProcess.history_error()}
   defdelegate undo_agent_session(server), to: BufferProcess
 
+  @doc "Reverts `task`'s remaining steps in this buffer and, in a clean file buffer, writes the file. See `Minga.Buffer.Process.undo_agent_session/2`."
+  @spec undo_agent_session(t(), Minga.Buffer.UndoHistory.task()) ::
+          {:ok, non_neg_integer()}
+          | :empty
+          | Minga.Buffer.UndoHistory.blocked()
+          | {:error, term()}
+  defdelegate undo_agent_session(server, task), to: BufferProcess
+
+  @doc "The Minga tasks a prepared review target covers. See `Minga.Buffer.Process.review_target_tasks/1`."
+  @spec review_target_tasks(BufferProcess.review_target()) :: [Minga.Buffer.Author.id()]
+  defdelegate review_target_tasks(target), to: BufferProcess
+
   @doc "Prepare an exact review decision for the selected whole pending units in this buffer."
   @spec prepare_review(t(), BufferProcess.review_selection()) ::
           {:ok, BufferProcess.review_target(), Minga.Buffer.UndoHistory.review_scope(),

@@ -624,7 +624,11 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :save, @file_io_call_timeout)
   end
 
-  @doc "Saves the buffer content to the associated file only when the version matches."
+  @doc """
+  Saves the buffer content to the associated file only when the version matches.
+
+  Option `:drop_minga_waits`, a list of task ids, first drops those tasks' Minga edits waiting for this save, in the same call, as `drop_minga_waits/2` does. A reject that saves first passes it (ADR-0012, decision 6).
+  """
   @spec save_if_version(GenServer.server(), non_neg_integer(), keyword()) ::
           :ok | {:error, term()}
   def save_if_version(server, expected_version, opts \\ [])
@@ -1578,6 +1582,26 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :undo_agent_session)
   end
 
+  @doc """
+  Reverts every remaining step of `task` in this buffer the way `undo_agent_session/1` reverts the latest task, whichever task edited the buffer last. `SPC a u` calls it in each file the task edited.
+
+  In a file buffer with nothing unsaved, the reverted text is written to the file in the same order as a Minga edit (ADR-0012, decisions 6 and 7), and so is every other reject. Returns `:empty` when the task has nothing left here.
+  """
+  @spec undo_agent_session(GenServer.server(), UndoHistory.task()) ::
+          {:ok, non_neg_integer()}
+          | :empty
+          | UndoHistory.blocked()
+          | {:error, history_error() | term()}
+  def undo_agent_session(server, {:minga, _task} = task) do
+    GenServer.call(server, {:undo_agent_session, task}, :infinity)
+  end
+
+  @doc "The Minga tasks whose changes a prepared review target covers. Rejecting them drops those tasks' parked edits first."
+  @spec review_target_tasks(review_target()) :: [Author.id()]
+  def review_target_tasks({_owner, target}) do
+    for {:minga, id} when is_binary(id) <- UndoHistory.review_target_tasks(target), do: id
+  end
+
   @doc "Names the selected scope and exact unit count, and returns one single-buffer decision target."
   @spec prepare_review(GenServer.server(), review_selection()) ::
           {:ok, review_target(), UndoHistory.review_scope(), pos_integer()}
@@ -2468,6 +2492,10 @@ defmodule Minga.Buffer.Process do
   def handle_call(:save, _from, state), do: save_current_reply(state)
 
   def handle_call({:save_if_version, expected_version, opts}, _from, state) do
+    # A reject that saves first drops the task's parked edits in the same call, so none can park in between and
+    # land through this save (ADR-0012, decision 6).
+    state = Enum.reduce(Keyword.get(opts, :drop_minga_waits, []), state, &drop_task_waits/2)
+
     if BufState.version(state) == expected_version do
       case apply_save_transforms(state, opts) do
         {:ok, state} -> save_current_reply(state)
@@ -3291,45 +3319,12 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:undo_agent_session, _from, state) do
     state = with_history_in_step(state)
+    reject_to_disk(state, &undo_agent(&1, :latest), &install_agent_undo/4)
+  end
 
-    case guarded(
-           state,
-           &UndoHistory.undo_agent_session(&1, BufState.version(state), state.document)
-         ) do
-      {:history_reset, history} ->
-        {:reply, {:error, :history_reset}, %{state | undo_history: history}}
-
-      :empty ->
-        {:reply, :empty, state}
-
-      {:error, reason} = error ->
-        log_history_failure(:undo_agent_session, reason)
-        {:reply, error, state}
-
-      {:blocked, overlap, task, {kind, offset}} ->
-        {line, _column} = Position.from_point(state.document, offset)
-
-        if Provenance.faulted?(UndoHistory.provenance(state.undo_history)) do
-          Minga.Log.error(
-            :editor,
-            "Buffer history: a replacement record in #{display_name_from_state(state)} is inconsistent; " <>
-              "SPC a u refuses instead of guessing"
-          )
-        end
-
-        log_to_messages(
-          state,
-          "Reverted 0 steps of #{task_label(task)} in #{display_name_from_state(state)}: " <>
-            hold_advice(kind, line, "them"),
-          :warning
-        )
-
-        {:reply, {:blocked, overlap}, state}
-
-      {:ok, restore, undo_history, summary} ->
-        log_reverted_steps(state, restore.document, summary)
-        {:reply, {:ok, summary.reverted}, install_restore(state, restore, undo_history)}
-    end
+  def handle_call({:undo_agent_session, task}, _from, state) do
+    state = with_history_in_step(state)
+    reject_to_disk(state, &undo_agent(&1, task), &install_agent_undo/4)
   end
 
   def handle_call({:prepare_review, selection, detail}, _from, state) do
@@ -3366,13 +3361,7 @@ defmodule Minga.Buffer.Process do
 
   def handle_call({:decide_review, {owner, target}, reject}, _from, state)
       when owner == self() and reject in [:reject, :reject_preserving_cursor] do
-    case run_review(state, reject, target) do
-      {:ok, restore, history, receipts} ->
-        finish_review_restore(state, restore, history, {:ok, receipts})
-
-      refusal ->
-        {:reply, refusal, state}
-    end
+    reject_to_disk(state, &reject_review(&1, reject, target), &install_review_reject/4)
   end
 
   def handle_call({:decide_review, _target, _decision}, _from, state),
@@ -3938,6 +3927,13 @@ defmodule Minga.Buffer.Process do
 
   # ── Minga's edits that wait for your save (ADR-0012, decisions 4 and 5) ──
 
+  @spec drop_task_waits(Author.id(), state()) :: state()
+  defp drop_task_waits(task_id, state) when is_binary(task_id) do
+    {dropped, parked} = MingaWaits.drop_task(state.minga_waits, task_id)
+    Enum.each(dropped, &answer_minga_wait(&1, {:error, :stopped_while_waiting}))
+    %{state | minga_waits: parked}
+  end
+
   # Runs after a save, a reload or an auto-save tick. Retries only once nothing of yours is unsaved.
   @spec retry_minga_waits(state()) :: state()
   defp retry_minga_waits(state) do
@@ -4146,10 +4142,18 @@ defmodule Minga.Buffer.Process do
       [_ | _] ->
         state
         |> record_replacement(document, source, patches, :direct, geometry)
+        |> mark_created(operation)
         |> BufState.mark_dirty()
         |> Map.put(:decorations, Decorations.new())
     end
   end
+
+  # A reject of the step that created the file deletes it again when nothing is left in it (ADR-0012, decision 6).
+  @spec mark_created(state(), disk_operation()) :: state()
+  defp mark_created(state, :create),
+    do: %{state | undo_history: UndoHistory.mark_created(state.undo_history)}
+
+  defp mark_created(state, _replace_or_delete), do: state
 
   # Creating or deleting an empty file changes no text, but it is still Minga's step to review and reject.
   # One empty patch records it as one Minga undo entry with no bytes.
@@ -4254,6 +4258,204 @@ defmodule Minga.Buffer.Process do
   end
 
   defp settle_record(state, :checkpoint, content), do: checkpoint_saved(state, content)
+
+  # ── Rejects restore the file (ADR-0012, decision 6) ──
+
+  @typep reject_outcome ::
+           {:ok, Restore.t(), UndoHistory.t(), term(), (state() -> :ok)}
+           | {:refused, term(), state()}
+  @typep reject_install :: (state(), Restore.t(), UndoHistory.t(), term() ->
+                              {:reply, term(), state()})
+
+  # A reject in a clean file buffer writes the file in the same order as a Minga edit (decision 7): the disk check,
+  # reloading as a history edit when the file changed outside Minga, then the whole next state, the pending
+  # checkpoint, the atomic write and its promotion. A buffer with unsaved edits of yours only changes its text, as
+  # before, so a reject never writes your unsaved text: the editor saves first.
+  @spec reject_to_disk(state(), (state() -> reject_outcome()), reject_install()) ::
+          {:reply, term(), state()}
+  defp reject_to_disk(state, compute, install) do
+    if writes_rejects?(state) do
+      with {:ok, ready} <- disk_ready(state),
+           {:ok, restore, history, reply, done} <- compute.(ready) do
+        write_reject(ready, {restore, history}, reply, done)
+      else
+        {:refused, reply, refused} -> {:reply, reply, refused}
+      end
+    else
+      case compute.(state) do
+        {:ok, restore, history, reply, done} ->
+          {:reply, _reply, next} = result = install.(state, restore, history, reply)
+          done.(next)
+          result
+
+        {:refused, reply, refused} ->
+          {:reply, reply, refused}
+      end
+    end
+  end
+
+  @spec writes_rejects?(state()) :: boolean()
+  defp writes_rejects?(%{buffer_type: :file, file_path: path, read_only: false} = state)
+       when is_binary(path),
+       do: not BufState.dirty?(state) and not state.swap.held_for_recovery
+
+  defp writes_rejects?(_state), do: false
+
+  # The file changed outside Minga: the buffer takes it as a history edit first, so the reject starts from the text
+  # on disk. The reload stays even when the reject is then refused.
+  @spec disk_ready(state()) :: {:ok, state()} | {:refused, {:error, term()}, state()}
+  defp disk_ready(state) do
+    with {:changed, disk} <- disk_state(state),
+         {:ok, text} <- reloadable(disk) do
+      {:ok, reload_text(state, text)}
+    else
+      :same -> {:ok, state}
+      {:error, _reason} = error -> {:refused, error, state}
+    end
+  end
+
+  @spec write_reject(state(), {Restore.t(), UndoHistory.t()}, term(), (state() -> :ok)) ::
+          {:reply, term(), state()}
+  defp write_reject(state, {restore, history}, reply, done) do
+    base = revoke_swap_writes(state)
+    staged = restore_candidate(base, restore, history)
+    content = Document.content(staged.document)
+    operation = reject_disk_operation(base, staged, content)
+
+    case write_minga_file(staged, base, {content, operation}, restore.source) do
+      {:ok, next} ->
+        broadcast_buffer_saved(next, next.file_path)
+        publish_review_changed(next)
+        done.(next)
+        {:reply, reply, next}
+
+      {:error, reason, previous} ->
+        {:reply, {:error, reason}, previous}
+    end
+  end
+
+  # A rejected deletion writes the file back; a rejected creation deletes it, but only when nothing is left in it.
+  @spec reject_disk_operation(state(), state(), binary()) :: disk_operation()
+  defp reject_disk_operation(base, staged, content) do
+    cond do
+      BufState.file_hash(base) == nil ->
+        :create
+
+      content == "" and UndoHistory.creation_reverted?(base.undo_history, staged.undo_history) ->
+        :delete
+
+      true ->
+        :replace
+    end
+  end
+
+  @spec reject_review(state(), :reject | :reject_preserving_cursor, review_target_input()) ::
+          reject_outcome()
+  defp reject_review(state, reject, target) do
+    case run_review(state, reject, target) do
+      {:ok, restore, history, receipts} ->
+        {:ok, restore, history, {:ok, receipts}, fn _next -> :ok end}
+
+      {:blocked, {:overlaps, key}} = blocked when key != :you ->
+        log_reject_overlap(state, target, key)
+        {:refused, blocked, state}
+
+      refusal ->
+        {:refused, refusal, state}
+    end
+  end
+
+  @spec install_review_reject(state(), Restore.t(), UndoHistory.t(), term()) ::
+          {:reply, term(), state()}
+  defp install_review_reject(state, restore, history, reply),
+    do: finish_review_restore(state, restore, history, reply)
+
+  # "Cannot reject <task> in <path>: <later task> rewrote its text at line <n>. Reject <later task> first."
+  @spec log_reject_overlap(state(), review_target_input(), UndoHistory.minga_group()) :: :ok
+  defp log_reject_overlap(state, {:rejected, _id}, key), do: log_reject_overlap(state, nil, key)
+
+  defp log_reject_overlap(state, target, key) do
+    rejected =
+      case target && UndoHistory.review_target_tasks(target) do
+        [task] -> task_label(task)
+        _several -> "the selected Minga tasks"
+      end
+
+    later = task_label(minga_group_task(key))
+
+    at_line =
+      case UndoHistory.step_offset(state.undo_history, key) do
+        nil -> ""
+        offset -> " at line #{elem(Position.from_point(state.document, offset), 0) + 1}"
+      end
+
+    log_to_messages(
+      state,
+      "Cannot reject #{rejected} in #{display_name_from_state(state)}: #{later} rewrote its text#{at_line}. " <>
+        "Reject #{later} first.",
+      :warning
+    )
+  end
+
+  @spec minga_group_task(UndoHistory.minga_group()) :: UndoHistory.task()
+  defp minga_group_task({:untasked, _sequence}), do: {:minga, :untasked}
+  defp minga_group_task(key), do: Author.author(key)
+
+  # `SPC a u`: the task that edited most recently (`:latest`), or a named one in every file it edited.
+  @spec undo_agent(state(), :latest | UndoHistory.task() | nil) :: reject_outcome()
+  defp undo_agent(state, task) do
+    operation =
+      case task do
+        :latest -> &UndoHistory.undo_agent_session(&1, BufState.version(state), state.document)
+        nil -> fn _history -> :empty end
+        task -> &UndoHistory.undo_agent_task(&1, task, state.document)
+      end
+
+    case guarded(state, operation) do
+      {:history_reset, history} ->
+        {:refused, {:error, :history_reset}, %{state | undo_history: history}}
+
+      :empty ->
+        {:refused, :empty, state}
+
+      {:error, reason} = error ->
+        log_history_failure(:undo_agent_session, reason)
+        {:refused, error, state}
+
+      {:blocked, overlap, task, {kind, offset}} ->
+        log_held_task(state, task, {kind, offset})
+        {:refused, {:blocked, overlap}, state}
+
+      {:ok, restore, undo_history, summary} ->
+        {:ok, restore, undo_history, {:ok, summary.reverted},
+         &log_reverted_steps(&1, restore.document, summary)}
+    end
+  end
+
+  @spec install_agent_undo(state(), Restore.t(), UndoHistory.t(), term()) ::
+          {:reply, term(), state()}
+  defp install_agent_undo(state, restore, history, reply),
+    do: {:reply, reply, install_restore(state, restore, history)}
+
+  @spec log_held_task(state(), UndoHistory.task(), UndoHistory.hold()) :: :ok
+  defp log_held_task(state, task, {kind, offset}) do
+    {line, _column} = Position.from_point(state.document, offset)
+
+    if Provenance.faulted?(UndoHistory.provenance(state.undo_history)) do
+      Minga.Log.error(
+        :editor,
+        "Buffer history: a replacement record in #{display_name_from_state(state)} is inconsistent; " <>
+          "SPC a u refuses instead of guessing"
+      )
+    end
+
+    log_to_messages(
+      state,
+      "Reverted 0 steps of #{task_label(task)} in #{display_name_from_state(state)}: " <>
+        hold_advice(kind, line, "them"),
+      :warning
+    )
+  end
 
   # ── Deferred broadcasts (avoid deadlock in handle_call) ──
 
@@ -4579,7 +4781,15 @@ defmodule Minga.Buffer.Process do
   defp closable_minga_buffer?(state) do
     Leases.unheld_minga_buffer?(state.leases) and not BufState.dirty?(state) and
       MingaWaits.empty?(state.minga_waits) and state.swap.active == nil and
-      state.swap.pending == nil and state.swap.timer == nil
+      state.swap.pending == nil and state.swap.timer == nil and not unkept_deletion?(state)
+  end
+
+  # A file Minga deleted is held only by this buffer's history until the deletion is kept or rejected. Without a
+  # review record to keep that text (no session store), the buffer stays open until then (ADR-0012, decision 6).
+  @spec unkept_deletion?(state()) :: boolean()
+  defp unkept_deletion?(state) do
+    BufState.file_hash(state) == nil and UndoHistory.unreviewed?(state.undo_history) and
+      not review_swap?(state)
   end
 
   # Minga's write already committed the checkpoint; writing it once more proves it is on disk before the buffer goes.
@@ -6219,7 +6429,7 @@ defmodule Minga.Buffer.Process do
       nil ->
         log_to_messages(
           state,
-          "Reverted #{task_label(summary.task)}#{with_others} in this buffer (#{summary.reverted} step(s))",
+          "Reverted #{task_label(summary.task)}#{with_others} in #{name} (#{summary.reverted} step(s))",
           :info
         )
 
