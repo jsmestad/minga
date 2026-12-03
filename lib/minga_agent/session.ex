@@ -66,7 +66,8 @@ defmodule MingaAgent.Session do
   alias MingaAgent.Session.ModelSwitch
   alias MingaAgent.Session.FileChange
   alias MingaAgent.Session.LiveEffects
-  alias Minga.Buffer.FileMutation.Admission, as: EffectAdmission
+  alias Minga.Buffer.EffectAdmission
+  alias Minga.Buffer.FileMutation.Admission
   alias MingaAgent.Session.Outcome
   alias MingaAgent.Session.Prefix
   alias MingaAgent.Session.PrefixStore
@@ -448,8 +449,8 @@ defmodule MingaAgent.Session do
   end
 
   @doc "Issues an admission that only the effect's owner can claim, while this invocation is live."
-  @spec register_live_effect(GenServer.server(), Invocation.t(), pid(), EffectAdmission.effect()) ::
-          {:ok, EffectAdmission.t()} | {:error, :stale_invocation}
+  @spec register_live_effect(GenServer.server(), Invocation.t(), pid(), Admission.effect()) ::
+          {:ok, Admission.t()} | {:error, :stale_invocation}
   def register_live_effect(session, %Invocation{} = invocation, owner, effect) do
     GenServer.call(session, {:register_live_effect, invocation, owner, effect}, :infinity)
   end

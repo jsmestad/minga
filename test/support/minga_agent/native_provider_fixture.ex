@@ -4,7 +4,7 @@ defmodule MingaAgent.Test.NativeProviderFixture do
   import ExUnit.Assertions
   import ExUnit.Callbacks
 
-  alias Minga.Buffer.FileMutation.Admission
+  alias Minga.Buffer.EffectAdmission
   alias MingaAgent.ArtifactQuota
   alias MingaAgent.ArtifactStore
   alias MingaAgent.Config, as: AgentConfig
@@ -234,7 +234,7 @@ defmodule MingaAgent.Test.NativeProviderFixture do
         provider_subscriber_loop(owner, owner_ref, store)
 
       {:"$gen_call", from, {:register_live_effect, invocation, effect_owner, effect}} ->
-        admission = Admission.new(self(), invocation.call_id, effect_owner, effect)
+        admission = EffectAdmission.new(self(), invocation.call_id, effect_owner, effect)
         GenServer.reply(from, {:ok, admission})
         provider_subscriber_loop(owner, owner_ref, store)
 

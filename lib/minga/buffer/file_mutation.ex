@@ -114,7 +114,7 @@ defmodule Minga.Buffer.FileMutation do
            prepare_ranges(replacements, content, size, 0, [], []) do
       suffix = binary_part(content, end_byte, size - end_byte)
 
-      {:ok, [suffix | chunks] |> Enum.reverse() |> IO.iodata_to_binary(),
+      {:ok, [suffix | chunks] |> Enum.reverse() |> :erlang.iolist_to_binary(),
        {:positioned, Enum.reverse(splices)}}
     end
   end

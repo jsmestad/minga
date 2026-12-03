@@ -3,6 +3,7 @@ defmodule MingaAgent.Tools.WorkspaceEditApplierTest do
 
   alias Minga.Buffer
   alias Minga.Buffer.EditSource
+  alias Minga.Buffer.EffectAdmission
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.FileMutation
   alias Minga.LSP.Client.OpenDocument
@@ -283,8 +284,8 @@ defmodule MingaAgent.Tools.WorkspaceEditApplierTest do
   test "a sealed admission cannot write a clean buffer", %{root: root, context: context} do
     path = write!(Path.join(root, "fenced.ex"))
     buffer = start_supervised!({BufferProcess, file_path: path})
-    admission = FileMutation.Admission.new(self(), "stopped", buffer, {:file, "fenced.ex"})
-    assert :not_claimed = FileMutation.Admission.seal(admission)
+    admission = EffectAdmission.new(self(), "stopped", buffer, {:file, "fenced.ex"})
+    assert :not_claimed = EffectAdmission.seal(admission)
 
     expected = FileMutation.revision("old_name\n", nil, {:project_view, path})
 
@@ -322,8 +323,7 @@ defmodule MingaAgent.Tools.WorkspaceEditApplierTest do
                admission: fn ^buffer ->
                  File.rename!(replacement, path)
 
-                 {:ok,
-                  FileMutation.Admission.new(self(), "planned", buffer, {:file, "planned.ex"})}
+                 {:ok, EffectAdmission.new(self(), "planned", buffer, {:file, "planned.ex"})}
                end
              )
 

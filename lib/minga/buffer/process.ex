@@ -44,6 +44,7 @@ defmodule Minga.Buffer.Process do
     UndoPatch
   }
 
+  alias Minga.Buffer.EffectAdmission
   alias Minga.Buffer.FileMutation.Admission
 
   alias Minga.Buffer.Author
@@ -477,7 +478,7 @@ defmodule Minga.Buffer.Process do
     :exit, reason ->
       Process.demonitor(reply_to, [:flush])
 
-      if Admission.claimed?(admission),
+      if EffectAdmission.claimed?(admission),
         do: {:error, :write_outcome_unconfirmed},
         else: exit(reason)
   end
@@ -492,7 +493,7 @@ defmodule Minga.Buffer.Process do
         reply
 
       {:DOWN, ^reply_to, :process, _buffer, _reason} ->
-        if Admission.claimed?(admission),
+        if EffectAdmission.claimed?(admission),
           do: {:error, :write_outcome_unconfirmed},
           else: {:error, :buffer_stopped}
     end
@@ -4162,7 +4163,7 @@ defmodule Minga.Buffer.Process do
         {{:ok, receipt}, state}
 
       disk_edit ->
-        case Admission.claim(admission) do
+        case EffectAdmission.claim(admission) do
           :ok ->
             state
             |> write_admitted_minga_edit(target, disk_edit, source, geometry)
@@ -4182,7 +4183,7 @@ defmodule Minga.Buffer.Process do
           FileMutation.Receipt.t()
         ) :: {minga_reply(), state()}
   defp report_minga_write({:ok, next}, {entry, backing}, source, admission, receipt) do
-    Admission.settled(admission, :written)
+    EffectAdmission.settled(admission, :written)
 
     if entry == backing, do: broadcast_buffer_saved(next, next.file_path, written_by(source))
 
@@ -4190,7 +4191,7 @@ defmodule Minga.Buffer.Process do
   end
 
   defp report_minga_write({:error, reason, previous}, _target, _source, admission, _receipt) do
-    Admission.settled(admission, {:error, reason})
+    EffectAdmission.settled(admission, {:error, reason})
     {{:error, reason}, previous}
   end
 

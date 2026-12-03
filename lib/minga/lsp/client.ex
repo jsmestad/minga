@@ -45,8 +45,9 @@ defmodule Minga.LSP.Client do
 
   use GenServer, restart: :transient
 
+  alias Minga.Buffer.EffectAdmission
+  alias Minga.Buffer.FileMutation.Admission
   alias Minga.Buffer.TextSnapshot
-  alias Minga.Buffer.FileMutation.Admission, as: EffectAdmission
   alias Minga.Config
   alias Minga.Diagnostics
   alias Minga.Diagnostics.Diagnostic
@@ -397,9 +398,9 @@ defmodule Minga.LSP.Client do
   end
 
   @doc "Sends a mutating command only if the client claims its live admission before Stop."
-  @spec execute_admitted_command(GenServer.server(), map(), EffectAdmission.t(), timeout()) ::
+  @spec execute_admitted_command(GenServer.server(), map(), Admission.t(), timeout()) ::
           {:ok, term()} | {:error, term()}
-  def execute_admitted_command(server, params, %EffectAdmission{} = admission, timeout) do
+  def execute_admitted_command(server, params, %Admission{} = admission, timeout) do
     ref = make_ref()
     GenServer.cast(server, {:execute_admitted_command, params, self(), ref, admission})
     await_response(ref, timeout)

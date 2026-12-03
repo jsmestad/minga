@@ -236,7 +236,6 @@ graph TD
     BUFSUP --> B3["Buffer: schema.ex"]
     BUFSUP --> GB1["Git.Buffer: main.ex"]
     BUFSUP --> GB2["Git.Buffer: router.ex"]
-    BUFSUP --> BF1["Buffer.Fork: main.ex<br/><i>(agent session A)</i>"]
 
     style BUFSUP fill:#1a5276,stroke:#154360,color:#fff
     style B1 fill:#2471a3,stroke:#1a5276,color:#fff
@@ -244,10 +243,9 @@ graph TD
     style B3 fill:#2471a3,stroke:#1a5276,color:#fff
     style GB1 fill:#2471a3,stroke:#1a5276,color:#fff
     style GB2 fill:#2471a3,stroke:#1a5276,color:#fff
-    style BF1 fill:#2471a3,stroke:#1a5276,color:#fff,stroke-dasharray: 5 5
 ```
 
-> **Note:** `Buffer.Fork` processes (dashed border) are created on demand when an agent session reads or edits an open file. The fork holds an independent copy; the user keeps editing the parent. On session completion, the parent owner merges and installs changes in one callback. See [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md#atomic-file-edits) for revision checks and deletion publication.
+Minga's file tools use the same buffer owner as the editor. The owner checks the [live file revision](BUFFER-AWARE-AGENTS.md#how-a-write-stays-safe), waits for the user to save if needed, and records the attribution of a successful write.
 
 ### Services tier
 

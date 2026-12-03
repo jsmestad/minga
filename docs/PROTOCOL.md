@@ -1329,9 +1329,3 @@ Total size: 11 + (40 + text_len) per edit.
 Semantic-capable frontends receive additional structured data opcodes for chrome elements like file trees, status bars, and popups. These opcodes start at 0x70. Many opcode and module names still use `GUI` because the Swift frontend was the first semantic client; treat that as historical naming. The product contract is Semantic UI for every capable frontend, including terminal clients. Capability negotiation decides whether a frontend receives and renders these models.
 
 See [GUI_PROTOCOL.md](GUI_PROTOCOL.md) for the complete specification of Semantic UI opcodes, `gui_action` input events, theme color slots, and the behavioral contract for semantic frontends. The sectioned `gui_status_bar` opcode (`0x76`) includes identity flags (with safe mode), indent section `0x0A`, named modeline segments `0x0B`, selection `0x0C`, Editor-authored operation feedback `0x0F` and optional read-only Review controls `0x10`. Operation feedback is independent of ordinary status messages and uses generated kind/status values, not message punctuation. Independent Agent Help uses len32 opcode `0xAB`, including when Chat is hidden.
-
----
-
-## Future: Buffer Fork UI
-
-When [buffer forking](BUFFER-AWARE-AGENTS.md#phase-2-buffer-forking-with-three-way-merge) lands, the protocol may need new opcodes for fork-related UI elements: fork status indicators in the modeline, merge conflict region rendering, or a fork branch picker. These will be additive (new opcodes, no changes to existing ones). Each new opcode must declare its frontend consumers or intentional skips in the schema.

@@ -1,6 +1,7 @@
 defmodule MingaAgent.Session.LiveEffects do
   @moduledoc "The admitted effects and compact owner receipts of one live tool invocation."
 
+  alias Minga.Buffer.EffectAdmission
   alias Minga.Buffer.FileMutation.Admission
 
   @type t :: %__MODULE__{
@@ -50,7 +51,7 @@ defmodule MingaAgent.Session.LiveEffects do
   def seal(%__MODULE__{active: nil} = effects), do: effects
 
   def seal(%__MODULE__{active: %Admission{} = admission} = effects) do
-    case Admission.seal(admission) do
+    case EffectAdmission.seal(admission) do
       :claimed -> effects
       :not_claimed -> %{effects | active: nil}
     end

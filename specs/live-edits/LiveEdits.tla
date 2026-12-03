@@ -36,7 +36,7 @@
 (* ------------------+------------------------------+--------------------- *)
 (* TaskIssue         | 3, 12 multi-file order       | WorkspaceEditApplier.apply/4, Session.plan_workspace_edit/3 *)
 (* HEdit (park)      | 4, 5 the wait is a parked call | Minga.Buffer.Process.conditional_mutate/6 *)
-(* HEdit, TryEdit    | 5 match, 7 checks in one call | Buffer.Process.write_checked/5, FileMutation.Admission.claim/1 *)
+(* HEdit, TryEdit    | 5 match, 7 checks in one call | Buffer.Process.write_checked/5, Buffer.EffectAdmission.claim/1 *)
 (* StartWrite        | 7 pending checkpoint first  | Minga.Buffer.Process.write_pending_minga_record/2 *)
 (* PhaseStep         | 7 atomic file write, commit  | Minga.Buffer.Process.write_minga_file/4 *)
 (* RetryStep         | 5 retry in arrival order     | Minga.Buffer.Process.retry_minga_waits/1 *)
