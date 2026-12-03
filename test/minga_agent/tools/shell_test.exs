@@ -12,18 +12,13 @@ defmodule MingaAgent.Tools.ShellTest do
 
   @external_command_timeout_seconds 15
 
-  # Drains all shell chunks from the mailbox. Uses a short timeout since
-  # Shell.execute blocks until the command completes, so by the time we
-  # call this the chunks are already in the mailbox.
-  defp collect_shell_chunks(timeout \\ 50) do
-    collect_shell_chunks_acc([], timeout)
-  end
-
-  defp collect_shell_chunks_acc(acc, timeout) do
+  # Output callbacks run in the executing process. A return from Shell.execute
+  # (or Task.await for that invocation) means the callback messages have arrived.
+  defp collect_shell_chunks(chunks \\ []) do
     receive do
-      {:shell_chunk, chunk} -> collect_shell_chunks_acc([chunk | acc], timeout)
+      {:shell_chunk, chunk} -> collect_shell_chunks([chunk | chunks])
     after
-      timeout -> Enum.reverse(acc)
+      0 -> Enum.reverse(chunks)
     end
   end
 
@@ -338,11 +333,11 @@ defmodule MingaAgent.Tools.ShellTest do
       task =
         Task.async(fn ->
           Shell.execute(
-            "cat #{inspect(fifo)} >/dev/null && echo done",
+            "IFS= read -r line < silent-command-release && echo done",
             dir,
             @external_command_timeout_seconds,
             on_output: on_output,
-            running_indicator_ms: 250
+            running_indicator_ms: 100
           )
         end)
 
@@ -386,9 +381,12 @@ defmodule MingaAgent.Tools.ShellTest do
         :ok
       end
 
+      # The last code point crosses the 51,200-byte stream cap.
+      File.write!(Path.join(dir, "utf8.txt"), String.duplicate("€", 17_067))
+
       assert {:ok, _output} =
                Shell.execute(
-                 "elixir -e 'IO.write(String.duplicate(\"€\", 30000))'",
+                 "cat utf8.txt",
                  dir,
                  @external_command_timeout_seconds,
                  on_output: on_output

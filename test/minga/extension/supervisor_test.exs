@@ -64,7 +64,7 @@ defmodule Minga.Extension.SupervisorTest do
       assert {:ok, pid} =
                ExtSupervisor.start_extension(ctx.supervisor, ctx.registry, :valid_ext, entry)
 
-      assert Process.alive?(pid)
+      assert RuntimeSupervisor.local_child(runtime_supervisor(ctx, :valid_ext)) == {:ok, pid}
 
       {:ok, updated} = ExtRegistry.get(ctx.registry, :valid_ext)
       assert updated.status == :running
@@ -73,8 +73,8 @@ defmodule Minga.Extension.SupervisorTest do
     end
 
     test "returns the running pid instead of starting a duplicate child", ctx do
-      {path, cleanup} =
-        make_extension("AlreadyRunningExt", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.AlreadyRunningExt do
           use Minga.Extension
 
@@ -92,13 +92,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.AlreadyRunningExt)
-        :code.delete(Minga.TestExtensions.AlreadyRunningExt)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :already_running_ext, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :already_running_ext, module, [])
       {:ok, entry} = ExtRegistry.get(ctx.registry, :already_running_ext)
 
       assert {:ok, pid} =
@@ -122,8 +116,8 @@ defmodule Minga.Extension.SupervisorTest do
     end
 
     test "registry projection is repaired from the Instance rather than used as authority", ctx do
-      {path, cleanup} =
-        make_extension("StaleRegistryPidExt", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.StaleRegistryPidExt do
           use Minga.Extension
 
@@ -141,13 +135,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.StaleRegistryPidExt)
-        :code.delete(Minga.TestExtensions.StaleRegistryPidExt)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :stale_registry_pid_ext, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :stale_registry_pid_ext, module, [])
       {:ok, entry} = ExtRegistry.get(ctx.registry, :stale_registry_pid_ext)
 
       assert {:ok, pid} =
@@ -215,8 +203,8 @@ defmodule Minga.Extension.SupervisorTest do
     end
 
     test "records load_error when init returns error", ctx do
-      {path, cleanup} =
-        make_extension("FailInit", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.FailInit do
           use Minga.Extension
 
@@ -234,17 +222,13 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.FailInit)
-        :code.delete(Minga.TestExtensions.FailInit)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :fail_init, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :fail_init, module, [])
       {:ok, entry} = ExtRegistry.get(ctx.registry, :fail_init)
 
-      assert {:error, _} =
+      assert {:error, reason} =
                ExtSupervisor.start_extension(ctx.supervisor, ctx.registry, :fail_init, entry)
+
+      assert reason =~ ":something_wrong"
 
       {:ok, updated} = ExtRegistry.get(ctx.registry, :fail_init)
       assert updated.status == :load_error
@@ -560,8 +544,8 @@ defmodule Minga.Extension.SupervisorTest do
     end
 
     test "passes config to init/1", ctx do
-      {path, cleanup} =
-        make_extension("ConfigExt", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.ConfigExt do
           use Minga.Extension
 
@@ -585,13 +569,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.ConfigExt)
-        :code.delete(Minga.TestExtensions.ConfigExt)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :config_ext, path, greeting: "hello")
+      :ok = ExtRegistry.register_module(ctx.registry, :config_ext, module, greeting: "hello")
       {:ok, entry} = ExtRegistry.get(ctx.registry, :config_ext)
 
       assert {:ok, _pid} =
@@ -625,8 +603,8 @@ defmodule Minga.Extension.SupervisorTest do
     end
 
     test "stale stop request stops the current restarted replacement", ctx do
-      {path, cleanup} =
-        make_extension("StaleStop", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.StaleStop do
           use Minga.Extension
 
@@ -644,13 +622,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.StaleStop)
-        :code.delete(Minga.TestExtensions.StaleStop)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :stale_stop, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :stale_stop, module, [])
       {:ok, entry} = ExtRegistry.get(ctx.registry, :stale_stop)
 
       {:ok, old_pid} =
@@ -658,13 +630,18 @@ defmodule Minga.Extension.SupervisorTest do
 
       {:ok, stale_entry} = ExtRegistry.get(ctx.registry, :stale_stop)
 
+      Minga.Events.subscribe(:extension_agent_contributions_started)
       Process.exit(old_pid, :kill)
 
-      restarted_entry =
-        wait_until(fn ->
-          {:ok, current} = ExtRegistry.get(ctx.registry, :stale_stop)
-          if is_pid(current.pid) and current.pid != old_pid, do: current, else: nil
-        end)
+      assert_receive {:minga_event, :extension_agent_contributions_started,
+                      %{source: {:extension, :stale_stop}, module: ^module}},
+                     1_000
+
+      assert {:ok, %{status: :running, pid: replacement_pid}} =
+               ExtRegistry.get(ctx.registry, :stale_stop)
+
+      assert is_pid(replacement_pid) and replacement_pid != old_pid
+      monitor = Process.monitor(replacement_pid)
 
       assert :ok =
                ExtSupervisor.stop_extension(
@@ -677,12 +654,12 @@ defmodule Minga.Extension.SupervisorTest do
       {:ok, current_entry} = ExtRegistry.get(ctx.registry, :stale_stop)
       assert current_entry.status == :stopped
       assert current_entry.pid == nil
-      refute Process.alive?(restarted_entry.pid)
+      assert_receive {:DOWN, ^monitor, :process, ^replacement_pid, _reason}
     end
 
     test "stops a running extension while retaining its admitted module", ctx do
-      {path, cleanup} =
-        make_extension("StopMe", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.StopMe do
           use Minga.Extension
 
@@ -700,21 +677,15 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.StopMe)
-        :code.delete(Minga.TestExtensions.StopMe)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :stop_me, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :stop_me, module, [])
       {:ok, entry} = ExtRegistry.get(ctx.registry, :stop_me)
       {:ok, pid} = ExtSupervisor.start_extension(ctx.supervisor, ctx.registry, :stop_me, entry)
-      assert Process.alive?(pid)
+      monitor = Process.monitor(pid)
 
       {:ok, running_entry} = ExtRegistry.get(ctx.registry, :stop_me)
       :ok = ExtSupervisor.stop_extension(ctx.supervisor, ctx.registry, :stop_me, running_entry)
 
-      refute Process.alive?(pid)
+      assert_receive {:DOWN, ^monitor, :process, ^pid, _reason}
 
       {:ok, stopped} = ExtRegistry.get(ctx.registry, :stop_me)
       assert stopped.status == :stopped
@@ -1264,8 +1235,8 @@ defmodule Minga.Extension.SupervisorTest do
 
   describe "list_extensions/1" do
     test "returns name, version, and status for each extension", ctx do
-      {path, cleanup} =
-        make_extension("Listed", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.Listed do
           use Minga.Extension
 
@@ -1283,13 +1254,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.Listed)
-        :code.delete(Minga.TestExtensions.Listed)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :listed, path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :listed, module, [])
       :ok = ExtSupervisor.start_all(ctx.supervisor, ctx.registry)
 
       extensions = ExtSupervisor.list_extensions(ctx.registry)

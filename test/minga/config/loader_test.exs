@@ -2004,14 +2004,6 @@ defmodule Minga.Config.LoaderTest do
 
     @tag :heavy
     test "reload surfaces start_all failures with cleanup details" do
-      {minga_dir, config_home, cleanup} =
-        make_config_dir("""
-        use Minga.Config
-        set :tab_width, 2
-        """)
-
-      on_exit(cleanup)
-
       previous_load_extensions = Application.get_env(:minga, :load_extensions)
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :load_extensions, false)
@@ -2025,18 +2017,8 @@ defmodule Minga.Config.LoaderTest do
       extension_name = :"loader_start_all_failure_#{suffix}"
       ext_module = Module.concat(["LoaderStartAllFailure#{suffix}"])
 
-      ext_dir =
-        Path.join(
-          System.tmp_dir!(),
-          "minga_loader_start_all_#{suffix}"
-        )
-
-      File.mkdir_p!(ext_dir)
-      ext_path = Path.join(ext_dir, "start_all_failure.ex")
-
-      File.write!(
-        ext_path,
-        """
+      ^ext_module =
+        ExtensionFixture.resident!("""
         defmodule #{inspect(ext_module)} do
           use Minga.Extension
 
@@ -2052,8 +2034,7 @@ defmodule Minga.Config.LoaderTest do
           @impl true
           def init(_config), do: {:error, :intentional_failure}
         end
-        """
-      )
+        """)
 
       on_exit(fn ->
         if Process.whereis(RootSupervisor) do
@@ -2061,9 +2042,6 @@ defmodule Minga.Config.LoaderTest do
         end
 
         if Process.whereis(ExtRegistry), do: ExtRegistry.unregister(extension_name)
-        File.rm_rf!(ext_dir)
-        :code.purge(ext_module)
-        :code.delete(ext_module)
       end)
 
       cleanup_callbacks = %{
@@ -2076,13 +2054,13 @@ defmodule Minga.Config.LoaderTest do
         end
       }
 
-      File.write!(
-        Path.join(minga_dir, "config.exs"),
-        """
+      {_minga_dir, config_home, cleanup} =
+        make_config_dir("""
         use Minga.Config
-        extension #{inspect(extension_name)}, path: #{inspect(ext_dir)}
-        """
-      )
+        extension #{inspect(ext_module)}
+        """)
+
+      on_exit(cleanup)
 
       name = :"loader_reload_start_all_#{System.unique_integer([:positive])}"
 
@@ -2203,31 +2181,19 @@ defmodule Minga.Config.LoaderTest do
       ensure_extension_runtime()
       suffix = System.unique_integer([:positive])
       extension_name = String.to_atom("loader_declaration_pinned_#{suffix}")
-      extension_module = Module.concat(["LoaderDeclarationPinned#{suffix}"])
-      original_dir = Path.join(System.tmp_dir!(), "minga-loader-declaration-original-#{suffix}")
 
-      replacement_dir =
-        Path.join(System.tmp_dir!(), "minga-loader-declaration-replacement-#{suffix}")
+      extension_module =
+        Module.concat(Minga.Extension.Plugin, Macro.camelize(Atom.to_string(extension_name)))
 
-      File.mkdir_p!(original_dir)
-      File.mkdir_p!(replacement_dir)
+      original_dir = Minga.Test.TempDir.create!()
+      replacement_dir = Minga.Test.TempDir.create!()
 
-      source = """
-      defmodule #{inspect(extension_module)} do
-        use Minga.Extension
-        @impl true
-        def name, do: #{inspect(extension_name)}
-        @impl true
-        def description, do: "Config declaration generation fixture"
-        @impl true
-        def version, do: "1.0.0"
-        @impl true
-        def init(_config), do: {:ok, %{}}
-      end
+      manifest = """
+      {"name":"#{extension_name}","version":"1.0.0","description":"Config declaration generation fixture"}
       """
 
-      File.write!(Path.join(original_dir, "extension.ex"), source)
-      File.write!(Path.join(replacement_dir, "extension.ex"), source)
+      File.write!(Path.join(original_dir, "plugin.json"), manifest)
+      File.write!(Path.join(replacement_dir, "plugin.json"), manifest)
 
       {minga_dir, config_home, cleanup_config} =
         make_config_dir("""
@@ -2239,8 +2205,6 @@ defmodule Minga.Config.LoaderTest do
         ExtSupervisor.stop_all()
         ExtRegistry.reset()
         cleanup_config.()
-        File.rm_rf!(original_dir)
-        File.rm_rf!(replacement_dir)
         :code.purge(extension_module)
         :code.delete(extension_module)
       end)

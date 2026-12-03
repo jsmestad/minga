@@ -1,11 +1,9 @@
 defmodule Minga.LSP.SupervisorTest do
-  # async: false because mock LSP server spawns OS processes that may not
-  # start in time under heavy parallel test load
+  # async: false because the guarded stdio fixture launches a native child process.
   use ExUnit.Case, async: false
 
-  # OS process startup (MockLSPServer) makes these inherently slow (~250-1300ms).
-  # Excluded from test.llm; runs in test.heavy and full suite.
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Diagnostics
   alias Minga.LSP.Client
@@ -35,8 +33,11 @@ defmodule Minga.LSP.SupervisorTest do
         :ok
 
       _ ->
+        {name, root} = Client.server_key(client)
+        uri = "file://#{root}"
+
         assert_receive {:minga_event, :lsp_status_changed,
-                        %Minga.Events.LspStatusEvent{name: :mock_lsp, status: :ready}},
+                        %Minga.Events.LspStatusEvent{name: ^name, uri: ^uri, status: :ready}},
                        @ready_timeout
     end
   end
@@ -66,8 +67,7 @@ defmodule Minga.LSP.SupervisorTest do
     test "starts separate clients for different roots", %{supervisor: sup} do
       config = MockLSPServer.server_config()
       root1 = System.tmp_dir!()
-      root2 = Path.join(System.tmp_dir!(), "other_project")
-      File.mkdir_p!(root2)
+      root2 = Minga.Test.TempDir.create!()
 
       {:ok, pid1} = LSPSupervisor.ensure_client(sup, config, root1)
       {:ok, pid2} = LSPSupervisor.ensure_client(sup, config, root2)
@@ -88,11 +88,10 @@ defmodule Minga.LSP.SupervisorTest do
       assert {:error, :not_available} = LSPSupervisor.ensure_client(sup, config, "/tmp")
     end
 
-    @tag :tmp_dir
     test "a real launch failure leaves the healthy peer and its supervisor intact", %{
-      supervisor: sup,
-      tmp_dir: dir
+      supervisor: sup
     } do
+      dir = Minga.Test.TempDir.create!()
       events = :"lsp_start_failure_events_#{System.unique_integer([:positive])}"
       start_supervised!(Minga.Events.child_spec(name: events))
       Minga.Events.subscribe(:lsp_status_changed, events)
@@ -113,20 +112,20 @@ defmodule Minga.LSP.SupervisorTest do
                         uri: ^uri,
                         status: :crashed,
                         failure: failure
-                      }}
+                      }},
+                     @ready_timeout
 
       assert failure != nil
-      assert_receive {:DOWN, ^doomed_ref, :process, ^doomed, _reason}
+      assert_receive {:DOWN, ^doomed_ref, :process, ^doomed, _reason}, @ready_timeout
       assert LSPSupervisor.find_client(sup, {:mock_lsp, root}) == :not_found
       assert Client.status(peer) == :ready
     end
   end
 
-  @tag :tmp_dir
   test "rejected, malformed or stalled initialization retires only the failed root", %{
-    supervisor: sup,
-    tmp_dir: dir
+    supervisor: sup
   } do
+    dir = Minga.Test.TempDir.create!()
     events = :"lsp_init_failure_#{System.unique_integer([:positive])}"
     start_supervised!(Minga.Events.child_spec(name: events))
     Minga.Events.subscribe(:lsp_status_changed, events)
@@ -141,7 +140,8 @@ defmodule Minga.LSP.SupervisorTest do
 
       if mode == :stall do
         assert_receive {:minga_event, :lsp_status_changed,
-                        %Minga.Events.LspStatusEvent{uri: ^uri, status: :initializing}}
+                        %Minga.Events.LspStatusEvent{uri: ^uri, status: :initializing}},
+                       @ready_timeout
 
         send(client, {:request_timeout, 1})
       end
@@ -164,11 +164,10 @@ defmodule Minga.LSP.SupervisorTest do
     end
   end
 
-  @tag :tmp_dir
   test "retry reopens documents for the named server root, not a peer root", %{
-    supervisor: sup,
-    tmp_dir: dir
+    supervisor: sup
   } do
+    dir = Minga.Test.TempDir.create!()
     id = System.unique_integer([:positive])
     events = :"lsp_retry_events_#{id}"
     buffers = :"lsp_retry_buffers_#{id}"
@@ -262,8 +261,8 @@ defmodule Minga.LSP.SupervisorTest do
       {:ok, pid1} = LSPSupervisor.ensure_client(sup, config, System.tmp_dir!())
       await_ready(pid1)
 
-      root2 = Path.join(System.tmp_dir!(), "proj2")
-      File.mkdir_p!(root2)
+      root2 = Minga.Test.TempDir.create!()
+
       {:ok, pid2} = LSPSupervisor.ensure_client(sup, config, root2)
       await_ready(pid2)
 
@@ -278,8 +277,7 @@ defmodule Minga.LSP.SupervisorTest do
     test "restarts each running server root pair", %{supervisor: sup} do
       config = MockLSPServer.server_config()
       root1 = System.tmp_dir!()
-      root2 = Path.join(System.tmp_dir!(), "restart_all_proj")
-      File.mkdir_p!(root2)
+      root2 = Minga.Test.TempDir.create!()
 
       {:ok, pid1} = LSPSupervisor.ensure_client(sup, config, root1)
       {:ok, pid2} = LSPSupervisor.ensure_client(sup, config, root2)

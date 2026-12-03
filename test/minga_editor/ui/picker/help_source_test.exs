@@ -16,17 +16,20 @@ defmodule MingaEditor.UI.Picker.HelpSourceTest do
     end
 
     @tag :heavy
-    test "discovers known modules and public functions from the code server" do
+    test "discovers public functions and refreshes cached candidates as modules change" do
+      module = Module.concat(__MODULE__, "Dynamic#{System.unique_integer([:positive])}")
+      label = inspect(module)
+
+      on_exit(fn ->
+        :code.delete(module)
+        :code.purge(module)
+      end)
+
       labels = candidate_labels()
 
       assert "Enum" in labels
       assert "Enum.map/2" in labels
-    end
-
-    @tag :heavy
-    test "refreshes cached candidates when a new module is loaded" do
-      _initial_labels = candidate_labels()
-      module = Module.concat(__MODULE__, "Dynamic#{System.unique_integer([:positive])}")
+      refute label in labels
 
       Code.compile_quoted(
         quote do
@@ -38,39 +41,29 @@ defmodule MingaEditor.UI.Picker.HelpSourceTest do
         end
       )
 
-      assert "#{inspect(module)}.hello/0" in candidate_labels()
-    end
+      loaded_labels = candidate_labels()
+      assert "#{label}.hello/0" in loaded_labels
+      refute "#{label}.after_reload/0" in loaded_labels
 
-    @tag :heavy
-    test "refreshes cached candidates when a module gains a public function" do
-      module = Module.concat(__MODULE__, "Reloaded#{System.unique_integer([:positive])}")
-
-      Code.compile_quoted(
-        quote do
-          defmodule unquote(module) do
-            @moduledoc false
-            def before_reload, do: :ok
-          end
-        end
-      )
-
-      _initial_labels = candidate_labels()
-      :code.purge(module)
       :code.delete(module)
+      :code.purge(module)
 
       Code.compile_quoted(
         quote do
           defmodule unquote(module) do
             @moduledoc false
+            @spec after_reload() :: :ok
             def after_reload, do: :ok
-            def before_reload, do: :ok
+
+            @spec hello() :: :ok
+            def hello, do: :ok
           end
         end
       )
 
       labels = candidate_labels()
-      assert "#{inspect(module)}.after_reload/0" in labels
-      assert "#{inspect(module)}.before_reload/0" in labels
+      assert "#{label}.after_reload/0" in labels
+      assert "#{label}.hello/0" in labels
     end
   end
 

@@ -129,7 +129,9 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("Completeness")
     file = write_module(context.root, module, ":complete")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :completeness)
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :completeness, compiler: fixture_compiler(file))
+
     [cache_key] = Path.wildcard(Path.join(context.cache, "*/*"))
     File.write!(Path.join(cache_key, "surprise.txt"), "hostile")
 
@@ -250,7 +252,9 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("CacheTypes")
     file = write_module(context.root, module, ":cache_types")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :cache_types)
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :cache_types, compiler: fixture_compiler(file))
+
     cache_key = cache_key_dir(context.cache)
     [beam] = Path.wildcard(Path.join(cache_key, "*.beam"))
     external = Path.join(context.root, "external.beam")
@@ -276,7 +280,9 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("ManifestSymlink")
     file = write_module(context.root, module, ":manifest_symlink")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :manifest_symlink)
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :manifest_symlink, compiler: fixture_compiler(file))
+
     cache_key = cache_key_dir(context.cache)
     manifest = Path.join(cache_key, "inventory.etf")
     external = Path.join(context.root, "external-inventory.etf")
@@ -295,7 +301,9 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("UnsafeCacheRoot")
     file = write_module(context.root, module, ":unsafe_cache_root")
 
-    assert {:ok, %{source: :compiled}} = load(context, [file], :unsafe_cache_root)
+    assert {:ok, %{source: :compiled}} =
+             load(context, [file], :unsafe_cache_root, compiler: fixture_compiler(file))
+
     [ext_dir] = Path.wildcard(Path.join(context.cache, "*"))
     external = Path.join(context.root, "external-cache")
     File.mkdir_p!(external)
@@ -461,8 +469,10 @@ defmodule Minga.Extension.CompileCacheTest do
     module = unique_module("UnexpectedStage")
     file = write_module(context.root, module, ":unexpected_stage")
 
+    compile_fixture = fixture_compiler(file)
+
     compiler = fn files, staging, opts ->
-      with {:ok, report} <- Minga.Extension.IsolatedCompiler.compile(files, staging, opts) do
+      with {:ok, report} <- compile_fixture.(files, staging, opts) do
         File.write!(Path.join(staging, "unexpected.txt"), "hostile")
         {:ok, report}
       end
@@ -910,8 +920,10 @@ defmodule Minga.Extension.CompileCacheTest do
     defmodule #{inspect(second)}, do: def(marker, do: :second)
     """)
 
+    compile_fixture = fixture_compiler(file)
+
     compiler = fn files, staging, opts ->
-      with {:ok, report} <- Minga.Extension.IsolatedCompiler.compile(files, staging, opts) do
+      with {:ok, report} <- compile_fixture.(files, staging, opts) do
         File.rm!(Path.join(staging, Atom.to_string(second) <> ".beam"))
         {:ok, report}
       end

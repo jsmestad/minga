@@ -3,6 +3,7 @@ defmodule Minga.LSP.ClientTest do
   use ExUnit.Case, async: false
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.TextSnapshot
@@ -111,8 +112,7 @@ defmodule Minga.LSP.ClientTest do
 
     @tag custom_client: true
     test "server stderr output does not break stdio protocol", %{diag_server: diag_server} do
-      root_path = Path.join(System.tmp_dir!(), "stderr_lsp_#{System.unique_integer([:positive])}")
-      File.mkdir_p!(root_path)
+      root_path = Minga.Test.TempDir.create!()
 
       client =
         start_supervised!(
@@ -180,17 +180,15 @@ defmodule Minga.LSP.ClientTest do
     } do
       uri = "file:///tmp/queued_open.ex"
 
-      root_path =
-        Path.join(System.tmp_dir!(), "queued_open_#{System.unique_integer([:positive])}")
-
-      File.mkdir_p!(root_path)
+      root_path = Minga.Test.TempDir.create!()
+      gate = Path.join(root_path, "initialize")
       Minga.Events.subscribe(:diagnostics_updated)
 
       client =
         start_supervised!(
           Supervisor.child_spec(
             {Client,
-             server_config: MockLSPServer.server_config(),
+             server_config: MockLSPServer.server_config(initialize: {:gate, gate}),
              root_path: root_path,
              diagnostics: diag_server},
             id: :queued_open_lsp_client
@@ -198,6 +196,8 @@ defmodule Minga.LSP.ClientTest do
         )
 
       Client.did_open(client, uri, "elixir", "defmodule QueuedOpen do\nend\n")
+      assert Client.status(client) == :initializing
+      File.touch!(gate)
 
       wait_until_ready(client)
 
@@ -215,16 +215,14 @@ defmodule Minga.LSP.ClientTest do
       uri = "file:///tmp/queued_buffer_open.ex"
       buffer = self()
 
-      root_path =
-        Path.join(System.tmp_dir!(), "queued_buffer_#{System.unique_integer([:positive])}")
-
-      File.mkdir_p!(root_path)
+      root_path = Minga.Test.TempDir.create!()
+      gate = Path.join(root_path, "initialize")
 
       client =
         start_supervised!(
           Supervisor.child_spec(
             {Client,
-             server_config: MockLSPServer.server_config(),
+             server_config: MockLSPServer.server_config(initialize: {:gate, gate}),
              root_path: root_path,
              diagnostics: diag_server},
             id: :queued_buffer_open_lsp_client
@@ -234,6 +232,8 @@ defmodule Minga.LSP.ClientTest do
       Client.did_open(client, uri, "elixir", buffer, snapshot("one", 1, 1))
       Client.did_change(client, uri, buffer, snapshot("three", 3, 3))
       Client.did_change(client, uri, buffer, snapshot("two", 2, 2))
+      assert Client.status(client) == :initializing
+      File.touch!(gate)
       wait_until_ready(client)
 
       assert transcript(client)["documents"][uri]["text"] == "three"
@@ -246,7 +246,7 @@ defmodule Minga.LSP.ClientTest do
     test "a client that is not ready asks for full sync and keeps its queued open", %{
       diag_server: diag_server
     } do
-      config = %Minga.LSP.ServerConfig{name: :silent_lsp, command: "sleep", args: ["30"]}
+      config = %{MockLSPServer.server_config(initialize: :stall) | name: :silent_lsp}
 
       client =
         start_supervised!(
@@ -557,8 +557,7 @@ defmodule Minga.LSP.ClientTest do
     @tag :capture_log
     @tag custom_client: true
     test "a framing-limit exit fails every pending caller", %{diag_server: diag_server} do
-      root = Path.join(System.tmp_dir!(), "framing_lsp_#{System.unique_integer([:positive])}")
-      File.mkdir_p!(root)
+      root = Minga.Test.TempDir.create!()
       root_uri = "file://#{root}"
 
       client =
@@ -690,7 +689,7 @@ defmodule Minga.LSP.ClientTest do
 
       assert Client.cancel_request(client, stalled_ref) == :ok
       assert_cancel_diagnostic(diag_server)
-      refute_receive {:lsp_response, ^stalled_ref, _result}, 100
+      assert_no_late_response(client, stalled_ref)
       assert Client.status(client) == :ready
     end
 
@@ -705,7 +704,7 @@ defmodule Minga.LSP.ClientTest do
 
       assert_receive {:lsp_response, ^completed_ref, {:ok, nil}}
       assert_cancel_diagnostic(diag_server)
-      refute_receive {:lsp_response, ^canceled_ref, _result}, 100
+      assert_no_late_response(client, canceled_ref)
     end
 
     @tag report_cancellations: true
@@ -729,7 +728,7 @@ defmodule Minga.LSP.ClientTest do
       assert_receive {:DOWN, ^monitor, :process, ^caller, :killed}
       assert_receive {:lsp_response, ^completed_ref, {:ok, nil}}
       assert_cancel_diagnostic(diag_server)
-      refute_receive {:lsp_response, ^abandoned_ref, _result}, 100
+      assert_no_late_response(client, abandoned_ref)
     end
 
     @tag report_cancellations: true
@@ -782,14 +781,23 @@ defmodule Minga.LSP.ClientTest do
         do: {event["method"], event["version"]}
   end
 
+  # The server writes its late reply before answering this transcript request.
+  defp assert_no_late_response(client, ref) do
+    transcript(client)
+    refute_received {:lsp_response, ^ref, _result}
+  end
+
   defp wait_until_ready(client) do
     case Client.status(client) do
       :ready ->
         :ok
 
       _ ->
+        {name, root} = Client.server_key(client)
+        uri = "file://#{root}"
+
         assert_receive {:minga_event, :lsp_status_changed,
-                        %Minga.Events.LspStatusEvent{name: :mock_lsp, status: :ready}},
+                        %Minga.Events.LspStatusEvent{name: ^name, uri: ^uri, status: :ready}},
                        @ready_timeout
     end
   end

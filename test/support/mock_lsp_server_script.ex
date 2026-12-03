@@ -12,18 +12,20 @@
 # - Optional semantic tokens: one `variable` token at the start of every non-empty line
 # - shutdown/exit lifecycle
 
-defmodule MockServer do
+defmodule Minga.Test.MockLSPServer.Script do
   @moduledoc false
 
+  @spec run() :: no_return()
   def run do
-    # Set stdout to binary mode and suppress Logger output so teardown
-    # of the parent port doesn't produce noisy :epipe errors.
+    # Use the bare runtime's stdio and suppress log output on pipe teardown.
     :io.setopts(:standard_io, binary: true, encoding: :latin1)
-    Logger.configure(level: :none)
+    :logger.set_primary_config(:level, :none)
+    Process.put(:args, Enum.map(:init.get_plain_arguments(), &List.to_string/1))
     Process.put(:documents, %{})
     Process.put(:transcript, [])
     if stderr_banner?(), do: IO.puts(:standard_error, "mock lsp stderr banner")
     loop()
+    System.halt(0)
   end
 
   defp loop do
@@ -64,20 +66,21 @@ defmodule MockServer do
 
   defp handle_message(%{"method" => "initialize", "id" => id}) do
     cond do
-      "--reject-initialize" in System.argv() ->
+      "--reject-initialize" in args() ->
         write_message(%{
           "jsonrpc" => "2.0",
           "id" => id,
           "error" => %{"code" => -32603, "message" => "Initialization rejected"}
         })
 
-      "--malformed-initialize" in System.argv() ->
+      "--malformed-initialize" in args() ->
         send_response(id, %{"capabilities" => nil})
 
-      "--stall-initialize" in System.argv() ->
+      "--stall-initialize" in args() ->
         :ok
 
       true ->
+        await_initialize_gate()
         send_initialize_response(id)
     end
   end
@@ -359,31 +362,31 @@ defmodule MockServer do
   end
 
   defp request_configuration? do
-    "--request-configuration" in System.argv()
+    "--request-configuration" in args()
   end
 
   defp request_unknown? do
-    "--request-unknown" in System.argv()
+    "--request-unknown" in args()
   end
 
   defp stderr_banner? do
-    "--stderr-banner" in System.argv()
+    "--stderr-banner" in args()
   end
 
   defp show_message? do
-    "--show-message" in System.argv()
+    "--show-message" in args()
   end
 
   defp show_message_request? do
-    "--show-message-request" in System.argv()
+    "--show-message-request" in args()
   end
 
   defp incremental_sync? do
-    "--incremental-sync" in System.argv()
+    "--incremental-sync" in args()
   end
 
   defp with_semantic_tokens(result) do
-    if "--semantic-tokens" in System.argv() do
+    if "--semantic-tokens" in args() do
       provider = %{
         "legend" => %{"tokenTypes" => ["variable"], "tokenModifiers" => []},
         "full" => true
@@ -396,14 +399,40 @@ defmodule MockServer do
   end
 
   defp report_cancellations? do
-    "--report-cancellations" in System.argv()
+    "--report-cancellations" in args()
   end
 
   defp position_encoding do
-    Enum.find_value(System.argv(), "utf-8", fn
+    Enum.find_value(args(), "utf-8", fn
       "--position-encoding=" <> encoding -> encoding
       _ -> nil
     end)
+  end
+
+  defp args, do: Process.get(:args)
+
+  # The editor can queue document work before allowing the child to answer initialize.
+  defp await_initialize_gate do
+    gate =
+      Enum.find_value(args(), fn
+        "--initialize-gate=" <> path -> path
+        _argument -> nil
+      end)
+
+    if gate, do: await_gate(gate, System.monotonic_time(:millisecond) + 10_000)
+  end
+
+  defp await_gate(path, deadline) do
+    unless File.exists?(path) do
+      if System.monotonic_time(:millisecond) >= deadline do
+        raise "mock LSP initialize gate never opened: #{path}"
+      end
+
+      receive do
+      after
+        1 -> await_gate(path, deadline)
+      end
+    end
   end
 
   defp put_document(uri, text, version) do
@@ -507,5 +536,3 @@ defmodule MockServer do
     end
   end
 end
-
-MockServer.run()

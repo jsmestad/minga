@@ -204,24 +204,34 @@ defmodule Minga.DoneGateTest do
     assert output =~ "[pass] swift.test"
   end
 
-  test "Swift test failures retain results and report qualified names without raw build output",
+  test "Swift failures report qualified names or name the retained log when results are missing",
        ctx do
     install_swift!(ctx.dir)
     write!(ctx.dir, "macos/project.yml", "changed\n")
-    {output, 1} = gate(ctx, [{"SWIFT_EXIT", "65"}])
+    {output, 1} = gate(ctx, [{"SWIFT_EXIT", "65"}, {"NO_POLICY_RESULT", "1"}])
 
     assert output =~ "[pass] swift.build"
     assert output =~ "[FAIL] swift.test"
     evidence = native_results(ctx.dir)
-    ordinary = hd(evidence["actions"])
-    bundle = Path.join([ctx.dir, "results/native-unit", ordinary["result_bundle"]])
-    log = Path.join([ctx.dir, "results/native-unit", ordinary["log"]])
+    [ordinary, policy | _] = evidence["actions"]
+    results_dir = Path.join(ctx.dir, "results/native-unit")
+    bundle = Path.join(results_dir, ordinary["result_bundle"])
+    log = Path.join(results_dir, ordinary["log"])
+    policy_log = Path.join(results_dir, policy["log"])
     assert output =~ "xcresult: #{bundle}"
     assert output =~ "RenderingTests/testCaret()"
     refute output =~ "testPassing"
+    assert output =~ "No xcresult bundle was produced"
+
+    assert "No xcresult bundle was produced; inspect the retained test log" in policy[
+             "validation_errors"
+           ]
+
+    assert output =~ "Test log: #{policy_log}"
     refute output =~ "NOISY"
     assert File.dir?(bundle)
     assert File.read!(log) =~ "NOISY TEST OUTPUT"
+    assert File.read!(policy_log) =~ "NOISY TEST OUTPUT"
     refute evidence["success"]
     assert File.read!(Path.join(ctx.dir, "results/swift-build.log")) =~ "NOISY BUILD OUTPUT"
   end
@@ -256,21 +266,18 @@ defmodule Minga.DoneGateTest do
     assert output =~ "[skip] swift.test"
   end
 
-  test "a failed Swift launch without results names the retained log", ctx do
-    install_swift!(ctx.dir)
-    write!(ctx.dir, "macos/project.yml", "changed\n")
-    {output, 1} = gate(ctx, [{"SWIFT_EXIT", "65"}, {"NO_RESULT", "1"}])
-    assert output =~ "No xcresult bundle was produced"
-    evidence = native_results(ctx.dir)
-    ordinary = hd(evidence["actions"])
-    assert output =~ "Test log: #{Path.join([ctx.dir, "results/native-unit", ordinary["log"]])}"
-    refute output =~ "NOISY"
-  end
-
   test "a failed hosted build leaves both focused runners unexecuted", ctx do
     install_swift!(ctx.dir)
-    write!(ctx.dir, "macos/project.yml", "changed\n")
-    {_output, 1} = gate(ctx, [{"HOSTED_BUILD_EXIT", "65"}])
+
+    {_output, 1} =
+      System.cmd(
+        Path.join(ctx.dir, "scripts/test_macos_unit"),
+        ["--output-dir", Path.join(ctx.dir, "results/native-unit")],
+        cd: ctx.dir,
+        env: [{"HOSTED_BUILD_EXIT", "65"} | ctx.env],
+        stderr_to_stdout: true
+      )
+
     evidence = native_results(ctx.dir)
     [ordinary, policy, replay, geometry] = evidence["actions"]
     assert ordinary["success"]
@@ -435,7 +442,7 @@ defmodule Minga.DoneGateTest do
         pid = 4101 if policy else 4102
         print(f"[MingaTestHost] didFinishLaunching pid={pid} bundle=com.minga.test-host executable={host}")
         print(f"[Focus application native fixture] startup pid={pid}")
-    if os.environ.get("NO_RESULT", "0") == "0":
+    if not (policy and os.environ.get("NO_POLICY_RESULT") == "1"):
         Path(args[args.index("-resultBundlePath") + 1]).mkdir(parents=True)
     status = int(os.environ.get("SWIFT_EXIT", "0"))
     sys.exit(status)

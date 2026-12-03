@@ -12,6 +12,7 @@ defmodule Minga.Extension.LazyTest do
   alias Minga.Extension.InstanceRegistry
   alias Minga.Extension.Lazy
   alias Minga.Extension.Registry, as: ExtRegistry
+  alias Minga.Extension.RuntimeSupervisor
   alias Minga.Extension.Supervisor, as: ExtSupervisor
   alias Minga.Keymap.Active, as: KeymapActive
   alias Minga.Test.ExtensionFixture
@@ -37,8 +38,8 @@ defmodule Minga.Extension.LazyTest do
 
   describe "register_stubs/5" do
     test "registers stub commands without calling init", ctx do
-      {path, cleanup} =
-        make_extension("LazyCmd", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.LazyCmd do
           use Minga.Extension
 
@@ -66,14 +67,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.LazyCmd)
-        :code.delete(Minga.TestExtensions.LazyCmd)
-      end)
-
       :ok =
-        ExtRegistry.register(ctx.registry, :lazy_cmd, path,
+        ExtRegistry.register_module(ctx.registry, :lazy_cmd, module,
           load_policy: {:on_command, [:lazy_test_cmd]}
         )
 
@@ -106,8 +101,8 @@ defmodule Minga.Extension.LazyTest do
     end
 
     test "registers stub keybindings without calling init", ctx do
-      {path, cleanup} =
-        make_extension("LazyKeys", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.LazyKeys do
           use Minga.Extension
 
@@ -134,14 +129,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.LazyKeys)
-        :code.delete(Minga.TestExtensions.LazyKeys)
-      end)
-
       :ok =
-        ExtRegistry.register(ctx.registry, :lazy_keys, path,
+        ExtRegistry.register_module(ctx.registry, :lazy_keys, module,
           load_policy: {:on_command, [:lazy_key_cmd]}
         )
 
@@ -276,8 +265,8 @@ defmodule Minga.Extension.LazyTest do
     end
 
     test "extension with runtime error in body still registers stubs (AC4)", ctx do
-      {path, cleanup} =
-        make_extension("BrokenBody", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.BrokenBody do
           use Minga.Extension
 
@@ -302,14 +291,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.BrokenBody)
-        :code.delete(Minga.TestExtensions.BrokenBody)
-      end)
-
       :ok =
-        ExtRegistry.register(ctx.registry, :broken_body, path,
+        ExtRegistry.register_module(ctx.registry, :broken_body, module,
           load_policy: {:on_command, [:broken_body_cmd]}
         )
 
@@ -336,8 +319,8 @@ defmodule Minga.Extension.LazyTest do
 
   describe "autoload/4" do
     test "fully loads a stubbed extension on first trigger", ctx do
-      {path, cleanup} =
-        make_extension("AutoloadExt", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.AutoloadExt do
           use Minga.Extension
 
@@ -362,14 +345,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.AutoloadExt)
-        :code.delete(Minga.TestExtensions.AutoloadExt)
-      end)
-
       :ok =
-        ExtRegistry.register(ctx.registry, :autoload_ext, path,
+        ExtRegistry.register_module(ctx.registry, :autoload_ext, module,
           load_policy: {:on_command, [:autoload_cmd]}
         )
 
@@ -397,7 +374,9 @@ defmodule Minga.Extension.LazyTest do
                  start_opts(ctx)
                )
 
-      assert Process.alive?(pid)
+      registry = InstanceRegistry.registry_for_root(ctx.supervisor)
+      runtime_supervisor = InstanceRegistry.via(registry, :runtime, :autoload_ext)
+      assert RuntimeSupervisor.local_child(runtime_supervisor) == {:ok, pid}
 
       # Extension should now be :running
       {:ok, post_load} = ExtRegistry.get(ctx.registry, :autoload_ext)

@@ -1,7 +1,9 @@
 defmodule MingaEditor.LspWorkspaceTranscriptTest do
+  # async: false because the guarded stdio fixture launches a native child process.
   use ExUnit.Case, async: false
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Diagnostics
@@ -28,17 +30,13 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
     @expected_character expected_character
 
     test "rename transcript preserves synchronization and emoji positions for #{@wire_encoding}" do
-      path =
-        Path.join(
-          System.tmp_dir!(),
-          "lsp-transcript-#{@wire_encoding}-#{System.unique_integer([:positive])}.ex"
-        )
+      root = Minga.Test.TempDir.create!()
+      path = Path.join(root, "transcript.ex")
 
       original = "😀foo!\n"
       synchronized = "😀foo!?\n"
       expected = "😀bar!?\n"
       File.write!(path, original)
-      on_exit(fn -> File.rm(path) end)
 
       diagnostics =
         start_supervised!(
@@ -52,7 +50,7 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
           Supervisor.child_spec(
             {Client,
              server_config: MockLSPServer.server_config(position_encoding: @wire_encoding),
-             root_path: System.tmp_dir!(),
+             root_path: root,
              diagnostics: diagnostics},
             id: {:transcript_client, @encoding}
           )
@@ -132,8 +130,11 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
         :ok
 
       _status ->
+        {_name, root} = Client.server_key(client)
+        uri = "file://#{root}"
+
         assert_receive {:minga_event, :lsp_status_changed,
-                        %Minga.Events.LspStatusEvent{name: :mock_lsp, status: :ready}},
+                        %Minga.Events.LspStatusEvent{name: :mock_lsp, uri: ^uri, status: :ready}},
                        @ready_timeout
     end
   end

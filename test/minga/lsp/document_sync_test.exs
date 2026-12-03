@@ -10,6 +10,7 @@ defmodule Minga.LSP.DocumentSyncTest do
   use ExUnitProperties
 
   @moduletag :heavy
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
@@ -47,13 +48,17 @@ defmodule Minga.LSP.DocumentSyncTest do
 
     root = RootDetector.find_root(Path.join(dir, "probe.txt"), config.root_markers)
 
+    Events.subscribe(:lsp_status_changed, events)
+
     {:ok, client} =
       LSPSupervisor.ensure_client(lsp_supervisor, config, root,
         diagnostics: diagnostics,
         events_registry: events
       )
 
-    await_ready(client)
+    assert_receive {:minga_event, :lsp_status_changed, %Events.LspStatusEvent{status: :ready}},
+                   @response_timeout
+
     assert Client.sync_kind(client) == sync_kind
     assert Client.encoding(client) == :utf8
 
@@ -602,24 +607,5 @@ defmodule Minga.LSP.DocumentSyncTest do
   defp sync_server(sync) do
     :sys.get_state(sync.name)
     :ok
-  end
-
-  # Polls the client's own status, so a readiness event from an earlier client cannot satisfy the wait.
-  defp await_ready(client, attempts \\ 500) do
-    case Client.status(client) do
-      :ready ->
-        :ok
-
-      status when attempts > 0 ->
-        _ = status
-
-        receive do
-        after
-          20 -> await_ready(client, attempts - 1)
-        end
-
-      status ->
-        flunk("client never became ready, last status #{inspect(status)}")
-    end
   end
 end

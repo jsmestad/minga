@@ -4,7 +4,8 @@ defmodule Mix.Tasks.App.AssembleTest do
 
   @moduletag :heavy
   @moduletag timeout: 30_000
-  @moduletag :tmp_dir
+
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "a missing release invalidates the no-build handoff", %{tmp_dir: tmp_dir} do
     handoff = Path.join(tmp_dir, "app-path")
@@ -14,6 +15,7 @@ defmodule Mix.Tasks.App.AssembleTest do
     {output, status} =
       System.cmd("mix", ["app.assemble", "--no-build", "--output-path-file", handoff],
         env: [
+          {"ELIXIR_ERL_OPTIONS", "+S 2:2"},
           {"MIX_BUILD_PATH", build_path},
           {"MIX_DEPS_PATH", Path.join(tmp_dir, "deps")},
           {"MIX_ENV", "prod"}

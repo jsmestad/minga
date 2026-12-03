@@ -63,23 +63,21 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
     assert output.view == "first"
   end
 
-  test "buffer and fork owners return bounded prefixes without copying full unsaved content", %{
+  test "buffer and fork owners return bounded prefixes of unsaved content", %{
     tmp_dir: root
   } do
     path = Path.join(root, "unsaved.txt")
-    oversized = :binary.copy("u", @capture_bytes + 1)
-    {:ok, buffer} = start_supervised({Minga.Buffer.Process, content: oversized, file_path: path})
-    assert :ok = Buffer.replace_content(buffer, oversized)
+    limit = 1_024
+    buffer = start_supervised!({Minga.Buffer.Process, content: "ancestor", file_path: path})
+    prefix = :binary.copy("u", limit)
+    assert :ok = Buffer.replace_content(buffer, prefix <> "!")
+    assert {^prefix, _version, false} = Buffer.content_prefix_with_version(buffer, limit)
 
-    assert {prefix, _version, false} = Buffer.content_prefix_with_version(buffer, 1_024)
-    assert prefix == :binary.copy("u", 1_024)
-
-    {:ok, fork_store} = start_supervised(BufferForkStore)
-    {:ok, fork} = BufferForkStore.get_or_create(fork_store, path, buffer)
-    Fork.replace_content(fork, :binary.copy("f", @capture_bytes + 1))
-
-    assert {fork_prefix, _fork_version, false} = Fork.content_prefix_with_version(fork, 1_024)
-    assert fork_prefix == :binary.copy("f", 1_024)
+    fork_store = start_supervised!(BufferForkStore)
+    assert {:ok, fork} = BufferForkStore.get_or_create(fork_store, path, buffer)
+    fork_prefix = :binary.copy("f", limit)
+    assert :ok = Fork.replace_content(fork, fork_prefix <> "!")
+    assert {^fork_prefix, _fork_version, false} = Fork.content_prefix_with_version(fork, limit)
   end
 
   test "line capture bytes match across routed owners without changing full-file bytes", %{

@@ -3,7 +3,7 @@ defmodule Minga.LSP.SyncServerRestartTest do
   use ExUnit.Case, async: false
 
   @moduletag :heavy
-  @moduletag :tmp_dir
+  @moduletag timeout: 60_000
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Config.Options
@@ -21,7 +21,8 @@ defmodule Minga.LSP.SyncServerRestartTest do
 
   # Each test owns its LSP supervisor, diagnostics store, event bus, options and SyncServer.
   # A restart or a client crash here never touches the application's singletons.
-  setup %{tmp_dir: dir} = context do
+  setup context do
+    dir = Minga.Test.TempDir.create!()
     id = System.unique_integer([:positive])
     events = :"sync_restart_events_#{id}"
     start_supervised!(Events.child_spec(name: events))
@@ -39,10 +40,15 @@ defmodule Minga.LSP.SyncServerRestartTest do
     File.write!(path, "hello")
     root = RootDetector.find_root(path, config.root_markers)
 
-    {:ok, client} =
-      LSPSupervisor.ensure_client(lsp_supervisor, config, root, diagnostics: diagnostics)
+    Events.subscribe(:lsp_status_changed, events)
 
-    await_ready(client)
+    {:ok, client} =
+      LSPSupervisor.ensure_client(lsp_supervisor, config, root,
+        diagnostics: diagnostics,
+        events_registry: events
+      )
+
+    await_ready()
 
     sync = %{
       name: :"sync_restart_server_#{id}",
@@ -65,13 +71,13 @@ defmodule Minga.LSP.SyncServerRestartTest do
     sync_server(sync)
     assert SyncServer.clients_for_buffer(buffer, sync.table) == [client]
 
-    %{sync: sync, client: client, buffer: buffer, uri: SyncServer.path_to_uri(path)}
+    %{sync: sync, client: client, buffer: buffer, uri: SyncServer.path_to_uri(path), dir: dir}
   end
 
   describe "SyncServer restart" do
     test "reattaches every open buffer to the surviving client without reopening documents",
          ctx do
-      %{sync: sync, client: client, buffer: buffer, uri: uri, tmp_dir: dir} = ctx
+      %{sync: sync, client: client, buffer: buffer, uri: uri, dir: dir} = ctx
       other_path = Path.join(dir, "other.txt")
       File.write!(other_path, "other")
 
@@ -158,7 +164,7 @@ defmodule Minga.LSP.SyncServerRestartTest do
                      @response_timeout
 
       replacement = await_replacement(sync, buffer, client)
-      await_ready(replacement)
+      await_ready()
 
       :ok = BufferProcess.insert_text(buffer, "y")
       flush_changes(sync, buffer, replacement)
@@ -188,7 +194,7 @@ defmodule Minga.LSP.SyncServerRestartTest do
                      @response_timeout
 
       replacement = await_replacement(sync, buffer, client)
-      await_ready(replacement)
+      await_ready()
 
       # The undo returns the buffer to the version it had before the replacement opened the document.
       assert :ok = BufferProcess.undo(buffer)
@@ -219,7 +225,7 @@ defmodule Minga.LSP.SyncServerRestartTest do
                      @response_timeout
 
       replacement = await_replacement(sync, buffer, client)
-      await_ready(replacement)
+      await_ready()
 
       :ok = BufferProcess.insert_text(buffer, "b")
       flush_changes(sync, buffer, replacement)
@@ -347,22 +353,8 @@ defmodule Minga.LSP.SyncServerRestartTest do
     end
   end
 
-  # Polls the client's own status, so a readiness event from an earlier client cannot satisfy the wait.
-  defp await_ready(client, attempts \\ 500) do
-    case Client.status(client) do
-      :ready ->
-        :ok
-
-      status when attempts > 0 ->
-        _ = status
-
-        receive do
-        after
-          20 -> await_ready(client, attempts - 1)
-        end
-
-      status ->
-        flunk("client never became ready, last status #{inspect(status)}")
-    end
+  defp await_ready do
+    assert_receive {:minga_event, :lsp_status_changed, %Events.LspStatusEvent{status: :ready}},
+                   @response_timeout
   end
 end
