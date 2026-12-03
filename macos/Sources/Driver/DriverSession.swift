@@ -43,7 +43,7 @@ final class DriverSession {
     private weak var nativeNewFolderPanel: NSSavePanel?
     private var nativeNewFolderTitle: String?
     private var listedNativeDirectory: URL?
-    private var listedNativeControls: [DriverNativePanel.Control] = []
+    private var listedNativeControls: [String: DriverNativePanel.Control] = [:]
     private var targetReferences: [String: ListedTarget] = [:]
     private static let targetReferencePrefix = "target-ref:"
 
@@ -130,10 +130,13 @@ final class DriverSession {
             return try await sendDrag(drag)
         case .activate(let target):
             let control = try listedControl(target)
+            let panel = listedNativePanel
+            let top = listedNativeWindow
+            if control.requiresReference { listedNativeControls.removeAll() }
             if control.navigatesPanel {
                 // A failed action may have moved the native panel. Require a fresh listing either way.
                 listedNativeControls.removeAll()
-                guard let panel = listedNativePanel, let directory = listedNativeDirectory,
+                guard let panel, let directory = listedNativeDirectory,
                       observedPanelDirectory(panel)?.standardizedFileURL == directory.standardizedFileURL else {
                     throw DriverNativePanel.Failure.missing(target)
                 }
@@ -148,17 +151,25 @@ final class DriverSession {
                 listedNativeControls.removeAll()
                 try await confirmNativeDirectory(directory, window: try requireWindow())
             case .openedNewFolder:
-                guard let panel = listedNativePanel else { throw DriverNativePanel.Failure.missing(target) }
+                guard let panel else { throw DriverNativePanel.Failure.missing(target) }
                 listedNativeControls.removeAll()
                 nativeNewFolderPanel = panel
                 nativeNewFolderTitle = control.title
                 try await confirmNewFolderSheet(over: panel, opened: true)
             case .dismissedNewFolder:
-                guard let panel = listedNativePanel else { throw DriverNativePanel.Failure.missing(target) }
+                guard let panel else { throw DriverNativePanel.Failure.missing(target) }
                 listedNativeControls.removeAll()
                 try await confirmNewFolderSheet(over: panel, opened: false)
                 nativeNewFolderPanel = nil
                 nativeNewFolderTitle = nil
+            case .dismissedSaveConfirmation:
+                guard let top else { throw DriverNativePanel.Failure.missing(target) }
+                listedNativeControls.removeAll()
+                try await confirmSaveConfirmationDismissed(top)
+            case .submittedSave:
+                guard let panel else { throw DriverNativePanel.Failure.missing(target) }
+                listedNativeControls.removeAll()
+                try await confirmSaveAdvanced(panel)
             }
             return ["target": target]
         case .selectNativeFiles(let targets):
@@ -200,25 +211,30 @@ final class DriverSession {
             if let (panel, top) = nativePanelSurface(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
                 let editorFrame = axFrame(window.frame, screenTop: screenTop)
                 let panelFrame = axFrame(panel.frame, screenTop: screenTop)
-                let newFolderFrame = top === panel ? nil : axFrame(top.frame, screenTop: screenTop)
+                let nestedFrame = top === panel ? nil : axFrame(top.frame, screenTop: screenTop)
                 let newFolderTitle = nativeNewFolderTitle
                 let isOpen = panel is NSOpenPanel
                 let directory = observedPanelDirectory(panel)
                 do {
                     let native = try await Task.detached {
                         try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen,
-                                                       directory: directory, newFolderFrame: newFolderFrame, newFolderTitle: newFolderTitle)
+                                                       directory: directory, nestedFrame: nestedFrame, newFolderTitle: newFolderTitle)
                     }.value
                     if nativePanelSurface(in: window)?.top === top {
                         listedNativePanel = panel
                         listedNativeWindow = top
                         listedNativeDirectory = directory
-                        listedNativeControls = native.controls
                         reply["nativeWarning"] = native.fileWarning
+                        reply["nativePrompt"] = native.prompt
                         reply["nativeTargets"] = native.controls.map { control in
                             let rect = control.screenFrame
                             let frame = [rect.minX - window.frame.minX, rect.minY + window.frame.maxY - screenTop, rect.width, rect.height]
-                            return ["name": control.name, "label": control.title, "role": control.role, "surface": "sheet", "frame": frame, "action": control.action] as [String: Any]
+                            let key = control.requiresReference ? Self.targetReferencePrefix + UUID().uuidString : control.name
+                            listedNativeControls[key] = control
+                            var entry: [String: Any] = ["name": control.name, "label": control.title, "role": control.role,
+                                                        "surface": control.surface, "frame": frame, "action": control.action]
+                            if control.requiresReference { entry["targetRef"] = key }
+                            return entry
                         }
                     }
                 } catch {
@@ -470,7 +486,7 @@ final class DriverSession {
         guard let top = layers.first?.window else { return nil }
         if let panel = top as? NSSavePanel { return (panel, top) }
         guard layers.count > 1, let panel = layers[1].window as? NSSavePanel,
-              panel === nativeNewFolderPanel else { return nil }
+              panel === nativeNewFolderPanel || !(panel is NSOpenPanel) else { return nil }
         return (panel, top)
     }
 
@@ -487,9 +503,10 @@ final class DriverSession {
                     let title = nativeNewFolderTitle
                     let scan = try await Task.detached {
                         try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: false,
-                                                       directory: nil, newFolderFrame: nestedFrame, newFolderTitle: title)
+                                                       directory: nil, nestedFrame: nestedFrame, newFolderTitle: title)
                     }.value
-                    if !scan.controls.isEmpty, nativePanelSurface(in: window)?.top === top { return }
+                    if scan.controls.contains(where: { $0.action == "set_filename" }),
+                       nativePanelSurface(in: window)?.top === top { return }
                 }
                 if !opened, top === panel { return }
             }
@@ -498,11 +515,29 @@ final class DriverSession {
         throw Failure.timeout("The native New Folder sheet did not \(opened ? "open" : "close"). Refresh list_targets.")
     }
 
+    private func confirmSaveConfirmationDismissed(_ prompt: NSWindow) async throws {
+        let window = try requireWindow()
+        let deadline = clock.now + .seconds(2)
+        while DriverWindows.layers(of: window).contains(where: { $0.window === prompt }) {
+            guard clock.now < deadline else { throw Failure.timeout("The native Save As warning did not close. Refresh list_targets.") }
+            try await clock.sleep(for: .milliseconds(30))
+        }
+    }
+
+    private func confirmSaveAdvanced(_ panel: NSSavePanel) async throws {
+        let window = try requireWindow()
+        let deadline = clock.now + .seconds(2)
+        while nativePanel(in: window) === panel {
+            guard clock.now < deadline else { throw Failure.timeout("The native Save As panel did not close or show a warning. Refresh list_targets.") }
+            try await clock.sleep(for: .milliseconds(30))
+        }
+    }
+
     private func listedControl(_ target: String) throws -> DriverNativePanel.Control {
         let window = try requireWindow()
         guard let panel = listedNativePanel, let top = listedNativeWindow, let surface = nativePanelSurface(in: window),
               surface.panel === panel, surface.top === top,
-              let control = listedNativeControls.first(where: { $0.name == target }) else {
+              let control = listedNativeControls[target] else {
             throw DriverNativePanel.Failure.missing(target)
         }
         return control

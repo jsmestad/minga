@@ -533,7 +533,8 @@ class Driven:
             if not line:
                 raise ConnectionError("the instance closed its socket")
             reply = json.loads(line)
-            self.note({"request": request, "reply": reply})
+            logged_reply = {key: value for key, value in reply.items() if key != "nativePrompt"} if "nativePrompt" in reply else reply
+            self.note({"request": request, "reply": logged_reply})
             if request.get("action") == "quit" and reply.get("ok"):
                 self.quit_sent = True
             return reply
@@ -876,13 +877,13 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Use `targetRef` as the `target` value when present to avoid acting on a different control after duplicate names are renumbered. On a which-key row, `keyHint` is the displayed key. `windows` lists overlays front to back. Re-list after the window changes.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Use `targetRef` as the `target` value when present. For a native Save As confirmation, read `nativePrompt` and use the Cancel or Replace reference from that listing; its plain name cannot confirm. On a which-key row, `keyHint` is the displayed key. `windows` lists overlays front to back. Re-list after the window changes.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
-        tool("activate", "Activate a native file-panel control by its exact name from list_targets.nativeTargets. Use Next page or Previous page to reach hidden files in List view, or Parent folder to go up. Re-list after navigating.", {
+        tool("activate", "Activate a native file-panel control from list_targets.nativeTargets. Use its targetRef when present, otherwise its exact name. Use Next page or Previous page to reach hidden files in List view, or Parent folder to go up. Re-list after navigating.", {
             **INSTANCE_SCHEMA,
-            "target": {"type": "string", "description": "Exact native control name returned by list_targets."},
+            "target": {"type": "string", "description": "Native control reference or exact name returned by list_targets. Save As warning buttons require their targetRef."},
             **SETTLE_SCHEMA,
         }, ["instance", "target"]),
         tool("select", "Replace the native Open panel selection with one file (target) or several (targets). Use exact names from list_targets.nativeTargets where action is select. Re-list for the enabled Open button and activate it to open the selection.", {

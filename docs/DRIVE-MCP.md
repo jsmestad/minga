@@ -179,6 +179,8 @@ To reach an offscreen file, activate Next page or Previous page from `nativeTarg
 
 To create a folder from Save As, expand the panel if needed, activate New Folder, and re-list. Use `set_filename` on the folder name field, then activate Create or Cancel. The Save As controls become available again once the New Folder sheet closes.
 
+If Save As warns that a file already exists, re-list targets and read `nativePrompt` to confirm the file. Pass the Cancel or Replace button's `targetRef` to `activate`. The reference is valid only for that listing and can be used once. Save itself never confirms the warning.
+
 While a native alert or sheet is open, pointer actions cannot reach windows beneath it, even when given raw window points or editor cells. Editor cells still mean the editor, not a position in the sheet. To point into a sheet, use a reachable named target or window points inside it.
 
 ## Drag
