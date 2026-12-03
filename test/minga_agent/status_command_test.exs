@@ -82,14 +82,31 @@ defmodule MingaAgent.StatusCommandTest do
     Options.set(ctx.options, :agent_status_command, "exit 7")
     context = %{session_id: "s1", model: "sonnet", status: :idle, workdir: File.cwd!()}
 
+    :ok = :sys.install(ctx.command, {:command_failure, &observe_failure/3, self()})
     assert StatusCommand.content(context, ctx.command) == nil
     assert_receive {:minga_event, :log_message, %{text: text}}, 500
     assert String.contains?(text, "Agent status command failed")
 
-    # Reading the fallback again is a barrier on the server that broadcasts the log.
+    assert_receive {:command_failed, first}, 500
+    # Make the same command eligible again without waiting for the production interval.
+    :sys.replace_state(ctx.command, &%{&1 | next_run_at_ms: nil})
+    assert StatusCommand.content(context, ctx.command) == nil
+    assert_receive {:command_failed, second}, 500
+    refute first == second
+
+    # The task result is handled before this call, including any log publication.
     assert StatusCommand.content(context, ctx.command) == nil
     refute_received {:minga_event, :log_message, %{text: ^text}}
   end
+
+  @spec observe_failure(pid(), term(), term()) :: pid()
+  defp observe_failure(owner, {:in, {ref, {:error, {:exit_status, 7}}}}, _process)
+       when is_reference(ref) do
+    send(owner, {:command_failed, ref})
+    owner
+  end
+
+  defp observe_failure(owner, _event, _process), do: owner
 
   @spec wait_until((-> term()), non_neg_integer()) :: term()
   defp wait_until(fun, attempts \\ 50)

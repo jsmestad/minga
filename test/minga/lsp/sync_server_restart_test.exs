@@ -112,13 +112,9 @@ defmodule Minga.LSP.SyncServerRestartTest do
       assert current["documents"][uri]["text"] == BufferProcess.content(buffer)
       assert current["documents"][other_uri]["text"] == BufferProcess.content(other)
 
-      :ok = :sys.install(sync.name, {:lsp_client_down, &observe_client_down/3, {self(), client}})
       :ok = DynamicSupervisor.terminate_child(sync.lsp_supervisor, client)
-      assert_receive {:observed_client_down, ^client}, @response_timeout
-      assert_receive {:observed_client_down, ^client}, @response_timeout
-      sync_server(sync)
-      assert SyncServer.clients_for_buffer(buffer, sync.table) == []
-      assert SyncServer.clients_for_buffer(other, sync.table) == []
+      assert_detached(sync, buffer)
+      assert_detached(sync, other)
     end
   end
 
@@ -151,7 +147,10 @@ defmodule Minga.LSP.SyncServerRestartTest do
     @tag incremental_sync: true
     test "incremental recovery sends a queued edit once and still propagates undo", ctx do
       %{sync: sync, client: client, buffer: buffer, uri: uri} = ctx
-      {other, other_uri} = open_other_buffer(ctx)
+      capture = :"sync_restart_capture_#{System.unique_integer([:positive])}"
+      start_supervised!(Events.child_spec(name: capture), id: :capture_events)
+      Events.subscribe(:buffer_changed, capture)
+      {other, other_uri} = open_other_buffer(ctx, capture)
 
       :ok = BufferProcess.insert_text(buffer, "x")
       :ok = BufferProcess.break_undo_coalescing(buffer)
@@ -159,7 +158,8 @@ defmodule Minga.LSP.SyncServerRestartTest do
       assert transcript(client)["documents"][uri]["text"] == "xhello"
 
       :ok = BufferProcess.insert_text(other, "a")
-      hold_queued_change(sync, other)
+      queue_without_debounce(sync, receive_change(other))
+      assert transcript(client)["documents"][other_uri]["text"] == "other"
 
       replacement = fail_client(ctx)
       assert_reopened(sync, buffer, replacement)
@@ -171,6 +171,7 @@ defmodule Minga.LSP.SyncServerRestartTest do
       # Undo returns the first buffer to the revision it had before the replacement opened it.
       assert :ok = BufferProcess.undo(buffer)
       :ok = BufferProcess.insert_text(other, "b")
+      send(sync.name, {:minga_event, :buffer_changed, receive_change(other)})
       flush_changes(sync, buffer, replacement)
       flush_changes(sync, other, replacement)
 
@@ -196,27 +197,39 @@ defmodule Minga.LSP.SyncServerRestartTest do
     end
   end
 
-  # Keeps the buffer's latest change queued in SyncServer by canceling its debounce timer.
-  # The queue then outlives the client failure, as it does when the failure beats the debounce.
-  defp hold_queued_change(sync, buffer) do
-    :sys.get_state(buffer)
+  defp receive_change(buffer) do
+    assert_receive {:minga_event, :buffer_changed,
+                    %Events.BufferChangedEvent{buffer: ^buffer} = event},
+                   @response_timeout
 
-    :sys.replace_state(sync.name, fn state ->
-      {timer, timers} = Map.pop(state.debounce_timers, buffer)
-      if timer, do: Process.cancel_timer(timer)
-      %{state | debounce_timers: timers}
-    end)
-
-    assert Map.has_key?(:sys.get_state(sync.name).pending_changes, buffer)
+    event
   end
 
-  defp open_other_buffer(%{dir: dir, sync: sync}) do
+  # The buffer publishes this real edit on a private registry, so SyncServer never arms
+  # a timer for it. Stage the pending delta directly to exercise the crash-before-flush path.
+  defp queue_without_debounce(sync, %Events.BufferChangedEvent{
+         buffer: buffer,
+         version: version,
+         sequence: sequence,
+         delta: %Minga.Buffer.EditDelta{} = delta
+       }) do
+    :sys.replace_state(sync.name, fn state ->
+      %{
+        state
+        | pending_changes: Map.put(state.pending_changes, buffer, {version, [{sequence, delta}]}),
+          pending_sequences: Map.put(state.pending_sequences, buffer, sequence)
+      }
+    end)
+  end
+
+  defp open_other_buffer(%{dir: dir, sync: sync}, events \\ nil) do
     path = Path.join(dir, "other.txt")
     File.write!(path, "other")
 
     buffer =
       start_supervised!(
-        {BufferProcess, events_registry: sync.events, file_path: path, filetype: @filetype},
+        {BufferProcess,
+         events_registry: events || sync.events, file_path: path, filetype: @filetype},
         id: :other_buffer
       )
 
@@ -243,12 +256,21 @@ defmodule Minga.LSP.SyncServerRestartTest do
     )
   end
 
-  defp observe_client_down({owner, client} = state, {:in, {:DOWN, _, :process, client, _}}, _) do
-    send(owner, {:observed_client_down, client})
-    state
-  end
+  defp assert_detached(sync, buffer, attempts \\ 200) do
+    case SyncServer.clients_for_buffer(buffer, sync.table) do
+      [] ->
+        :ok
 
-  defp observe_client_down(state, _event, _process), do: state
+      _clients when attempts > 0 ->
+        receive do
+        after
+          10 -> assert_detached(sync, buffer, attempts - 1)
+        end
+
+      clients ->
+        flunk("buffer remained attached to #{inspect(clients)} after stopping the LSP client")
+    end
+  end
 
   defp sync_server(sync) do
     :sys.get_state(sync.name)

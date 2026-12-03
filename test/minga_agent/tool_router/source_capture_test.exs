@@ -38,6 +38,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
     kept_bytes = byte_size(kept)
     assert output.reference.bytes == kept_bytes
     assert output.reference.sha256 == Reference.digest(kept)
+    assert {:ok, output.selection} == Range.new(:captured_prefix, :bytes, 0, kept_bytes, :unknown)
 
     # Check the bytes at the limit without fetching the same 16 MiB back into the test.
     assert {:ok, tail} = Range.new(:page, :bytes, kept_bytes - 8, 8, kept_bytes)

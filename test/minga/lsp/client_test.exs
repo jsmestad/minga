@@ -578,29 +578,46 @@ defmodule Minga.LSP.ClientTest do
 
   describe "async request/response" do
     @tag report_cancellations: true
-    test "concurrent requests keep distinct refs whether cancellation or completion comes first",
+    test "request refs stay distinct when cancellation precedes submission or follows completion",
          %{
            client: client,
            diag_server: diag_server
          } do
-      for cancel_first? <- [false, true] do
+      for cancel_before_submission? <- [false, true] do
         canceled = Client.request(client, "mock/stall", %{})
+
+        assert %{"method" => "mock/stall", "id" => canceled_id} =
+                 List.last(transcript(client)["events"])
+
+        if cancel_before_submission?, do: assert(:ok = Client.cancel_request(client, canceled))
+
         completed = Client.request(client, "mock/stall", %{})
         assert canceled != completed
 
-        assert [%{"method" => "mock/stall"}, %{"method" => "mock/stall", "id" => completed_id}] =
-                 Enum.take(transcript(client)["events"], -2)
-
-        if cancel_first?, do: assert(:ok = Client.cancel_request(client, canceled))
+        assert %{"method" => "mock/stall", "id" => completed_id} =
+                 List.last(transcript(client)["events"])
 
         assert {:ok, nil} =
                  Client.request_sync(client, "mock/finish", %{"requestId" => completed_id})
 
         assert_receive {:lsp_response, ^completed, {:ok, "finished"}}, @event_timeout
 
-        unless cancel_first?, do: assert(:ok = Client.cancel_request(client, canceled))
+        unless cancel_before_submission?,
+          do: assert(:ok = Client.cancel_request(client, canceled))
+
         assert_cancel_diagnostic(diag_server)
-        assert_no_late_response(client, canceled)
+
+        canceled_request = %{"method" => "mock/stall", "id" => canceled_id}
+        completed_request = %{"method" => "mock/stall", "id" => completed_id}
+        cancel_notification = %{"method" => "$/cancelRequest", "id" => canceled_id}
+
+        expected =
+          if cancel_before_submission?,
+            do: [canceled_request, cancel_notification, completed_request],
+            else: [canceled_request, completed_request, cancel_notification]
+
+        assert Enum.take(transcript(client)["events"], -3) == expected
+        refute_received {:lsp_response, ^canceled, _result}
       end
 
       assert Client.status(client) == :ready
