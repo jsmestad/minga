@@ -31,3 +31,31 @@ func TestPresentedPointerUsesScrolledRowAndComposedBoundary(t *testing.T) {
 		t.Fatalf("UTF-16 offset after astral character maps to character %d, want 2", count)
 	}
 }
+
+func TestTextCaretUsesVisualOrderInBidirectionalText(t *testing.T) {
+	const text = "A אב B"
+	surface := cairo.CreateImageSurface(cairo.FormatARGB32, 160, 30)
+	cr := cairo.Create(surface)
+	layout := pango.NewLayout(pangocairo.CreateContext(cr))
+	layout.SetText(text)
+	columns := textColumns(text)
+	first, width := textCaret(layout, columns, 2, 0, 8)
+	second, _ := textCaret(layout, columns, 3, 0, 8)
+	if first <= second || width <= 0 {
+		t.Fatalf("two right-to-left letters have x = %f, %f and width %f", first, second, width)
+	}
+}
+
+func TestGutterLineNumberModes(t *testing.T) {
+	for _, tc := range []struct {
+		style byte
+		line  uint32
+		want  string
+	}{
+		{0, 19, "20"}, {0, 21, "2"}, {1, 21, "22"}, {2, 19, "0"}, {2, 17, "2"},
+	} {
+		if got := gutterNumber(tc.style, tc.line, 19); got != tc.want {
+			t.Fatalf("mode %d, zero-based line %d: %s, want %s", tc.style, tc.line, got, tc.want)
+		}
+	}
+}

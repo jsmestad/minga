@@ -105,7 +105,13 @@ func (f *frontend) newPane(id uint16) *pane {
 		if p.shown.window.ID != id {
 			return false
 		}
-		// Wheel events are in detents; trackpads can supply fractional detents.
+		// GTK wheel deltas are detents; trackpads report logical pixels.
+		if wheel.Unit() == gdk.ScrollUnitSurface {
+			dx /= float64(f.cellWidth)
+			dy /= float64(f.rowHeight)
+		} else {
+			dy *= 3
+		}
 		p.wheelX += dx
 		p.wheelY += dy
 		x := int(math.Trunc(p.wheelX))
@@ -120,7 +126,7 @@ func (f *frontend) newPane(id uint16) *pane {
 			if y < 0 {
 				direction, y = 1, -y
 			}
-			y = min(y*3, 32767)
+			y = min(y, 32767)
 			if f.send(protocol.EncodeScrollBatch(id, int16(y), direction)) && p.rows.Complete() && p.drag.token == 0 && p.token == p.shown.token {
 				if direction == 1 {
 					y = -y
@@ -210,11 +216,11 @@ func (p *pane) draw(view *gtk.DrawingArea, cr *cairo.Context, width, height int)
 		x := float64(textX - shown.horizontal)
 		for _, span := range row.Spans {
 			if span.BG != 0 {
-				fill(cr, span.BG, x+float64(span.StartCol)*cw, y, float64(span.EndCol-span.StartCol)*cw, rh)
+				fillTextRange(cr, layout, columns, span.BG, int(span.StartCol), int(span.EndCol), x, y, cw, rh)
 			}
 		}
 		if start, end, ok := p.selectionAt(index, p.top+i); ok {
-			fill(cr, f.fixtureColor(themeSelectionBG, bg), x+float64(start)*cw, y, float64(end-start)*cw, rh)
+			fillTextRange(cr, layout, columns, f.fixtureColor(themeSelectionBG, bg), start, end, x, y, cw, rh)
 		}
 		for _, selection := range w.AccessibilityRanges {
 			if p.anchor+int(selection.Row) == p.top+i {
@@ -229,17 +235,19 @@ func (p *pane) draw(view *gtk.DrawingArea, cr *cairo.Context, width, height int)
 		}
 		for _, match := range w.SearchMatches {
 			if p.anchor+int(match.Row) == p.top+i {
-				fill(cr, f.fixtureColor(0x5a, bg), x+float64(match.StartCol)*cw, y, float64(match.EndCol-match.StartCol)*cw, rh)
+				fillTextRange(cr, layout, columns, f.fixtureColor(0x5a, bg), int(match.StartCol), int(match.EndCol), x, y, cw, rh)
 			}
 		}
 		// The layout used for drawing is retained in the displayed hit map.
-		cursorX := x + float64(cursorCol)*cw
+		var cursorX, cursorWidth float64
 		if showCursor && cursor == index {
+			cursorX, cursorWidth = textCaret(layout, columns, cursorCol, w.CursorShape, cw)
+			cursorX += x
 			if !w.AccessibilityCursorSet {
 				caret = textChars + utf8.RuneCountInString(row.Text[:columns.byteAt(cursorCol)])
 			}
 			if w.CursorShape == 0 {
-				fill(cr, f.fixtureColor(themeSelectionBG, fg), cursorX, y, cw, rh)
+				fill(cr, f.fixtureColor(themeSelectionBG, fg), cursorX, y, cursorWidth, rh)
 			}
 		}
 		setSource(cr, fg)
@@ -250,10 +258,10 @@ func (p *pane) draw(view *gtk.DrawingArea, cr *cairo.Context, width, height int)
 			case 1:
 				fill(cr, fg, cursorX, y, 2, rh)
 			case 2:
-				fill(cr, fg, cursorX, y+rh-2, cw, 2)
+				fill(cr, fg, cursorX, y+rh-2, cursorWidth, 2)
 			}
 			if f.owner().WindowID == uint32(w.ID) && f.input.widget == p.view {
-				area := gdk.NewRectangle(int(cursorX), int(y), int(cw), int(rh))
+				area := gdk.NewRectangle(int(cursorX), int(y), int(cursorWidth), int(rh))
 				f.input.im.SetCursorLocation(&area)
 				if preedit := f.input.preedit; preedit != "" && f.input.owner == f.owner() {
 					p.showLabel(cr, preedit, fg, cursorX, y, width-int(cursorX))
@@ -316,12 +324,8 @@ func (p *pane) drawGutter(cr *cairo.Context, row protocol.WindowRow, textX int, 
 	if cursorline {
 		lineColor = f.fixtureColor(themeGutterCurrent, fg)
 	}
-	if g.LineNumberWidth > 0 {
-		line := int64(row.BufferLine) + 1
-		if g.LineNumberStyle != 0 && !cursorline {
-			line = int64(math.Abs(float64(int64(row.BufferLine) - int64(g.CursorLine))))
-		}
-		label := strconv.FormatInt(line, 10)
+	if g.LineNumberWidth > 0 && g.LineNumberStyle != 3 {
+		label := gutterNumber(g.LineNumberStyle, row.BufferLine, g.CursorLine)
 		x := float64(max(int(g.LineNumberWidth)-len(label), 0) * f.cellWidth)
 		p.showLabel(cr, label, lineColor, x, y, textX-int(x))
 	}
@@ -336,18 +340,32 @@ func (p *pane) drawGutter(cr *cairo.Context, row protocol.WindowRow, textX int, 
 			}
 		}
 	}
-	mark := entry.SignText
+	mark, color := entry.SignText, entry.SignFG
+	switch entry.SignType {
+	case 1:
+		mark, color = "+", f.fixtureColor(themeGitAdded, lineColor)
+	case 2:
+		mark, color = "~", f.fixtureColor(themeGitModified, lineColor)
+	case 3, 9:
+		mark, color = "−", f.fixtureColor(themeGitDeleted, lineColor)
+	}
 	if mark == "" && row.Kind == protocol.WindowRowFoldStart {
 		mark = "▸"
 	}
 	if mark != "" {
 		x := float64(int(g.LineNumberWidth) * f.cellWidth)
-		color := entry.SignFG
 		if color == 0 {
 			color = lineColor
 		}
 		p.showLabel(cr, mark, color, x, y, textX-int(x))
 	}
+}
+
+func gutterNumber(style byte, bufferLine, cursorLine uint32) string {
+	if style == 2 || style == 0 && bufferLine != cursorLine {
+		return strconv.FormatUint(uint64(max(bufferLine, cursorLine)-min(bufferLine, cursorLine)), 10)
+	}
+	return strconv.FormatUint(uint64(bufferLine)+1, 10)
 }
 
 func (p *pane) showLabel(cr *cairo.Context, text string, color uint32, x, y float64, width int) {
@@ -492,6 +510,37 @@ func textColumns(s string) columnOffsets {
 }
 
 func (o columnOffsets) byteAt(column int) int { return o[clamp(column, 0, len(o)-1)] }
+
+func textCaret(layout *pango.Layout, columns columnOffsets, col int, shape byte, cellWidth float64) (x, width float64) {
+	index := columns.byteAt(col)
+	if shape == 1 {
+		strong, _ := layout.CursorPos(index)
+		return float64(strong.X()) / float64(pangoScale), 2
+	}
+	r := layout.IndexToPos(index)
+	left := min(r.X(), r.X()+r.Width())
+	advance := math.Abs(float64(r.Width())) / float64(pangoScale)
+	if advance == 0 {
+		advance = cellWidth
+	}
+	return float64(left)/float64(pangoScale) + float64(max(0, col-len(columns)+1))*cellWidth, advance
+}
+
+func fillTextRange(cr *cairo.Context, layout *pango.Layout, columns columnOffsets, color uint32, start, end int, x, y, cellWidth, height float64) {
+	if end <= start {
+		return
+	}
+	first, last := columns.byteAt(start), columns.byteAt(end)
+	if last > first {
+		setSource(cr, color)
+		fillLayoutRange(cr, layout, first, last, x, y, height)
+	}
+	eol := len(columns) - 1
+	if end > eol {
+		cursor, _ := textCaret(layout, columns, eol, 0, cellWidth)
+		fill(cr, color, x+cursor+float64(max(start, eol)-eol)*cellWidth, y, float64(end-max(start, eol))*cellWidth, height)
+	}
+}
 
 func styleRow(layout *pango.Layout, columns columnOffsets, row protocol.WindowRow) {
 	if len(row.Spans) == 0 {

@@ -37,3 +37,10 @@ func filterInputMethod(im *gtk.IMMulticontext, keys *gtk.EventControllerKey) boo
 }
 
 func showLayout(cr *cairo.Context, layout *pango.Layout) { pangocairo.ShowLayout(cr, layout) }
+
+// The generated binding returns only one integer per Pango range, which drops the trailing edge.
+func fillLayoutRange(cr *cairo.Context, layout *pango.Layout, first, last int, x, y, height float64) {
+	C.minga_fill_layout_range(C.uintptr_t(cr.Native()), C.uintptr_t(layout.Object.Native()), C.int(first), C.int(last), C.double(x), C.double(y), C.double(height))
+	runtime.KeepAlive(cr)
+	runtime.KeepAlive(layout)
+}

@@ -108,6 +108,20 @@ gboolean minga_filter_input_method(uintptr_t context, uintptr_t controller) {
     return event && gtk_im_context_filter_keypress((GtkIMContext *) context, event);
 }
 
+void minga_fill_layout_range(uintptr_t cairo, uintptr_t layout, int first, int last, double x, double y, double height) {
+    PangoLayoutLine *line = pango_layout_get_line_readonly((PangoLayout *) layout, 0);
+    int *ranges, count;
+    pango_layout_line_get_x_ranges(line, first, last, &ranges, &count);
+    cairo_t *cr = (cairo_t *) cairo;
+    for (int i = 0; i < count; i++) {
+        double left = (double) ranges[2 * i] / PANGO_SCALE;
+        double right = (double) ranges[2 * i + 1] / PANGO_SCALE;
+        cairo_rectangle(cr, x + left, y, right - left, height);
+    }
+    cairo_fill(cr);
+    g_free(ranges);
+}
+
 void minga_accessible_editor_update(uintptr_t widget, const char *name, size_t name_len, const char *text, size_t text_len, unsigned int caret, int first, int last) {
     MingaAccessibleEditor *editor = (MingaAccessibleEditor *) widget;
     GtkAccessibleText *accessible = GTK_ACCESSIBLE_TEXT(editor);

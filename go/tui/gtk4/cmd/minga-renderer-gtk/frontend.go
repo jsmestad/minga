@@ -21,6 +21,9 @@ const (
 	themeEditorFG      = 0x02
 	themeGutterFG      = 0x50
 	themeGutterCurrent = 0x51
+	themeGitAdded      = 0x56
+	themeGitModified   = 0x57
+	themeGitDeleted    = 0x58
 	themeSelectionBG   = 0x5b
 	themeModelineBG    = 0x30
 	themeModelineFG    = 0x31
@@ -67,10 +70,8 @@ func newFrontend(app *gtk.Application, send func([]byte) bool, stop func()) *fro
 	f.window.SetDefaultSize(1120, 720)
 	root := gtk.NewOverlay()
 	root.SetChild(f.backdrop)
-	root.AddOverlay(f.fixed)
-	root.SetMeasureOverlay(f.fixed, false)
-	root.SetClipOverlay(f.fixed, true)
-	f.overlays.SetCanTarget(false)
+	// Keep the pane layer and controls in one pickable overlay. A full-sized, non-targetable overlay also hides its controls from pointer picking.
+	f.overlays.Put(f.fixed, 0, 0)
 	root.AddOverlay(f.overlays)
 	root.SetMeasureOverlay(f.overlays, false)
 	root.SetClipOverlay(f.overlays, true)
