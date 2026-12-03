@@ -46,6 +46,35 @@ struct DriverTargetsTests {
         #expect(listed.filter { $0.label == "project_search.ex" }.count == 1)
     }
 
+    @Test("which-key targets retain their names and report the visible key in their own row and column")
+    func whichKeyHints() throws {
+        let panel = CGRect(x: 10, y: 400, width: 960, height: 220)
+        let left = CGRect(x: 20, y: 440, width: 110, height: 15)
+        let right = CGRect(x: 240, y: 440, width: 110, height: 15)
+        let back = CGRect(x: 20, y: 416, width: 60, height: 14)
+        let nodes = [
+            DriverNode(parent: nil, role: "AXGroup", label: "", frame: Self.bounds),
+            DriverNode(parent: 0, role: "AXButton", label: "Back to SPC", identifier: "whichKey.panel", frame: back),
+            DriverNode(parent: 0, role: "AXButton", label: "Vertical split", identifier: "whichKey.panel", frame: left),
+            DriverNode(parent: 0, role: "AXButton", label: "Horizontal split", identifier: "whichKey.panel", frame: right),
+        ]
+        let recorder = AnatomyPartRecorder()
+        let leftKey = UUID()
+        recorder.record(UUID(), AnatomyPartFrame(name: "whichKey.panel", frame: panel, text: nil, baseline: nil))
+        recorder.record(UUID(), AnatomyPartFrame(name: "whichKey.entryKey", frame: CGRect(x: 240, y: 441, width: 7, height: 14), text: "s", baseline: nil))
+        recorder.record(leftKey, AnatomyPartFrame(name: "whichKey.entryKey", frame: CGRect(x: 20, y: 441, width: 7, height: 14), text: "v", baseline: nil))
+        let listed = DriverTargets.resolve(nodes: nodes, parts: recorder.frames, bounds: Self.bounds)
+        #expect(try target("whichkey/button:Vertical split", in: listed).json["keyHint"] as? String == "v")
+        #expect(try target("whichkey/button:Horizontal split", in: listed).json["keyHint"] as? String == "s")
+        #expect(try target("whichkey/button:Back to SPC", in: listed).json["keyHint"] == nil)
+
+        // A new submenu can reuse the exact same row geometry with a different key.
+        recorder.recordText(leftKey, "x")
+        let changed = DriverTargets.resolve(nodes: nodes, parts: recorder.frames, bounds: Self.bounds)
+        #expect(try target("whichkey/button:Vertical split", in: changed).json["keyHint"] as? String == "x")
+        #expect(try target("whichkey/button:Horizontal split", in: changed).json["keyHint"] as? String == "s")
+    }
+
     @Test("targets that share a name are numbered in visual order, top to bottom")
     func duplicates() throws {
         let listed = targets()
