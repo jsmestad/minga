@@ -7,6 +7,8 @@ import Foundation
 enum DriverCommand: Equatable, Sendable {
     /// Presses each key of a Vim-notation sequence, such as `gg`, `<C-u>` or `<Esc>`.
     case key([DriverKey])
+    /// Holds one key down while another key is pressed and released.
+    case keyChord(held: DriverKey, tapped: DriverKey)
     /// Types text one character at a time through the editor's text input path.
     case text(String)
     /// One scroll-wheel event, as a mouse wheel (`precise` false, line deltas) or a trackpad (`precise` true, point deltas).
@@ -230,6 +232,15 @@ extension DriverCommand {
         switch action {
         case "key":
             return .key(try DriverKey.sequence(fields.string("keys")))
+        case "keyChord":
+            let heldKeys = try DriverKey.sequence(fields.string("hold"))
+            let keys = try DriverKey.sequence(fields.string("tap"))
+            guard keys.count == 1, let tapped = keys.first, !tapped.modifiers.contains(.command),
+                  heldKeys.count == 1, let held = heldKeys.first, KeyStroke(held).flags.isEmpty,
+                  KeyStroke(held).keyCode != KeyStroke(tapped).keyCode else {
+                throw DriverParseError.invalid("keyChord: hold one unmodified key and tap one different key without Command")
+            }
+            return .keyChord(held: held, tapped: tapped)
         case "text":
             let text = try fields.string("text")
             guard !text.isEmpty else { throw DriverParseError.invalid("text: \"text\" is empty") }
