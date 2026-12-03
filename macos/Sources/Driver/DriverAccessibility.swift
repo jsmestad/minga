@@ -125,6 +125,8 @@ enum DriverNativePanel {
             case page(down: Bool)
             case newFolderButton
             case newFolderConfirmation
+            case saveConfirmation
+            case saveButton
         }
 
         let title: String
@@ -149,19 +151,26 @@ enum DriverNativePanel {
             case .filename: "field"
             case .parentFolder: "navigation"
             case .page: "scroll"
-            case .newFolderButton, .newFolderConfirmation: "button"
+            case .newFolderButton, .newFolderConfirmation, .saveConfirmation, .saveButton: "button"
             }
         }
 
         nonisolated var action: String {
             switch kind {
-            case .press, .viewOptions, .viewChoice, .folder, .parentFolder, .page, .newFolderButton, .newFolderConfirmation: "activate"
+            case .press, .viewOptions, .viewChoice, .folder, .parentFolder, .page, .newFolderButton, .newFolderConfirmation, .saveConfirmation, .saveButton: "activate"
             case .file: "select"
             case .filename: "set_filename"
             }
         }
 
-        nonisolated var name: String { "sheet/\(role):\(title)" }
+        nonisolated var requiresReference: Bool {
+            if case .saveConfirmation = kind { return true }
+            return false
+        }
+
+        nonisolated var surface: String { requiresReference ? "alert" : "sheet" }
+
+        nonisolated var name: String { "\(surface)/\(role):\(title)" }
     }
 
     enum Activation: Sendable {
@@ -170,16 +179,20 @@ enum DriverNativePanel {
         case openedFolder(URL)
         case openedNewFolder
         case dismissedNewFolder
+        case dismissedSaveConfirmation
+        case submittedSave
     }
 
     struct Scan: Sendable {
         let controls: [Control]
         let fileWarning: String?
+        var prompt: String? = nil
     }
 
     enum Failure: Error, CustomStringConvertible {
         case denied
         case missing(String)
+        case changedTitle(String)
         case action(AXError)
         case timeout
 
@@ -187,6 +200,7 @@ enum DriverNativePanel {
             switch self {
             case .denied: "Native panel controls require macOS Accessibility permission."
             case .missing(let name): "No enabled native control named \(name) supports this action. Refresh list_targets."
+            case .changedTitle(let name): "The native alert control \(name) changed its title. Refresh list_targets."
             case .timeout: "Native Accessibility did not answer before the deadline."
             case .action(let error): "Native Accessibility action failed (AXError \(error.rawValue))."
             }
@@ -199,13 +213,19 @@ enum DriverNativePanel {
         case .press(let role):
             try query.perform(control.element, kAXPressAction)
             return role == "button" ? .pressed : .changedContents
-        case .newFolderButton, .newFolderConfirmation:
+        case .newFolderButton, .newFolderConfirmation, .saveConfirmation, .saveButton:
+            if case .saveConfirmation = control.kind,
+               try query.attribute(control.element, kAXTitleAttribute) as? String != control.title {
+                throw Failure.changedTitle(control.name)
+            }
             do {
                 try query.perform(control.element, kAXPressAction)
             } catch Failure.action(.attributeUnsupported), Failure.action(.cannotComplete) {
                 // The remote panel may change its sheet before acknowledging the press.
             }
             if case .newFolderButton = control.kind { return .openedNewFolder }
+            if case .saveConfirmation = control.kind { return .dismissedSaveConfirmation }
+            if case .saveButton = control.kind { return .submittedSave }
             return .dismissedNewFolder
         case .viewOptions:
             try query.perform(control.element, kAXPressAction)
@@ -306,7 +326,7 @@ enum DriverNativePanel {
     }
 
     nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool, directory: URL?,
-                                    newFolderFrame: CGRect? = nil, newFolderTitle: String? = nil) throws -> Scan {
+                                    nestedFrame: CGRect? = nil, newFolderTitle: String? = nil) throws -> Scan {
         guard AXIsProcessTrusted() else { throw Failure.denied }
         let app = AXUIElementCreateApplication(getpid())
         let query = Query()
@@ -317,10 +337,15 @@ enum DriverNativePanel {
                 && abs(rect.width - editorFrame.width) <= 2 && abs(rect.height - editorFrame.height) <= 2
         }.flatMap { try query.children($0) }.filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
         guard sheets.count == 1, let sheet = sheets.first else { return Scan(controls: [], fileWarning: nil) }
-        if let newFolderFrame {
+        if let nestedFrame {
             let nested = try query.children(sheet).filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-            guard let newFolderTitle, nested.count == 1, let dialog = nested.first else { return Scan(controls: [], fileWarning: nil) }
-            return try newFolderControls(dialog, frame: newFolderFrame, title: newFolderTitle, query: query)
+            guard nested.count == 1, let dialog = nested.first else { return Scan(controls: [], fileWarning: nil) }
+            if let newFolderTitle {
+                let folder = try newFolderControls(dialog, frame: nestedFrame, title: newFolderTitle, query: query)
+                if !folder.controls.isEmpty { return folder }
+            }
+            guard !isOpen else { return Scan(controls: [], fileWarning: nil) }
+            return try saveConfirmationControls(dialog, frame: nestedFrame, query: query)
         }
 
         var found: [Control] = []
@@ -342,10 +367,14 @@ enum DriverNativePanel {
                       let frame = try query.visibleEnabledFrame(element, in: panelFrame),
                       try query.supportsPress(element) else { continue }
                 let kind: Control.Kind
-                if !isDisclosure, try query.attribute(element, kAXIdentifierAttribute) as? String == "NewFolderButton" {
-                    kind = .newFolderButton
+                if isDisclosure {
+                    kind = .press(role: "disclosure")
                 } else {
-                    kind = .press(role: isDisclosure ? "disclosure" : "button")
+                    switch try query.attribute(element, kAXIdentifierAttribute) as? String {
+                    case "NewFolderButton": kind = .newFolderButton
+                    case "OKButton" where !isOpen: kind = .saveButton
+                    default: kind = .press(role: "button")
+                    }
                 }
                 found.append(Control(title: title, screenFrame: frame, element: element, kind: kind))
             case kAXMenuButtonRole:
@@ -421,6 +450,33 @@ enum DriverNativePanel {
             return Scan(controls: [], fileWarning: nil)
         }
         return Scan(controls: [field] + buttons, fileWarning: nil)
+    }
+
+    /// AppKit's native two-button warning above Save As. Use its visible titles and prompt, never a default press.
+    private nonisolated static func saveConfirmationControls(_ dialog: AXUIElement, frame: CGRect, query: Query) throws -> Scan {
+        let empty = Scan(controls: [], fileWarning: nil)
+        guard let cancel = try query.attribute(dialog, kAXCancelButtonAttribute) else { return empty }
+        var buttons: [Control] = []
+        var prompt: [String] = []
+        var hasCancel = false
+        for element in try query.children(dialog, limit: 16) {
+            guard let bounds = try query.visibleEnabledFrame(element, in: frame) else { continue }
+            switch try query.attribute(element, kAXRoleAttribute) as? String {
+            case kAXStaticTextRole:
+                if let line = try query.attribute(element, kAXValueAttribute) as? String, !line.isEmpty { prompt.append(line) }
+            case kAXButtonRole:
+                guard let identifier = try query.attribute(element, kAXIdentifierAttribute) as? String,
+                      ["action-button-1", "action-button-2"].contains(identifier),
+                      let title = try query.attribute(element, kAXTitleAttribute) as? String, !title.isEmpty,
+                      try query.supportsPress(element) else { return empty }
+                hasCancel = hasCancel || CFEqual(element, cancel)
+                buttons.append(Control(title: title, screenFrame: bounds, element: element, kind: .saveConfirmation))
+            default:
+                break
+            }
+        }
+        guard hasCancel, !prompt.isEmpty, buttons.count == 2, buttons[0].name != buttons[1].name else { return empty }
+        return Scan(controls: buttons, fileWarning: nil, prompt: prompt.joined(separator: "\n"))
     }
 
     private struct Query: Sendable {
