@@ -95,10 +95,10 @@ final class DriverSession {
             if let point = aim.point { click.at = point }
             try sendClick(click)
             return aim.reply
-        case .hover(let at):
+        case .hover(let at, let modifiers):
             let aim = try aim(at, in: try requireWindow())
             let (window, location) = try route(editorPoint(aim.point))
-            try sendHover(at: location, in: window)
+            try sendHover(at: location, in: window, modifiers: modifiers)
             return aim.reply
         case .drag(let drag):
             return try await sendDrag(drag)
@@ -213,7 +213,7 @@ final class DriverSession {
     /// Moves the pointer to `location` (window points, bottom-left origin) as AppKit would: every tracking area the pointer leaves gets `mouseExited`, every one it enters `mouseEntered`, and the areas under it that follow motion `mouseMoved`.
     ///
     /// AppKit tracks a real pointer for the key window only, and a driven window is never key, so the session tracks the areas itself.
-    private func sendHover(at location: NSPoint, in window: NSWindow) throws {
+    private func sendHover(at location: NSPoint, in window: NSWindow, modifiers: DriverModifiers) throws {
         guard let content = window.contentView else { throw Failure.noWindow }
         var areas: [NSTrackingArea] = []
         var views: [NSView] = [content]
@@ -226,8 +226,9 @@ final class DriverSession {
             views.append(contentsOf: view.subviews)
         }
         let timestamp = uptime
+        let flags = DriverEvents.modifierFlags(modifiers)
         func enterExit(_ type: NSEvent.EventType, _ area: NSTrackingArea) -> NSEvent? {
-            NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [], timestamp: timestamp,
+            NSEvent.enterExitEvent(with: type, location: location, modifierFlags: flags, timestamp: timestamp,
                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0,
                                    userData: nil)
         }
@@ -239,7 +240,7 @@ final class DriverSession {
         }
         hoveredAreas = areas
         guard let moved = NSEvent.mouseEvent(
-            with: .mouseMoved, location: location, modifierFlags: [], timestamp: timestamp,
+            with: .mouseMoved, location: location, modifierFlags: flags, timestamp: timestamp,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
         ) else { throw Failure.eventUnavailable("mouse-moved") }
         var owners: [ObjectIdentifier] = []

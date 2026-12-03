@@ -96,6 +96,7 @@ final class EditorNSView: MTKView {
     /// redundant mouse move events.
     private var lastMoveRow: Int16 = -1
     private var lastMoveCol: Int16 = -1
+    private var lastMoveModifiers: UInt8 = 0
     private var lastPointerPoint: NSPoint?
 
     /// Gutter hover state used for fold chevron visibility and range highlight.
@@ -127,6 +128,7 @@ final class EditorNSView: MTKView {
     private var leftMouseDownPoint: NSPoint?
     private var textGestureWindows: [UInt8: UInt16] = [:]
     private var lastTextHover: EditorTextTarget?
+    private var lastTextHoverModifiers: UInt8 = 0
     private var leftMouseDragStarted: Bool = false
     private let textDragThreshold: CGFloat = 4.0
 
@@ -1971,22 +1973,8 @@ final class EditorNSView: MTKView {
         let commandHeld = event.modifierFlags.contains(.command)
         guard commandHeld != lastCommandHeld else { return }
         lastCommandHeld = commandHeld
-        resendMotionForModifierChange(event)
-    }
-
-    /// Re-sends a free MOUSE_MOTION at the current pointer cell with the latest
-    /// modifier bits. Used when the Command key toggles without pointer movement
-    /// so the BEAM can (re)resolve the Cmd+hover link preview (#2630).
-    private func resendMotionForModifierChange(_ event: NSEvent) {
-        let rawPoint = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(rawPoint) else { return }
-        lastPointerPoint = rawPoint
-        guard fileLabel(at: rawPoint) == nil else {
-            clearFileLabelPointerState()
-            return
-        }
-        let (row, col) = cellPosition(from: event)
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        mouseMoved(with: event)
     }
 
     /// Shows or hides the pointing-hand cursor for a navigable Cmd+hover symbol
@@ -2073,8 +2061,9 @@ final class EditorNSView: MTKView {
         }
         if eventType == MOUSE_PRESS { textGestureWindows[button] = hit.target.windowID }
         if eventType == MOUSE_MOTION {
-            guard lastTextHover != hit.target else { return true }
+            guard lastTextHover != hit.target || lastTextHoverModifiers != modifiers else { return true }
             lastTextHover = hit.target
+            lastTextHoverModifiers = modifiers
         }
         let row = eventType == MOUSE_MOTION ? Int16(clamping: Int(point.y / effectiveCellHeight)) : 0
         let col = eventType == MOUSE_MOTION ? cellColumn(at: point, row: row) : 0
@@ -2352,10 +2341,12 @@ final class EditorNSView: MTKView {
         let (row, col) = cellPosition(from: event)
         if sendPresentedText(event: event, button: MOUSE_BUTTON_NONE, eventType: MOUSE_MOTION, clickCount: 1) { return }
         lastTextHover = nil
-        guard row != lastMoveRow || col != lastMoveCol else { return }
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        guard row != lastMoveRow || col != lastMoveCol || modifiers != lastMoveModifiers else { return }
         lastMoveRow = row
         lastMoveCol = col
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        lastMoveModifiers = modifiers
+        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: modifiers, eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     override func mouseExited(with event: NSEvent) {

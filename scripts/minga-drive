@@ -862,7 +862,8 @@ def mcp_tools():
             "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
             **SETTLE_SCHEMA,
         }, ["instance"]),
-        tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
+        tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button. Pass modifiers to preview a Command-hover link, then hover the same cell without modifiers to clear the preview.", {
+            "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
             **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
         }, ["instance"]),
         tool("drag", "Drag with real mouse events through Minga's own hit testing. To resize a split, use its named divider as `from` and a relative offset in `by`. A vertical divider moves left or right: a negative dx makes the left pane narrower. A horizontal divider moves up or down: a negative dy makes the top pane shorter.", {
@@ -1071,7 +1072,10 @@ class McpServer:
         return self.drive(arguments, request)
 
     def tool_hover(self, arguments):
-        return self.drive(arguments, {"action": "hover", **self.position(arguments)})
+        request = {"action": "hover", **self.position(arguments)}
+        if "modifiers" in arguments:
+            request["modifiers"] = arguments["modifiers"]
+        return self.drive(arguments, request)
 
     def tool_scroll(self, arguments):
         request = {"action": "scroll", "lines": arguments.get("lines"), **self.position(arguments)}
