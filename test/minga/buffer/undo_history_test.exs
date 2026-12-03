@@ -721,7 +721,8 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert work < 12 * byte_size(block), "#{work} reductions for #{byte_size(block)} bytes"
     end
 
-    # Compare reductions over a tenfold increase in steps. The bound allows the tree's log factor but rejects quadratic growth.
+    # Compare reductions over a tenfold increase in steps. The bound allows the tree's log
+    # factor but rejects quadratic growth.
     test "recording repeated Minga rewrites stays linear as tombstones pile up" do
       {small, _world} = work(fn -> minga_rewrites(300) end)
       {large, world} = work(fn -> minga_rewrites(3_000) end)

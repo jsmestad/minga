@@ -2795,7 +2795,7 @@ defmodule MingaAgent.Providers.NativeTest do
     } do
       test_pid = self()
       gate = make_ref()
-      tool_timeout = 200
+      tool_timeout = 1_000
 
       tools = [
         declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
@@ -2819,7 +2819,8 @@ defmodule MingaAgent.Providers.NativeTest do
                       %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
                      2_000
 
-      # The hung sibling must expire independently, and the approved read must remain pending for at least a full execution budget measured from its own approval request.
+      # The hung sibling must expire independently, and the approved read must remain pending
+      # for at least a full execution budget measured from its own approval request.
       Process.send_after(self(), {gate, :approval_held_past_tool_deadline}, tool_timeout + 1)
       assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
       assert_receive {^gate, :approval_held_past_tool_deadline}

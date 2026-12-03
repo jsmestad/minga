@@ -39,22 +39,36 @@ defmodule Minga.Storyboard.KeyWalkPropertyTest do
 
   @spec walk(Session.t(), [non_neg_integer()], (-> Session.t())) :: :ok
   defp walk(session, choices, start) do
-    Enum.reduce(choices, {session, []}, fn choice, {session, keys} ->
-      {session, key} = KeyWalk.step(session, choice)
-      model = Session.model(session)
-      keys = [key | keys]
-      path = keys |> Enum.reverse() |> Enum.join(" · ")
+    {_session, _keys} =
+      Enum.reduce(choices, {session, []}, fn choice, {session, keys} ->
+        {session, key} = KeyWalk.step(session, choice)
+        model = Session.model(session)
+        keys = [key | keys]
+        path = keys |> Enum.reverse() |> Enum.join(" · ")
 
-      assert_defined(model, path)
+        assert_defined(model, path)
 
-      unless Explorer.resting_in_home_window?(session, model) do
-        replay = fn -> Enum.reduce(Enum.reverse(keys), start.(), &Session.press(&2, &1)) end
-        way_out = Explorer.with_session(replay, &Explorer.way_out(&1, replay))
-        assert way_out == :ok, "no way out after #{path}: #{inspect(way_out)}"
-      end
+        assert_way_out_if_needed(session, model, keys, start, path)
 
-      {session, keys}
-    end)
+        {session, keys}
+      end)
+
+    :ok
+  end
+
+  @spec assert_way_out_if_needed(
+          Session.t(),
+          Model.t(),
+          [non_neg_integer()],
+          (-> Session.t()),
+          String.t()
+        ) :: :ok
+  defp assert_way_out_if_needed(session, model, keys, start, path) do
+    unless Explorer.resting_in_home_window?(session, model) do
+      replay = fn -> Enum.reduce(Enum.reverse(keys), start.(), &Session.press(&2, &1)) end
+      way_out = Explorer.with_session(replay, &Explorer.way_out(&1, replay))
+      assert way_out == :ok, "no way out after #{path}: #{inspect(way_out)}"
+    end
 
     :ok
   end

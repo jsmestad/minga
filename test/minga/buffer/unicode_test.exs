@@ -48,7 +48,9 @@ defmodule Minga.Core.UnicodeTest do
       end)
     end
 
-    # Each point query segments its own region. Check every byte of short strings, then sample true starts and arbitrary bytes in long strings instead of repeatedly segmenting the same long run.
+    # Each point query segments its own region. Check every byte of short strings, then sample
+    # true starts and arbitrary bytes in long strings instead of repeatedly segmenting the same
+    # long run.
     property "matches whole-text grapheme starts and interior bytes in short and long text" do
       pick_gen = StreamData.list_of(StreamData.integer(0..100_000), length: 24)
 
@@ -72,8 +74,10 @@ defmodule Minga.Core.UnicodeTest do
           if bytes <= 256 do
             0..bytes
           else
-            Enum.take_every(cuts, max(div(length(cuts), 12), 1)) ++
+            Enum.concat([
+              Enum.take_every(cuts, max(div(length(cuts), 12), 1)),
               [bytes | Enum.map(picks, &rem(&1, bytes + 1))]
+            ])
           end
 
         for offset <- offsets do
