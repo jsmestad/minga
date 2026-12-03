@@ -113,7 +113,7 @@ def board_modepill():
         [("a","Tasks","1 needs you",PEACH),("n","New task…",None,None),("i","Inspect a task",None,None),("w","Watch Minga",None,None)],
         [("v","Conversation",None,None),("?","Ask about this",None,None),("e","Rewrite selection",None,None),("q","Queue ›","2",OV1)],
         [("r","Review","3",MAUVE),("y","Keep change",None,None),("d","Reject change",None,None),("u","Reject all…",None,None)],
-        [("s","Stop  ⌘.",None,None),("p","Publish edits…",None,None),("x","Context ›",None,None),("S","Session ›",None,None)]])
+        [("s","Stop  ⌘.",None,None),("x","Context ›",None,None),("S","Session ›",None,None)]])
     # tasks drawer
     DY=392
     def rowline(y,g,title,state,scol,act=""):
@@ -220,7 +220,7 @@ def board_modeline_menubar():
     inner+=mbar
     inner+=tint(tl,[(T_MENU-0.1,T_REVIEW+0.2)],26,MB+1,60,22,color="rgba(255,255,255,.18)",radius=4)
     MX=30; MY=MB+26
-    mitems=[("About Minga",None,None),None,("Tasks","SPC a a",None),("Conversation","SPC a v",None),("New Task…","SPC a n",None),("Review Changes","SPC a r",None),("Inspect a Task","SPC a i",None),("Watch Minga","SPC a w",None),None,("Keep Change","SPC a y",None),("Reject Change","SPC a d",None),("Reject All…","SPC a u",None),("Publish Edits…","SPC a p",None),None,("Queue","SPC a q","›"),("Context","SPC a x","›"),("Session","SPC a S","›"),None,("Stop","SPC a s","⌘."),None,("Settings…",None,"⌘,"),None,("Quit Minga",None,"⌘Q")]
+    mitems=[("About Minga",None,None),None,("Tasks","SPC a a",None),("Conversation","SPC a v",None),("New Task…","SPC a n",None),("Review Changes","SPC a r",None),("Inspect a Task","SPC a i",None),("Watch Minga","SPC a w",None),None,("Keep Change","SPC a y",None),("Reject Change","SPC a d",None),("Reject All…","SPC a u",None),None,("Queue","SPC a q","›"),("Context","SPC a x","›"),("Session","SPC a S","›"),None,("Stop","SPC a s","⌘."),None,("Settings…",None,"⌘,"),None,("Quit Minga",None,"⌘Q")]
     rows=[]; y=MY+6; ypos={}
     for it in mitems:
         if it is None:
@@ -366,7 +366,7 @@ def board_tui():
         for ri,(k,lab) in enumerate(col):
             wk_top+=T(WR+2+ri,3+ci*27,k,MAUVE,MANTLE,True)+T(WR+2+ri,3+ci*27+4,lab,PEACH if "needs" in lab else (RED if "error" in lab else ("#BABBF1" if "›" in lab else TXT)),MANTLE)
     wk_a=box(WR,0,MR-WR,COLS,S2,[(" SPC ",OV1,False),("› ",OV0,False),("a",MAUVE,True),(" Minga ",TXT,True)],[(" ⌫ back · esc close ",OV1,False)])
-    entries=[[("a","Tasks · 1 needs you"),("n","New task…"),("i","Inspect a task")],[("v","Conversation"),("?","Ask about this"),("q","Queue › · 2")],[("r","Review · 3"),("y","Keep change"),("d","Reject change")],[("s","Stop"),("p","Publish edits…"),("S","Session ›")]]
+    entries=[[("a","Tasks · 1 needs you"),("n","New task…"),("i","Inspect a task")],[("v","Conversation"),("?","Ask about this"),("q","Queue › · 2")],[("r","Review · 3"),("y","Keep change"),("d","Reject change")],[("s","Stop"),("S","Session ›")]]
     for ci,col in enumerate(entries):
         for ri,(k,lab) in enumerate(col):
             wk_a+=T(WR+2+ri,3+ci*27,k,MAUVE,MANTLE,True)+T(WR+2+ri,3+ci*27+4,lab,PEACH if "needs" in lab else ("#BABBF1" if "›" in lab else TXT),MANTLE)

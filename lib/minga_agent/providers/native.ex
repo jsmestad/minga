@@ -150,8 +150,6 @@ defmodule MingaAgent.Providers.Native do
           max_turns: pos_integer(),
           max_cost: float() | nil,
           session_cost: float(),
-          fork_store: pid() | nil,
-          changeset: pid() | nil,
           base_tools: [term()],
           mcp_tools: [term()],
           tool_metadata: map(),
@@ -248,22 +246,10 @@ defmodule MingaAgent.Providers.Native do
     GenServer.call(pid, {:continue, request})
   end
 
-  @doc "Refreshes the project view used for tool execution."
-  @spec refresh_project_view(GenServer.server(), ProjectView.t() | nil) :: :ok | {:error, term()}
-  def refresh_project_view(pid, project_view) do
-    GenServer.call(pid, {:refresh_project_view, project_view})
-  end
-
   @doc "Returns the current tool list registered with this provider."
   @spec tools(GenServer.server()) :: [Tool.t()]
   def tools(pid) do
     GenServer.call(pid, :tools)
-  end
-
-  @doc "Returns the PID of the fork store, or nil if not active."
-  @spec fork_store(GenServer.server()) :: pid() | nil
-  def fork_store(pid) do
-    GenServer.call(pid, :fork_store)
   end
 
   @doc "Returns the agent hooks from the provider's config."
@@ -287,12 +273,6 @@ defmodule MingaAgent.Providers.Native do
   @spec project_view(GenServer.server()) :: ProjectView.t() | nil
   def project_view(pid) do
     GenServer.call(pid, :project_view)
-  end
-
-  @doc "Returns the changeset PID, or nil."
-  @spec changeset(GenServer.server()) :: pid() | nil
-  def changeset(pid) do
-    GenServer.call(pid, :changeset)
   end
 
   # ── GenServer callbacks ─────────────────────────────────────────────────────
@@ -325,7 +305,7 @@ defmodule MingaAgent.Providers.Native do
     hook_runner = Keyword.get(opts, :hook_runner, &CommandRunner.run_pre_tool_use/2)
     provider_pid = self()
 
-    {project_view, fork_store, changeset} = init_edit_view(requested_view, project_root)
+    project_view = init_edit_view(requested_view, project_root)
 
     tool_metadata = %{
       parent_session: subscriber,
@@ -413,8 +393,6 @@ defmodule MingaAgent.Providers.Native do
       max_turns: max_turns,
       max_cost: max_cost,
       session_cost: 0.0,
-      fork_store: fork_store,
-      changeset: changeset,
       project_view: project_view,
       owned_project_view?: requested_view == nil,
       base_tools: base_tools,
@@ -444,24 +422,18 @@ defmodule MingaAgent.Providers.Native do
   @spec native_tool_context(
           String.t(),
           ProjectView.t() | nil,
-          pid() | nil,
-          pid() | nil,
           map(),
           ModelSelection.image_tool_result_delivery()
         ) :: ToolContext.t()
   defp native_tool_context(
          project_root,
          project_view,
-         fork_store,
-         changeset,
          metadata,
          image_tool_result_delivery
        ) do
     ToolContext.new(
       project_root: project_root,
       project_view: project_view,
-      fork_store: fork_store,
-      changeset: changeset,
       metadata: metadata,
       image_tool_result_delivery: image_tool_result_delivery
     )
@@ -656,16 +628,13 @@ defmodule MingaAgent.Providers.Native do
   @spec working_root(WorkingFolder.t()) :: String.t()
   defp working_root(working_folder), do: WorkingFolder.root_or_placeholder(working_folder)
 
-  @spec init_edit_view(ProjectView.t() | nil, String.t()) ::
-          {ProjectView.t(), pid() | nil, pid() | nil}
-  defp init_edit_view(%ProjectView{} = view, _project_root), do: {view, nil, nil}
+  @spec init_edit_view(ProjectView.t() | nil, String.t()) :: ProjectView.t()
+  defp init_edit_view(%ProjectView{} = view, _project_root), do: view
 
   defp init_edit_view(nil, project_root) do
-    case ProjectView.overlay(project_root) do
-      {:ok, %ProjectView{ref: %{fork_store: fork_store, changeset: changeset}} = view} ->
-        Process.monitor(fork_store)
-        Process.monitor(changeset)
-        {view, fork_store, changeset}
+    case ProjectView.direct(project_root) do
+      {:ok, view} ->
+        view
 
       {:error, reason} ->
         raise "agent editable view unavailable: #{inspect(reason)}"
@@ -980,10 +949,6 @@ defmodule MingaAgent.Providers.Native do
     {:reply, state.tools, state}
   end
 
-  def handle_call(:fork_store, _from, state) do
-    {:reply, state.fork_store, state}
-  end
-
   def handle_call(:agent_hooks, _from, state) do
     {:reply, state.config.agent_hooks, state}
   end
@@ -994,10 +959,6 @@ defmodule MingaAgent.Providers.Native do
 
   def handle_call(:working_folder, _from, state) do
     {:reply, state.working_folder, state}
-  end
-
-  def handle_call(:changeset, _from, state) do
-    {:reply, state.changeset, state}
   end
 
   def handle_call(:get_state, _from, state) do
@@ -1144,23 +1105,6 @@ defmodule MingaAgent.Providers.Native do
     {:reply, reply, state}
   end
 
-  def handle_call({:refresh_project_view, view}, _from, %{project_view: view} = state),
-    do: {:reply, :ok, state}
-
-  def handle_call({:refresh_project_view, nil}, _from, %{owned_project_view?: true} = state),
-    do: {:reply, :ok, state}
-
-  def handle_call({:refresh_project_view, _view}, _from, state)
-      when state.execution.tag == :active,
-      do: {:reply, {:error, :request_active}, state}
-
-  def handle_call({:refresh_project_view, project_view}, _from, state) do
-    case refresh_edit_view(state, project_view) do
-      {:ok, updated} -> {:reply, :ok, updated}
-      {:error, reason} -> {:reply, {:error, reason}, state}
-    end
-  end
-
   def handle_call(:get_budget, _from, state) do
     budget = %{
       session_cost: state.session_cost,
@@ -1209,8 +1153,6 @@ defmodule MingaAgent.Providers.Native do
       project_root: state.project_root,
       working_folder: state.working_folder,
       project_view: state.project_view,
-      fork_store: state.fork_store,
-      changeset: state.changeset,
       tool_metadata: state.tool_metadata,
       max_retries: state.max_retries,
       llm_client: state.llm_client,
@@ -1367,9 +1309,9 @@ defmodule MingaAgent.Providers.Native do
   end
 
   @impl true
-  def terminate(reason, state) do
+  def terminate(_reason, state) do
     stop_registered_tool_workers(ExecutionState.workers(state.execution))
-    cleanup_edit_view(state, reason)
+    if state.owned_project_view?, do: ProjectView.close(state.project_view)
     cleanup_mcp(state.mcp_registry)
     :ok
   catch
@@ -1413,24 +1355,6 @@ defmodule MingaAgent.Providers.Native do
   end
 
   @spec handle_non_task_down(state(), pid(), term()) :: {:noreply, state()}
-  defp handle_non_task_down(%{fork_store: pid} = state, pid, _reason) when is_pid(pid) do
-    Log.warning(
-      :agent,
-      "[Agent.Native] fork store crashed; file mutations remain unavailable"
-    )
-
-    {:noreply, rebuild_tools(%{state | fork_store: nil})}
-  end
-
-  defp handle_non_task_down(%{changeset: pid} = state, pid, _reason) when is_pid(pid) do
-    Log.warning(
-      :agent,
-      "[Agent.Native] changeset crashed; file mutations remain unavailable"
-    )
-
-    {:noreply, rebuild_tools(%{state | changeset: nil})}
-  end
-
   defp handle_non_task_down(state, pid, reason) do
     case MCPRegistry.server_for_pid(state.mcp_registry, pid) do
       server_name when is_binary(server_name) ->
@@ -1725,113 +1649,7 @@ defmodule MingaAgent.Providers.Native do
     }
   end
 
-  @spec rebuild_tools(map()) :: map()
-  defp rebuild_tools(state) do
-    base_tools =
-      state
-      |> refresh_base_tools()
-      |> filter_base_tools_for_read_only(state.read_only?)
-
-    tools =
-      (base_tools ++ state.mcp_tools)
-      |> filter_tool_allowlist(state.tool_allowlist)
-
-    %{state | base_tools: base_tools, tools: tools}
-  end
-
   # ── Terminate cleanup ──────────────────────────────────────────────────────
-
-  @spec cleanup_edit_view(state(), term()) :: :ok
-  defp cleanup_edit_view(%{owned_project_view?: false}, _reason), do: :ok
-
-  defp cleanup_edit_view(%{project_view: view}, reason) when reason in [:normal, :shutdown] do
-    case ProjectView.promote(view, :project_root) do
-      :ok ->
-        ProjectView.close(view)
-
-      {:conflict, details} ->
-        Log.warning(
-          :agent,
-          "[Agent.Native] preserving editable view after merge conflict: #{inspect(details)}"
-        )
-
-      {:error, error} ->
-        Log.warning(
-          :agent,
-          "[Agent.Native] preserving editable view after publication failure: #{inspect(error)}"
-        )
-    end
-
-    :ok
-  end
-
-  defp cleanup_edit_view(%{project_view: view}, _reason) do
-    case ProjectView.discard(view) do
-      :ok ->
-        ProjectView.close(view)
-
-      {:error, error} ->
-        Log.warning(:agent, "[Agent.Native] editable view cleanup failed: #{inspect(error)}")
-    end
-
-    :ok
-  end
-
-  @spec refresh_edit_view(state(), ProjectView.t() | nil) :: {:ok, state()} | {:error, term()}
-  # A session without a folder keeps its private view: a caller's view has a folder.
-  defp refresh_edit_view(%{working_folder: {:unavailable, _reason}} = state, _view),
-    do: {:ok, state}
-
-  defp refresh_edit_view(%{owned_project_view?: true} = state, nil), do: {:ok, state}
-  defp refresh_edit_view(%{project_view: view} = state, view), do: {:ok, state}
-
-  defp refresh_edit_view(state, nil) do
-    {view, fork_store, changeset} = init_edit_view(nil, state.project_root)
-
-    install_refreshed_view(%{
-      state
-      | project_view: view,
-        owned_project_view?: true,
-        fork_store: fork_store,
-        changeset: changeset
-    })
-  end
-
-  # The provider works in one folder for its whole life.
-  # A view of another folder would move its tools there while its instructions still name the first, so it is refused.
-  defp refresh_edit_view(%{project_root: root}, %ProjectView{project_root: other})
-       when other != root,
-       do: {:error, {:foreign_view, other}}
-
-  defp refresh_edit_view(state, %ProjectView{} = view) do
-    with :ok <- release_owned_edit_view(state) do
-      install_refreshed_view(%{
-        state
-        | project_view: view,
-          owned_project_view?: false,
-          fork_store: nil,
-          changeset: nil
-      })
-    end
-  end
-
-  @spec install_refreshed_view(state()) :: {:ok, state()}
-  defp install_refreshed_view(state) do
-    base_tools =
-      state
-      |> refresh_base_tools()
-      |> filter_base_tools_for_read_only(state.read_only?)
-
-    tools =
-      (base_tools ++ state.mcp_tools)
-      |> filter_tool_allowlist(state.tool_allowlist)
-
-    {:ok, %{state | base_tools: base_tools, tools: tools}}
-  end
-
-  @spec release_owned_edit_view(state()) :: :ok | {:error, term()}
-  defp release_owned_edit_view(%{owned_project_view?: false}), do: :ok
-  defp release_owned_edit_view(%{project_view: view}), do: ProjectView.close(view)
 
   @spec cleanup_mcp(MCPRegistry.t() | nil) :: :ok
   defp cleanup_mcp(registry), do: MCPRegistry.stop_all(registry)
@@ -2768,8 +2586,6 @@ defmodule MingaAgent.Providers.Native do
           native_tool_context(
             lctx.project_root,
             lctx.project_view,
-            lctx.fork_store,
-            lctx.changeset,
             lctx.tool_metadata,
             ModelSelection.image_tool_result_delivery(lctx.selection)
           )
@@ -3538,13 +3354,6 @@ defmodule MingaAgent.Providers.Native do
   @spec question_schemas([map()], boolean()) :: [map()]
   defp question_schemas(schemas, true), do: schemas
   defp question_schemas(schemas, false), do: Enum.reject(schemas, &(&1.name == "ask_user"))
-
-  @spec refresh_base_tools(state()) :: [Tool.t()]
-  defp refresh_base_tools(%{custom_tools?: true, custom_tool_declarations: declarations}) do
-    Enum.map(declarations, &ReqLLMAdapter.tool(&1, :local))
-  end
-
-  defp refresh_base_tools(state), do: registry_tools(state.project_root, state.tool_metadata)
 
   @spec load_active_skills(String.t(), [String.t()]) :: [Skills.skill()]
   defp load_active_skills(_project_root, []), do: []

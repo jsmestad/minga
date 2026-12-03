@@ -51,13 +51,13 @@ defmodule MingaEditor.State.QuitPrompt do
   The question with what is at stake, for example "Quit Minga? 2 unsaved files · Minga is working on Fix the parser."
   """
   @spec question(t()) :: String.t()
-  def question(%__MODULE__{origin: origin, unsaved: unsaved, working: working}) do
+  def question(%__MODULE__{unsaved: unsaved, working: working}) do
     stakes = Enum.reject([unsaved_text(unsaved), working_text(working)], &is_nil/1)
     base = "Quit Minga? " <> Enum.join(stakes, " · ")
 
     case working do
       [] -> base
-      [_ | _] -> base <> ". " <> stops_text(origin, working)
+      [_ | _] -> base <> ". " <> stops_text(working)
     end
   end
 
@@ -102,17 +102,7 @@ defmodule MingaEditor.State.QuitPrompt do
   defp working_text([label]), do: "Minga is working on #{label}"
   defp working_text(labels), do: "Minga is working on #{length(labels)} tasks"
 
-  # `:q!` gives up the tasks' unreviewed changes whichever answer quits, so its prompt says so.
-  @spec stops_text(origin(), [String.t()]) :: String.t()
-  defp stops_text({:force_quit, _buffer}, [_one]),
-    do: "Minga's task stops; its changes are discarded."
-
-  defp stops_text({:force_quit, _buffer}, _many),
-    do: "Minga's tasks stop; their changes are discarded."
-
-  defp stops_text(_origin, [_one]),
-    do: "Minga's task stops; its changes stay for review next time."
-
-  defp stops_text(_origin, _many),
-    do: "Minga's tasks stop; their changes stay for review next time."
+  @spec stops_text([String.t()]) :: String.t()
+  defp stops_text([_one]), do: "Minga's task stops; its changes stay for review next time."
+  defp stops_text(_many), do: "Minga's tasks stop; their changes stay for review next time."
 end

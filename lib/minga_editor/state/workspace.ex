@@ -2,14 +2,13 @@ defmodule MingaEditor.State.Workspace do
   @moduledoc """
   Domain model for an editor workspace.
 
-  A workspace owns a task context. The manual workspace represents project-owned file work, while agent workspaces attach one optional agent session and later become the home for workspace files, agent UI, ProjectView, and review state.
+  A workspace owns a task context. The manual workspace holds project files; an agent workspace holds its files, optional session, and conversation state.
   """
 
   alias Minga.Project.FileRef
   alias MingaAgent.ProjectView
   alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Workspace.{Agent, Manual, RemoteSession}
-  alias MingaEditor.State.WorkspaceReview
 
   @typedoc "Workspace kind."
   @type kind :: :manual | :agent
@@ -50,7 +49,6 @@ defmodule MingaEditor.State.Workspace do
             color: 0x51AFEF,
             custom_name: nil,
             files: [],
-            review: WorkspaceReview.new(),
             project_root: nil,
             payload: nil
 
@@ -283,27 +281,6 @@ defmodule MingaEditor.State.Workspace do
     %{workspace | project_root: normalize_project_root(project_root)}
   end
 
-  @doc "Sets review state through the owning workspace module."
-  @spec set_review(t(), WorkspaceReview.t()) :: t()
-  def set_review(%__MODULE__{} = workspace, %WorkspaceReview{} = review) do
-    %{workspace | review: review}
-  end
-
-  @doc "Returns true when drafts or conflicts require user action before close."
-  @spec review_pending?(t()) :: boolean()
-  def review_pending?(%__MODULE__{review: %WorkspaceReview{} = review}),
-    do: WorkspaceReview.pending?(review)
-
-  @doc "Moves review state through a legal transition."
-  @spec transition_review(t(), atom(), [FileRef.t()] | nil | term()) ::
-          {:ok, t()} | {:error, term()}
-  def transition_review(%__MODULE__{} = workspace, event, payload \\ nil) do
-    case apply_review_transition(workspace.review, event, payload) do
-      {:ok, review} -> {:ok, set_review(workspace, review)}
-      {:error, _reason} = error -> error
-    end
-  end
-
   @doc "Renames the workspace and protects it from future auto-naming."
   @spec rename(t(), String.t()) :: t()
   def rename(%__MODULE__{} = workspace, name) when is_binary(name) do
@@ -399,8 +376,7 @@ defmodule MingaEditor.State.Workspace do
       "custom_name" => workspace.custom_name,
       "icon" => workspace.icon,
       "color" => workspace.color,
-      "files" => Enum.map(workspace.files, &file_ref_to_map/1),
-      "review" => review_to_map(workspace.review)
+      "files" => Enum.map(workspace.files, &file_ref_to_map/1)
     }
     |> maybe_put_remote_session(workspace)
   end
@@ -432,7 +408,6 @@ defmodule MingaEditor.State.Workspace do
         icon: persisted_string(Map.get(data, "icon"), workspace.icon),
         color: persisted_color(Map.get(data, "color"), workspace.color),
         files: persisted_file_refs(Map.get(data, "files"), root),
-        review: persisted_review(Map.get(data, "review"), root),
         project_root: root
     }
 
@@ -472,42 +447,6 @@ defmodule MingaEditor.State.Workspace do
 
   defp persisted_remote_session(_remote_session), do: nil
 
-  @spec apply_review_transition(WorkspaceReview.t(), atom(), term()) ::
-          {:ok, WorkspaceReview.t()} | {:error, term()}
-  defp apply_review_transition(%WorkspaceReview{} = review, :agent_started_editing, files),
-    do: WorkspaceReview.agent_started_editing(review, files || [])
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :agent_edited, %FileRef{} = file),
-    do: WorkspaceReview.agent_edited(review, file)
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :agent_made_more_edits, files),
-    do: WorkspaceReview.agent_made_more_edits(review, files || [])
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :agent_completed, files),
-    do: WorkspaceReview.agent_completed(review, files || [])
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :agent_resumed, _payload),
-    do: WorkspaceReview.agent_resumed(review)
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :promote_succeeded, _payload),
-    do: WorkspaceReview.promote_succeeded(review)
-
-  defp apply_review_transition(
-         %WorkspaceReview{} = review,
-         :promote_found_overlaps,
-         {files, error}
-       ),
-       do: WorkspaceReview.promote_found_overlaps(review, files, error)
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :discard, _payload),
-    do: WorkspaceReview.discard(review)
-
-  defp apply_review_transition(%WorkspaceReview{} = review, :resolved_and_promoted, _payload),
-    do: WorkspaceReview.resolved_and_promoted(review)
-
-  defp apply_review_transition(%WorkspaceReview{state: from}, event, _payload),
-    do: {:error, {:invalid_transition, from, event}}
-
   @spec default_persisted_workspace(kind(), non_neg_integer(), String.t() | nil) :: t()
   defp default_persisted_workspace(:manual, _id, project_root), do: new_manual(project_root)
 
@@ -528,35 +467,6 @@ defmodule MingaEditor.State.Workspace do
   defp file_ref_to_map(%FileRef{kind: :buffer} = file_ref) do
     %{"kind" => "buffer", "display_name" => file_ref.display_name}
   end
-
-  @spec review_to_map(WorkspaceReview.t()) :: map()
-  defp review_to_map(%WorkspaceReview{} = review) do
-    %{
-      "state" => Atom.to_string(review.state),
-      "changed_files" => Enum.map(review.changed_files, &file_ref_to_map/1),
-      "conflict_files" => Enum.map(review.conflict_files, &file_ref_to_map/1),
-      "last_error" => json_safe(review.last_error),
-      "in_progress" => review.in_progress?
-    }
-  end
-
-  @spec json_safe(term()) :: term()
-  defp json_safe(value)
-       when is_nil(value) or is_binary(value) or is_number(value) or is_boolean(value), do: value
-
-  defp json_safe(value) when is_atom(value), do: Atom.to_string(value)
-  defp json_safe(value) when is_list(value), do: Enum.map(value, &json_safe/1)
-
-  defp json_safe(value) when is_map(value) do
-    Map.new(value, fn {key, item} -> {json_safe_key(key), json_safe(item)} end)
-  end
-
-  defp json_safe(value), do: inspect(value)
-
-  @spec json_safe_key(term()) :: String.t()
-  defp json_safe_key(key) when is_binary(key), do: key
-  defp json_safe_key(key) when is_atom(key), do: Atom.to_string(key)
-  defp json_safe_key(key), do: inspect(key)
 
   @spec persisted_id(term()) :: non_neg_integer()
   defp persisted_id(id) when is_integer(id) and id >= 0, do: id
@@ -605,25 +515,6 @@ defmodule MingaEditor.State.Workspace do
   end
 
   defp persisted_file_ref(_file, _project_root), do: nil
-
-  @spec persisted_review(term(), String.t() | nil) :: WorkspaceReview.t()
-  defp persisted_review(%{"state" => state} = data, project_root) do
-    %WorkspaceReview{
-      state: persisted_review_state(state),
-      changed_files: persisted_file_refs(Map.get(data, "changed_files"), project_root),
-      conflict_files: persisted_file_refs(Map.get(data, "conflict_files"), project_root),
-      last_error: Map.get(data, "last_error"),
-      in_progress?: false
-    }
-  end
-
-  defp persisted_review(_data, _project_root), do: WorkspaceReview.new()
-
-  @spec persisted_review_state(term()) :: WorkspaceReview.state()
-  defp persisted_review_state("draft"), do: :draft
-  defp persisted_review_state("needs_review"), do: :needs_review
-  defp persisted_review_state("conflict"), do: :conflict
-  defp persisted_review_state(_state), do: :clean
 
   @spec normalize_project_root(String.t() | nil) :: String.t() | nil
   defp normalize_project_root(project_root) when is_binary(project_root),

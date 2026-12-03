@@ -8,7 +8,6 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
   alias MingaAgent.ProjectView
   alias MingaAgent.Credentials
   alias MingaAgent.Event
-  alias MingaAgent.Providers.Native
   alias MingaAgent.Session
   alias MingaAgent.Session.Continuation
   alias MingaAgent.Session.Outcome
@@ -631,6 +630,29 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       assert text =~ context.expected
       refute File.exists?(Path.join(File.cwd!(), "lib/new.ex"))
     end
+  end
+
+  test "the agent shell sees the real project on disk without saving human edits", context do
+    file = target(context)
+    File.write!(file, "saved project text\n")
+    buffer = start_supervised!({BufferProcess, file_path: file})
+    :ok = Minga.Buffer.replace_content(buffer, "human draft\n", :user)
+
+    session =
+      start_session(context,
+        tool_calls: [{"shell", %{"command" => "cat effect.txt"}, "read-disk"}]
+      )
+
+    assert :ok = Session.send_prompt(session, "Read the project file with the shell")
+    await_done(session, "shell")
+
+    result = saved_tool_result(context, session, "read-disk")
+    assert result.metadata.is_error == false
+    text = Enum.map_join(result.content, "", & &1.text)
+    assert text =~ "saved project text"
+    refute text =~ "human draft"
+    assert File.read!(file) == "saved project text\n"
+    assert Minga.Buffer.content(buffer) == "human draft\n"
   end
 
   describe "a restored conversation and its folder" do
@@ -1760,87 +1782,294 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     assert saved_tool_result(context, session).metadata.is_error == false
   end
 
-  test "a current builtin context fails closed after its owned fork store dies",
+  test "stop reports earlier committed workspace edits and never writes the waiting file or later files",
        context do
-    assert {:ok, _} = Options.set(context.options_name, :agent_tool_approval, :destructive)
-    assert {:ok, _} = Options.set(context.options_name, :agent_destructive_tools, [])
-    path = Path.join(context.project, "buffer.txt")
-    File.write!(path, "original\n")
-    {:ok, buffer} = start_supervised({BufferProcess, content: "original\n", file_path: path})
-    client = file_writer_client("buffer.txt")
-    session = start_session(context, provider_opts: [llm_client: client])
-    provider = Session.get_provider(session)
-    store = Native.fork_store(provider)
-    assert is_pid(store)
-    assert :ok = Session.send_prompt(session, "forked\n")
+    paths = Enum.map(["z-first.txt", "b-wait.txt", "a-last.txt"], &Path.join(context.project, &1))
+    [first, waiting, last] = paths
+    Enum.each(paths, &File.write!(&1, "old\n"))
 
-    assert_receive {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "read_file"}}},
-                   @timeout
+    buffers =
+      for path <- paths, into: %{} do
+        {path,
+         start_supervised!(Supervisor.child_spec({BufferProcess, file_path: path}, id: path))}
+      end
 
-    await_done(session, "write_file")
-    assert File.read!(path) == "original\n"
-    assert Minga.Buffer.content(buffer) == "original\n"
-    monitor = Process.monitor(store)
-    Process.exit(store, :kill)
-    assert_receive {:DOWN, ^monitor, :process, ^store, _reason}, @timeout
-    assert Native.fork_store(provider) == nil
-    assert :ok = Session.send_prompt(session, "direct\n")
+    buffer = Map.fetch!(buffers, waiting)
+    :ok = Minga.Buffer.replace_content(buffer, "old\nhuman edit\n", :user)
 
-    assert_receive {:agent_event, ^session,
-                    {:tool_ended, %Event.ToolEnd{name: "read_file", result: failure}}},
-                   @timeout
+    documents =
+      Enum.map(paths, fn path ->
+        %Minga.LSP.WorkspaceEdit.Document{
+          path: path,
+          uri: "file://#{path}",
+          version: nil,
+          edits: [
+            %{
+              "range" => %{
+                "start" => %{"line" => 0, "character" => 0},
+                "end" => %{"line" => 0, "character" => 3}
+              },
+              "newText" => "new"
+            }
+          ]
+        }
+      end)
 
-    assert failure =~ "unavailable"
-    await_idle(session)
-    refute_received {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "write_file"}}}
-    assert File.read!(path) == "original\n"
-    assert Minga.Buffer.content(buffer) == "original\n"
-  end
-
-  test "current local factories receive refreshed context without exposing executable advertisements",
-       context do
-    owner = self()
+    observed =
+      Map.new(documents, fn %{path: path, uri: uri} ->
+        buffer = Map.fetch!(buffers, path)
+        {uri, Minga.LSP.Client.OpenDocument.open(uri, buffer, Minga.Buffer.text_snapshot(buffer))}
+      end)
 
     spec =
       Spec.new!(
         source: :config,
-        name: "prefix_write",
-        description: "Report bound context",
-        parameter_schema: %{
-          "type" => "object",
-          "properties" => %{"path" => %{"type" => "string"}}
-        },
+        name: "fixture_rename",
+        description: "Apply one ordered workspace edit",
+        parameter_schema: %{},
+        approval_level: :auto,
+        capabilities: [:lsp_mutate],
+        context_requirements: [:tool_context],
         build: fn tool_context ->
-          send(owner, {:bound_fork_store, tool_context.router_context.fork_store})
-
           fn _args ->
-            File.write!(target(context), "written\n", [:append])
-            {:ok, "written"}
+            {:ok, result} =
+              MingaAgent.Tools.WorkspaceEditApplier.apply(
+                documents,
+                observed,
+                :utf16,
+                tool_context
+              )
+
+            {:ok, Enum.join(MingaAgent.Tools.WorkspaceEditApplier.file_report(result), "\n")}
           end
         end
       )
 
-    session = start_session(context, each_prompt?: true, provider_opts: [tools: [spec]])
-    provider = Session.get_provider(session)
-    store = Native.fork_store(provider)
-    assert :ok = Session.send_prompt(session, "first")
-    await_done(session)
-    assert_receive {:bound_fork_store, ^store}, @timeout
-    monitor = Process.monitor(store)
-    Process.exit(store, :kill)
-    assert_receive {:DOWN, ^monitor, :process, ^store, _reason}, @timeout
-    assert Native.fork_store(provider) == nil
-    assert :ok = Session.send_prompt(session, "second")
-    await_done(session)
-    assert_receive {:bound_fork_store, nil}, @timeout
-    assert File.read!(target(context)) == "written\nwritten\n"
+    session =
+      start_session(context,
+        tool_calls: [{"fixture_rename", %{}, "rename"}],
+        provider_opts: [tools: [spec]]
+      )
+
+    assert :ok = Session.send_prompt(session, "Rename all three files")
+
+    assert_receive {:agent_event, ^session, {:tool_waiting_for_save, "rename", "b-wait.txt"}},
+                   @timeout
+
+    assert File.read!(first) == "new\n"
+    assert File.read!(waiting) == "old\n"
+    assert File.read!(last) == "old\n"
+
+    assert %{stop_target: target} = Session.editor_snapshot(session)
+    assert :ok = Session.stop_turn(session, target)
+    assert :ok = Minga.Buffer.save(buffer)
+
+    assert {:tool_call, %{status: :cancelled, result: report}} =
+             Enum.find(Session.messages(session), &match?({:tool_call, %{id: "rename"}}, &1))
+
+    assert report =~ "Written: z-first.txt\n  Not written: b-wait.txt, a-last.txt"
+
+    assert saved_tool_result(context, session, "rename").metadata.minga_effect_status ==
+             :partially_executed
+
+    assert File.read!(first) == "new\n"
+    assert File.read!(waiting) == "old\nhuman edit\n"
+    assert File.read!(last) == "old\n"
   end
 
-  test "workspace-owned drafts survive a Session and its Native provider exiting", context do
+  test "Stop waits for the admitted ordinary write, then persists its actual receipt", context do
+    file = target(context)
+    File.write!(file, "before\n")
+    owner = self()
+
+    buffer =
+      start_supervised!(
+        {BufferProcess,
+         file_path: file,
+         persistence_file_system: Minga.Buffer.ControllableFileSystem,
+         persistence_file_system_options: [controller: owner]}
+      )
+
+    revision = Minga.Buffer.FileMutation.revision("before\n", nil, {:project_view, file})
+
+    args = %{
+      "path" => "effect.txt",
+      "mode" => "replace",
+      "content" => "after\n",
+      "expected_revision" => revision
+    }
+
+    session = start_session(context, tool_calls: [{"write_file", args, "file-in-flight"}])
+    assert :ok = Session.send_prompt(session, "Write the file")
+    assert_receive {:local_save_before_commit, ^buffer, _temporary, _destination}, @timeout
+    assert File.read!(file) == "before\n"
+
+    trace = {MingaAgent.Session.LiveEffects, :settle_claimed, 1}
+    :erlang.trace(session, true, [:call])
+    :erlang.trace_pattern(trace, true, [])
+
+    try do
+      assert %{stop_target: target} = Session.editor_snapshot(session)
+      stop = Session.request_stop_turn(session, target)
+
+      assert_receive {:trace, ^session, :call,
+                      {MingaAgent.Session.LiveEffects, :settle_claimed, [_]}},
+                     @timeout
+
+      assert :timeout = :gen_server.wait_response(stop, 0)
+      send(buffer, :continue_local_save_commit)
+      assert {:reply, :ok} = :gen_server.wait_response(stop, @timeout)
+      assert File.read!(file) == "after\n"
+      result = saved_tool_result(context, session, "file-in-flight")
+      assert result.metadata.minga_effect_status == :partially_executed
+      assert Enum.map_join(result.content, "", & &1.text) =~ "Written: effect.txt"
+    after
+      :erlang.trace_pattern(trace, false, [])
+      send(buffer, :continue_local_save_commit)
+    end
+  end
+
+  test "a lost write owner is unconfirmed, not reported as unwritten", context do
+    file = target(context)
+    File.write!(file, "before\n")
+
+    buffer =
+      start_supervised!(
+        {BufferProcess,
+         file_path: file,
+         persistence_file_system: Minga.Buffer.ControllableFileSystem,
+         persistence_file_system_options: [controller: self()]}
+      )
+
+    args = %{
+      "path" => "effect.txt",
+      "mode" => "replace",
+      "content" => "after\n",
+      "expected_revision" =>
+        Minga.Buffer.FileMutation.revision("before\n", nil, {:project_view, file})
+    }
+
+    session = start_session(context, tool_calls: [{"write_file", args, "lost-owner"}])
+    assert :ok = Session.send_prompt(session, "Write the file")
+    assert_receive {:local_save_before_commit, ^buffer, _, _}, @timeout
+    assert %{stop_target: target} = Session.editor_snapshot(session)
+    trace = {MingaAgent.Session.LiveEffects, :settle_claimed, 1}
+    :erlang.trace(session, true, [:call])
+    :erlang.trace_pattern(trace, true, [])
+
+    try do
+      stop = Session.request_stop_turn(session, target)
+
+      assert_receive {:trace, ^session, :call,
+                      {MingaAgent.Session.LiveEffects, :settle_claimed, [_]}},
+                     @timeout
+
+      Process.exit(buffer, :kill)
+      assert {:reply, :ok} = :gen_server.wait_response(stop, @timeout)
+
+      result = saved_tool_result(context, session, "lost-owner")
+      assert result.metadata.minga_effect_status == :indeterminate
+      report = Enum.map_join(result.content, "", & &1.text)
+      assert report =~ "Written: none\n  Not written: none\n  Unconfirmed files: effect.txt"
+    after
+      :erlang.trace_pattern(trace, false, [])
+      Process.exit(buffer, :kill)
+    end
+  end
+
+  test "a tool awaiting a vanished write owner saves an indeterminate result", context do
+    file = target(context)
+    File.write!(file, "before\n")
+
+    buffer =
+      start_supervised!(
+        {BufferProcess,
+         file_path: file,
+         persistence_file_system: Minga.Buffer.ControllableFileSystem,
+         persistence_file_system_options: [controller: self()]}
+      )
+
+    args = %{
+      "path" => "effect.txt",
+      "mode" => "replace",
+      "content" => "after\n",
+      "expected_revision" =>
+        Minga.Buffer.FileMutation.revision("before\n", nil, {:project_view, file})
+    }
+
+    session = start_session(context, tool_calls: [{"write_file", args, "vanished-owner"}])
+    assert :ok = Session.send_prompt(session, "Write the file")
+    assert_receive {:local_save_before_commit, ^buffer, _, _}, @timeout
+    Process.exit(buffer, :kill)
+    await_idle(session)
+
+    result = saved_tool_result(context, session, "vanished-owner")
+    assert result.metadata.minga_effect_status == :indeterminate
+    report = Enum.map_join(result.content, "", & &1.text)
+    assert report =~ "Could not confirm whether the write"
+    assert report =~ "Written: none\n  Not written: none\n  Unconfirmed files: effect.txt"
+  end
+
+  test "a tool worker exiting after its write cannot erase the owner's receipt", context do
+    file = target(context)
+    File.write!(file, "original\n")
+    owner = self()
+    expected = Minga.Buffer.FileMutation.revision("original\n", nil, {:project_view, file})
+
+    spec =
+      Spec.new!(
+        source: :config,
+        name: "fixture_write_then_exit",
+        description: "Write before the tool worker exits",
+        parameter_schema: %{},
+        approval_level: :auto,
+        capabilities: [:lsp_mutate],
+        context_requirements: [:tool_context],
+        build: fn tool_context ->
+          fn _ ->
+            {:ok, _receipt} =
+              MingaAgent.Tool.Context.conditional_mutate(
+                tool_context,
+                file,
+                expected,
+                {:replace, "committed\n"}
+              )
+
+            send(owner, {:written_before_exit, self()})
+
+            receive do
+              :exit_after_write -> exit(:fixture_worker_failed)
+            end
+          end
+        end
+      )
+
+    session =
+      start_session(context,
+        tool_calls: [{"fixture_write_then_exit", %{}, "exiting"}],
+        provider_opts: [tools: [spec]]
+      )
+
+    assert :ok = Session.send_prompt(session, "Write this file")
+    assert_receive {:written_before_exit, worker}, @timeout
+    assert File.read!(file) == "committed\n"
+    Process.exit(worker, :kill)
+    assert_receive {:agent_event, ^session, {:error, _message}}, @timeout
+
+    _snapshot = Session.editor_snapshot(session)
+
+    result = saved_tool_result(context, session, "exiting")
+    assert result.metadata.minga_effect_status == :partially_executed
+    assert Enum.map_join(result.content, "", & &1.text) =~ "Written: effect.txt"
+  end
+
+  test "a live write and its recorded file change survive a Session and its provider exiting",
+       context do
     path = Path.join(context.project, "buffer.txt")
     File.write!(path, "original\n")
+    {:ok, path} = Minga.Project.Root.canonical_path(path)
     {:ok, buffer} = start_supervised({BufferProcess, content: "original\n", file_path: path})
-    {:ok, view} = ProjectView.overlay(context.project)
+    {:ok, view} = ProjectView.direct(context.project)
     owner = self()
     writer = file_writer_client("buffer.txt")
 
@@ -1972,8 +2201,8 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     assert {:ok, "draft\n"} = ProjectView.read_file(view, "buffer.txt")
     assert {:ok, diff} = ProjectView.diff(view)
     assert %{path: "buffer.txt", kind: :modified} in diff
-    assert File.read!(path) == "original\n"
-    assert Minga.Buffer.content(buffer) == "original\n"
+    assert File.read!(path) == "draft\n"
+    assert Minga.Buffer.content(buffer) == "draft\n"
   end
 
   defp replace_advice_result do

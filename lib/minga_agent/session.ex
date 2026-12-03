@@ -65,6 +65,8 @@ defmodule MingaAgent.Session do
   alias MingaAgent.Session.Dispatch
   alias MingaAgent.Session.ModelSwitch
   alias MingaAgent.Session.FileChange
+  alias MingaAgent.Session.LiveEffects
+  alias Minga.Buffer.FileMutation.Admission, as: EffectAdmission
   alias MingaAgent.Session.Outcome
   alias MingaAgent.Session.Prefix
   alias MingaAgent.Session.PrefixStore
@@ -166,6 +168,7 @@ defmodule MingaAgent.Session do
           file_changes: [FileChange.t()],
           # Running file edits that wait for the user to save: tool call id => {buffer, path}.
           save_waits: %{String.t() => {pid(), String.t()}},
+          live_effects: %{String.t() => LiveEffects.t()},
           subscriber_lifecycle: SubscriberLifecycle.t(),
           tool_approval_policy: tool_approval_policy(),
           tool_authority: map(),
@@ -340,7 +343,7 @@ defmodule MingaAgent.Session do
   The Session reports the status `:stopped` until the next turn starts; the queue is sent after that turn, as it would have been after the stopped one.
   """
   @spec stop_turn(GenServer.server(), {String.t(), String.t()}) :: :ok | {:error, :stale_turn}
-  def stop_turn(session, target), do: GenServer.call(session, {:stop_turn, target})
+  def stop_turn(session, target), do: GenServer.call(session, {:stop_turn, target}, :infinity)
 
   @doc "Starts `stop_turn/2` without blocking the caller; the reply is its answer, or the Session's exit."
   @spec request_stop_turn(pid(), {String.t(), String.t()}) :: :gen_server.request_id()
@@ -435,6 +438,20 @@ defmodule MingaAgent.Session do
           {:ok, subagent_context()} | {:error, term()}
   def admitted_subagent_context(session, task_id, %Invocation{} = invocation) do
     GenServer.call(session, {:admitted_subagent_context, task_id, invocation}, 15_000)
+  end
+
+  @doc "Records the ordered file plan before any file is applied."
+  @spec plan_workspace_edit(GenServer.server(), Invocation.t(), [String.t()]) ::
+          :ok | {:error, :stale_invocation}
+  def plan_workspace_edit(session, %Invocation{} = invocation, paths) do
+    GenServer.call(session, {:plan_workspace_edit, invocation, paths}, :infinity)
+  end
+
+  @doc "Issues an admission that only the effect's owner can claim, while this invocation is live."
+  @spec register_live_effect(GenServer.server(), Invocation.t(), pid(), EffectAdmission.effect()) ::
+          {:ok, EffectAdmission.t()} | {:error, :stale_invocation}
+  def register_live_effect(session, %Invocation{} = invocation, owner, effect) do
+    GenServer.call(session, {:register_live_effect, invocation, owner, effect}, :infinity)
   end
 
   @doc "Runs one foreground child only for the caller's live admitted invocation."
@@ -1726,6 +1743,7 @@ defmodule MingaAgent.Session do
       checklist_archive: ChecklistArchive.new(),
       file_changes: [],
       save_waits: %{},
+      live_effects: %{},
       subscriber_lifecycle: SubscriberLifecycle.new(),
       tool_approval_policy: Keyword.get(opts, :tool_approval_policy, :interactive),
       tool_authority: %{
@@ -2992,6 +3010,47 @@ defmodule MingaAgent.Session do
   end
 
   def handle_call(
+        {:plan_workspace_edit, %Invocation{} = invocation, paths},
+        {worker, _tag},
+        state
+      ) do
+    case live_admitted_invocation(state, invocation, worker) do
+      :ok ->
+        id = invocation.call_id
+        effects = LiveEffects.plan(Map.get(state.live_effects, id, %LiveEffects{}), paths)
+        {:reply, :ok, %{state | live_effects: Map.put(state.live_effects, id, effects)}}
+
+      {:error, :stale_invocation} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call(
+        {:register_live_effect, %Invocation{} = invocation, owner, effect},
+        {worker, _tag},
+        state
+      ) do
+    case live_admitted_invocation(state, invocation, worker) do
+      :ok ->
+        id = invocation.call_id
+        admission = EffectAdmission.new(self(), id, owner, effect)
+
+        effects =
+          Map.get(state.live_effects, id, %LiveEffects{})
+          |> LiveEffects.seal()
+          |> LiveEffects.settle_claimed()
+
+        effects = LiveEffects.open(effects, admission)
+
+        {:reply, {:ok, admission},
+         %{state | live_effects: Map.put(state.live_effects, id, effects)}}
+
+      {:error, :stale_invocation} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call(
         {:admitted_subagent_context, task_id, %Invocation{name: "subagent"} = invocation},
         {worker, _tag},
         %{session_id: task_id, session_manager: manager} = state
@@ -3086,19 +3145,26 @@ defmodule MingaAgent.Session do
       when is_binary(request_id) and is_binary(checkpoint_id) and is_binary(tool_call_id) do
     identity = {request_id, checkpoint_id, tool_call_id}
 
-    with :ok <- invocation_storage_outcome(state, identity),
-         {:ok, changes} <- retain_file_change(state.file_changes, identity, change),
-         {:ok, _outcome, _reason} <- ToolCall.saved_outcome(result_message.metadata),
-         {:ok, continuation} <-
-           Continuation.complete_tool_effect(
-             state.continuation,
-             request_id,
-             checkpoint_id,
-             tool_call_id,
-             result_message
-           ) do
-      reply_completed_effect(state, continuation, changes, identity, result_message, worker)
-    else
+    case invocation_storage_outcome(state, identity) do
+      :ok ->
+        {state, result_message} = settle_effect_result(state, tool_call_id, result_message)
+
+        with {:ok, changes} <- retain_file_change(state.file_changes, identity, change),
+             {:ok, _outcome, _reason} <- ToolCall.saved_outcome(result_message.metadata),
+             {:ok, continuation} <-
+               Continuation.complete_tool_effect(
+                 state.continuation,
+                 request_id,
+                 checkpoint_id,
+                 tool_call_id,
+                 result_message
+               ) do
+          reply_completed_effect(state, continuation, changes, identity, result_message, worker)
+        else
+          {:error, reason} ->
+            {:reply, {:error, {:tool_outcome_persistence_failed, reason}}, state}
+        end
+
       {:error, reason} ->
         {:reply, {:error, {:tool_outcome_persistence_failed, reason}}, state}
     end
@@ -3132,7 +3198,12 @@ defmodule MingaAgent.Session do
          worker
        ) do
     candidate =
-      %{state | continuation: continuation, file_changes: changes}
+      %{
+        state
+        | continuation: continuation,
+          file_changes: changes,
+          live_effects: Map.delete(state.live_effects, tool_call_id)
+      }
       |> install_saved_tool_result(tool_call_id, result_message)
 
     case commit_effect_snapshot(state, candidate) do
@@ -4582,6 +4653,17 @@ defmodule MingaAgent.Session do
       ),
       do: finish_admission(state, admission, reply)
 
+  def handle_info({:live_effect_settled, id, ref, outcome}, state) do
+    case state.live_effects do
+      %{^id => effects} ->
+        effects = LiveEffects.settled(effects, ref, outcome)
+        {:noreply, %{state | live_effects: Map.put(state.live_effects, id, effects)}}
+
+      _settled_or_unknown ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info(_msg, state) do
     {:noreply, state}
   end
@@ -4738,6 +4820,7 @@ defmodule MingaAgent.Session do
 
     state =
       state
+      |> interrupt_live_effects(cause)
       |> fail_subagent_handback("Subagent's initial request was #{cause}.")
       |> remember_stopped_request(cause)
       |> cancel_admission(
@@ -5038,6 +5121,8 @@ defmodule MingaAgent.Session do
        do: state
 
   defp reconcile_interrupted_checkpoint(state, cause) do
+    state = interrupt_live_effects(state, cause)
+
     if Enum.any?(state.tool_authority.invocations, fn {_key, entry} ->
          not is_nil(entry.failure)
        end) do
@@ -6746,7 +6831,11 @@ defmodule MingaAgent.Session do
   end
 
   defp handle_provider_event(%Event.ToolEnd{} = event, state) do
-    state = %{state | save_waits: Map.delete(state.save_waits, event.tool_call_id)}
+    state = %{
+      state
+      | save_waits: Map.delete(state.save_waits, event.tool_call_id),
+        live_effects: Map.delete(state.live_effects, event.tool_call_id)
+    }
 
     case Transcript.current_tool_call(state.transcript, event.tool_call_id) do
       %ToolCall{} = tool ->
@@ -6877,6 +6966,61 @@ defmodule MingaAgent.Session do
     end
   end
 
+  # Seal every outstanding effect before waiting on any of them. Buffers and
+  # the LSP client report their own receipts, so a dead worker cannot erase a
+  # completed write or make Stop return while a claimed write can still land.
+  @spec interrupt_live_effects(state(), interruption()) :: state()
+  defp interrupt_live_effects(state, cause) do
+    sealed = Map.new(state.live_effects, fn {id, effects} -> {id, LiveEffects.seal(effects)} end)
+
+    Enum.reduce(sealed, %{state | live_effects: %{}}, fn {id, effects}, state ->
+      effects = LiveEffects.settle_claimed(effects)
+      status = LiveEffects.status(effects)
+      report = LiveEffects.file_report(effects)
+
+      report =
+        case {cause, status, Map.get(state.save_waits, id)} do
+          {:stopped, :not_executed, {_buffer, path}} ->
+            "Stopped while waiting for the user to save #{path}; the edit was not made.\n  " <>
+              report
+
+          _ ->
+            report
+        end
+
+      state = %{state | save_waits: Map.delete(state.save_waits, id)}
+      stop_waiting_tool(state, id, report, status)
+    end)
+  end
+
+  @spec settle_effect_result(state(), String.t(), ReqLLM.Message.t()) ::
+          {state(), ReqLLM.Message.t()}
+  defp settle_effect_result(state, id, message) do
+    case Map.fetch(state.live_effects, id) do
+      :error ->
+        {state, message}
+
+      {:ok, effects} ->
+        effects = effects |> LiveEffects.seal() |> LiveEffects.settle_claimed()
+        state = %{state | live_effects: Map.put(state.live_effects, id, effects)}
+        status = LiveEffects.status(effects)
+
+        if message.metadata[:is_error] and status != :not_executed do
+          part = ReqLLM.Message.ContentPart.text("\n" <> LiveEffects.file_report(effects))
+
+          message = %{
+            message
+            | content: message.content ++ [part],
+              metadata: Map.put(message.metadata, :minga_effect_status, status)
+          }
+
+          {state, message}
+        else
+          {state, message}
+        end
+    end
+  end
+
   # A stop drops the turn's edits that wait for the user to save at once, without waiting on the save
   # (ADR-0012, decision 12). A dropped edit was never made, so its call says so instead of an uncertain outcome.
   # An edit the buffer already wrote is not dropped, and keeps the outcome the interruption leaves.
@@ -6909,12 +7053,17 @@ defmodule MingaAgent.Session do
     :exit, _reason -> []
   end
 
-  @spec stop_waiting_tool(state(), String.t(), String.t()) :: state()
-  defp stop_waiting_tool(state, tool_call_id, text) do
+  @spec stop_waiting_tool(
+          state(),
+          String.t(),
+          String.t(),
+          :not_executed | :partially_executed | :indeterminate
+        ) :: state()
+  defp stop_waiting_tool(state, tool_call_id, text, status \\ :not_executed) do
     transcript =
       Transcript.update_tool_call(state.transcript, tool_call_id, &ToolCall.stop(&1, text))
 
-    case Continuation.stop_waiting_tool(state.continuation, tool_call_id, text) do
+    case Continuation.stop_waiting_tool(state.continuation, tool_call_id, text, status) do
       {:ok, continuation} -> %{state | transcript: transcript, continuation: continuation}
       {:error, _reason} -> %{state | transcript: transcript}
     end

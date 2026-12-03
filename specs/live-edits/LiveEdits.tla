@@ -30,24 +30,23 @@
 (*         parked queue, the call in progress), which a crash loses.       *)
 (*                                                                         *)
 (* Map from each action to the ADR-0012 decision it represents and to the *)
-(* code. "#4702" marks code that does not exist yet; when #4702 lands,     *)
-(* replace it with the module and function that performs the action.       *)
+(* code.                                                                   *)
 (*                                                                         *)
 (* Action            | ADR-0012                     | Code                 *)
 (* ------------------+------------------------------+--------------------- *)
-(* TaskIssue         | 3, 12 multi-file order       | MingaAgent.ToolRouter.conditional_mutate/4, Minga.Buffer.conditional_mutate/5 *)
-(* HEdit (park)      | 4, 5 the wait is a parked call | #4702: parked caller in Minga.Buffer.Process *)
-(* HEdit, TryEdit    | 5 match, 7 checks in one call | Minga.Buffer.conditional_mutate/5 (checks today), #4702 (write) *)
-(* StartWrite        | 7 pending checkpoint first   | #4702: record write in the session store *)
-(* PhaseStep         | 7 atomic file write, commit  | #4702: atomic rename, then commit the pending checkpoint *)
-(* RetryStep         | 5 retry in arrival order     | #4702: retry parked calls after a save *)
+(* TaskIssue         | 3, 12 multi-file order       | WorkspaceEditApplier.apply/4, Session.plan_workspace_edit/3 *)
+(* HEdit (park)      | 4, 5 the wait is a parked call | Minga.Buffer.Process.conditional_mutate/6 *)
+(* HEdit, TryEdit    | 5 match, 7 checks in one call | Buffer.Process.write_checked/5, FileMutation.Admission.claim/1 *)
+(* StartWrite        | 7 pending checkpoint first  | Minga.Buffer.Process.write_pending_minga_record/2 *)
+(* PhaseStep         | 7 atomic file write, commit  | Minga.Buffer.Process.write_minga_file/4 *)
+(* RetryStep         | 5 retry in arrival order     | Minga.Buffer.Process.retry_minga_waits/1 *)
 (* HSave, AutoSaveFires | 4 a save releases the wait | Minga.Buffer.Process save path, handle_info({:auto_save, token}) *)
-(* PressStop, TaskHandleStop, HStop | 5, 12 stop drops parked calls | #4702: the task's stop removes its parked requests *)
+(* PressStop, TaskHandleStop, HStop | 5, 12 stop seals the gate and drains claimed receipts | Session.stop_turn/2, Session.LiveEffects.seal/1 and settle_claimed/1 *)
 (* StartRejectHere, HDropY | 6 SPC a d with unsaved edits | MingaEditor.Shell.Traditional.RejectWorkflow.reject_change/3 *)
 (* HDropSave         | 6 y drops and saves in one call (proposed) | Minga.Buffer.save_if_version/3 with :drop_minga_waits *)
 (* StartUndoTask     | 6 SPC a u with unsaved files | RejectWorkflow.confirm_task/2 (stop, save, halt), Minga.Buffer.TaskReject.run/3 *)
 (* HReject           | 6 reject restores the file   | Minga.Buffer.Process reject_to_disk (decide_review/3, undo_agent_session/2) *)
-(* HKeep             | 6 keep writes no bytes       | #4702: record update on keep *)
+(* HKeep             | 6 keep writes no bytes      | Minga.Buffer.Process.finish_keep/4 *)
 (* Reload, Watcher   | 7 digest disk check, 10 reload | UndoHistory.reload/3 *)
 (* HRevert           | 10 :e! takes the reload path | UndoHistory.reload/3 *)
 (* HUndo             | 2 undo by author (#4048)     | Minga.Buffer.Process undo, SaveState.restore_version/2 *)
@@ -64,17 +63,15 @@
 (* configs (LiveEdits.cfg and checks/*.cfg) turn them on, and each         *)
 (* findings/*.cfg turns one off to show the counterexample.                *)
 (*                                                                         *)
-(* The stop rule follows the owner's choice on #4702: a retry the buffer   *)
-(* has already started when the stop (or y's drop) reaches it counts as   *)
-(* in flight, and its result says the file was written. So the must-pass  *)
-(* configs check NoLandAfterStop (measured from when the buffer handles    *)
-(* the stop), NoLandFromYSave (y's own save never releases a parked edit)  *)
-(* and ResultNamesWrites. The stricter rules measured from the key press   *)
-(* (NoLandAfterStopPressed, NoLandAfterY) are what ADR-0012 says as        *)
-(* written; findings/stop-races-queued-save.cfg and                        *)
-(* findings/y-races-queued-save.cfg show they fail. CancelFlags is the     *)
-(* other resolution that was considered (mark the request cancelled at the *)
-(* press); no must-pass config uses it.                                    *)
+(* The task owner seals admission when it handles Stop. A write whose    *)
+(* owner has already claimed admission may finish; Stop waits for its     *)
+(* receipt. Queued and parked writes cannot claim after the seal, even if  *)
+(* their buffer hasn't received its stop message.                         *)
+(*                                                                         *)
+(* The stricter rules measured from physical key press (or the answer y)   *)
+(* still distinguish input delivery from effect admission. CancelFlags    *)
+(* models cancellation at the press, which the production owner cannot see  *)
+(* until it receives the command.                                          *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -256,13 +253,18 @@ StartWrite(f, b, kind, nxt, r, from, gg) ==
 TryEdit(f, b, r, fromRetry) ==
     LET b2 == IF disk[f] # b.saved THEN Reload(b, disk[f]) ELSE b
         gg == IF fromRetry THEN [g EXCEPT !.resolveLog[f] = Append(g.resolveLog[f], r)] ELSE g
-    IN IF RegionText(IF MatchBeforeReload THEN b.au ELSE b2.au, r) = req[r].read
-       THEN /\ StartWrite(f, b2, "minga", [b2.au EXCEPT ![Atom(r)] = "minga"], r, "task", gg)
-            /\ req' = [req EXCEPT ![r].st = "inflight"]
-       ELSE /\ buf' = [buf EXCEPT ![f] = b2]
-            /\ req' = [req EXCEPT ![r].st = "refused"]
+    IN IF task.handled /\ ~StopWaitsForSave
+       THEN /\ buf' = [buf EXCEPT ![f] = b]
+            /\ req' = [req EXCEPT ![r].st = "dropped"]
             /\ g' = gg
             /\ UNCHANGED <<disk, rec>>
+       ELSE IF RegionText(IF MatchBeforeReload THEN b.au ELSE b2.au, r) = req[r].read
+            THEN /\ StartWrite(f, b2, "minga", [b2.au EXCEPT ![Atom(r)] = "minga"], r, "task", gg)
+                 /\ req' = [req EXCEPT ![r].st = "inflight"]
+            ELSE /\ buf' = [buf EXCEPT ![f] = b2]
+                 /\ req' = [req EXCEPT ![r].st = "refused"]
+                 /\ g' = gg
+                 /\ UNCHANGED <<disk, rec>>
 
 \* The task's requests parked in a buffer.
 TaskParked(b) == {b.parked[i] : i \in 1..Len(b.parked)}
@@ -560,7 +562,9 @@ TaskHandleStop ==
        IN buf' = [f \in Files |-> IF f \in Hit /\ buf[f].open
                                   THEN [buf[f] EXCEPT !.inbox = Append(@, [k |-> "stop"])]
                                   ELSE buf[f]]
-    /\ UNCHANGED <<cfg, disk, rec, editor, cnt, typed, g>>
+    /\ g' = IF StopWaitsForSave THEN g
+            ELSE [g EXCEPT !.stopSeen = [r \in Reqs |-> @[r] \/ req[r].st \in {"sent", "parked"}]]
+    /\ UNCHANGED <<cfg, disk, rec, editor, cnt, typed>>
 
 TaskHalted ==
     \/ ~task.alive
@@ -765,7 +769,7 @@ View ==
 UnsavedNeverOnDisk ==
     \A f \in Files : disk[f] \cap UAtoms \subseteq g.userSaved[f]
 
-\* AC 1, decisions 6 and 12: a parked request never lands after the buffer handled its task's stop.
+\* AC 1, decisions 6 and 12: no queued or parked request lands after the task owner handles Stop.
 NoLandAfterStop == \A r \in Reqs : ~g.lateStop[r]
 
 \* ADR-0012 as written, decisions 6 and 12: a parked request never lands after you pressed Cmd-. or answered y.

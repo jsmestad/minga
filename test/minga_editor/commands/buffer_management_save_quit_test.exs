@@ -1187,7 +1187,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       assert_received {:shutdown, 0}
     end
 
-    test ":q! while Minga is working says the task's changes are discarded, not kept for review" do
+    test ":q! while Minga is working says its written changes stay for review" do
       ctx = start_editor("clean")
 
       :sys.replace_state(ctx.editor, fn state ->
@@ -1202,112 +1202,28 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       assert %QuitPrompt{origin: {:force_quit, _buffer}, working: ["Fix the parser"]} =
                prompt = state.session.pending_quit
 
-      assert QuitPrompt.question(prompt) =~ "Minga's task stops; its changes are discarded."
-      refute QuitPrompt.question(prompt) =~ "review next time"
+      assert QuitPrompt.question(prompt) =~ "its changes stay for review next time"
       refute_received {:shutdown, 0}
-
-      # `:q` asked the same way still keeps the changes for review.
-      quit = BufferManagement.execute(editor_state(ctx), :quit)
-
-      assert QuitPrompt.question(quit.session.pending_quit) =~
-               "its changes stay for review next time"
     end
   end
 
-  describe "staged agent edits quit guard" do
-    test ":qa is blocked while an agent workspace holds staged edits", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
+  describe "quit with unreviewed live changes" do
+    for {command, code} <- [{"qa", 0}, {"qa!", 0}, {"q!", 0}, {"cq", 1}] do
+      test ":#{command} leaves Minga's written edit on disk", %{tmp_dir: root} do
+        {ctx, path} = live_agent_edit_editor(root)
+        send_ex_sync(ctx, unquote(command))
 
-      send_ex_sync(ctx, "qa")
-
-      refute_received {:shutdown, 0}
-      assert File.read!(path) == "one\ntwo\n"
-      assert {:ok, [%{path: "notes.md"}]} = ProjectView.diff(view)
-
-      assert notice_message(ctx) ==
-               "1 agent-edited file is not on disk. Publish or discard them (SPC a p) before quitting. :qa!, :q! and :cq quit and discard them."
-    end
-
-    test "native application quit is cancelled while edits are staged", %{tmp_dir: root} do
-      {ctx, _path, _view} = staged_agent_edit_editor(root, stage?: true)
-
-      state = BufferManagement.handle_application_quit_request(editor_state(ctx), 21)
-
-      assert state.session.application_quit == :idle
-      refute_received {:shutdown, 0}
-      assert state_notice_message(state) =~ "1 agent-edited file is not on disk"
-    end
-
-    test ":qa! explicitly discards staged edits and quits", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
-      changeset = view.ref.changeset
-      monitor = Process.monitor(changeset)
-
-      send_ex_sync(ctx, "qa!")
-
-      assert_received {:shutdown, 0}
-      assert_receive {:DOWN, ^monitor, :process, ^changeset, :normal}
-      assert File.read!(path) == "one\ntwo\n"
-    end
-
-    test ":wqa saves but does not quit while edits are staged", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
-
-      send_ex_sync(ctx, "wqa")
-
-      refute_received {:shutdown, 0}
-      assert File.read!(path) == "one\ntwo\n"
-      assert {:ok, [%{path: "notes.md"}]} = ProjectView.diff(view)
-      assert notice_message(ctx) =~ "1 agent-edited file is not on disk"
-    end
-
-    test ":wq on the last tab saves but does not quit while edits are staged", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
-
-      send_ex_sync(ctx, "wq")
-
-      refute_received {:shutdown, 0}
-      assert File.read!(path) == "one\ntwo\n"
-      assert {:ok, [%{path: "notes.md"}]} = ProjectView.diff(view)
-      assert notice_message(ctx) =~ "1 agent-edited file is not on disk"
-    end
-
-    test ":q! on the last tab explicitly discards staged edits and quits", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
-      changeset = view.ref.changeset
-      monitor = Process.monitor(changeset)
-
-      send_ex_sync(ctx, "q!")
-
-      assert_received {:shutdown, 0}
-      assert_receive {:DOWN, ^monitor, :process, ^changeset, :normal}
-      assert File.read!(path) == "one\ntwo\n"
-    end
-
-    test ":cq explicitly discards staged edits and aborts", %{tmp_dir: root} do
-      {ctx, path, view} = staged_agent_edit_editor(root, stage?: true)
-      changeset = view.ref.changeset
-      monitor = Process.monitor(changeset)
-
-      send_ex_sync(ctx, "cq")
-
-      assert_received {:shutdown, 1}
-      assert_receive {:DOWN, ^monitor, :process, ^changeset, :normal}
-      assert File.read!(path) == "one\ntwo\n"
-    end
-
-    test ":qa quits when the agent workspace has nothing staged", %{tmp_dir: root} do
-      {ctx, _path, _view} = staged_agent_edit_editor(root, stage?: false)
-
-      send_ex_sync(ctx, "qa")
-
-      assert_received {:shutdown, 0}
+        assert_received {:shutdown, unquote(code)}
+        assert File.read!(path) == "one\nTWO\n"
+      end
     end
 
     test ":qa typed in agent chat navigation quits without touching the file buffer", %{
       tmp_dir: root
     } do
-      {ctx, path, _view} = staged_agent_edit_editor(root, stage?: false)
+      path = Path.join(root, "notes.md")
+      File.write!(path, "one\ntwo\n")
+      ctx = start_editor("one\ntwo\n", file_path: path)
       state = open_agent_tab(ctx)
       assert state.workspace.keymap_scope == :agent
       refute state.workspace.agent_ui.panel.input_focused
@@ -1320,27 +1236,25 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     end
   end
 
-  defp staged_agent_edit_editor(root, opts) do
+  defp live_agent_edit_editor(root) do
     path = Path.join(root, "notes.md")
     File.write!(path, "one\ntwo\n")
     ctx = start_editor("one\ntwo\n", file_path: path)
-    {:ok, view} = ProjectView.overlay(root)
 
-    if Keyword.fetch!(opts, :stage?) do
-      {:ok, source} = ProjectView.resolve_source(view, "notes.md")
-      {:ok, content} = ProjectView.read_file(view, "notes.md")
-      token = Minga.Buffer.FileMutation.revision(content, nil, {:project_view, source.source_id})
+    {:ok, view} = ProjectView.direct(root)
+    view = ProjectView.attribute(view, Minga.Buffer.EditSource.minga("task", "edit"))
 
-      {:ok, _receipt} =
-        ProjectView.conditional_mutate(view, "notes.md", token, {:edit, [{"two", "TWO"}]})
-    end
+    {:ok, source} = ProjectView.resolve_source(view, "notes.md")
 
-    :sys.replace_state(ctx.editor, fn state ->
-      {tb, workspace} = TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Agent")
-      install_tab_bar(state, TabBar.set_workspace_project_view(tb, workspace.id, view))
-    end)
+    token =
+      Minga.Buffer.FileMutation.revision("one\ntwo\n", nil, {:project_view, source.source_id})
 
-    {ctx, path, view}
+    {:ok, _receipt} =
+      ProjectView.conditional_mutate(view, "notes.md", token, {:edit, [{"two", "TWO"}]})
+
+    assert [[{:minga, "task"} | _]] = Buffer.line_authors(active_buffer(ctx), 1, 1)
+
+    {ctx, path}
   end
 
   # `a.txt` and `b.txt` are both edited and unsaved, and `b.txt` is in front in the editor's only window.

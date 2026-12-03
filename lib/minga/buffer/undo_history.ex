@@ -915,6 +915,23 @@ defmodule Minga.Buffer.UndoHistory do
     record_minga_batch(history, version, patches, source, {:edit, attribution(source, edited_at)})
   end
 
+  @doc "Records validated positions without aligning identical surrounding text to a different author."
+  @spec record_positioned_batch(t(), version(), patches(), edit_source(), at(), integer() | nil) ::
+          t()
+  def record_positioned_batch(
+        %__MODULE__{recording: original} = history,
+        version,
+        patches,
+        source,
+        at,
+        edited_at
+      ) do
+    next =
+      record_edit_batch(%{history | recording: :coarse}, version, patches, source, at, edited_at)
+
+    %{next | recording: original}
+  end
+
   @doc "Installs a staged merge as one review group, keeping its original writing steps and times."
   @spec record_publication(
           t(),

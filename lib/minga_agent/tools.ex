@@ -240,7 +240,7 @@ defmodule MingaAgent.Tools do
         root = context.project_root
 
         fn args ->
-          path = resolve_and_validate_path!(root, args["path"])
+          path = checked_tool_path!(root, args["path"], :requested)
           ReadFile.capture(context, path, build_read_opts(args))
         end
       end
@@ -456,19 +456,20 @@ defmodule MingaAgent.Tools do
   @spec mutate_file(Context.t(), map(), Minga.Buffer.FileMutation.operation()) ::
           {:ok, String.t() | MingaAgent.Tool.FileMutationResult.t()} | {:error, String.t()}
   defp mutate_file(context, args, operation) do
-    path = resolve_and_validate_path!(context.project_root, args["path"])
-    shown = Path.relative_to(path, context.project_root)
+    root = Path.expand(context.project_root)
+    {requested, canonical} = checked_tool_path!(root, args["path"], :both)
+    shown = Path.relative_to(requested, root)
+    path = if operation == :delete, do: requested, else: canonical
 
     expected =
       if args["expected_revision"] == "absent", do: :absent, else: args["expected_revision"]
 
-    on_wait = fn buffer -> report_save_wait(context, shown, buffer) end
-    # The task's turn holds the lease on every buffer this edit uses (ADR-0012, decision 8).
-    lease_holder = Map.get(context.metadata, :lease_holder, self())
-
-    case ToolRouter.conditional_mutate(context.router_context, path, expected, operation,
-           on_wait: on_wait,
-           lease_holder: lease_holder
+    case ToolRouter.conditional_mutate(
+           context.router_context,
+           requested,
+           expected,
+           operation,
+           Context.file_mutation_options(context, shown)
          ) do
       {:ok, %Minga.Buffer.FileMutation.Receipt{} = receipt} ->
         text =
@@ -491,18 +492,6 @@ defmodule MingaAgent.Tools do
       {:error, reason} ->
         {:error, mutation_refusal(path, shown, operation, reason)}
     end
-  end
-
-  # The wait for your save is the tool call's partial result, which you see; Minga sees only the final result
-  # (ADR-0012, decisions 4 and 13).
-  @spec report_save_wait(Context.t(), String.t(), pid()) :: :ok
-  defp report_save_wait(context, shown, buffer) do
-    case Map.get(context.metadata, :save_wait_callback) do
-      callback when is_function(callback, 2) -> callback.(shown, buffer)
-      nil -> :ok
-    end
-
-    :ok
   end
 
   @spec committed_text(
@@ -556,6 +545,9 @@ defmodule MingaAgent.Tools do
 
       :file_changed ->
         "#{path} changed on disk while your edit was being written, so it was not made. Read the file again before editing it."
+
+      :write_outcome_unconfirmed ->
+        "Could not confirm whether the write to #{path} finished. Read the file before retrying."
 
       {:edit_failed, index, :empty_edit} ->
         "edit #{index} failed for #{path}: old_text and new_text are both empty, so the edit changes nothing; no edits committed"
@@ -815,10 +807,6 @@ defmodule MingaAgent.Tools do
           with {:ok, cwd} <- ToolRouter.working_dir_result(router_ctx),
                {:ok, env} <- ToolRouter.command_env_result(router_ctx) do
             shell_root = cwd || root
-
-            if is_nil(cwd) do
-              flush_before_shell()
-            end
 
             spec = %{
               command: args["command"],
@@ -1784,34 +1772,6 @@ defmodule MingaAgent.Tools do
   defp normalize_shell_timeout(value) when is_integer(value), do: value |> max(1) |> min(300)
   defp normalize_shell_timeout(_value), do: 30
 
-  # ── Pre-shell buffer flush ─────────────────────────────────────────────────
-
-  # Saves all dirty file-backed buffers to disk before running shell commands.
-  # Build tools read from the filesystem, not from buffer memory, so in-memory
-  # edits must be flushed for the build to see them. Gated by the
-  # :agent_flush_before_shell config option (default: true).
-  @spec flush_before_shell() :: :ok
-  defp flush_before_shell do
-    if Config.get(:agent_flush_before_shell) do
-      {saved, warnings} = Minga.Buffer.save_all_dirty()
-
-      if saved > 0 do
-        Minga.Log.debug(:agent, "Flushed #{saved} dirty buffer(s) to disk before shell command")
-      end
-
-      for warning <- warnings do
-        Minga.Log.warning(:agent, "Pre-shell flush: #{warning}")
-      end
-
-      :ok
-    else
-      :ok
-    end
-  rescue
-    # Config not available (headless/test mode)
-    _ -> :ok
-  end
-
   # ── Diagnostic feedback ──────────────────────────────────────────────────────
 
   @spec maybe_append_diagnostics(String.t(), String.t()) :: String.t()
@@ -1899,7 +1859,12 @@ defmodule MingaAgent.Tools do
   Raises `ArgumentError` if the path escapes the project root.
   """
   @spec resolve_and_validate_path!(String.t(), String.t()) :: String.t()
-  def resolve_and_validate_path!(root, relative_path) do
+  def resolve_and_validate_path!(root, relative_path),
+    do: checked_tool_path!(root, relative_path, :canonical)
+
+  @spec checked_tool_path!(String.t(), String.t(), :requested | :canonical | :both) ::
+          String.t() | {String.t(), String.t()}
+  defp checked_tool_path!(root, relative_path, form) do
     normalized_root = Path.expand(root)
     resolved = Path.expand(relative_path, normalized_root)
 
@@ -1916,7 +1881,11 @@ defmodule MingaAgent.Tools do
 
     validate_inside_root!(canonical_resolved, canonical_root, relative_path)
 
-    canonical_resolved
+    case form do
+      :requested -> resolved
+      :canonical -> canonical_resolved
+      :both -> {resolved, canonical_resolved}
+    end
   end
 
   @spec canonical_root!(String.t(), String.t()) :: String.t()

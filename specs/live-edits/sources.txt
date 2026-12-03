@@ -4,8 +4,14 @@ lib/minga/buffer/undo_history.ex
 lib/minga/buffer/save_state.ex
 lib/minga/buffer/persistence.ex
 lib/minga/buffer/file_mutation.ex
+lib/minga/buffer/file_mutation/admission.ex
 lib/minga/session/swap.ex
 lib/minga/session/swap/*.ex
 lib/minga_agent/tool_router.ex
+lib/minga_agent/project_view/direct.ex
+lib/minga_agent/session.ex
+lib/minga_agent/session/live_effects.ex
+lib/minga/lsp/client.ex
+lib/minga_agent/tools/workspace_edit_applier.ex
 lib/minga/buffer/task_reject.ex
 lib/minga_editor/shell/traditional/reject_workflow.ex

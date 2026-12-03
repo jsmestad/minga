@@ -93,6 +93,24 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
     assert {:ok, ctx.root} == ProjectView.prepare_working_dir(ctx.view)
   end
 
+  test "unlinking an in-project alias preserves the open backing document and its review", ctx do
+    path = write(ctx.root, "lib/original.ex", "before\n")
+    link = Path.join(ctx.root, "lib/alias.ex")
+    File.ln_s!("original.ex", link)
+    buffer = start_supervised!({Buffer.Process, file_path: path})
+    opts = [lease_holder: holder()]
+
+    assert {:ok, %Receipt{}} = mutate(ctx.view, "lib/original.ex", {:replace, "after\n"}, opts)
+    assert [_change] = review = Buffer.minga_changes(buffer, "task")
+    assert {:ok, %Receipt{after: :absent}} = mutate(ctx.view, "lib/alias.ex", :delete, opts)
+
+    assert File.read_link(link) == {:error, :enoent}
+    assert File.read!(path) == "after\n"
+    assert Buffer.content(buffer) == "after\n"
+    assert Buffer.minga_changes(buffer, "task") == review
+    refute Buffer.dirty?(buffer)
+  end
+
   test "an edit to a file that does not exist starts no buffer", ctx do
     assert {:error, :enoent} =
              ProjectView.conditional_mutate(ctx.view, "lib/missing.ex", "token", {:replace, "x"},

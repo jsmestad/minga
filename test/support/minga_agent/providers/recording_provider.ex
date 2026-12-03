@@ -64,17 +64,11 @@ defmodule MingaAgent.Providers.RecordingProvider do
        test_pid: test_pid,
        project_root: project_root,
        project_view: Keyword.get(opts, :project_view),
-       refreshes: [],
        seeded_messages: []
      }}
   end
 
   @impl GenServer
-  def handle_call({:refresh_project_view, project_view}, _from, state) do
-    if is_pid(state.test_pid), do: send(state.test_pid, {:provider_refresh, project_view})
-    {:reply, :ok, %{state | refreshes: [project_view | state.refreshes]}}
-  end
-
   def handle_call({:seed_messages, messages}, _from, state) do
     {:reply, :ok, %{state | seeded_messages: messages}}
   end

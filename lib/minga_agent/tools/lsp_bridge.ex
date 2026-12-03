@@ -13,6 +13,7 @@ defmodule MingaAgent.Tools.LspBridge do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.TextSnapshot
   alias Minga.LSP.Client
   alias Minga.LSP.Location
   alias Minga.LSP.PositionEncoding
@@ -177,6 +178,43 @@ defmodule MingaAgent.Tools.LspBridge do
           {:ok, term()} | {:error, term()}
   def request_sync(client, method, params, timeout \\ 30_000) do
     Client.request_sync(client, method, params, timeout)
+  end
+
+  @doc "Sends a position-based workspace edit request against the buffer text used to encode its position."
+  @spec request_workspace_edit(
+          document(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding(),
+          (map() -> map())
+        ) ::
+          {:ok, term(), Client.workspace_baselines()} | {:error, term()}
+  def request_workspace_edit(document, method, line, col, encoding, params) do
+    %{client: client, uri: uri, buffer: buffer} = document
+    snapshot = Buffer.text_snapshot(buffer)
+    line_text = snapshot_line(snapshot, line)
+    position = PositionEncoding.to_lsp({line, col}, line_text, encoding)
+
+    with {:ok, ref, observed} <-
+           Client.request_workspace_edit(client, uri, buffer, snapshot, method, params.(position)) do
+      receive do
+        {:lsp_response, ^ref, {:ok, response}} -> {:ok, response, observed}
+        {:lsp_response, ^ref, {:error, _} = error} -> error
+      after
+        30_000 ->
+          Client.cancel_request(client, ref)
+          {:error, :timeout}
+      end
+    end
+  end
+
+  @spec snapshot_line(TextSnapshot.t(), non_neg_integer()) :: String.t()
+  defp snapshot_line(%TextSnapshot{content: content}, line) do
+    content
+    |> String.split("\n", parts: line + 2)
+    |> Enum.at(line, "")
+    |> String.trim_trailing("\r")
   end
 
   # ── Position params builder ────────────────────────────────────────────────

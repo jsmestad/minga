@@ -55,6 +55,7 @@ defmodule MingaEditor.Agent.StandInAgentTest do
 
     options = start_supervised!({Options, name: :"stand_in_agent_options_#{suffix}"})
     Options.set(options, :agent_model, StandIn.model_reference())
+    Options.set(options, :auto_save_delay_ms, 0)
 
     path = Path.join(dir, "notes.md")
     File.write!(path, "TODO: fill in the title\n")
@@ -80,6 +81,11 @@ defmodule MingaEditor.Agent.StandInAgentTest do
          ctx: ctx,
          path: path
        } do
+    :ok =
+      Minga.Buffer.replace_content(ctx.buffer, "TODO: fill in the title\nMy own edits\n", :user)
+
+    assert File.read!(path) == "TODO: fill in the title\n"
+
     send_keys_sync(ctx, "<SPC>av")
 
     state =
@@ -97,6 +103,14 @@ defmodule MingaEditor.Agent.StandInAgentTest do
                    @event_timeout
 
     send_keys_sync(ctx, "<Esc>y")
+
+    assert_receive {:agent_event, ^session, {:tool_waiting_for_save, _, "notes.md"}},
+                   @event_timeout
+
+    assert File.read!(path) == "TODO: fill in the title\n"
+    assert Minga.Buffer.content(ctx.buffer) == "TODO: fill in the title\nMy own edits\n"
+    assert :ok = Minga.Buffer.save(ctx.buffer)
+
     assert_receive {:agent_event, ^session, {:status_changed, :idle}}, @event_timeout
 
     texts = for {:assistant, text} <- Session.messages(session), do: text
@@ -106,12 +120,30 @@ defmodule MingaEditor.Agent.StandInAgentTest do
     assert [{:tool_call, %{name: "edit_file", status: :complete}}] =
              for({:tool_call, %{name: "edit_file"}} = call <- Session.messages(session), do: call)
 
-    # Today an editor session stages its edits until they are published (`SPC a p`, then Publish).
-    send_keys_sync(ctx, "<Esc><SPC>ap")
-    send_keys_sync(ctx, "<CR>")
-
-    assert File.read!(path) == "# Stand-in title\n"
-    assert Minga.Buffer.content(ctx.buffer) == "# Stand-in title\n"
+    assert File.read!(path) == "# Stand-in title\nMy own edits\n"
+    assert Minga.Buffer.content(ctx.buffer) == "# Stand-in title\nMy own edits\n"
     assert [[{:minga, _task} | _]] = Minga.Buffer.line_authors(ctx.buffer, 0, 1)
+  end
+
+  test "denying the edit leaves both the file and the unsaved buffer alone", %{
+    ctx: ctx,
+    path: path
+  } do
+    :ok = Minga.Buffer.replace_content(ctx.buffer, "TODO: fill in the title\nMy draft\n", :user)
+    send_keys_sync(ctx, "<SPC>av")
+    state = wait_until(ctx, &is_pid(Runtime.active_session(&1.shell_runtime)), max_attempts: 500)
+    session = Runtime.active_session(state.shell_runtime)
+    Session.subscribe(session)
+    send_keys_sync(ctx, "Title the notes<Esc><CR>")
+
+    assert_receive {:agent_event, ^session, {:approval_pending, %{name: "edit_file"}}},
+                   @event_timeout
+
+    send_keys_sync(ctx, "<Esc>n")
+    assert_receive {:agent_event, ^session, {:status_changed, :idle}}, @event_timeout
+
+    assert File.read!(path) == "TODO: fill in the title\n"
+    assert Minga.Buffer.content(ctx.buffer) == "TODO: fill in the title\nMy draft\n"
+    assert Minga.Buffer.dirty?(ctx.buffer)
   end
 end

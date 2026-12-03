@@ -62,6 +62,20 @@ defmodule Minga.LSP.ClientTest do
     %{client: client}
   end
 
+  test "a stopped queued follow-on command is refused at server dispatch", %{client: client} do
+    admission =
+      Minga.Buffer.FileMutation.Admission.new(self(), "after-last-file", client, :lsp_command)
+
+    :sys.suspend(client)
+    params = %{"command" => "fixture.afterEdit", "arguments" => []}
+    task = Task.async(fn -> Client.execute_admitted_command(client, params, admission, 2_000) end)
+
+    assert :not_claimed = Minga.Buffer.FileMutation.Admission.seal(admission)
+    :sys.resume(client)
+    assert {:error, :stopped} = Task.await(task)
+    refute_received {:live_effect_settled, _, _, :dispatched}
+  end
+
   describe "initialize handshake" do
     @tag custom_client: true
     test "uses the supervised diagnostics service by default" do

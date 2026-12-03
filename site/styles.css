@@ -4892,18 +4892,11 @@ html.labs-pending:not(.labs-failed) .el-lab:not(.lab-failed) .builder-controls {
   padding-left: 1.4rem;
 }
 
-.story-box .demo-steps .demo-steps-title {
-  margin-top: 0.9rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
 .story-box .demo-steps > :last-child {
   margin-bottom: 0;
 }
 
-.iso-controls[hidden],
-.st-controls[hidden] {
+.iso-controls[hidden] {
   display: none;
 }
 
@@ -4911,8 +4904,7 @@ html.labs-pending:not(.labs-failed) .el-lab:not(.lab-failed) .builder-controls {
   display: none;
 }
 
-.iso-controls,
-.st-controls {
+.iso-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -5055,162 +5047,13 @@ html.labs-pending:not(.labs-failed) .el-lab:not(.lab-failed) .builder-controls {
   color: #a5adce;
 }
 
-.story-box .iso-notice,
-.story-box .st-foot {
+.story-box .iso-notice {
   margin: 0;
   padding: 0.8rem 1rem;
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
   font-size: 0.9rem;
   color: var(--text);
-}
-
-/* Architecture: staged edit stepper */
-
-.st-controls .btn[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.st-count {
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--text-muted);
-}
-
-.st-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.6rem;
-  padding: 0.7rem 1rem;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.86rem;
-  color: var(--text);
-}
-
-.st-choice[hidden] {
-  display: none;
-}
-
-.st-choice .seg-btn {
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
-  color: var(--text);
-}
-
-.st-choice .seg-btn.is-active {
-  background: var(--cta-bg);
-  color: var(--cta-text);
-}
-
-.st-clean-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr);
-  align-items: stretch;
-}
-
-.st-editor {
-  background: #303446;
-  color: #c6d0f5;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.st-ed-bar {
-  padding: 0.5rem 0.9rem;
-  background: #292c3c;
-  border-bottom: 1px solid #414559;
-  font-size: 0.71rem;
-  color: #a5adce;
-}
-
-.st-ed-body {
-  padding: 0.85rem 0;
-  flex: 1;
-  min-height: 9.2rem;
-  overflow-x: auto;
-}
-
-.st-row {
-  display: grid;
-  grid-template-columns: 3.1rem minmax(0, 1fr);
-  padding: 0.14rem 0.9rem 0.14rem 0.45rem;
-  line-height: 1.62;
-  min-height: 1.9em;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.st-row.is-add {
-  background: rgba(166, 209, 137, 0.14);
-}
-
-.st-row.is-del {
-  background: rgba(231, 130, 132, 0.16);
-}
-
-.st-row.is-del .st-code {
-  text-decoration: line-through;
-  text-decoration-color: rgba(231, 130, 132, 0.8);
-}
-
-.st-row.is-you {
-  background: rgba(140, 170, 238, 0.16);
-}
-
-.st-ln {
-  text-align: right;
-  padding-right: 0.75rem;
-  color: #737994;
-  user-select: none;
-}
-
-.st-row.is-add .st-ln,
-.st-key.is-add { color: #a6d189; }
-.st-row.is-del .st-ln,
-.st-key.is-del { color: #e78284; }
-.st-row.is-you .st-ln,
-.st-key.is-you { color: #8caaee; }
-
-.st-editor .st-legend {
-  margin: 0;
-  padding: 0.45rem 0.9rem;
-  border-top: 1px solid #414559;
-  background: #232634;
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  color: #a5adce;
-}
-
-.st-key {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  margin-left: 0.6rem;
-}
-
-.st-key:first-child {
-  margin-left: 0;
-}
-
-.st-ledger {
-  border-left: 1px solid var(--border);
-  padding: 1rem;
-  background: var(--bg);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 1rem;
-}
-
-.st-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.35rem;
 }
 
 /* Extending: the config and package cards sit side by side and may run wider than the essay column. */
@@ -5255,8 +5098,7 @@ html.labs-pending:not(.labs-failed) .el-lab:not(.lab-failed) .builder-controls {
 /* Responsive breakpoints for new interactive story islands */
 
 @media (max-width: 900px) {
-  .iso-compare,
-  .st-clean-layout {
+  .iso-compare {
     grid-template-columns: 1fr;
   }
   .iso-editor {
@@ -5265,12 +5107,6 @@ html.labs-pending:not(.labs-failed) .el-lab:not(.lab-failed) .builder-controls {
   }
   .iso-editor:last-child {
     border-bottom: 0;
-  }
-  .st-ledger {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    flex-direction: row;
-    flex-wrap: wrap;
   }
 }
 

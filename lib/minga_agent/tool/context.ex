@@ -10,6 +10,7 @@ defmodule MingaAgent.Tool.Context do
   alias Minga.Buffer.EditSource
 
   alias MingaAgent.ToolRouter
+  alias MingaAgent.ProjectView.PathResolver
   alias MingaAgent.Tool.Invocation
   alias MingaAgent.ToolRouter.Context, as: RouterContext
 
@@ -116,6 +117,33 @@ defmodule MingaAgent.Tool.Context do
     }
   end
 
+  @doc "Makes a file write wait visibly on the named file and leases its buffer for the turn."
+  @spec file_mutation_options(t(), String.t()) :: [MingaAgent.ProjectView.Backend.mutate_opt()]
+  def file_mutation_options(%__MODULE__{metadata: metadata, session_invocation: invocation}, path) do
+    on_wait =
+      case Map.get(metadata, :save_wait_callback) do
+        callback when is_function(callback, 2) ->
+          [on_wait: fn buffer -> callback.(path, buffer) end]
+
+        nil ->
+          []
+      end
+
+    opts = [{:lease_holder, Map.get(metadata, :lease_holder, self())} | on_wait]
+
+    case invocation do
+      {session, invocation} ->
+        [
+          {:admission,
+           &MingaAgent.Session.register_live_effect(session, invocation, &1, {:file, path})}
+          | opts
+        ]
+
+      nil ->
+        opts
+    end
+  end
+
   @doc "Returns opts accepted by `MingaAgent.Tools.all/1`."
   @spec tools_opts(t()) :: keyword()
   def tools_opts(%__MODULE__{} = context) do
@@ -173,7 +201,15 @@ defmodule MingaAgent.Tool.Context do
           Minga.Buffer.FileMutation.operation()
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
   def conditional_mutate(%__MODULE__{} = context, path, expected, operation) do
-    ToolRouter.conditional_mutate(context.router_context, path, expected, operation)
+    with {:ok, shown} <- PathResolver.logical_path(context.project_root, path) do
+      ToolRouter.conditional_mutate(
+        context.router_context,
+        path,
+        expected,
+        operation,
+        file_mutation_options(context, shown)
+      )
+    end
   end
 
   @doc "Returns the command working directory for this context."

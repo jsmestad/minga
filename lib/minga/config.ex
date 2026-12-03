@@ -297,6 +297,8 @@ defmodule Minga.Config do
   # Options a config file may still set from an older Minga. Setting one logs why it is gone instead of raising, so the
   # rest of the config file still loads.
   @retired_options %{
+    agent_flush_before_shell:
+      "Agent commands see the project on disk and do not save your unsaved buffers.",
     agent_notify_on:
       "Minga alerts only when a task starts needing you while it is in the background; :agent_notify_terminal turns on the terminal's alert.",
     agent_notify_debounce:

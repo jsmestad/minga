@@ -25,11 +25,21 @@ defmodule Minga.LSP.TextEdit do
           {:ok, String.t()} | {:error, error()}
   def apply(content, edits, encoding)
       when is_binary(content) and is_list(edits) and encoding in [:utf8, :utf16, :utf32] do
+    with {:ok, replacements} <- replacements(content, edits, encoding) do
+      {:ok, assemble(content, replacements)}
+    end
+  end
+
+  @doc "Returns validated byte replacements in the original document's coordinates."
+  @spec replacements(String.t(), [map()], PositionEncoding.encoding()) ::
+          {:ok, [{non_neg_integer(), non_neg_integer(), String.t()}]} | {:error, error()}
+  def replacements(content, edits, encoding) do
     lines = index_lines(content)
 
     with {:ok, normalized} <- normalize_all(edits, lines, encoding, 0, []),
          :ok <- validate_non_overlapping(normalized) do
-      {:ok, assemble(content, normalized)}
+      {:ok,
+       Enum.map(normalized, &{&1.start_offset, &1.end_offset - &1.start_offset, &1.new_text})}
     end
   end
 
@@ -177,12 +187,12 @@ defmodule Minga.LSP.TextEdit do
   defp validate_non_overlapping([_ | rest]), do: validate_non_overlapping(rest)
   defp validate_non_overlapping([]), do: :ok
 
-  @spec assemble(String.t(), [t()]) :: String.t()
+  @spec assemble(String.t(), [{non_neg_integer(), non_neg_integer(), String.t()}]) :: String.t()
   defp assemble(content, edits) do
     {chunks, cursor} =
-      Enum.reduce(edits, {[], 0}, fn edit, {chunks, cursor} ->
-        untouched = binary_part(content, cursor, edit.start_offset - cursor)
-        {[edit.new_text, untouched | chunks], edit.end_offset}
+      Enum.reduce(edits, {[], 0}, fn {start, length, text}, {chunks, cursor} ->
+        untouched = binary_part(content, cursor, start - cursor)
+        {[text, untouched | chunks], start + length}
       end)
 
     suffix = binary_part(content, cursor, byte_size(content) - cursor)

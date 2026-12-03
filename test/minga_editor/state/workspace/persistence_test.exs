@@ -23,7 +23,6 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
   alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Workspace.Manual, as: WorkspaceManual
   alias MingaEditor.State.Workspace.Persistence
-  alias MingaEditor.State.WorkspaceReview
   alias MingaEditor.WorkspaceWorkflow
 
   @moduletag :tmp_dir
@@ -97,9 +96,8 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert %WorkspaceManual{} = restored.payload
   end
 
-  test "round-trips an agent workspace with custom metadata and review state", %{tmp_dir: dir} do
+  test "round-trips an agent workspace with its custom metadata and files", %{tmp_dir: dir} do
     {:ok, file_ref} = FileRef.from_path(dir, "lib/agent.ex")
-    review = %WorkspaceReview{state: :needs_review, changed_files: [file_ref], in_progress?: true}
 
     workspace =
       2
@@ -107,7 +105,6 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
       |> Workspace.rename("Investigate parser")
       |> Workspace.set_icon("sparkles")
       |> Workspace.add_file(file_ref)
-      |> Workspace.set_review(review)
 
     assert :ok = Persistence.write(workspace, dir)
     json = Persistence.path_for(dir, 2) |> File.read!() |> JSON.decode!()
@@ -129,9 +126,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
              restored.payload
 
     assert %MingaEditor.Agent.UIState{} = restored.payload.agent_ui
-    assert restored.review.state == :needs_review
-    refute restored.review.in_progress?
-    assert Enum.any?(restored.review.changed_files, &FileRef.equal?(&1, file_ref))
+    assert Workspace.has_file?(restored, file_ref)
   end
 
   test "round-trips remote session identity and replay cursor without live status", %{
@@ -424,30 +419,6 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(tab_bar, current)
     assert {:ok, restored} = Persistence.read(path, dir)
     assert restored.label == "Renamed"
-  end
-
-  test "serializes conflict review errors as JSON-safe data", %{tmp_dir: dir} do
-    {:ok, file_ref} = FileRef.from_path(dir, "lib/conflict.ex")
-
-    review = %WorkspaceReview{
-      state: :conflict,
-      changed_files: [file_ref],
-      conflict_files: [file_ref],
-      last_error: %{conflicts: [{:conflict, "lib/conflict.ex", :concurrent_edit}]}
-    }
-
-    workspace =
-      1
-      |> Workspace.new_agent("Agent", nil, dir)
-      |> Workspace.set_review(review)
-
-    assert :ok = Persistence.write(workspace, dir)
-    assert {:ok, restored} = Persistence.read(Persistence.path_for(dir, 1), dir)
-    assert restored.review.state == :conflict
-
-    assert restored.review.last_error == %{
-             "conflicts" => ["{:conflict, \"lib/conflict.ex\", :concurrent_edit}"]
-           }
   end
 
   test "startup tab bar restores persisted workspaces from the project root", %{tmp_dir: dir} do

@@ -9,7 +9,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   alias Minga.Project.FileRef
   alias MingaAgent.Session
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
-  alias MingaAgent.Tool.{Context, Invocation}
   alias MingaEditor.Agent.UIState
   alias MingaEditor.DisplayMap
   alias MingaEditor.Effect.Outcome
@@ -625,20 +624,14 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     {before, version} = Buffer.content_with_version(buffer)
     expected = FileMutation.revision(before, version, {:buffer, path})
 
-    invocation = %Invocation{
-      request_id: "request",
-      checkpoint_id: "checkpoint",
-      call_id: step,
-      name: "edit_file",
-      arguments: %{}
-    }
-
-    context =
-      [project_root: Path.dirname(path)]
-      |> Context.new()
-      |> Context.bind_session_invocation(self(), invocation, task)
-
-    assert {:ok, _receipt} = Context.conditional_mutate(context, path, expected, {:replace, text})
+    assert {:ok, _receipt} =
+             Buffer.conditional_mutate(
+               buffer,
+               expected,
+               {:replace, text},
+               {:buffer, path},
+               {:minga, task, step}
+             )
   end
 
   defp observe_review_completions(%{editor: editor}) do

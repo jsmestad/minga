@@ -1,6 +1,6 @@
 /* Entrypoint for Minga static site TypeScript interactive islands. */
 
-import { mountArchFaultMap, mountStagedStepper } from "./arch_interactive.ts";
+import { mountArchFaultMap } from "./arch_interactive.ts";
 import { mountCoAuthorSim } from "./coauthor_view.ts";
 import { mountElixirPlayground, mountElixirTranslator } from "./elixir_lab.ts";
 import { highlightStaticShellBlocks } from "./highlight.ts";
@@ -34,7 +34,6 @@ function init(): void {
   mount("[data-remote-lab]", mountRemoteLab);
   mount("[data-spec-board-demo]", mountSpecBoardDemo);
   mount("[data-arch-fault-map]", mountArchFaultMap);
-  mount("[data-staged-stepper]", mountStagedStepper);
 
   highlightStaticShellBlocks();
 }

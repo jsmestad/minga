@@ -5,18 +5,15 @@ import {
   ISOLATION_TYPED,
   applyTypedChar,
   applyTypedText,
-  computeStagedSnapshot,
   createIsolationSimState,
-  createStagedPipelineState,
   faultButtonLabel,
   finishIsolationFault,
-  stepStagedPipeline,
   tickIsolationSim,
   triggerIsolationFault,
 } from "../src/arch_interactive.ts";
 import { highlightElixirLine } from "../src/highlight.ts";
 
-describe("Architecture fault simulation & staged edit stepper", () => {
+describe("Architecture fault simulation", () => {
   it("queues same-loop keys while the language server is slow, and Minga draws each one", () => {
     let sim = triggerIsolationFault("slow_server");
     assert.equal(sim.view, "slow-during");
@@ -74,44 +71,6 @@ describe("Architecture fault simulation & staged edit stepper", () => {
     assert.equal(later.legacyText, `${ISOLATION_BASE_LINE}${ISOLATION_TYPED}!`);
     assert.equal(later.legacyText, later.mingaText);
     assert.equal(later.legacyQueued, 0);
-  });
-
-  it("shows the conflict choice changing nothing in steps 1 and 2", () => {
-    for (const step of [1, 2] as const) {
-      assert.deepEqual(computeStagedSnapshot({ step, conflictMode: true }), computeStagedSnapshot({ step, conflictMode: false }));
-    }
-    assert.notDeepEqual(computeStagedSnapshot({ step: 3, conflictMode: true }), computeStagedSnapshot({ step: 3, conflictMode: false }));
-    assert.notDeepEqual(computeStagedSnapshot({ step: 4, conflictMode: true }), computeStagedSnapshot({ step: 4, conflictMode: false }));
-  });
-
-  it("keeps line numbers the same in every step and shows the replaced line as removed", () => {
-    const views = [1, 2, 3, 4].flatMap((step) =>
-      [false, true].map((conflictMode) => computeStagedSnapshot({ step: step as 1 | 2 | 3 | 4, conflictMode })),
-    );
-    for (const snap of views) {
-      assert.deepEqual([...new Set(snap.rows.map((r) => r.ln))], [12, 13, 14, 15], snap.view);
-    }
-
-    const staged = computeStagedSnapshot({ step: 2, conflictMode: false });
-    assert.deepEqual(staged.rows.slice(0, 2).map((r) => [r.ln, r.kind]), [[12, "del"], [12, "add"]]);
-
-    const published = computeStagedSnapshot({ step: 4, conflictMode: false });
-    assert.deepEqual(published.rows.map((r) => r.kind), ["add", "normal", "normal", "you"]);
-
-    const stopped = computeStagedSnapshot({ step: 4, conflictMode: true });
-    assert.deepEqual(stopped.rows.slice(0, 2).map((r) => [r.ln, r.kind]), [[12, "you"], [12, "add"]]);
-  });
-
-  it("steps forward and back, stays on step 1 going back, and starts over after step 4", () => {
-    let st = createStagedPipelineState();
-    assert.equal(stepStagedPipeline(st, "back").step, 1);
-    st = stepStagedPipeline(stepStagedPipeline(st, "next"), "next");
-    st = { ...st, conflictMode: true };
-    assert.equal(computeStagedSnapshot(st).view, "3-conflict");
-    st = stepStagedPipeline(st, "next");
-    assert.equal(computeStagedSnapshot(st).view, "4-conflict");
-    assert.equal(stepStagedPipeline(st, "back").step, 3);
-    assert.deepEqual(stepStagedPipeline(st, "next"), createStagedPipelineState());
   });
 
   it("renders Elixir highlighting", () => {

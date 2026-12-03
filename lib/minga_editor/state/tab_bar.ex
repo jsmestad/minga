@@ -959,12 +959,6 @@ defmodule MingaEditor.State.TabBar do
     end)
   end
 
-  @doc "Records review state on the identified workspace."
-  @spec set_workspace_review(t(), non_neg_integer(), MingaEditor.State.WorkspaceReview.t()) :: t()
-  def set_workspace_review(tab_bar, workspace_id, review) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.set_review(&1, review))
-  end
-
   @doc "Replaces restored workspaces and recalculates the next workspace id."
   @spec restore_workspaces(t(), [Workspace.t()], String.t() | nil) :: t()
   def restore_workspaces(%__MODULE__{} = tb, [], _project_root), do: tb

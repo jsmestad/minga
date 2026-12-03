@@ -69,7 +69,7 @@
       <div class="container">
         <p class="section-index"><span>WHY MINGA</span> When to switch, and when to stay</p>
         <h1>Agent panels fight your code for the screen. Terminal agents work where your editor cannot see them.</h1>
-        <p class="essay-subtitle">An editor with an agent panel makes the chat, the diff and your code share one window and one focus. So you moved your agents into terminal panes. That fixed the crowding, and now the agent changes files on disk while your editor holds its own copy of them. Minga is a workbench for directing agents: they read the text you have open, unsaved changes included, and an edit you approve is staged for your review, not written over your files.</p>
+        <p class="essay-subtitle">An editor with an agent panel makes the chat, the diff and your code share one window and one focus. A terminal pane gives your code room, but the agent cannot see what you have not saved. In Minga, the agent reads your open text, waits for you to save if it needs to edit that file, and marks what it writes so you can keep or reject it in place.</p>
         <div class="actions">
           <a class="btn btn-primary" href="/getting-started">Get Started</a>
         </div>
@@ -82,10 +82,10 @@
           <h2>Where the terminal loop stops working</h2>
           <p>The terminal loop is a good one. A terminal multiplexer such as tmux splits one terminal into panes that keep running after you disconnect. You put Claude Code or Codex in one pane, your tests in another, and open an editor only when you need to read something closely. You get each vendor's own agent the day it ships, and nothing sits between you and it.</p>
           <p>Here is the case that breaks it. You have <code>retry.ex</code> open with a change you have not saved. In the next pane, the agent edits the same file. It read the copy on disk, so it never saw your change, and it writes its version there. Your editor now holds one version and the disk holds another. You pick one to lose, or you merge them by hand.</p>
-          <p>In Minga the same moment goes differently. The agent reads the file as it is in your editor, unsaved change included. When you approve its edit, the edit is staged: <strong>Review files</strong> lists it, and both the file on disk and your open copy keep the old text. In a session you start from the editor, staged edits land only when you publish them, with <kbd>SPC a p</kbd> (<kbd>SPC</kbd> is the space bar, which opens Minga's command menu). If you changed the same lines in the meantime, Minga keeps both versions and opens a conflict review.</p>
+          <p>In Minga, the agent reads the file as it is in your editor, unsaved change included. It asks before editing. After you approve, it waits for you to save that buffer rather than writing your unfinished text. Once Minga makes its edit, the buffer and disk agree, and Git and your tests see the new text.</p>
           <p>The same gap, two tools that each hold part of the work, shows up in more places:</p>
           <ul>
-            <li><strong>Review comes after the write.</strong> A terminal agent writes an approved edit into your working tree, and you read the result afterwards with <code>git diff</code>. In a Minga session you start from the editor, approving and publishing are separate steps, so you can read every staged edit before your files change. <span data-status="planned" data-since="v0.1.0">A review buffer you can reshape for the task is planned.</span></li>
+            <li><strong>Approval and review answer different questions.</strong> Approval lets the agent make the edit. Afterwards, review lets you keep or reject just what Minga wrote. <span data-status="planned" data-since="v0.1.0">A review buffer you can reshape for the task is planned.</span></li>
             <li><strong>Undo has two histories.</strong> The agent's writes are not in your editor's undo history, so you take them back with Git or with the agent's own rewind command, where it has one. In Minga, undo is split by author: <kbd>u</kbd> undoes only your edits. <kbd>SPC a u</kbd> names the latest Minga task in the current buffer and asks whether to reject all its pending changes, in every file it edited. Your edits stay. Use <kbd>SPC a d</kbd> to reject a pending change at the cursor or <kbd>SPC a y</kbd> to keep it. A reject restores the file on disk; when you have unsaved edits, Minga asks to save them first. In Visual mode, both keys act on the selected changes. If a blocked undo notice names a change, its Reject and Keep actions target that exact change.</li>
             <li><strong>Review where you edit.</strong> The gutter marks Minga's pending changes on macOS and in the terminal. Press <kbd>]h</kbd> to move to the next one. Keep leaves the text alone, and the dim mark stays until a later commit includes that saved change.</li>
             <li><strong>Scripting stops at the pane.</strong> A multiplexer works on panes: it can start them and send them keys, but a file or an agent's tool call is outside its reach. Your editor config, your agent's hooks and your pane layout live in three places. In Minga, key bindings, editor commands and agent hooks (commands that run before an agent's tool call and can veto it) are set in one Elixir file. <span data-status="planned" data-since="v0.1.0">Task workflows, which let you or Minga write a review surface or a task board for one job, build on that (<a href="/extending#layer-workflows">Extending Minga</a>).</span></li>
@@ -115,9 +115,9 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Agent edits held for review before they reach disk</td>
-                  <td data-label="Minga today">Yes. Approved edits are staged. In a session you start from the editor, you publish or discard them, and a clash with your own changes opens a conflict review.</td>
-                  <td data-label="Otherwise">This is the reason to switch.</td>
+                  <td>Agent edits that leave your unsaved text alone</td>
+                  <td data-label="Minga today">Yes. After approval, Minga waits for your save when the file is dirty. Its write then reaches Git and your tests, with marks for Keep or Reject.</td>
+                  <td data-label="Otherwise">If you need every edit isolated from your working tree, run the agent in a separate checkout.</td>
                 </tr>
                 <tr>
                   <td>Agents that keep working after you close the laptop</td>
@@ -161,7 +161,7 @@
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Changes</span>
-              <span class="spec-detail">Your Lua config and your plugins do not come with you. Config is an Elixir file, <code>~/.config/minga/config.exs</code>. Agent edits arrive staged for review, not through a plugin or a terminal split.</span>
+              <span class="spec-detail">Your Lua config and your plugins do not come with you. Config is an Elixir file, <code>~/.config/minga/config.exs</code>. You can review an agent edit in the file, without a plugin or a terminal split.</span>
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Stay if</span>
@@ -193,7 +193,7 @@
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Changes</span>
-              <span class="spec-detail">Your extensions do not come with you, and settings are an Elixir file, not JSON. An approved agent edit is staged for you to publish; it is not applied to the file first.</span>
+              <span class="spec-detail">Your extensions do not come with you, and settings are an Elixir file, not JSON. The agent reads your unsaved text, waits for a safe save before editing, and marks the changes for review.</span>
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Stay if</span>
@@ -209,18 +209,18 @@
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Changes</span>
-              <span class="spec-detail">The agent is Minga's own, not the vendor's. Its approved edits are staged until you publish them, or until a headless session ends, and it reads your unsaved changes.</span>
+              <span class="spec-detail">The agent is Minga's own, not the vendor's. It can read your unsaved changes. Its approved writes go into the same project you use from the editor and terminal.</span>
             </li>
             <li class="spec-row">
               <span class="spec-key spec-key-strong">Stay if</span>
-              <span class="spec-detail">You want Claude Code or Codex themselves, with each vendor feature the day it ships. Also stay if an agent's pull request is all you read and you never want a view of the work in progress: staged review then adds a step you do not need.</span>
+              <span class="spec-detail">You want Claude Code or Codex themselves, with each vendor feature the day it ships. Also stay if a pull request already gives you the only view of the work you need.</span>
             </li>
           </ul>
         </section>
 
         <section class="essay-section" id="try-it">
           <h2>Try it beside what you use</h2>
-          <p>Minga adds no config or state files to your repository. Staged drafts live under <code>~/.local/share/minga/</code>, and the code is open source under the MIT license, so you can run it next to your current tool for a week and delete it if it does not earn its place. Minga is a pre-release: the <a href="/docs/changelog.html">Changelog</a> lists what has shipped.</p>
+          <p>Minga adds no config or state files to your repository. Review records live under <code>~/.local/share/minga/</code> by default. Minga is open source under the MIT license and is in pre-release; the <a href="/docs/changelog.html">Changelog</a> lists what has shipped.</p>
 
           <div class="actions">
             <a class="btn btn-primary" href="/getting-started">Get Started</a>

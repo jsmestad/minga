@@ -339,8 +339,8 @@ defmodule MingaEditor.Commands.AgentSession do
     # The editor's project root is asked first.
     # Without one, the candidates are plain folders: nothing above them was detected as a project.
     case WorkingFolder.at(start_root(state, workspace)) do
-      {:project, _root} = project ->
-        {project, start_project_view(state, workspace)}
+      {:project, root} = project ->
+        {project, session_project_view(workspace, root)}
 
       no_project ->
         working_folder =
@@ -350,21 +350,7 @@ defmodule MingaEditor.Commands.AgentSession do
             WorkingFolder.for_file(started_from_file(state))
           ])
 
-        {working_folder, plain_folder_view(workspace, WorkingFolder.root(working_folder))}
-    end
-  end
-
-  # A workspace can still hold the view of an earlier start. It is reused only for the same folder.
-  # Another folder gets its own view, and a session without a folder gets none.
-  @spec plain_folder_view(Workspace.agent(), String.t() | nil) ::
-          {ProjectView.t() | nil, boolean()}
-  defp plain_folder_view(_workspace, nil), do: {nil, false}
-
-  defp plain_folder_view(workspace, root) do
-    case session_project_view(workspace, root) do
-      {%ProjectView{project_root: ^root}, _created?} = same_folder -> same_folder
-      {_view_of_another_folder, false} -> project_view_from_root(root)
-      created_or_none -> created_or_none
+        {working_folder, session_project_view(workspace, WorkingFolder.root(working_folder))}
     end
   end
 
@@ -396,15 +382,6 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   catch
     :exit, _reason -> nil
-  end
-
-  # The active workspace starts in the project the editor shows; a background
-  # workspace starts in its own project, or the editor's when it has none.
-  @spec start_project_view(state(), Workspace.agent()) :: {ProjectView.t() | nil, boolean()}
-  defp start_project_view(state, %Workspace{id: id} = workspace) do
-    if active_workspace?(state, id),
-      do: session_project_view(state),
-      else: session_project_view(workspace, start_root(state, workspace))
   end
 
   @spec start_root(state(), Workspace.agent()) :: String.t() | nil
@@ -1156,43 +1133,24 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   end
 
-  @spec workspace_project_view(Workspace.t()) :: ProjectView.t() | nil
-  defp workspace_project_view(%Workspace{
-         payload: %WorkspaceAgent{project_view: %ProjectView{} = project_view}
-       }),
-       do: project_view
-
-  defp workspace_project_view(%Workspace{}), do: nil
-
-  @spec session_project_view(state()) :: {ProjectView.t() | nil, boolean()}
-  defp session_project_view(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    session_project_view(TabBar.active_workspace(tb), state.workspace.file_tree.project_root)
-  end
-
-  @spec session_project_view(Workspace.t() | nil, String.t() | nil) ::
+  @spec session_project_view(Workspace.agent(), String.t() | nil) ::
           {ProjectView.t() | nil, boolean()}
-  defp session_project_view(%Workspace{kind: :agent} = workspace, root) do
-    if MingaEditor.WorkspaceWorkflow.project_view_active?(workspace),
-      do: {workspace_project_view(workspace), false},
-      else: project_view_from_root(root)
+  defp session_project_view(
+         %Workspace{
+           payload: %WorkspaceAgent{project_view: %ProjectView{project_root: root} = view}
+         },
+         root
+       ) do
+    if ProjectView.active?(view), do: {view, false}, else: project_view_from_root(root)
   end
 
   defp session_project_view(_workspace, root), do: project_view_from_root(root)
 
   @spec project_view_from_root(String.t() | nil) :: {ProjectView.t() | nil, boolean()}
-  defp project_view_from_root(root) when is_binary(root), do: measured_project_view_overlay(root)
   defp project_view_from_root(nil), do: {nil, false}
 
-  @spec measured_project_view_overlay(String.t()) :: {ProjectView.t() | nil, boolean()}
-  defp measured_project_view_overlay(root) do
-    Minga.Telemetry.span([:minga, :agent, :project_view_overlay], %{root: root}, fn ->
-      project_view_overlay(root)
-    end)
-  end
-
-  @spec project_view_overlay(String.t()) :: {ProjectView.t() | nil, boolean()}
-  defp project_view_overlay(root) do
-    case ProjectView.overlay(root) do
+  defp project_view_from_root(root) do
+    case ProjectView.direct(root) do
       {:ok, project_view} -> {project_view, true}
       {:error, _reason} -> {nil, false}
     end

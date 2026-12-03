@@ -39,9 +39,11 @@ defmodule MingaAgent.Tools.LspRename do
       {:ok, %{client: client} = document} ->
         encoding = Client.encoding(client)
 
-        with {:ok, _} <- prepare_rename(document, abs_path, line, col, encoding),
-             {:ok, workspace_edit} <- do_rename(document, line, col, new_name, encoding) do
-          apply_rename(workspace_edit, new_name, client, encoding, context)
+        with {:ok, prepared} <- prepare_rename(document, abs_path, line, col, encoding),
+             fetch = fn -> rename_documents(document, line, col, new_name, encoding, prepared) end,
+             {:ok, documents, observed} <- fetch.(),
+             {:ok, result} <- apply_rename(documents, observed, encoding, context, fetch) do
+          finish_rename(result, new_name)
         end
 
       {:error, reason} ->
@@ -58,16 +60,24 @@ defmodule MingaAgent.Tools.LspRename do
           non_neg_integer(),
           Minga.LSP.PositionEncoding.encoding()
         ) ::
-          {:ok, map()} | {:error, String.t()}
-  defp prepare_rename(%{client: client} = document, abs_path, line, col, encoding) do
-    params = LspBridge.position_params(document, line, col, encoding)
+          {:ok, Client.workspace_baselines()} | {:error, String.t()}
+  defp prepare_rename(%{uri: uri} = document, abs_path, line, col, encoding) do
+    request =
+      LspBridge.request_workspace_edit(
+        document,
+        "textDocument/prepareRename",
+        line,
+        col,
+        encoding,
+        fn position -> %{"textDocument" => %{"uri" => uri}, "position" => position} end
+      )
 
-    case LspBridge.request_sync(client, "textDocument/prepareRename", params) do
-      {:ok, nil} ->
+    case request do
+      {:ok, nil, _observed} ->
         {:error, "Cannot rename at this position (#{Path.basename(abs_path)}:#{line + 1}:#{col})"}
 
-      {:ok, result} when is_map(result) ->
-        {:ok, result}
+      {:ok, result, observed} when is_map(result) ->
+        {:ok, observed}
 
       {:error, %{"message" => msg}} ->
         {:error, "Cannot rename: #{msg}"}
@@ -87,19 +97,26 @@ defmodule MingaAgent.Tools.LspRename do
           String.t(),
           Minga.LSP.PositionEncoding.encoding()
         ) ::
-          {:ok, map()} | {:error, String.t()}
-  defp do_rename(%{client: client} = document, line, col, new_name, encoding) do
-    params =
-      document
-      |> LspBridge.position_params(line, col, encoding)
-      |> Map.put("newName", new_name)
+          {:ok, map(), Client.workspace_baselines()} | {:error, String.t()}
+  defp do_rename(%{uri: uri} = document, line, col, new_name, encoding) do
+    request =
+      LspBridge.request_workspace_edit(
+        document,
+        "textDocument/rename",
+        line,
+        col,
+        encoding,
+        fn position ->
+          %{"textDocument" => %{"uri" => uri}, "position" => position, "newName" => new_name}
+        end
+      )
 
-    case LspBridge.request_sync(client, "textDocument/rename", params) do
-      {:ok, nil} ->
+    case request do
+      {:ok, nil, _observed} ->
         {:error, "Rename returned no edits"}
 
-      {:ok, edit} when is_map(edit) ->
-        {:ok, edit}
+      {:ok, edit, observed} when is_map(edit) ->
+        {:ok, edit, observed}
 
       {:error, %{"message" => msg}} ->
         {:error, "Rename failed: #{msg}"}
@@ -112,49 +129,84 @@ defmodule MingaAgent.Tools.LspRename do
     end
   end
 
-  @spec apply_rename(
-          map(),
+  @spec rename_documents(
+          LspBridge.document(),
+          non_neg_integer(),
+          non_neg_integer(),
           String.t(),
-          pid(),
           Minga.LSP.PositionEncoding.encoding(),
-          ToolContext.t()
-        ) :: {:ok, String.t()} | {:error, String.t()}
-  defp apply_rename(workspace_edit, new_name, client, encoding, context) do
-    case WorkspaceEdit.parse(workspace_edit) do
-      {:ok, []} ->
-        {:error, "Rename returned no edits to apply"}
+          Client.workspace_baselines()
+        ) ::
+          {:ok, [WorkspaceEdit.Document.t()], Client.workspace_baselines()} | {:error, String.t()}
+  defp rename_documents(%{uri: uri} = document, line, col, name, encoding, prepared) do
+    with {:ok, workspace_edit, observed} <- do_rename(document, line, col, name, encoding),
+         true <- Map.fetch!(prepared, uri) == Map.fetch!(observed, uri),
+         {:ok, documents} <- WorkspaceEdit.parse(workspace_edit) do
+      {:ok, documents, observed}
+    else
+      false ->
+        {:error, "The file changed after prepare rename; no files were changed"}
 
-      {:ok, documents} ->
-        finish_rename(documents, new_name, client, encoding, context)
+      {:error, reason} when is_binary(reason) ->
+        {:error, reason}
 
       {:error, reason} ->
         {:error, "Rename returned an invalid workspace edit: #{inspect(reason)}"}
     end
   end
 
-  @spec finish_rename(
+  @spec apply_rename(
           [WorkspaceEdit.Document.t()],
-          String.t(),
-          pid(),
+          Client.workspace_baselines(),
           Minga.LSP.PositionEncoding.encoding(),
-          ToolContext.t()
-        ) :: {:ok, String.t()} | {:error, String.t()}
-  defp finish_rename(documents, new_name, client, encoding, context) do
-    {file_count, edit_count, errors} =
-      WorkspaceEditApplier.apply(documents, client, encoding, context)
+          ToolContext.t(),
+          (-> {:ok, [WorkspaceEdit.Document.t()], Client.workspace_baselines()}
+              | {:error, String.t()})
+        ) :: {:ok, WorkspaceEditApplier.result()} | {:error, String.t()}
+  defp apply_rename(documents, observed, encoding, context, fetch) do
+    case WorkspaceEditApplier.apply(documents, observed, encoding, context) do
+      {:recompute, replay} ->
+        with {:ok, fresh_documents, fresh_observed} <- fetch.() do
+          WorkspaceEditApplier.apply_replayed(
+            fresh_documents,
+            fresh_observed,
+            replay,
+            encoding,
+            context
+          )
+        else
+          {:error, reason} -> {:error, "#{reason}. Rerun rename."}
+        end
 
-    case {edit_count, errors} do
+      result ->
+        result
+    end
+  end
+
+  @spec finish_rename(WorkspaceEditApplier.result(), String.t()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  defp finish_rename(result, new_name) do
+    file_count = length(result.written)
+    edit_count = result.edits
+
+    case {edit_count, result.errors} do
       {0, []} ->
         {:error, "Rename returned no edits to apply"}
 
       {_count, []} ->
         {:ok,
-         "Renamed to `#{new_name}` across #{file_count} file#{if file_count == 1, do: "", else: "s"} (#{edit_count} edits)"}
+         Enum.join(
+           [
+             "Renamed to `#{new_name}` across #{file_count} file#{if file_count == 1, do: "", else: "s"} (#{edit_count} edits)"
+             | result.waits
+           ],
+           "\n"
+         )}
 
       {_count, _errors} ->
         {:error,
          "Failed to rename to `#{new_name}`: #{edit_count} edits across #{file_count} files\n" <>
-           Enum.join(errors, "\n")}
+           Enum.join(result.waits ++ WorkspaceEditApplier.file_report(result), "\n")}
     end
   end
 end

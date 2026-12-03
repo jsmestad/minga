@@ -101,7 +101,6 @@ defmodule Minga.Config.Options do
           | :agent_mention_max_file_size
           | :agent_diagnostic_feedback
           | :agent_react_to_lsp_errors_on_save
-          | :agent_flush_before_shell
           | :agent_artifact_root_bytes
           | :agent_artifact_session_bytes
           | :agent_artifact_capture_bytes
@@ -357,8 +356,6 @@ defmodule Minga.Config.Options do
      "Whether diagnostics are fed back into agent context."},
     {:agent_react_to_lsp_errors_on_save, :boolean, false,
      "Whether the agent posts a chat suggestion when saving introduces a new LSP error."},
-    {:agent_flush_before_shell, :boolean, true,
-     "Whether pending agent output flushes before shell tools run."},
     {:agent_artifact_root_bytes, :pos_integer, 1_073_741_824,
      "Logical disk budget in bytes for all retained agent tool output, including storage metadata."},
     {:agent_artifact_session_bytes, :pos_integer, 134_217_728,

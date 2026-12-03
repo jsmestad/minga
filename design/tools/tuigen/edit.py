@@ -59,7 +59,7 @@ for i,(n,parts,sign,auth) in enumerate(L):
 GRP="#a9b1f0"  # which-key group role (astrodark source; re-themes to Frappé lavender)
 cols=[("Tasks",[("a","Tasks",("· 1 needs you",AMBER)),("n","New task…",None),("i","Inspect a task",None),("w","Watch Minga",None),("s","Stop",None)]),
       ("Conversation",[("v","Conversation",None),("?","Ask about this",None),("e","Rewrite selection",None),("q","Queue ›",("2",DIM))]),
-      ("Changes",[("r","Review",("· 3",PURPLE)),("y","Keep change",None),("d","Reject change",None),("u","Reject all…",None),("p","Publish edits…",None)]),
+      ("Changes",[("r","Review",("· 3",PURPLE)),("y","Keep change",None),("d","Reject change",None),("u","Reject all…",None)]),
       ("More",[("x","Context ›",("4",DIM)),("S","Session ›",("7",DIM))])]
 h=8; top=35-h; PX=8; PW=W-18
 wk=Grid(PW,h,bg=SURF)

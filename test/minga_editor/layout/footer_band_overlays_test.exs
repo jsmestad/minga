@@ -21,7 +21,6 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
   alias Minga.SystemObserver.ProcessSnapshot
   alias Minga.SystemObserver.TreeNode
   alias MingaEditor.FocusTree
-  alias MingaEditor.Handlers.Notifications, as: NotificationHandlers
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.Input.Router
   alias MingaEditor.Layout
@@ -191,24 +190,6 @@ defmodule MingaEditor.Layout.FooterBandOverlaysTest do
       {row, _col, _width, height} = SurfaceRegistry.rect_for(state, :notifications)
 
       # title bar (1) + header+body (2) + actions row (1) + border frame (2) = 6
-      assert height == 6
-      assert row + height == band_floor(state)
-    end
-
-    test "the unpublished agent edits card keeps its Publish and Discard row inside the band" do
-      # The terminal frontend crops the bordered notification center to this rect.
-      # Before #3806 the rect omitted the two border rows, so the cropped frame
-      # showed the title and dismiss "x" but lost the Publish and Discard row.
-      state =
-        base_state(rows: 40, cols: 120)
-        |> NotificationHandlers.agent_edits_unpublished(1, "main", 1)
-
-      assert [%{actions: actions}] = state.feedback.notifications.items
-      assert Enum.map(actions, & &1.label) == ["Publish", "Discard"]
-
-      {row, _col, _width, height} = SurfaceRegistry.rect_for(state, :notifications)
-
-      # border (1) + title bar (1) + header + body (2) + actions (1) + border (1) = 6
       assert height == 6
       assert row + height == band_floor(state)
     end

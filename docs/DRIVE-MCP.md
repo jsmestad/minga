@@ -128,7 +128,7 @@ Each turn answers one prompt in a conversation, in order: the first prompt gets 
 
 The stand-in edits the way a model does: it reads each file it changes with `read_file`, then calls `write_file`, `edit_file` or `delete_file` with the revision that read reported (a `create` needs no read). Minga's own agent loop runs those calls, so they ask for approval under your `:agent_tool_approval` setting, and they show in the conversation, the Tasks drawer and review exactly as a real model's edits do. Add `"set :agent_tool_approval, :none"` to `config` to skip the approvals.
 
-The stand-in exists only in dev builds, and only an instance started with the driver socket and a script runs it; a script the editor cannot parse stops the instance at startup, and its `minga.log` says why. `test/drive/stand_in_agent.jsonl` sends a prompt, approves the edit, publishes it, and captures the file and `*minga-review*`.
+The stand-in exists only in dev builds, and only an instance started with the driver socket and a script runs it; a script the editor cannot parse stops the instance at startup, and its `minga.log` says why. `test/drive/stand_in_agent.jsonl` sends a prompt, approves the edit, and captures the live file and `*minga-review*`.
 
 ## Target names
 

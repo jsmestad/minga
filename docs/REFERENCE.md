@@ -4,7 +4,7 @@ This is the index of Minga's reference docs. It is for people who have Minga run
 
 New to Minga? Read in this order:
 
-1. **[Get Started](https://mingacode.dev/getting-started):** install Minga, connect a model, and review your first staged edit.
+1. **[Get Started](https://mingacode.dev/getting-started):** install Minga, connect a model, and approve and review your first live agent edit.
 2. **[Learn](https://mingacode.dev/learn/):** hands-on lessons that pick up where Get Started ends.
 3. **This reference, by task:** look up what you need when you need it. Every published doc is listed below.
 

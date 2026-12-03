@@ -53,13 +53,22 @@ defmodule MingaAgent.Tools.LspCodeActions do
         ) ::
           {:ok, String.t()} | {:error, String.t()}
   defp do_code_actions(%{client: client} = document, context, path, line, col, apply_action) do
-    case fetch_actions(document, line, col, Client.encoding(client)) do
-      {:ok, []} ->
+    encoding = Client.encoding(client)
+    fetch = fn -> fetch_actions(document, line, col, encoding) end
+
+    case fetch.() do
+      {:ok, [], _observed} ->
         {:ok, "No code actions available at #{Path.basename(path)}:#{line + 1}"}
 
-      {:ok, actions} ->
+      {:ok, actions, observed} ->
         if apply_action do
-          apply_selected_action(client, actions, apply_action, context)
+          apply_selected_action(
+            {document, encoding, fetch},
+            actions,
+            apply_action,
+            observed,
+            context
+          )
         else
           {:ok, format_actions(path, line, actions)}
         end
@@ -77,28 +86,29 @@ defmodule MingaAgent.Tools.LspCodeActions do
           non_neg_integer(),
           Minga.LSP.PositionEncoding.encoding()
         ) ::
-          {:ok, [map()]} | {:error, String.t()}
-  defp fetch_actions(%{client: client, uri: uri} = document, line, col, encoding) do
-    position = LspBridge.position_params(document, line, col, encoding)["position"]
-
-    range = %{
-      "start" => position,
-      "end" => position
-    }
-
+          {:ok, [map()], Client.workspace_baselines()} | {:error, String.t()}
+  defp fetch_actions(%{uri: uri} = document, line, col, encoding) do
     diagnostics = diagnostics_at_line(uri, line)
 
-    params = %{
-      "textDocument" => %{"uri" => uri},
-      "range" => range,
-      "context" => %{
-        "diagnostics" => diagnostics
-      }
-    }
+    request =
+      LspBridge.request_workspace_edit(
+        document,
+        "textDocument/codeAction",
+        line,
+        col,
+        encoding,
+        fn position ->
+          %{
+            "textDocument" => %{"uri" => uri},
+            "range" => %{"start" => position, "end" => position},
+            "context" => %{"diagnostics" => diagnostics}
+          }
+        end
+      )
 
-    case LspBridge.request_sync(client, "textDocument/codeAction", params) do
-      {:ok, nil} -> {:ok, []}
-      {:ok, actions} when is_list(actions) -> {:ok, actions}
+    case request do
+      {:ok, nil, observed} -> {:ok, [], observed}
+      {:ok, actions, observed} when is_list(actions) -> {:ok, actions, observed}
       {:error, :timeout} -> {:error, "Code actions request timed out"}
       {:error, error} -> {:error, "Code actions request failed: #{inspect(error)}"}
     end
@@ -146,17 +156,46 @@ defmodule MingaAgent.Tools.LspCodeActions do
 
   # ── Private: apply ─────────────────────────────────────────────────────────
 
-  @spec apply_selected_action(pid(), [map()], String.t() | integer(), ToolContext.t()) ::
-          {:ok, String.t()} | {:error, String.t()}
-  defp apply_selected_action(client, actions, selection, context) do
-    action = find_action(actions, selection)
+  @typep fetch :: (-> {:ok, [map()], Client.workspace_baselines()} | {:error, String.t()})
+  @typep request :: {LspBridge.document(), Minga.LSP.PositionEncoding.encoding(), fetch()}
 
-    case action do
+  @spec apply_selected_action(
+          request(),
+          [map()],
+          String.t() | integer(),
+          Client.workspace_baselines(),
+          ToolContext.t()
+        ) ::
+          {:ok, String.t()} | {:error, String.t()}
+  defp apply_selected_action(
+         {%{client: client, uri: uri}, encoding, fetch},
+         actions,
+         selection,
+         observed,
+         context
+       ) do
+    case find_action(actions, selection) do
       nil ->
         {:error, "No matching code action found for #{inspect(selection)}"}
 
-      action ->
-        do_apply_action(client, action, context)
+      offer ->
+        action = resolve_edit(client, offer)
+
+        replay = fn ->
+          with {:ok, new_actions, fresh} <- fetch.(),
+               true <- Map.fetch!(observed, uri) == Map.fetch!(fresh, uri),
+               {:ok, new_offer} <- same_offer(offer, actions, new_actions),
+               %{"edit" => edit} = resolved <- resolve_edit(client, new_offer),
+               true <- is_map(edit) and Map.get(action, "command") == Map.get(resolved, "command") do
+            {:ok, edit, fresh}
+          else
+            _changed ->
+              {:error,
+               "The code action changed or is ambiguous. No edits were made. Rerun code actions."}
+          end
+        end
+
+        do_apply_action(client, action, observed, encoding, replay, context)
     end
   end
 
@@ -173,16 +212,36 @@ defmodule MingaAgent.Tools.LspCodeActions do
 
   defp find_action(_actions, _), do: nil
 
-  @spec do_apply_action(pid(), map(), ToolContext.t()) ::
-          {:ok, String.t()} | {:error, String.t()}
-  defp do_apply_action(client, action, context) do
-    # Some actions need resolving to get the full edit
-    action =
-      case Map.get(action, "edit") do
-        nil -> resolve_action(client, action)
-        _edit -> action
-      end
+  @spec same_offer(map(), [map()], [map()]) :: {:ok, map()} | :ambiguous
+  defp same_offer(offer, initial, fresh) do
+    # The offer locator is not its mutable list position, resolver data, or edit response.
+    identity = Map.drop(offer, ["edit", "data"])
+    matches? = &(Map.drop(&1, ["edit", "data"]) == identity)
 
+    with [_offer] <- Enum.filter(initial, matches?),
+         [new_offer] <- Enum.filter(fresh, matches?) do
+      {:ok, new_offer}
+    else
+      _ -> :ambiguous
+    end
+  end
+
+  @spec resolve_edit(pid(), map()) :: map()
+  defp resolve_edit(client, action) do
+    if Map.get(action, "edit"), do: action, else: resolve_action(client, action)
+  end
+
+  @typep replay_action :: (-> {:ok, map(), Client.workspace_baselines()} | {:error, String.t()})
+
+  @spec do_apply_action(
+          pid(),
+          map(),
+          Client.workspace_baselines(),
+          Minga.LSP.PositionEncoding.encoding(),
+          replay_action(),
+          ToolContext.t()
+        ) :: {:ok, String.t()} | {:error, String.t()}
+  defp do_apply_action(client, action, observed, encoding, replay, context) do
     title = Map.get(action, "title", "code action")
 
     case Map.get(action, "edit") do
@@ -193,62 +252,107 @@ defmodule MingaAgent.Tools.LspCodeActions do
             {:error, "Code action \"#{title}\" has no edit or command to apply"}
 
           command ->
-            apply_command_action(client, command, title)
+            apply_command_action(client, command, title, context)
         end
 
       workspace_edit ->
-        case WorkspaceEdit.parse(workspace_edit) do
-          {:ok, documents} ->
-            encoding = Client.encoding(client)
-
-            {file_count, edit_count, errors} =
-              WorkspaceEditApplier.apply(documents, client, encoding, context)
-
-            finish_workspace_edit(client, action, title, file_count, edit_count, errors)
-
-          {:error, reason} ->
-            {:error, "Code action returned an invalid workspace edit: #{inspect(reason)}"}
+        with {:ok, documents} <- parse_edit(workspace_edit),
+             {:ok, result} <- apply_workspace_edit(documents, observed, encoding, replay, context) do
+          finish_workspace_edit(client, action, title, result, context)
         end
     end
   end
 
-  @spec apply_command_action(pid(), map(), String.t()) ::
+  @spec parse_edit(map()) :: {:ok, [WorkspaceEdit.Document.t()]} | {:error, String.t()}
+  defp parse_edit(edit) do
+    case WorkspaceEdit.parse(edit) do
+      {:ok, documents} ->
+        {:ok, documents}
+
+      {:error, reason} ->
+        {:error, "Code action returned an invalid workspace edit: #{inspect(reason)}"}
+    end
+  end
+
+  @spec apply_workspace_edit(
+          [WorkspaceEdit.Document.t()],
+          Client.workspace_baselines(),
+          Minga.LSP.PositionEncoding.encoding(),
+          replay_action(),
+          ToolContext.t()
+        ) ::
+          {:ok, WorkspaceEditApplier.result()} | {:error, String.t()}
+  defp apply_workspace_edit(documents, observed, encoding, fetch, context) do
+    case WorkspaceEditApplier.apply(documents, observed, encoding, context) do
+      {:recompute, replay} ->
+        with {:ok, edit, fresh_observed} <- fetch.(),
+             {:ok, fresh_documents} <- parse_edit(edit) do
+          WorkspaceEditApplier.apply_replayed(
+            fresh_documents,
+            fresh_observed,
+            replay,
+            encoding,
+            context
+          )
+        end
+
+      result ->
+        result
+    end
+  end
+
+  @spec apply_command_action(pid(), map(), String.t(), ToolContext.t()) ::
           {:ok, String.t()} | {:error, String.t()}
-  defp apply_command_action(client, command, title) do
-    case execute_command(client, command) do
+  defp apply_command_action(client, command, title, context) do
+    case execute_command(client, command, context) do
       :ok -> {:ok, "Executed command: #{title}"}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  @spec finish_workspace_edit(pid(), map(), String.t(), non_neg_integer(), non_neg_integer(), [
-          String.t()
-        ]) ::
+  @spec finish_workspace_edit(
+          pid(),
+          map(),
+          String.t(),
+          WorkspaceEditApplier.result(),
+          ToolContext.t()
+        ) ::
           {:ok, String.t()} | {:error, String.t()}
-  defp finish_workspace_edit(client, action, title, 0, 0, []) do
-    finish_workspace_edit_success(client, action, "Code action \"#{title}\": no edits to apply")
+  defp finish_workspace_edit(client, action, title, %{edits: 0, errors: []}, context) do
+    finish_workspace_edit_success(
+      client,
+      action,
+      "Code action \"#{title}\": no edits to apply",
+      context
+    )
   end
 
-  defp finish_workspace_edit(client, action, title, file_count, edit_count, []) do
-    success = "Applied \"#{title}\": #{edit_count} edits across #{file_count} files"
-    finish_workspace_edit_success(client, action, success)
+  defp finish_workspace_edit(client, action, title, %{errors: []} = result, context) do
+    summary = "Applied \"#{title}\": #{result.edits} edits across #{length(result.written)} files"
+
+    finish_workspace_edit_success(
+      client,
+      action,
+      Enum.join([summary | result.waits], "\n"),
+      context
+    )
   end
 
-  defp finish_workspace_edit(_client, _action, title, file_count, edit_count, errors) do
+  defp finish_workspace_edit(_client, _action, title, result, _context) do
     {:error,
-     "Failed to apply \"#{title}\": #{edit_count} edits across #{file_count} files\n" <>
-       Enum.join(errors, "\n")}
+     "Failed to apply \"#{title}\": #{result.edits} edits across #{length(result.written)} files\n" <>
+       Enum.join(result.waits ++ WorkspaceEditApplier.file_report(result), "\n")}
   end
 
-  @spec finish_workspace_edit_success(pid(), map(), String.t()) ::
+  @spec finish_workspace_edit_success(pid(), map(), String.t(), ToolContext.t()) ::
           {:ok, String.t()} | {:error, String.t()}
-  defp finish_workspace_edit_success(client, action, success) do
+  defp finish_workspace_edit_success(client, action, success, context) do
     case Map.get(action, "command") do
       nil ->
         {:ok, success}
 
       command ->
-        case execute_command(client, command) do
+        case execute_command(client, command, context) do
           :ok -> {:ok, success}
           {:error, reason} -> {:error, "#{success}, but #{reason}"}
         end
@@ -263,27 +367,44 @@ defmodule MingaAgent.Tools.LspCodeActions do
     end
   end
 
-  @spec execute_command(pid(), map()) :: :ok | {:error, String.t()}
-  defp execute_command(client, %{"command" => cmd, "arguments" => args}) do
-    request_execute_command(client, cmd, args)
-  end
+  @spec execute_command(pid(), map(), ToolContext.t()) :: :ok | {:error, String.t()}
+  defp execute_command(client, %{"command" => cmd} = command, context) do
+    params = %{"command" => cmd, "arguments" => Map.get(command, "arguments", [])}
 
-  defp execute_command(client, %{"command" => cmd}) do
-    request_execute_command(client, cmd, [])
-  end
+    result =
+      case context.session_invocation do
+        {session, invocation} ->
+          with {:ok, admission} <-
+                 MingaAgent.Session.register_live_effect(
+                   session,
+                   invocation,
+                   client,
+                   :lsp_command
+                 ) do
+            Client.execute_admitted_command(client, params, admission, 10_000)
+          end
 
-  defp execute_command(_client, _), do: {:error, "Code action command is invalid"}
+        nil ->
+          LspBridge.request_sync(client, "workspace/executeCommand", params, 10_000)
+      end
 
-  @spec request_execute_command(pid(), String.t(), list()) :: :ok | {:error, String.t()}
-  defp request_execute_command(client, cmd, args) do
-    params = %{"command" => cmd, "arguments" => args}
+    case result do
+      {:ok, _result} ->
+        :ok
 
-    case LspBridge.request_sync(client, "workspace/executeCommand", params, 10_000) do
-      {:ok, _result} -> :ok
-      {:error, :timeout} -> {:error, "command \"#{cmd}\" timed out"}
-      {:error, error} -> {:error, "command \"#{cmd}\" failed: #{inspect(error)}"}
+      {:error, :timeout} ->
+        {:error, "command \"#{cmd}\" timed out"}
+
+      {:error, reason} when reason in [:stopped, :stale_invocation] ->
+        {:error, "stopped before dispatching the language-server command"}
+
+      {:error, error} ->
+        {:error, "command \"#{cmd}\" failed: #{inspect(error)}"}
     end
   end
+
+  defp execute_command(_client, _command, _context),
+    do: {:error, "Code action command is invalid"}
 
   @spec severity_to_lsp(atom()) :: non_neg_integer()
   defp severity_to_lsp(:error), do: 1

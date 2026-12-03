@@ -3,7 +3,8 @@
 # CONTEXT is "*" to fail everywhere, or a case-insensitive regex that must appear in the same block of text; use it when the key keeps another meaning (]t is still "next class/module").
 # Source: docs/design/keys.md. Remove an entry only when the design gives the key a new meaning the site needs to teach.
 SPC a t	*	duplicated the agent split toggle; SPC a a is the tasks drawer and SPC a v the conversation
-SPC a P	*	folded into SPC a p, one Publish edits… prompt that offers publish or discard
+SPC a P	*	Publish retired; approved edits go to the project and are reviewed with SPC a r
+SPC a p	*	Publish retired; approved edits go to the project and are reviewed with SPC a r
 SPC g k	*	keep moved to SPC a y
 SPC g r	*	reject moved to SPC a d
 SPC g s	status	git status is SPC g g; SPC g s is reserved for stage hunk

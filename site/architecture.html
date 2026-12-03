@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Architecture, why it is safe: Minga</title>
-  <meta name="description" content="Why you can let Minga work in your repository: a slow language server or a busy agent does not freeze your typing, and in a project you open in the editor, an edit you approve stays staged until you publish. Two simulations, and the limits.">
+  <meta name="description" content="See how Minga keeps typing responsive and lets an agent edit real project files without saving your unfinished text.">
   <link rel="canonical" href="https://mingacode.dev/architecture">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#303446" media="(prefers-color-scheme: dark)">
@@ -13,17 +13,17 @@
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://mingacode.dev/architecture">
   <meta property="og:title" content="Architecture, why it is safe: Minga">
-  <meta property="og:description" content="Why you can let Minga work in your repository: a slow language server or a busy agent does not freeze your typing, and in a project you open in the editor, an edit you approve stays staged until you publish. Two simulations, and the limits.">
+  <meta property="og:description" content="See how Minga keeps typing responsive and lets an agent edit real project files without saving your unfinished text.">
   <meta property="og:image" content="https://mingacode.dev/assets/og-minga.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Minga: Elixir code in a Minga window in Catppuccin Frappé, with marks in the margin that show which lines Minga changed">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Architecture, why it is safe: Minga">
-  <meta name="twitter:description" content="Why you can let Minga work in your repository: a slow language server or a busy agent does not freeze your typing, and in a project you open in the editor, an edit you approve stays staged until you publish. Two simulations, and the limits.">
+  <meta name="twitter:description" content="See how Minga keeps typing responsive and lets an agent edit real project files without saving your unfinished text.">
   <meta name="twitter:image" content="https://mingacode.dev/assets/og-minga.png">
   <meta name="twitter:image:alt" content="Minga: Elixir code in a Minga window in Catppuccin Frappé, with marks in the margin that show which lines Minga changed">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Architecture, why it is safe: Minga","description":"Why you can let Minga work in your repository: a slow language server or a busy agent does not freeze your typing, and in a project you open in the editor, an edit you approve stays staged until you publish. Two simulations, and the limits.","url":"https://mingacode.dev/architecture","image":"https://mingacode.dev/assets/og-minga.png","author":{"@type":"Person","name":"Justin Smestad","url":"https://evalcode.com"},"publisher":{"@type":"Organization","name":"Minga","url":"https://mingacode.dev/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://mingacode.dev/"},{"@type":"ListItem","position":2,"name":"Architecture","item":"https://mingacode.dev/architecture"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Architecture, why it is safe: Minga","description":"See how Minga keeps typing responsive and lets an agent edit real project files without saving your unfinished text.","url":"https://mingacode.dev/architecture","image":"https://mingacode.dev/assets/og-minga.png","author":{"@type":"Person","name":"Justin Smestad","url":"https://evalcode.com"},"publisher":{"@type":"Organization","name":"Minga","url":"https://mingacode.dev/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://mingacode.dev/"},{"@type":"ListItem","position":2,"name":"Architecture","item":"https://mingacode.dev/architecture"}]}]}</script>
   <link rel="icon" type="image/svg+xml" href="/assets/minga_dark-transparent.svg">
   <link rel="preload" href="/fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -69,8 +69,8 @@
       <div class="container">
         <p class="section-index"><span>ARCHITECTURE</span> Why it is safe</p>
         <h1>A slow language server does not freeze your typing. An approved edit waits for you.</h1>
-        <p class="essay-subtitle">You are about to let an agent work in your repository, so two things have to hold. A slow language server or a busy agent does not freeze your typing. And in a project you open in the editor, an edit you approve is staged: the file on disk and your open buffer keep the old text until you publish.</p>
-        <p class="essay-subtitle">Neither promise is unlimited. An extension command that hangs does block your keys, and a shell command or a Git commit the agent runs is not a staged edit. This page shows both promises working, then lists where they stop.</p>
+        <p class="essay-subtitle">A slow language server or a busy agent does not have to freeze your typing. Minga also lets the agent read what you have open without letting it save your unfinished text to make an edit.</p>
+        <p class="essay-subtitle">See where those safeguards apply, and what you still need to watch when an agent runs a command in your project.</p>
         <div class="actions">
           <a class="btn btn-primary" href="#fault-demo">Slow a language server and watch</a>
         </div>
@@ -147,7 +147,7 @@
           <h3>Where this promise stops</h3>
           <ul>
             <li><strong>An extension command that hangs does block your keys.</strong> An extension's command runs inside the process that handles your keys, with no time limit. If it raises an error, Minga catches it and carries on. If it never returns, input waits. A command you declare in your own config runs as a separate task and does not block.</li>
-            <li><strong>A crash of the window or terminal client ends the session.</strong> Minga treats the client going away as a quit and shuts down. Agent edits that were staged are saved on every change and come back the next time you open the project.</li>
+            <li><strong>A crash of the window or terminal client ends the session.</strong> Minga shuts down if the client goes away. Edits Minga finished writing are already on disk, and their review marks can return when you open the project again.</li>
             <li><strong>Not every crash is contained.</strong> A few shared services start before the buffers do, and a crash in one of them restarts everything started after it, buffers included. The four cases named above are the ones that leave buffers alone.</li>
           </ul>
           <p>The process map, the supervision tree and the wire protocol are in <a href="/docs/architecture.html">the Architecture reference</a>.</p>
@@ -155,92 +155,20 @@
 
         <section class="essay-section" id="buffer-aware-agents">
           <h2>When Minga edits a file you are working in</h2>
-          <p>Minga rewrites a function while you fix a line in the same file. In a tool that writes straight to disk, the last write wins and one of you loses work. Step through what Minga does instead.</p>
-
-          <div class="story-box" data-staged-stepper>
-            <div class="story-bar">
-              <span class="sim-label">Simulation</span>
-              <span>One staged edit, from read to publish</span>
-            </div>
-            <div class="st-controls" data-st-controls hidden>
-              <button type="button" class="btn" data-st-nav="back" aria-disabled="true">Back</button>
-              <button type="button" class="btn btn-primary" data-st-nav="next"><span data-st-show="1 2 3-clean 3-conflict">Next</span><span data-st-show="4-clean 4-conflict" hidden>Start over</span></button>
-              <span class="st-count">Step <span data-st-count>1</span> of 4</span>
-            </div>
-            <p class="st-foot" data-st-caption aria-live="polite" hidden></p>
-            <div class="st-choice" data-st-show="3-clean 3-conflict" role="group" aria-label="What if you edit the same line?" hidden>
-              <span>What if you edit the same line?</span>
-              <button type="button" class="seg-btn" data-st-conflict-mode="clean" aria-pressed="true">I edit another line</button>
-              <button type="button" class="seg-btn" data-st-conflict-mode="conflict" aria-pressed="false">I edit the same line</button>
-            </div>
-            <div class="st-clean-layout">
-              <div class="st-editor">
-                <div class="st-ed-bar">
-                  <span data-st-show="1">retry.ex, as Minga read it</span>
-                  <span data-st-show="2" hidden>retry.ex, Minga's staged copy</span>
-                  <span data-st-show="3-clean 3-conflict" hidden>retry.ex, your open buffer</span>
-                  <span data-st-show="4-clean" hidden>retry.ex, after publish</span>
-                  <span data-st-show="4-conflict" hidden>retry.ex, publish stopped at line 12</span>
-                </div>
-                <div class="st-ed-body" data-st-rows>
-                  <div class="st-row"><span class="st-ln">12</span><span class="st-code">def classify(status) when status &gt;= 500, do: :retry</span></div>
-                  <div class="st-row"><span class="st-ln">13</span><span class="st-code">def classify(_status), do: :fatal</span></div>
-                  <div class="st-row"><span class="st-ln">14</span><span class="st-code"></span></div>
-                  <div class="st-row"><span class="st-ln">15</span><span class="st-code">def timeout_ms, do: 5_000</span></div>
-                </div>
-                <p class="st-legend"><span class="st-key is-del">-</span> removed <span class="st-key is-add">+</span> Minga's line <span class="st-key is-you">~</span> your line</p>
-              </div>
-              <div class="st-ledger">
-                <div class="st-stat">
-                  <span class="lens-k">FILE ON DISK</span>
-                  <span class="topo-pill is-ok" data-st-show="1 2 3-clean 3-conflict 4-conflict">Unchanged</span>
-                  <span class="topo-pill is-warn" data-st-show="4-clean" hidden>Minga's edit written</span>
-                </div>
-                <div class="st-stat">
-                  <span class="lens-k">YOUR OPEN BUFFER</span>
-                  <span class="topo-pill is-ok" data-st-show="1 2">Unchanged</span>
-                  <span class="topo-pill is-ok" data-st-show="3-clean" hidden>Your edit on line 15</span>
-                  <span class="topo-pill is-ok" data-st-show="3-conflict" hidden>Your edit on line 12</span>
-                  <span class="topo-pill is-ok" data-st-show="4-clean" hidden>Both edits</span>
-                  <span class="topo-pill is-ok" data-st-show="4-conflict" hidden>Your line 12, kept</span>
-                </div>
-                <div class="st-stat">
-                  <span class="lens-k">STAGED</span>
-                  <span class="topo-pill" data-st-show="1">Nothing yet</span>
-                  <span class="topo-pill is-warn" data-st-show="2 3-clean 3-conflict" hidden>1 edit, waiting for you</span>
-                  <span class="topo-pill is-ok" data-st-show="4-clean" hidden>Empty</span>
-                  <span class="topo-pill is-fail" data-st-show="4-conflict" hidden>1 edit, in conflict</span>
-                </div>
-              </div>
-            </div>
-            <div class="demo-steps" data-st-steps>
-              <ol>
-                <li data-step="1"><strong>Minga reads the file.</strong> The read comes back with a token for exactly this text. An edit has to send that token back. If the file changed in between, Minga's whole edit is rejected and it has to read again.</li>
-                <li data-step="2"><strong>You approve the edit, and it is staged.</strong> Minga's copy of the file has a new line 12. The file on disk and your open buffer still have the old one.</li>
-              </ol>
-              <p class="demo-steps-title">If you edit another line</p>
-              <ol start="3">
-                <li data-step="3-clean"><strong>You keep working.</strong> You change line 15 in your buffer. The staged edit is not in your way, and your change is not in its way.</li>
-                <li data-step="4-clean"><strong>You publish.</strong> Press <kbd>SPC</kbd> <kbd>a</kbd> <kbd>p</kbd> and choose Publish. Minga writes its line 12 to the file and merges it into your buffer, so your buffer has both changes. Your line 15 is still yours to save.</li>
-              </ol>
-              <p class="demo-steps-title">If you edit the same line</p>
-              <ol start="3">
-                <li data-step="3-conflict"><strong>You keep working.</strong> You change line 12 in your buffer, the same line Minga's staged edit replaces.</li>
-                <li data-step="4-conflict"><strong>You publish, and Minga stops.</strong> Both of you changed line 12, so Minga does not overwrite yours. Your line stays in your buffer, Minga's version stays staged, and Minga opens the file's review and tells you to settle the conflict and publish again. You can also discard the staged edit.</li>
-              </ol>
-            </div>
-          </div>
-
-          <p>Staged edits are not kept only in memory. Minga saves each one, with the version of the file it was made against, every time the staged set changes. The exception is a draft over the store's size limit: Minga records it as lost and tells you. If Minga crashes, the next start for the same project restores them and offers Publish and Discard again. An ordinary quit stops while anything is staged.</p>
-
+          <p>Suppose Minga is updating the retry rule in <code>retry.ex</code> while you change its timeout. You should not have to choose between the retry rule and the timeout you just typed.</p>
+          <ol>
+            <li><strong>Minga reads the buffer.</strong> It sees your unsaved timeout. The read identifies that exact version of the text.</li>
+            <li><strong>You approve the edit.</strong> Since the buffer has unsaved changes, Tasks says it is waiting for you to save <code>retry.ex</code>. Minga does not save it for you.</li>
+            <li><strong>You save the file.</strong> Minga checks that the retry edit still fits before writing it. If you changed that line in the meantime and the edit no longer fits, Minga leaves your text alone and must read the file again.</li>
+            <li><strong>You review what Minga wrote.</strong> Git, your tests and file watchers see the change as soon as the write succeeds. Keep leaves the file alone. Reject removes Minga's change without undoing your timeout edit.</li>
+          </ol>
           <h3>Where this promise stops</h3>
           <ul>
-            <li><strong>It holds in a project you open in the editor.</strong> A session that owns its staging area publishes its edits when it ends normally. That is the case when a session runs without the editor, or when the editor has no project open.</li>
-            <li><strong>It covers Minga's file tools, not shell commands or Git.</strong> A shell command the agent runs is an ordinary program. By default Minga asks you before running one, and it runs in a temporary copy of the project with the staged edits applied. A command that names a path outside that copy can still write there. The copy also shares the project's <code>deps</code> directory and its installed <code>node_modules</code> packages, so a command that changes dependencies changes your project. The agent's Git stage and commit tools also ask first, and then act on your real repository.</li>
-            <li><strong>A forced quit discards staged edits on purpose.</strong> <code>:q!</code>, <code>:qa!</code> and <code>:cq</code> quit without asking.</li>
-            <li><strong>Publish waits for the agent to finish its turn.</strong> While a turn runs, Minga says so and changes nothing.</li>
+            <li><strong>Commands are not file edits.</strong> A shell command, build, or test runs in the project and sees what's saved, not an unsaved buffer. Minga asks before running commands by default, but an approved command runs as you and can write files on its own.</li>
+            <li><strong>A batch is not a transaction across files.</strong> A rename writes one file at a time. A watcher can see the first write before the last one finishes.</li>
+            <li><strong>Quit does not remove an agent's finished edits.</strong> Those changes are already in the files. A forced quit gives up your unsaved edits, not Minga's written work.</li>
           </ul>
-          <p>The rules for staging, merging and recovery are in <a href="/docs/buffer-aware-agents.html">Buffer-Aware Agents</a>, and the keys are in <a href="/docs/agentic-keymap.html#publishing-approved-edits">Publishing Approved Edits</a>.</p>
+          <p>Read <a href="/docs/buffer-aware-agents.html">Buffer-Aware Agents</a> for the write and recovery rules, or <a href="/docs/agentic-keymap.html#in-the-task-review">the task review keys</a> to keep or reject changes.</p>
         </section>
 
         <section class="essay-section" id="adrs">

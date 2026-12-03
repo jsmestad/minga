@@ -174,9 +174,6 @@ defmodule Minga.Test.ScriptedProvider do
   end
 
   @impl GenServer
-  def handle_call({:refresh_project_view, _project_view}, _from, state), do: {:reply, :ok, state}
-
-  @impl GenServer
   def handle_info({:DOWN, _ref, :process, _pid, _reason}, state) do
     {:stop, :normal, state}
   end
