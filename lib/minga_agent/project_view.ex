@@ -70,18 +70,25 @@ defmodule MingaAgent.ProjectView do
     end
   end
 
-  @doc "Commits one complete mutation only when the owning source still matches the revision."
+  @doc """
+  Commits one complete mutation only when the owning source still matches the revision.
+
+  Options are `MingaAgent.ProjectView.Backend.mutate_opt/0`: `on_wait` and `lease_holder`, used by the direct view, which edits the project through buffers.
+  """
   @spec conditional_mutate(
           t(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
-  def conditional_mutate(%__MODULE__{} = view, relative_path, expected, operation)
-      when is_binary(relative_path) do
+  def conditional_mutate(%__MODULE__{} = view, relative_path, expected, operation, opts \\ [])
+      when is_binary(relative_path) and is_list(opts) do
     with {:ok, path} <- normalize_relative_path(relative_path),
          :ok <- reject_tombstone_suffix(path) do
-      call_backend(fn -> view.backend.conditional_mutate(view, path, expected, operation) end)
+      call_backend(fn ->
+        view.backend.conditional_mutate(view, path, expected, operation, opts)
+      end)
     end
   end
 

@@ -25,11 +25,20 @@ defmodule MingaAgent.ProjectView.Backend do
   @callback read_file(ProjectView.t(), String.t()) :: {:ok, binary()} | {:error, term()}
   @callback resolve_source(ProjectView.t(), String.t()) ::
               {:ok, ProjectView.Source.t()} | {:error, term()}
+  @typedoc """
+  Options for a conditional mutation.
+
+  - `:on_wait`: called with the buffer's pid when the edit starts waiting for you to save that buffer (ADR-0012, decision 4).
+  - `:lease_holder`: the process whose life the buffer lease lasts, normally the task's turn (ADR-0012, decision 8). Defaults to the calling process.
+  """
+  @type mutate_opt :: {:on_wait, (pid() -> term())} | {:lease_holder, pid()}
+
   @callback conditional_mutate(
               ProjectView.t(),
               String.t(),
               Minga.Buffer.FileMutation.expectation(),
-              Minga.Buffer.FileMutation.operation()
+              Minga.Buffer.FileMutation.operation(),
+              [mutate_opt()]
             ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
   @callback write_file(ProjectView.t(), String.t(), binary()) :: :ok | {:error, term()}
   @callback edit_file(ProjectView.t(), String.t(), String.t(), String.t()) ::

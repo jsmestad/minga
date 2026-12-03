@@ -1052,11 +1052,14 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end
 
+  # The editor monitors every buffer it shows or keeps, so this is where a buffer Minga opened for its edits becomes
+  # yours: no lease closes it from now on (ADR-0012, decision 8).
   @spec record_monitor(state(), pid()) :: state()
   defp record_monitor(%EditorState{} = state, pid) do
     if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
       state
     else
+      :ok = Buffer.opened_by_you(pid)
       EditorState.record_buffer_monitor(state, pid, Process.monitor(pid))
     end
   end

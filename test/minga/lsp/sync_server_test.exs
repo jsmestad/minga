@@ -63,6 +63,32 @@ defmodule Minga.LSP.SyncServerTest do
       refute_received {:observed_buffer_call, :text_snapshot}
     end
 
+    test "a buffer opened only for Minga gets a document only when Minga asks for diagnostics", %{
+      tmp_dir: dir,
+      sync: sync
+    } do
+      path = Path.join(dir, "minga-only.txt")
+      File.write!(path, "hello")
+      buf = start_buffer(sync, file_path: path, filetype: :text)
+      :ok = :sys.install(buf, {:open_reads, &observe_buffer_call/3, self()})
+      assert {:ok, true} = Options.set(sync.options, :lsp_auto_start, true)
+
+      send(
+        sync.name,
+        {:minga_event, :buffer_opened,
+         %Events.BufferEvent{buffer: buf, path: path, author: {:minga, "task", "step"}}}
+      )
+
+      sync_server(sync)
+      refute_received {:observed_buffer_call, _request}
+
+      assert :ok = SyncServer.open_document(buf, sync.name)
+      :sys.remove(buf, :open_reads)
+
+      assert_received {:observed_buffer_call, :filetype}
+      assert_received {:observed_buffer_call, :file_path}
+    end
+
     test "buffer_closed removes clients from the registry", %{tmp_dir: dir, sync: sync} do
       path = Path.join(dir, "cleanup.txt")
       buf = start_buffer(sync, content: "hello", file_path: path)

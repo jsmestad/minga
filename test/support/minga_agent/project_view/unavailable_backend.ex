@@ -23,15 +23,16 @@ defmodule MingaAgent.ProjectView.UnavailableBackend do
           ProjectView.t(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:error, term()}
-  def conditional_mutate(%ProjectView{}, _relative_path, _expected, {:edit, _edits}),
+  def conditional_mutate(%ProjectView{}, _relative_path, _expected, {:edit, _edits}, _opts),
     do: {:error, :edit_failed}
 
-  def conditional_mutate(%ProjectView{}, _relative_path, _expected, :delete),
+  def conditional_mutate(%ProjectView{}, _relative_path, _expected, :delete, _opts),
     do: {:error, :delete_failed}
 
-  def conditional_mutate(%ProjectView{}, _relative_path, _expected, _operation),
+  def conditional_mutate(%ProjectView{}, _relative_path, _expected, _operation, _opts),
     do: {:error, :write_failed}
 
   @impl true

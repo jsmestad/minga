@@ -94,6 +94,11 @@ defmodule Minga.Events do
     save callbacks, `minga --wait`) reacts only to `:you`.
 
     `save_origin` distinguishes a save made by the idle timer from other writes, independently of `author`.
+
+    For a `:buffer_opened` event, `author` says whom the buffer was opened for. Minga's author marks a buffer opened
+    only for Minga's edits (ADR-0012, decision 8): it has no window, the editor does not list it, and it gets no LSP
+    document, git tracking, recent-file entry or `:after_open` hook. If you open it later, the buffer announces
+    `:buffer_opened` again with `author: :you`.
     """
     @enforce_keys [:buffer, :path]
     defstruct [
@@ -107,7 +112,7 @@ defmodule Minga.Events do
     @type history_attribution :: :active_workspace | :caller_managed
     @type save_origin :: :manual | :auto
 
-    @typedoc "Who wrote the file: you, Minga without a task, or Minga's task and step."
+    @typedoc "Who wrote the file, or whom it was opened for: you, Minga without a task, or Minga's task and step."
     @type author :: :you | :minga | Minga.Buffer.Author.key()
 
     @type t :: %__MODULE__{

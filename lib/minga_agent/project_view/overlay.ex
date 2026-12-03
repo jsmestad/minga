@@ -208,9 +208,10 @@ defmodule MingaAgent.ProjectView.Overlay do
           ProjectView.t(),
           String.t(),
           Minga.Buffer.FileMutation.expectation(),
-          Minga.Buffer.FileMutation.operation()
+          Minga.Buffer.FileMutation.operation(),
+          [ProjectView.Backend.mutate_opt()]
         ) :: {:ok, Minga.Buffer.FileMutation.Receipt.t()} | {:error, term()}
-  def conditional_mutate(%ProjectView{} = view, relative_path, expected, operation) do
+  def conditional_mutate(%ProjectView{} = view, relative_path, expected, operation, _opts) do
     with :ok <- ensure_changeset_available(view),
          :ok <- fork_store_available(fork_store(view)),
          {:ok, source} <- resolve_source(view, relative_path) do

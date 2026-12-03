@@ -573,6 +573,15 @@ defmodule Minga.Project do
     {:noreply, state}
   end
 
+  # A buffer opened only for Minga's edits is not a file you opened, so it is not a recent file.
+  def handle_info(
+        {:minga_event, :buffer_opened, %Minga.Events.BufferEvent{author: author}},
+        state
+      )
+      when author != :you do
+    {:noreply, state}
+  end
+
   def handle_info({:minga_event, :buffer_opened, %Minga.Events.BufferEvent{path: path}}, state) do
     {:noreply, do_record_file(state, path)}
   end
