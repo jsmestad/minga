@@ -504,6 +504,18 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       assert {:handled, _} = Scoped.handle_key(state, ?c, 0x02)
     end
 
+    test "Ctrl-U clears only the current line, and Ctrl-W clears the preceding word", %{
+      state: state
+    } do
+      state = walk_keys(state, Enum.map(~c"keep\rwords to remove", &{&1, 0}))
+      assert {:handled, cleared} = walk_surface_handlers(state, ?u, 0x02)
+      assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
+
+      state = walk_keys(cleared, Enum.map(~c"again", &{&1, 0}))
+      assert {:handled, cleared} = walk_surface_handlers(state, ?w, 0x02)
+      assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
+    end
+
     test "SPC types a space when input is focused (not leader key)", %{state: state} do
       {:handled, new_state} = Scoped.handle_key(state, ?\s, 0)
       assert MingaEditor.Agent.PromptBuffer.input_text(new_state.workspace.agent_ui.panel) =~ " "

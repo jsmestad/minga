@@ -378,18 +378,6 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   @tag draft_loaded: false
-  test "Ctrl+U deletes to the start of the line and no longer scrolls while typing", %{
-    editor_ctx: ctx
-  } do
-    send_keys_sync(ctx, "keep<CR>drop this")
-    send_keys_sync(ctx, "<C-u>")
-    assert prompt(ctx) == "keep\n"
-
-    send_keys_sync(ctx, "again<C-w>")
-    assert prompt(ctx) == "keep\n"
-  end
-
-  @tag draft_loaded: false
   test "q in the composer's Normal mode is Vim's; q in chat navigation closes the split", %{
     editor_ctx: ctx
   } do
