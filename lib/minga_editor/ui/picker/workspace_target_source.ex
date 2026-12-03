@@ -1,5 +1,3 @@
-# credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
-
 defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
   @moduledoc """
   Picker source for moving or copying the active file membership to another workspace.
@@ -11,12 +9,8 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
 
   alias Minga.Project.FileRef
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaAgent.ProjectView
-  alias MingaEditor.PickerUI
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.WorkspaceReview
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.WorkspaceWorkflow
@@ -28,34 +22,12 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
           file_ref: FileRef.t()
         }
 
-  @agent_move_block "Move between agent workspaces is not supported in this release. Promote or discard drafts in the source workspace first."
-
   @impl true
   @spec title() :: String.t()
   def title, do: "Select workspace"
 
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
-  def candidates(%Context{picker_ui: %{context: %{confirm?: true} = context}}) do
-    [
-      %Item{
-        id: {:confirm, :continue, context},
-        label: "Continue",
-        description: "Discard drafts for this file and move it"
-      },
-      %Item{
-        id: {:confirm, :promote_first, context},
-        label: "Promote first",
-        description: "Promote workspace drafts before moving"
-      },
-      %Item{
-        id: {:confirm, :cancel, context},
-        label: "Cancel",
-        description: "Keep the file in the source workspace"
-      }
-    ]
-  end
-
   def candidates(%Context{tab_bar: %TabBar{} = tab_bar, picker_ui: %{context: context}}) do
     operation = Map.fetch!(context, :operation)
     source_workspace_id = Map.fetch!(context, :source_workspace_id)
@@ -72,20 +44,6 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
   @spec on_select(Item.t(), term()) :: term()
   def on_select(%Item{id: {:target, context}}, state) do
     apply_transfer(context, state)
-  end
-
-  def on_select(%Item{id: {:confirm, :continue, context}}, state) do
-    context
-    |> Map.put(:discard_drafts?, true)
-    |> do_move(state)
-  end
-
-  def on_select(%Item{id: {:confirm, :promote_first, context}}, state) do
-    promote_then_move(context, state)
-  end
-
-  def on_select(%Item{id: {:confirm, :cancel, _context}}, state) do
-    NoticeWorkflow.publish(state, "Cancelled")
   end
 
   def on_select(_item, state), do: state
@@ -127,15 +85,7 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
   @spec apply_transfer(map(), term()) :: term()
   defp apply_transfer(%{operation: :copy} = context, state), do: do_copy(context, state)
 
-  defp apply_transfer(%{operation: :move} = context, state) do
-    case fetch_transfer_workspaces(state, context) do
-      {:ok, tab_bar, source, destination} ->
-        move_or_confirm(context, state, tab_bar, source, destination)
-
-      {:error, message} ->
-        NoticeWorkflow.publish(state, message)
-    end
-  end
+  defp apply_transfer(%{operation: :move} = context, state), do: do_move(context, state)
 
   @spec do_copy(map(), term()) :: term()
   defp do_copy(context, state) do
@@ -169,199 +119,26 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
     end
   end
 
-  @spec move_or_confirm(map(), term(), TabBar.t(), Workspace.t(), Workspace.t()) :: term()
-  defp move_or_confirm(_context, state, _tab_bar, %Workspace{kind: :agent}, %Workspace{
-         kind: :agent
-       }) do
-    NoticeWorkflow.publish(state, @agent_move_block)
-  end
-
-  defp move_or_confirm(context, state, tab_bar, %Workspace{kind: :agent} = source, _destination) do
-    file_ref = Map.fetch!(context, :file_ref)
-
-    case refresh_agent_source_review(tab_bar, source) do
-      {:ok, refreshed_tab_bar, refreshed_source, _fresh_files} ->
-        refreshed_state = WorkspaceWorkflow.install_tab_bar(state, refreshed_tab_bar)
-
-        if draft_for_file?(refreshed_source, file_ref) do
-          PickerUI.open(refreshed_state, __MODULE__, Map.put(context, :confirm?, true))
-          |> NoticeWorkflow.publish(
-            "Drafts for #{FileRef.display_label(file_ref)} will be discarded. Continue / Promote first / Cancel."
-          )
-        else
-          do_move(context, refreshed_state)
-        end
-
-      {:error, :missing_project_view} ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace move failed: missing project view"
-        )
-
-      {:error, reason} ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace move failed: #{inspect(reason)}"
-        )
-    end
-  end
-
-  defp move_or_confirm(context, state, _tab_bar, _source, _destination),
-    do: do_move(context, state)
-
   @spec do_move(map(), term()) :: term()
   defp do_move(context, state) do
-    with {:ok, tab_bar, source, destination} <- fetch_transfer_workspaces(state, context),
-         :ok <-
-           maybe_discard_file_drafts(
-             source,
-             Map.fetch!(context, :file_ref),
-             Map.get(context, :discard_drafts?, false)
-           ) do
-      file_ref = Map.fetch!(context, :file_ref)
+    case fetch_transfer_workspaces(state, context) do
+      {:ok, tab_bar, source, destination} ->
+        file_ref = Map.fetch!(context, :file_ref)
+        source = Workspace.remove_file(source, file_ref)
 
-      source = remove_source_file(source, file_ref, Map.get(context, :discard_drafts?, false))
+        tab_bar =
+          tab_bar
+          |> TabBar.accept_workspace(source)
+          |> TabBar.add_workspace_file(destination.id, file_ref)
 
-      tab_bar =
-        tab_bar
-        |> TabBar.accept_workspace(source)
-        |> TabBar.add_workspace_file(destination.id, file_ref)
+        state
+        |> WorkspaceWorkflow.install_tab_bar(tab_bar)
+        |> NoticeWorkflow.publish(
+          "Moved `#{FileRef.display_label(file_ref)}` to `#{destination.label}`"
+        )
 
-      state
-      |> WorkspaceWorkflow.install_tab_bar(tab_bar)
-      |> NoticeWorkflow.publish(
-        "Moved `#{FileRef.display_label(file_ref)}` to `#{destination.label}`"
-      )
-    else
-      {:error, message} when is_binary(message) ->
+      {:error, message} ->
         NoticeWorkflow.publish(state, message)
-
-      {:error, reason} ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace move failed: #{inspect(reason)}"
-        )
-    end
-  end
-
-  @spec promote_then_move(map(), term()) :: term()
-  defp promote_then_move(context, state) do
-    with {:ok, tab_bar, source, _destination} <- fetch_transfer_workspaces(state, context),
-         %ProjectView{} = view <- workspace_project_view(source),
-         :ok <- ProjectView.promote(view, :project_root) do
-      tab_bar =
-        TabBar.set_workspace_review(tab_bar, source.id, WorkspaceReview.clean(source.review))
-
-      context
-      |> Map.delete(:confirm?)
-      |> do_move(WorkspaceWorkflow.install_tab_bar(state, tab_bar))
-    else
-      nil ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace promote failed: missing project view"
-        )
-
-      {:conflict, details} ->
-        record_promote_conflict(state, context, details)
-
-      {:error, reason} ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace promote failed: #{inspect(reason)}"
-        )
-    end
-  end
-
-  @spec record_promote_conflict(term(), map(), map()) :: term()
-  defp record_promote_conflict(state, context, details) do
-    with {:ok, tab_bar, %Workspace{} = source, _destination} <-
-           fetch_transfer_workspaces(state, context),
-         %ProjectView{} = view <- workspace_project_view(source),
-         {:ok, review} <- promote_conflict_review(source, view, details) do
-      tab_bar = TabBar.set_workspace_review(tab_bar, source.id, review)
-
-      state
-      |> WorkspaceWorkflow.install_tab_bar(tab_bar)
-      |> NoticeWorkflow.publish("Workspace promote found conflicts: #{inspect(details)}")
-    else
-      {:error, reason} ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace promote failed: #{inspect(reason)}"
-        )
-
-      nil ->
-        NoticeWorkflow.publish(
-          state,
-          "Workspace promote failed: missing project view"
-        )
-    end
-  end
-
-  @spec promote_conflict_review(Workspace.t(), ProjectView.t(), map()) ::
-          {:ok, WorkspaceReview.t()} | {:error, term()}
-  defp promote_conflict_review(%Workspace{} = source, %ProjectView{} = view, details) do
-    with {:ok, changed_files} <- project_view_changed_files(view) do
-      source.review
-      |> WorkspaceReview.set_changed_files(changed_files)
-      |> WorkspaceReview.promote_found_overlaps(
-        WorkspaceReview.conflict_file_refs(source.project_root, details),
-        details
-      )
-    end
-  end
-
-  @spec workspace_project_view(Workspace.t()) :: ProjectView.t() | nil
-  defp workspace_project_view(%Workspace{
-         payload: %WorkspaceAgent{project_view: %ProjectView{} = project_view}
-       }),
-       do: project_view
-
-  defp workspace_project_view(%Workspace{}), do: nil
-
-  @spec refresh_agent_source_review(TabBar.t(), Workspace.t()) ::
-          {:ok, TabBar.t(), Workspace.t(), [FileRef.t()]} | {:error, term()}
-  defp refresh_agent_source_review(
-         tab_bar,
-         %Workspace{payload: %WorkspaceAgent{project_view: %ProjectView{} = view}} = source
-       ) do
-    with {:ok, fresh_files} <- project_view_changed_files(view) do
-      review = sync_review_from_diff(source.review, fresh_files)
-      refreshed_source = Workspace.set_review(source, review)
-
-      refreshed_tab_bar =
-        TabBar.accept_workspace(tab_bar, refreshed_source)
-
-      {:ok, refreshed_tab_bar, refreshed_source, fresh_files}
-    end
-  end
-
-  defp refresh_agent_source_review(_tab_bar, %Workspace{kind: :agent}),
-    do: {:error, :missing_project_view}
-
-  @spec sync_review_from_diff(WorkspaceReview.t(), [FileRef.t()]) :: WorkspaceReview.t()
-  defp sync_review_from_diff(review, []) do
-    WorkspaceReview.clean(review)
-  end
-
-  defp sync_review_from_diff(review, fresh_files) when is_list(fresh_files) do
-    review = WorkspaceReview.set_changed_files(review, fresh_files)
-
-    if review.state == :clean do
-      case WorkspaceReview.agent_started_editing(review, fresh_files) do
-        {:ok, synced} -> synced
-        {:error, _reason} -> review
-      end
-    else
-      review
-    end
-  end
-
-  @spec project_view_changed_files(ProjectView.t()) :: {:ok, [FileRef.t()]} | {:error, term()}
-  defp project_view_changed_files(%ProjectView{} = view) do
-    with {:ok, entries} <- ProjectView.diff(view) do
-      {:ok, WorkspaceReview.changed_file_refs(view.project_root, entries)}
     end
   end
 
@@ -382,37 +159,4 @@ defmodule MingaEditor.UI.Picker.WorkspaceTargetSource do
   end
 
   defp fetch_transfer_workspaces(_state, _context), do: {:error, "No workspace tab bar"}
-
-  @spec draft_for_file?(Workspace.t(), FileRef.t()) :: boolean()
-  defp draft_for_file?(%Workspace{review: %WorkspaceReview{} = review}, %FileRef{} = file_ref) do
-    Enum.any?(review.changed_files ++ review.conflict_files, &FileRef.equal?(&1, file_ref))
-  end
-
-  @spec maybe_discard_file_drafts(Workspace.t(), FileRef.t(), boolean()) :: :ok | {:error, term()}
-  defp maybe_discard_file_drafts(%Workspace{} = source, %FileRef{} = file_ref, true) do
-    case {workspace_project_view(source), file_ref} do
-      {%ProjectView{} = view, %FileRef{kind: :path, relative_path: relative_path}}
-      when is_binary(relative_path) ->
-        ProjectView.discard_file(view, relative_path)
-
-      {nil, %FileRef{kind: :path}} ->
-        {:error, "Workspace move failed: missing project view"}
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp maybe_discard_file_drafts(%Workspace{}, %FileRef{}, false), do: :ok
-
-  @spec remove_source_file(Workspace.t(), FileRef.t(), boolean()) :: Workspace.t()
-  defp remove_source_file(%Workspace{} = source, %FileRef{} = file_ref, true) do
-    source
-    |> Workspace.remove_file(file_ref)
-    |> Workspace.set_review(WorkspaceReview.discard_file(source.review, file_ref))
-  end
-
-  defp remove_source_file(%Workspace{} = source, %FileRef{} = file_ref, false) do
-    Workspace.remove_file(source, file_ref)
-  end
 end

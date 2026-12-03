@@ -2,9 +2,9 @@ defmodule MingaAgent.ProjectView do
   @moduledoc """
   Facade for workspace-local project file access.
 
-  A project view gives agent code one stable API for direct project files and isolated overlay-backed files. Paths are logical paths relative to `project_root`; callers never use frontend labels, tab labels, or backend worktree paths.
+  Agent sessions use the direct backend. Paths are logical paths relative to `project_root`; callers never use frontend or tab labels to address files.
 
-  A view handle also names who its conditional mutations belong to (`edit_source`). A tool call attributes its copy of the handle with `attribute/2`; the backend passes that source to the buffer fork it edits, so the fork publishes under it. An unattributed handle carries the legacy `:agent` source.
+  A tool call attributes its copy of the view with `attribute/2`. The backend passes that source to the buffer that owns the write. An unattributed handle carries the legacy `:agent` source.
   """
 
   alias Minga.Buffer.EditSource

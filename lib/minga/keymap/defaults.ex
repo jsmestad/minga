@@ -156,7 +156,6 @@ defmodule Minga.Keymap.Defaults do
     {~k(a e), :inline_edit, "Rewrite selection"},
     {~k(a W), :code_why, "Why this line"},
     {~k(a A), :code_autobiography, "Code autobiography"},
-    {~k(a p), :agent_edits_decide, "Publish edits…"},
 
     # SPC a q: Queue
     {~k(a q q), :agent_queued_inputs, "Open queue"},

@@ -116,23 +116,15 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   # They are only built while which-key shows.
   @spec which_key_counts(Context.t(), StatusBarData.t() | nil) :: WhichKeyCounts.t()
   defp which_key_counts(
-         %Context{intent: %{frame: %{shell_state: %{whichkey: %{show: true}}}}} = ctx,
+         %Context{intent: %{frame: %{shell_state: %{whichkey: %{show: true}}}}},
          sb_data
        ) do
     facts = if sb_data, do: StatusBarData.to_modeline_data(sb_data), else: %{}
 
-    facts
-    |> Map.put(:pending_review_count, pending_review_count(ctx))
-    |> WhichKeyCounts.from_facts()
+    WhichKeyCounts.from_facts(facts)
   end
 
   defp which_key_counts(_ctx, _sb_data), do: %{}
-
-  @spec pending_review_count(Context.t()) :: non_neg_integer()
-  defp pending_review_count(%Context{tab_bar: %MingaEditor.State.TabBar{} = tab_bar}),
-    do: MingaEditor.UI.Picker.PendingReviewsSource.pending_count(tab_bar)
-
-  defp pending_review_count(_ctx), do: 0
 
   @spec build_focus_owner(Context.t()) :: Minga.RenderModel.UI.FocusOwner.t()
   defp build_focus_owner(%Context{intent: %{frame: %{focus_owner: owner}}}), do: owner

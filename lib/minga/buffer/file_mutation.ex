@@ -7,17 +7,25 @@ defmodule Minga.Buffer.FileMutation do
 
   @type operation ::
           {:edit, [{String.t(), String.t()}]}
+          | {:replace_ranges, [replacement()]}
           | {:replace, String.t()}
           | {:create, String.t()}
           | :delete
   @type expectation :: String.t() | :absent
   @type identity :: {atom(), String.t()}
   @type source :: {:ok, binary()} | {:error, term()}
+  @typedoc "A write entry and its backing file; for a symlink unlink these differ."
+  @type destination :: {entry :: String.t(), backing :: String.t()}
+  @type target_phase :: :admit | :recheck
+  @type target ::
+          {destination(), (String.t(), target_phase() -> {:ok, destination()} | {:error, term()})}
+  @type replacement ::
+          {start_byte :: non_neg_integer(), length :: non_neg_integer(), text :: binary()}
   @typedoc "An accepted replacement in the byte coordinates it was applied to."
   @type splice :: {start_byte :: non_neg_integer(), removed :: binary(), inserted :: binary()}
 
-  @typedoc "Exact splices in undo order, or a whole-file operation with no observed match points."
-  @type geometry :: [splice()] | :whole
+  @typedoc "Splices in undo order; positioned splices retain the writer's exact byte offsets."
+  @type geometry :: [splice()] | {:positioned, [splice()]} | :whole
 
   @type preparation :: {:ok, binary() | :deleted, geometry()} | {:error, term()}
 
@@ -99,7 +107,59 @@ defmodule Minga.Buffer.FileMutation do
   defp prepare_operation(content, {:edit, [_ | _] = edits}),
     do: prepare_edits(content, edits, 1, [], [])
 
+  defp prepare_operation(content, {:replace_ranges, replacements}) when is_list(replacements) do
+    size = byte_size(content)
+
+    with {:ok, end_byte, chunks, splices} <-
+           prepare_ranges(replacements, content, size, 0, [], []) do
+      suffix = binary_part(content, end_byte, size - end_byte)
+
+      {:ok, [suffix | chunks] |> Enum.reverse() |> :erlang.iolist_to_binary(),
+       {:positioned, Enum.reverse(splices)}}
+    end
+  end
+
   defp prepare_operation(_content, _operation), do: {:error, :invalid_operation}
+
+  # Positions are in the same source, sorted from the start. The edits can be
+  # applied from the end without moving any earlier offset, so undo runs in
+  # that original ascending order, including equal-position inserts.
+  @spec prepare_ranges(
+          [replacement()],
+          binary(),
+          non_neg_integer(),
+          non_neg_integer(),
+          iodata(),
+          [splice()]
+        ) ::
+          {:ok, non_neg_integer(), iodata(), [splice()]}
+          | {:error, :invalid_text | :invalid_range}
+  defp prepare_ranges([], _content, _size, cursor, chunks, splices),
+    do: {:ok, cursor, chunks, splices}
+
+  defp prepare_ranges([{start, length, text} | rest], content, size, cursor, chunks, splices)
+       when is_integer(start) and start >= cursor and is_integer(length) and length >= 0 and
+              start + length <= size and is_binary(text) do
+    with {:ok, _} <- validate_content(text),
+         {:ok, removed, untouched} <- split_utf8_range(content, cursor, start, length) do
+      splices = if removed == text, do: splices, else: [{start, removed, text} | splices]
+      prepare_ranges(rest, content, size, start + length, [text, untouched | chunks], splices)
+    end
+  end
+
+  defp prepare_ranges(_, _content, _size, _cursor, _chunks, _splices),
+    do: {:error, :invalid_range}
+
+  @spec split_utf8_range(binary(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, binary(), binary()} | {:error, :invalid_range}
+  defp split_utf8_range(content, cursor, start, length) do
+    removed = binary_part(content, start, length)
+    untouched = binary_part(content, cursor, start - cursor)
+
+    if String.valid?(removed) and String.valid?(untouched),
+      do: {:ok, removed, untouched},
+      else: {:error, :invalid_range}
+  end
 
   @spec prepare_edits(binary(), list(), pos_integer(), touched(), [splice()]) :: preparation()
   defp prepare_edits(content, [], _index, _touched, splices), do: {:ok, content, splices}

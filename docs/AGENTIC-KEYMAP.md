@@ -148,7 +148,6 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | `SPC a ?` | Ask about the current line or the selection, inline |
 | `SPC a e` | Rewrite the selection, inline |
 | `SPC a r` | Open the connected task's [review buffer](#in-the-task-review) beside the file |
-| `SPC a p` | Publish or discard the agent's staged edits, in one prompt |
 | `SPC a u` | Confirm rejection of the latest Minga task in this buffer, in every file it edited, open or not. Your edits stay, and each file on disk is restored. With unsaved files it asks "Save N files and reject the task? (y/n)" first |
 | `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection, and restore the file on disk. With unsaved edits it asks "Save <file> and reject the change? (y/n)" first |
 | `SPC a y` | Keep the pending Minga change at the cursor or all changes touched by the Visual selection |
@@ -446,8 +445,6 @@ With desktop shortcuts the review uses modifier keys, so nothing you press while
 
 Help (`?`) and the **Keep mine** and **Use Agent version** buttons always show the keys of your editing model.
 
-If a staged agent edit overlaps your own changes, Review shows both versions. Choose **Keep mine** (`x`) or **Use Agent version** (`y`) for the selected conflict. Minga applies the combined result only after every conflict has a choice and the source revisions still match. If either source changes, **Review latest** reloads the conflict before you can choose again.
-
 ### Approving a tool
 
 An approval can arrive while you are writing the next message. Keep typing: the composer keeps its focus, selection and text, and the approval card stays available without turning your draft into a decision.
@@ -480,23 +477,13 @@ If the question does not fit in one preview, choose **Next question page** or **
 
 An answer gives the agent information, not permission. If the agent later needs approval for a tool, it asks separately. See [Remote Agents](REMOTE_AGENTS.md#answer-a-remote-agent-question) for what happens across a disconnect or restart.
 
-### Publishing Approved Edits
+### After approving a file edit
 
-Approving an edit lets the agent make it, but it does not write the file yet. An agent session you start from the editor works in an isolated copy of the project, so an approved edit is staged: the agent sees it, **Review files** lists it, and the file on disk and your open buffer still show the old text. You decide when staged edits land.
+Approval lets Minga write the project file. If that buffer has your unsaved work, Tasks names the file it is waiting for. This is not a second approval. Save with `:w` or let auto-save run, and Minga writes the edit if it still fits the saved text. Denying the tool or stopping it while it waits leaves the file unchanged.
 
-When the agent finishes a turn with staged edits, a notification says, for example, "1 agent-edited file is not on disk" and offers **Publish** and **Discard**. Click either one, or use the key below from a file or the agent view.
+Git and tests read the agent's finished writes right away. Use [task review](#in-the-task-review) to inspect them, or Keep (`SPC a y`) and Reject (`SPC a d`) at the change in the file. Keep changes no bytes. Reject restores the file without undoing your edits. An unreviewed write stays on disk and can be reviewed after quitting, even if you used `:q!`, `:qa!` or `:cq`.
 
-| Keys | Action |
-|------|--------|
-| `SPC a p` | Publish or discard agent edits, in one prompt |
-
-Publish writes the staged files to disk and merges them into any open buffer, then the agent keeps working in a fresh staging area. The agent itself confirms it is between turns before anything is published or discarded; if it is still working, or its staging area cannot be renewed, nothing changes and Minga says why. If you changed the same lines yourself in the meantime, Minga keeps both versions and opens the conflict review instead of overwriting your work. Discard drops the staged edits and leaves disk and buffers untouched. Both wait until the agent turn finishes; while it runs, Minga says so and changes nothing.
-
-Staged edits are never lost silently. Every ordinary way out stops and shows the same Publish and Discard choice: `:q` and `:wq` when they would close the last window, `:qa`, `:wqa`, the quit confirmation prompt, and quitting the macOS app. `:wq` and `:wqa` still save your buffers first. The force and abort quits, `:q!` (when it would exit), `:qa!` and `:cq`, quit and discard staged agent edits on purpose. Quitting is never blocked when nothing is staged.
-
-Staged edits also survive a crash or restart. If the editor restarts on its own (for example after the watchdog recovers a frozen editor), the staged edits are still running and come back to their workspace. If Minga itself exits without a publish or discard, such as after a crash, the next start for the same project restores them: `*Messages*` says how many files were restored, and the same Publish and Discard notification appears. Minga saves each staged edit together with the version of the file it was made against. If that file changed on disk while Minga was not running, `*Messages*` says so, and publishing merges the two or keeps the edit staged as a conflict; it never overwrites your change. A saved edit that cannot be restored is named in `*Messages*` as lost.
-
-The saved copies are private to your user (`~/.local/share/minga/staged_drafts`, or under `$XDG_DATA_HOME`), and Minga deletes them when you publish or discard. [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md) explains how staging works underneath.
+If you used a build that kept old edits staged, `*Messages*` names the directory where they remain. Minga does not apply or delete them. [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md) explains how the live write works.
 
 ## In the tasks drawer
 

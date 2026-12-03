@@ -12,14 +12,12 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaAgent.Session
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaAgent.ProjectView
   alias Minga.Buffer
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef, as: ProjectFileRef
   alias Minga.Config
 
   alias MingaEditor.Agent.DraftWorkflow
-  alias MingaEditor.Agent.EditPublication
   alias MingaEditor.Commands
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.ConfigReloadEffect
@@ -41,13 +39,12 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.TabBar
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State.Workspace, as: WorkspaceModel
-  alias MingaEditor.State.WorkspaceReview
+  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.VimState
   alias Minga.Frontend.WaitRequests
   alias MingaEditor.Window
@@ -76,10 +73,6 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   @application_quit_retry_ms 10
 
-  # `:gated` exits only when no agent edits are staged; `:discard` is a force or
-  # abort exit that discards them explicitly.
-  @typep exit_intent :: :gated | :discard
-
   @spec execute(state(), Mode.command()) :: state()
 
   # ── Save / quit ───────────────────────────────────────────────────────────
@@ -93,8 +86,7 @@ defmodule MingaEditor.Commands.BufferManagement do
         state = EditorState.accept_application_quit_transition(state, session)
 
         with {:ok, state} <- FileTreeMutation.require_idle(state),
-             {:ok, state} <- DraftWorkflow.before_close(state, :all),
-             {:ok, state} <- EditPublication.before_quit(state) do
+             {:ok, state} <- DraftWorkflow.before_close(state, :all) do
           begin_application_quit_resolution(state, request_id)
         else
           {_refused, state} ->
@@ -359,7 +351,7 @@ defmodule MingaEditor.Commands.BufferManagement do
     else
       state
       |> cancel_active_wait_request("discarded without saving")
-      |> close_tab_or_quit(:discard)
+      |> close_tab_or_quit()
     end
   end
 
@@ -370,7 +362,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   def execute(state, :force_quit_all) do
     if any_buffer_dirty?(state), do: WaitRequests.cancel_all("discarded without saving")
 
-    shutdown_editor(state, :discard)
+    shutdown_editor(state)
   end
 
   def execute(state, :abort_quit), do: abort_quit_editor(state)
@@ -1638,23 +1630,11 @@ defmodule MingaEditor.Commands.BufferManagement do
          session_pid,
          reason
        ) do
-    case TabBar.find_workspace_by_session(tb, session_pid) do
-      %WorkspaceModel{payload: %WorkspaceAgent{project_view: %ProjectView{} = view}} = workspace ->
-        handle_project_view_workspace_session_down(
-          state,
-          tb,
-          workspace,
-          view,
-          session_pid,
-          reason
-        )
-
-      workspace ->
-        if workspace || TabBar.find_by_session(tb, session_pid) do
-          finish_standard_session_down(state, session_pid, reason)
-        else
-          ignore_unowned_session_down(state, session_pid)
-        end
+    if TabBar.find_workspace_by_session(tb, session_pid) ||
+         TabBar.find_by_session(tb, session_pid) do
+      finish_standard_session_down(state, session_pid, reason)
+    else
+      ignore_unowned_session_down(state, session_pid)
     end
   end
 
@@ -1683,194 +1663,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     |> TraditionalWorkflow.install_agent_cache_reset()
     |> install_ended_session(session_pid, status)
     |> NoticeWorkflow.publish(message)
-  end
-
-  @spec handle_project_view_workspace_session_down(
-          state(),
-          TabBar.t(),
-          WorkspaceModel.t(),
-          ProjectView.t(),
-          pid(),
-          term()
-        ) :: state()
-  defp handle_project_view_workspace_session_down(
-         state,
-         tb,
-         workspace,
-         _view,
-         session_pid,
-         reason
-       ) do
-    case project_view_changed_files(workspace) do
-      {:ok, []} when reason not in [:normal, :shutdown] ->
-        finish_standard_session_down(state, session_pid, reason)
-
-      {:ok, []} ->
-        case MingaEditor.WorkspaceWorkflow.close_project_view(workspace) do
-          :ok ->
-            remove_clean_project_view_workspace_after_session_down(
-              state,
-              workspace,
-              session_pid,
-              reason
-            )
-
-          {:error, error} ->
-            keep_workspace_after_session_down(
-              state,
-              tb,
-              workspace,
-              session_pid,
-              workspace.review.changed_files,
-              error,
-              reason
-            )
-        end
-
-      {:ok, files} ->
-        keep_workspace_after_session_down(state, tb, workspace, session_pid, files, nil, reason)
-
-      {:error, error} ->
-        keep_workspace_after_session_down(
-          state,
-          tb,
-          workspace,
-          session_pid,
-          workspace.review.changed_files,
-          error,
-          reason
-        )
-    end
-  end
-
-  @spec remove_clean_project_view_workspace_after_session_down(
-          state(),
-          WorkspaceModel.t(),
-          pid(),
-          term()
-        ) :: state()
-  defp remove_clean_project_view_workspace_after_session_down(
-         state,
-         workspace,
-         session_pid,
-         reason
-       ) do
-    tab_status = if reason in [:normal, :shutdown], do: :idle, else: :error
-
-    state =
-      state
-      |> TraditionalWorkflow.install_agent_spinner_stop()
-      |> TraditionalWorkflow.install_agent_cache_reset()
-      |> install_ended_session(session_pid, tab_status)
-
-    state =
-      state
-      |> WorkspaceWorkflow.install_tab_bar(
-        MingaEditor.State.TabBar.remove_workspace(
-          state.shell_runtime.state.tab_bar,
-          workspace.id
-        )
-      )
-      |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
-      |> EditorState.prune_buffer_identities()
-
-    msg =
-      if reason in [:normal, :shutdown],
-        do: "Agent session ended",
-        else: "Agent session crashed (SPC a S n to restart)"
-
-    NoticeWorkflow.publish(state, msg)
-  end
-
-  @spec keep_workspace_after_session_down(
-          state(),
-          TabBar.t(),
-          WorkspaceModel.t(),
-          pid() | nil,
-          [ProjectFileRef.t()],
-          term() | nil,
-          term()
-        ) :: state()
-  defp keep_workspace_after_session_down(state, _tb, workspace, session_pid, files, error, reason) do
-    state = TraditionalWorkflow.install_agent_spinner_stop(state)
-    state = TraditionalWorkflow.install_agent_cache_reset(state)
-
-    state =
-      if is_pid(session_pid) do
-        install_ended_session(state, session_pid, :error)
-      else
-        state
-      end
-
-    review =
-      case error do
-        nil -> WorkspaceReview.mark_needs_review(workspace.review, files)
-        _ -> WorkspaceReview.mark_needs_review(workspace.review, files, error)
-      end
-
-    updated_workspace =
-      workspace
-      |> WorkspaceModel.session_ended(:error)
-      |> WorkspaceModel.set_review(review)
-
-    tb =
-      TabBar.accept_workspace(
-        state.shell_runtime.state.tab_bar,
-        updated_workspace
-      )
-
-    state = WorkspaceWorkflow.install_tab_bar(state, tb)
-
-    msg =
-      case {reason in [:normal, :shutdown], error} do
-        {true, nil} -> "Agent session ended, workspace drafts need review"
-        {true, _} -> "Agent session ended, workspace review needs attention"
-        {false, nil} -> "Agent session crashed, workspace drafts need review"
-        {false, _} -> "Agent session crashed, workspace review needs attention"
-      end
-
-    NoticeWorkflow.publish(state, msg)
-  end
-
-  @spec project_view_changed_files(WorkspaceModel.t()) ::
-          {:ok, [ProjectFileRef.t()]} | {:error, term()}
-  defp project_view_changed_files(%WorkspaceModel{
-         payload: %WorkspaceAgent{project_view: %ProjectView{} = view}
-       }) do
-    with {:ok, entries} <- safe_project_view_diff(view) do
-      {:ok, diff_entries_to_file_refs(view.project_root, entries)}
-    end
-  end
-
-  @spec diff_entries_to_file_refs(String.t(), [map()]) :: [ProjectFileRef.t()]
-  defp diff_entries_to_file_refs(project_root, entries) do
-    entries
-    |> Enum.flat_map(fn entry -> file_ref_from_diff_entry(project_root, entry) end)
-    |> Enum.uniq_by(&{&1.project_root, &1.relative_path})
-  end
-
-  @spec file_ref_from_diff_entry(String.t(), map()) :: [ProjectFileRef.t()]
-  defp file_ref_from_diff_entry(project_root, %{path: path}) when is_binary(path) do
-    case ProjectFileRef.from_path(project_root, path) do
-      {:ok, file_ref} -> [file_ref]
-      {:error, _reason} -> []
-    end
-  end
-
-  defp file_ref_from_diff_entry(_project_root, _entry), do: []
-
-  @spec safe_project_view_diff(ProjectView.t()) :: {:ok, [map()]} | {:error, term()}
-  defp safe_project_view_diff(%ProjectView{} = view) do
-    safe_project_view_call(fn -> ProjectView.diff(view) end)
-  end
-
-  @spec safe_project_view_call((-> term())) :: term()
-  defp safe_project_view_call(fun) do
-    try do
-      fun.()
-    catch
-      :exit, reason -> {:error, {:project_view_unavailable, reason}}
-    end
   end
 
   @spec handle_remote_session_disconnected(state(), pid()) :: state()
@@ -2031,151 +1823,56 @@ defmodule MingaEditor.Commands.BufferManagement do
     }
   end
 
-  # Closes the active agent tab. ProjectView-backed workspaces get a
-  # cleanup/preservation pass first, and only cleanly closed workspaces have
-  # their tab removed.
   @spec close_agent_tab(state()) :: state()
   defp close_agent_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    workspace = TabBar.active_workspace(tb)
+    state =
+      case TabBar.active_workspace(tb) do
+        %WorkspaceModel{id: id, payload: %WorkspaceAgent{project_view: %MingaAgent.ProjectView{}}} ->
+          state
+          |> cleanup_agent_session()
+          |> WorkspaceWorkflow.install_tab_bar(TabBar.remove_workspace(tb, id))
 
-    session_pid =
-      case workspace do
-        %WorkspaceModel{payload: %WorkspaceAgent{session: workspace_session}} -> workspace_session
-        _ -> Runtime.active_session(state.shell_runtime)
+        nil ->
+          cleanup_agent_session(state)
+
+        %WorkspaceModel{} ->
+          state
       end
 
-    case {session_pid, workspace} do
-      {nil,
-       %WorkspaceModel{payload: %WorkspaceAgent{project_view: %ProjectView{} = workspace_view}} =
-           workspace} ->
-        close_agent_tab_without_session(state, tb, workspace, workspace_view)
-
-      {nil, _workspace} ->
-        state
-        |> remove_current_tab(nil)
-        |> restore_after_tab_close()
-
-      {_session_pid, nil} ->
-        state
-        |> cleanup_agent_session()
-        |> remove_current_tab(nil)
-        |> restore_after_tab_close()
-
-      {session_pid,
-       %WorkspaceModel{payload: %WorkspaceAgent{project_view: %ProjectView{} = workspace_view}} =
-           workspace} ->
-        state
-        |> cleanup_agent_session()
-        |> handle_project_view_workspace_session_down(
-          tb,
-          workspace,
-          workspace_view,
-          session_pid,
-          :normal
-        )
-        |> finish_agent_tab_close(workspace.id)
-
-      {_session_pid, %WorkspaceModel{}} ->
-        state
-        |> remove_current_tab(nil)
-        |> restore_after_tab_close()
-    end
+    state |> remove_current_tab(nil) |> restore_after_tab_close()
   end
 
   defp close_agent_tab(state), do: state
 
-  @spec close_agent_tab_without_session(
-          state(),
-          TabBar.t(),
-          WorkspaceModel.t(),
-          ProjectView.t()
-        ) ::
-          state()
-  defp close_agent_tab_without_session(state, tb, workspace, _workspace_view) do
-    case project_view_changed_files(workspace) do
-      {:ok, []} ->
-        case MingaEditor.WorkspaceWorkflow.close_project_view(workspace) do
-          :ok ->
-            state =
-              WorkspaceWorkflow.install_tab_bar(
-                state,
-                MingaEditor.State.TabBar.remove_workspace(tb, workspace.id)
-              )
-
-            workspace =
-              MingaEditor.Session.State.set_keymap_scope(state.workspace, :editor)
-
-            state = %{state | workspace: workspace}
-            state |> remove_current_tab(nil) |> restore_after_tab_close()
-
-          {:error, reason} ->
-            keep_workspace_after_session_down(
-              state,
-              tb,
-              workspace,
-              nil,
-              workspace.review.changed_files,
-              reason,
-              :normal
-            )
-        end
-
-      {:ok, files} ->
-        keep_workspace_after_session_down(state, tb, workspace, nil, files, nil, :normal)
-
-      {:error, reason} ->
-        keep_workspace_after_session_down(
-          state,
-          tb,
-          workspace,
-          nil,
-          workspace.review.changed_files,
-          reason,
-          :normal
-        )
-    end
-  end
-
-  @spec finish_agent_tab_close(state(), non_neg_integer()) :: state()
-  defp finish_agent_tab_close(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         workspace_id
-       ) do
-    if TabBar.get_workspace(tb, workspace_id) == nil do
-      Minga.Log.info(:editor, "Closed agent tab")
-
-      workspace = MingaEditor.Session.State.set_keymap_scope(state.workspace, :editor)
-      state = %{state | workspace: workspace}
-      state |> remove_current_tab(nil) |> restore_after_tab_close()
-    else
-      state
-    end
-  end
-
-  # `:q` closes the smallest container first, like Neovim: another tab closes without asking, because its
-  # buffer stays open with any unsaved edits. A `:q` that would exit the editor, `:qa` and `SPC q q` pass the
-  # staged agent edit gate first, so the prompt never asks about a quit the gate would refuse, and then
-  # ask only when something is at stake (`MingaEditor.State.QuitPrompt`).
+  # `:q` closes the smallest container first, like Vim. Only an exit can abandon unsaved buffers.
   @spec maybe_confirm_quit(state(), :quit | :quit_all) :: state()
   defp maybe_confirm_quit(%MingaEditor.State{} = state, :quit) do
     state = Workflow.ensure_available(state)
 
     if quit_would_exit_editor?(state) do
-      with_published_agent_edits(state, fn state ->
-        ask_or_quit(
-          state,
-          &with_durable_drafts(&1, :all, fn state -> close_tab_or_quit(state) end)
-        )
-      end)
+      case FileTreeMutation.require_idle(state) do
+        {:ok, state} ->
+          ask_or_quit(
+            state,
+            &with_durable_drafts(&1, :all, fn state -> close_tab_or_quit(state) end)
+          )
+
+        {_refused, state} ->
+          state
+      end
     else
       with_durable_drafts(state, :active, &close_tab_or_quit/1)
     end
   end
 
   defp maybe_confirm_quit(%MingaEditor.State{} = state, :quit_all) do
-    with_published_agent_edits(state, fn state ->
-      ask_or_quit(state, &with_durable_drafts(&1, :all, fn state -> shutdown_editor(state) end))
-    end)
+    case FileTreeMutation.require_idle(state) do
+      {:ok, state} ->
+        ask_or_quit(state, &with_durable_drafts(&1, :all, fn state -> shutdown_editor(state) end))
+
+      {_refused, state} ->
+        state
+    end
   end
 
   # `:q!` on the last window gives up the unsaved edits in the buffer in front, as in Vim, but not the edits in
@@ -2188,7 +1885,7 @@ defmodule MingaEditor.Commands.BufferManagement do
       nil ->
         state
         |> cancel_active_wait_request("discarded without saving")
-        |> close_tab_or_quit(:discard)
+        |> close_tab_or_quit()
 
       %QuitPrompt{} = prompt ->
         show_quit_prompt(state, prompt)
@@ -2246,7 +1943,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp answer_quit(state, {:force_quit, _abandoned}, :discard) do
     :ok = WaitRequests.cancel_all("discarded after quit confirmation")
-    shutdown_editor(state, :discard)
+    shutdown_editor(state)
   end
 
   defp answer_quit(state, :editor, :save),
@@ -2255,16 +1952,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp answer_quit(state, :editor, :discard) do
     if any_buffer_dirty?(state), do: WaitRequests.cancel_all("discarded after quit confirmation")
     with_durable_drafts(state, :all, &shutdown_editor/1)
-  end
-
-  # The exit gate stays authoritative in `shutdown_editor/2`; checking it first keeps the prompt from
-  # asking about a quit the gate would refuse.
-  @spec with_published_agent_edits(state(), (state() -> state())) :: state()
-  defp with_published_agent_edits(state, continue) do
-    case pass_exit_gate(state, :gated) do
-      {:ok, state} -> continue.(state)
-      {:blocked, state} -> state
-    end
   end
 
   @spec with_durable_drafts(state(), :active | :all | non_neg_integer(), (state() -> state())) ::
@@ -2313,36 +2000,33 @@ defmodule MingaEditor.Commands.BufferManagement do
   # For file tabs, this closes the tab without killing the buffer (matching
   # Neovim where `:q` closes the window but the buffer stays in memory).
   # For agent tabs, session cleanup is needed so we delegate to close_agent_tab.
-  @spec close_tab_or_quit(state(), exit_intent()) :: state()
-  defp close_tab_or_quit(state, exit \\ :gated) do
+  @spec close_tab_or_quit(state()) :: state()
+  defp close_tab_or_quit(state) do
     {state, active_tab} = Workflow.resolve_active_tab(state)
 
     case active_tab do
-      %Tab{kind: :agent} -> close_agent_tab_or_quit(state, exit)
-      %Tab{kind: :file, id: active_id} -> close_file_tab_or_quit(state, active_id, exit)
-      _ -> shutdown_editor(state, exit)
+      %Tab{kind: :agent} -> close_agent_tab_or_quit(state)
+      %Tab{kind: :file, id: active_id} -> close_file_tab_or_quit(state, active_id)
+      _ -> shutdown_editor(state)
     end
   end
 
-  # The last agent tab passes the exit gate before its session is stopped, so a
-  # refused quit leaves the session running.
-  @spec close_agent_tab_or_quit(state(), exit_intent()) :: state()
+  @spec close_agent_tab_or_quit(state()) :: state()
   defp close_agent_tab_or_quit(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{tabs: [_single]}}}} = state,
-         exit
+         %{shell_runtime: %{state: %{tab_bar: %TabBar{tabs: [_single]}}}} = state
        ) do
-    case pass_exit_gate(state, exit) do
+    case FileTreeMutation.require_idle(state) do
       {:ok, state} -> state |> cleanup_agent_session() |> exit_editor(0)
-      {:blocked, state} -> state
+      {_refused, state} -> state
     end
   end
 
-  defp close_agent_tab_or_quit(state, _exit), do: close_agent_tab(state)
+  defp close_agent_tab_or_quit(state), do: close_agent_tab(state)
 
   # `:q` in a split closes the focused window, as in Vim. On the project editor's last window it goes back to the
   # conversation the file was opened from, or quits; an editor inside a conversation's workspace closes back to the
   # conversation.
-  defp close_file_tab_or_quit(state, active_id, exit) do
+  defp close_file_tab_or_quit(state, active_id) do
     tb = state.shell_runtime.state.tab_bar
 
     case TabBar.get(tb, active_id) do
@@ -2350,7 +2034,7 @@ defmodule MingaEditor.Commands.BufferManagement do
         cond do
           split?(state) -> MingaEditor.Commands.Movement.execute(state, :window_close)
           tab.group_id != 0 and TabBar.count(tb) > 1 -> close_file_tab(state)
-          true -> leave_last_window(state, exit)
+          true -> leave_last_window(state)
         end
 
       _other ->
@@ -2358,14 +2042,14 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec leave_last_window(state(), :gated | :discard) :: state()
-  defp leave_last_window(state, exit) do
+  @spec leave_last_window(state()) :: state()
+  defp leave_last_window(state) do
     case MingaEditor.Commands.Agent.origin_conversation(state) do
       {:ok, conversation} ->
         MingaEditor.Commands.Agent.return_to_conversation(state, conversation)
 
       :none ->
-        quit_last_file_tab(state, exit)
+        quit_last_file_tab(state)
     end
   end
 
@@ -2373,10 +2057,10 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp split?(%{workspace: %{windows: %{tree: {:split, _, _, _, _}}}}), do: true
   defp split?(_state), do: false
 
-  defp quit_last_file_tab(state, exit) do
+  defp quit_last_file_tab(state) do
     case quit_last_tab_option(state) do
       :empty_state -> remove_current_buffer(state, :force)
-      _ -> shutdown_editor(state, exit)
+      _ -> shutdown_editor(state)
     end
   end
 
@@ -2649,7 +2333,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   # Every file is saved: an editor quit shuts down, and a native quit tells the frontend it proceeds.
   @spec finish_quit_save(state(), QuitPrompt.origin()) :: state()
   defp finish_quit_save(state, :editor), do: with_durable_drafts(state, :all, &shutdown_editor/1)
-  defp finish_quit_save(state, {:force_quit, _abandoned}), do: shutdown_editor(state, :discard)
+  defp finish_quit_save(state, {:force_quit, _abandoned}), do: shutdown_editor(state)
 
   defp finish_quit_save(state, {:application, request_id}),
     do: proceed_application_quit(state, request_id, :save)
@@ -2918,25 +2602,11 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp cancel_active_wait_request(state, _reason), do: state
 
-  # Exits the editor. Single exit decision: every ordinary exit (`:q`, `:qa`,
-  # `:wq`, `:wqa`, `ZZ`, the quit prompt, native quit) passes the staged agent
-  # edit gate here, and every force exit (`:q!`, `:qa!`) discards them
-  # explicitly. `:cq` discards in `abort_quit_editor/1`.
-  @spec shutdown_editor(state(), exit_intent()) :: state()
-  defp shutdown_editor(state, exit \\ :gated) do
-    case pass_exit_gate(state, exit) do
+  @spec shutdown_editor(state()) :: state()
+  defp shutdown_editor(state) do
+    case FileTreeMutation.require_idle(state) do
       {:ok, state} -> exit_editor(state, 0)
-      {:blocked, state} -> state
-    end
-  end
-
-  @spec pass_exit_gate(state(), exit_intent()) :: {:ok, state()} | {:blocked, state()}
-  defp pass_exit_gate(state, exit) do
-    with {:ok, state} <- FileTreeMutation.require_idle(state) do
-      case exit do
-        :gated -> EditPublication.before_quit(state)
-        :discard -> {:ok, EditPublication.discard_all(state)}
-      end
+      {_refused, state} -> state
     end
   end
 
@@ -2990,7 +2660,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   # so external tools (like `git commit`) can detect the user cancelled.
   @spec abort_quit_editor(state()) :: state()
   defp abort_quit_editor(state) do
-    state = EditPublication.discard_all(state)
     :ok = WaitRequests.cancel_all("editor aborted")
     exit_status = release_swap_exit_status(state, 1)
     shutdown_fn = Application.get_env(:minga, :shutdown_fn, &System.stop/1)

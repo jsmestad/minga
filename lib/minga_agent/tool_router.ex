@@ -198,7 +198,7 @@ defmodule MingaAgent.ToolRouter do
           operation,
           {:buffer, path},
           context.edit_source,
-          Keyword.take(opts, [:on_wait])
+          Keyword.take(opts, [:on_wait, :admission])
         )
 
       :not_found ->

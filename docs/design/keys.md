@@ -97,13 +97,12 @@ SPC a  Minga
 | `SPC a y` | Keep Minga's change at the cursor or in the selection | new; replaces the proposed `SPC g k` |
 | `SPC a d` | Reject Minga's change at the cursor or in the selection | new; replaces the proposed `SPC g r`; mirrors `y` / `n` in review |
 | `SPC a ?` | Ask about the line or selection | kept (145) |
-| `SPC a r` | Review buffer | kept (158, "Pending reviews") |
+| `SPC a r` | Review Minga's live changes in the task review buffer | shipped |
 | `SPC a w` | Watch Minga: a split that follows Minga's edits and shows Minga's commands in `*run*` | new |
 | `SPC a e` | Rewrite selection inline | kept (146) |
 | `SPC a W` | Why is this line like this? | shipped; was `SPC g w` (203) |
 | `SPC a A` | Code autobiography | shipped; was `SPC g a` (204) |
-| `SPC a p` | (publish or discard staged edits; Minga's edits are live, [ADR-0012](../adr/0012-live-edits.md)) | shipped (159), to be retired (#4702) |
-| `SPC a P` | (folded into `SPC a p`) | shipped, retired (160) |
+| `SPC a p` / `SPC a P` | (retired; approved edits are live, [ADR-0012](../adr/0012-live-edits.md)) | retired (#4720) |
 | `SPC a t` | (duplicated the split toggle) | shipped, retired (139) |
 | `SPC a c` | (copy file to workspace; workspaces are gone) | shipped, retired (148) |
 | `SPC a Q` | (answer a question; answered from the tasks drawer row) | shipped, retired (164) |
@@ -347,13 +346,13 @@ The composer is a buffer with Vim editing that opens in Insert when `SPC a v` op
 
 ## Diff Review
 
-While a staged Diff Review has focus in the Agent view, its keys replace the Agent keys underneath. The review is its own grammar context: `y` keeps a hunk there and still copies a code block everywhere else, and one meaning per key holds inside the review and underneath it separately.
+While Diff Review has focus in the Agent view, its keys replace the Agent keys underneath. For live edits, use the task review buffer or review the marked text in the file.
 
 | Keys (Vim) | Keys (CUA) | Action |
 |---|---|---|
 | `]c` / `[c` | `⌥↓` / `⌥↑` | Next / previous hunk |
-| `y` | `⌘↩`, `⌃↩` | Keep the hunk (on a fork conflict: use the Agent version) |
-| `x` | `⌘⌫`, `⌃⌫` | Reject the hunk (on a fork conflict: keep mine) |
+| `y` | `⌘↩`, `⌃↩` | Keep the hunk |
+| `x` | `⌘⌫`, `⌃⌫` | Reject the hunk |
 | `Y` | `⇧⌘↩`, `⌃⇧↩` | Keep every hunk |
 | `X` | `⇧⌘⌫`, `⌃⇧⌫` | Reject every hunk |
 

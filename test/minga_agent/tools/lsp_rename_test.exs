@@ -50,7 +50,7 @@ defmodule MingaAgent.Tools.LspRenameTest do
       attach_clients(buffer, [client])
 
       assert {:error, result} =
-               LspRename.execute(direct_context(tmp_dir), path, 0, 0, "new_name")
+               LspRename.execute(context(tmp_dir), path, 0, 0, "new_name")
 
       assert result =~ "Failed to rename"
       assert result =~ "buffer is read-only"
@@ -245,26 +245,169 @@ defmodule MingaAgent.Tools.LspRenameTest do
       assert {:ok, "Renamed to `new_name` across 1 file (1 edits)"} =
                LspRename.execute(context, source_path, 0, 0, "new_name")
 
-      assert Buffer.content(source) == "old_name\n"
-
-      assert {:ok, "new_name\n"} =
-               ProjectView.read_file(context.router_context.project_view, "mixed_source.ex")
+      assert Buffer.content(source) == "new_name\n"
+      assert File.read!(source_path) == "new_name\n"
 
       assert File.stat!(target_path) == before_stat
       assert File.read!(target_path) == "unchanged\n"
     end
   end
 
-  @spec context(String.t()) :: ToolContext.t()
-  defp context(project_root) do
-    {:ok, view} = ProjectView.overlay(project_root)
-    on_exit(fn -> ProjectView.close(view) end)
-    ToolContext.new(project_root: project_root, project_view: view)
+  @tag :tmp_dir
+  test "an unversioned rename cannot use positions from before an in-flight edit", %{
+    tmp_dir: root
+  } do
+    path = Path.join(root, "in_flight.ex")
+    File.write!(path, "old_name\n")
+    buffer = start_supervised!({BufferProcess, file_path: path})
+
+    client =
+      start_fake_client(%{
+        "textDocument/prepareRename" => {:ok, %{}},
+        "textDocument/rename" => {:pause, self(), {:ok, workspace_edit(path, "new_name")}}
+      })
+
+    attach_clients(buffer, [client])
+    context = context(root)
+
+    tool = Task.async(fn -> LspRename.execute(context, path, 0, 0, "new_name") end)
+    assert_receive {:rename_has_baseline, ^client}
+    :ok = Buffer.replace_content(buffer, "user_txt\n", :user)
+    send(client, :respond)
+
+    assert {:error, result} = Task.await(tool)
+    assert result =~ "Not written: in_flight.ex"
+    assert File.read!(path) == "old_name\n"
+    assert :ok = Buffer.save(buffer)
+    assert File.read!(path) == "user_txt\n"
   end
 
-  # A direct view does not stage, so open-buffer edits change the live buffer.
-  @spec direct_context(String.t()) :: ToolContext.t()
-  defp direct_context(project_root) do
+  @tag :tmp_dir
+  test "rename cannot substitute another symbol after prepare succeeds", %{tmp_dir: root} do
+    path = Path.join(root, "prepare_race.ex")
+    File.write!(path, "old_name\n")
+    buffer = start_supervised!({BufferProcess, file_path: path})
+
+    client =
+      start_fake_client(%{
+        "textDocument/prepareRename" => {:pause, self(), {:ok, %{}}},
+        "textDocument/rename" => {:ok, workspace_edit(path, "new_name")}
+      })
+
+    attach_clients(buffer, [client])
+    context = context(root)
+    tool = Task.async(fn -> LspRename.execute(context, path, 0, 0, "new_name") end)
+    assert_receive {:rename_has_baseline, ^client}
+    :ok = Buffer.replace_content(buffer, "alternate\n", :user)
+    :ok = Buffer.save(buffer)
+    send(client, :respond)
+
+    assert Task.await(tool) ==
+             {:error, "The file changed after prepare rename; no files were changed"}
+
+    assert File.read!(path) == "alternate\n"
+  end
+
+  @tag :tmp_dir
+  test "rename recomputes a nullable-version edit across open and unopened files", %{
+    tmp_dir: root
+  } do
+    source = Path.join(root, "open.ex")
+    target = Path.join(root, "closed.ex")
+    File.write!(source, "old_name\n")
+    File.write!(target, "old_name\n")
+    buffer = start_supervised!({BufferProcess, file_path: source})
+
+    initial = nullable_edit([source, target], "discard_this")
+    fresh = nullable_edit([source, target], "new_name")
+
+    client =
+      start_fake_client(%{
+        "textDocument/prepareRename" => {:ok, %{}},
+        "textDocument/rename" => {:sequence, [{:ok, initial}, {:ok, fresh}]}
+      })
+
+    attach_clients(buffer, [client])
+    assert {:ok, message} = LspRename.execute(context(root), source, 0, 0, "new_name")
+    assert message =~ "across 2 files"
+    assert File.read!(source) == "new_name\n"
+    assert File.read!(target) == "new_name\n"
+  end
+
+  @tag :tmp_dir
+  test "non-UTF-8 in an unopened target refuses the whole rename by path", %{tmp_dir: root} do
+    source = Path.join(root, "open.ex")
+    target = Path.join(root, "closed.ex")
+    invalid = <<0xFF, "old_name\n">>
+    File.write!(source, "old_name\n")
+    File.write!(target, invalid)
+    buffer = start_supervised!({BufferProcess, file_path: source})
+
+    client =
+      start_fake_client(%{
+        "textDocument/prepareRename" => {:ok, %{}},
+        "textDocument/rename" => {:ok, nullable_edit([source, target], "new_name")}
+      })
+
+    attach_clients(buffer, [client])
+
+    assert {:error, message} = LspRename.execute(context(root), source, 0, 0, "new_name")
+    assert message =~ "refused before writing: closed.ex: the unopened file is not valid UTF-8"
+    assert File.read!(source) == "old_name\n"
+    assert Buffer.content(buffer) == "old_name\n"
+    assert File.read!(target) == invalid
+  end
+
+  for failure <- [:changed_bytes, :new_target] do
+    @tag :tmp_dir
+    test "a replay with #{failure} refuses the whole rename before writing", %{tmp_dir: root} do
+      source = Path.join(root, "open.ex")
+      target = Path.join(root, "closed.ex")
+      other = Path.join(root, "other.ex")
+      Enum.each([source, target, other], &File.write!(&1, "old_name\n"))
+      buffer = start_supervised!({BufferProcess, file_path: source})
+
+      initial = nullable_edit([source, target], "new_name")
+
+      replay_paths =
+        if unquote(failure) == :new_target, do: [source, target, other], else: [source, target]
+
+      fresh = nullable_edit(replay_paths, "new_name")
+
+      client =
+        start_fake_client(%{
+          "textDocument/prepareRename" => {:ok, %{}},
+          "textDocument/rename" => {:sequence, [{:ok, initial}, {:pause, self(), {:ok, fresh}}]}
+        })
+
+      attach_clients(buffer, [client])
+      context = context(root)
+      tool = Task.async(fn -> LspRename.execute(context, source, 0, 0, "new_name") end)
+      assert_receive {:rename_has_baseline, ^client}
+      if unquote(failure) == :changed_bytes, do: File.write!(target, "user_txt\n")
+      send(client, :respond)
+
+      assert {:error, message} = Task.await(tool)
+      assert message =~ "refused before writing"
+      assert message =~ "Rerun"
+      assert File.read!(source) == "old_name\n"
+      assert File.read!(other) == "old_name\n"
+
+      assert File.read!(target) ==
+               if(unquote(failure) == :changed_bytes, do: "user_txt\n", else: "old_name\n")
+    end
+  end
+
+  @spec nullable_edit([String.t()], String.t()) :: map()
+  defp nullable_edit(paths, text) do
+    %{
+      "documentChanges" =>
+        Enum.flat_map(paths, &versioned_workspace_edit(&1, text, nil)["documentChanges"])
+    }
+  end
+
+  @spec context(String.t()) :: ToolContext.t()
+  defp context(project_root) do
     {:ok, view} = ProjectView.direct(project_root)
     on_exit(fn -> ProjectView.close(view) end)
     ToolContext.new(project_root: project_root, project_view: view)
@@ -351,13 +494,38 @@ defmodule MingaAgent.Tools.LspRenameTest do
         fake_client_loop(responses)
 
       {:"$gen_call", from,
-       {:validate_document_version, _uri, _wire_version, _buffer, _revision, _sequence}} ->
-        GenServer.reply(from, {:error, :version_mismatch})
+       {:request_document, uri, buffer, snapshot, method, _params, caller, ref, :workspace}} ->
+        observed = %{uri => Minga.LSP.Client.OpenDocument.open(uri, buffer, snapshot)}
+        GenServer.reply(from, {:ok, ref, observed})
+        {reply, responses} = take_response(responses, method)
+
+        response =
+          case reply do
+            {:pause, owner, response} ->
+              send(owner, {:rename_has_baseline, self()})
+
+              receive do
+                :respond -> response
+              end
+
+            response ->
+              response
+          end
+
+        send(caller, {:lsp_response, ref, response})
         fake_client_loop(responses)
 
       {:"$gen_cast", {:async_request, method, _params, caller, ref}} ->
         send(caller, {:lsp_response, ref, Map.fetch!(responses, method)})
         fake_client_loop(responses)
+    end
+  end
+
+  @spec take_response(map(), String.t()) :: {term(), map()}
+  defp take_response(responses, method) do
+    case Map.fetch!(responses, method) do
+      {:sequence, [next | rest]} -> {next, Map.put(responses, method, {:sequence, rest})}
+      response -> {response, responses}
     end
   end
 

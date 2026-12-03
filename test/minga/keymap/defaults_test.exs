@@ -75,7 +75,6 @@ defmodule Minga.Keymap.DefaultsTest do
     {~k(a e), :inline_edit},
     {~k(a W), :code_why},
     {~k(a A), :code_autobiography},
-    {~k(a p), :agent_edits_decide},
     # SPC a q: Queue
     {~k(a q q), :agent_queued_inputs},
     {~k(a q f), :agent_queue_follow_up},

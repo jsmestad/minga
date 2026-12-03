@@ -18,7 +18,12 @@ defmodule MingaAgent.Tools.ProjectViewRoutingTest do
   alias MingaAgent.Tools
   alias MingaAgent.Tools.Git, as: GitTools
 
-  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+  setup do
+    # The legacy changeset compares paths against the root as supplied. The system temp directory
+    # can be a symlink on macOS, unlike the original checkout-local :tmp_dir fixture.
+    {:ok, root} = Minga.Test.TempDir.create!() |> Minga.Project.Root.canonical_path()
+    %{tmp_dir: root}
+  end
 
   setup %{tmp_dir: dir} do
     root = Path.join(dir, "root")

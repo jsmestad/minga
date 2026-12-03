@@ -65,6 +65,25 @@ defmodule MingaAgent.Changeset.PublicationTarget do
     end
   end
 
+  @typedoc "A regular entry's identity and change metadata, excluding access time."
+  @type stamp :: {integer(), integer(), integer(), integer(), integer(), non_neg_integer()}
+
+  @doc "Reads the identity and change metadata of an already resolved regular file."
+  @spec file_stamp(String.t()) :: {:ok, stamp()} | {:error, term()}
+  def file_stamp(path) do
+    case File.lstat(path, time: :posix) do
+      {:ok, %File.Stat{type: :regular} = stat} ->
+        {:ok,
+         {stat.major_device, stat.minor_device, stat.inode, stat.ctime, stat.mtime, stat.size}}
+
+      {:ok, _stat} ->
+        {:error, :not_a_regular_file}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
   @doc """
   Returns the directory entry that deleting `relative_path` must unlink.
 

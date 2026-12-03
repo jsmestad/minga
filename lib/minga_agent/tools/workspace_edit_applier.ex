@@ -1,473 +1,494 @@
 defmodule MingaAgent.Tools.WorkspaceEditApplier do
   @moduledoc """
-  Applies parsed LSP workspace edits for agent tools.
+  Applies LSP rename and code-action edits to the live project, in document order.
 
-  Language-server URIs are untrusted, because the server is influenced by the project it indexes. Before anything is applied, every document path is resolved through `MingaAgent.Changeset.PublicationTarget.relative_path/3`, which follows every symlink and requires the result to stay inside the project root. If any document fails that check, the whole workspace edit is refused and no file is changed: a rename or code action applied to only part of its files leaves the project inconsistent, which is worse than not applying it.
+  Resolve all target paths before any write because language-server URIs are untrusted. Then capture the text each set of positions refers to. Each file gets one conditional buffer call, so changed text is never overwritten using stale positions and unsaved text is never saved by the tool. A partial result reports what actually reached disk.
 
-  Every edit is checked against the content the language server computed it from. For an open file that is the buffer's synchronized content; for a file without an open buffer it is the file on disk.
-
-  When the session's `MingaAgent.ProjectView` stages changes (an overlay view), every edit goes through that view, the same owner that the other agent file tools use. An open file's edit lands in the session's buffer fork and is published or discarded with the agent's other edits; the live buffer does not change until publication.
-
-  When the session does not stage, open files are changed through their buffer process directly, and files without an open buffer go through the session's view, which writes them.
-
-  A file is stale when the view's current copy differs from the server's baseline, such as a staged draft the server has not seen. Before anything is written, every file that goes through the view is checked for staleness. If any file is stale, the whole workspace edit is refused and no file is changed, for the same reason as the containment refusal.
-
-  The up-front check cannot hold the files still. A file can change between the check and its write; the view then rejects that one write through its revision check (`MingaAgent.ProjectView.conditional_mutate/4`), and the files written before it stay changed. Other per-file failures, such as an unverifiable document version, an unreadable file, or a read-only buffer, refuse only that file. In both cases the result retains successful file and edit counts together with every file-level error so callers can report partial application accurately.
+  For an unopened target without a numeric LSP version, the server computes against disk. A first response can find those files but cannot prove what bytes the server used. The caller recomputes the pure request once with only those files captured before dispatch. This checks locally observable identity and bytes, not the server's index or an external change that is made and reverted between observations.
   """
 
   alias Minga.Buffer
   alias Minga.Buffer.FileMutation
-  alias Minga.Buffer.TextSnapshot
+  alias Minga.Buffer.FileMutation.Receipt
   alias Minga.Buffer.Persistence.SystemFileSystem
-  alias Minga.LSP.BufferEdit
+  alias Minga.Buffer.TextSnapshot
   alias Minga.LSP.Client
+  alias Minga.LSP.Client.OpenDocument
+  alias Minga.LSP.PositionEncoding
   alias Minga.LSP.TextEdit
-  alias Minga.LSP.WorkspaceEdit
+  alias Minga.LSP.WorkspaceEdit.Document
   alias MingaAgent.Changeset.PublicationTarget
   alias MingaAgent.ProjectView
-  alias MingaAgent.Tool.Context, as: ToolContext
+  alias MingaAgent.Session
+  alias MingaAgent.Tool.Context
+  alias MingaAgent.ToolRouter
 
-  @type result :: {non_neg_integer(), non_neg_integer(), [String.t()]}
+  @typep target :: {Document.t(), {String.t(), String.t()}}
+  @typep closed_files :: %{String.t() => {PublicationTarget.stamp(), binary()}}
+  @opaque replay :: %{
+            targets: MapSet.t({String.t(), String.t()}),
+            open: Client.workspace_baselines(),
+            closed: closed_files()
+          }
 
-  @typep contained :: {WorkspaceEdit.Document.t(), {String.t(), String.t()}}
-  @typep open_buffer_route :: :staged_view | :live_buffer
-  @typep target :: %{
-           project_view: ProjectView.t() | nil,
-           open_buffer_route: open_buffer_route(),
-           relative_path: String.t(),
-           real_path: String.t(),
-           edit_source: Minga.Buffer.EditSource.undo_source()
+  @typep plan ::
+           {:write, ProjectView.Backend.planned_target(), String.t(),
+            [FileMutation.replacement()]}
+           | {:error, term()}
+           | :unchanged
+  @type result :: %{
+          written: [String.t()],
+          unwritten: [String.t()],
+          unconfirmed: [String.t()],
+          edits: non_neg_integer(),
+          errors: [String.t()],
+          waits: [String.t()]
+        }
+  @typep planned :: {String.t(), plan()}
+  @typep progress :: %{
+           written: [String.t()],
+           unwritten: [String.t()],
+           unconfirmed: [String.t()],
+           edits: non_neg_integer(),
+           errors: [String.t()],
+           waits: [String.t()]
          }
-  # The content the language server computed the edit positions against.
-  @typep baseline :: {:disk, String.t()} | {:live_buffer, binary()}
-  @typep view_write :: %{
-           view: ProjectView.t(),
-           path: String.t(),
-           expected: String.t(),
-           new_content: String.t(),
-           baseline: baseline()
-         }
-  @typep view_plan :: {:view_write, view_write()} | {:stale, String.t()} | {:error, String.t()}
-  # What the up-front pass decided for one file. A live buffer is edited in
-  # place, so only view writes can be checked for staleness before writing.
-  @typep plan :: :unchanged | :buffer_edit | view_plan()
-  @typep planned :: {WorkspaceEdit.Document.t(), target(), plan()}
-
   @file_system {SystemFileSystem, []}
 
-  @doc """
-  Applies parsed workspace edits inside the tool context's project and reports successful totals and failures.
-
-  A workspace edit that names any path outside the project root is refused whole, with one error per refused path.
-  """
+  @doc "Applies an edit or returns the disk baselines needed to recompute it once without side effects."
   @spec apply(
-          [WorkspaceEdit.Document.t()],
-          pid(),
-          Minga.LSP.PositionEncoding.encoding(),
-          ToolContext.t()
-        ) :: result()
-  def apply(documents, client, encoding, %ToolContext{} = context) do
-    case contain(documents, context.project_root) do
-      {:ok, contained} ->
-        apply_contained(contained, client, encoding, context.router_context)
+          [Document.t()],
+          Client.workspace_baselines(),
+          PositionEncoding.encoding(),
+          Context.t()
+        ) ::
+          {:ok, result()} | {:recompute, replay()} | {:error, String.t()}
+  def apply(documents, observed, encoding, %Context{project_root: root} = context) do
+    with {:ok, targets} <- contain(documents, root),
+         {:ok, closed} <- capture_closed(targets, observed) do
+      if map_size(closed) == 0 do
+        {:ok,
+         apply_in_order(Enum.map(targets, &plan(&1, observed, %{}, encoding, context)), context)}
+      else
+        {:recompute,
+         %{
+           targets: target_keys(targets),
+           open: observed_targets(observed, targets),
+           closed: closed
+         }}
+      end
+    else
+      {:error, errors} when is_list(errors) ->
+        {:error,
+         Enum.join(
+           [
+             "Workspace edit refused, no files were changed: it targets paths outside the project"
+             | errors
+           ],
+           "\n"
+         )}
 
-      {:error, refusals} ->
-        {0, 0, [refusal_summary() | refusals]}
+      {:error, {path, reason}} ->
+        {:error, replay_error("#{path}: #{reason}")}
     end
   end
 
-  @spec apply_contained(
-          [contained()],
-          pid(),
-          Minga.LSP.PositionEncoding.encoding(),
-          MingaAgent.ToolRouter.Context.t()
-        ) :: result()
-  defp apply_contained(contained, client, encoding, router_context) do
-    project_view = router_context.project_view
-    open_buffer_route = open_buffer_route(project_view)
-
-    planned =
-      Enum.map(contained, fn {document, {relative_path, real_path}} ->
-        target = %{
-          project_view: project_view,
-          open_buffer_route: open_buffer_route,
-          relative_path: relative_path,
-          real_path: real_path,
-          edit_source: router_context.edit_source
-        }
-
-        {document, target, plan_file(document, target, client, encoding)}
-      end)
-
-    case stale_refusals(planned) do
-      [] -> execute(planned, client, encoding)
-      [_ | _] = refusals -> {0, 0, [stale_summary() | refusals]}
-    end
-  end
-
-  # A staging view owns every agent edit, including edits to open files, so the
-  # edit is reviewed and published with the rest. Without staging, the live
-  # buffer is the only writer for an open file.
-  @spec open_buffer_route(ProjectView.t() | nil) :: open_buffer_route()
-  defp open_buffer_route(nil), do: :live_buffer
-
-  defp open_buffer_route(%ProjectView{} = view) do
-    case ProjectView.capabilities(view) do
-      %{isolation: :overlay} -> :staged_view
-      %{isolation: :none} -> :live_buffer
-    end
-  end
-
-  # Buffers are found by the file they visit, the same lookup the overlay uses
-  # to select a fork's buffer, so the live baseline and the staged fork share
-  # one owner even when the buffer was opened through a symlink.
-  @spec open_buffer(target()) :: {:ok, pid()} | :not_found
-  defp open_buffer(%{real_path: real_path}), do: Buffer.pid_for_file(real_path)
-
-  # ── Containment ────────────────────────────────────────────────────────────
-
-  @spec contain([WorkspaceEdit.Document.t()], String.t()) ::
-          {:ok, [contained()]} | {:error, [String.t()]}
-  defp contain(documents, project_root) do
-    {contained, refusals} =
-      Enum.reduce(documents, {[], []}, fn document, {contained, refusals} ->
-        case PublicationTarget.relative_path(project_root, document.path, @file_system) do
-          {:ok, resolved} ->
-            {[{document, resolved} | contained], refusals}
-
-          {:error, reason} ->
-            {contained, [refusal(document.path, reason) | refusals]}
+  @doc "Checks every replay target before starting any write."
+  @spec apply_replayed(
+          [Document.t()],
+          Client.workspace_baselines(),
+          replay(),
+          PositionEncoding.encoding(),
+          Context.t()
+        ) ::
+          {:ok, result()} | {:error, String.t()}
+  def apply_replayed(
+        documents,
+        observed,
+        replay,
+        encoding,
+        %Context{project_root: root} = context
+      ) do
+    case contain(documents, root) do
+      {:ok, targets} ->
+        if target_keys(targets) == replay.targets and
+             observed_targets(observed, targets) == replay.open do
+          targets
+          |> Enum.map(&plan(&1, observed, replay.closed, encoding, context))
+          |> apply_replay_plan(context)
+        else
+          replay_target_changed()
         end
-      end)
 
-    case refusals do
-      [] -> {:ok, Enum.reverse(contained)}
-      [_ | _] -> {:error, Enum.reverse(refusals)}
+      {:error, _errors} ->
+        replay_target_changed()
     end
   end
 
-  @spec refusal_summary() :: String.t()
-  defp refusal_summary,
-    do: "  workspace edit refused, no files were changed: it targets paths outside the project"
+  @spec replay_target_changed() :: {:error, String.t()}
+  defp replay_target_changed,
+    do: {:error, replay_error("the target set or an open document changed")}
 
-  @spec refusal(String.t(), PublicationTarget.error()) :: String.t()
-  defp refusal(path, :outside_project_root), do: "  #{path}: outside the project root"
-  defp refusal(path, :invalid_path), do: "  #{path}: not a file path inside the project"
-  defp refusal(path, reason), do: "  #{path}: could not resolve the path: #{inspect(reason)}"
+  @spec apply_replay_plan([planned()], Context.t()) :: {:ok, result()} | {:error, String.t()}
+  defp apply_replay_plan(planned, context) do
+    case Enum.find(planned, fn {_path, action} -> match?({:error, _}, action) end) do
+      nil -> {:ok, apply_in_order(planned, context)}
+      {path, {:error, reason}} -> {:error, replay_error("#{path}: #{format_error(reason)}")}
+    end
+  end
 
-  # ── Planning ───────────────────────────────────────────────────────────────
+  @spec replay_error(String.t()) :: String.t()
+  defp replay_error(reason),
+    do: "Workspace edit refused before writing: #{reason}. Rerun the operation."
 
-  @spec plan_file(
-          WorkspaceEdit.Document.t(),
-          target(),
-          pid(),
-          Minga.LSP.PositionEncoding.encoding()
-        ) :: plan()
-  defp plan_file(%WorkspaceEdit.Document{edits: [], version: nil}, _target, _client, _encoding),
-    do: :unchanged
+  @spec target_keys([target()]) :: MapSet.t({String.t(), String.t()})
+  defp target_keys(targets),
+    do: MapSet.new(targets, fn {document, {_, path}} -> {document.uri, path} end)
 
-  defp plan_file(%WorkspaceEdit.Document{edits: []} = document, target, client, _encoding) do
-    case validate_empty_file_edit(document, target, client) do
-      :ok -> :unchanged
+  @spec observed_targets(Client.workspace_baselines(), [target()]) :: Client.workspace_baselines()
+  defp observed_targets(observed, targets),
+    do: Map.take(observed, Enum.map(targets, fn {document, _} -> document.uri end))
+
+  @spec capture_closed([target()], Client.workspace_baselines()) ::
+          {:ok, closed_files()} | {:error, {String.t(), String.t()}}
+  defp capture_closed(targets, observed) do
+    Enum.reduce_while(targets, {:ok, %{}}, fn
+      {%Document{edits: [_ | _], uri: uri, version: nil}, {shown, path}}, {:ok, captured} ->
+        capture_closed_target(captured, observed, uri, shown, path)
+
+      _other, result ->
+        {:cont, result}
+    end)
+  end
+
+  @spec capture_closed_target(
+          closed_files(),
+          Client.workspace_baselines(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: {:cont, {:ok, closed_files()}} | {:halt, {:error, {String.t(), String.t()}}}
+  defp capture_closed_target(captured, observed, uri, shown, path) do
+    if is_map_key(observed, uri) or is_map_key(captured, uri) or
+         Buffer.pid_for_file(path) != :not_found do
+      {:cont, {:ok, captured}}
+    else
+      case capture_closed_file(path) do
+        {:ok, baseline} -> {:cont, {:ok, Map.put(captured, uri, baseline)}}
+        {:error, reason} -> {:halt, {:error, {shown, reason}}}
+      end
+    end
+  end
+
+  @spec capture_closed_file(String.t()) ::
+          {:ok, {PublicationTarget.stamp(), binary()}} | {:error, String.t()}
+  defp capture_closed_file(path) do
+    case read_stable_file(path) do
+      {:ok, stamp, bytes} ->
+        # Replay compares the same bytes before decoding any LSP positions.
+        if String.valid?(bytes),
+          do: {:ok, {stamp, bytes}},
+          else: {:error, "the unopened file is not valid UTF-8"}
+
+      {:error, reason} ->
+        {:error, "cannot capture the disk file (#{inspect(reason)})"}
+    end
+  end
+
+  @spec read_stable_file(String.t()) ::
+          {:ok, PublicationTarget.stamp(), binary()} | {:error, term()}
+  defp read_stable_file(path) do
+    with {:ok, stamp} <- PublicationTarget.file_stamp(path),
+         {:ok, bytes} <- File.read(path),
+         {:ok, ^stamp} <- PublicationTarget.file_stamp(path) do
+      {:ok, stamp, bytes}
+    else
+      {:ok, _changed} -> {:error, :write_target_changed}
       {:error, _reason} = error -> error
     end
   end
 
-  defp plan_file(document, %{open_buffer_route: :live_buffer} = target, _client, encoding) do
-    case open_buffer(target) do
-      {:ok, _pid} -> :buffer_edit
-      :not_found -> plan_view_write(document, target, {:disk, target.real_path}, encoding)
-    end
-  end
-
-  defp plan_file(document, %{open_buffer_route: :staged_view} = target, client, encoding) do
-    case live_buffer_baseline(document, target, client) do
-      {:ok, content} ->
-        plan_view_write(document, target, {:live_buffer, content}, encoding)
-
-      :closed ->
-        plan_view_write(document, target, {:disk, target.real_path}, encoding)
-
-      {:error, _reason} = error ->
-        error
-    end
-  end
-
-  # Reads the content the language server saw for an open file without changing
-  # the buffer. A buffer that is missing or exits during the read counts as
-  # closed, so the caller uses the disk baseline instead.
-  @spec live_buffer_baseline(WorkspaceEdit.Document.t(), target(), pid()) ::
-          {:ok, binary()} | {:error, String.t()} | :closed
-  defp live_buffer_baseline(document, target, client) do
-    case open_buffer(target) do
-      {:ok, pid} ->
-        %TextSnapshot{content: content} = text = Buffer.text_snapshot(pid)
-
-        case validate_version(document, client, pid, text) do
-          :ok -> {:ok, content}
-          {:error, reason} -> {:error, inspect(reason)}
-        end
-
-      :not_found ->
-        :closed
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
-  catch
-    :exit, _reason -> :closed
-  end
-
-  @spec validate_empty_file_edit(WorkspaceEdit.Document.t(), target(), pid()) ::
-          :ok | {:error, String.t()}
-  defp validate_empty_file_edit(document, target, client) do
-    case open_buffer(target) do
-      {:ok, pid} ->
-        case validate_version(document, client, pid, Buffer.text_snapshot(pid)) do
-          :ok -> :ok
-          {:error, reason} -> {:error, inspect(reason)}
-        end
-
-      :not_found ->
-        {:error, "cannot verify document version for a closed file"}
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
-  catch
-    :exit, _reason -> {:error, "cannot verify document version for a closed file"}
-  end
-
-  # Computes the complete write and checks it against the view's current copy.
-  # The live-buffer baseline has already passed the document version check
-  # against its buffer; a disk baseline has no version to check.
-  @spec plan_view_write(
-          WorkspaceEdit.Document.t(),
-          target(),
-          baseline(),
-          Minga.LSP.PositionEncoding.encoding()
-        ) :: view_plan()
-  defp plan_view_write(
-         %WorkspaceEdit.Document{version: version},
-         _target,
-         {:disk, _path},
-         _encoding
-       )
-       when is_integer(version),
-       do: {:error, "cannot verify document version for a closed file"}
-
-  defp plan_view_write(_document, %{project_view: nil}, {:disk, _path}, _encoding),
-    do: {:error, "no editable project view for a closed file"}
-
-  defp plan_view_write(
-         document,
-         %{project_view: %ProjectView{} = view, relative_path: path},
-         baseline,
-         encoding
-       ) do
-    with {:ok, server_content} <- read_server_baseline(baseline),
-         {:ok, new_content} <- apply_text_edits(server_content, document.edits, encoding),
-         {:ok, expected} <- view_revision(view, path, server_content),
-         :ok <- check_current(view, path, server_content, baseline) do
-      {:view_write,
-       %{
-         view: view,
-         path: path,
-         expected: expected,
-         new_content: new_content,
-         baseline: baseline
-       }}
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
-  catch
-    :exit, reason -> {:error, "project view unavailable: #{inspect(reason)}"}
-  end
-
-  # A disk baseline reads the real path that containment checked, never the
-  # server's raw path.
-  @spec read_server_baseline(baseline()) :: {:ok, binary()} | {:error, String.t()}
-  defp read_server_baseline({:live_buffer, content}), do: {:ok, content}
-
-  defp read_server_baseline({:disk, path}) do
-    case File.read(path) do
-      {:ok, content} -> {:ok, content}
-      {:error, reason} -> {:error, "could not read: #{file_error(reason)}"}
-    end
-  end
-
-  @spec apply_text_edits(binary(), [map()], Minga.LSP.PositionEncoding.encoding()) ::
-          {:ok, String.t()} | {:error, String.t()}
-  defp apply_text_edits(content, edits, encoding) do
-    case TextEdit.apply(content, edits, encoding) do
-      {:ok, new_content} -> {:ok, new_content}
-      {:error, reason} -> {:error, inspect(reason)}
-    end
-  end
-
-  # The revision binds the mutation to the server's baseline, so a view whose
-  # content differs when the write commits refuses it as stale.
-  @spec view_revision(ProjectView.t(), String.t(), binary()) ::
-          {:ok, String.t()} | {:error, String.t()}
-  defp view_revision(view, path, server_content) do
-    case ProjectView.resolve_source(view, path) do
-      {:ok, source} ->
-        {:ok, FileMutation.revision(server_content, nil, {:project_view, source.source_id})}
-
-      {:error, reason} ->
-        {:error, "project view unavailable: #{inspect(reason)}"}
-    end
-  end
-
-  # The up-front staleness check. A view copy that is missing has been deleted
-  # in the view, which the server has not seen either.
-  @spec check_current(ProjectView.t(), String.t(), binary(), baseline()) ::
-          :ok | {:stale, String.t()} | {:error, String.t()}
-  defp check_current(view, path, server_content, baseline) do
-    case ProjectView.read_file(view, path) do
-      {:ok, ^server_content} -> :ok
-      {:ok, _other} -> {:stale, stale_message(baseline)}
-      {:error, :enoent} -> {:stale, stale_message(baseline)}
-      {:error, reason} -> {:error, "project view unavailable: #{inspect(reason)}"}
-    end
-  end
-
-  @spec stale_refusals([planned()]) :: [String.t()]
-  defp stale_refusals(planned) do
-    for {document, _target, {:stale, reason}} <- planned, do: file_line(document, reason)
-  end
-
-  @spec stale_summary() :: String.t()
-  defp stale_summary,
-    do:
-      "  workspace edit refused, no files were changed: the language server computed it against content that differs from the agent's view of some files"
-
-  # ── Application ────────────────────────────────────────────────────────────
-
-  @spec execute([planned()], pid(), Minga.LSP.PositionEncoding.encoding()) :: result()
-  defp execute(planned, client, encoding) do
-    {file_count, edit_count, errors} =
-      Enum.reduce(planned, {0, 0, []}, fn {document, target, plan},
-                                          {file_count, edit_count, errors} = counts ->
-        case run_plan(document, target, plan, client, encoding) do
-          :unchanged ->
-            counts
-
-          :ok ->
-            {file_count + 1, edit_count + Enum.count(document.edits), errors}
-
-          {:error, reason} ->
-            {file_count, edit_count, [file_line(document, reason) | errors]}
+  @spec contain([Document.t()], String.t()) ::
+          {:ok, [target()]} | {:error, [String.t()]}
+  defp contain(documents, root) do
+    {targets, errors} =
+      Enum.reduce(documents, {[], []}, fn document, {targets, errors} ->
+        case PublicationTarget.relative_path(root, document.path, @file_system) do
+          {:ok, paths} -> {[{document, paths} | targets], errors}
+          {:error, reason} -> {targets, [line(document.path, containment_error(reason)) | errors]}
         end
       end)
 
-    {file_count, edit_count, Enum.reverse(errors)}
-  end
-
-  @spec run_plan(
-          WorkspaceEdit.Document.t(),
-          target(),
-          :unchanged | :buffer_edit | {:view_write, view_write()} | {:error, String.t()},
-          pid(),
-          Minga.LSP.PositionEncoding.encoding()
-        ) :: :unchanged | :ok | {:error, String.t()}
-  defp run_plan(_document, _target, :unchanged, _client, _encoding), do: :unchanged
-  defp run_plan(_document, _target, {:error, _reason} = error, _client, _encoding), do: error
-
-  defp run_plan(_document, _target, {:view_write, write}, _client, _encoding),
-    do: write_view(write)
-
-  # A buffer that closed after planning falls back to the project view once,
-  # with the disk baseline and no further staleness gate.
-  defp run_plan(document, target, :buffer_edit, client, encoding) do
-    case apply_edits_to_open_buffer(document, target, client, encoding) do
-      :closed ->
-        case plan_view_write(document, target, {:disk, target.real_path}, encoding) do
-          {:view_write, write} -> write_view(write)
-          {:stale, reason} -> {:error, reason}
-          {:error, _reason} = error -> error
-        end
-
-      result ->
-        result
+    case errors do
+      [] -> {:ok, Enum.reverse(targets)}
+      [_ | _] -> {:error, Enum.reverse(errors)}
     end
   end
 
-  # A buffer that is missing or exits during the edit counts as closed, so the
-  # caller falls back to the project view exactly once.
-  @spec apply_edits_to_open_buffer(
-          WorkspaceEdit.Document.t(),
-          target(),
-          pid(),
-          Minga.LSP.PositionEncoding.encoding()
-        ) :: :ok | {:error, String.t()} | :closed
-  defp apply_edits_to_open_buffer(document, target, client, encoding) do
-    case open_buffer(target) do
-      {:ok, pid} ->
-        %TextSnapshot{content: content, version: revision} = text = Buffer.text_snapshot(pid)
+  @spec containment_error(PublicationTarget.error()) :: String.t()
+  defp containment_error(:outside_project_root), do: "outside the project root"
+  defp containment_error(:invalid_path), do: "not a file path inside the project"
+  defp containment_error(reason), do: "could not resolve the path: #{inspect(reason)}"
 
-        with :ok <- validate_version(document, client, pid, text),
-             {:ok, _revision} <-
-               BufferEdit.apply(
-                 pid,
-                 {content, revision},
-                 document.edits,
-                 encoding,
-                 target.edit_source
-               ) do
-          :ok
+  @spec plan(
+          target(),
+          Client.workspace_baselines(),
+          closed_files(),
+          PositionEncoding.encoding(),
+          Context.t()
+        ) :: planned()
+  defp plan(
+         {%Document{edits: [], version: nil}, {shown, _path}},
+         _client,
+         _closed,
+         _encoding,
+         _context
+       ),
+       do: {shown, :unchanged}
+
+  defp plan({document, {shown, path}}, observed, closed, encoding, context) do
+    plan =
+      with {:ok, old, owner, stamp} <- baseline(document, path, observed, closed),
+           {:ok, replacements} <- TextEdit.replacements(old, document.edits, encoding) do
+        if replacements == [] do
+          :unchanged
         else
-          {:error, :read_only} -> {:error, "buffer is read-only"}
-          {:error, reason} -> {:error, inspect(reason)}
+          expected =
+            FileMutation.revision(
+              old,
+              nil,
+              {:project_view, Path.join(context.project_root, shown)}
+            )
+
+          {:write, {document.path, path, owner, stamp}, expected, replacements}
         end
+      end
 
-      :not_found ->
-        :closed
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
+    {shown, plan}
   catch
-    :exit, _reason -> :closed
+    :exit, reason -> {shown, {:error, {:buffer_unavailable, reason}}}
   end
 
-  @spec write_view(view_write()) :: :ok | {:error, String.t()}
-  defp write_view(%{view: view, path: path, expected: expected} = write) do
-    case ProjectView.conditional_mutate(view, path, expected, {:replace, write.new_content}) do
-      {:ok, _receipt} -> :ok
-      {:error, :stale_revision} -> {:error, stale_message(write.baseline)}
-      {:error, reason} -> {:error, "could not write: #{inspect(reason)}"}
+  @spec baseline(Document.t(), String.t(), Client.workspace_baselines(), closed_files()) ::
+          {:ok, binary(), pid() | nil, PublicationTarget.stamp()} | {:error, term()}
+  defp baseline(%Document{uri: uri, version: nil}, path, _observed, closed)
+       when is_map_key(closed, uri) do
+    {stamp, bytes} = Map.fetch!(closed, uri)
+
+    with :not_found <- Buffer.pid_for_file(path),
+         {:ok, ^stamp, ^bytes} <- read_stable_file(path) do
+      {:ok, bytes, nil, stamp}
+    else
+      _changed -> {:error, "the unopened file changed during recomputation"}
     end
-  rescue
-    error -> {:error, Exception.message(error)}
-  catch
-    :exit, reason -> {:error, "project view unavailable: #{inspect(reason)}"}
   end
 
-  @spec file_line(WorkspaceEdit.Document.t(), String.t()) :: String.t()
-  defp file_line(document, reason), do: "  #{Path.basename(document.path)}: #{reason}"
+  defp baseline(document, path, observed, _closed) do
+    case {Buffer.editable_file_owner(path), Map.get(observed, document.uri)} do
+      {{:ok, buffer}, %OpenDocument{buffer: buffer} = server_doc} ->
+        %TextSnapshot{} = text = Buffer.text_snapshot(buffer)
+        wire_version = document.version || server_doc.version
 
-  @spec stale_message(baseline()) :: String.t()
-  defp stale_message({:disk, _path}),
-    do: "the agent's view of this file differs from the disk content the language server used"
+        with :ok <-
+               OpenDocument.validate(
+                 server_doc,
+                 wire_version,
+                 buffer,
+                 text.version,
+                 text.sequence
+               ),
+             {:ok, stamp} <- PublicationTarget.file_stamp(path),
+             do: {:ok, text.content, buffer, stamp}
 
-  defp stale_message({:live_buffer, _content}),
-    do:
-      "the agent's staged copy of this open file differs from the buffer content the language server used"
+      {{:error, :ambiguous_file_owner} = error, _} ->
+        error
 
-  @spec file_error(File.posix()) :: String.t()
-  defp file_error(reason), do: reason |> :file.format_error() |> IO.chardata_to_string()
+      {:not_found, _} when is_integer(document.version) ->
+        {:error, "cannot verify document version for a closed file"}
 
-  # The server's version must name the text read here, by its revision and change sequence together.
-  @spec validate_version(WorkspaceEdit.Document.t(), pid(), pid(), TextSnapshot.t()) ::
-          :ok | {:error, atom()}
-  defp validate_version(%WorkspaceEdit.Document{version: nil}, _client, _pid, _text), do: :ok
-
-  defp validate_version(document, client, pid, %TextSnapshot{} = text) do
-    Client.validate_document_version(
-      client,
-      document.uri,
-      document.version,
-      pid,
-      text.version,
-      text.sequence
-    )
+      _unobserved ->
+        {:error, "cannot verify the text the language server observed"}
+    end
   end
+
+  @spec apply_in_order([planned()], Context.t()) :: result()
+  defp apply_in_order(
+         planned,
+         %Context{router_context: %{project_view: %ProjectView{}}} = context
+       ) do
+    progress = %{written: [], unwritten: [], unconfirmed: [], edits: 0, errors: [], waits: []}
+
+    case plan_edit(context, planned) do
+      :ok ->
+        write_files(planned, context, progress)
+
+      {:error, :stale_invocation} ->
+        stopped_result(planned, progress, "No file write started before the task stopped.")
+    end
+  end
+
+  defp apply_in_order(_planned, %Context{}),
+    do: %{
+      written: [],
+      unwritten: [],
+      unconfirmed: [],
+      edits: 0,
+      waits: [],
+      errors: ["  no editable project view"]
+    }
+
+  @spec plan_edit(Context.t(), [planned()]) :: :ok | {:error, :stale_invocation}
+  defp plan_edit(%Context{session_invocation: {session, invocation}}, planned) do
+    paths = for {path, plan} <- planned, plan != :unchanged, do: path
+    Session.plan_workspace_edit(session, invocation, paths)
+  end
+
+  defp plan_edit(%Context{}, _planned), do: :ok
+
+  @spec write_files([planned()], Context.t(), progress()) :: result()
+  defp write_files([], _context, progress), do: result(progress)
+
+  defp write_files([{shown, plan} | rest] = remaining, context, progress) do
+    case write_one(shown, plan, context, progress) do
+      :stopped ->
+        stopped_result(remaining, progress, "Stopped before writing #{shown}.")
+
+      {:continue, next} ->
+        write_files(rest, context, next)
+    end
+  end
+
+  @spec write_one(String.t(), plan(), Context.t(), progress()) ::
+          :stopped | {:continue, progress()}
+  defp write_one(_shown, :unchanged, _context, progress), do: {:continue, progress}
+
+  defp write_one(shown, {:error, reason}, _context, progress),
+    do: {:continue, failed(progress, shown, reason)}
+
+  defp write_one(shown, {:write, target, expected, replacements}, context, progress) do
+    opts = [{:planned_target, target} | Context.file_mutation_options(context, shown)]
+    path = Path.join(context.project_root, shown)
+
+    case ToolRouter.conditional_mutate(
+           context.router_context,
+           path,
+           expected,
+           {:replace_ranges, replacements},
+           opts
+         ) do
+      {:ok, %Receipt{before: bytes, after: bytes}} ->
+        {:continue, progress}
+
+      {:ok, %Receipt{} = receipt} ->
+        waits =
+          if receipt.waited?,
+            do: ["Waited for the user to save #{shown}, then made the edit." | progress.waits],
+            else: progress.waits
+
+        {:continue,
+         %{
+           progress
+           | written: [shown | progress.written],
+             edits: progress.edits + length(replacements),
+             waits: waits
+         }}
+
+      {:error, reason} when reason in [:stopped, :stopped_while_waiting, :stale_invocation] ->
+        :stopped
+
+      {:error, reason} ->
+        {:continue, failed(progress, shown, reason)}
+    end
+  end
+
+  @spec failed(progress(), String.t(), term()) :: progress()
+  defp failed(progress, shown, :write_outcome_unconfirmed) do
+    %{
+      progress
+      | unconfirmed: [shown | progress.unconfirmed],
+        errors: [line(shown, "write outcome could not be confirmed") | progress.errors]
+    }
+  end
+
+  defp failed(progress, shown, reason) do
+    %{
+      progress
+      | unwritten: [shown | progress.unwritten],
+        errors: [line(shown, format_error(reason)) | progress.errors]
+    }
+  end
+
+  @spec format_error(term()) :: String.t()
+  defp format_error(reason) do
+    case reason do
+      :stale_revision ->
+        "content no longer matches the language server's edit"
+
+      :write_target_changed ->
+        "the file no longer matches the language server's planned destination"
+
+      :ambiguous_file_owner ->
+        "is open in more than one buffer. Close the duplicate buffer and retry."
+
+      :read_only ->
+        "buffer is read-only"
+
+      :changed_while_waiting ->
+        "changed while you waited for the user to save it, so your edit was not made. Read the file again before editing it."
+
+      :recovered_unsaved_text ->
+        "has recovered unsaved text the user has not restored or discarded. Your edit was not made. Ask the user to restore or discard it with SPC q u."
+
+      :buffer_stopped ->
+        "was closed while you waited for the user to save it, so your edit was not made. Read the file again before editing it."
+
+      reason when is_binary(reason) ->
+        reason
+
+      reason ->
+        inspect(reason)
+    end
+  end
+
+  @spec stopped_result([planned()], progress(), String.t()) :: result()
+  defp stopped_result(remaining, progress, reason) do
+    unwritten =
+      Enum.reduce(remaining, progress.unwritten, fn
+        {_shown, :unchanged}, paths -> paths
+        {shown, _plan}, paths -> [shown | paths]
+      end)
+
+    result(%{progress | unwritten: unwritten, errors: ["  " <> reason | progress.errors]})
+  end
+
+  @spec result(progress()) :: result()
+  defp result(progress) do
+    %{
+      written: Enum.reverse(progress.written),
+      unwritten: Enum.reverse(progress.unwritten),
+      unconfirmed: Enum.reverse(progress.unconfirmed),
+      edits: progress.edits,
+      errors: Enum.reverse(progress.errors),
+      waits: Enum.reverse(progress.waits)
+    }
+  end
+
+  @doc "Reports which files reached disk and why the others did not."
+  @spec file_report(result()) :: [String.t()]
+  def file_report(result) do
+    written = "  Written: " <> paths(result.written)
+    unwritten = "  Not written: " <> paths(result.unwritten)
+
+    case result.unconfirmed do
+      [] -> result.errors ++ [written, unwritten]
+      files -> result.errors ++ [written, unwritten, "  Unconfirmed files: " <> paths(files)]
+    end
+  end
+
+  @spec paths([String.t()]) :: String.t()
+  defp paths([]), do: "none"
+  defp paths(paths), do: Enum.join(paths, ", ")
+
+  @spec line(String.t(), String.t()) :: String.t()
+  defp line(path, error), do: "  #{path}: #{error}"
 end

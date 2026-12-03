@@ -63,9 +63,10 @@ defmodule MingaAgent.ProjectView.Direct do
            PublicationTarget.read_path(view.project_root, relative_path, @file_system) do
       source_id = source_id(view, relative_path)
 
-      case Buffer.pid_for_file(source_id) do
+      case Buffer.editable_file_owner(source_id) do
         {:ok, buffer} -> {:ok, Source.buffer(source_id, buffer)}
         :not_found -> {:ok, Source.disk(source_id, real_path)}
+        {:error, :ambiguous_file_owner} = error -> error
       end
     end
   end
@@ -80,11 +81,31 @@ defmodule MingaAgent.ProjectView.Direct do
         ) :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
   def conditional_mutate(%ProjectView{} = view, relative_path, expected, operation, opts) do
     source_id = source_id(view, relative_path)
+    planned = Keyword.get(opts, :planned_target)
 
-    with :ok <- contained(view, relative_path, operation),
+    with {:ok, target} <- destination(view, relative_path, operation),
+         :ok <- validate_planned_path(view, target, planned),
+         :ok <- validate_planned_stamp(planned, :admit),
          {:ok, buffer} <- acquire_buffer(view, source_id, operation, opts),
+         :ok <- validate_planned_owner(buffer, planned),
+         checked =
+           {target,
+            fn path, phase ->
+              with :ok <- validate_edit_owner(source_id, buffer),
+                   {:ok, current} <-
+                     checked_destination(view, relative_path, operation, source_id, path),
+                   :ok <- validate_planned_path(view, current, planned),
+                   :ok <- validate_planned_stamp(planned, phase),
+                   do: {:ok, current}
+            end},
          {:ok, receipt} <-
-           mutate_buffer(buffer, {expected, operation}, {:project_view, source_id}, view, opts) do
+           mutate_buffer(
+             buffer,
+             {expected, operation},
+             {:project_view, source_id},
+             view,
+             Keyword.put(opts, :target, checked)
+           ) do
       track_mutation(view, relative_path, operation)
       {:ok, receipt}
     end
@@ -213,16 +234,94 @@ defmodule MingaAgent.ProjectView.Direct do
 
   # A deletion unlinks the named entry, so an in-project symlink is removed rather than its target; every other
   # operation writes the file the path resolves to. Either way the path must stay inside the project.
-  @spec contained(ProjectView.t(), String.t(), FileMutation.operation()) :: :ok | {:error, term()}
-  defp contained(view, relative_path, :delete),
-    do: ok(PublicationTarget.remove_path(view.project_root, relative_path, @file_system))
+  @spec destination(ProjectView.t(), String.t(), FileMutation.operation()) ::
+          {:ok, FileMutation.destination()} | {:error, term()}
+  defp destination(view, relative_path, :delete) do
+    with {:ok, entry} <-
+           PublicationTarget.remove_path(view.project_root, relative_path, @file_system),
+         {:ok, backing} <-
+           PublicationTarget.read_path(view.project_root, relative_path, @file_system) do
+      {:ok, {entry, backing}}
+    end
+  end
 
-  defp contained(view, relative_path, _operation),
-    do: ok(PublicationTarget.write_path(view.project_root, relative_path, @file_system))
+  defp destination(view, relative_path, _operation) do
+    with {:ok, path} <-
+           PublicationTarget.write_path(view.project_root, relative_path, @file_system),
+         do: {:ok, {path, path}}
+  end
 
-  @spec ok({:ok, term()} | {:error, term()}) :: :ok | {:error, term()}
-  defp ok({:ok, _value}), do: :ok
-  defp ok({:error, _reason} = error), do: error
+  @spec checked_destination(
+          ProjectView.t(),
+          String.t(),
+          FileMutation.operation(),
+          String.t(),
+          String.t()
+        ) ::
+          {:ok, FileMutation.destination()} | {:error, term()}
+  defp checked_destination(view, relative_path, operation, source_id, source_id),
+    do: destination(view, relative_path, operation)
+
+  defp checked_destination(view, relative_path, operation, _source_id, buffer_path) do
+    with {:ok, {_, backing} = target} <- destination(view, relative_path, operation),
+         {:ok, {_, ^backing}} <-
+           PublicationTarget.relative_path(view.project_root, buffer_path, @file_system) do
+      {:ok, target}
+    else
+      _ -> {:error, :write_target_changed}
+    end
+  end
+
+  @spec validate_edit_owner(String.t(), pid()) ::
+          :ok | {:error, :ambiguous_file_owner | :write_target_changed}
+  defp validate_edit_owner(path, buffer) do
+    case Buffer.editable_file_owner(path) do
+      {:ok, ^buffer} -> :ok
+      {:error, :ambiguous_file_owner} = error -> error
+      _owner_changed -> {:error, :write_target_changed}
+    end
+  end
+
+  @spec validate_planned_path(
+          ProjectView.t(),
+          FileMutation.destination(),
+          ProjectView.Backend.planned_target() | nil
+        ) ::
+          :ok | {:error, :write_target_changed}
+  defp validate_planned_path(_view, _target, nil), do: :ok
+
+  defp validate_planned_path(_view, {path, path}, {path, path, _owner, _stamp}), do: :ok
+
+  defp validate_planned_path(view, {resolved, resolved}, {requested, resolved, _owner, _stamp}) do
+    case PublicationTarget.relative_path(view.project_root, requested, @file_system) do
+      {:ok, {_, ^resolved}} -> :ok
+      _ -> {:error, :write_target_changed}
+    end
+  end
+
+  defp validate_planned_path(_view, _target, _planned), do: {:error, :write_target_changed}
+
+  @spec validate_planned_owner(pid(), ProjectView.Backend.planned_target() | nil) ::
+          :ok | {:error, :write_target_changed}
+  defp validate_planned_owner(_buffer, nil), do: :ok
+  defp validate_planned_owner(_buffer, {_requested, _resolved, nil, _stamp}), do: :ok
+  defp validate_planned_owner(buffer, {_requested, _resolved, buffer, _stamp}), do: :ok
+  defp validate_planned_owner(_buffer, _planned), do: {:error, :write_target_changed}
+
+  @spec validate_planned_stamp(
+          ProjectView.Backend.planned_target() | nil,
+          FileMutation.target_phase()
+        ) ::
+          :ok | {:error, :write_target_changed}
+  # The plan's entry must be unchanged when admitted. After parking, a user's save may replace that
+  # entry's inode; the buffer rechecks the destination path and the operation's exact text instead.
+  defp validate_planned_stamp({_requested, resolved, _owner, stamp}, :admit) do
+    if PublicationTarget.file_stamp(resolved) == {:ok, stamp},
+      do: :ok,
+      else: {:error, :write_target_changed}
+  end
+
+  defp validate_planned_stamp(_planned, _phase), do: :ok
 
   @spec acquire_buffer(
           ProjectView.t(),
@@ -257,7 +356,7 @@ defmodule MingaAgent.ProjectView.Direct do
           {FileMutation.expectation(), FileMutation.operation()},
           FileMutation.identity(),
           ProjectView.t(),
-          [ProjectView.Backend.mutate_opt()]
+          keyword()
         ) :: {:ok, FileMutation.Receipt.t()} | {:error, term()}
   defp mutate_buffer(buffer, {expected, operation}, identity, view, opts) do
     Buffer.conditional_mutate(
@@ -266,7 +365,7 @@ defmodule MingaAgent.ProjectView.Direct do
       operation,
       identity,
       view.edit_source,
-      Keyword.take(opts, [:on_wait])
+      Keyword.take(opts, [:on_wait, :admission, :target])
     )
   catch
     :exit, reason -> {:error, {:buffer_unavailable, reason}}

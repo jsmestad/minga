@@ -8,7 +8,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
   """
 
   alias MingaAgent.ProjectView
-  alias MingaAgent.StagedDraftKeeper
   alias MingaEditor.Shell.Identity
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.StateStash
@@ -18,24 +17,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.Workspace.Persistence
-
-  @doc "Releases backend-owned resources for a workspace ProjectView."
-  @spec close_project_view(Workspace.t()) :: :ok | {:error, term()}
-  def close_project_view(%Workspace{
-        payload: %WorkspaceAgent{project_view: %ProjectView{} = project_view}
-      }),
-      do: ProjectView.close(project_view)
-
-  def close_project_view(%Workspace{}), do: :ok
-
-  @doc "Returns whether a workspace ProjectView backend is still available."
-  @spec project_view_active?(Workspace.t()) :: boolean()
-  def project_view_active?(%Workspace{
-        payload: %WorkspaceAgent{project_view: %ProjectView{} = project_view}
-      }),
-      do: ProjectView.active?(project_view)
-
-  def project_view_active?(%Workspace{}), do: false
 
   @doc "Persists durable workspace changes between two Editor root values."
   @spec persist_changes(EditorState.t(), EditorState.t()) :: EditorState.t()
@@ -65,11 +46,11 @@ defmodule MingaEditor.WorkspaceWorkflow do
     Enum.each(current.workspaces, fn workspace ->
       previous_workspace = Map.get(previous_by_id, workspace.id)
       persist_workspace_if_changed(previous_workspace, workspace)
-      track_staged_view_if_changed(previous_workspace, workspace)
     end)
 
     Enum.each(previous.workspaces, fn workspace ->
       if not Map.has_key?(current_by_id, workspace.id) do
+        close_project_view(workspace)
         _result = Persistence.delete(workspace.id, workspace.project_root)
       end
     end)
@@ -145,23 +126,13 @@ defmodule MingaEditor.WorkspaceWorkflow do
     :ok
   end
 
-  # A workspace's staging area is handed to the staged draft keeper when it
-  # appears, so its edits stay reachable after an Editor restart and durable
-  # across a full restart.
-  @spec track_staged_view_if_changed(Workspace.t() | nil, Workspace.t()) :: :ok
-  defp track_staged_view_if_changed(previous, %Workspace{} = current) do
-    case {staged_view(previous), staged_view(current)} do
-      {_previous, nil} -> :ok
-      {%ProjectView{id: id}, %ProjectView{id: id}} -> :ok
-      {_previous, %ProjectView{} = view} -> StagedDraftKeeper.persist(view, current.id)
-    end
-  end
+  @spec close_project_view(Workspace.t()) :: :ok | {:error, term()}
+  defp close_project_view(%Workspace{
+         payload: %WorkspaceAgent{project_view: %ProjectView{} = view}
+       }),
+       do: ProjectView.close(view)
 
-  @spec staged_view(Workspace.t() | nil) :: ProjectView.t() | nil
-  defp staged_view(%Workspace{payload: %WorkspaceAgent{project_view: %ProjectView{} = view}}),
-    do: view
-
-  defp staged_view(_workspace), do: nil
+  defp close_project_view(%Workspace{}), do: :ok
 
   @spec traditional_tab_bars(EditorState.t()) :: %{Identity.t() => TabBar.t() | nil}
   defp traditional_tab_bars(%EditorState{shell_runtime: %Runtime{} = runtime}) do

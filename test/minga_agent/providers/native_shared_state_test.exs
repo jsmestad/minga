@@ -34,8 +34,8 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
   end
 
   describe "send_prompt with tool calls" do
-    test "tracks an atomic edit batch as a file change through fork routing for an open buffer" do
-      dir = Minga.Test.TempDir.create!()
+    test "tracks an atomic live buffer edit as a file change without exposing raw bytes" do
+      {:ok, dir} = Minga.Project.Root.canonical_path(Minga.Test.TempDir.create!())
       path = Path.join(dir, "patch-me.txt")
       File.write!(path, "one\ntwo\n")
       buffer = start_supervised!({BufferProcess, file_path: path})
@@ -117,8 +117,11 @@ defmodule MingaAgent.Providers.NativeSharedStateTest do
       assert outbound_text =~ "advised:"
       refute outbound_text =~ "two"
       refute outbound_text =~ "TWO"
-      assert BufferProcess.content(buffer) == "one\ntwo\n"
-      assert File.read!(path) == "one\ntwo\n"
+      assert BufferProcess.content(buffer) == "one\nTWO\n"
+      assert File.read!(path) == "one\nTWO\n"
+
+      assert [{{:minga, "test-task", "tc_edit_file"}, _regions}] =
+               BufferProcess.minga_changes(buffer, "test-task")
     end
   end
 end

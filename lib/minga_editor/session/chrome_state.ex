@@ -13,7 +13,6 @@ defmodule MingaEditor.Session.ChromeState do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Workspace
-  alias MingaEditor.State.WorkspaceReview
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Agent, as: TabAgent
@@ -75,8 +74,8 @@ defmodule MingaEditor.Session.ChromeState do
       active_tab_id: active_tab_id(tb),
       background_count: background_count(workspaces, active_workspace_id),
       attention_count: attention_count(workspaces),
-      draft_count: total_draft_count(workspaces),
-      conflict_count: total_conflict_count(workspaces)
+      draft_count: 0,
+      conflict_count: 0
     }
   end
 
@@ -148,8 +147,6 @@ defmodule MingaEditor.Session.ChromeState do
       status: :idle,
       attention?: Enum.any?(manual_tabs, &tab_attention?/1),
       tab_count: Enum.count(manual_tabs),
-      draft_count: workspace_draft_count(manual_workspace),
-      conflict_count: workspace_conflict_count(manual_workspace),
       running_background_count: 0,
       closeable?: false
     )
@@ -246,34 +243,10 @@ defmodule MingaEditor.Session.ChromeState do
       status: status,
       attention?: Enum.any?(tabs, &tab_attention?/1),
       tab_count: Enum.count(tabs),
-      draft_count: workspace_draft_count(group),
-      conflict_count: workspace_conflict_count(group),
       running_background_count: running_background_count(status),
       closeable?: true
     )
   end
-
-  @spec total_draft_count([WorkspaceSummary.t()]) :: non_neg_integer()
-  defp total_draft_count(workspaces) do
-    Enum.reduce(workspaces, 0, &(&1.draft_count + &2))
-  end
-
-  @spec total_conflict_count([WorkspaceSummary.t()]) :: non_neg_integer()
-  defp total_conflict_count(workspaces) do
-    Enum.reduce(workspaces, 0, &(&1.conflict_count + &2))
-  end
-
-  @spec workspace_draft_count(Workspace.t() | nil) :: non_neg_integer()
-  defp workspace_draft_count(%Workspace{review: %WorkspaceReview{} = review}),
-    do: WorkspaceReview.draft_count(review)
-
-  defp workspace_draft_count(_workspace), do: 0
-
-  @spec workspace_conflict_count(Workspace.t() | nil) :: non_neg_integer()
-  defp workspace_conflict_count(%Workspace{review: %WorkspaceReview{} = review}),
-    do: WorkspaceReview.conflict_count(review)
-
-  defp workspace_conflict_count(_workspace), do: 0
 
   @spec running_background_count(WorkspaceStatus.t()) :: non_neg_integer()
   defp running_background_count(status) when status in [:thinking, :tool_executing], do: 1

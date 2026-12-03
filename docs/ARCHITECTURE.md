@@ -236,7 +236,6 @@ graph TD
     BUFSUP --> B3["Buffer: schema.ex"]
     BUFSUP --> GB1["Git.Buffer: main.ex"]
     BUFSUP --> GB2["Git.Buffer: router.ex"]
-    BUFSUP --> BF1["Buffer.Fork: main.ex<br/><i>(agent session A)</i>"]
 
     style BUFSUP fill:#1a5276,stroke:#154360,color:#fff
     style B1 fill:#2471a3,stroke:#1a5276,color:#fff
@@ -244,10 +243,9 @@ graph TD
     style B3 fill:#2471a3,stroke:#1a5276,color:#fff
     style GB1 fill:#2471a3,stroke:#1a5276,color:#fff
     style GB2 fill:#2471a3,stroke:#1a5276,color:#fff
-    style BF1 fill:#2471a3,stroke:#1a5276,color:#fff,stroke-dasharray: 5 5
 ```
 
-> **Note:** `Buffer.Fork` processes (dashed border) are created on demand when an agent session reads or edits an open file. The fork holds an independent copy; the user keeps editing the parent. On session completion, the parent owner merges and installs changes in one callback. See [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md#atomic-file-edits) for revision checks and deletion publication.
+Minga's file tools use the same buffer owner as the editor. The owner checks the [live file revision](BUFFER-AWARE-AGENTS.md#how-a-write-stays-safe), waits for the user to save if needed, and records the attribution of a successful write.
 
 ### Services tier
 
@@ -977,7 +975,7 @@ An editor that loses your last hour of typing to a crash or a dead battery is no
 
 **Who writes.** Every local file buffer in a VM that runs an interactive editor (`Minga.Session.buffer_swap_dir/0`), including a new buffer that gets its file name later with `:w name`. A headless editor, a benchmark, a storyboard run and a gateway-only runtime write no swap files, because nothing would recover them and a later real session would "recover" text that no user typed.
 
-**Who owns a swap file.** Recovery leaves a swap alone while the run that wrote it is alive, so it must know which run that is. A process id does not say: after a reboot the editor, or any other program, gets the id of a run that crashed. Each swap file records a `Minga.Session.Instance`: the process id and the start time the OS reports for that process, the same identity staged drafts use. A swap with this VM's process id is this run's only when it also carries this run's start time. A swap with another process id is owned only when the OS reports a running process with that id and exactly that start time, and a zombie process owns nothing. Everything else is the text of a run that is gone, and is recovered (`Minga.Session.Swap.owner_alive?/2`).
+**Who owns a swap file.** Recovery leaves a swap alone while the run that wrote it is alive. Each swap file records a `Minga.Session.Instance`: the process id and the start time the OS reports for that process. Another running process owns the record only if both match, and a zombie process owns nothing. Everything else is the text of a run that is gone, and is eligible for recovery (`Minga.Session.Swap.owner_alive?/2`).
 
 **When a swap file leaves the disk.** A swap file is the only copy of its text, so it is removed in these cases and no others:
 
@@ -1083,7 +1081,7 @@ In a traditional editor, these workloads fight for the same event loop as your t
 
 Minga's architecture was *designed* for exactly this kind of workload:
 
-- **Each agent session runs as its own supervised process tree.** ✅ Agents are isolated from your buffers, from each other, and from the editor core. They communicate through the same message-passing interface the editor itself uses.
+- **Each agent session runs as its own supervised process tree.** Agent processes are separate from buffers, other sessions and the editor core. Local sessions in the same project share its real files.
 
 - **The BEAM's preemptive scheduler prevents CPU starvation across processes.** ✅ The scheduler guarantees every process gets CPU time. But the Editor is a single mailbox: a synchronous call or long-running callback inside it delays every later key and frame until it returns. The Watchdog's stall sampler reports these waits at runtime.
 
@@ -1091,11 +1089,11 @@ Minga's architecture was *designed* for exactly this kind of workload:
 
 - **Concurrent agents are free.** ✅ Want to run a code review agent on one buffer while a refactoring agent works on another? Those are just processes. The BEAM was built to run millions of them. There's no thread pool to tune, no async runtime to configure, no event loop to worry about blocking.
 
-- **Buffer access routes through message passing.** Agent file tools use `MingaAgent.ToolRouter` to select the actual buffer, fork, or changeset, including unsaved content. One conditional mutation validates the complete source revision and commits the complete file change in the owner's serialized callback. Failed batches do not advance content, version, or undo history. There is no unchecked filesystem mutation fallback.
+- **Each file has one write owner.** The editor and native provider use `MingaAgent.ProjectView.direct/1`. Reads see unsaved buffer text when available. After approval, the buffer checks the revision, parks the request while user edits are unsaved, and atomically writes the file and its attributed edit. This works even without an open window; the turn takes a lease on the buffer it writes.
 
-- **Buffer forking for concurrent agents.** Each session's `BufferForkStore` creates an independent view of an open document. The parent buffer owner calculates and installs a three-way merge in one transition. Conflicts retain the draft. A fork tombstone represents deletion without discarding the open parent buffer's bytes.
+- **Commands see the project on disk.** Shell commands, builds and tests share the project's working tree and its build directories. The command runner takes the project root separately from its working directory, which can be a subdirectory. A multi-file tool writes one buffer at a time and reports partial completion rather than rolling back earlier files.
 
-- **Filesystem-level isolation via changesets.** Native sessions create an owned overlay even without an Editor process. Shell commands see the same session view. Publication reconciles each file with its original disk baseline and preserves conflicting human changes. It does not claim a portable filesystem compare-and-swap against arbitrary external writers or a cross-file transaction.
+- **Review tracks authorship.** A per-file checkpoint persists unreviewed changes and the project's derived review index includes unopened files. Keep updates the record without writing the file; Reject writes the result of removing Minga's edit while preserving the user's work. Quitting does not gate or discard these live writes.
 
 Most editors are trying to retrofit agent support onto architectures that assumed a single human operator making sequential edits. Minga's process model treats "external thing wants to modify a buffer" as a first-class operation, because that's literally how the editor itself works internally. See [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md) for the design rationale and prior art analysis.
 
@@ -1150,7 +1148,7 @@ Reach checks runtime effects separately from dependency direction. Its `.reach.e
 
 **Layer 0 (`lib/minga/`)** contains everything the editor needs to function as a runtime: buffer management, language detection, config system, events, LSP client, git operations, project management, and the parser protocol. These modules have zero knowledge of how information is presented to users.
 
-**Layer 1 (`lib/minga_agent/`)** contains the AI agent runtime: session management, tool registry and execution, the API gateway, and changeset/overlay support. Agent code depends on Layer 0 (it reads buffers, uses events, calls into the config system) but never imports from MingaEditor.
+**Layer 1 (`lib/minga_agent/`)** contains the AI agent runtime: session management, tool registry and execution, the API gateway, and the live project view. Agent code depends on Layer 0 (it reads buffers, uses events, calls into the config system) but never imports from MingaEditor.
 
 **Layer 2 (`lib/minga_editor/`)** contains the editor UI: the Editor GenServer, rendering pipeline, the Traditional shell, input handling, themes, and all presentation logic. This layer consumes everything from Layers 0 and 1.
 
@@ -1172,7 +1170,7 @@ Agent Level 2: bundled integrations, adapters, and agent presentation surfaces
 
 `MingaAgent.Tool.Output` and its nested modules are also Agent Level 0. They represent completeness, selected ranges, source revisions, retained references, and image attachments without reading files or contacting a store. Tool calls, events, hooks, and snapshots carry these same facts.
 
-**Agent Level 1** contains core runtime services and source-owned safety boundaries. These modules may depend on Level 0, but they must not depend on bundled packs or presentation modules. Current examples: `MingaAgent.Session`, `MingaAgent.SessionManager`, `MingaAgent.SessionMetadata`, `MingaAgent.SubagentContext`, `MingaAgent.Supervisor`, `MingaAgent.Runtime`, `MingaAgent.Config`, `MingaAgent.ContextArtifact`, `MingaAgent.Retry`, `MingaAgent.ProviderRegistry`, `MingaAgent.InferenceRouteRegistry`, `MingaAgent.Providers.Native.InferenceRouteStream`, `MingaAgent.Providers.Native.InferenceRouteRequest`, `MingaAgent.Providers.Native.InferenceRouteResponse`, `MingaAgent.ProviderResolver`, `MingaAgent.Tool.BundledSources`, `MingaAgent.Tool.Context`, `MingaAgent.Tool.Registry`, `MingaAgent.Tool.Executor`, `MingaAgent.ToolRouter`, `MingaAgent.ProjectView`, `MingaAgent.Changeset`, `MingaAgent.Credentials`, `MingaAgent.Hooks.Dispatcher`, `MingaAgent.Hooks.Registry`, `MingaAgent.MCP.Registry`, `MingaAgent.MCP.ServerRegistry`, `MingaAgent.Skills.Registry`, `MingaAgent.EventLog`, `MingaAgent.StagedDraftKeeper`, `MingaAgent.Gateway.*`, `MingaAgent.RemoteAPI`, `Minga.Extension.CodeLease`, and the extension-facing runtime facade `Minga.Extension.AgentAPI`.
+**Agent Level 1** contains core runtime services and source-owned safety boundaries. These modules may depend on Level 0, but they must not depend on bundled packs or presentation modules. Current examples: `MingaAgent.Session`, `MingaAgent.SessionManager`, `MingaAgent.SessionMetadata`, `MingaAgent.SubagentContext`, `MingaAgent.Supervisor`, `MingaAgent.Runtime`, `MingaAgent.Config`, `MingaAgent.ContextArtifact`, `MingaAgent.Retry`, `MingaAgent.ProviderRegistry`, `MingaAgent.InferenceRouteRegistry`, `MingaAgent.Providers.Native.InferenceRouteStream`, `MingaAgent.Providers.Native.InferenceRouteRequest`, `MingaAgent.Providers.Native.InferenceRouteResponse`, `MingaAgent.ProviderResolver`, `MingaAgent.Tool.BundledSources`, `MingaAgent.Tool.Context`, `MingaAgent.Tool.Registry`, `MingaAgent.Tool.Executor`, `MingaAgent.ToolRouter`, `MingaAgent.ProjectView`, `MingaAgent.Credentials`, `MingaAgent.Hooks.Dispatcher`, `MingaAgent.Hooks.Registry`, `MingaAgent.MCP.Registry`, `MingaAgent.MCP.ServerRegistry`, `MingaAgent.Skills.Registry`, `MingaAgent.EventLog`, `MingaAgent.Gateway.*`, `MingaAgent.RemoteAPI`, `Minga.Extension.CodeLease`, and the extension-facing runtime facade `Minga.Extension.AgentAPI`.
 
 Retained output has a separate `MingaAgent.ArtifactSupervisor` subtree with a `:rest_for_one` strategy: the durable `ArtifactQuota` owner starts before the unique record registry and the dynamic store supervisor. `ArtifactStores` opens one `ArtifactStore` per durable session record on demand. Each store owns its private blobs, indexes, integrity proofs, delivery records, and pins; quota admission precedes storage growth. Session or store process exit is not data expiry. See [Session recovery](SESSION-RECOVERY.md) for retention, explicit deletion, and recovery failure semantics.
 

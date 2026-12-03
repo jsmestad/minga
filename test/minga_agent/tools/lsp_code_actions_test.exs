@@ -43,7 +43,7 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
       attach_clients(buffer, [client])
 
       assert {:error, result} =
-               LspCodeActions.execute(direct_context(tmp_dir), path, 0, apply: 1)
+               LspCodeActions.execute(context(tmp_dir), path, 0, apply: 1)
 
       assert result =~ "Failed to apply"
       assert result =~ "buffer is read-only"
@@ -70,31 +70,104 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
       attach_clients(buffer, [client])
 
       assert {:error, result} =
-               LspCodeActions.execute(direct_context(tmp_dir), path, 0, apply: 1)
+               LspCodeActions.execute(context(tmp_dir), path, 0, apply: 1)
 
       assert result =~ "buffer is read-only"
       refute_receive {:lsp_request, "workspace/executeCommand"}
     end
 
     @tag :tmp_dir
-    test "stages a closed-file edit in the session's project view", %{tmp_dir: tmp_dir} do
+    test "an inline legacy edit replays against the unopened file and executes its command once",
+         %{
+           tmp_dir: tmp_dir
+         } do
       source_path = Path.join(tmp_dir, "source.ex")
       target_path = Path.join(tmp_dir, "closed.ex")
       File.write!(source_path, "source\n")
       File.write!(target_path, "old_name\n")
 
       source = start_supervised!({BufferProcess, file_path: source_path, content: "source\n"})
-      action = %{"title" => "Replace name", "edit" => workspace_edit(target_path, "new_name")}
-      client = start_fake_client(%{"textDocument/codeAction" => {:ok, [action]}})
+
+      action = %{
+        "title" => "Replace name",
+        "edit" => workspace_edit(target_path, "discover_only"),
+        "command" => %{"command" => "fixture.once"}
+      }
+
+      fresh = %{action | "edit" => workspace_edit(target_path, "new_name")}
+
+      client =
+        start_fake_client(%{
+          "textDocument/codeAction" => {:sequence, [{:ok, [action]}, {:ok, [fresh]}]},
+          "workspace/executeCommand" => {:ok, nil}
+        })
+
       attach_clients(source, [client])
       context = context(tmp_dir)
 
       assert {:ok, result} = LspCodeActions.execute(context, source_path, 0, apply: 1)
       assert result =~ "1 edits across 1 files"
-      assert File.read!(target_path) == "old_name\n"
+      assert File.read!(target_path) == "new_name\n"
+      assert_received {:lsp_request, "workspace/executeCommand"}
+      refute_received {:lsp_request, "workspace/executeCommand"}
+    end
 
-      assert {:ok, "new_name\n"} =
-               ProjectView.read_file(context.router_context.project_view, "closed.ex")
+    @tag :tmp_dir
+    test "a duplicate replay offer makes no edit and dispatches no command", %{tmp_dir: root} do
+      source_path = Path.join(root, "source.ex")
+      target_path = Path.join(root, "target.ex")
+      File.write!(source_path, "source\n")
+      File.write!(target_path, "old_name\n")
+      buffer = start_supervised!({BufferProcess, file_path: source_path})
+
+      action = %{
+        "title" => "Duplicate",
+        "edit" => workspace_edit(target_path, "choice_1"),
+        "command" => %{"command" => "fixture.never"}
+      }
+
+      duplicate = %{action | "edit" => workspace_edit(target_path, "choice_2")}
+
+      client =
+        start_fake_client(%{
+          "textDocument/codeAction" => {:sequence, [{:ok, [action]}, {:ok, [action, duplicate]}]},
+          "workspace/executeCommand" => {:ok, nil}
+        })
+
+      attach_clients(buffer, [client])
+      assert {:error, message} = LspCodeActions.execute(context(root), source_path, 0, apply: 1)
+      assert message =~ "ambiguous"
+      assert message =~ "Rerun"
+      assert File.read!(target_path) == "old_name\n"
+      refute_received {:lsp_request, "workspace/executeCommand"}
+    end
+
+    @tag :tmp_dir
+    test "resolved actions recompute using a fresh offer rather than old opaque data", %{
+      tmp_dir: root
+    } do
+      source_path = Path.join(root, "source.ex")
+      target_path = Path.join(root, "target.ex")
+      File.write!(source_path, "source\n")
+      File.write!(target_path, "old_name\n")
+      buffer = start_supervised!({BufferProcess, file_path: source_path})
+      offer = %{"title" => "Resolve it", "data" => "first"}
+      fresh_offer = %{offer | "data" => "fresh"}
+      initial = Map.put(offer, "edit", workspace_edit(target_path, "discovery"))
+      resolved = Map.put(fresh_offer, "edit", workspace_edit(target_path, "new_name"))
+
+      client =
+        start_fake_client(%{
+          "textDocument/codeAction" =>
+            {:sequence, [{:ok, [offer]}, {:ok, [%{"title" => "Other"}, fresh_offer]}]},
+          "codeAction/resolve" =>
+            {:sequence,
+             [{:for_params, offer, {:ok, initial}}, {:for_params, fresh_offer, {:ok, resolved}}]}
+        })
+
+      attach_clients(buffer, [client])
+      assert {:ok, _result} = LspCodeActions.execute(context(root), source_path, 0, apply: 1)
+      assert File.read!(target_path) == "new_name\n"
     end
 
     @tag :tmp_dir
@@ -123,10 +196,8 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
       assert result =~ "Applied \"Replace and organize\": 1 edits across 1 files"
       assert result =~ "source.organizeImports"
       assert result =~ "command rejected"
-      assert Buffer.content(buffer) == "old_name\n"
-
-      assert {:ok, "new_name\n"} =
-               ProjectView.read_file(context.router_context.project_view, "command.ex")
+      assert Buffer.content(buffer) == "new_name\n"
+      assert File.read!(path) == "new_name\n"
     end
 
     @tag :tmp_dir
@@ -244,10 +315,8 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
       assert {:ok, "Applied \"Mixed edit\": 1 edits across 1 files"} =
                LspCodeActions.execute(context, source_path, 0, apply: 1)
 
-      assert Buffer.content(source) == "old_name\n"
-
-      assert {:ok, "new_name\n"} =
-               ProjectView.read_file(context.router_context.project_view, "mixed_source.ex")
+      assert Buffer.content(source) == "new_name\n"
+      assert File.read!(source_path) == "new_name\n"
 
       assert File.stat!(target_path) == before_stat
       assert File.read!(target_path) == "unchanged\n"
@@ -256,14 +325,6 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
 
   @spec context(String.t()) :: ToolContext.t()
   defp context(project_root) do
-    {:ok, view} = ProjectView.overlay(project_root)
-    on_exit(fn -> ProjectView.close(view) end)
-    ToolContext.new(project_root: project_root, project_view: view)
-  end
-
-  # A direct view does not stage, so open-buffer edits change the live buffer.
-  @spec direct_context(String.t()) :: ToolContext.t()
-  defp direct_context(project_root) do
     {:ok, view} = ProjectView.direct(project_root)
     on_exit(fn -> ProjectView.close(view) end)
     ToolContext.new(project_root: project_root, project_view: view)
@@ -351,14 +412,35 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
         fake_client_loop(responses, owner)
 
       {:"$gen_call", from,
-       {:validate_document_version, _uri, _wire_version, _buffer, _revision, _sequence}} ->
-        GenServer.reply(from, {:error, :version_mismatch})
+       {:request_document, uri, buffer, snapshot, method, _params, caller, ref, :workspace}} ->
+        observed = %{uri => Minga.LSP.Client.OpenDocument.open(uri, buffer, snapshot)}
+        GenServer.reply(from, {:ok, ref, observed})
+        send(owner, {:lsp_request, method})
+        {response, responses} = take_response(responses, method)
+        send(caller, {:lsp_response, ref, response})
         fake_client_loop(responses, owner)
 
-      {:"$gen_cast", {:async_request, method, _params, caller, ref}} ->
+      {:"$gen_cast", {:async_request, method, params, caller, ref}} ->
         send(owner, {:lsp_request, method})
-        send(caller, {:lsp_response, ref, Map.fetch!(responses, method)})
+        {response, responses} = take_response(responses, method)
+
+        response =
+          case response do
+            {:for_params, ^params, result} -> result
+            {:for_params, _expected, _result} -> {:error, :wrong_resolve_offer}
+            result -> result
+          end
+
+        send(caller, {:lsp_response, ref, response})
         fake_client_loop(responses, owner)
+    end
+  end
+
+  @spec take_response(map(), String.t()) :: {term(), map()}
+  defp take_response(responses, method) do
+    case Map.fetch!(responses, method) do
+      {:sequence, [next | rest]} -> {next, Map.put(responses, method, {:sequence, rest})}
+      response -> {response, responses}
     end
   end
 

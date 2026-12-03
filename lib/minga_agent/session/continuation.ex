@@ -1216,15 +1216,24 @@ defmodule MingaAgent.Session.Continuation do
     do: {:error, :stale_checkpoint}
 
   @doc """
-  Records that a running call's file edit was dropped while it waited for the user to save, so it was never made (ADR-0012, decisions 5 and 12).
+  Records the settled outcome of a running tool when stopped. Its receipt can show that part of the effect already happened.
 
   The call ends cancelled with `text` as its result, the result the model sees, instead of an indeterminate outcome.
   """
-  @spec stop_waiting_tool(t(), String.t(), String.t()) :: {:ok, t()} | {:error, term()}
+  @spec stop_waiting_tool(
+          t(),
+          String.t(),
+          String.t(),
+          :not_executed | :partially_executed | :indeterminate
+        ) ::
+          {:ok, t()} | {:error, term()}
+  def stop_waiting_tool(continuation, tool_call_id, text, status \\ :not_executed)
+
   def stop_waiting_tool(
         %__MODULE__{tool_checkpoint: %{} = checkpoint} = continuation,
         tool_call_id,
-        text
+        text,
+        status
       )
       when is_binary(tool_call_id) and is_binary(text) do
     with {:ok, {_, _, call} = selection} <- select_checkpoint_call(checkpoint, tool_call_id) do
@@ -1232,14 +1241,14 @@ defmodule MingaAgent.Session.Continuation do
         Context.tool_result_message(call.name, call.tool_call_id, text, %{
           tool_outcome: :cancelled,
           is_error: true,
-          minga_effect_status: :not_executed
+          minga_effect_status: status
         })
 
       complete_checkpoint_call(continuation, selection, tool_call_id, result)
     end
   end
 
-  def stop_waiting_tool(%__MODULE__{}, _tool_call_id, _text),
+  def stop_waiting_tool(%__MODULE__{}, _tool_call_id, _text, _status),
     do: {:error, :missing_tool_checkpoint}
 
   @spec cancel_checkpoint_call(t(), checkpoint_selection()) ::

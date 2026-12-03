@@ -8,7 +8,6 @@ defmodule MingaEditor.UI.Picker.AproposSourceTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.UI.Picker.AproposSource
   alias MingaEditor.UI.Picker.Context
-  alias MingaEditor.UI.Picker.EditPublicationSource
 
   defp build_context do
     buf = start_supervised!({BufferProcess, content: "", buffer_name: "test.txt"})
@@ -30,10 +29,5 @@ defmodule MingaEditor.UI.Picker.AproposSourceTest do
 
     groups = candidates |> Enum.map(& &1.group) |> Enum.dedup()
     assert groups == ["Commands", "Options"]
-  end
-
-  test "SPC a p offers publish and discard in one prompt" do
-    assert ["Publish", "Discard"] =
-             Enum.map(EditPublicationSource.candidates(build_context()), & &1.label)
   end
 end

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Get Started: Minga</title>
-  <meta name="description" content="Install Minga on macOS with Homebrew or on Linux from signed packages, open a project, connect a model, then review and publish your first agent edit.">
+  <meta name="description" content="Install Minga, open a project, connect a model, then approve and review your first live agent edit.">
   <link rel="canonical" href="https://mingacode.dev/getting-started">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#303446" media="(prefers-color-scheme: dark)">
@@ -13,17 +13,17 @@
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://mingacode.dev/getting-started">
   <meta property="og:title" content="Get Started: Minga">
-  <meta property="og:description" content="Install Minga on macOS with Homebrew or on Linux from signed packages, open a project, connect a model, then review and publish your first agent edit.">
+  <meta property="og:description" content="Install Minga, open a project, connect a model, then approve and review your first live agent edit.">
   <meta property="og:image" content="https://mingacode.dev/assets/og-minga.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Minga: Elixir code in a Minga window in Catppuccin Frappé, with marks in the margin that show which lines Minga changed">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Get Started: Minga">
-  <meta name="twitter:description" content="Install Minga on macOS with Homebrew or on Linux from signed packages, open a project, connect a model, then review and publish your first agent edit.">
+  <meta name="twitter:description" content="Install Minga, open a project, connect a model, then approve and review your first live agent edit.">
   <meta name="twitter:image" content="https://mingacode.dev/assets/og-minga.png">
   <meta name="twitter:image:alt" content="Minga: Elixir code in a Minga window in Catppuccin Frappé, with marks in the margin that show which lines Minga changed">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Get Started: Minga","description":"Install Minga on macOS with Homebrew or on Linux from signed packages, open a project, connect a model, then review and publish your first agent edit.","url":"https://mingacode.dev/getting-started","image":"https://mingacode.dev/assets/og-minga.png","author":{"@type":"Person","name":"Justin Smestad","url":"https://evalcode.com"},"publisher":{"@type":"Organization","name":"Minga","url":"https://mingacode.dev/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://mingacode.dev/"},{"@type":"ListItem","position":2,"name":"Get Started","item":"https://mingacode.dev/getting-started"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Get Started: Minga","description":"Install Minga, open a project, connect a model, then approve and review your first live agent edit.","url":"https://mingacode.dev/getting-started","image":"https://mingacode.dev/assets/og-minga.png","author":{"@type":"Person","name":"Justin Smestad","url":"https://evalcode.com"},"publisher":{"@type":"Organization","name":"Minga","url":"https://mingacode.dev/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://mingacode.dev/"},{"@type":"ListItem","position":2,"name":"Get Started","item":"https://mingacode.dev/getting-started"}]}]}</script>
   <link rel="icon" type="image/svg+xml" href="/assets/minga_dark-transparent.svg">
   <link rel="preload" href="/fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -68,8 +68,8 @@
     <header class="essay-hero start-hero">
       <div class="container">
         <p class="learn-breadcrumb">Start here</p>
-        <h1>Install Minga and publish your first reviewed edit</h1>
-        <p class="essay-subtitle">Install Minga, open a project, connect a model, then publish one small change that an agent wrote and you reviewed.</p>
+        <h1>Install Minga and review your first agent edit</h1>
+        <p class="essay-subtitle">Install Minga, open a project, connect a model, then approve one small change and review it in the file.</p>
         <p class="start-prereqs"><strong>You need</strong> an Apple Silicon Mac with Homebrew, or Arch, Omarchy, Ubuntu 24.04+, Debian 13+ or Fedora. You also need an API key from a model provider and a project folder to try it on.</p>
       </div>
     </header>
@@ -214,9 +214,9 @@ minga .</code></pre>
           <p>To sign in with a ChatGPT subscription instead of an API key, run <code>/login</code>. <a href="/docs/agent-model-selection.html">Choosing a model</a> covers a default model for new conversations and every provider.</p>
         </section>
 
-        <section class="essay-section" id="first-staged-edit">
+        <section class="essay-section" id="first-edit">
           <h2>4. Ask for a small change</h2>
-          <p>Ask for something you can check at a glance. Nothing in this step changes a file on disk. That happens only when you publish, in step 6.</p>
+          <p>Ask for something you can check at a glance. Minga asks you before writing the file.</p>
 
           <ol class="step-list">
             <li class="step-item">
@@ -250,24 +250,14 @@ minga .</code></pre>
             </li>
           </ol>
 
-          <p>The agent reads what is in your editor, including changes you have not saved. An edit you approve is <strong>staged</strong>: the agent sees it, but the file on disk and the file open in your editor keep the old text.</p>
+          <p>Minga reads what is in your editor, including unsaved changes. If you approve an edit to a file with unsaved text, the task waits for you to save it. Save with <code>:w</code>, or let auto-save run if you have it on. Minga then writes the real file, so <code>git diff</code> and your tests can see the change right away.</p>
         </section>
 
         <section class="essay-section" id="review">
           <h2>5. Review it</h2>
-          <p>When the agent finishes its turn, a notice says, for example, "1 agent-edited file is not on disk" and offers <strong>Publish</strong> and <strong>Discard</strong>. Read the change before you choose.</p>
-          <p>The conversation lists the files the agent changed. Click <strong>Review</strong> next to the file to read its changes. While the review has focus, <kbd>]c</kbd> moves to the next change and <kbd>[c</kbd> to the previous one.</p>
-          <p>For this first edit, read the whole change and then publish or discard it as one. The <a href="/docs/agentic-keymap.html#reviewing-a-change">key reference</a> lists the keys that accept or reject single changes.</p>
+          <p>Open the edited file and look for Minga's mark in the margin. Press <kbd>]h</kbd> to go to the next change, or <kbd>SPC a r</kbd> to see the task's changed files together.</p>
+          <p>At the changed line, press <kbd>SPC a y</kbd> to keep it or <kbd>SPC a d</kbd> to reject it. Keep leaves the bytes as they are. Reject removes Minga's change without removing your own edits. The <a href="/docs/agentic-keymap.html#in-the-task-review">key reference</a> has the review commands.</p>
         </section>
-
-        <section class="essay-section" id="publish">
-          <h2>6. Publish it</h2>
-          <p>Click <strong>Publish</strong> on the notice. With keys, press <kbd>SPC a p</kbd> from a file or the conversation and choose <strong>Publish</strong> in the prompt. In the composer, press <kbd>esc</kbd> twice first.</p>
-          <p>Publish writes the staged files to disk and merges them into any file you have open. <strong>Discard</strong> drops the staged edits and leaves disk and your open files as they were. Both wait until the agent's turn has finished.</p>
-          <p>If you changed the same lines yourself in the meantime, Minga keeps both versions and opens a conflict review instead of overwriting your work. There, <kbd>x</kbd> keeps your version and <kbd>y</kbd> takes the agent's.</p>
-          <p>That is your first published edit. Run <code>git diff</code> in the project and it shows up like any other change.</p>
-        </section>
-
         <section class="essay-section" id="defaults">
           <h2>Keys and commands for your next session</h2>
           <p>You do not need these to finish the steps above. They cover the rest of a first week. In Normal mode, <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move, <kbd>dd</kbd> deletes a line and <kbd>/</kbd> searches.</p>
@@ -298,8 +288,8 @@ minga .</code></pre>
               <span class="spec-detail"><strong>Tasks drawer.</strong> Every task Minga is working on, needs-you first. Answer an approval with <kbd>y</kbd>, <kbd>a</kbd>, <kbd>t</kbd> or <kbd>n</kbd>, start a task with <kbd>c</kbd>, close with <kbd>q</kbd>.</span>
             </li>
             <li class="spec-row">
-              <span class="spec-key"><kbd>SPC a p</kbd></span>
-              <span class="spec-detail"><strong>Publish or discard staged edits</strong> in one prompt.</span>
+              <span class="spec-key"><kbd>SPC a r</kbd></span>
+              <span class="spec-detail"><strong>Review Minga's changes</strong> in the project files.</span>
             </li>
             <li class="spec-row">
               <span class="spec-key"><kbd>SPC f p</kbd> / <kbd>SPC h r</kbd></span>

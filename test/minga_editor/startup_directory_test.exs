@@ -3,8 +3,11 @@ defmodule MingaEditor.StartupDirectoryTest do
   `minga <dir>` at a subdirectory of a project opens the project (its root is the nearest marker above) with the file finder already narrowed to that subdirectory (#4057, #4056 AC3). Retired startup choices are named in `*Messages*`.
   """
 
-  use Minga.Test.EditorCase, async: true
+  # The legacy-path regression gives startup a private XDG data directory.
+  use Minga.Test.EditorCase, async: false
 
+  alias Minga.Session.StagedDraft
+  alias Minga.Session.StagedDrafts
   alias MingaEditor.Startup
 
   @moduletag :tmp_dir
@@ -48,5 +51,51 @@ defmodule MingaEditor.StartupDirectoryTest do
     assert editor_note =~ "--editor is no longer needed"
     assert context_note =~ "--no-context is no longer needed"
     assert Startup.retired_startup_notes([]) == []
+  end
+
+  test "startup names legacy staged work once without applying or deleting it", %{
+    tmp_dir: dir,
+    root: root
+  } do
+    previous_data_home = System.get_env("XDG_DATA_HOME")
+
+    on_exit(fn ->
+      if previous_data_home,
+        do: System.put_env("XDG_DATA_HOME", previous_data_home),
+        else: System.delete_env("XDG_DATA_HOME")
+    end)
+
+    System.put_env("XDG_DATA_HOME", dir)
+    store = StagedDrafts.dir()
+    relative = "review.txt"
+    file = Path.join(root, relative)
+    File.write!(file, "original\n")
+
+    assert :ok =
+             StagedDrafts.write(
+               root,
+               "old-view",
+               1,
+               StagedDraft.new(relative, "original\n", "staged\n")
+             )
+
+    draft = StagedDrafts.draft_file(root, "old-view", relative)
+    saved_bytes = File.read!(draft)
+
+    ctx = start_editor("original\n", file_path: file, project_root: root, rendering: :disabled)
+    send(ctx.editor, {:minga_input, {:ready, ctx.width, ctx.height}})
+
+    messages = editor_state(ctx).render.message_store.rows |> :gb_trees.values()
+
+    assert [%{text: text}] =
+             Enum.filter(
+               messages,
+               &String.starts_with?(&1.text, "Staged edits from an older Minga")
+             )
+
+    assert text =~ store
+    assert buffer_content(ctx) == "original\n"
+    assert File.read!(file) == "original\n"
+    assert File.read!(draft) == saved_bytes
   end
 end

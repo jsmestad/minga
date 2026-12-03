@@ -10,7 +10,7 @@ defmodule MingaEditor.Startup do
   # when flowing through bare-map pattern matches in accessor functions.
   @dialyzer {:no_opaque, build_initial_state: 1}
 
-  alias MingaEditor.Agent.EditPublication
+  alias Minga.Session.StagedDrafts
   alias MingaEditor.Agent.UIState
   alias MingaEditor.AgentLifecycle
   alias MingaEditor.Handlers.Notifications
@@ -48,7 +48,7 @@ defmodule MingaEditor.Startup do
 
   def ensure_session_started(%EditorState{} = state) do
     SessionRestore.maybe_check_swap_recovery(state)
-    :ok = EditPublication.request_recovery(state)
+    state = announce_legacy_drafts(state)
 
     state = AgentLifecycle.maybe_start_session(state)
     :ok = MingaEditor.LaunchWarmup.start()
@@ -59,6 +59,23 @@ defmodule MingaEditor.Startup do
       | session:
           MingaEditor.State.Session.complete_startup(state.session, maybe_start_save_timer(state))
     }
+  end
+
+  @spec announce_legacy_drafts(EditorState.t()) :: EditorState.t()
+  defp announce_legacy_drafts(state) do
+    dir = StagedDrafts.dir()
+
+    case File.ls(dir) do
+      {:ok, [_ | _]} ->
+        MingaEditor.MessageLog.append_to_store(
+          state,
+          "Staged edits from an older Minga are still in #{dir}. They were not applied.",
+          :info
+        )
+
+      _empty_or_unavailable ->
+        state
+    end
   end
 
   @spec maybe_start_save_timer(EditorState.t()) :: EditorSessionState.t()

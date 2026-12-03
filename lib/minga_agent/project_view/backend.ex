@@ -30,8 +30,20 @@ defmodule MingaAgent.ProjectView.Backend do
 
   - `:on_wait`: called with the buffer's pid when the edit starts waiting for you to save that buffer (ADR-0012, decision 4).
   - `:lease_holder`: the process whose life the buffer lease lasts, normally the task's turn (ADR-0012, decision 8). Defaults to the calling process.
+  - `:admission`: asks the session to grant the buffer a one-shot effect permit.
+  - `:planned_target`: pins the path and, if open, the owner observed when a batch was planned.
   """
-  @type mutate_opt :: {:on_wait, (pid() -> term())} | {:lease_holder, pid()}
+  @type mutate_opt ::
+          {:on_wait, (pid() -> term())}
+          | {:lease_holder, pid()}
+          | {:admission,
+             (pid() ->
+                {:ok, Minga.Buffer.FileMutation.Admission.t()} | {:error, :stale_invocation})}
+          | {:planned_target, planned_target()}
+
+  @type planned_target ::
+          {requested :: String.t(), resolved :: String.t(), pid() | nil,
+           MingaAgent.Changeset.PublicationTarget.stamp()}
 
   @callback conditional_mutate(
               ProjectView.t(),

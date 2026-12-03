@@ -374,7 +374,6 @@ exits = [
   { key = "SPC a S k", click = "mode pill › Minga › Session › Minga's checklist (macOS: also the menu bar)", to = "minga.checklist" },
   { key = "SPC a x l", click = "mode pill › Minga › Context › Draft attachments (macOS: also the menu bar)", to = "minga.attachments" },
   { key = "SPC a S H", click = "mode pill › Minga › Session › Retained messages (macOS: also the menu bar)", to = "minga.retained_history" },
-  { key = "SPC a p", click = "mode pill › Minga › Publish or discard unpublished edits (macOS: also the menu bar)", to = "minga.publish" },
   { key = "SPC a a", click = "modeline needs-you segment › the question row in the tasks drawer", to = "minga.question", note = "answered from the needs-you row in the tasks drawer; SPC a Q is retired" },
   { key = ":checkhealth", click = "mode pill › Commands › checkhealth", to = "terminal.capabilities" },
 ]
@@ -1725,21 +1724,6 @@ exits = [
   { key = "q", click = "close", to = "edit.plain" },
 ]
 notes = "Shipped in #3959/#3958; restyle with the failed state glyph."
-
-[[scenario]]
-id = "minga.publish"
-journey = "minga"
-title = "SPC a p / P: publish or discard unpublished edits"
-surfaces = ["minibuffer"]
-states = []
-frontends = ["macos", "tui"]
-status = "existing-only"
-transient = true
-exits = [
-  { key = "y", click = "Publish", to = "edit.plain" },
-  { key = "n", click = "Cancel", to = "edit.plain" },
-  { key = "esc", click = "Cancel chip", to = "edit.plain" },
-]
 
 [[scenario]]
 id = "minga.notification"

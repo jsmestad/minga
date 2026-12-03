@@ -357,12 +357,7 @@ Both timers start again with every edit, so text typed without a pause that long
 
 After a crash, opening the same project gives the text back: the session is restored, each file with a swap file shows its unsaved text, and one notice says so. A buffer that crashes on its own, while the editor keeps running, loses nothing: it writes its text as it stops, and the editor reopens the file with it. Text that belongs to another project stays where it is until you open that project, and `SPC q u` lists everything that is waiting so you can recover or discard it. Quitting, with or without saving, removes this run's swap files. See [Unsaved text across a crash](ARCHITECTURE.md#unsaved-text-across-a-crash) for the full rules.
 
-Some buffer-aware controls are still planned:
-
-- Whether buffer forks merge automatically (clean merges only) or always go through diff review
-- Whether to flush dirty buffers before agent shell commands
-
-See [BUFFER-AWARE-AGENTS.md](BUFFER-AWARE-AGENTS.md) for the design.
+After approval, an agent file edit waits if that file has unsaved text. Shell commands see files on disk and do not save your buffers first. See [Buffer-Aware Agents](BUFFER-AWARE-AGENTS.md).
 
 ## LSP settings
 

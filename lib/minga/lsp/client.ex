@@ -45,6 +45,8 @@ defmodule Minga.LSP.Client do
 
   use GenServer, restart: :transient
 
+  alias Minga.Buffer.EffectAdmission
+  alias Minga.Buffer.FileMutation.Admission
   alias Minga.Buffer.TextSnapshot
   alias Minga.Config
   alias Minga.Diagnostics
@@ -260,6 +262,28 @@ defmodule Minga.LSP.Client do
     )
   end
 
+  @typedoc "The synchronized document identities when a workspace-edit request was sent."
+  @type workspace_baselines :: %{String.t() => OpenDocument.t()}
+
+  @doc "Admits a document request and captures the server's complete synchronized workspace baseline at dispatch."
+  @spec request_workspace_edit(
+          GenServer.server(),
+          String.t(),
+          pid(),
+          TextSnapshot.t(),
+          String.t(),
+          map()
+        ) ::
+          {:ok, reference(), workspace_baselines()} | {:error, atom()}
+  def request_workspace_edit(server, uri, buffer, %TextSnapshot{} = snapshot, method, params) do
+    ref = make_ref()
+
+    GenServer.call(
+      server,
+      {:request_document, uri, buffer, snapshot, method, params, self(), ref, :workspace}
+    )
+  end
+
   @doc """
   Returns whether a numeric wire version represents the exact target buffer snapshot: the buffer's text at `buffer_revision` and change sequence `buffer_sequence`.
 
@@ -370,6 +394,20 @@ defmodule Minga.LSP.Client do
       when is_binary(method) and is_map(params) do
     ref = request(server, method, params)
 
+    await_response(ref, timeout)
+  end
+
+  @doc "Sends a mutating command only if the client claims its live admission before Stop."
+  @spec execute_admitted_command(GenServer.server(), map(), Admission.t(), timeout()) ::
+          {:ok, term()} | {:error, term()}
+  def execute_admitted_command(server, params, %Admission{} = admission, timeout) do
+    ref = make_ref()
+    GenServer.cast(server, {:execute_admitted_command, params, self(), ref, admission})
+    await_response(ref, timeout)
+  end
+
+  @spec await_response(reference(), timeout()) :: {:ok, term()} | {:error, term()}
+  defp await_response(ref, timeout) do
     receive do
       {:lsp_response, ^ref, result} -> result
     after
@@ -552,6 +590,18 @@ defmodule Minga.LSP.Client do
 
   def handle_call(
         {:request_document, uri, buffer, snapshot, method, params, caller, ref},
+        from,
+        state
+      ) do
+    handle_call(
+      {:request_document, uri, buffer, snapshot, method, params, caller, ref, :document},
+      from,
+      state
+    )
+  end
+
+  def handle_call(
+        {:request_document, uri, buffer, snapshot, method, params, caller, ref, scope},
         _from,
         %{status: :ready} = state
       ) do
@@ -560,7 +610,10 @@ defmodule Minga.LSP.Client do
         {id, state} = send_request(state, method, params)
         state = put_pending(state, id, method, {:async, caller, ref})
 
-        {:reply, {:ok, ref, document_context(state, doc)}, state}
+        baseline =
+          if scope == :workspace, do: state.open_documents, else: document_context(state, doc)
+
+        {:reply, {:ok, ref, baseline}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -568,7 +621,7 @@ defmodule Minga.LSP.Client do
   end
 
   def handle_call(
-        {:request_document, _uri, _buffer, _snapshot, _method, _params, _caller, _ref},
+        {:request_document, _uri, _buffer, _snapshot, _method, _params, _caller, _ref, _scope},
         _from,
         state
       ) do
@@ -687,6 +740,27 @@ defmodule Minga.LSP.Client do
   def handle_cast({:async_request, method, params, caller, ref}, %{status: :ready} = state) do
     {id, state} = send_request(state, method, params)
     state = put_pending(state, id, method, {:async, caller, ref})
+    {:noreply, state}
+  end
+
+  def handle_cast(
+        {:execute_admitted_command, params, caller, ref, admission},
+        %{status: :ready} = state
+      ) do
+    case EffectAdmission.claim(admission) do
+      :ok ->
+        {id, state} = send_request(state, "workspace/executeCommand", params)
+        EffectAdmission.settled(admission, :dispatched)
+        {:noreply, put_pending(state, id, "workspace/executeCommand", {:async, caller, ref})}
+
+      {:error, :stopped} = error ->
+        send(caller, {:lsp_response, ref, error})
+        {:noreply, state}
+    end
+  end
+
+  def handle_cast({:execute_admitted_command, _params, caller, ref, _admission}, state) do
+    send(caller, {:lsp_response, ref, {:error, :client_not_ready}})
     {:noreply, state}
   end
 

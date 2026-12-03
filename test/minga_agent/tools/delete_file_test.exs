@@ -131,6 +131,33 @@ defmodule MingaAgent.Tools.DeleteFileTest do
     assert Buffer.content(buffer) == "gone soon"
   end
 
+  test "the read/delete pair unlinks the named alias without deleting its open backing file",
+       ctx do
+    root = ctx.context.project_root
+    alias_path = Path.join(root, "alias.txt")
+    File.ln_s!("delete.txt", alias_path)
+    buffer = start_supervised!({Buffer.Process, file_path: ctx.path})
+    {:ok, view} = ProjectView.direct(root)
+    on_exit(fn -> ProjectView.close(view) end)
+
+    context =
+      Context.new(
+        project_root: root,
+        project_view: view,
+        artifact_store: ctx.context.artifact_store
+      )
+
+    assert {:ok, _result} =
+             call(context, "delete_file", %{
+               "path" => "alias.txt",
+               "expected_revision" => full_revision(context, "alias.txt")
+             })
+
+    assert File.read_link(alias_path) == {:error, :enoent}
+    assert File.read!(ctx.path) == "gone soon"
+    assert Buffer.content(buffer) == "gone soon"
+  end
+
   test "a direct buffer holding recovered text refuses and tells Minga to ask for SPC q u", ctx do
     buffer = start_supervised!({Buffer.Process, file_path: ctx.path})
 
@@ -160,8 +187,8 @@ defmodule MingaAgent.Tools.DeleteFileTest do
     assert Buffer.content(buffer) == "gone soon"
   end
 
-  defp full_revision(context) do
-    assert {:ok, %Output{} = output} = call(context, "read_file", %{"path" => "delete.txt"})
+  defp full_revision(context, path \\ "delete.txt") do
+    assert {:ok, %Output{} = output} = call(context, "read_file", %{"path" => path})
     assert Revision.full_source?(output.revision)
     Revision.token(output.revision)
   end

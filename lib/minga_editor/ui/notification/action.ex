@@ -11,7 +11,7 @@ defmodule MingaEditor.UI.Notification.Action do
   @typedoc """
   BEAM-side routing target for a notification action.
 
-  A command is either a named command atom or an identity-scoped tuple command such as `{:agent_edits_publish, workspace_id}`, so a click acts on the subject the notification describes rather than on whatever is active when it is clicked.
+  A command can be a named atom or a tuple carrying its exact subject, so a click acts on what the notification describes rather than what happens to be active.
   """
   @type dispatch :: {:command, atom() | {atom(), term()}} | {:event, atom(), term()} | nil
 

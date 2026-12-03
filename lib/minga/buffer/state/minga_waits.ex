@@ -22,7 +22,8 @@ defmodule Minga.Buffer.State.MingaWaits do
           read: FileMutation.source(),
           operation: FileMutation.operation(),
           source: EditSource.undo_source(),
-          path: String.t()
+          path: String.t(),
+          checked: {FileMutation.target() | nil, FileMutation.Admission.t() | nil}
         }
 
   @typedoc "The parked requests, newest first."

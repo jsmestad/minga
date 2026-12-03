@@ -54,7 +54,7 @@ A project's own configuration (`.minga.exs`, `.minga/plugins`, `.minga/mcp.json`
 
 The folder is part of the conversation, not of the editor window. A saved conversation records it. When you restore the conversation while that folder is the one you have open, it picks up where it left off.
 
-A conversation cannot move to another folder, and the reason is in how it continues. Minga's instructions to the model name the folder, and a conversation can only go on under the instructions it ran with. Change the folder and the earlier turns no longer belong to what the model is told now. The tools, hooks and staged edits of the window you are in belong to its folder, too. So Minga never lets a restored conversation act somewhere it did not start, and it never moves the window's Agent to follow a conversation.
+A conversation cannot move to another folder, because the model's instructions name the folder and the earlier turns were made under those instructions. The tools and hooks also work with that folder. Minga never lets a restored conversation act somewhere it did not start, and it never moves the window's Agent to follow the conversation.
 
 What happens when you restore a conversation somewhere else is plain: you can read it, and it tells you where it belongs. "This conversation can only be read here. Start a new conversation, or restore it in ~/code/api." A notification offers **New conversation** (click it, or press the key it names). If you send a message anyway, you get the same sentence and your draft is kept.
 
@@ -98,7 +98,7 @@ Every way of opening a file from a conversation, such as `SPC p f`, `SPC f f`, `
 
 Press `SPC a v` in Normal mode from that file to return to the same conversation and its unsent draft. This does not start a session or send the draft. If the conversation was closed or replaced, Minga tells you it is no longer available rather than opening another one. Press `SPC a v` again to open a conversation.
 
-Previewing or canceling the picker leaves you in the conversation, as does a file that cannot be opened. The picker opens the local file, not the task's unpublished changes. To inspect those changes, use [task review](AGENTIC-KEYMAP.md#in-the-task-review).
+Previewing or canceling the picker leaves you in the conversation, as does a file that cannot be opened. The picker opens the local file with any changes Minga already wrote. To inspect which changes belong to the task, use [task review](AGENTIC-KEYMAP.md#in-the-task-review).
 
 This picker only opens files listed for the directory project you started from. To create a file, return to the project editor and use its file finder.
 

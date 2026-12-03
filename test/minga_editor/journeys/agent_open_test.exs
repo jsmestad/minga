@@ -12,7 +12,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
   alias Minga.Buffer
   alias Minga.Config.Options
   alias Minga.Distribution.Events.NodeDisconnectedEvent
-  alias Minga.Project.FileRef
   alias Minga.Test.HeadlessPort
   alias Minga.Test.StubServer
   alias MingaAgent.Session
@@ -28,7 +27,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Workspace.Persistence
-  alias MingaEditor.State.WorkspaceReview
 
   @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
@@ -331,35 +329,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
 
     send_keys_async(ctx, "iFollow-up draft<Esc>")
     assert %{visible?: true, prompt: "Follow-up draft"} = agent_chat(ctx)
-  end
-
-  test "revealing a persisted pending Review opens its unavailable Agent composer", %{
-    tmp_dir: root
-  } do
-    {:ok, file} = FileRef.from_path(root, "journey.txt")
-
-    assert :ok =
-             Workspace.new_agent(41, "Journey review", nil, root)
-             |> Workspace.set_review(%WorkspaceReview{
-               state: :needs_review,
-               changed_files: [file]
-             })
-             |> Persistence.write(root)
-
-    ctx = open_editor(root)
-    send_gui_action(ctx, {:execute_command, "workspace_pending_reviews"})
-    offer = modal_picker!(ctx).picker_ui.activation_offer
-    assert [{id, _, %{id: 41}}] = offer.items
-
-    send_gui_action(ctx, %MingaEditor.Target{
-      surface: :picker,
-      intent: :activate_item,
-      generation: offer.generation,
-      item_id: <<id::32>>
-    })
-
-    refute picker_open?(ctx)
-    assert %{visible?: true, lifecycle: :unavailable, prompt: ""} = agent_chat(ctx)
   end
 
   defp ex(ctx, command) do

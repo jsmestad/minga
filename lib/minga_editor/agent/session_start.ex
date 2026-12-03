@@ -189,7 +189,7 @@ defmodule MingaEditor.Agent.SessionStart do
         |> run_follow_up(start, session)
 
       _closed_or_remote ->
-        discard_project_view(start)
+        close_project_view(start)
         stop_orphan(session)
         state
     end
@@ -247,7 +247,7 @@ defmodule MingaEditor.Agent.SessionStart do
   @spec fail(EditorState.t(), t(), StartFailure.t(), term()) :: EditorState.t()
   defp fail(state, start, %StartFailure{} = failure, reason) do
     Minga.Log.error(:agent, "[Agent] #{failure.message} (#{inspect(reason)})")
-    discard_project_view(start)
+    close_project_view(start)
 
     state =
       MingaEditor.Agent.TaskWorkflow.start_failed(
@@ -293,17 +293,14 @@ defmodule MingaEditor.Agent.SessionStart do
 
   defp subscriber(%EditorState{}), do: self()
 
-  @spec discard_project_view(t()) :: :ok
-  defp discard_project_view(%__MODULE__{
+  @spec close_project_view(t()) :: :ok | {:error, term()}
+  defp close_project_view(%__MODULE__{
          project_view: %ProjectView{} = view,
          created_project_view?: true
-       }) do
-    ProjectView.discard(view)
-  catch
-    :exit, _ -> :ok
-  end
+       }),
+       do: ProjectView.close(view)
 
-  defp discard_project_view(%__MODULE__{}), do: :ok
+  defp close_project_view(%__MODULE__{}), do: :ok
 
   # A session nobody displays is stopped off the Editor; the manager may be
   # busy starting another session.

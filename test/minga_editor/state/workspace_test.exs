@@ -18,7 +18,6 @@ defmodule MingaEditor.State.WorkspaceTest do
       assert workspace.custom_name == nil
       assert workspace.files == []
       assert %WorkspaceManual{} = workspace.payload
-      assert workspace.review.state == :clean
     end
 
     test "falls back to Files when no project root is recognized" do
@@ -43,8 +42,6 @@ defmodule MingaEditor.State.WorkspaceTest do
                project_view: nil,
                pending_catchup_events: []
              } = workspace.payload
-
-      assert workspace.review.state == :clean
     end
 
     test "stores session pid" do
