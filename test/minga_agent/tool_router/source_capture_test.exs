@@ -10,6 +10,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
   alias MingaAgent.ProjectView
   alias MingaAgent.Tool.Limitation
   alias MingaAgent.Tool.Output.Range
+  alias MingaAgent.Tool.Output.Reference
   alias MingaAgent.ToolRouter.Context
   alias MingaAgent.ToolRouter.SourceCapture
 
@@ -34,9 +35,13 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
              )
 
     assert output.capture == {:incomplete, :capture_byte_limit}
-    assert output.reference.bytes == @capture_bytes - 1
-    assert {:ok, fetched} = ArtifactStore.fetch(store, output.reference, output.selection)
-    assert fetched.bytes == kept
+    kept_bytes = byte_size(kept)
+    assert output.reference.bytes == kept_bytes
+    assert output.reference.sha256 == Reference.digest(kept)
+
+    # Check the bytes at the limit without fetching the same 16 MiB back into the test.
+    assert {:ok, tail} = Range.new(:page, :bytes, kept_bytes - 8, 8, kept_bytes)
+    assert {:ok, %{bytes: "aaaaaaaa"}} = ArtifactStore.fetch(store, output.reference, tail)
   end
 
   test "a completed disk line request stops before EOF and reports an unknown total", %{
@@ -83,7 +88,9 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
   test "line capture bytes match across routed owners without changing full-file bytes", %{
     tmp_dir: root
   } do
-    bytes = :binary.copy("skipped\n", 20_000) <> "å\n尾\nkept trailing\n"
+    # The two selected lines straddle a disk read boundary, without needing thousands
+    # of unrelated lines in each in-memory owner.
+    bytes = :binary.copy("s", 65_533) <> "\nå\n尾\nkept trailing\n"
     selected = "å\n尾"
     store = start_store(Path.join(root, "parity-artifacts"))
     disk_path = Path.join(root, "disk-lines.txt")
@@ -98,7 +105,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
     {:ok, buffer} =
       start_supervised(
         Supervisor.child_spec(
-          {Minga.Buffer.Process, content: bytes, file_path: buffer_path},
+          {Minga.Buffer.Process, content: "ancestor", file_path: buffer_path},
           id: {:line_parity_buffer, make_ref()}
         )
       )
@@ -147,12 +154,12 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
                  path,
                  store,
                  {:delivery, "line-parity-#{index}", "read"},
-                 offset: 20_001,
+                 offset: 2,
                  limit: 2
                )
 
       assert output.capture == :complete
-      assert output.selection.start == 20_000
+      assert output.selection.start == 1
       assert output.selection.count == 2
       assert output.view == selected
       assert output.reference.bytes == byte_size(selected)
@@ -187,7 +194,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
     {:ok, buffer} =
       start_supervised(
         Supervisor.child_spec(
-          {Minga.Buffer.Process, content: bytes, file_path: buffer_path},
+          {Minga.Buffer.Process, content: "ancestor", file_path: buffer_path},
           id: {:unsupported_buffer, make_ref()}
         )
       )
@@ -204,7 +211,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
 
     {:ok, fork_store} = start_supervised(BufferForkStore)
     {:ok, fork} = BufferForkStore.get_or_create(fork_store, fork_path, fork_source)
-    Fork.replace_content(fork, bytes)
+    assert :ok = Fork.replace_content(fork, bytes)
 
     changeset = start_supervised!({MingaAgent.Changeset.Server, project_root: root})
     changeset_path = Path.join(root, "changeset.png")

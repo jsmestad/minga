@@ -61,7 +61,7 @@ defmodule Minga.Parser.ManagerTest do
       assert Manager.request_textobject_target(buffer, 0, 0, :function, :next, 1, server) == nil
     end
 
-    test "returns the counted next or previous target and nil past the last one" do
+    test "returns counted next and previous targets, including a target added immediately before the request" do
       server = start_parser_manager()
       buffer = setup_buffer_ready(server, "elixir", @targets)
 
@@ -77,11 +77,6 @@ defmodule Minga.Parser.ManagerTest do
                {3, 2}
 
       assert Manager.request_textobject_target(buffer, 3, 2, :class, :prev, 1, server) == {0, 0}
-    end
-
-    test "a request made right after an edit answers from the edited tree" do
-      server = start_parser_manager()
-      buffer = setup_buffer_ready(server, "elixir", @targets)
 
       # The new definition sits between `a` and `b`; only a tree that has the edit names it.
       :ok = Minga.Buffer.apply_edit(buffer, 2, 0, 2, 0, "  def new, do: 0")

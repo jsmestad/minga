@@ -242,7 +242,7 @@ defmodule Minga.Extension.LazyTest do
 
       assert log =~ "Extension lazy_redeclare_race lazy activation failed"
       assert log =~ "stale_deferred_declaration"
-      refute_receive {:lazy_redeclare_init, :old}
+      refute_received {:lazy_redeclare_init, :old}
 
       assert :ok =
                Lazy.register_stubs(
@@ -261,7 +261,7 @@ defmodule Minga.Extension.LazyTest do
                current_stub.execute.(%{})
 
       assert_receive {:lazy_redeclare_init, :new}
-      refute_receive {:lazy_redeclare_init, _duplicate}
+      refute_received {:lazy_redeclare_init, _duplicate}
     end
 
     test "extension with runtime error in body still registers stubs (AC4)", ctx do
@@ -459,8 +459,8 @@ defmodule Minga.Extension.LazyTest do
     end
 
     test "authority exit races return typed errors without crashing the caller", ctx do
-      {path, cleanup} =
-        make_extension("AutoloadAuthorityExit", """
+      module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.AutoloadAuthorityExit do
           use Minga.Extension
 
@@ -481,14 +481,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        cleanup.()
-        :code.purge(Minga.TestExtensions.AutoloadAuthorityExit)
-        :code.delete(Minga.TestExtensions.AutoloadAuthorityExit)
-      end)
-
       :ok =
-        ExtRegistry.register(ctx.registry, :autoload_authority_exit, path,
+        ExtRegistry.register_module(ctx.registry, :autoload_authority_exit, module,
           load_policy: {:on_command, [:autoload_authority_exit_cmd]}
         )
 
@@ -735,8 +729,8 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      {lazy_path, lazy_cleanup} =
-        make_extension("LazyStartAll", """
+      lazy_module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.LazyStartAll do
           use Minga.Extension
 
@@ -761,16 +755,10 @@ defmodule Minga.Extension.LazyTest do
         end
         """)
 
-      on_exit(fn ->
-        lazy_cleanup.()
-        :code.purge(Minga.TestExtensions.LazyStartAll)
-        :code.delete(Minga.TestExtensions.LazyStartAll)
-      end)
-
       :ok = ExtRegistry.register_module(ctx.registry, :eager_start_all, eager_module, [])
 
       :ok =
-        ExtRegistry.register(ctx.registry, :lazy_start_all, lazy_path,
+        ExtRegistry.register_module(ctx.registry, :lazy_start_all, lazy_module,
           load_policy: {:on_command, [:lazy_start_all_cmd]}
         )
 

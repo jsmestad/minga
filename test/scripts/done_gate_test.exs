@@ -21,14 +21,18 @@ defmodule Minga.DoneGateTest do
     {root, 0} = System.cmd("pwd", ["-P"], cd: TempDir.create!())
     root = String.trim(root)
     template = Path.join(root, "template")
+    swift_bin = Path.join(root, "swift-bin")
     build_fixture!(template)
-    {:ok, root: root, template: template}
+    install_swift_tools!(swift_bin)
+    {:ok, root: root, template: template, swift_bin: swift_bin}
   end
 
-  setup %{root: root, template: template} do
+  setup %{root: root, template: template, swift_bin: swift_bin} = ctx do
     dir = Path.join(root, "test-#{System.unique_integer([:positive])}")
     File.cp_r!(template, dir)
-    {:ok, dir: dir, env: [{"PATH", Path.join(dir, "bin")}]}
+    bin = Path.join(dir, "bin")
+    path = if ctx[:swift_tools], do: "#{swift_bin}:#{bin}", else: bin
+    {:ok, dir: dir, env: [{"PATH", path}]}
   end
 
   defp build_fixture!(dir) do
@@ -50,6 +54,18 @@ defmodule Minga.DoneGateTest do
     write!(dir, "lib/deleted.ex", "baseline\n")
     write!(dir, "macos/source.swift", "baseline\n")
     write!(dir, "docs/protocol_schema.toml", "baseline\n")
+    install_site!(dir)
+
+    for path <- [
+          "macos/Sources/AccountingFixture.swift",
+          "macos/TestSupport/AccountingFixture.swift",
+          "macos/.generated/AccountingFixture.swift",
+          "macos/project.yml",
+          "macos/Minga.xcodeproj/project.pbxproj"
+        ] do
+      write!(dir, path, "Synthetic native accounting fixture, not UI evidence.\n")
+    end
+
     commit!(dir)
     git!(dir, ["checkout", "-b", "feature"])
 
@@ -63,17 +79,15 @@ defmodule Minga.DoneGateTest do
     {python, 0} = System.cmd("python3", ["-c", "import sys; print(sys.executable)"])
     File.ln_s!(String.trim(python), Path.join(bin, "python3"))
 
-    executable!(dir, "elixir", "printf '%s\\n' '#{System.version()}'")
+    executable!(bin, "elixir", "printf '%s\\n' '#{System.version()}'")
 
-    executable!(dir, "mix", """
+    executable!(bin, "mix", """
     case "$1" in
       compile) exit "${COMPILE_EXIT:-0}" ;;
       test.llm) echo 'ExUnit failure detail'; exit "${TEST_EXIT:-0}" ;;
       swift.build) echo 'NOISY BUILD OUTPUT'; exit "${BUILD_EXIT:-0}" ;;
     esac
     """)
-
-    write_xcresult_fixtures!(dir)
   end
 
   test "both change formats include all four sources and preserve unusual paths", %{dir: dir} do
@@ -196,17 +210,27 @@ defmodule Minga.DoneGateTest do
     assert output =~ "[skip] swift.test"
   end
 
-  test "protocol schema changes run both Swift stages", ctx do
-    install_swift!(ctx.dir)
+  @tag :swift_tools
+  test "a protocol schema change runs both Swift stages and preserves the hosted test bundle",
+       ctx do
     write!(ctx.dir, "docs/protocol_schema.toml", "changed\n")
     {output, 0} = gate(ctx)
     assert output =~ "[pass] swift.build"
     assert output =~ "[pass] swift.test"
+
+    bundle =
+      Path.join(
+        ctx.dir,
+        "macos/DerivedData/Build/Products/Debug/MingaTestHost.app/Contents/PlugIns/MingaTests.xctest"
+      )
+
+    assert File.dir?(bundle)
+    assert native_results(ctx.dir)["success"]
   end
 
+  @tag :swift_tools
   test "Swift test failures retain results and report qualified names without raw build output",
        ctx do
-    install_swift!(ctx.dir)
     write!(ctx.dir, "macos/project.yml", "changed\n")
     {output, 1} = gate(ctx, [{"SWIFT_EXIT", "65"}])
 
@@ -227,8 +251,8 @@ defmodule Minga.DoneGateTest do
     assert File.read!(Path.join(ctx.dir, "results/swift-build.log")) =~ "NOISY BUILD OUTPUT"
   end
 
+  @tag :swift_tools
   test "Swift build failure skips tests and keeps a diagnostic log", ctx do
-    install_swift!(ctx.dir)
     write!(ctx.dir, "macos/project.yml", "changed\n")
     {output, 1} = gate(ctx, [{"BUILD_EXIT", "65"}])
 
@@ -240,8 +264,8 @@ defmodule Minga.DoneGateTest do
     refute File.exists?(Path.join(ctx.dir, "results/native-unit/results.json"))
   end
 
+  @tag :swift_tools
   test "artifact setup failure preserves earlier stage failures", ctx do
-    install_swift!(ctx.dir)
     write!(ctx.dir, "macos/project.yml", "changed\n")
 
     {output, status} =
@@ -257,8 +281,8 @@ defmodule Minga.DoneGateTest do
     assert output =~ "[skip] swift.test"
   end
 
+  @tag :swift_tools
   test "a failed Swift launch without results names the retained ordinary test log", ctx do
-    install_swift!(ctx.dir)
     write!(ctx.dir, "macos/project.yml", "changed\n")
     {output, 1} = gate(ctx, [{"SWIFT_EXIT", "65"}, {"NO_RESULT", "1"}])
 
@@ -281,16 +305,14 @@ defmodule Minga.DoneGateTest do
     assert File.read!(log) =~ "NOISY TEST OUTPUT"
   end
 
+  @tag :swift_tools
   test "a failed hosted build leaves both focused runners unexecuted", ctx do
-    install_swift!(ctx.dir)
-
     {_output, 1} =
-      System.cmd(
+      command(
+        ctx.dir,
         Path.join(ctx.dir, "scripts/test_macos_unit"),
         ["--output-dir", Path.join(ctx.dir, "results/native-unit")],
-        cd: ctx.dir,
-        env: [{"HOSTED_BUILD_EXIT", "65"} | ctx.env],
-        stderr_to_stdout: true
+        [{"HOSTED_BUILD_EXIT", "65"} | ctx.env]
       )
 
     evidence = native_results(ctx.dir)
@@ -310,24 +332,7 @@ defmodule Minga.DoneGateTest do
     refute evidence["success"]
   end
 
-  test "geometry leaves the hosted test bundle available for subsequent replay", ctx do
-    install_swift!(ctx.dir)
-    write!(ctx.dir, "macos/project.yml", "changed\n")
-    {_output, 0} = gate(ctx)
-
-    bundle =
-      Path.join(
-        ctx.dir,
-        "macos/DerivedData/Build/Products/Debug/MingaTestHost.app/Contents/PlugIns/MingaTests.xctest"
-      )
-
-    assert File.dir?(bundle)
-    assert native_results(ctx.dir)["success"]
-  end
-
   test "site-only changes skip Elixir and Swift gates and run site checks", ctx do
-    install_site!(ctx.dir)
-    write!(ctx.dir, "site/index.html", "<html></html>\n")
     write!(ctx.dir, "wrangler.jsonc", "{\"name\":\"mingacode-site\"}\n")
     {output, 0} = gate(ctx)
 
@@ -346,7 +351,6 @@ defmodule Minga.DoneGateTest do
   end
 
   test "site check failures fail the gate on site-only changes", ctx do
-    install_site!(ctx.dir)
     write!(ctx.dir, "site/index.html", "<html></html>\n")
     {output, 1} = gate(ctx, [{"SITE_CHECK_EXIT", "1"}])
 
@@ -357,7 +361,6 @@ defmodule Minga.DoneGateTest do
   end
 
   test "mixed site and Elixir changes run both Elixir and site gates", ctx do
-    install_site!(ctx.dir)
     write!(ctx.dir, "site/index.html", "<html></html>\n")
     write!(ctx.dir, "lib/change.ex", "changed\n")
     {output, 0} = gate(ctx)
@@ -390,20 +393,11 @@ defmodule Minga.DoneGateTest do
     """)
   end
 
-  defp install_swift!(dir) do
-    fixture = Path.join(dir, "bin/native-approval-geometry-fixture")
+  defp install_swift_tools!(bin) do
+    File.mkdir_p!(bin)
+    fixture = Path.join(bin, "native-approval-geometry-fixture")
     File.cp!(Path.join(@root, "test/fixtures/native_approval_geometry_observer.py"), fixture)
     File.chmod!(fixture, 0o755)
-
-    for path <- [
-          "macos/Sources/AccountingFixture.swift",
-          "macos/TestSupport/AccountingFixture.swift",
-          "macos/.generated/AccountingFixture.swift",
-          "macos/project.yml",
-          "macos/Minga.xcodeproj/project.pbxproj"
-        ] do
-      write!(dir, path, "Synthetic native accounting fixture, not UI evidence.\n")
-    end
 
     python = ~S"""
     import json, os, plistlib, shutil, sys
@@ -417,10 +411,11 @@ defmodule Minga.DoneGateTest do
         shutil.rmtree(host.parent.parent / "PlugIns", ignore_errors=True)
         observer = products / "Debug/minga-approval-geometry"
         observer.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path.cwd().parent / "bin/native-approval-geometry-fixture", observer)
+        fixture = Path(__file__).with_name("native-approval-geometry-fixture")
+        shutil.copyfile(fixture, observer)
         observer.chmod(0o755)
         host.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path.cwd().parent / "bin/native-approval-geometry-fixture", host)
+        shutil.copyfile(fixture, host)
         host.chmod(0o755)
         framework = products / "Debug/MingaUI.framework"
         framework.mkdir(exist_ok=True)
@@ -463,9 +458,9 @@ defmodule Minga.DoneGateTest do
     sys.exit(status)
     """
 
-    executable!(dir, "xcodebuild", python, "#!/usr/bin/env python3")
+    executable!(bin, "xcodebuild", python, "#!/usr/bin/env python3")
 
-    executable!(dir, "xcrun", ~S"""
+    executable!(bin, "xcrun", ~S"""
     bundle=${!#}
     action=${bundle##*/}
     action=${action%.xcresult}
@@ -479,9 +474,11 @@ defmodule Minga.DoneGateTest do
     fi
     exec cat "${0%/*}/xcresults/$action/$kind.json"
     """)
+
+    write_xcresult_fixtures!(bin)
   end
 
-  defp write_xcresult_fixtures!(dir) do
+  defp write_xcresult_fixtures!(bin) do
     policy =
       Enum.map(
         ~w(pickerBeforeKeyWindow promptAfterNativeModal inlineHierarchyRebuild keyframeRestoresOwner
@@ -503,15 +500,15 @@ defmodule Minga.DoneGateTest do
       Map.put(test_case("FocusReplayWindowTests/replay(_:)"), :children, arguments)
     ]
 
-    write_xcresult!(dir, "focus-policy", policy, "EditorFocusPolicyTests")
-    write_xcresult!(dir, "focus-replay", replay, "FocusReplayWindowTests")
+    write_xcresult!(bin, "focus-policy", policy, "EditorFocusPolicyTests")
+    write_xcresult!(bin, "focus-replay", replay, "FocusReplayWindowTests")
 
-    write_xcresult!(dir, "ordinary", [
+    write_xcresult!(bin, "ordinary", [
       test_case("RenderingTests/testCaret()"),
       test_case("RenderingTests/testPassing()")
     ])
 
-    write_xcresult!(dir, "ordinary-failed", [
+    write_xcresult!(bin, "ordinary-failed", [
       test_case("RenderingTests/testCaret()", "Failed"),
       test_case("RenderingTests/testPassing()")
     ])
@@ -520,7 +517,7 @@ defmodule Minga.DoneGateTest do
   defp test_case(identifier, result \\ "Passed"),
     do: %{nodeType: "Test Case", nodeIdentifier: identifier, result: result}
 
-  defp write_xcresult!(dir, name, cases, identifier \\ nil) do
+  defp write_xcresult!(bin, name, cases, identifier \\ nil) do
     total = length(cases)
     failed = Enum.count(cases, &(&1.result == "Failed"))
     result = if failed == 0, do: "Passed", else: "Failed"
@@ -534,8 +531,8 @@ defmodule Minga.DoneGateTest do
       result: result
     }
 
-    write!(dir, "bin/xcresults/#{name}/summary.json", Jason.encode!(summary))
-    write!(dir, "bin/xcresults/#{name}/tests.json", Jason.encode!(%{testNodes: [suite]}))
+    write!(bin, "xcresults/#{name}/summary.json", Jason.encode!(summary))
+    write!(bin, "xcresults/#{name}/tests.json", Jason.encode!(%{testNodes: [suite]}))
   end
 
   defp native_results(dir) do
@@ -546,21 +543,25 @@ defmodule Minga.DoneGateTest do
   end
 
   defp gate(ctx, extra_env \\ []) do
-    shell(ctx.dir, "scripts/lint done", [
+    command(ctx.dir, Path.join(ctx.dir, "scripts/lint"), ["done"], [
       {"MINGA_DONE_DIR", Path.join(ctx.dir, "results")} | extra_env ++ ctx.env
     ])
   end
 
-  defp shell(dir, command, env \\ []) do
-    System.cmd("bash", ["-o", "pipefail", "-c", command],
+  defp shell(dir, script, env \\ []) do
+    command(dir, "bash", ["-o", "pipefail", "-c", script], env)
+  end
+
+  defp command(dir, executable, args, env) do
+    System.cmd(executable, args,
       cd: dir,
       env: Map.to_list(Map.merge(Map.new(@git_env), Map.new(env))),
       stderr_to_stdout: true
     )
   end
 
-  defp executable!(dir, name, body, shebang \\ "#!/usr/bin/env bash") do
-    path = Path.join([dir, "bin", name])
+  defp executable!(bin, name, body, shebang \\ "#!/usr/bin/env bash") do
+    path = Path.join(bin, name)
     File.write!(path, "#{shebang}\n#{body}\n")
     File.chmod!(path, 0o755)
   end

@@ -86,8 +86,9 @@ defmodule MingaAgent.StatusCommandTest do
     assert_receive {:minga_event, :log_message, %{text: text}}, 500
     assert String.contains?(text, "Agent status command failed")
 
+    # Reading the fallback again is a barrier on the server that broadcasts the log.
     assert StatusCommand.content(context, ctx.command) == nil
-    refute_receive {:minga_event, :log_message, %{text: ^text}}, 100
+    refute_received {:minga_event, :log_message, %{text: ^text}}
   end
 
   @spec wait_until((-> term()), non_neg_integer()) :: term()

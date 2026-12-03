@@ -24,24 +24,17 @@ defmodule Minga.Clipboard.SystemTest do
   end
 
   describe "write/1" do
-    test "completes without blocking on port exit timeout" do
-      {time_μs, result} = :timer.tc(fn -> ClipboardSystem.write("perf regression test") end)
+    test "writes literal UTF-8 promptly and can clear it with an empty string" do
+      text = "{\\rtf1 literal λ界\t  \n}"
+      {time_μs, result} = :timer.tc(fn -> ClipboardSystem.write(text) end)
 
       assert result == :ok
       # The historical port close path spent 500ms waiting even after the tool had finished.
       assert time_μs < 250_000,
              "write took #{time_μs}µs (#{div(time_μs, 1000)}ms), expected < 250ms. " <>
                "This suggests the 500ms await_port_exit timeout bug has regressed."
-    end
 
-    test "writes RTF-looking UTF-8 bytes as literal plain text" do
-      text = "{\\rtf1 literal λ界\t  \n}"
-      assert :ok = ClipboardSystem.write(text)
       assert ClipboardSystem.read() == text
-    end
-
-    test "replaces previous clipboard contents with an empty string" do
-      assert :ok = ClipboardSystem.write("previous content")
       assert :ok = ClipboardSystem.write("")
       assert ClipboardSystem.read() == ""
     end

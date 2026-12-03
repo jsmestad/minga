@@ -54,7 +54,7 @@ defmodule MingaEditor.Integration.MatchItemTest do
       ctx = start_editor(content, file_path: tmp_file("match_item_reverse_delete.ex", content))
       wait_for_highlight(ctx)
 
-      send_keys_sync(ctx, "%d%")
+      send_keys_sync(ctx, "3Gd%")
 
       assert buffer_content(ctx) == "\n"
     end
@@ -124,12 +124,7 @@ defmodule MingaEditor.Integration.MatchItemTest do
   end
 
   defp tmp_file(name, content) do
-    path =
-      Path.join(
-        System.tmp_dir!(),
-        "minga_match_item_#{System.unique_integer([:positive])}_#{name}"
-      )
-
+    path = Path.join(Minga.Test.TempDir.create!(), name)
     File.write!(path, content)
     path
   end

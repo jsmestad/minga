@@ -54,8 +54,7 @@ defmodule MingaAgent.Hooks.CommandRunnerTest do
   end
 
   test "child stdout is discarded and cannot corrupt helper result" do
-    command =
-      "i=0; while [ \"$i\" -lt 20000 ]; do printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n'; i=$((i + 1)); done; exit 0"
+    command = "printf '%660000s\\n' x"
 
     hook = %Hook{event: :pre_tool_use, tool_pattern: "*", command: command, timeout_ms: 2_000}
     payload = PreToolUsePayload.new("tc_1", "shell", %{})
