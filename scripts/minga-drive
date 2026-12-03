@@ -896,9 +896,10 @@ def mcp_tools():
             "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
             **SETTLE_SCHEMA,
         }, ["instance", "action"]),
-        tool("capture", "Capture the window: its PNG, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position.", {
+        tool("capture", "Capture what the window shows. Default full capture returns a PNG and detailed JSON. Use format: summary to verify the active buffer, pane sizes, cursor, scroll position, key-routing window and open overlays without an image or visible text.", {
             **INSTANCE_SCHEMA,
             "name": {"type": "string", "description": "File name for the capture in the instance's output folder."},
+            "format": {"type": "string", "enum": ["full", "summary"], "description": "Full (default) writes PNG and JSON files; summary returns only window and editor state."},
         }, ["instance"]),
     ]
 
@@ -1113,6 +1114,13 @@ class McpServer:
 
     def tool_capture(self, arguments):
         driven = self.instance(arguments)
+        capture_format = arguments.get("format", "full")
+        if capture_format == "summary":
+            if "name" in arguments:
+                raise ToolError("name is only available for full captures")
+            return self.reply(driven.send({"action": "captureSummary"}))
+        if capture_format != "full":
+            raise ToolError("format is full or summary")
         with self.lock:
             self.captures += 1
             name = arguments.get("name") or f"capture-{self.captures}"

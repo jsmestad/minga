@@ -163,6 +163,8 @@ final class DriverSession {
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
         case .capture(let path):
             return try await DriverCapture.write(editor: editor, window: try requireWindow(), to: path)
+        case .captureSummary:
+            return DriverCapture.summary(editor: editor, window: try requireWindow())
         case .placement:
             return DriverBackground.report()
         case .quit:

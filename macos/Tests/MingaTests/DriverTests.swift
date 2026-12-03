@@ -566,6 +566,32 @@ struct DriverHandlerTests {
         #expect((active["rows"] as? [[String: Any]])?.first?["text"] as? String == "line 50")
         #expect((active["committed"] as? [String: Any])?["anchorTop"] as? Int == 50)
     }
+
+    @Test("a compact capture reports the shown pane and its scroll position without visible text")
+    func compactCapture() throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let summary = DriverCapture.summary(editor: mounted.editor, window: mounted.window)
+        let editor = try #require(summary["editor"] as? [String: Any])
+        let active = try #require(editor["active"] as? [String: Any])
+        #expect(active["topRank"] as? Double == 50)
+        #expect((active["viewport"] as? [String: Any])?["rows"] as? Int == 20)
+        #expect(active["rows"] == nil)
+    }
+
+    @Test("a compact capture identifies the native control actually receiving keys")
+    func compactCaptureFocus() throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let query = NSTextField(string: "not exposed in capture")
+        query.frame = CGRect(x: 20, y: 20, width: 130, height: 24)
+        query.setAccessibilityIdentifier("test-focus-field")
+        mounted.editor.addSubview(query)
+        try #require(mounted.window.makeFirstResponder(query))
+        let summary = DriverCapture.summary(editor: mounted.editor, window: mounted.window)
+        let focus = try #require(summary["focus"] as? [String: Any])
+        #expect((focus["control"] as? [String: String])?["identifier"] == "test-focus-field")
+    }
 }
 
 /// A child window whose class name marks it as a popover, which records the events sent to it instead of handling them, so a test sees exactly what the driver sent.
