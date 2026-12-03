@@ -23,7 +23,7 @@ defmodule MingaAgent.StagedDraftKeeperTest do
     scope = :"staged_views_#{System.unique_integer([:positive])}"
     start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
     store = [staged_drafts_dir: Path.join(dir, "store"), scope: scope]
-    %{root: root, store: store, keeper: start_keeper(store, :first)}
+    %{tmp_dir: dir, root: root, store: store, keeper: start_keeper(store, :first)}
   end
 
   # One simulated Minga instance, unless a test names another: finding the
