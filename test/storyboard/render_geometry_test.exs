@@ -6,8 +6,6 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   use ExUnit.Case, async: true
 
   alias Minga.RenderModel.UI
-  alias Minga.RenderModel.UI.TabBar
-  alias Minga.RenderModel.UI.TabBar.Tab
   alias Minga.RenderModel.UI.Workspaces
   alias Minga.RenderModel.UI.Workspaces.Workspace
   alias Minga.Test.EditorCase
@@ -34,7 +32,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {mac, [], {181, 45}},
       {mac, [:file_tree], {150, 45}},
       {mac, [:git_status], {150, 45}},
-      # The native home has no file tabs. The terminal keeps its one-row header.
+      # The native home's grid can differ from an editor window's. The terminal keeps its one-row header.
       {mac, [:empty_state], {183, 45}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
@@ -95,24 +93,15 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   end
 
   @tag :terminal_fit
-  test "a second header row needs both multiple visible workspaces and a visible tab" do
+  test "the terminal header stays one row with one or several workspaces" do
     target = target(:tui, "80x24")
     spaces = for id <- 1..2, do: %Workspace{id: id, kind: :manual, label: "Space #{id}", icon: ""}
-    tabs = for id <- 1..2, do: %Tab{id: id, workspace_id: 1, label: "File #{id}", icon: ""}
 
-    for {spaces, tabs, grid_rows} <- [
-          {spaces, tabs, 22},
-          {spaces, Enum.take(tabs, 1), 22},
-          {spaces, [], 23},
-          {Enum.take(spaces, 1), tabs, 23}
-        ] do
-      ui = %UI{
-        workspaces: %Workspaces{visible?: true, workspaces: spaces},
-        tab_bar: %TabBar{visible?: true, tabs: tabs}
-      }
+    for spaces <- [spaces, Enum.take(spaces, 1), []] do
+      ui = %UI{workspaces: %Workspaces{visible?: true, workspaces: spaces}}
 
       fitted = Render.fitted_target(target, %Model{ui: ui})
-      assert {fitted.grid_cols, fitted.grid_rows} == {80, grid_rows}
+      assert {fitted.grid_cols, fitted.grid_rows} == {80, 23}
       assert {fitted.cols, fitted.rows} == {80, 24}
     end
   end

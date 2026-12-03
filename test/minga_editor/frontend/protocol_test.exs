@@ -833,42 +833,25 @@ defmodule MingaEditor.Frontend.ProtocolTest do
   # ── GUI action decoding ──────────────────────────────────────────────────
 
   describe "decode_event/1 — gui_action" do
-    test "select_tab with tab id" do
-      payload = <<0x07, 0x01, 42::32-big>>
-      assert {:ok, {:gui_action, {:select_tab, 42}}} = Protocol.decode_event(payload)
-    end
-
-    test "close_tab with tab id" do
-      payload = <<0x07, 0x02, 42::32-big>>
-      assert {:ok, {:gui_action, {:close_tab, 42}}} = Protocol.decode_event(payload)
-    end
-
     test "toggle_panel with panel id" do
       payload = <<0x07, 0x07, 1>>
       assert {:ok, {:gui_action, {:toggle_panel, 1}}} = Protocol.decode_event(payload)
     end
 
-    test "new_tab with no payload" do
-      payload = <<0x07, 0x08>>
-      assert {:ok, {:gui_action, :new_tab}} = Protocol.decode_event(payload)
-    end
-
-    test "tab_reorder with tab id and visible index" do
-      payload = <<0x07, 0x48, 42::32, 3::16>>
-      assert {:ok, {:gui_action, {:tab_reorder, 42, 3}}} = Protocol.decode_event(payload)
-    end
-
-    test "tab id-scoped context actions" do
-      assert {:ok, {:gui_action, {:tab_pin, 42}}} = Protocol.decode_event(<<0x07, 0x49, 42::32>>)
-
-      assert {:ok, {:gui_action, {:tab_unpin, 42}}} =
-               Protocol.decode_event(<<0x07, 0x4A, 42::32>>)
-
-      assert {:ok, {:gui_action, {:tab_move_left, 42}}} =
-               Protocol.decode_event(<<0x07, 0x4B, 42::32>>)
-
-      assert {:ok, {:gui_action, {:tab_move_right, 42}}} =
-               Protocol.decode_event(<<0x07, 0x4C, 42::32>>)
+    test "the retired tab strip actions no longer decode" do
+      for payload <- [
+            <<0x07, 0x01, 42::32>>,
+            <<0x07, 0x02, 42::32>>,
+            <<0x07, 0x08>>,
+            <<0x07, 0x3E, 42::32>>,
+            <<0x07, 0x48, 42::32, 3::16>>,
+            <<0x07, 0x49, 42::32>>,
+            <<0x07, 0x4A, 42::32>>,
+            <<0x07, 0x4B, 42::32>>,
+            <<0x07, 0x4C, 42::32>>
+          ] do
+        refute match?({:ok, _}, Protocol.decode_event(payload))
+      end
     end
 
     test "system_will_sleep with no payload" do

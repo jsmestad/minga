@@ -99,11 +99,7 @@ defmodule MingaEditor.Renderer.RenderReceipt do
 
   @spec click_regions(term(), term()) :: ClickRegions.t() | nil
   defp click_regions(%TraditionalState{}, %Chrome{} = chrome) do
-    ClickRegions.install(
-      %ClickRegions{},
-      chrome.modeline_click_regions,
-      chrome.tab_bar_click_regions
-    )
+    ClickRegions.install(%ClickRegions{}, chrome.modeline_click_regions)
   end
 
   defp click_regions(_shell_state, _chrome), do: nil

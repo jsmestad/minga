@@ -44,7 +44,6 @@ build_harness() {
     macos/Sources/Protocol/EditorSemanticTypes.swift \
     macos/Sources/Protocol/MessageSemanticTypes.swift \
     macos/Sources/Protocol/WorkspaceSemanticTypes.swift \
-    macos/Sources/Protocol/TabSemanticTypes.swift \
     macos/Sources/Protocol/ProtocolTypes.swift \
     macos/Sources/Protocol/StatusBarUpdate.swift \
     macos/Sources/Protocol/GUIColorSlots.swift \

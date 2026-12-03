@@ -145,204 +145,6 @@ defmodule MingaEditor.State.TabBarTest do
     end
   end
 
-  describe "pinning and reordering" do
-    test "visible file tabs put pinned tabs first without changing unrelated tabs" do
-      tb = tab_bar(file: "a", file: "b", file: "c")
-      tb = TabBar.pin_tab(tb, 3)
-
-      assert Enum.map(TabBar.visible_file_tabs(tb), & &1.label) == ["c", "a", "b"]
-      assert labels(tb) == ["a", "b", "c"]
-    end
-
-    test "moves the active tab left and right in visible order" do
-      tb = tab_bar(file: "a", file: "b", file: "c") |> TabBar.switch_to(2)
-
-      moved_left = TabBar.move_active_tab_left(tb)
-      assert Enum.map(TabBar.visible_file_tabs(moved_left), & &1.label) == ["b", "a", "c"]
-
-      moved_right = TabBar.move_active_tab_right(moved_left)
-      assert Enum.map(TabBar.visible_file_tabs(moved_right), & &1.label) == ["a", "b", "c"]
-    end
-
-    test "moves a tab by id without changing the active tab" do
-      tb = tab_bar(file: "a", file: "b", file: "c") |> TabBar.switch_to(1)
-
-      moved_left = TabBar.move_tab_left(tb, 3)
-
-      assert moved_left.active_id == 1
-      assert Enum.map(TabBar.visible_file_tabs(moved_left), & &1.label) == ["a", "c", "b"]
-
-      moved_right = TabBar.move_tab_right(moved_left, 3)
-
-      assert moved_right.active_id == 1
-      assert Enum.map(TabBar.visible_file_tabs(moved_right), & &1.label) == ["a", "b", "c"]
-    end
-
-    test "moving a tab by id stays inside its workspace and pinned bucket" do
-      {tb, group1, group2} = two_workspaces()
-      tb = TabBar.pin_tab(tb, 3)
-
-      assert TabBar.move_tab_left(tb, 3) == tb
-      assert Enum.map(TabBar.visible_file_tabs(tb, group1.id), & &1.label) == ["b.ex"]
-      assert Enum.map(TabBar.visible_file_tabs(tb, group2.id), & &1.label) == ["c.ex"]
-    end
-
-    test "reorders a dragged tab by visible index" do
-      tb = tab_bar(file: "a", file: "b", file: "c")
-
-      tb = TabBar.reorder_tab(tb, 3, 0)
-
-      assert Enum.map(TabBar.visible_file_tabs(tb), & &1.label) == ["c", "a", "b"]
-    end
-
-    test "keyboard move and drag keep other tab slots in place and agree after unpinning" do
-      tb = tab_bar(file: "a", agent: "agent", file: "b", file: "other", file: "c")
-      {tb, workspace} = TabBar.add_workspace(tb, "Other workspace")
-
-      tb =
-        tb
-        |> TabBar.move_tab_to_workspace(4, workspace.id)
-        |> TabBar.pin_tab(5)
-        |> TabBar.switch_to(1)
-
-      moved = TabBar.move_tab_left(tb, 3)
-      assert TabBar.reorder_tab(tb, 3, 1) == moved
-      assert labels(moved) == ["c", "agent", "b", "other", "a"]
-      assert active_label(moved) == "a"
-
-      unpinned = TabBar.unpin_tab(moved, 5)
-      assert Enum.map(TabBar.visible_file_tabs(unpinned, 0), & &1.label) == ["c", "b", "a"]
-    end
-
-    test "relative moves and drags within the pinned bucket preserve interleaved slots" do
-      tb = tab_bar(file: "a", agent: "Agent", file: "foreign", file: "b")
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent")
-
-      tb =
-        tb
-        |> TabBar.move_tab_to_workspace(2, workspace.id)
-        |> TabBar.move_tab_to_workspace(3, workspace.id)
-        |> TabBar.pin_tab(1)
-        |> TabBar.pin_tab(4)
-        |> TabBar.switch_to(2)
-
-      moved = TabBar.move_tab_right(tb, 1)
-
-      assert moved == TabBar.reorder_tab(tb, 1, 1)
-      assert labels(moved) == ["b", "Agent", "foreign", "a"]
-      assert moved.active_id == 2
-    end
-
-    test "dropping a pinned tab in its current slot preserves that order after unpinning" do
-      tb = tab_bar(file: "a", file: "b", file: "c") |> TabBar.pin_tab(3) |> TabBar.switch_to(2)
-      reordered = TabBar.reorder_tab(tb, 3, 0)
-      unpinned = TabBar.unpin_tab(reordered, 3)
-
-      assert reordered.active_id == tb.active_id
-      assert Enum.map(TabBar.visible_file_tabs(unpinned), & &1.label) == ["c", "a", "b"]
-    end
-
-    test "moves or drags outside the visible file list do not wrap" do
-      tb = tab_bar(file: "a", file: "b", file: "c")
-
-      assert TabBar.move_tab_left(tb, 1) == tb
-      assert TabBar.move_tab_right(tb, 3) == tb
-      assert TabBar.reorder_tab(tb, 3, 3) == tb
-    end
-
-    test "does not move the last pinned tab right across the pinned boundary" do
-      tb = tab_bar(file: "a", file: "b", file: "c")
-      tb = TabBar.pin_tab(tb, 3) |> TabBar.switch_to(3)
-
-      assert TabBar.move_active_tab_right(tb) == tb
-      assert Enum.map(TabBar.visible_file_tabs(tb), & &1.label) == ["c", "a", "b"]
-
-      assert Enum.map(TabBar.visible_file_tabs(TabBar.unpin_tab(tb, 3)), & &1.label) == [
-               "a",
-               "b",
-               "c"
-             ]
-    end
-
-    test "does not move the first unpinned tab left across the pinned boundary" do
-      tb = tab_bar(file: "a", file: "b", file: "c")
-      tb = TabBar.pin_tab(tb, 1) |> TabBar.switch_to(2)
-
-      assert TabBar.move_active_tab_left(tb) == tb
-      assert Enum.map(TabBar.visible_file_tabs(tb), & &1.label) == ["a", "b", "c"]
-
-      assert Enum.map(TabBar.visible_file_tabs(TabBar.unpin_tab(tb, 1)), & &1.label) == [
-               "a",
-               "b",
-               "c"
-             ]
-    end
-
-    test "current-active owner operations no-op when empty" do
-      tb = TabBar.new_empty()
-
-      assert TabBar.toggle_active_pin(tb) == tb
-      assert TabBar.move_active_tab_left(tb) == tb
-      assert TabBar.move_active_tab_right(tb) == tb
-    end
-
-    test "reorder_tab keeps tabs in their pinned bucket" do
-      pinned = tab_bar(file: "a", file: "b", file: "c") |> TabBar.pin_tab(3)
-      assert TabBar.reorder_tab(pinned, 3, 1) == pinned
-
-      assert Enum.map(TabBar.visible_file_tabs(TabBar.unpin_tab(pinned, 3)), & &1.label) == [
-               "a",
-               "b",
-               "c"
-             ]
-
-      unpinned = tab_bar(file: "a", file: "b", file: "c") |> TabBar.pin_tab(1)
-      assert TabBar.reorder_tab(unpinned, 2, 0) == unpinned
-
-      assert Enum.map(TabBar.visible_file_tabs(TabBar.unpin_tab(unpinned, 1)), & &1.label) == [
-               "a",
-               "b",
-               "c"
-             ]
-    end
-  end
-
-  describe "keep_only/2" do
-    test "keeps the selected tab, manual workspace, and prunes orphaned agent workspaces" do
-      tb = TabBar.new(file_tab(1, "a"))
-      {tb, _} = TabBar.add(tb, :file, "b")
-      {tb, group1} = TabBar.add_workspace(tb, "Agent 1")
-      {tb, group2} = TabBar.add_workspace(tb, "Agent 2")
-      {tb, tab2} = TabBar.add(tb, :agent, "agent one")
-      tb = TabBar.move_tab_to_workspace(tb, tab2.id, group1.id)
-      {tb, tab3} = TabBar.add(tb, :agent, "agent two")
-      tb = TabBar.move_tab_to_workspace(tb, tab3.id, group2.id)
-
-      tb = TabBar.keep_only(tb, tab2.id)
-
-      assert TabBar.count(tb) == 1
-      assert TabBar.active(tb).id == tab2.id
-      assert Enum.map(tb.workspaces, & &1.id) == [0, group1.id]
-    end
-
-    test "preserves manual workspace metadata when a tab later moves back to workspace 0" do
-      tb = TabBar.new(file_tab(1, "a"))
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      {tb, tab2} = TabBar.add(tb, :agent, "agent")
-      tb = TabBar.move_tab_to_workspace(tb, tab2.id, group.id)
-      tb = TabBar.rename_workspace(tb, 0, "Manual Root")
-      tb = TabBar.keep_only(tb, tab2.id)
-      tb = TabBar.move_tab_to_workspace(tb, tab2.id, 0)
-
-      assert Enum.map(tb.workspaces, & &1.id) == [0, group.id]
-      assert TabBar.get_workspace(tb, 0).label == "Manual Root"
-      assert TabBar.get_workspace(tb, 0).custom_name == "Manual Root"
-
-      tb = TabBar.switch_to_workspace(tb, 0)
-      assert TabBar.active_workspace(tb).label == "Manual Root"
-    end
-  end
-
   describe "remove/2" do
     test "cannot remove the last tab" do
       tb = TabBar.new(file_tab(1))
@@ -378,7 +180,7 @@ defmodule MingaEditor.State.TabBarTest do
     end
   end
 
-  describe "switch_to/2, next/1, and prev/1" do
+  describe "switch_to/2 and next_of_kind/2" do
     test "switches to existing tabs and ignores missing ids" do
       tb = tab_bar(file: "a", file: "b")
       assert active_label(tb) == "b"
@@ -388,68 +190,10 @@ defmodule MingaEditor.State.TabBarTest do
       assert TabBar.switch_to(tb, 999) == tb
     end
 
-    test "cycles tabs with wraparound and treats single-tab bars as no-ops" do
-      cases = [
-        {fn -> tab_bar(file: "a", file: "b", file: "c") |> TabBar.next() end, "a"},
-        {fn -> tab_bar(file: "a", file: "b") |> TabBar.switch_to(1) |> TabBar.prev() end, "b"}
-      ]
-
-      for {cycle, expected_active} <- cases do
-        assert active_label(cycle.()) == expected_active
-      end
-
-      single = TabBar.new(file_tab(1))
-      assert TabBar.next(single) == single
-      assert TabBar.prev(single) == single
-    end
-
-    test "a sole file can be selected by kind but not by file cycling" do
+    test "a sole file can be selected by kind" do
       tb = tab_bar(file: "a", agent: "Agent")
 
-      assert TabBar.next(tb) == tb
-      assert TabBar.prev(tb) == tb
       assert TabBar.next_of_kind(tb, :file).active_id == 1
-    end
-
-    test "file cycling from an agent uses pinned-first workspace order, unlike kind cycling" do
-      tb = tab_bar(file: "foreign", file: "a", file: "b", agent: "Agent")
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent")
-
-      tb =
-        tb
-        |> TabBar.move_tab_to_workspace(2, workspace.id)
-        |> TabBar.move_tab_to_workspace(3, workspace.id)
-        |> TabBar.move_tab_to_workspace(4, workspace.id)
-        |> TabBar.pin_tab(3)
-
-      assert TabBar.next(tb).active_id == 3
-      assert TabBar.prev(tb).active_id == 2
-      assert TabBar.next_of_kind(tb, :file).active_id == 1
-    end
-
-    test "cycles only within the active workspace" do
-      tb =
-        tab_bar(
-          file: "manual-a",
-          file: "manual-b",
-          agent: "Agent",
-          file: "agent-a",
-          file: "agent-b"
-        )
-
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 3, group.id)
-      tb = TabBar.move_tab_to_workspace(tb, 4, group.id)
-      tb = TabBar.move_tab_to_workspace(tb, 5, group.id)
-
-      tb = TabBar.switch_to(tb, 4)
-      assert TabBar.next(tb).active_id == 5
-      assert TabBar.next(TabBar.next(tb)).active_id == 4
-      assert TabBar.prev(tb).active_id == 5
-
-      tb = TabBar.switch_to(tb, 1)
-      assert TabBar.next(tb).active_id == 2
-      assert TabBar.prev(tb).active_id == 2
     end
   end
 
@@ -554,8 +298,8 @@ defmodule MingaEditor.State.TabBarTest do
       assert TabBar.most_recent_of_kind(TabBar.new(file_tab(1)), :file) == nil
     end
 
-    test "uses storage order rather than visible order or the active tab's position" do
-      tb = tab_bar(file: "a", file: "b", file: "c") |> TabBar.pin_tab(3) |> TabBar.switch_to(2)
+    test "uses storage order rather than the active tab's position" do
+      tb = tab_bar(file: "a", file: "b", file: "c") |> TabBar.switch_to(2)
 
       assert TabBar.most_recent_of_kind(tb, :file).label == "c"
       assert TabBar.most_recent_of_kind(TabBar.switch_to(tb, 3), :file).label == "b"
@@ -563,18 +307,13 @@ defmodule MingaEditor.State.TabBarTest do
   end
 
   describe "lookup helpers" do
-    test "gets tabs by id, existence, and 1-based index" do
+    test "gets tabs by id and existence" do
       tb = tab_bar(file: "first.ex", file: "second.ex", file: "third.ex")
 
       assert TabBar.get(tb, 1).label == "first.ex"
       assert TabBar.get(tb, 99) == nil
       assert TabBar.has_tab?(tb, 1)
       refute TabBar.has_tab?(tb, 99)
-      assert TabBar.tab_at(tb, 1).label == "first.ex"
-      assert TabBar.tab_at(tb, 2).label == "second.ex"
-      assert TabBar.tab_at(tb, 3).label == "third.ex"
-      assert TabBar.tab_at(tb, 5) == nil
-      assert TabBar.tab_at(tb, 0) == nil
     end
   end
 

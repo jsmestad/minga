@@ -11,8 +11,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 	chrome := ChromePayload{Opcode: opcode, Name: opcodeName(opcode), Bytes: len(payload)}
 
 	switch opcode {
-	case generated.OPGuiTabBar:
-		chrome.Tabs, chrome.Summary, chrome.Bytes = decodeTabBar(payload)
 	case generated.OPGuiWorkspaces:
 		chrome.Spaces, chrome.Summary, chrome.Bytes = decodeWorkspaces(payload)
 	case generated.OPGuiMinibuffer:

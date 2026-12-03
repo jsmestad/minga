@@ -18,7 +18,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   alias Minga.Frontend.Adapter.GUI.PickerEncoder
   alias Minga.Frontend.Adapter.GUI.ThemeEncoder
   alias Minga.Frontend.Adapter.GUI.WhichKeyEncoder
-  alias Minga.Frontend.Adapter.GUI.TabBarEncoder
   alias Minga.Frontend.Adapter.GUI.StatusBarEncoder
   alias Minga.Frontend.Adapter.GUI.WindowEncoder
   alias Minga.Protocol.Opcodes
@@ -31,8 +30,6 @@ defmodule Minga.Integration.GUIProtocolTest do
   alias Minga.RenderModel.UI.FileTree.Row
   alias Minga.RenderModel.UI.EmptyList
   alias Minga.RenderModel.UI.Picker, as: PickerModel
-  alias Minga.RenderModel.UI.TabBar
-  alias Minga.RenderModel.UI.TabBar.Tab
   alias Minga.RenderModel.UI.StatusBar
   alias Minga.RenderModel.UI.StatusBar.Agent
   alias Minga.RenderModel.UI.StatusBar.Cursor
@@ -673,40 +670,6 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert is_integer(editor_bg_slot["r"])
       assert is_integer(editor_bg_slot["g"])
       assert is_integer(editor_bg_slot["b"])
-    end
-
-    test "gui_tab_bar encodes and decodes correctly", %{harness: harness} do
-      model = %TabBar{
-        visible?: true,
-        active_tab_id: 1,
-        tabs: [
-          %Tab{id: 1, workspace_id: 1, kind: :file, label: "editor.ex", icon: ""},
-          %Tab{
-            id: 2,
-            workspace_id: 2,
-            kind: :agent,
-            label: "Agent",
-            icon: "󰚩",
-            agent_status: :thinking
-          }
-        ]
-      }
-
-      cmd = TabBarEncoder.encode_command(model)
-      decoded = round_trip(harness, cmd, "gui_tab_bar")
-
-      assert decoded["type"] == "gui_tab_bar"
-      assert decoded["active_index"] == 0
-      assert Enum.count(decoded["tabs"]) == 2
-
-      [t1, t2] = decoded["tabs"]
-      assert t1["id"] == 1
-      assert t1["label"] == "editor.ex"
-      assert t1["is_active"] == true
-      assert t1["is_agent"] == false
-      assert t2["id"] == 2
-      assert t2["is_agent"] == true
-      assert t2["agent_status"] == 1
     end
 
     test "a notice's next steps round-trip after the message, and a plain message carries none",

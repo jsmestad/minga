@@ -20,31 +20,6 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
   alias MingaEditor.State.Workspace
   alias MingaEditor.Session.State, as: SessionState
 
-  defp blank_workspace do
-    %SessionState{}
-  end
-
-  defp elem_insert(%TabBar{} = tab_bar, kind, label) do
-    {tab_bar, _tab} = TabBar.insert(tab_bar, kind, label)
-    tab_bar
-  end
-
-  describe "GUI tab actions" do
-    test "closing an inactive tab returns the two-tuple shell action contract" do
-      workspace = blank_workspace()
-
-      tab_bar =
-        TabBar.new(Tab.new_file(1, "one"), nil)
-        |> elem_insert(:file, "two")
-        |> TabBar.update_context(2, SessionState.to_tab_context(workspace))
-
-      shell_state = %ShellState{tab_bar: tab_bar}
-
-      assert {%ShellState{}, %SessionState{}} =
-               Traditional.handle_gui_action(shell_state, workspace, {:close_tab, 2})
-    end
-  end
-
   describe "file refs" do
     test "populates file refs when opening file tabs" do
       root = Path.join(System.tmp_dir!(), "minga-on-buffer-added")

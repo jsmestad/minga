@@ -122,6 +122,16 @@ struct ContentViewFrameProbe {
     let makeView: (ContentViewFrameProbePoint, String, AnyObject) -> AnyView
 }
 
+/// Reads the workspace snapshot's tab labels in its own body, so a workspace change invalidates only this probe and not the toolbar around it.
+private struct WorkspaceFrameProbe: View {
+    let state: WorkspaceState
+    let frameProbe: ContentViewFrameProbe
+
+    var body: some View {
+        frameProbe.makeView(.shell, state.visibleTabs.map(\.label).joined(separator: ","), state)
+    }
+}
+
 private struct ShellFramePresentationHost<Content: View>: View {
     let metrics: GUIFramePresentationMetrics
     @ViewBuilder let content: () -> Content
@@ -758,7 +768,7 @@ public struct ContentView<EditorSurface: View>: View {
         }
     }
 
-    /// The workspace header and tab bar, right of the sidebar header or the title bar inset.
+    /// The workspace header, right of the sidebar header or the title bar inset.
     @ViewBuilder
     private func toolbarTrailingContent(_ input: ShellHostInput, focusedFile: GUIFileIdentity?) -> some View {
         HStack(spacing: 0) {
@@ -786,21 +796,11 @@ public struct ContentView<EditorSurface: View>: View {
                     .accessibilityIdentifier("workspace-semantic-title")
             }
 
-            if !input.tabBarState.displayTabs.isEmpty {
-                TabBarView(
-                    tabBarState: input.tabBarState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound)
-                )
-                .background {
-                    frameProbeView(
-                        .shell,
-                        value: input.tabBarState.displayTabs.map(\.label).joined(separator: ","),
-                        stateObject: input.tabBarState
-                    )
-                }
-                .accessibilityIdentifier("workspace-tabbar")
-            } else {
-                Spacer()
+            Spacer()
+        }
+        .background {
+            if let frameProbe {
+                WorkspaceFrameProbe(state: input.workspaceState, frameProbe: frameProbe)
             }
         }
     }
@@ -1354,7 +1354,6 @@ private func fullShellPreviewGUI() -> GUIState {
     let gui = GUIState()
     PreviewFixtures.applyPreviewTheme(to: gui.themeColors)
     PreviewFixtures.populateFileTree(gui.fileTreeState)
-    PreviewFixtures.populateTabBar(gui.tabBarState)
     PreviewFixtures.populateGitStatus(gui.gitStatusState)
     gui.statusBarState.update(from: PreviewFixtures.statusBarUpdate(agentVisible: false))
     // Mark the file-tree sidebar visible + active so the shell shows the sidebar.

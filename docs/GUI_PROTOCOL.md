@@ -1,6 +1,6 @@
 # Semantic UI Protocol Specification
 
-The tab bar, file tree, pickers, status bar and agent conversation look and behave the same in the macOS app and in the terminal. That is because the editor core sends each frontend a description of what to show (which tabs, which rows, what is selected), and the frontend draws it in its own native way. This page specifies those descriptions. It is for people building or debugging a frontend; you do not need it to use or configure Minga.
+The file tree, pickers, status bar and agent conversation look and behave the same in the macOS app and in the terminal. That is because the editor core sends each frontend a description of what to show (which rows, what is selected), and the frontend draws it in its own native way. This page specifies those descriptions. It is for people building or debugging a frontend; you do not need it to use or configure Minga.
 
 This document specifies Minga's structured Semantic UI protocol for frontend-visible chrome and editor surfaces. It covers the wire format historically named `GUI` chrome opcodes, the `gui_action` input opcode, theme color slots, and the behavioral contract a semantic frontend must satisfy.
 
@@ -14,7 +14,7 @@ Minga's rendering pipeline produces two categories of output:
 
 1. **Legacy cell-grid commands** (opcodes 0x10-0x1B): draw_text, set_cursor, clear, batch_end, etc. These paint terminal-shaped content for legacy paths and temporary compatibility boundaries. They must not be used for new shared chrome.
 
-2. **Semantic UI commands** (opcodes 0x70+): structured data for chrome and editor surfaces (tab bar, file tree sidebar, status bar, bottom panel, which-key popup, cursorline, gutter, buffer window content, agent surfaces, etc.). Semantic-capable frontends render these models using their own surface primitives.
+2. **Semantic UI commands** (opcodes 0x70+): structured data for chrome and editor surfaces (file tree sidebar, status bar, bottom panel, which-key popup, cursorline, gutter, buffer window content, agent surfaces, etc.). Semantic-capable frontends render these models using their own surface primitives.
 
 Both categories may appear within the same render cycle while compatibility remains. New product UI should be represented by Semantic UI. Non-semantic shared UI frontend work is stale scope unless a ticket explicitly deletes old support or narrows a temporary compatibility boundary.
 
@@ -214,35 +214,6 @@ Flag bits:
   bit 0: focused
 
 Frontends should apply this only when `generation` matches the current file-tree model. If no full `gui_file_tree` payload has been received yet, or the generation is stale, the update is safe to ignore.
-
-### 0x71 — gui_tab_bar
-
-Visible file tabs for the active workspace.
-
-Only file tabs from the active workspace are sent here. Agent tabs and tabs from inactive workspaces are omitted; native GUI frontends use gui_workspaces (0x98) to render inactive workspace capsules and workspace switching UI.
-
-```
-opcode(1) + active_index(1) + tab_count(1) + entries...
-
-Per entry:
-  flags(1) + id(4) + group_id(2) + icon_len(1) + icon(icon_len) + label_len(2) + label(label_len) + tint_color_rgb(4)
-
-Flags bits:
-  bit 0: is_active
-  bit 1: is_dirty
-  bit 2: is_agent (always 0 in the active-workspace projection)
-  bit 3: has_attention
-  bits 4-6: kind-scoped status. When is_agent=1: agent_status (0=idle,
-            1=thinking, 2=tool_executing, 3=error, 4=plan, 5=approval_waiting,
-            6=needs_you, 7=stopped). When is_agent=0:
-            bit 4 = is_ephemeral (file tab backed by no file on disk, e.g.
-            Untitled-1); bits 5-6 reserved.
-  bit 7: is_pinned
-
-group_id: workspace id this tab belongs to. 0 = manual workspace. Non-zero values match workspace IDs from gui_workspaces (0x98). Frontends use this to keep file open/close/navigation scoped to the active workspace while rendering inactive workspace capsules from gui_workspaces. `tint_color_rgb` is `0` for no tint, otherwise `0xRRGGBB`.
-
-active_index: zero-based index into the visible tab entries, or 255 when the current active tab is not present in the visible list (for example, an active agent chat tab with only its workspace's file tabs shown).
-```
 
 ### 0x72 — gui_which_key
 
@@ -1385,10 +1356,7 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 
 | Action Type | Name | Payload | Description |
 |-------------|------|---------|-------------|
-| 0x01 | select_tab | id(4) | User clicked a tab |
-| 0x02 | close_tab | id(4) | User closed a tab |
 | 0x07 | toggle_panel | panel(1) | User toggled a panel |
-| 0x08 | new_tab | (empty) | User requested a new tab |
 | 0x0C | open_file | path_len(2) + path(path_len) | Open or switch to a file |
 | 0x0F | file_tree_collapse_all | (empty) | Collapse all directories in tree |
 | 0x10 | file_tree_refresh | (empty) | Refresh file tree |
@@ -1417,11 +1385,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x45 | notification_dismiss | id_len(2) + id | Dismiss one notification |
 | 0x46 | notification_action | id_len(2) + id + action_id_len(2) + action_id | Invoke one inline notification action |
 | 0x47 | power_thermal_state | low_power(1) + thermal_state(1) | Report low power mode and thermal pressure changes. `thermal_state` is 0 nominal, 1 fair, 2 serious, 3 critical, 255 unknown. |
-| 0x48 | tab_reorder | tab_id(4) + new_index(2) | Move a visible tab to a zero-based visible index |
-| 0x49 | tab_pin | tab_id(4) | Pin a tab by id without selecting it first |
-| 0x4A | tab_unpin | tab_id(4) | Unpin a tab by id without selecting it first |
-| 0x4B | tab_move_left | tab_id(4) | Move a tab one visible slot left without selecting it first |
-| 0x4C | tab_move_right | tab_id(4) | Move a tab one visible slot right without selecting it first |
 | 0x4D | observatory_inspect | pid_len(2) + pid | Inspect a BEAM Observatory process PID |
 | 0x58 | extension_action | extension_id_len(2) + extension_id + action_len(2) + action + extension_payload | Invoke an extension-owned frontend action through the active shell; the trailing payload is opaque to shared GUI action decoding |
 | 0x59 | float_popup_dismiss | (empty) | Dismiss the active float popup |
@@ -1464,13 +1427,12 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x3A | git_fetch | panel_id(8) | Fetch remote refs for the offered Git Status panel |
 | 0x3B | git_commit_amend | panel_id(8) + msg_len(2) + msg(msg_len) | Scoped amend alias. Frontends use `git_commit` with `amend = 1`. |
 | 0x3C | git_pull_and_retry | toast_id(8) | Pull, then retry the push for the repository captured by that toast |
-| 0x3E | tab_copy_path | tab_id(4) | Copy a tab's file path |
 | 0x3F | hover_open_action | offer_id(8) + action_id(2) | Activate an action from the presented hover offer |
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
 
 `semantic_item_activate` surfaces are `1 = completion`, `2 = picker`, `3 = file_tree`, `4 = command_completion`, `5 = timeline`, and `6 = review`. Completion and command-completion intent `1` accepts the item. Picker intents are `1 = activate item`, `2 = activate action`, and `3 = dismiss`. Dismissal sends the visible picker's activation generation and an empty item ID. A stale dismissal cannot close a replacement picker. File-tree intents are `1 = primary`, `2 = toggle`, `3 = open in split`, `4 = delete`, `5 = rename`, `6 = duplicate`, `7 = new file`, and `8 = new folder`. Creation names the parent entry; an empty ID means the project root, not the cursor entry. Timeline intent `1` navigates to the named entry; intent `2` reviews the exact offered full file path. Review intents are `1 = back to chat` and `2 = review latest`. Review uses the opaque item ID and generation from status section 0x10, bound to the shell registration, workspace/session, tab, pane incarnation and selected source. Refresh is offered only while stale.
 
-All targeted handling resolves the BEAM-issued identity before applying the action. A stale generation or missing target leaves editor semantics unchanged, logs a warning with the surface, generation, ID, and reason, and resets frontend render observations so the next frame is authoritative. Tab actions retain their monotonic, non-reused tab IDs and separate sub-opcodes. Destination positions such as `tab_reorder.new_index` are not target identities.
+All targeted handling resolves the BEAM-issued identity before applying the action. A stale generation or missing target leaves editor semantics unchanged, logs a warning with the surface, generation, ID, and reason, and resets frontend render observations so the next frame is authoritative.
 
 The BEAM decoder constructs `%MingaEditor.Target{surface: surface, intent: intent, generation: generation, item_id: item_id}` for semantic activations. Handlers pass this value through resolution and application; they do not replace it with an index or reselect the subject from active editor state. EX9015 enforces this source contract without changing the wire format.
 
@@ -1872,7 +1834,7 @@ A GUI frontend must satisfy these requirements:
 
 2. **Render cell-grid commands to a pixel surface** (Metal, OpenGL, Vulkan). The BEAM sends editor window content as cell-grid commands. The GUI frontend must maintain a cell grid and render it to a texture/surface.
 
-3. **Render GUI chrome natively.** Tab bar, file tree, status bar, breadcrumb, which-key, completion, picker, agent chat, hover popup, and signature help should be rendered using native UI frameworks (SwiftUI, GTK4, Qt). Do not render them from the cell grid.
+3. **Render GUI chrome natively.** File tree, status bar, breadcrumb, which-key, completion, picker, agent chat, hover popup, and signature help should be rendered using native UI frameworks (SwiftUI, GTK4, Qt). Do not render them from the cell grid.
 
 4. **Send `gui_action` events for user interactions with chrome.** When a user clicks a tab, selects a completion item, or toggles a panel, encode the action and send it to the BEAM on stdout.
 
@@ -1885,7 +1847,7 @@ A GUI frontend must satisfy these requirements:
 Within a single render cycle (one `{:packet, 4}` framed batch):
 
 1. Cell-grid commands: `clear`, `define_region`, `draw_text` (multiple), `set_cursor`, `set_cursor_shape`, `batch_end`
-2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
+2. GUI chrome commands: `gui_theme` (if changed), `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
 
 Note: GUI chrome commands are sent after `batch_end`. They are separate from the cell-grid frame because they update native UI state, not the pixel surface. The frontend should process them after committing the cell-grid frame to the GPU.
 

@@ -106,7 +106,7 @@ defmodule MingaEditor.DelayedCallbackShellSwitchTest do
     shell_state =
       shell_state
       |> TraditionalShellState.install_space_leader_timer(generation, timer)
-      |> TraditionalShellState.install_click_regions([{0, 2, :modeline}], [{0, 2, :next_tab}])
+      |> TraditionalShellState.install_click_regions([{0, 2, :modeline}])
 
     runtime = Runtime.install_traditional_state(state.shell_runtime, shell_state)
 

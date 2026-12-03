@@ -37,7 +37,7 @@ extension GUIFrameImpact {
              .guiActMenu, .guiFloatPopup, .guiNotifications, .guiExtensionRuntime, .protocolError:
             return .windowOverlay
 
-        case .guiTabBar, .guiFileTree, .guiFileTreeSelection, .guiObservatory,
+        case .guiFileTree, .guiFileTreeSelection, .guiObservatory,
              .guiGitStatus, .guiWorkspaces,
              .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer,
              .guiMinibuffer, .guiSearchState, .guiSidebars:
@@ -628,7 +628,7 @@ struct PreparedFrameTransactionBuilder {
             // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
-        case .guiTabBar, .guiFileTree, .guiObservatory,
+        case .guiFileTree, .guiObservatory,
              .guiGitStatus, .guiWorkspaces, .guiNotifications,
              .guiEditTimeline, .guiTasksDrawer, .guiExtensionPanel, .guiSidebars:
             stageReplacing(
@@ -1112,7 +1112,6 @@ private extension RenderCommand {
         case .setFontFallback: 9
         case .registerFont: 10
         case .guiTheme: 11
-        case .guiTabBar: 12
         case .guiFileTree: 13
         case .guiFileTreeSelection: 14
         case .guiObservatory: 15

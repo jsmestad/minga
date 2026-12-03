@@ -73,19 +73,6 @@ defmodule Minga.Command.RegistryTest do
           :diagnostics_list,
           :filetype_menu,
 
-          # Tabs
-          :tab_next,
-          :tab_prev,
-          :tab_goto_1,
-          :tab_goto_2,
-          :tab_goto_3,
-          :tab_goto_4,
-          :tab_goto_5,
-          :tab_goto_6,
-          :tab_goto_7,
-          :tab_goto_8,
-          :tab_goto_9,
-
           # LSP
           :lsp_info,
           :lsp_restart,

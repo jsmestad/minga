@@ -247,7 +247,7 @@ Only needs-you escalates, and nothing steals focus.
 
 ## Quitting
 
-`SPC q q` or ⌘Q quits at once when nothing is at stake. Otherwise a minibuffer prompt lists what is at stake ("2 unsaved files · Minga is editing chrome_state.ex") and offers `s` save all and quit, `d` discard and quit, `esc` cancel: explicit keys, no y/n ambiguity. Quitting never discards Minga's unreviewed changes: `d` drops only your unsaved edits, and Minga's work waits for review next time. The farewell is one line, "Ciao.", shown in the modeline as the macOS window fades and printed after the TUI restores the terminal so it stays in scrollback.
+`SPC q q` or ⌘Q quits at once when nothing is at stake. Otherwise a minibuffer prompt lists what is at stake ("2 unsaved files · Minga is editing chrome_state.ex") and offers `s` save all and quit, `d` discard and quit, `esc` cancel: explicit keys, no y/n ambiguity. Quitting never discards Minga's unreviewed changes: `d` drops only your unsaved edits, and Minga's work waits for review next time. The one exception is `:q!` (and `:qa!`), which gives Minga's unreviewed changes up as Vim's force quit gives up edits; when `:q!` asks because other files are unsaved or Minga is working, its prompt says the task's changes are discarded, and it neither counts nor saves the file you gave up. The farewell is one line, "Ciao.", shown in the modeline as the macOS window fades and printed after the TUI restores the terminal so it stays in scrollback.
 
 ## Colour roles still to fix
 

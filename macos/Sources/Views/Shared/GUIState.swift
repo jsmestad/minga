@@ -45,7 +45,7 @@ public final class GUIState {
     /// Stable shell-scoped input created and owned by this GUI state.
     @ObservationIgnored public lazy private(set) var shellInput = ShellHostInput(
         theme: themeBacking,
-        tabBarState: tabBarState, emptyStateState: emptyStateState,
+        emptyStateState: emptyStateState,
         workspaceState: workspaceState, sidebarHostState: sidebarHostState,
         fileTreeState: fileTreeState, gitStatusState: gitStatusState,
         observatoryState: observatoryState,
@@ -101,7 +101,6 @@ public final class GUIState {
         presentFocusedFile(nil)
         settingsState.replaceConnection()
         notificationCenterState.update(rawNotifications: [])
-        tabBarState.hide()
         emptyStateState.hide()
         workspaceState.hide()
         sidebarHostState.update(activeId: "", sidebars: [])
@@ -139,7 +138,6 @@ public final class GUIState {
     public let notificationCenterState = NotificationCenterState()
 
     /// Tab bar state.
-    public let tabBarState = TabBarState()
 
     /// Launchpad empty state (0xA5), shown when zero buffers are open.
     public let emptyStateState = EmptyStateState()
@@ -256,7 +254,6 @@ public final class GUIState {
 /// Stable explicit references used only by shell consumers.
 public final class ShellHostInput {
     fileprivate let theme: GUIThemeBacking
-    public let tabBarState: TabBarState
     public let emptyStateState: EmptyStateState
     public let workspaceState: WorkspaceState
     public let sidebarHostState: SidebarHostState
@@ -278,7 +275,7 @@ public final class ShellHostInput {
 
     fileprivate init(
         theme: GUIThemeBacking,
-        tabBarState: TabBarState, emptyStateState: EmptyStateState,
+        emptyStateState: EmptyStateState,
         workspaceState: WorkspaceState, sidebarHostState: SidebarHostState,
         fileTreeState: FileTreeState, gitStatusState: GitStatusState,
         observatoryState: ObservatoryState,
@@ -290,7 +287,6 @@ public final class ShellHostInput {
         diagnosticsDrawerState: DiagnosticsDrawerState
     ) {
         self.theme = theme
-        self.tabBarState = tabBarState
         self.emptyStateState = emptyStateState
         self.workspaceState = workspaceState
         self.sidebarHostState = sidebarHostState

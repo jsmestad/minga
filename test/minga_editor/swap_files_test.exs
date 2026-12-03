@@ -196,7 +196,13 @@ defmodule MingaEditor.SwapFilesTest do
         message: "the reopened file did not get its unsaved text back"
       )
 
-      assert tab_labels(editor) == ["a.ex", "elsewhere.ex"]
+      # Both files come back into the one editor.
+      assert editor
+             |> editor_state()
+             |> then(& &1.workspace.buffers.list)
+             |> Enum.map(&Path.basename(Buffer.file_path(&1)))
+             |> Enum.sort() == ["a.ex", "elsewhere.ex"]
+
       assert buffer_text(ctx.files.a) == {"saved a\n", false}
 
       assert notice_message(editor) =~

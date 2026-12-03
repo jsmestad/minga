@@ -146,7 +146,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
 
   test "GUI chrome opcodes match schema", %{schema: schema} do
     assert_opcodes(schema, "gui_chrome",
-      gui_tab_bar: 0x71,
       gui_which_key: 0x72,
       gui_completion: 0x73,
       gui_theme: 0x74,
@@ -213,10 +212,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
 
   test "GUI action sub-opcodes match schema", %{schema: schema} do
     assert_gui_actions(schema,
-      select_tab: 0x01,
-      close_tab: 0x02,
       toggle_panel: 0x07,
-      new_tab: 0x08,
       open_file: 0x0C,
       file_tree_collapse_all: 0x0F,
       file_tree_refresh: 0x10,
@@ -247,7 +243,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       git_fetch: 0x3A,
       git_commit_amend: 0x3B,
       git_pull_and_retry: 0x3C,
-      tab_copy_path: 0x3E,
       hover_open_action: 0x3F,
       file_tree_drop: 0x40,
       fold_toggle_at_line: 0x41,
@@ -257,11 +252,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       notification_dismiss: 0x45,
       notification_action: 0x46,
       power_thermal_state: 0x47,
-      tab_reorder: 0x48,
-      tab_pin: 0x49,
-      tab_unpin: 0x4A,
-      tab_move_left: 0x4B,
-      tab_move_right: 0x4C,
       observatory_inspect: 0x4D,
       font_size_adjust: 0x4E,
       extension_panel_action: 0x50,

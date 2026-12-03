@@ -683,46 +683,6 @@ func DecodeModelineSegment(data []byte, offset int, windowEnd int) (ModelineSegm
 	}, pos, nil
 }
 
-func DecodeTabEntry(data []byte, offset int, windowEnd int) (TabEntry, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	flags := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+4, "id"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	id := decodeU32(data, pos)
-	pos += 4
-	if err := decodeRequireWindow(windowEnd, pos+2, "workspace_id"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	workspaceID := decodeU16(data, pos)
-	pos += 2
-	icon, pos, err := decodeString8Window(data, pos, windowEnd)
-	if err != nil {
-		return TabEntry{}, offset, err
-	}
-	label, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return TabEntry{}, offset, err
-	}
-	if err := decodeRequireWindow(windowEnd, pos+4, "tint_color"); err != nil {
-		return TabEntry{}, offset, err
-	}
-	tintColor := decodeU32(data, pos)
-	pos += 4
-	return TabEntry{
-		Flags:       flags,
-		ID:          id,
-		WorkspaceID: workspaceID,
-		Icon:        icon,
-		Label:       label,
-		TintColor:   tintColor,
-	}, pos, nil
-}
-
 func DecodeThemeColor(data []byte, offset int, windowEnd int) (ThemeColor, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "slot"); err != nil {
@@ -3518,26 +3478,6 @@ func DecodeGuiWindowViewportDeltaFileIdentity(data []byte, offset int, windowEnd
 	}
 	return GuiWindowViewportDeltaFileIdentity{
 		Identity: identity,
-	}, pos, nil
-}
-
-// Command field decoder for gui_tab_bar
-
-func DecodeGuiTabBarFields(data []byte, offset int, windowEnd int) (GuiTabBarFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "active_index"); err != nil {
-		return GuiTabBarFields{}, offset, err
-	}
-	activeIndex := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "tab_count"); err != nil {
-		return GuiTabBarFields{}, offset, err
-	}
-	tabCount := data[pos]
-	pos++
-	return GuiTabBarFields{
-		ActiveIndex: activeIndex,
-		TabCount:    tabCount,
 	}, pos, nil
 }
 

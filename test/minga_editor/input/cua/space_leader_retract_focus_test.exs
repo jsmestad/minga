@@ -166,8 +166,8 @@ defmodule MingaEditor.Input.CUA.SpaceLeaderRetractFocusTest do
     send_gui_action(ctx, {:space_leader_retract, codepoint, 0})
   end
 
-  # The first row of the editor body, below the tab bar the headless port stacks above it.
-  defp editor_row(ctx), do: Minga.Test.HeadlessPort.editor_row_offset(ctx.port)
+  # The first row of the editor body; nothing sits above it.
+  defp editor_row(_ctx), do: 0
 
   defp leader_prefix_open?(ctx),
     do: Runtime.state(editor_state(ctx).shell_runtime).whichkey.node != nil

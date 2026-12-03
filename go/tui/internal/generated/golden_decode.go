@@ -202,9 +202,6 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiSurfaceLayoutPlacements":
 		v, n, err := DecodeGuiSurfaceLayoutPlacements(payload, 0, len(payload))
 		return v, n, err
-	case "GuiTabBarFields":
-		v, n, err := DecodeGuiTabBarFields(payload, 0, len(payload))
-		return v, n, err
 	case "GuiTasksDrawerFields":
 		v, n, err := DecodeGuiTasksDrawerFields(payload, 0, len(payload))
 		return v, n, err

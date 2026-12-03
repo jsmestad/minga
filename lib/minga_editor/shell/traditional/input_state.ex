@@ -14,31 +14,21 @@ defmodule MingaEditor.Shell.Traditional.InputState do
   @spec click_regions(t()) :: ClickRegions.t()
   def click_regions(%__MODULE__{click_regions: regions}), do: regions
 
-  @doc "Installs click regions from one correlated render."
+  @doc "Installs the modeline click regions from one correlated render, or one already-correlated click-region value."
   @spec install_click_regions(
           t(),
-          [MingaEditor.Shell.Traditional.Modeline.click_region()],
-          [ClickRegions.tab_bar_region()]
+          [MingaEditor.Shell.Traditional.Modeline.click_region()] | ClickRegions.t()
         ) :: t()
-  def install_click_regions(%__MODULE__{} = input, modeline, tab_bar) do
-    %{input | click_regions: ClickRegions.install(input.click_regions, modeline, tab_bar)}
-  end
-
-  @doc "Installs one already-correlated click-region value."
-  @spec install_click_regions(t(), ClickRegions.t()) :: t()
   def install_click_regions(%__MODULE__{} = input, %ClickRegions{} = regions),
     do: %{input | click_regions: regions}
+
+  def install_click_regions(%__MODULE__{} = input, modeline) when is_list(modeline),
+    do: %{input | click_regions: ClickRegions.install(input.click_regions, modeline)}
 
   @doc "Returns the modeline command under a rendered column."
   @spec modeline_command_at(t(), non_neg_integer()) :: atom() | nil
   def modeline_command_at(%__MODULE__{click_regions: regions}, col),
     do: ClickRegions.modeline_command_at(regions, col)
-
-  @doc "Returns the tab-bar command under a rendered cell."
-  @spec tab_bar_command_at(t(), non_neg_integer(), non_neg_integer()) ::
-          ClickRegions.tab_bar_command() | nil
-  def tab_bar_command_at(%__MODULE__{click_regions: regions}, row, col),
-    do: ClickRegions.tab_bar_command_at(regions, row, col)
 
   @doc "Resets renderer-authored hit regions."
   @spec reset_click_regions(t()) :: t()

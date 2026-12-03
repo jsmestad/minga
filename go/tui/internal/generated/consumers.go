@@ -11,7 +11,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPSetWindowBg:               "set_window_bg",
 	OPProtocolError:             "protocol_error",
 	OPAgentDesktopNotification:  "agent_desktop_notification",
-	OPGuiTabBar:                 "gui_tab_bar",
 	OPGuiWhichKey:               "gui_which_key",
 	OPGuiCompletion:             "gui_completion",
 	OPGuiTheme:                  "gui_theme",

@@ -5,8 +5,8 @@
 /// types represent the raw wire format; view model types in `*State.swift`
 /// files add `Identifiable`, computed properties, and Swift-native types.
 ///
-/// Example: `Wire.TabEntry` is the decoded struct from the binary protocol.
-/// `TabEntry` in `TabBarState.swift` is the SwiftUI view model.
+/// Example: `Wire.WorkspaceEntry` is the decoded struct from the binary protocol.
+/// `WorkspacePresentationEntry` is the SwiftUI view model.
 ///
 /// These value types live in the MingaProtocol framework (Metal-free,
 /// Foundation-only) so the app and the MingaUI preview framework can share
@@ -679,55 +679,6 @@ public enum Wire {
             self.key = key
             self.command = command
             self.description = description
-        }
-    }
-
-    // MARK: - Tab bar
-
-    /// A single tab entry decoded from the gui_tab_bar protocol message.
-    ///
-    /// Flag bits 4-6 are kind-scoped: agent tabs carry the agent status
-    /// there; file tabs use bit 4 as the ephemeral (not-on-disk) marker.
-    public struct TabEntry: Sendable {
-        public let id: UInt32
-        public let groupId: UInt16
-        public let flags: TabFlags
-        public let tintColorRGB: UInt32
-        public let icon: String
-        public let label: String
-
-        public var isActive: Bool { flags.contains(.active) }
-        public var isDirty: Bool { flags.contains(.dirty) }
-        public var isAgent: Bool { flags.contains(.agent) }
-        public var hasAttention: Bool { flags.contains(.attention) }
-        public var agentStatus: AgentStatus { flags.agentStatus }
-        public var isPinned: Bool { flags.contains(.pinned) }
-        public var isEphemeral: Bool { flags.isEphemeralFile }
-
-        public init(id: UInt32, groupId: UInt16, flags: TabFlags, tintColorRGB: UInt32, icon: String, label: String) {
-            self.id = id
-            self.groupId = groupId
-            self.flags = flags
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
-        }
-
-        public init(id: UInt32, groupId: UInt16, isActive: Bool, isDirty: Bool, isAgent: Bool, hasAttention: Bool, agentStatus: UInt8, isPinned: Bool, isEphemeral: Bool = false, tintColorRGB: UInt32, icon: String, label: String) {
-            self.id = id
-            self.groupId = groupId
-            var rawFlags: UInt8 = 0
-            if isActive { rawFlags |= TabFlags.active.rawValue }
-            if isDirty { rawFlags |= TabFlags.dirty.rawValue }
-            if isAgent { rawFlags |= TabFlags.agent.rawValue }
-            if hasAttention { rawFlags |= TabFlags.attention.rawValue }
-            if isAgent { rawFlags |= (agentStatus & 0x07) << 4 }
-            if isEphemeral && !isAgent { rawFlags |= TabFlags.ephemeralFile.rawValue }
-            if isPinned { rawFlags |= TabFlags.pinned.rawValue }
-            self.flags = TabFlags(rawValue: rawFlags)
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
         }
     }
 

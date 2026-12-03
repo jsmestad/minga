@@ -113,7 +113,8 @@ version = "2.0.0"
 # protocol_version 70 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
 # protocol_version 71 replaces the tabbed bottom panel with the editor-owned output drawer (0xB4) and its targeted actions (0x7C).
 # protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
-protocol_version = 71
+# protocol_version 72 (#4738) retires the tab strip: files open in the focused window, so gui_tab_bar (0x71), its tab_entry structure and the tab actions select_tab (0x01), close_tab (0x02), new_tab (0x08), tab_copy_path (0x3E), tab_reorder (0x48), tab_pin (0x49), tab_unpin (0x4A), tab_move_left (0x4B) and tab_move_right (0x4C) are gone.
+protocol_version = 72
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -748,14 +749,6 @@ direction = "parser_to_beam"
 # Native GUI chrome and forward-compatible GUI commands.
 [[opcodes]]
 category = "gui_chrome"
-name = "gui_tab_bar"
-value = 0x71
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
-
-[[opcodes]]
-category = "gui_chrome"
 name = "gui_which_key"
 value = 0x72
 direction = "beam_to_frontend"
@@ -1270,20 +1263,8 @@ framing = "len32"
 
 # Sub-opcodes inside gui_action (0x07).
 [[gui_actions]]
-name = "select_tab"
-value = 0x01
-
-[[gui_actions]]
-name = "close_tab"
-value = 0x02
-
-[[gui_actions]]
 name = "toggle_panel"
 value = 0x07
-
-[[gui_actions]]
-name = "new_tab"
-value = 0x08
 
 [[gui_actions]]
 name = "open_file"
@@ -1423,10 +1404,6 @@ name = "git_pull_and_retry"
 value = 0x3C
 
 [[gui_actions]]
-name = "tab_copy_path"
-value = 0x3E
-
-[[gui_actions]]
 # Payload: offer_id(u64) + action_id(u16); 0 = Open, 1 = Act menu, 2+ = documentation link.
 name = "hover_open_action"
 value = 0x3F
@@ -1465,26 +1442,6 @@ value = 0x46
 [[gui_actions]]
 name = "power_thermal_state"
 value = 0x47
-
-[[gui_actions]]
-name = "tab_reorder"
-value = 0x48
-
-[[gui_actions]]
-name = "tab_pin"
-value = 0x49
-
-[[gui_actions]]
-name = "tab_unpin"
-value = 0x4A
-
-[[gui_actions]]
-name = "tab_move_left"
-value = 0x4B
-
-[[gui_actions]]
-name = "tab_move_right"
-value = 0x4C
 
 [[gui_actions]]
 name = "observatory_inspect"
@@ -2233,17 +2190,6 @@ fields = [
   { name = "compact", type = "string16" },
   { name = "key", type = "string8" },
   { name = "label", type = "string16" },
-]
-
-[[structures]]
-name = "tab_entry"
-fields = [
-  { name = "flags", type = "u8" },
-  { name = "id", type = "u32" },
-  { name = "workspace_id", type = "u16" },
-  { name = "icon", type = "string8" },
-  { name = "label", type = "string16" },
-  { name = "tint_color", type = "u32" },
 ]
 
 [[structures]]
@@ -3261,13 +3207,6 @@ fields = [
 # functions that decode up to and including the last fixed-size field.
 # Variable-length tail content (counted arrays of complex items) is left
 # to hand-written decoders.
-
-[[command_fields]]
-opcode = "gui_tab_bar"
-fields = [
-  { name = "active_index", type = "u8" },
-  { name = "tab_count", type = "u8" },
-]
 
 [[command_fields]]
 opcode = "gui_theme"

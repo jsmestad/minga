@@ -30,7 +30,7 @@ defmodule MingaEditor.Input.GlobalBindings do
 
   # Ctrl+Q: quit behavior depends on editing model.
   # CUA mode: quit the entire editor (users expect Ctrl+Q = exit app).
-  # Vim mode: close current tab (:q behavior; use SPC q q for full quit).
+  # Vim mode: close the focused window, or quit on the last one (:q behavior; use SPC q q for full quit).
   def handle_key(state, ?q, mods) when band(mods, @ctrl) != 0 do
     command =
       if Minga.Editing.active_model(state) == Minga.Editing.Model.CUA do

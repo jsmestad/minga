@@ -432,21 +432,6 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
-  @spec encode_tab_entry(map()) :: iodata()
-  def encode_tab_entry(model), do: encode_tab_entry(model, :tab_entry, [])
-
-  @spec encode_tab_entry(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_tab_entry(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
-      (fn value -> validate_uint!(command, [:id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :id)),
-      (fn value -> validate_uint!(command, [:workspace_id | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :workspace_id)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:icon | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :icon)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:label | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :label)),
-      (fn value -> validate_uint!(command, [:tint_color | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :tint_color)),
-    ]
-  end
-
   @spec encode_theme_color(map()) :: iodata()
   def encode_theme_color(model), do: encode_theme_color(model, :theme_color, [])
 
@@ -1622,17 +1607,6 @@ defmodule Minga.Protocol.Encode do
       (fn value -> validate_uint!(command, [:visible | path], value, 255); <<value::8>> end).(Map.fetch!(model, :visible)),
       (fn value -> validate_uint!(command, [:kind | path], value, 255); <<value::8>> end).(Map.fetch!(model, :kind)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
-    ]
-  end
-
-  @spec encode_gui_tab_bar(map()) :: iodata()
-  def encode_gui_tab_bar(model), do: encode_gui_tab_bar(model, :gui_tab_bar, [])
-
-  @spec encode_gui_tab_bar(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_tab_bar(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:active_index | path], value, 255); <<value::8>> end).(Map.fetch!(model, :active_index)),
-      (fn value -> validate_uint!(command, [:tab_count | path], value, 255); <<value::8>> end).(Map.fetch!(model, :tab_count)),
     ]
   end
 

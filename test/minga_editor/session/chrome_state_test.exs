@@ -156,17 +156,14 @@ defmodule MingaEditor.Session.ChromeStateTest do
       assert Enum.map(chrome.visible_tabs, & &1.label) == ["Agent", "agent.ex"]
     end
 
-    test "keeps pinned agent workspace tabs first and tints them", %{tmp_dir: tmp_dir} do
-      {tb, group} = tab_bar_with_agent_workspace(tmp_dir)
-      {tb, pinned_tab} = TabBar.add(tb, :file, "pinned.ex")
-      tb = TabBar.move_tab_to_workspace(tb, pinned_tab.id, group.id)
-      tb = TabBar.pin_tab(tb, pinned_tab.id)
-      tb = TabBar.switch_to(tb, pinned_tab.id)
+    test "tints agent workspace tabs and leaves manual tabs untinted", %{tmp_dir: tmp_dir} do
+      {tb, _group} = tab_bar_with_agent_workspace(tmp_dir)
 
-      chrome = ChromeState.from_editor_state(state(tab_bar: tb, project_root: tmp_dir))
+      chrome =
+        ChromeState.from_editor_state(
+          state(tab_bar: TabBar.switch_to(tb, 2), project_root: tmp_dir)
+        )
 
-      assert Enum.map(chrome.visible_tabs, & &1.label) == ["Agent", "pinned.ex", "agent.ex"]
-      assert Enum.map(chrome.visible_tabs, & &1.pinned?) == [false, true, false]
       assert Enum.all?(chrome.visible_tabs, &(&1.tint_color > 0))
 
       manual_chrome =

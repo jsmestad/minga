@@ -287,10 +287,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
         receipt(input, 10, false,
           layout: layout,
           focus_tree: focus_tree,
-          click_regions: %ClickRegions{
-            modeline: [{0, 1, :modeline}],
-            tab_bar: [{0, 1, :tab}]
-          }
+          click_regions: %ClickRegions{modeline: [{0, 1, :modeline}]}
         )
 
       result = integrate_receipt(state, receipt)
@@ -301,8 +298,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
       refute Map.has_key?(Map.from_struct(result), :caches)
 
       assert TraditionalState.click_regions(Runtime.state(result.shell_runtime)) == %ClickRegions{
-               modeline: [{0, 1, :modeline}],
-               tab_bar: [{0, 1, :tab}]
+               modeline: [{0, 1, :modeline}]
              }
     end
 
@@ -312,13 +308,12 @@ defmodule MingaEditor.RenderPipeline.InputTest do
       input = Input.from_editor_state(state)
       empty_regions = TraditionalState.click_regions(input.intent.frame.shell_state)
       modeline = [{0, 4, :modeline}]
-      tab_bar = [{5, 9, {:tab, 1}}]
-      chrome = %Chrome{modeline_click_regions: modeline, tab_bar_click_regions: tab_bar}
+      chrome = %Chrome{modeline_click_regions: modeline}
       output = Input.record_chrome_result(input, 123, chrome)
 
       receipt = MingaEditor.Renderer.RenderReceipt.from_output(output, 10, 0, 0)
 
-      assert receipt.click_regions == ClickRegions.install(%ClickRegions{}, modeline, tab_bar)
+      assert receipt.click_regions == ClickRegions.install(%ClickRegions{}, modeline)
       assert TraditionalState.click_regions(input.intent.frame.shell_state) == empty_regions
 
       result = integrate_receipt(state, receipt)
@@ -419,7 +414,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
             Runtime.activate(
               state.shell_runtime,
               fake_entry,
-              %{modeline_click_regions: [], tab_bar_click_regions: []}
+              %{modeline_click_regions: []}
             )
       }
 

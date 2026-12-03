@@ -14,15 +14,6 @@ func (m Model) workspaceBar() (protocol.WorkspaceBar, bool) {
 	return protocol.WorkspaceBar{}, false
 }
 
-func (m Model) tabBar() (protocol.TabBar, bool) {
-	for _, payload := range m.chrome {
-		if len(payload.Tabs.Tabs) > 0 {
-			return payload.Tabs, true
-		}
-	}
-	return protocol.TabBar{}, false
-}
-
 func (m Model) minibuffer() (protocol.Minibuffer, bool) {
 	for _, payload := range m.chrome {
 		if payload.Mini.Visible {

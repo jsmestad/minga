@@ -37,7 +37,6 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.SidebarsEncoder
   alias Minga.Frontend.Adapter.GUI.SplitSeparatorsEncoder
   alias Minga.Frontend.Adapter.GUI.StatusBarEncoder
-  alias Minga.Frontend.Adapter.GUI.TabBarEncoder
   alias Minga.Frontend.Adapter.GUI.ThemeEncoder
   alias Minga.Frontend.Adapter.GUI.WhichKeyEncoder
   alias Minga.Frontend.Adapter.GUI.WindowEncoder
@@ -56,7 +55,6 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:git_status, GitStatusEncoder},
     {:status_bar, StatusBarEncoder},
     {:observatory, ObservatoryEncoder},
-    {:tab_bar, TabBarEncoder},
     {:workspaces, WorkspacesEncoder},
     {:sidebars, SidebarsEncoder},
     {:file_tree, FileTreeEncoder},

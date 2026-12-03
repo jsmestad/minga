@@ -99,8 +99,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case inputBarrier(sequence: UInt32)
     case paste(String)
     case log(level: UInt8, message: String)
-    case selectTab(id: UInt32)
-    case closeTab(id: UInt32)
     case emptyStateActivate(id: String)
     /// A click in the tasks drawer: the row's identity and what the click did there.
     case tasksDrawerAction(rowID: String, action: String)
@@ -109,12 +107,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case outputDrawerAction(offer: UInt64, streamInstance: UInt32, intent: Wire.OutputDrawerIntent)
     /// A click on a "needs you" notification: the BEAM opens the tasks drawer on the alert's task.
     case agentNotificationOpen(alert: UUID)
-    case tabCopyPath(id: UInt32)
-    case tabReorder(id: UInt32, newIndex: UInt16)
-    case tabPin(id: UInt32)
-    case tabUnpin(id: UInt32)
-    case tabMoveLeft(id: UInt32)
-    case tabMoveRight(id: UInt32)
     case hoverOpen(offer: UInt64, action: UInt16)
     case pickerQueryChanged(generation: UInt32, editSequence: UInt32, text: String)
     case pickerItemActivate(generation: UInt32, activationID: UInt32)
@@ -131,7 +123,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case semanticItemActivate(surface: SemanticItemSurface, intent: UInt8, generation: UInt32, itemID: Data)
     case togglePanel(panel: UInt8)
     case extensionAction(extensionID: String, action: String, payload: Data)
-    case newTab
     case systemWillSleep
     case systemDidWake
     case systemWillUnmount(volumePath: String)

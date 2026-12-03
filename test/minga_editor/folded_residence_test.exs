@@ -103,7 +103,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
-    assert screen_row(ctx, 1) =~ "on top"
+    assert screen_row(ctx, 0) =~ "on top"
   end
 
   test "a change among the lines a fold hides keeps them hidden and changes nothing else on screen" do
@@ -125,8 +125,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
     refute Enum.any?(screen_rows(ctx), &(&1 =~ "added inside"))
-    # Row 0 is the tab bar, which now marks the buffer as changed.
-    assert Enum.slice(screen_rows(ctx), 1, header - 1) == Enum.slice(before, 1, header - 1)
+    assert Enum.take(screen_rows(ctx), header) == Enum.take(before, header)
   end
 
   test "the caret sits in the right column on a line below the fold" do
@@ -163,16 +162,16 @@ defmodule MingaEditor.FoldedResidenceTest do
     window = Windows.active_struct(editor_state(ctx).workspace.windows)
 
     send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 40})
-    assert screen_row(ctx, 1) =~ ~r/line 40\b/
+    assert screen_row(ctx, 0) =~ ~r/line 40\b/
     assert frontend_window(ctx).geometry.viewport.top == 40
 
     # The frontend is told a source line, so sending that line back names the same row.
     send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 40})
-    assert screen_row(ctx, 1) =~ ~r/line 40\b/
+    assert screen_row(ctx, 0) =~ ~r/line 40\b/
 
     # A line inside the fold shows the fold's header on top.
     send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 20})
-    assert screen_row(ctx, 1) =~ ~r/line 10  ⋯\s*$/
+    assert screen_row(ctx, 0) =~ ~r/line 10  ⋯\s*$/
     assert frontend_window(ctx).geometry.viewport.top == 10
   end
 
@@ -202,7 +201,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       gutter =
         MingaEditor.Mouse.HitTest.buffer_gutter_width(buffer, BufferProcess.line_count(buffer))
 
-      {row + HeadlessPort.editor_row_offset(ctx.port), col + gutter}
+      {row, col + gutter}
     end
 
     defp click_text(ctx, local_row) do
@@ -307,7 +306,7 @@ defmodule MingaEditor.FoldedResidenceTest do
 
       send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 100})
       before = screen_rows(ctx)
-      assert Enum.at(before, 1) =~ ~r/line 100\s*$/
+      assert Enum.at(before, 0) =~ ~r/line 100\s*$/
 
       window = Windows.active_struct(editor_state(ctx).workspace.windows)
       send_gui_action(ctx, {:fold_toggle_at_line, window.id, window.accessibility_generation, 10})

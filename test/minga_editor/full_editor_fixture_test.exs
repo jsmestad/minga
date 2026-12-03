@@ -13,7 +13,6 @@ defmodule MingaEditor.FullEditorFixtureTest do
     Opcodes.gui_window_content(),
     Opcodes.gui_theme(),
     Opcodes.gui_status_bar(),
-    Opcodes.gui_tab_bar(),
     Opcodes.gui_file_tree(),
     Opcodes.commit_frame()
   ]
@@ -34,7 +33,6 @@ defmodule MingaEditor.FullEditorFixtureTest do
     assert Opcodes.gui_window_content() in opcodes
     assert Opcodes.gui_file_tree() in opcodes
     assert Opcodes.gui_status_bar() in opcodes
-    assert Opcodes.gui_tab_bar() in opcodes
 
     # Every packet must be non-empty and lead with a recognized opcode.
     allowed = MapSet.new(@expected_opcodes)

@@ -388,7 +388,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         let editorOverlayInput = gui.editorOverlayInput
         let windowOverlayInput = gui.windowOverlayInput
         let expectedStateObjects: [ContentViewFrameProbePoint: AnyObject] = [
-            .shell: gui.tabBarState,
+            .shell: gui.workspaceState,
             .editor: gui.emptyStateState,
             .editorOverlay: gui.completionState,
             .extensionOverlay: gui.extensionOverlayState,
@@ -467,7 +467,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
 
-        gui.tabBarState.update(activeIndex: 0, entries: [Self.tab(label: "local.ex")])
+        gui.workspaceState.install(Self.workspaceSnapshot(label: "local.ex"))
         await recorder.waitForValue("local.ex", point: .shell)
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -533,7 +533,7 @@ struct GUIFrameSwiftUIInvalidationTests {
     }
 
     @Test(
-        "direct Observation updates only the mutated tab or FileTree leaf",
+        "direct Observation updates only the mutated shell or FileTree leaf",
         .timeLimit(.minutes(1))
     )
     func directObservationNarrowsLeafUpdates() async throws {
@@ -548,7 +548,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             frameSeq: 1,
             baseFrameSeq: 0,
             tabs: tabs,
-            activeIndex: 0,
             editorText: "resident editor",
             selectedFile: "old.ex"
         )
@@ -568,14 +567,7 @@ struct GUIFrameSwiftUIInvalidationTests {
 
         for iteration in 0..<100 {
             let label = "tab-\(iteration).ex"
-            gui.tabBarState.install(WorkspacePresentationSnapshot(
-                version: 1,
-                activeWorkspaceId: 0,
-                mode: .editor,
-                flags: [],
-                workspaces: [],
-                visibleTabs: [Self.workspaceTab(id: UInt32(iteration + 10), label: label, path: "/tmp/\(label)")]
-            ))
+            gui.workspaceState.install(Self.workspaceSnapshot(label: label))
             await recorder.waitForValue(label, point: .shell)
         }
 
@@ -804,7 +796,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             frameSeq: 1,
             baseFrameSeq: 0,
             tabs: oldTabs,
-            activeIndex: 0,
             editorText: "resident editor",
             selectedFile: "old.ex",
             generation: 2
@@ -895,7 +886,7 @@ struct GUIFrameSwiftUIInvalidationTests {
 
         #expect(hybridPairs == 0)
         #expect(recorder.view(for: .shell)?.nativeLocalValue == "")
-        #expect(recorder.stateObjectIDs(for: .shell) == [ObjectIdentifier(gui.tabBarState)])
+        #expect(recorder.stateObjectIDs(for: .shell) == [ObjectIdentifier(gui.workspaceState)])
         #expect(recorder.stateObjectIDs(for: .fileTree) == [ObjectIdentifier(gui.fileTreeState)])
     }
 
@@ -913,7 +904,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             ("StatusBarState", "Sources/Views/EditorChrome/StatusBarState.swift", [
                 "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in",
             ]),
-            ("TabBarState", "Sources/Views/EditorChrome/TabBarState.swift", []),
             ("WorkspaceState", "Sources/Views/EditorChrome/WorkspaceState.swift", []),
             ("TasksDrawerState", "Sources/Views/EditorChrome/TasksDrawerState.swift", []),
             ("FileTreeState", "Sources/Views/Sidebar/FileTreeState.swift", [
@@ -976,7 +966,6 @@ struct GUIFrameSwiftUIInvalidationTests {
         #expect(Set(ignoredReasons.values).isSubset(of: allowedIgnoredReasons))
 
         let sourcePaths = Set(owners.map(\.path)).union([
-            "Sources/Views/EditorChrome/TabBarView.swift",
             "Sources/Views/Sidebar/FileTreeView.swift",
             "Sources/Views/Shared/GUIState.swift",
         ])
@@ -1017,13 +1006,9 @@ struct GUIFrameSwiftUIInvalidationTests {
         #expect(!feedbackState.contains("notifyPresentationChanged"))
         #expect(!guiState.contains("feedbackState.onPresentationChanged"))
 
-        let tabState = try #require(sources["Sources/Views/EditorChrome/TabBarState.swift"])
-        let tabView = try #require(sources["Sources/Views/EditorChrome/TabBarView.swift"])
         let treeState = try #require(sources["Sources/Views/Sidebar/FileTreeState.swift"])
         let treeView = try #require(sources["Sources/Views/Sidebar/FileTreeView.swift"])
-        #expect(tabState.contains("\n@Observable\npublic final class TabBarState"))
         #expect(treeState.contains("\n@Observable\npublic final class FileTreeState"))
-        #expect(!tabView.contains(".id(tabBarState"))
         #expect(!treeView.contains(".id(fileTreeState"))
     }
 
@@ -1176,7 +1161,6 @@ struct GUIFrameSwiftUIInvalidationTests {
         generation: UInt32 = 1
     ) {
         dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: baseFrameSeq, generation: generation))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: []))
         dispatcher.dispatch(.guiWorkspaces(
             version: UInt8(clamping: frameSeq),
             activeWorkspaceId: 0,
@@ -1209,7 +1193,6 @@ struct GUIFrameSwiftUIInvalidationTests {
         frameSeq: UInt32,
         baseFrameSeq: UInt32,
         tabs: [Wire.WorkspaceTabEntry],
-        activeIndex: UInt8,
         editorText: String,
         selectedFile: String,
         generation: UInt32 = 1
@@ -1218,7 +1201,6 @@ struct GUIFrameSwiftUIInvalidationTests {
         if baseFrameSeq == 0 {
             dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         }
-        dispatcher.dispatch(.guiTabBar(activeIndex: activeIndex, tabs: []))
         dispatcher.dispatch(.guiWorkspaces(
             version: UInt8(clamping: frameSeq),
             activeWorkspaceId: 0,
@@ -1281,7 +1263,14 @@ struct GUIFrameSwiftUIInvalidationTests {
     }
 
     private func stageDomainCommands(_ dispatcher: CommandDispatcher, labels: Labels) {
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Self.tab(label: labels.shell)]))
+        dispatcher.dispatch(.guiWorkspaces(
+            version: 1,
+            activeWorkspaceId: 0,
+            mode: .editor,
+            flags: [],
+            workspaces: [],
+            visibleTabs: [Self.workspaceTab(id: 1, label: labels.shell, path: "/tmp/\(labels.shell)")]
+        ))
         dispatcher.dispatch(Self.emptyStateCommand(label: labels.editor))
         dispatcher.dispatch(.guiCompletion(
             visible: true,
@@ -1488,6 +1477,17 @@ struct GUIFrameSwiftUIInvalidationTests {
         )
     }
 
+    private static func workspaceSnapshot(label: String) -> WorkspacePresentationSnapshot {
+        WorkspacePresentationSnapshot(
+            version: 1,
+            activeWorkspaceId: 0,
+            mode: .editor,
+            flags: [],
+            workspaces: [],
+            visibleTabs: [workspaceTab(id: 1, label: label, path: "/tmp/\(label)")]
+        )
+    }
+
     private static func workspaceTab(id: UInt32, label: String, path: String) -> Wire.WorkspaceTabEntry {
         Wire.WorkspaceTabEntry(
             id: id,
@@ -1579,22 +1579,6 @@ struct GUIFrameSwiftUIInvalidationTests {
                 gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0),
                 hitRegions: []
             )
-        )
-    }
-
-    private static func tab(label: String) -> Wire.TabEntry {
-        Wire.TabEntry(
-            id: 1,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: label
         )
     }
 }

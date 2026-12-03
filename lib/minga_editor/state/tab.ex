@@ -304,20 +304,44 @@ defmodule MingaEditor.State.Tab do
       when is_nil(value) or is_struct(value, FileRef),
       do: tab
 
-  @doc "Remembers which conversation opened this ordinary file tab. This is not persisted."
-  @spec remember_conversation_return(file(), Agent.navigation_target()) :: file()
+  @doc """
+  Remembers which conversation opened `buffer` in this ordinary file tab. This is not persisted.
+
+  The receipt belongs to that buffer: once another file is in front, `conversation_return/2` no longer offers it.
+  """
+  @spec remember_conversation_return(file(), Agent.navigation_target(), pid()) :: file()
   def remember_conversation_return(
         %__MODULE__{group_id: 0, payload: %File{} = payload} = tab,
-        target
-      ) do
-    %{tab | payload: %File{payload | conversation_return: target}}
+        target,
+        buffer
+      )
+      when is_pid(buffer) do
+    %{tab | payload: %File{payload | conversation_return: target, conversation_buffer: buffer}}
   end
 
   @doc "Discards a refused conversation return receipt without changing the file."
   @spec retire_conversation_return(file()) :: file()
   def retire_conversation_return(%__MODULE__{payload: %File{} = payload} = tab) do
-    %{tab | payload: %File{payload | conversation_return: nil}}
+    %{tab | payload: %File{payload | conversation_return: nil, conversation_buffer: nil}}
   end
+
+  @doc """
+  The conversation to go back to when `active_buffer` is in front, or nil.
+
+  Only the buffer the conversation opened goes back to it; a file you opened afterwards from anywhere else does not.
+  """
+  @spec conversation_return(t(), pid() | nil) :: Agent.navigation_target() | nil
+  def conversation_return(
+        %__MODULE__{
+          group_id: 0,
+          payload: %File{conversation_return: {_, _, _} = target, conversation_buffer: buffer}
+        },
+        buffer
+      )
+      when is_pid(buffer),
+      do: target
+
+  def conversation_return(_tab, _active_buffer), do: nil
 
   @doc "Marks this tab as the UI projection of a background sub-agent."
   @spec mark_background_subagent(t(), Handle.t()) :: t()

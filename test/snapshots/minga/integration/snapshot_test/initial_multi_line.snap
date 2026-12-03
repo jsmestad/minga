@@ -1,11 +1,11 @@
 # Screen: 80x24
-# Cursor: (1, 6) block
+# Cursor: (0, 6) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
-00│[[no file]]
-01│    1 hello world
-02│    1 second line
-03│    2 third line
+00│    1 hello world
+01│    1 second line
+02│    2 third line
+03│      ~
 04│      ~
 05│      ~
 06│      ~

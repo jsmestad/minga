@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
@@ -56,35 +55,37 @@ func TestAgentHelpWheelOverDetailsRailScrollsHelpNotTheHiddenTranscript(t *testi
 	}
 }
 
-func TestCapturedTabDragReleaseReachesItsOwnerInsideHelp(t *testing.T) {
+func TestCapturedDragReleaseReachesItsOwnerInsideHelp(t *testing.T) {
 	t.Parallel()
 	model, out := agentHelpRoutingModel(t, 80, 24)
 	model = commitAgentControlTranscript(t, model, protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
-		Opcode: generated.OPGuiTabBar,
-		Tabs:   protocol.TabBar{Tabs: []protocol.Tab{{ID: 1, Label: "Agent", Active: true}, {ID: 2, Label: "Other"}}},
+		Opcode: generated.OPGuiFileTree,
+		Tree: protocol.FileTree{Visible: true, Generation: 7, Width: 30, Rows: []protocol.FileTreeRow{
+			{ID: "/p/src", Path: "src", PathHash: 0x11111111, Name: "src", Directory: true},
+			{ID: "/p/a.ex", Path: "a.ex", PathHash: 0x22222222, Name: "a.ex"},
+		}},
 	}})
-	_ = model.View()
-	origin := waitForZone(t, model, zoneIDTab(1))
-	target := waitForZone(t, model, zoneIDTab(2))
-	updated, _ := model.Update(clickAt(origin))
-	model = updated.(Model)
+	shown := model.View()
+	origin := waitForZone(t, model, zoneIDFileTreeRow(1))
+	target := waitForZone(t, model, zoneIDFileTreeRow(0))
+	model = updateSidebarPointer(model, shown, clickAt(origin))
 	if model.mouseDrag == nil {
-		t.Fatal("tab press did not acquire drag ownership before entering Help")
+		t.Fatal("row press did not acquire drag ownership before entering Help")
 	}
 	drainOutboundPackets(out)
 	x, y := model.layout.body.X+2, model.layout.body.Y+3
-	updated, _ = model.Update(tea.MouseMotionMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft}))
+	updated, _ := model.Update(tea.MouseMotionMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft}))
 	model = updated.(Model)
 	updated, _ = model.Update(tea.MouseReleaseMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft}))
 	model = updated.(Model)
 	if model.mouseDrag != nil {
-		t.Fatal("Help swallowed the captured tab drag's release")
+		t.Fatal("Help swallowed the captured drag's release")
 	}
 	updated, _ = model.Update(tea.MouseReleaseMsg(tea.Mouse{X: target.StartX + 1, Y: target.StartY, Button: tea.MouseRight}))
 	model = updated.(Model)
 	for _, packet := range drainOutboundPackets(out) {
-		if bytes.Equal(packet, protocol.EncodeGUITabReorder(1, 1)) {
-			t.Fatal("a later right release reordered the already-released tab")
+		if len(packet) > 1 && packet[0] == generated.OPGuiAction && packet[1] == generated.GUIActionFileTreeDrop {
+			t.Fatal("a later right release dropped the already-released row")
 		}
 	}
 }

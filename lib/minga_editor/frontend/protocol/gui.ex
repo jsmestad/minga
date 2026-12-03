@@ -3,7 +3,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   Binary protocol encoder/decoder for GUI chrome commands (BEAM → Swift/GTK).
 
   This module handles the structured data protocol for native GUI elements:
-  tab bars, file trees, which-key popups, completion menus,
+  file trees, which-key popups, completion menus,
   status bars, pickers, agent chat, and theme colors. These are separate
   from the TUI cell-grid rendering commands in `MingaEditor.Frontend.Protocol`.
 
@@ -15,7 +15,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   |--------|-----------------|--------------------------------|
   | 0x93   | gui_file_tree   | Semantic file tree state       |
   | 0x94   | gui_file_tree_selection | File tree selection-only update |
-  | 0x71   | gui_tab_bar     | Tab bar with tab entries       |
   | 0x72   | gui_which_key   | Which-key popup bindings       |
   | 0x73   | gui_completion  | Completion popup items         |
   | 0x74   | gui_theme       | Theme color slots              |
@@ -44,13 +43,10 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   | Sub-opcode | Name                 |
   |------------|----------------------|
-  | 0x01       | select_tab           |
-  | 0x02       | close_tab            |
   | 0x03       | file_tree_click      |
   | 0x04       | file_tree_toggle     |
   | 0x05       | completion_select    |
   | 0x07       | toggle_panel         |
-  | 0x08       | new_tab              |
   | 0x0C       | open_file            |
   | 0x0D       | file_tree_new_file   |
   | 0x0E       | file_tree_new_folder |
@@ -74,7 +70,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x20       | workspace_set_icon   |
   | 0x21       | workspace_close      |
   | 0x3D       | file_tree_open_in_split |
-  | 0x3E       | tab_copy_path           |
   | 0x3F       | hover_open_action       |
   | 0x40       | file_tree_drop          |
   | 0x41       | fold_toggle_at_line     |
@@ -82,11 +77,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x43       | config_update           |
   | 0x44       | config_query            |
   | 0x47       | power_thermal_state     |
-  | 0x48       | tab_reorder             |
-  | 0x49       | tab_pin                 |
-  | 0x4A       | tab_unpin               |
-  | 0x4B       | tab_move_left           |
-  | 0x4C       | tab_move_right          |
   | 0x4D       | observatory_inspect     |
   | 0x4E       | font_size_adjust        |
   | 0x4F       | timeline_navigate       |
@@ -129,11 +119,8 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @op_clipboard_write Opcodes.clipboard_write()
   @op_gui_extension_runtime Opcodes.gui_extension_runtime()
 
-  @gui_action_select_tab Opcodes.gui_action_select_tab()
-  @gui_action_close_tab Opcodes.gui_action_close_tab()
   @gui_action_empty_state_activate Opcodes.gui_action_empty_state_activate()
   @gui_action_toggle_panel Opcodes.gui_action_toggle_panel()
-  @gui_action_new_tab Opcodes.gui_action_new_tab()
   @gui_action_output_drawer_action Opcodes.gui_action_output_drawer_action()
   @gui_action_open_file Opcodes.gui_action_open_file()
   @gui_action_file_tree_collapse_all Opcodes.gui_action_file_tree_collapse_all()
@@ -185,13 +172,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_git_fetch Opcodes.gui_action_git_fetch()
   @gui_action_git_commit_amend Opcodes.gui_action_git_commit_amend()
   @gui_action_git_pull_and_retry Opcodes.gui_action_git_pull_and_retry()
-  @gui_action_tab_copy_path Opcodes.gui_action_tab_copy_path()
   @gui_action_hover_open_action Opcodes.gui_action_hover_open_action()
-  @gui_action_tab_reorder Opcodes.gui_action_tab_reorder()
-  @gui_action_tab_pin Opcodes.gui_action_tab_pin()
-  @gui_action_tab_unpin Opcodes.gui_action_tab_unpin()
-  @gui_action_tab_move_left Opcodes.gui_action_tab_move_left()
-  @gui_action_tab_move_right Opcodes.gui_action_tab_move_right()
   @gui_action_file_tree_drop Opcodes.gui_action_file_tree_drop()
   @gui_action_fold_toggle_at_line Opcodes.gui_action_fold_toggle_at_line()
   @gui_action_git_open_diff Opcodes.gui_action_git_open_diff()
@@ -275,11 +256,8 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   @typedoc "A semantic GUI action from the frontend."
   @type gui_action ::
-          {:select_tab, id :: pos_integer()}
-          | {:close_tab, id :: pos_integer()}
-          | {:empty_state_activate, item_id :: String.t()}
+          {:empty_state_activate, item_id :: String.t()}
           | {:toggle_panel, panel :: non_neg_integer()}
-          | :new_tab
           | {:output_drawer_action, pos_integer(), pos_integer(), output_action()}
           | {:open_file, path :: String.t()}
           | {:file_tree_edit_confirm, token :: non_neg_integer(), text :: String.t()}
@@ -342,12 +320,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              line :: non_neg_integer()}
           | {:scroll_to_visual_rank, window_id :: non_neg_integer(),
              presentation_id :: non_neg_integer(), rank :: non_neg_integer()}
-          | {:tab_copy_path, id :: pos_integer()}
-          | {:tab_reorder, id :: pos_integer(), new_index :: non_neg_integer()}
-          | {:tab_pin, id :: pos_integer()}
-          | {:tab_unpin, id :: pos_integer()}
-          | {:tab_move_left, id :: pos_integer()}
-          | {:tab_move_right, id :: pos_integer()}
           | {:hover_open_action, offer_id :: pos_integer(),
              :open | :actions | {:link, pos_integer()}}
           | :system_will_sleep
@@ -740,21 +712,8 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       when generation > 0,
       do: {:ok, {:agent_prompt_scroll, 65_534, generation, delta_rows}}
 
-  def decode_gui_action(@gui_action_select_tab, <<id::32>>), do: {:ok, {:select_tab, id}}
-  def decode_gui_action(@gui_action_close_tab, <<id::32>>), do: {:ok, {:close_tab, id}}
-
   def decode_gui_action(@gui_action_empty_state_activate, <<len::8, id::binary-size(len)>>),
     do: {:ok, {:empty_state_activate, id}}
-
-  def decode_gui_action(@gui_action_tab_copy_path, <<id::32>>), do: {:ok, {:tab_copy_path, id}}
-
-  def decode_gui_action(@gui_action_tab_reorder, <<id::32, new_index::16>>),
-    do: {:ok, {:tab_reorder, id, new_index}}
-
-  def decode_gui_action(@gui_action_tab_pin, <<id::32>>), do: {:ok, {:tab_pin, id}}
-  def decode_gui_action(@gui_action_tab_unpin, <<id::32>>), do: {:ok, {:tab_unpin, id}}
-  def decode_gui_action(@gui_action_tab_move_left, <<id::32>>), do: {:ok, {:tab_move_left, id}}
-  def decode_gui_action(@gui_action_tab_move_right, <<id::32>>), do: {:ok, {:tab_move_right, id}}
 
   def decode_gui_action(@gui_action_hover_open_action, <<offer::64, 0::16>>) when offer > 0,
     do: {:ok, {:hover_open_action, offer, :open}}
@@ -767,8 +726,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(@gui_action_toggle_panel, <<panel::8>>),
     do: {:ok, {:toggle_panel, panel}}
-
-  def decode_gui_action(@gui_action_new_tab, <<>>), do: {:ok, :new_tab}
 
   def decode_gui_action(
         @gui_action_output_drawer_action,

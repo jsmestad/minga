@@ -5,7 +5,7 @@
 # (and its PNG rasterizer) was removed. It now records a SEMANTIC frame: the
 # exact protocol command stream that `Minga.Frontend.Adapter.GUI.encode/2`
 # produces for a representative full-editor render model (a buffer window with
-# highlight spans, plus theme, file tree, tab bar, and status bar chrome).
+# highlight spans, plus theme, file tree and status bar chrome).
 #
 # The fixture is consumed by `test/minga_editor/full_editor_fixture_test.exs`,
 # which uses it as a guard against accidental wire-format / encoder drift.
@@ -25,7 +25,6 @@ alias Minga.RenderModel.Cursor
 alias Minga.RenderModel.UI
 alias Minga.RenderModel.UI.FileTree
 alias Minga.RenderModel.UI.StatusBar
-alias Minga.RenderModel.UI.TabBar
 alias Minga.RenderModel.UI.Theme
 alias Minga.RenderModel.Window
 alias MingaEditor.Frontend.Protocol
@@ -178,14 +177,6 @@ defmodule SnapshotModel do
             dirty?: true
           }),
           tree_row("lib/minga/buffer.ex", "buffer.ex", 2, %FileTree.Flags{last_child?: true})
-        ]
-      },
-      tab_bar: %TabBar{
-        visible?: true,
-        active_tab_id: 1,
-        tabs: [
-          %TabBar.Tab{id: 1, workspace_id: 1, label: "editor.ex", icon: "ex", dirty?: true},
-          %TabBar.Tab{id: 2, workspace_id: 1, label: "buffer.ex", icon: "ex"}
         ]
       },
       status_bar: %StatusBar{

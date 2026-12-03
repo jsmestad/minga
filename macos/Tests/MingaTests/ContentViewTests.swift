@@ -2847,47 +2847,18 @@ struct ContentViewTests {
         #expect(view.encoder === second)
     }
 
-    @Test("toolbar mounting and rendering use canonical display tabs over legacy tabs")
-    func canonicalDisplayTabsMountToolbar() throws {
+    @Test("the toolbar shows no tab strip, even when the workspace lists open files")
+    func toolbarHasNoTabStrip() throws {
         let gui = GUIState()
-        gui.tabBarState.update(activeIndex: 0, entries: [
-            Wire.TabEntry(
-                id: 1,
-                groupId: 0,
-                isActive: true,
-                isDirty: false,
-                isAgent: false,
-                hasAttention: false,
-                agentStatus: 0,
-                isPinned: false,
-                tintColorRGB: 0,
-                icon: "",
-                label: "legacy.ex"
-            )
-        ])
-        gui.tabBarState.install(WorkspacePresentationSnapshot(
+        gui.workspaceState.install(WorkspacePresentationSnapshot(
             version: 1,
-            activeWorkspaceId: 7,
-            mode: .agent,
+            activeWorkspaceId: 0,
+            mode: .editor,
             flags: [],
-            workspaces: [Wire.WorkspaceEntry(
-                id: 7,
-                kind: 1,
-                status: 0,
-                flags: 0,
-                colorR: 0x11,
-                colorG: 0x22,
-                colorB: 0x33,
-                tabCount: 1,
-                draftCount: 0,
-                conflictCount: 0,
-                runningBackgroundCount: 0,
-                label: "Review",
-                icon: "cpu"
-            )],
+            workspaces: [],
             visibleTabs: [Wire.WorkspaceTabEntry(
                 id: 42,
-                workspaceId: 7,
+                workspaceId: 0,
                 kind: 0,
                 flags: 0,
                 pathHash: 42,
@@ -2911,65 +2882,8 @@ struct ContentViewTests {
         let strings = try root.inspect().findAll(ViewType.Text.self).compactMap { try? $0.string() }
 
         #expect(strings.contains("canonical.ex"))
-        #expect(!strings.contains("legacy.ex"))
-        #expect((try? root.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) != nil)
         _ = try root.inspect().find(viewWithAccessibilityIdentifier: "workspace-focused-file")
-
-        gui.tabBarState.install(WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: 7,
-            mode: .agent,
-            flags: [],
-            workspaces: [],
-            visibleTabs: []
-        ))
-        let canonicalEmptyRoot = ContentView(
-            gui: gui,
-            encoder: { nil },
-            editorGeometry: { .preview },
-            chrome: .preview,
-            onAgentChatVisibleChange: { _ in }
-        ) {
-            Color.clear
-        }
-        let canonicalEmptyStrings = try canonicalEmptyRoot.inspect()
-            .findAll(ViewType.Text.self)
-            .compactMap { try? $0.string() }
-
-        #expect(!canonicalEmptyStrings.contains("legacy.ex"))
-        #expect((try? canonicalEmptyRoot.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) == nil)
-
-        let legacyOnlyGUI = GUIState()
-        legacyOnlyGUI.tabBarState.update(activeIndex: 0, entries: [
-            Wire.TabEntry(
-                id: 9,
-                groupId: 0,
-                isActive: true,
-                isDirty: false,
-                isAgent: false,
-                hasAttention: false,
-                agentStatus: 0,
-                isPinned: false,
-                tintColorRGB: 0,
-                icon: "",
-                label: "fallback.ex"
-            )
-        ])
-        let legacyOnlyRoot = ContentView(
-            gui: legacyOnlyGUI,
-            encoder: { nil },
-            editorGeometry: { .preview },
-            chrome: .preview,
-            onAgentChatVisibleChange: { _ in }
-        ) {
-            Color.clear
-        }
-        let legacyOnlyStrings = try legacyOnlyRoot.inspect()
-            .findAll(ViewType.Text.self)
-            .compactMap { try? $0.string() }
-
-        #expect(legacyOnlyStrings.contains("fallback.ex"))
-        #expect((try? legacyOnlyRoot.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) != nil)
+        #expect((try? root.inspect().find(viewWithAccessibilityIdentifier: "workspace-tabbar")) == nil)
     }
 
     @Test(
@@ -3345,19 +3259,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiWindowContent(data: try nativeInteractionContent()))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(
-            id: 1,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "before.ex"
-        )]))
+        dispatcher.dispatch(.shellWitness(["before.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         dispatcher.promoteVisibleEditorSnapshot(try #require(dispatcher.committedEditorSnapshot))
 
@@ -3466,19 +3368,7 @@ struct ContentViewTests {
         #expect(before.scrollWindowId != nil)
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiTabBar(activeIndex: 0, tabs: [Wire.TabEntry(
-            id: 2,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "after.ex"
-        )]))
+        dispatcher.dispatch(.shellWitness(["after.ex"]))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -3726,7 +3616,7 @@ struct ContentViewTests {
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
         let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: SpyEncoder())
         let root = VStack {
-            Text(gui.tabBarState.tabs.first?.label ?? "no tab")
+            Text(gui.workspaceState.shellWitnessLabels.first ?? "no path")
             EditorView(editorNSView: editorView)
         }
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -3758,19 +3648,14 @@ struct ContentViewTests {
         let selectedRange = fieldEditor.selectedRange()
         let markedRange = fieldEditor.markedRange()
 
-        gui.tabBarState.update(activeIndex: 0, entries: [Wire.TabEntry(
-            id: 1,
-            groupId: 0,
-            isActive: true,
-            isDirty: false,
-            isAgent: false,
-            hasAttention: false,
-            agentStatus: 0,
-            isPinned: false,
-            tintColorRGB: 0,
-            icon: "",
-            label: "updated.ex"
-        )])
+        gui.workspaceState.install(WorkspacePresentationSnapshot(
+            version: 1,
+            activeWorkspaceId: 0,
+            mode: .editor,
+            flags: [],
+            workspaces: [],
+            visibleTabs: [Wire.WorkspaceTabEntry(id: 1, workspaceId: 0, kind: 0, flags: 0, pathHash: 1, tintColorRGB: 0, icon: "", label: "updated.ex", path: "/tmp/updated.ex")]
+        ))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
         await Task.yield()

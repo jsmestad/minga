@@ -15,8 +15,6 @@ struct FocusWriterGuardrailTests {
             ("Views/Editor/EditorFocusPolicy.swift", #"\binitialFirstResponder\s*="#, 2, "Applier sets and detach clears the initial responder"),
             ("Views/EditorChrome/WorkspaceHeaderView.swift", "@FocusState", 1, "Workspace rename holds a frontend-local text lease"),
             ("Views/EditorChrome/WorkspaceHeaderView.swift", #"\.focused\s*\("#, 1, "Binds the leased workspace rename field"),
-            ("Views/EditorChrome/WorkspaceIndicatorView.swift", "@FocusState", 1, "Compact workspace rename holds a frontend-local text lease"),
-            ("Views/EditorChrome/WorkspaceIndicatorView.swift", #"\.focused\s*\("#, 1, "Binds the compact leased rename field"),
             ("Views/EditorChrome/WorkspaceIconPicker.swift", "@FocusState", 1, "Native icon popover search holds a frontend-local text lease"),
             ("Views/EditorChrome/WorkspaceIconPicker.swift", #"\.focused\s*\("#, 1, "Binds the leased native popover search"),
             ("Views/Editor/EditorNSView.swift", #"override\s+func\s+becomeFirstResponder\s*\("#, 1, "Refreshes accessibility and cursor presentation"),

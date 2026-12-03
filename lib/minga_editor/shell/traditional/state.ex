@@ -39,8 +39,6 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   @type git_status_panel :: GitStatusPanel.t()
   @type git_status_tui_state :: Sidebars.git_status_tui_state()
-  @type tab_bar_command :: ClickRegions.tab_bar_command()
-  @type tab_bar_click_region :: ClickRegions.tab_bar_region()
   @type blocked_review :: {pid(), Minga.Buffer.Process.review_target()}
 
   @type t :: %__MODULE__{
@@ -814,30 +812,18 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec click_regions(t()) :: ClickRegions.t()
   def click_regions(%__MODULE__{input: input}), do: InputState.click_regions(input)
 
-  @doc "Installs both click-region sets from one render."
+  @doc "Installs the modeline click regions from one render, or one already-correlated click-region value."
   @spec install_click_regions(
           t(),
-          [MingaEditor.Shell.Traditional.Modeline.click_region()],
-          [ClickRegions.tab_bar_region()]
+          [MingaEditor.Shell.Traditional.Modeline.click_region()] | ClickRegions.t()
         ) :: t()
-  def install_click_regions(%__MODULE__{} = state, modeline, tab_bar),
-    do: %{state | input: InputState.install_click_regions(state.input, modeline, tab_bar)}
-
-  @doc "Installs one already-correlated click-region value."
-  @spec install_click_regions(t(), ClickRegions.t()) :: t()
-  def install_click_regions(%__MODULE__{} = state, %ClickRegions{} = regions),
+  def install_click_regions(%__MODULE__{} = state, regions),
     do: %{state | input: InputState.install_click_regions(state.input, regions)}
 
   @doc "Returns the modeline command under a rendered column."
   @spec modeline_command_at(t(), non_neg_integer()) :: atom() | nil
   def modeline_command_at(%__MODULE__{input: input}, col),
     do: InputState.modeline_command_at(input, col)
-
-  @doc "Returns the tab-bar command under a rendered cell."
-  @spec tab_bar_command_at(t(), non_neg_integer(), non_neg_integer()) ::
-          tab_bar_command() | nil
-  def tab_bar_command_at(%__MODULE__{input: input}, row, col),
-    do: InputState.tab_bar_command_at(input, row, col)
 
   @doc "Resets all renderer-authored click regions."
   @spec reset_click_regions(t()) :: t()

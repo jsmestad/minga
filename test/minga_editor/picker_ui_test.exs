@@ -438,6 +438,13 @@ defmodule MingaEditor.PickerUITest do
   end
 
   @spec tab_buffer_paths(EditorState.t()) :: [String.t() | nil]
+  defp shown_buffer(state) do
+    {:ok, %{content: {:buffer, buffer}}} =
+      MingaEditor.State.Windows.fetch(state.workspace.windows, state.workspace.windows.active)
+
+    buffer
+  end
+
   defp tab_buffer_paths(state) do
     state.shell_runtime.state.tab_bar.tabs
     |> Enum.map(fn tab -> Minga.Buffer.file_path(tab.context.buffers.active) end)
@@ -1305,12 +1312,10 @@ defmodule MingaEditor.PickerUITest do
 
       assert result.shell_runtime.state.modal == :none
       assert Minga.Buffer.file_path(result.workspace.buffers.active) == fixture.target_path
-      assert tab_buffer_paths(result) == [fixture.origin_path, fixture.target_path]
-      assert TabBar.count(result.shell_runtime.state.tab_bar) == 2
-      assert result.shell_runtime.state.tab_bar.active_id == 2
-
-      assert TabBar.get(result.shell_runtime.state.tab_bar, 1).context.buffers.active ==
-               fixture.origin_buffer
+      # The file opens in the editor's focused window; the origin stays open behind it.
+      assert TabBar.count(result.shell_runtime.state.tab_bar) == 1
+      assert fixture.origin_buffer in result.workspace.buffers.list
+      assert shown_buffer(result) == result.workspace.buffers.active
 
       assert result.shell_runtime.state.notice.message == nil
       assert flush_file_visits() == ["target-b.txt"]
@@ -1355,7 +1360,7 @@ defmodule MingaEditor.PickerUITest do
       assert flush_file_visits() == []
     end
 
-    test "confirming previewed A creates exactly one proper tab and preserves the origin tab", %{
+    test "confirming previewed A opens it in the focused window and keeps the origin open", %{
       tmp_dir: tmp_dir
     } do
       fixture = file_confirmation_state(tmp_dir)
@@ -1366,18 +1371,16 @@ defmodule MingaEditor.PickerUITest do
 
       assert result.shell_runtime.state.modal == :none
       assert result.workspace.buffers.active == preview_buffer
-      assert tab_buffer_paths(result) == [fixture.origin_path, fixture.preview_path]
-      assert TabBar.count(result.shell_runtime.state.tab_bar) == 2
-      assert result.shell_runtime.state.tab_bar.active_id == 2
-
-      assert TabBar.get(result.shell_runtime.state.tab_bar, 1).context.buffers.active ==
-               fixture.origin_buffer
+      # The file opens in the editor's focused window; the origin stays open behind it.
+      assert TabBar.count(result.shell_runtime.state.tab_bar) == 1
+      assert fixture.origin_buffer in result.workspace.buffers.list
+      assert shown_buffer(result) == result.workspace.buffers.active
 
       assert result.shell_runtime.state.notice.message == nil
       assert flush_file_visits() == ["preview-a.txt"]
     end
 
-    test "confirming an already open target creates its missing tab without buffer duplication",
+    test "confirming an already open target shows it without buffer duplication",
          %{
            tmp_dir: tmp_dir
          } do
@@ -1391,13 +1394,11 @@ defmodule MingaEditor.PickerUITest do
 
       assert result.shell_runtime.state.modal == :none
       assert result.workspace.buffers.active == fixture.target_buffer
-      assert tab_buffer_paths(result) == [fixture.origin_path, fixture.target_path]
-      assert TabBar.count(result.shell_runtime.state.tab_bar) == 2
-      assert result.shell_runtime.state.tab_bar.active_id == 2
+      # The file opens in the editor's focused window; the origin stays open behind it.
+      assert TabBar.count(result.shell_runtime.state.tab_bar) == 1
+      assert fixture.origin_buffer in result.workspace.buffers.list
+      assert shown_buffer(result) == result.workspace.buffers.active
       assert Enum.count(result.workspace.buffers.list, &(&1 == fixture.target_buffer)) == 1
-
-      assert TabBar.get(result.shell_runtime.state.tab_bar, 1).context.buffers.active ==
-               fixture.origin_buffer
 
       assert result.shell_runtime.state.notice.message == nil
       assert flush_file_visits() == ["target-b.txt"]

@@ -10,7 +10,7 @@ defmodule MingaEditor.Frontend.FrameTransactionTest do
   test "accepts a complete render frame with semantic commands" do
     commands = [
       Protocol.encode_begin_frame(12, 0),
-      <<Opcodes.gui_tab_bar(), 0>>,
+      <<Opcodes.gui_which_key(), 0>>,
       Protocol.encode_commit_frame(12)
     ]
 
@@ -23,12 +23,12 @@ defmodule MingaEditor.Frontend.FrameTransactionTest do
 
   test "rejects a semantic command outside a frame without inspecting its payload" do
     assert {:error, {:out_of_transaction_command, opcode}} =
-             FrameTransaction.validate([<<Opcodes.gui_tab_bar(), 0>>])
+             FrameTransaction.validate([<<Opcodes.gui_which_key(), 0>>])
 
-    assert opcode == Opcodes.gui_tab_bar()
+    assert opcode == Opcodes.gui_which_key()
 
     assert FrameTransaction.format_error({:out_of_transaction_command, opcode}) ==
-             "opcode 0x71 outside a frame"
+             "opcode 0x72 outside a frame"
   end
 
   test "rejects GUI config state outside a frame" do

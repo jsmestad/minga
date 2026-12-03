@@ -99,7 +99,7 @@ defmodule Minga.Credo.ExplicitTargetCheck do
   defp position_issues({:when, _, [head | _guards]}, meta, exemptions), do: position_issues(head, meta, exemptions)
   defp position_issues({:decode_gui_action, _, [{:@, _, [{opcode, _, _}]}, payload]}, meta, exemptions) do
     fields = binary_fields(payload)
-    if opcode == :gui_action_tab_reorder or Keyword.has_key?(exemptions, opcode) or
+    if Keyword.has_key?(exemptions, opcode) or
          identity?(fields) or presentation_rank?(opcode, fields) or physical_capacity?(opcode, fields) or
          act_target?(opcode, fields) do
       []
