@@ -307,10 +307,10 @@ func (p *pane) selectionAt(index, rank int) (start, end int, ok bool) {
 			start = sc
 		}
 		if rank == e {
-			end = ec + 1
+			end = ec
 		}
 	case 3:
-		start, end = sc, ec+1
+		start, end = sc, ec
 	}
 	return start, max(start, end), true
 }

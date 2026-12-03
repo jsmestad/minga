@@ -59,3 +59,30 @@ func TestGutterLineNumberModes(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionPaintStopsAtExclusiveEndColumn(t *testing.T) {
+	for _, kind := range []byte{1, 3} {
+		const text = "abc"
+		surface := cairo.CreateImageSurface(cairo.FormatARGB32, 160, 30)
+		cr := cairo.Create(surface)
+		layout := pango.NewLayout(pangocairo.CreateContext(cr))
+		layout.SetText(text)
+		columns := textColumns(text)
+		p := pane{window: protocol.WindowContent{Selection: protocol.Selection{Type: kind, EndCol: 1}}}
+		start, end, ok := p.selectionAt(0, 0)
+		if !ok {
+			t.Fatalf("selection type %d was not painted", kind)
+		}
+		fillTextRange(cr, layout, columns, 0xffffff, start, end, 0, 0, 8, 20)
+		surface.Flush()
+		for col, want := range []bool{true, false} {
+			x, width := textCaret(layout, columns, col, 0, 8)
+			i := 5*surface.Stride() + 4*int(x+width/2)
+			data := surface.Data()
+			painted := data[i] != 0 || data[i+1] != 0 || data[i+2] != 0 || data[i+3] != 0
+			if painted != want {
+				t.Fatalf("selection type %d painted column %d: %t, want %t", kind, col, painted, want)
+			}
+		}
+	}
+}
