@@ -73,15 +73,14 @@ defmodule MingaAgent.Tools.ShellTest do
 
   test "a TERM-resistant background child cannot write after shell timeout", %{tmp_dir: dir} do
     command = """
-    (trap '' TERM; printf ready > child-ready; sleep 2; printf late > late-effect) &
+    sh -c 'trap "" TERM; echo $$ > child-pid; printf ready > child-ready; sleep 2; printf late > late-effect' &
     wait
     """
 
     assert {:error, {:incomplete, :timeout, ""}} = Shell.execute(command, dir, 1, [])
     assert File.read!(Path.join(dir, "child-ready")) == "ready"
 
-    # Wait past the external child's scheduled write, not just the shell's timeout.
-    Process.sleep(2_000)
+    assert_child_exited(dir)
     refute File.exists?(Path.join(dir, "late-effect"))
   end
 
@@ -89,7 +88,7 @@ defmodule MingaAgent.Tools.ShellTest do
     parent = self()
 
     command = """
-    (trap '' TERM; printf 'armed\\n'; sleep 2; printf late > owner-exit-effect) &
+    sh -c 'trap "" TERM; echo $$ > child-pid; printf "armed\\n"; sleep 2; printf late > owner-exit-effect' &
     wait
     """
 
@@ -126,8 +125,7 @@ defmodule MingaAgent.Tools.ShellTest do
     assert_receive {^replacement, {:data, "replacement"}}, 1_000
     assert_receive {^replacement, {:exit_status, 0}}, 1_000
 
-    # The write would occur in the external child after it outlives the worker.
-    Process.sleep(2_000)
+    assert_child_exited(dir)
     refute File.exists?(Path.join(dir, "owner-exit-effect"))
   end
 
@@ -138,7 +136,7 @@ defmodule MingaAgent.Tools.ShellTest do
     # Without process-group cleanup on the normal-exit path, it would survive
     # indefinitely and write the sentinel file.
     command = """
-    (trap '' TERM; exec >/dev/null 2>&1; printf ready > orphan-ready; sleep 2; printf late > orphan-effect) &
+    sh -c 'trap "" TERM; exec >/dev/null 2>&1; echo $$ > child-pid; printf ready > orphan-ready; sleep 2; printf late > orphan-effect' &
     while [ ! -f orphan-ready ]; do sleep 0.01; done
     exit 0
     """
@@ -146,8 +144,7 @@ defmodule MingaAgent.Tools.ShellTest do
     assert {:ok, _output} = Shell.execute(command, dir, @external_command_timeout_seconds)
     assert File.exists?(Path.join(dir, "orphan-ready"))
 
-    # Wait past the orphan's scheduled write.
-    Process.sleep(2_500)
+    assert_child_exited(dir)
     refute File.exists?(Path.join(dir, "orphan-effect"))
   end
 
@@ -156,7 +153,7 @@ defmodule MingaAgent.Tools.ShellTest do
     effect_path = Path.join(dir, "abort-effect")
 
     command = """
-    (trap '' TERM; printf ready > #{inspect(ready_path)}; sleep 2; printf late > #{inspect(effect_path)}) &
+    sh -c 'trap "" TERM; echo $$ > child-pid; printf ready > abort-ready; sleep 2; printf late > abort-effect' &
     wait
     """
 
@@ -171,9 +168,39 @@ defmodule MingaAgent.Tools.ShellTest do
     # Abort the task (simulates session cancellation / worker death).
     Task.shutdown(task, :brutal_kill)
 
-    # Wait past the child's scheduled write.
-    Process.sleep(2_500)
+    assert_child_exited(dir)
     refute File.exists?(effect_path)
+  end
+
+  defp assert_child_exited(dir) do
+    pid = dir |> Path.join("child-pid") |> File.read!() |> String.trim()
+    assert {number, ""} = Integer.parse(pid)
+    assert number > 0
+    deadline = System.monotonic_time(:millisecond) + 2_500
+    assert child_exited?(pid, deadline), "shell child #{pid} survived cleanup"
+  end
+
+  defp child_exited?(pid, deadline) do
+    case System.cmd("ps", ["-p", pid, "-o", "stat="], stderr_to_stdout: true) do
+      {"", 1} ->
+        true
+
+      {status, 0} ->
+        cond do
+          String.starts_with?(String.trim_leading(status), "Z") ->
+            true
+
+          System.monotonic_time(:millisecond) >= deadline ->
+            false
+
+          true ->
+            Process.sleep(25)
+            child_exited?(pid, deadline)
+        end
+
+      {output, exit_status} ->
+        flunk("could not check shell child #{pid}: ps exited #{exit_status}: #{output}")
+    end
   end
 
   defp poll_file(path, timeout_ms) do
