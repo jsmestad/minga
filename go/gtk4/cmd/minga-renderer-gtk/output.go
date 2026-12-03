@@ -151,9 +151,9 @@ type outputView struct {
 	title, status, query, empty *gtk.Label
 	hold, latest                *gtk.Button
 	list                        *gtk.ListBox
-	rows                        []*gtk.ListBoxRow
+	rows                        map[uint32]*gtk.ListBoxRow
 	visible                     []generated.OutputDrawerRow
-	selected                    int
+	selected                    *gtk.ListBoxRow
 	resume                      uint32
 	observing                   bool
 	y, width, height            int
@@ -233,7 +233,7 @@ func (f *frontend) newOutputView(target outputTarget) *outputView {
 		target: target,
 		panel:  gtk.NewBox(gtk.OrientationVertical, 0),
 		title:  label(""), status: label(""), query: label(""), empty: label("No matching output"),
-		list: gtk.NewListBox(), selected: -1,
+		list: gtk.NewListBox(), rows: make(map[uint32]*gtk.ListBoxRow),
 	}
 	ui.panel.SetOverflow(gtk.OverflowHidden)
 	ui.panel.AddCSSClass("minga-popover")
@@ -292,31 +292,51 @@ func (f *frontend) newOutputView(target outputTarget) *outputView {
 
 func (ui *outputView) updateRows(visible []generated.OutputDrawerRow, selectedID uint32, f *frontend) {
 	if !slices.Equal(ui.visible, visible) {
-		for _, row := range ui.rows {
-			ui.list.Remove(row)
-		}
-		clear(ui.rows)
-		clear(ui.visible)
-		ui.rows = ui.rows[:0]
-		ui.visible = append(ui.visible[:0], visible...)
-		ui.selected = -1
-		for _, row := range visible {
+		// Both slices are ordered by stable row ID. Inserting a newly visible row must not interrupt input addressed to an existing one.
+		old := 0
+		for index, row := range visible {
+			for old < len(ui.visible) && ui.visible[old].ID < row.ID {
+				ui.removeRow(ui.visible[old].ID)
+				old++
+			}
+			if old < len(ui.visible) && ui.visible[old].ID == row.ID {
+				unchanged := ui.visible[old] == row
+				old++
+				if unchanged {
+					continue
+				}
+				ui.removeRow(row.ID)
+			}
 			entry := ui.newRow(row, f)
-			ui.rows = append(ui.rows, entry)
-			ui.list.Append(entry)
+			ui.rows[row.ID] = entry
+			ui.list.Insert(entry, index)
 		}
+		for _, row := range ui.visible[old:] {
+			ui.removeRow(row.ID)
+		}
+		clear(ui.visible)
+		ui.visible = append(ui.visible[:0], visible...)
 	}
-	selected := slices.IndexFunc(visible, func(row generated.OutputDrawerRow) bool { return row.ID == selectedID })
+	selected := ui.rows[selectedID]
 	if selected == ui.selected {
 		return
 	}
-	if ui.selected >= 0 {
-		setOutputSelected(ui.rows[ui.selected], false)
+	if ui.selected != nil {
+		setOutputSelected(ui.selected, false)
 	}
-	if selected >= 0 {
-		setOutputSelected(ui.rows[selected], true)
+	if selected != nil {
+		setOutputSelected(selected, true)
 	}
 	ui.selected = selected
+}
+
+func (ui *outputView) removeRow(id uint32) {
+	row := ui.rows[id]
+	if row == ui.selected {
+		ui.selected = nil
+	}
+	ui.list.Remove(row)
+	delete(ui.rows, id)
 }
 
 func (ui *outputView) newRow(row generated.OutputDrawerRow, f *frontend) *gtk.ListBoxRow {
