@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/getminga/minga/go/internal/drawerfollow"
 	"github.com/getminga/minga/go/internal/generated"
 	"github.com/getminga/minga/go/internal/protocol"
 )
@@ -27,8 +28,7 @@ type outputDrawerState struct {
 	anchor         uint32
 	reveal         bool
 	height         int
-	scrollSequence uint32
-	appliedResume  uint32
+	follow         drawerfollow.State
 	reportedAnchor uint32
 	reportedResume uint32
 }
@@ -52,10 +52,10 @@ func (d *outputDrawerState) apply(next generated.GuiOutputDrawerFields) {
 		top = d.Rows[d.start(d.height)].ID
 	}
 	if !sameTarget {
-		*d = outputDrawerState{}
-		d.anchor = next.AnchorID
-		d.scrollSequence = next.ScrollSequence
-		d.appliedResume = next.ResumeGeneration
+		*d = outputDrawerState{
+			anchor: next.AnchorID,
+			follow: drawerfollow.New(next.ScrollSequence, next.ResumeGeneration),
+		}
 	}
 	changedFilter := previous.LevelMask != next.LevelMask || previous.SubsystemMask != next.SubsystemMask || previous.Query != next.Query
 	if next.ReplaceRows == 0 {
@@ -75,16 +75,16 @@ func (d *outputDrawerState) apply(next generated.GuiOutputDrawerFields) {
 		sanitizeOutputRows(next.Rows)
 	}
 	d.GuiOutputDrawerFields = next
-	settled := next.ScrollSequence == d.scrollSequence
-	if sameTarget && next.Follow != 0 && next.ResumeGeneration != d.appliedResume && settled {
-		d.anchor, d.reveal, d.appliedResume = 0, false, next.ResumeGeneration
+	decision := d.follow.Commit(next)
+	if decision.Release {
+		d.anchor, d.reveal = 0, false
 	} else if next.Follow == 0 {
 		if d.anchor == 0 {
 			d.anchor = top
 		}
 		// A keyboard move can reveal an offscreen selection, but neither a
 		// filter, an eviction, an older wheel reply nor a resume selects a viewport.
-		d.reveal = d.reveal || sameTarget && settled && !changedFilter &&
+		d.reveal = d.reveal || sameTarget && decision.Settled && !changedFilter &&
 			previous.ResumeGeneration == next.ResumeGeneration &&
 			previous.SelectedID != next.SelectedID && d.hasRow(previous.SelectedID)
 	}
@@ -181,13 +181,10 @@ func (m *Model) outputDrawerIntent(target outputDrawerTarget, intent outputDrawe
 		}
 	}
 	if intent.action == protocol.OutputScrolledAway {
-		sequence := d.scrollSequence + 1
-		if sequence == 0 {
-			sequence = 1
-		}
+		sequence, proposal := d.follow.NextHold()
 		packet := protocol.EncodeOutputViewport(target.offer, target.stream, intent.action, intent.value, sequence)
 		if packet != nil && m.send(packet) {
-			d.anchor, d.reveal, d.scrollSequence = intent.value, false, sequence
+			d.anchor, d.reveal, d.follow = intent.value, false, proposal
 			d.reportedAnchor, d.reportedResume = intent.value, d.ResumeGeneration
 		}
 		return

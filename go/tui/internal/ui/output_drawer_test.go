@@ -378,10 +378,25 @@ func TestOutputDrawerWheelUsesReadingAnchorAndReturnsToLatest(t *testing.T) {
 		next, _ := m.Update(tea.MouseWheelMsg(tea.Mouse{Button: button, X: box.X + 2, Y: box.Y + 2}))
 		m = next.(Model)
 	}
+	top := func() uint32 {
+		return m.output.Rows[m.output.start(m.outputDrawerRowHeight())].ID
+	}
+	initialTop := top()
+	m.out = nil // The transport does not accept this hold.
+	wheel(tea.MouseWheelUp)
+	m.out = out
+	if got := top(); got != initialTop {
+		t.Fatalf("failed hold moved the viewport to %d, want %d", got, initialTop)
+	}
+
 	wheel(tea.MouseWheelUp)
 	assertOutputViewport(t, out, protocol.OutputScrolledAway, 6, 1)
 	wheel(tea.MouseWheelUp)
 	assertOutputViewport(t, out, protocol.OutputScrolledAway, 3, 2)
+	m.fitOutputDrawer()
+	if packets := drainOutboundPackets(out); len(packets) != 0 {
+		t.Fatalf("observed the same viewport already sent with the hold: %x", packets)
+	}
 	if m.output.anchor != 3 {
 		t.Fatalf("wheel burst did not preserve its local anchor: %d", m.output.anchor)
 	}
@@ -409,23 +424,23 @@ func TestOutputDrawerWheelUsesReadingAnchorAndReturnsToLatest(t *testing.T) {
 	d.ResumeGeneration, d.ScrollSequence = 1, 3
 	m = applyOutputDrawerFrame(t, m, 3, 2, d)
 	drainOutboundPackets(out)
-	if m.output.anchor != 1 {
-		t.Fatalf("stale Latest acknowledged before the newer wheel events cleared their anchor: %d", m.output.anchor)
+	if got := top(); got != 1 {
+		t.Fatalf("stale Latest replaced the held top with %d", got)
 	}
 	for i, anchor := range []uint32{3, 1} {
 		d.Follow, d.AnchorID, d.ScrollSequence = 0, anchor, uint32(i+4)
 		m = applyOutputDrawerFrame(t, m, uint32(i+4), uint32(i+3), d)
 		drainOutboundPackets(out)
-		if m.output.anchor != 1 {
-			t.Fatalf("scroll acknowledgement %d returned to stale anchor %d", d.ScrollSequence, m.output.anchor)
+		if got := top(); got != 1 {
+			t.Fatalf("scroll acknowledgement %d moved the held top to %d", d.ScrollSequence, got)
 		}
 	}
 
 	d.ResumeGeneration, d.Follow, d.AnchorID = 2, 1, 0
 	m = applyOutputDrawerFrame(t, m, 6, 5, d)
 	drainOutboundPackets(out)
-	if m.output.anchor != 0 {
-		t.Fatalf("committed resume covering both newest scrolls retained local anchor %d", m.output.anchor)
+	if got := top(); got != 9 {
+		t.Fatalf("matching resume did not return to the tail: top %d, want 9", got)
 	}
 
 	m.output.Follow, m.output.anchor = 0, 3
@@ -433,6 +448,43 @@ func TestOutputDrawerWheelUsesReadingAnchorAndReturnsToLatest(t *testing.T) {
 	click := outputDrawerPaintedClick(t, view, "G Latest", "Latest")
 	_, _ = updateFromPublishedView(m, view, click)
 	assertOutputAction(t, out, protocol.OutputLatest, 0)
+}
+
+func TestOutputDrawerOfferChangeResetsPendingHold(t *testing.T) {
+	out := make(chan []byte, 16)
+	m := outputDrawerModel(80, 24, out)
+	d := outputDrawerFixture()
+	d.Rows = []generated.OutputDrawerRow{{ID: 5}, {ID: 11}, {ID: 14}, {ID: 20}, {ID: 24}, {ID: 31}, {ID: 89}}
+	d.SelectedID, d.ResumeGeneration = 89, 1
+	m = applyOutputDrawerFrame(t, m, 1, 0, d)
+	drainOutboundPackets(out)
+
+	oldTarget := m.output.target()
+	hold := outputDrawerIntent{action: protocol.OutputScrolledAway, value: 5}
+	m.outputDrawerIntent(oldTarget, hold)
+	assertOutputViewport(t, out, protocol.OutputScrolledAway, 5, 1)
+
+	d.Offer++
+	d.Follow, d.AnchorID, d.ResumeGeneration = 0, 11, 0
+	m = applyOutputDrawerFrame(t, m, 2, 1, d)
+	drainOutboundPackets(out)
+	top := func() uint32 {
+		return m.output.Rows[m.output.start(m.outputDrawerRowHeight())].ID
+	}
+	m.outputDrawerIntent(oldTarget, hold)
+	if packets := drainOutboundPackets(out); len(packets) != 0 {
+		t.Fatalf("stale offer sent packets %x", packets)
+	}
+	if got := top(); got != 11 {
+		t.Fatalf("new offer top = %d, want restored row 11", got)
+	}
+
+	d.ReplaceRows, d.Rows = 0, nil
+	d.Follow, d.AnchorID, d.ResumeGeneration = 1, 0, 1
+	m = applyOutputDrawerFrame(t, m, 3, 2, d)
+	if got := top(); got != 20 {
+		t.Fatalf("old offer's hold blocked the new offer's resume: top %d, want 20", got)
+	}
 }
 
 func TestOutputDrawerLeavesKeyboardAndPanelCommandsWithBEAM(t *testing.T) {
