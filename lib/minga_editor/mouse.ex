@@ -48,7 +48,6 @@ defmodule MingaEditor.Mouse do
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.WhichKeyWorkflow
   alias MingaEditor.State.FileTree, as: FileTreeState
@@ -2246,20 +2245,6 @@ defmodule MingaEditor.Mouse do
           MingaEditor.Session.State.transition_mode(state.workspace, :visual, visual_state)
     }
   end
-
-  # A click abandons a pending leader sequence in every mode and editing model: close which-key and
-  # clear the mode's leader, so the next key is never read inside a group the user clicked away from.
-  @spec cancel_mode_for_mouse(state()) :: state()
-  defp cancel_mode_for_mouse(
-         %{shell_runtime: %{state: %TraditionalState{whichkey: %{node: node}}}} = state
-       )
-       when node != nil do
-    state
-    |> MingaEditor.Shell.Traditional.WhichKeyWorkflow.dismiss()
-    |> MingaEditor.Editing.update_mode_state(&Minga.Mode.cancel_leader/1)
-  end
-
-  defp cancel_mode_for_mouse(state), do: state
 
   # GUI frontends accumulate pixel deltas and emit one scroll event per
   # line height crossed, so each event = 1 line. TUI frontends send one

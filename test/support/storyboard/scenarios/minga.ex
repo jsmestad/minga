@@ -478,12 +478,12 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
 
             assert review_text_has?(
                      model,
-                     "\n  Kept\n  lib/storyboard.ex · 2 changes\n"
+                     "\n  Kept\n  #{@review_file} · 2 changes\n"
                    )
 
             assert review_text_has?(
                      model,
-                     "\n  Rejected\n  lib/storyboard.ex · 1 change\n"
+                     "\n  Rejected\n  #{@review_file} · 1 change\n"
                    )
 
             model
@@ -500,12 +500,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       ),
       Entry.built("minga.review.diff_inline",
         start: review_start(true),
-        reach: "=",
+        reach: "] h y =",
         recognize: &inline_review_diff?/1,
         checks: [
           Check.new("the inline diff includes original and changed text", fn model ->
             assert review_text_has?(model, "       - ")
             assert review_text_has?(model, "       + ")
+            assert review_text_has?(model, "\n  Unreviewed\n")
+            assert review_text_has?(model, "\n  Kept\n")
             model
           end)
         ]
@@ -740,6 +742,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
   defp check_task_review(model) do
     assert review_text_has?(model, "Clarify the plan limit message")
     assert review_text_has?(model, "\n  Change 1 of 3 · 1 file\n")
+    assert review_text_has?(model, "\n  Selected: #{Path.basename(@review_file)}\n")
     assert review_text_has?(model, "\n  Unreviewed\n")
     refute review_text_has?(model, "\n  Kept\n")
     refute review_text_has?(model, "\n  Rejected\n")

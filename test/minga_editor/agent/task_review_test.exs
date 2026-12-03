@@ -78,7 +78,8 @@ defmodule MingaEditor.Agent.TaskReviewTest do
       assert Decorations.generated_row_background(decorations, 0) == theme.popup.bg
       assert [%{style: %{fg: header_fg}}] = Decorations.highlights_for_line(decorations, 0)
       assert header_fg == theme.popup.fg
-      assert Decorations.generated_row_background(decorations, 3) == nil
+      keep_row = Enum.find_index(lines, &String.contains?(&1, "y Keep"))
+      assert Decorations.generated_row_background(decorations, keep_row) == nil
       assert Decorations.generated_row_background(decorations, projection.cursor_row) == nil
 
       for {offset, fg} <- [{1, theme.git.deleted_fg}, {2, theme.git.added_fg}] do

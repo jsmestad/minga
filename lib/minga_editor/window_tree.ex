@@ -50,12 +50,16 @@ defmodule MingaEditor.WindowTree do
     {:leaf, id}
   end
 
+  defguardp valid_split_size(size)
+            when (is_integer(size) and size >= 0) or
+                   (is_tuple(size) and tuple_size(size) == 2 and elem(size, 0) == :capped_half and
+                      is_integer(elem(size, 1)) and elem(size, 1) > 0)
+
   @doc """
   Splits the leaf containing `window_id` in the given direction.
 
-  The new window follows the existing window by default. With `:before`, it takes the left/top child of this split, without reordering other panes. `size` controls the first child's allocation.
-
-  `first_size` sizes only the inserted split's first pane in cells. Zero divides its available area evenly.
+  The new window follows the existing window by default. With `:before`, it takes the left/top
+  child of this split without reordering other panes. `size` controls the first child's allocation.
 
   Returns `{:ok, new_tree}` or `:error` if `window_id` is not found.
   """
@@ -63,7 +67,7 @@ defmodule MingaEditor.WindowTree do
           {:ok, t()} | :error
   def split(tree, target_id, direction, new_id, order \\ :after, size \\ 0)
       when direction in [:vertical, :horizontal] and order in [:before, :after] and
-             is_integer(target_id) and is_integer(new_id) do
+             is_integer(target_id) and is_integer(new_id) and valid_split_size(size) do
     case do_split(tree, target_id, direction, new_id, order, size) do
       {:ok, _} = result -> result
       :not_found -> :error
@@ -319,18 +323,20 @@ defmodule MingaEditor.WindowTree do
     if hit? do
       []
     else
-      case find_separator(first, child_rect(direction, rect, position, :first), row, col) do
-        nil ->
-          case find_separator(second, child_rect(direction, rect, position, :second), row, col) do
-            nil -> nil
-            path -> [:second | path]
-          end
-
-        path ->
-          [:first | path]
-      end
+      prepend_side(
+        find_separator(first, child_rect(direction, rect, position, :first), row, col),
+        :first
+      ) ||
+        prepend_side(
+          find_separator(second, child_rect(direction, rect, position, :second), row, col),
+          :second
+        )
     end
   end
+
+  @spec prepend_side(split_path() | nil, :first | :second) :: split_path() | nil
+  defp prepend_side(nil, _side), do: nil
+  defp prepend_side(path, side), do: [side | path]
 
   # ── Resize ─────────────────────────────────────────────────────────────────
 

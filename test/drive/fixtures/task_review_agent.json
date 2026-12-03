@@ -1,0 +1,7 @@
+[
+  {
+    "reply": "Changing only gamma on line 3 of review.txt.",
+    "edits": [{"edit": "review.txt", "old": "gamma", "new": "GAMMA"}],
+    "done": "Changed gamma to GAMMA in review.txt."
+  }
+]

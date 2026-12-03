@@ -57,6 +57,7 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
       List.flatten([
         [row("Task review", :heading, :header), row(title(review, paths), :title, :header)],
         row(summary(review, MapSet.size(paths), pending), :header_meta, :header),
+        selected_file(TaskReview.selected(review)),
         outcome(review),
         shortcuts(review),
         pending_rows(review, pending_files),
@@ -137,6 +138,12 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
     index = Enum.find_index(entries, &(elem(&1, 0) == selected))
     "Change #{index + 1} of #{pending} · #{count(files, "file")}"
   end
+
+  @spec selected_file(TaskReview.entry() | nil) :: row() | []
+  defp selected_file(nil), do: []
+
+  defp selected_file({_, path, _, _, _}),
+    do: row("Selected: " <> one_line(Path.basename(path)), :header_meta, :header)
 
   @spec outcome(TaskReview.t()) :: [row()]
   defp outcome(%TaskReview{pending: [_ | _]}), do: []

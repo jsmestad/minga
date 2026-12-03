@@ -334,7 +334,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         ) :: State.t()
   defp press_action(state, review, {buffer, window, _, _, _} = pane, target, action, click_count) do
     if action_current?(state, review, target, action) and
-         Minga.Editing.mode(state) == :normal and
+         Minga.Editing.mode(state) in [:normal, :insert] and
          match?(%{surface: :editor}, FocusOwner.derive(state)) do
       {press, mouse} =
         MouseState.press_buffer_control(
@@ -353,7 +353,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         focused = WhichKeyWorkflow.abandon_sequence(focused)
 
         workspace =
-          SessionState.drop_feature_state(focused.workspace, :builtin, :task_review_prefix)
+          focused.workspace
+          |> SessionState.transition_mode(:normal)
+          |> SessionState.drop_feature_state(:builtin, :task_review_prefix)
 
         activate_action(%{focused | workspace: workspace}, review, pane, action)
       else
@@ -962,12 +964,11 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec publish_inventory(State.t(), TaskReview.t(), pane() | nil) :: State.t()
   defp publish_inventory(state, review, pane) do
     state =
-      case presentation(state) do
-        {current, ^pane} ->
-          display(state, pane, TaskReview.select(review, current.selected), false)
-
-        _ ->
-          state
+      if pane_present?(state, pane) do
+        {current, ^pane} = presentation(state)
+        display(state, pane, TaskReview.select(review, current.selected), false)
+      else
+        state
       end
 
     publish_quickfix(state, review)
@@ -1127,28 +1128,26 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
   @spec mount(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t(), origin()) :: State.t()
   defp mount(state, anchor, review, target, origin) do
-    case presentation(state) do
-      {current, {buffer, window, _, _, _} = mounted} ->
-        if match?(
-             {:ok, %Window{content: {:buffer, ^buffer}}},
-             Windows.fetch(state.workspace.windows, window)
-           ) do
-          pane = {buffer, window, anchor, target, origin}
-
-          review =
-            if mounted == pane and current.task == review.task,
-              do: TaskReview.select(review, current.selected),
-              else: review
-
-          display(state, pane, review)
-        else
-          mount_new(state, anchor, review, target, origin)
-        end
-
-      nil ->
-        mount_new(state, anchor, review, target, origin)
+    with {current, {buffer, window, _, _, _} = mounted} <- presentation(state),
+         {:ok, %Window{content: {:buffer, ^buffer}}} <-
+           Windows.fetch(state.workspace.windows, window) do
+      pane = {buffer, window, anchor, target, origin}
+      display(state, pane, retain_selection(review, pane, current, mounted))
+    else
+      _ -> mount_new(state, anchor, review, target, origin)
     end
   end
+
+  @spec retain_selection(TaskReview.t(), pane(), TaskReview.t(), pane()) :: TaskReview.t()
+  defp retain_selection(
+         %TaskReview{task: task} = review,
+         pane,
+         %TaskReview{task: task} = current,
+         pane
+       ),
+       do: TaskReview.select(review, current.selected)
+
+  defp retain_selection(review, _pane, _current, _mounted), do: review
 
   @spec mount_new(State.t(), Window.id(), TaskReview.t(), ConnectionTarget.t(), origin()) ::
           State.t()

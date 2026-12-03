@@ -55,6 +55,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(review) =~ "L1:1  FIRST"
     assert Buffer.content(review) =~ "L3:1  THIRD"
     assert Buffer.content(review) =~ "Change 1 of 2 · 1 file"
+    assert Buffer.content(review) =~ "Selected: review.ex"
     refute Buffer.content(review) =~ "Starting"
 
     send_keys_sync(ctx, "]h=")
@@ -133,7 +134,115 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.cursor(ctx.buffer) == {0, 0}
   end
 
-  @tag :tmp_dir
+  test "a painted review row and Close work from source Insert without editing", %{tmp_dir: dir} do
+    ctx = start_review_editor(dir)
+    edited = "FIRST\nsecond\nTHIRD"
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    change(ctx.buffer, edited, "b")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    third = review_pointer_target(ctx, review, "L3:1")
+
+    send_keys_sync(ctx, "<SPC>wl2G0i")
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert editor_mode(ctx) == :insert
+    click_review(ctx, third)
+    assert editor_mode(ctx) == :normal
+    assert {model, _pane} = TaskReviewWorkflow.focused(editor_state(ctx))
+    assert {_, _, {2, 0}, _, _} = TaskReview.selected(model)
+    close = review_pointer_target(ctx, review, "Close")
+    monitor = Process.monitor(review)
+
+    send_keys_sync(ctx, "<SPC>wli")
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert editor_mode(ctx) == :insert
+    click_review(ctx, close)
+    assert editor_mode(ctx) == :normal
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert buffer_cursor(ctx) == {1, 0}
+    assert buffer_content(ctx) == edited
+    assert_receive {:DOWN, ^monitor, :process, ^review, :shutdown}
+  end
+
+  test "a stale painted Reject cannot exit Insert or decide a replacement", %{tmp_dir: dir} do
+    ctx = start_review_editor(dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "old")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    old_hit = review_pointer_target(ctx, review, "n Reject")
+    old_text = Buffer.content(review)
+
+    send_keys_sync(ctx, "n")
+    assert ^review = await_review(ctx, :decide)
+    assert ^review = await_review(ctx, :refresh)
+    assert Buffer.content(ctx.buffer) == @original
+
+    change(ctx.buffer, "FIRST\nsecond\nthird", "replacement")
+    send_keys_sync(ctx, "<SPC>ar")
+    assert ^review = await_review(ctx, :open)
+    refute Buffer.content(review) =~ "Passt."
+    assert Buffer.content(review) =~ "L1:1  FIRST"
+    assert old_text =~ "L1:1  FIRST"
+
+    keep = review_pointer_target(ctx, review, "y Keep")
+    send_keys_sync(ctx, "<SPC>wli")
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert editor_mode(ctx) == :insert
+    click_review(ctx, old_hit)
+    assert editor_mode(ctx) == :insert
+    assert active_window_buffer(ctx) == ctx.buffer
+    # A fresh Keep must win; a stale Reject accepted first would occupy the decision slot
+    # or already have removed the replacement from disk and retired its attribution.
+    click_review(ctx, keep)
+    assert editor_mode(ctx) == :normal
+    assert ^review = await_review(ctx, :decide)
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+    assert {[], nil, {1, 1}} = Buffer.task_review_entries(ctx.buffer, @task)
+  end
+
+  for {decision, key, expected} <- [{:keep, "y", "GAMMA"}, {:reject, "n", "gamma"}] do
+    test "#{decision} reviews only Minga's bytes on a co-edited line", %{tmp_dir: dir} do
+      original = "alpha\nbeta\ngamma; original\n"
+      edited = "alpha\nbeta\nGAMMA; original\n"
+      path = Path.join(dir, "review.txt")
+      File.write!(path, original)
+      ctx = start_editor(original, file_path: path)
+      connect_review(ctx)
+      observe_review_completions(ctx)
+
+      change(ctx.buffer, edited, "gamma")
+      assert File.read!(path) == edited
+      send_keys_sync(ctx, "3G0focwuser<Esc>")
+      assert buffer_content(ctx) == "alpha\nbeta\nGAMMA; user\n"
+      assert Buffer.author_at(ctx.buffer, {2, 0}) == {:minga, @task}
+      assert Buffer.author_at(ctx.buffer, {2, 7}) == :you
+      send_keys_sync(ctx, "u")
+      assert buffer_content(ctx) == edited
+      send_keys_sync(ctx, "<C-r>:w<CR><SPC>ar")
+      review = await_review(ctx, :open)
+      assert File.read!(path) == "alpha\nbeta\nGAMMA; user\n"
+      assert Buffer.content(review) =~ "Selected: review.txt"
+
+      send_keys_sync(ctx, "=")
+      assert ^review = await_review(ctx, :diff)
+      assert Buffer.content(review) =~ "- gamma; user"
+      assert Buffer.content(review) =~ "+ GAMMA; user"
+      send_keys_sync(ctx, "<CR>")
+      assert active_window_buffer(ctx) == ctx.buffer
+      assert buffer_cursor(ctx) == {2, 0}
+
+      send_keys_sync(ctx, "<SPC>ar")
+      assert ^review = await_review(ctx, :open)
+      send_keys_sync(ctx, unquote(key))
+      assert ^review = await_review(ctx, :decide)
+      assert File.read!(path) == "alpha\nbeta\n#{unquote(expected)}; user\n"
+      assert {[], nil, _} = Buffer.task_review_entries(ctx.buffer, @task)
+      send_keys_sync(ctx, "q")
+      assert active_window_buffer(ctx) == ctx.buffer
+      assert buffer_cursor(ctx) == {2, 0}
+    end
+  end
+
   test "Close still dismisses the mounted review after its connection changes", %{tmp_dir: dir} do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
@@ -147,13 +256,13 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert active_window_buffer(ctx) == review
     assert {[_first], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, @task)
 
+    monitor = Process.monitor(review)
     click_review(ctx, close)
     assert active_window_buffer(ctx) == ctx.buffer
-    refute Process.alive?(review)
+    assert_receive {:DOWN, ^monitor, :process, ^review, :shutdown}
     assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
   end
 
-  @tag :tmp_dir
   test "switching light and dark restyles an open diff without replacing its text", %{
     tmp_dir: dir
   } do
@@ -194,7 +303,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert active_window_buffer(ctx) == review
   end
 
-  @tag :tmp_dir
   test "a delayed reopen preserves the newer pointer selection in the same review", %{
     tmp_dir: dir
   } do
@@ -212,7 +320,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     last =
       try do
-        send_keys_sync(ctx, ":Minga review<CR>")
+        send_keys_sync(ctx, "<SPC>ar")
         click_review(ctx, click)
         assert {selected, _} = TaskReviewWorkflow.focused(editor_state(ctx))
         assert {last, _, {2, 0}, _, _} = TaskReview.selected(selected)
@@ -221,10 +329,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
         :ok = :sys.resume(other)
       end
 
-    assert ^review = await_review(ctx, :open_with_quickfix)
-    reopened = editor_state(ctx)
-    assert {:task_review, @task, _, _} = reopened.interaction.quickfix.source
-    assert {refreshed, _} = TaskReviewWorkflow.focused(reopened)
+    assert ^review = await_review(ctx, :open)
+    assert {refreshed, _} = TaskReviewWorkflow.focused(editor_state(ctx))
     assert {^last, _, {2, 0}, _, _} = TaskReview.selected(refreshed)
 
     connect_review(ctx)
@@ -449,7 +555,6 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert buffer_cursor(ctx) == {2, 0}
   end
 
-  @tag :tmp_dir
   test "Ex review lists its changes in the quickfix drawer, and the list survives closing it", %{
     tmp_dir: dir
   } do
