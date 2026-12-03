@@ -55,6 +55,22 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
     assert {:ok, %{owner: {:disk, _}}} = ProjectView.resolve_source(ctx.view, "lib/a.ex")
   end
 
+  test "reads what the file holds after a command changed it under the task's own buffer", ctx do
+    path = write(ctx.root, "lib/a.ex", "one\ntwo\n")
+    task = holder()
+
+    assert {:ok, _receipt} =
+             mutate(ctx.view, "lib/a.ex", {:edit, [{"two", "TWO"}]}, lease_holder: task)
+
+    assert {:ok, buffer} = Buffer.pid_for_path(path)
+
+    # A formatter or `git checkout` rewrites the file while the buffer stays open for the task.
+    File.write!(path, "formatted\n")
+
+    assert {:ok, "formatted\n"} = ProjectView.read_file(ctx.view, "lib/a.ex")
+    assert {:ok, ^buffer} = Buffer.pid_for_path(path)
+  end
+
   test "creates and deletes files live", ctx do
     task = holder()
     created = Path.join(ctx.root, "lib/new.ex")

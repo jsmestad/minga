@@ -444,10 +444,10 @@ defmodule Minga.Buffer.Process do
   @doc """
   Tells a buffer that you have it open, because the editor shows or keeps it.
 
-  From then on no lease closes it. A buffer that a Minga edit started announces `:buffer_opened` again, as yours, so the listeners that skipped its Minga-only open (language servers, git, recent files) attach to it now.
+  From then on no lease closes it. A buffer that a Minga edit started first takes what its file holds now, if it is clean, then announces `:buffer_opened` again, as yours, so the listeners that skipped its Minga-only open (language servers, git, recent files) attach to it now. A call, so a buffer whose last lease ended just before exits instead of being handed to you as it closes.
   """
   @spec opened_by_you(GenServer.server()) :: :ok
-  def opened_by_you(server), do: GenServer.cast(server, :opened_by_you)
+  def opened_by_you(server), do: GenServer.call(server, :opened_by_you)
 
   @doc "True while the buffer is open only for Minga's edits: a Minga edit started it and the editor never showed it."
   @spec minga_only?(GenServer.server()) :: boolean()
@@ -1961,17 +1961,25 @@ defmodule Minga.Buffer.Process do
 
   # Runs before the buffer answers its first call, so whoever opened it sees the kept text.
   @impl true
-  @spec handle_continue(:take_kept_swap | :retry_minga_waits, state()) :: {:noreply, state()}
+  @spec handle_continue(
+          :take_kept_swap | :retry_minga_waits | :close_unheld_minga_buffer,
+          state()
+        ) :: {:noreply, state()} | {:stop, {:shutdown, :lease_ended}, state()}
   def handle_continue(:take_kept_swap, state),
     do: {:noreply, state |> take_kept_swap() |> reconcile_kept()}
 
   # After a save, before any other message: the call that saved has its answer, then Minga's waiting edits run.
-  def handle_continue(:retry_minga_waits, state), do: {:noreply, retry_minga_waits(state)}
+  # A Minga-only buffer that could not close when its last lease ended closes once its waits drain and it is clean.
+  def handle_continue(:retry_minga_waits, state),
+    do: state |> retry_minga_waits() |> close_unheld_minga_buffer()
+
+  def handle_continue(:close_unheld_minga_buffer, state), do: close_unheld_minga_buffer(state)
 
   @impl true
   @spec handle_call(term(), GenServer.from(), state()) ::
           {:reply, term(), state()}
-          | {:reply, term(), state(), {:continue, :retry_minga_waits}}
+          | {:reply, term(), state(),
+             {:continue, :retry_minga_waits | :close_unheld_minga_buffer}}
           | {:noreply, state()}
   def handle_call({:open, file_path}, _from, state) do
     case Persistence.read_content(state, file_path) do
@@ -2235,7 +2243,9 @@ defmodule Minga.Buffer.Process do
   def handle_call({:drop_minga_waits, task_id}, _from, state) do
     {dropped, parked} = MingaWaits.drop_task(state.minga_waits, task_id)
     Enum.each(dropped, &answer_minga_wait(&1, {:error, :stopped_while_waiting}))
-    {:reply, Enum.map(dropped, &Author.step(&1.source)), %{state | minga_waits: parked}}
+
+    {:reply, Enum.map(dropped, &Author.step(&1.source)), %{state | minga_waits: parked},
+     {:continue, :close_unheld_minga_buffer}}
   end
 
   def handle_call({:lease, holder}, _from, state) do
@@ -2248,6 +2258,18 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:minga_only?, _from, state),
     do: {:reply, Leases.minga_only?(state.leases), state}
+
+  def handle_call(:opened_by_you, _from, state) do
+    case Leases.opened_by_you(state.leases) do
+      {:changed, leases} ->
+        state = refresh_minga_only(state)
+        announce_opened_by_you(state)
+        {:reply, :ok, %{state | leases: leases}}
+
+      :unchanged ->
+        {:reply, :ok, state}
+    end
+  end
 
   def handle_call(
         {:merge_fork, _ancestor, _fork, _origins, _staging, _source},
@@ -2679,10 +2701,12 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call(:content, _from, state) do
+    state = refresh_minga_only(state)
     {:reply, Document.content(state.document), state}
   end
 
   def handle_call(:content_with_version, _from, state) do
+    state = refresh_minga_only(state)
     {:reply, {Document.content(state.document), BufState.version(state)}, state}
   end
 
@@ -4282,19 +4306,19 @@ defmodule Minga.Buffer.Process do
 
   def handle_info({:write_swap, token}, state) when is_reference(token) do
     case SwapState.consume_timer(state.swap, token) do
-      {:ok, swap} -> {:noreply, admit_current_swap(%{state | swap: swap})}
+      {:ok, swap} -> close_unheld_minga_buffer(admit_current_swap(%{state | swap: swap}))
       :stale -> {:noreply, state}
     end
   end
 
   def handle_info(:write_swap, state) do
     state = cancel_swap_timer(state)
-    {:noreply, admit_current_swap(state)}
+    close_unheld_minga_buffer(admit_current_swap(state))
   end
 
   def handle_info({:swap_prepared, worker, generation, result}, state)
       when is_pid(worker) and is_integer(generation) do
-    {:noreply, handle_prepared_swap(state, worker, generation, result)}
+    close_unheld_minga_buffer(handle_prepared_swap(state, worker, generation, result))
   end
 
   def handle_info(
@@ -4385,7 +4409,7 @@ defmodule Minga.Buffer.Process do
     case SwapState.complete_monitor(state.swap, worker, monitor) do
       {:ok, _generation, pending, swap} ->
         maybe_log_swap_worker_failure(state, reason)
-        {:noreply, start_pending_swap(%{state | swap: swap}, pending)}
+        close_unheld_minga_buffer(start_pending_swap(%{state | swap: swap}, pending))
 
       :unknown ->
         case Leases.release(state.leases, monitor) do
@@ -4395,12 +4419,13 @@ defmodule Minga.Buffer.Process do
           :unknown ->
             # A Minga edit whose caller died no longer waits for your save.
             {_dropped, parked} = MingaWaits.drop_monitor(state.minga_waits, monitor)
-            {:noreply, %{state | minga_waits: parked}}
+            close_unheld_minga_buffer(%{state | minga_waits: parked})
         end
     end
   end
 
-  def handle_info(:retry_minga_waits, state), do: {:noreply, retry_minga_waits(state)}
+  def handle_info(:retry_minga_waits, state),
+    do: state |> retry_minga_waits() |> close_unheld_minga_buffer()
 
   def handle_info(
         {:auto_save, token},
@@ -4473,19 +4498,6 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @impl true
-  @spec handle_cast(:opened_by_you, state()) :: {:noreply, state()}
-  def handle_cast(:opened_by_you, state) do
-    case Leases.opened_by_you(state.leases) do
-      {:changed, leases} ->
-        announce_opened_by_you(state)
-        {:noreply, %{state | leases: leases}}
-
-      :unchanged ->
-        {:noreply, state}
-    end
-  end
-
   # ── Buffers opened only for Minga (ADR-0012, decision 8) ──
 
   @spec initial_leases(pid() | nil) :: Leases.t()
@@ -4500,16 +4512,42 @@ defmodule Minga.Buffer.Process do
        when is_binary(path) do
     Events.broadcast(
       :buffer_opened,
-      %Events.BufferEvent{buffer: self(), path: path, history_attribution: :caller_managed},
+      %Events.BufferEvent{buffer: self(), path: path, history_attribution: :active_workspace},
       state.events_registry
     )
   end
 
   defp announce_opened_by_you(_state), do: :ok
 
+  # A buffer open only for Minga's edits has no window and no file watch, so a clean one takes what its file holds
+  # whenever it is read or handed to you, the way a Minga write checks the file before it commits. Your buffers
+  # reload through the editor's file watcher instead.
+  @spec refresh_minga_only(state()) :: state()
+  defp refresh_minga_only(%{buffer_type: :file, file_path: path} = state) when is_binary(path) do
+    if Leases.minga_only?(state.leases) and not BufState.dirty?(state) do
+      reload_changed_file(state)
+    else
+      state
+    end
+  end
+
+  defp refresh_minga_only(state), do: state
+
+  @spec reload_changed_file(state()) :: state()
+  defp reload_changed_file(state) do
+    with {:changed, disk} <- disk_state(state),
+         {:ok, text} <- reloadable(disk) do
+      reload_text(state, text)
+    else
+      _same_or_unreadable -> state
+    end
+  end
+
   # A buffer a Minga edit started closes when its last lease ends, once nothing of yours or Minga's is pending in it
   # and its review record is on disk. A record that cannot be written keeps the buffer open, because then the buffer
-  # is the only thing that still knows who wrote its lines.
+  # is the only thing that still knows who wrote its lines. Whatever kept it open (a busy swap writer, a parked edit,
+  # a failed record) runs this again when it settles: the swap goes idle, the waits drain, or a later save or swap
+  # write lands.
   @spec close_unheld_minga_buffer(state()) ::
           {:noreply, state()} | {:stop, {:shutdown, :lease_ended}, state()}
   defp close_unheld_minga_buffer(state) do
