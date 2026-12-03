@@ -18,7 +18,7 @@ enum DriverCommand: Equatable, Sendable {
     /// A left, right or middle click.
     case click(DriverClick)
     /// Moves the pointer to a point, as a mouse does, without pressing a button.
-    case hover(DriverPoint)
+    case hover(DriverPoint, modifiers: DriverModifiers = [])
     /// Presses a button at one point, moves the pointer to another with the button held, and releases it there (#4742).
     case drag(DriverDrag)
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
@@ -297,7 +297,7 @@ extension DriverCommand {
             guard let at = try fields.point() else {
                 throw DriverParseError.invalid("hover: give target, x and y (window points), or row and col (editor cells)")
             }
-            return .hover(at)
+            return .hover(at, modifiers: try DriverModifiers(names: fields.optionalStrings("modifiers") ?? []))
         case "drag":
             return .drag(try fields.drag())
         case "targets":
