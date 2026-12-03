@@ -14,6 +14,8 @@ defmodule MingaAgent.SessionPersistenceTest do
   alias MingaAgent.ToolApproval.Public
   alias MingaAgent.ToolApproval.Target
 
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
   # The session answers a read or a save inside the cast, after its store work on disk.
   # A call queued behind the cast returns only once that answer is in this mailbox.
   # No wall-clock deadline is involved.
@@ -57,7 +59,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert id1 != id2
     end
 
-    @tag :tmp_dir
     test "a delayed composer write cannot follow the live session into a different record", %{
       tmp_dir: dir
     } do
@@ -88,7 +89,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert {:ok, 0, nil} = request_draft(session, replacement, :read)
     end
 
-    @tag :tmp_dir
     test "a saved draft can reopen before it has a conversation", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -131,7 +131,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert {:error, :enoent} = SessionStore.load(record_id, dir)
     end
 
-    @tag :tmp_dir
     test "a saved Agent name survives reopening and later saves without changing its draft", %{
       tmp_dir: dir
     } do
@@ -203,7 +202,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert {:ok, 1, ^draft} = SessionStore.read_presentation(original.id, dir)
     end
 
-    @tag :tmp_dir
     test "saving keeps the rename separate from the derived title and preserves message IDs", %{
       tmp_dir: dir
     } do
@@ -260,7 +258,6 @@ defmodule MingaAgent.SessionPersistenceTest do
                path |> File.read!() |> JSON.decode!()
     end
 
-    @tag :tmp_dir
     test "archive follows only its saved conversation through later saves and replacement", %{
       tmp_dir: dir
     } do
@@ -310,7 +307,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       refute Session.metadata(session).archived?
     end
 
-    @tag :tmp_dir
     test "targeted restore rejects the old conversation after an in-process reset", %{
       tmp_dir: dir
     } do
@@ -334,45 +330,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert Session.session_id(session) == current
     end
 
-    @tag :tmp_dir
-    test "load_session replaces messages", %{tmp_dir: dir} do
-      session =
-        start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          provider_opts: [],
-          session_store_dir: dir
-        )
-
-      Session.subscribe(session)
-      _id = Session.session_id(session)
-
-      SessionStore.save(
-        %{
-          id: "loaded-session",
-          timestamp: DateTime.to_iso8601(DateTime.utc_now()),
-          model_name: "test-model",
-          messages: [{:user, "loaded message"}, {:assistant, "loaded reply"}],
-          continuation: Continuation.new(),
-          usage: %MingaAgent.TurnUsage{
-            input: 500,
-            output: 200,
-            cache_read: 0,
-            cache_write: 0,
-            cost: 0.01
-          }
-        },
-        dir
-      )
-
-      :ok = Session.load_session(session, "loaded-session")
-
-      assert Session.session_id(session) == "loaded-session"
-      messages = Session.messages(session)
-      user_msgs = Enum.filter(messages, &match?({:user, _}, &1))
-      assert [{:user, "loaded message"}] = user_msgs
-    end
-
-    @tag :tmp_dir
     test "load_session returns error for missing session", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -384,7 +341,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert {:error, _} = Session.load_session(session, "nonexistent")
     end
 
-    @tag :tmp_dir
     test "load_session restores messages, model, provider metadata, and branches", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -496,7 +452,6 @@ defmodule MingaAgent.SessionPersistenceTest do
              ]
     end
 
-    @tag :tmp_dir
     test "provider model restore failure leaves the current session installed", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -564,7 +519,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert Session.list_tool_trust(session) == %{}
     end
 
-    @tag :tmp_dir
     test "explicit legacy import leaves existing memory and the source record unchanged",
          %{
            tmp_dir: dir
@@ -621,7 +575,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert MingaAgent.Memory.read(dir) =~ "keep this memory"
     end
 
-    @tag :tmp_dir
     test "load_session saves the current dirty session before replacement", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -656,7 +609,6 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert Session.session_id(session) == "target-session"
     end
 
-    @tag :tmp_dir
     test "load_session aborts active provider work before installing restored state", %{
       tmp_dir: dir
     } do
@@ -697,7 +649,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     end
   end
 
-  @tag :tmp_dir
   test "checkpoint recovery failure leaves the current provider request untouched", %{
     tmp_dir: dir
   } do
@@ -857,7 +808,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     assert Enum.at(saved.continuation.tool_checkpoint.calls, 0).status == :admitted
   end
 
-  @tag :tmp_dir
   test "a restarted Session rejects changed instructions without rewriting its saved continuation",
        %{tmp_dir: dir} do
     session =
@@ -1061,7 +1011,6 @@ defmodule MingaAgent.SessionPersistenceTest do
              Continuation.complete(continuation, outcome, 2)
   end
 
-  @tag :tmp_dir
   test "completed boundaries point to the assistant entry before usage", %{tmp_dir: dir} do
     session =
       start_test_session(
@@ -1158,7 +1107,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     assert :sys.get_state(session).continuation.messages == outcome_messages
   end
 
-  @tag :tmp_dir
   test "failed boundary write keeps the prior durable continuation resumable", %{tmp_dir: dir} do
     session =
       start_test_session(
@@ -1192,7 +1140,8 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert {:error, {:conversation_persistence_failed, :enotdir}} =
                Session.send_prompt(session, "second prompt")
 
-      refute_receive {:continuation_request, _request}, 50
+      # The continuation provider notifies us inside the synchronous send_prompt call.
+      refute_received {:continuation_request, _request}
 
       assert :sys.get_state(session).continuation.messages ==
                saved_before_failure.continuation.messages
@@ -1216,7 +1165,6 @@ defmodule MingaAgent.SessionPersistenceTest do
              saved_before_failure.continuation.messages
   end
 
-  @tag :tmp_dir
   test "a completed turn still recovers when another submission is refused during its save retry",
        %{tmp_dir: dir} do
     session =
@@ -1278,7 +1226,6 @@ defmodule MingaAgent.SessionPersistenceTest do
            end)
   end
 
-  @tag :tmp_dir
   test "provider dispatch rejection durably preserves the submitted prompt", %{tmp_dir: dir} do
     session =
       start_test_session(
@@ -1424,7 +1371,6 @@ defmodule MingaAgent.SessionPersistenceTest do
            end)
   end
 
-  @tag :tmp_dir
   test "tool checkpoint reply is withheld when the Session snapshot cannot be persisted", %{
     tmp_dir: dir
   } do
@@ -1473,7 +1419,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     end
   end
 
-  @tag :tmp_dir
   test "saved expiry retires an actually admitted approval target once", %{tmp_dir: dir} do
     %{
       session: session,
@@ -1545,7 +1490,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     assert Session.list_tool_trust(session) == %{}
   end
 
-  @tag :tmp_dir
   test "failed expiry save retires the live target without publishing a durable outcome",
        %{tmp_dir: dir} do
     %{session: session, target: target, output: output, waiter: waiter, raw_status: raw_status} =
@@ -2026,7 +1970,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     end
   end
 
-  @tag :tmp_dir
   test "restart reconciles admitted and pending calls without replay and preserves opaque provider content",
        %{tmp_dir: dir} do
     record_id =
@@ -2214,7 +2157,6 @@ defmodule MingaAgent.SessionPersistenceTest do
     assert last_message == ReqLLM.Context.user("continue safely")
   end
 
-  @tag :tmp_dir
   test "a restarted Session sends the exact durable provider continuation after display collapse",
        %{
          tmp_dir: dir
@@ -2316,7 +2258,6 @@ defmodule MingaAgent.SessionPersistenceTest do
              Enum.concat(messages, [ReqLLM.Context.user("Follow-up")])
   end
 
-  @tag :tmp_dir
   test "archive and unarchive leave a live approval attached to the same tool call", %{
     tmp_dir: dir
   } do
