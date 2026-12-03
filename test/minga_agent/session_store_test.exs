@@ -2698,16 +2698,6 @@ defmodule MingaAgent.SessionStoreTest do
   # ── Clear all ───────────────────────────────────────────────────────────────
 
   describe "clear_all/1" do
-    test "removes all sessions", %{tmp_dir: dir} do
-      SessionStore.save(sample_data("s1"), dir)
-      SessionStore.save(sample_data("s2"), dir)
-
-      SessionStore.clear_all(dir)
-
-      assert {:error, _} = SessionStore.load("s1", dir)
-      assert {:error, _} = SessionStore.load("s2", dir)
-    end
-
     test "history clearing keeps a draft-only record and explicit delete removes its namespace",
          %{tmp_dir: dir} do
       id = "unsent-only"
@@ -2719,10 +2709,15 @@ defmodule MingaAgent.SessionStoreTest do
 
       assert {:ok, 1} = SessionStore.save_presentation(id, 0, draft, dir, opts)
       assert :ok = ArtifactStore.release(store, delivery)
-      assert :ok = SessionStore.save(sample_data("saved-history"), dir, opts)
+
+      for saved_id <- ["saved-history", "another-history"] do
+        assert :ok = SessionStore.save(sample_data(saved_id), dir, opts)
+      end
+
       assert :ok = SessionStore.clear_all(dir, opts)
 
       assert {:error, :enoent} = SessionStore.load("saved-history", dir)
+      assert {:error, :enoent} = SessionStore.load("another-history", dir)
       assert {:ok, 1, ^draft} = SessionStore.read_presentation(id, dir, opts)
 
       assert {:ok, %{bytes: "unsent"}} =
@@ -2821,30 +2816,21 @@ defmodule MingaAgent.SessionStoreTest do
   # ── Prune ───────────────────────────────────────────────────────────────────
 
   describe "prune/2" do
-    test "removes sessions older than N days", %{tmp_dir: dir} do
-      old_ts = DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), -60 * 86_400, :second))
-      new_ts = DateTime.to_iso8601(DateTime.utc_now())
+    test "prunes exactly the expired records and leaves recent ones untouched on retry", %{
+      tmp_dir: dir
+    } do
+      now = DateTime.utc_now()
+      old_ts = now |> DateTime.add(-60, :day) |> DateTime.to_iso8601()
+      new_ts = DateTime.to_iso8601(now)
 
-      old_data = %{sample_data("old-session") | timestamp: old_ts}
-      new_data = %{sample_data("new-session") | timestamp: new_ts}
+      assert :ok = SessionStore.save(%{sample_data("old-session") | timestamp: old_ts}, dir)
+      assert :ok = SessionStore.save(%{sample_data("new-session") | timestamp: new_ts}, dir)
 
-      SessionStore.save(old_data, dir)
-      SessionStore.save(new_data, dir)
-
-      pruned = SessionStore.prune(30, dir)
-      assert pruned >= 1
-
-      assert {:error, _} = SessionStore.load("old-session", dir)
-      assert {:ok, _} = SessionStore.load("new-session", dir)
-    end
-
-    test "does not remove sessions within retention period", %{tmp_dir: dir} do
-      data = sample_data("recent-session")
-      SessionStore.save(data, dir)
-
-      pruned = SessionStore.prune(30, dir)
-      assert pruned == 0
-      assert {:ok, _} = SessionStore.load("recent-session", dir)
+      assert SessionStore.prune(30, dir) == 1
+      assert {:error, :enoent} = SessionStore.load("old-session", dir)
+      assert {:ok, %{id: "new-session"}} = SessionStore.load("new-session", dir)
+      assert SessionStore.prune(30, dir) == 0
+      assert {:ok, %{id: "new-session"}} = SessionStore.load("new-session", dir)
     end
 
     test "pruning a transcript does not revoke its durable identity", %{tmp_dir: dir} do
