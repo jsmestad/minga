@@ -661,8 +661,6 @@ defmodule MingaAgent.Session.PrefixReplayTest do
         ]
       )
 
-    assert :ok = Session.send_prompt(session, "first")
-    await_idle(session)
     provider = Session.get_provider(session)
     monitor = Process.monitor(provider)
     Process.exit(provider, :kill)
@@ -673,14 +671,12 @@ defmodule MingaAgent.Session.PrefixReplayTest do
       :sys.get_state(session).provider |> MingaAgent.Session.ProviderLifecycle.retry_timer()
 
     directory = SessionStore.sessions_dir(context.store_dir)
-    backup = directory <> ".saved"
-    assert :ok = File.rename(directory, backup)
+    File.mkdir_p!(Path.dirname(directory))
     File.write!(directory, "blocked fixture directory")
     assert {:error, _reason} = Session.set_model(session, "openai:other-model")
     assert is_integer(Process.read_timer(timer))
     assert Session.editor_snapshot(session).model_selection.route.model_id == "gpt-6.1-sol"
     assert :ok = File.rm(directory)
-    assert :ok = File.rename(backup, directory)
     send(session, {:start_provider, token})
     assert is_pid(Session.get_provider(session))
     assert :ok = Session.set_model(session, "openai:other-model")
