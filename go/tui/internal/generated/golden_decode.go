@@ -142,6 +142,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiPickerQuery":
 		v, n, err := DecodeGuiPickerQuery(payload, 0, len(payload))
 		return v, n, err
+	case "GuiQuickfixDrawerFields":
+		v, n, err := DecodeGuiQuickfixDrawerFields(payload, 0, len(payload))
+		return v, n, err
 	case "GuiSearchStateFields":
 		v, n, err := DecodeGuiSearchStateFields(payload, 0, len(payload))
 		return v, n, err

@@ -9,6 +9,7 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
   alias Minga.Session.Swap
   alias MingaEditor.Mouse
   alias MingaEditor.Mouse.TextEvent
+  alias MingaEditor.Quickfix
   alias MingaEditor.Mouse.Target.Text, as: TextTarget
   alias MingaEditor.Shell.Traditional.{ActMenu, ActMenuWorkflow}
   alias MingaEditor.State.Picker.ActivationOffer
@@ -36,12 +37,14 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     send_keys_sync(ctx, "ggVjg.")
     assert menu(ctx).title == "Selection · 2 of 220 in *file-list*"
     send_keys_sync(ctx, "Q")
-    quickfix = await_buffer(ctx, "*quickfix*")
-    expected = Enum.map(Enum.take(actual, 2), &(Path.join(dir, &1) <> ":1:1"))
-    assert String.split(Buffer.content(quickfix), "\n") == expected
+    quickfix = await_quickfix_drawer(ctx)
+    assert quickfix_paths(quickfix) == Enum.map(Enum.take(actual, 2), &Path.join(dir, &1))
+    assert quickfix.origin == "*file-list* selection"
+    assert active_window_buffer(ctx) == exported
 
     send_keys_sync(ctx, "q")
-    assert active_window_buffer(ctx) != quickfix
+    refute quickfix_drawer_focused?(ctx)
+    assert active_window_buffer(ctx) == exported
   end
 
   test "Control-T pins the highlighted file in Find file", %{tmp_dir: dir} do
@@ -67,8 +70,9 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     choice = Enum.find(offer.rows, &(&1.label == "Send matches to Quickfix"))
     send_gui_action(ctx, {:act_menu_action, offer.id, choice.id})
 
-    quickfix = await_buffer(ctx, "*quickfix*")
-    assert Buffer.content(quickfix) == "#{Path.join(dir, "trial.txt")}:1:1"
+    quickfix = await_quickfix_drawer(ctx)
+    assert quickfix_paths(quickfix) == [Path.join(dir, "trial.txt")]
+    assert Quickfix.labels(quickfix) == {{"trial.txt:1", ""}}
   end
 
   test "Control-Q sends only current file matches and keeps them after closing the list", %{
@@ -81,11 +85,8 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     send_keys_sync(ctx, "<Space><Space>retry")
     wait_for_matches(ctx, 2)
     send_keys_sync(ctx, "<C-q>")
-    quickfix = await_buffer(ctx, "*quickfix*")
-    assert Buffer.read_only?(quickfix)
-
-    assert Buffer.content(quickfix) |> String.split("\n") |> Enum.sort() ==
-             Enum.map(paths, &(&1 <> ":1:1"))
+    quickfix = await_quickfix_drawer(ctx)
+    assert Enum.sort(quickfix_paths(quickfix)) == paths
 
     send_keys_sync(ctx, "q]q")
     first = Buffer.file_path(active_window_buffer(ctx))
@@ -109,7 +110,7 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     send_keys_sync(ctx, "<Space><Space>retry")
     wait_for_matches(ctx, 2)
     send_keys_sync(ctx, "<C-q>")
-    _list = await_buffer(ctx, "*quickfix*")
+    _list = await_quickfix_drawer(ctx)
     send_keys_sync(ctx, "q]q")
     retained = active_window_buffer(ctx)
     assert Buffer.file_path(retained) == keep
@@ -347,8 +348,8 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     wait_for_matches(ctx, 2)
     send_keys_sync(ctx, "<C-q>")
 
-    quickfix = await_buffer(ctx, "*quickfix*")
-    assert Buffer.content(quickfix) == "#{Path.join(dir, "retry_one.txt")}:1:1"
+    quickfix = await_quickfix_drawer(ctx)
+    assert quickfix_paths(quickfix) == [Path.join(dir, "retry_one.txt")]
   end
 
   test "opening a result in a split keeps the list and opens the exact file in the new pane", %{
@@ -378,7 +379,8 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert Enum.sort(displayed) == Enum.sort([list, file_buffer])
   end
 
-  test "location export keeps the exact columns in the shared quickfix list", %{tmp_dir: dir} do
+  test "Control-Q from project search keeps the exact columns, and Enter jumps with the drawer still open",
+       %{tmp_dir: dir} do
     ctx = start_project(dir, ["source.txt", "target.txt"])
     target = Path.join(dir, "target.txt")
     File.write!(target, "first\nneedle here\n")
@@ -393,13 +395,17 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     send_keys_sync(ctx, "<Space>spneedle<CR>")
     wait_for_matches(ctx, 1)
     send_keys_sync(ctx, "<C-q>")
-    list = await_buffer(ctx, "*quickfix*")
-    assert Buffer.content(list) == "#{target}:2:5  needle here"
+    list = await_quickfix_drawer(ctx)
+    assert Quickfix.labels(list) == {{"target.txt:2", "needle here"}}
 
     send_keys_sync(ctx, "<CR>")
     destination = active_window_buffer(ctx)
     assert Buffer.file_path(destination) == target
     assert Buffer.cursor(destination) == {1, 4}
+    assert editor_state(ctx).interaction.quickfix.current == 0
+    refute quickfix_drawer_focused?(ctx)
+    assert %{offer: offer} = frame_quickfix_drawer(ctx)
+    assert offer == list.id
   end
 
   test "workspace-symbol exports use the LSP client's UTF-16 columns in Quickfix", %{tmp_dir: dir} do
@@ -677,6 +683,23 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
       message: "expected #{expected} picker matches"
     )
   end
+
+  defp await_quickfix_drawer(ctx) do
+    wait_until(ctx, fn _ -> quickfix_drawer_focused?(ctx) end,
+      message: "expected the quickfix drawer to have the keyboard"
+    )
+
+    editor_state(ctx).interaction.quickfix
+  end
+
+  defp quickfix_drawer_focused?(ctx),
+    do: MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :quickfix
+
+  defp frame_quickfix_drawer(ctx) do
+    MingaEditor.RenderPipeline.FrameIntent.from_editor_state(editor_state(ctx)).quickfix_drawer
+  end
+
+  defp quickfix_paths(quickfix), do: Enum.map(Quickfix.entries(quickfix), &elem(&1, 0))
 
   defp await_buffer(ctx, name) do
     wait_until(

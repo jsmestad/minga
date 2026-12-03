@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 74;
+pub const PROTOCOL_VERSION: u16 = 75;
 
 // Input
 
@@ -158,6 +158,7 @@ pub const OP_GUI_ACT_MENU: u8 = 0xB1;
 pub const OP_GUI_FILE_LOCATION_ACTION: u8 = 0xB2;
 pub const OP_GUI_DIAGNOSTICS_DRAWER: u8 = 0xB3;
 pub const OP_GUI_OUTPUT_DRAWER: u8 = 0xB4;
+pub const OP_GUI_QUICKFIX_DRAWER: u8 = 0xB5;
 
 // GUI action sub-opcodes.
 
@@ -245,3 +246,4 @@ pub const GUI_ACTION_REVIEW_RIBBON_ACT: u8 = 0x79;
 pub const GUI_ACTION_ACT_MENU_TARGET: u8 = 0x7A;
 pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION: u8 = 0x7B;
 pub const GUI_ACTION_OUTPUT_DRAWER_ACTION: u8 = 0x7C;
+pub const GUI_ACTION_QUICKFIX_DRAWER_ACTION: u8 = 0x7D;

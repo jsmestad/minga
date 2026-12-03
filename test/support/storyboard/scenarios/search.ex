@@ -1,6 +1,7 @@
 defmodule Minga.Test.Storyboard.Scenarios.Search do
   @moduledoc "Registry entries for the `search` journey: buffer search, project search, quickfix."
 
+  import ExUnit.Assertions
   import Minga.Test.Storyboard.Assertions
 
   alias Minga.Test.Storyboard.Check
@@ -47,11 +48,37 @@ defmodule Minga.Test.Storyboard.Scenarios.Search do
           )
         ]
       ),
-      Entry.pending("search.quickfix", 4059, "the quickfix drawer"),
+      Entry.built("search.quickfix",
+        start: [file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex"]],
+        reach: "1 SPC SPC retry ⌃q",
+        recognize: &quickfix_drawer?/1,
+        checks: [
+          Check.new(
+            "the focused drawer names the count and source and offers its keys",
+            fn model ->
+              drawer = model.ui.quickfix_drawer
+              assert drawer.focused?
+              assert drawer.title =~ ~r/^Quickfix 2 · from /
+              assert drawer.selected == 1
+
+              assert drawer.rows |> Tuple.to_list() |> Enum.map(&elem(&1, 0)) |> Enum.sort() ==
+                       ["lib/retry_one.ex:1", "lib/retry_two.ex:1"]
+
+              assert_focus(model, :quickfix)
+            end
+          )
+        ]
+      ),
       Entry.built("search.buffer",
         reach: "1 /",
         recognize: &(&1.mode == :search and not Model.open?(&1, :which_key))
       )
     ]
   end
+
+  @spec quickfix_drawer?(Model.t()) :: boolean()
+  defp quickfix_drawer?(%Model{ui: %{quickfix_drawer: %{offer: offer, focused?: true}}}),
+    do: offer > 0
+
+  defp quickfix_drawer?(_model), do: false
 end

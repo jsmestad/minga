@@ -1795,6 +1795,16 @@ func (m *Model) applyMutation(command protocol.Command) {
 				next.Rows = previous.Rows
 			}
 		}
+		if command.Chrome.Opcode == generated.OPGuiQuickfixDrawer {
+			next := &command.Chrome.QuickfixDrawer
+			if next.ReplaceRows == 0 {
+				previous, _ := m.quickfixDrawer()
+				if previous.Offer != next.Offer {
+					return
+				}
+				next.Rows = previous.Rows
+			}
+		}
 		m.chrome[command.Chrome.Opcode] = command.Chrome
 		switch command.Chrome.Opcode {
 		case generated.OPGuiTheme:

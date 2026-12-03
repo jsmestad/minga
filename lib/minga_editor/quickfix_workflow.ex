@@ -22,6 +22,22 @@ defmodule MingaEditor.QuickfixWorkflow do
     end
   end
 
+  @doc """
+  Makes row `index` of the list `id` names current and visits it, the way `]q` visits the next one.
+
+  A list that was replaced since the caller saw it returns `:stale` and moves nothing.
+  """
+  @spec jump(State.t(), Quickfix.id(), non_neg_integer()) :: {:ok, State.t()} | :stale
+  def jump(state, id, index) do
+    case Quickfix.select(state.interaction.quickfix, id, index) do
+      :stale ->
+        :stale
+
+      {entry, list} ->
+        {:ok, state |> State.put_quickfix(list) |> visit(entry) |> announce_visit()}
+    end
+  end
+
   @doc "Runs one Ex command per current location. Refuses to run on a stale or different target."
   @spec each(State.t(), String.t()) :: State.t()
   def each(state, command) do

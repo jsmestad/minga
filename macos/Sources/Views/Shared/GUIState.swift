@@ -54,7 +54,7 @@ public final class GUIState {
         minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
-        diagnosticsDrawerState: diagnosticsDrawerState
+        diagnosticsDrawerState: diagnosticsDrawerState, quickfixDrawerState: quickfixDrawerState
     )
 
     /// Stable editor-scoped input created and owned by this GUI state.
@@ -124,6 +124,7 @@ public final class GUIState {
         editTimelineState.update(visible: false, viewingIndex: 0xFFFF, wireEntries: [], wireFiles: [], generation: 0)
         tasksDrawerState.hide()
         diagnosticsDrawerState.hide()
+        quickfixDrawerState.hide()
         extensionOverlayState.update([])
         extensionPanelState.update([])
         searchState.reset()
@@ -213,6 +214,9 @@ public final class GUIState {
     /// The Diagnostics drawer's committed offer and resident rows.
     public let diagnosticsDrawerState = DiagnosticsDrawerState()
 
+    /// The quickfix drawer's committed list and resident rows.
+    public let quickfixDrawerState = QuickfixDrawerState()
+
     /// Extension overlay state (0x9C).
     public let extensionOverlayState = ExtensionOverlayState()
 
@@ -270,6 +274,7 @@ public final class ShellHostInput {
     public let searchState: SearchState
     public let tasksDrawerState: TasksDrawerState
     public let diagnosticsDrawerState: DiagnosticsDrawerState
+    public let quickfixDrawerState: QuickfixDrawerState
 
     public var currentTheme: ThemeColors { theme.current }
 
@@ -284,7 +289,7 @@ public final class ShellHostInput {
         minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
-        diagnosticsDrawerState: DiagnosticsDrawerState
+        diagnosticsDrawerState: DiagnosticsDrawerState, quickfixDrawerState: QuickfixDrawerState
     ) {
         self.theme = theme
         self.emptyStateState = emptyStateState
@@ -303,6 +308,7 @@ public final class ShellHostInput {
         self.searchState = searchState
         self.tasksDrawerState = tasksDrawerState
         self.diagnosticsDrawerState = diagnosticsDrawerState
+        self.quickfixDrawerState = quickfixDrawerState
     }
 }
 

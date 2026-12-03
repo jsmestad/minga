@@ -149,6 +149,8 @@ func opcodeName(opcode byte) string {
 		return "tasks drawer"
 	case generated.OPGuiDiagnosticsDrawer:
 		return "diagnostics drawer"
+	case generated.OPGuiQuickfixDrawer:
+		return "quickfix drawer"
 	case generated.OPGuiOutputDrawer:
 		return "output drawer"
 	case generated.OPGuiGutterSep:

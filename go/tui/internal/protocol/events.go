@@ -348,6 +348,15 @@ func EncodeGUIDiagnosticsDrawerAction(offer uint64, kind byte, row uint64) []byt
 	return packet[:]
 }
 
+// EncodeGUIQuickfixDrawerAction targets the offered quickfix list and, for a visit, the row id (its index plus one).
+func EncodeGUIQuickfixDrawerAction(offer uint64, kind byte, row uint32) []byte {
+	packet := [15]byte{generated.OPGuiAction, generated.GUIActionQuickfixDrawerAction}
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	packet[10] = kind
+	binary.BigEndian.PutUint32(packet[11:15], row)
+	return packet[:]
+}
+
 type OutputDrawerAction byte
 
 const (

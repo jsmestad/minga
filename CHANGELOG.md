@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- `⌃Q` in a picker, **Send to quickfix** on selected result rows, and `:Minga review` now open the `*quickfix*` drawer on macOS and in the terminal. Its header names the count and where the list came from. `↩` or a click jumps to an item and leaves the drawer open, `]q` / `[q` step through the list, and `q` or `esc` closes the drawer while the list stays for `]q` / `[q`.
 - If startup stalls on macOS, choose **Restart in Safe Mode** to replace the editor core without loading user configuration or extensions.
 - macOS and terminal startup show the extension name when Minga needs to compile it.
 - Subscription model routes can show a setup row in `/model` that checks the route's sign-in off the editor and reports the exact command to run, show their plan usage and reset time on model rows, and refresh their model list whenever Minga checks them. Routes can declare a `short_name` such as "Claude" for these sentences. When a plan limit is reached, the chat says when it resets and, on macOS, offers a "Choose another model" action that keeps the draft.

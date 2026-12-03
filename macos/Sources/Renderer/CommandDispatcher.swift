@@ -1202,6 +1202,9 @@ final class CommandDispatcher {
         case .guiOutputDrawer(let drawer):
             guiState.outputDrawerState.update(drawer)
 
+        case .guiQuickfixDrawer(let drawer):
+            guiState.quickfixDrawerState.update(drawer)
+
         case .guiTheme(let slots):
             guiState.replaceTheme(slots: slots)
             let tc = guiState.themeColors

@@ -355,6 +355,52 @@ public enum Wire {
         )
     }
 
+    /// One quickfix row: where it is and what was found there. Its id is its index plus one.
+    public struct QuickfixDrawerRow: Identifiable, Equatable, Sendable {
+        public let id: UInt32
+        public let location: String
+        public let text: String
+
+        public init(id: UInt32, location: String, text: String) {
+            self.id = id
+            self.location = location
+            self.text = text
+        }
+    }
+
+    /// One committed quickfix drawer update. Metadata-only updates retain rows from the same offer.
+    public struct QuickfixDrawer: Equatable, Sendable {
+        public let offer: UInt64
+        public let focused: Bool
+        public let selectedID: UInt32
+        public let currentID: UInt32
+        public let title: String
+        public let hints: [TasksDrawer.Hint]
+        public let replaceRows: Bool
+        public var rows: [QuickfixDrawerRow]
+
+        /// Builds the decoded update without applying it to a frontend's resident rows.
+        public init(
+            offer: UInt64, focused: Bool, selectedID: UInt32, currentID: UInt32, title: String,
+            hints: [TasksDrawer.Hint], replaceRows: Bool, rows: [QuickfixDrawerRow]
+        ) {
+            self.offer = offer
+            self.focused = focused
+            self.selectedID = selectedID
+            self.currentID = currentID
+            self.title = title
+            self.hints = hints
+            self.replaceRows = replaceRows
+            self.rows = rows
+        }
+
+        /// A hidden quickfix drawer that retains no rows.
+        public static let hidden = QuickfixDrawer(
+            offer: 0, focused: false, selectedID: 0, currentID: 0, title: "", hints: [],
+            replaceRows: true, rows: []
+        )
+    }
+
     /// Rendered log text and row identity; source authority never leaves the editor.
     public struct OutputDrawerRow: Identifiable, Equatable, Sendable {
         public let id: UInt32

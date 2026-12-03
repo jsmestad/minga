@@ -49,6 +49,30 @@ struct CommandDispatcherRoutingTests {
         return (dispatcher, gui)
     }
 
+    @Test("Quickfix highlight can retain rows installed earlier in the same frame")
+    @MainActor func quickfixReplacementThenSelection() {
+        let (dispatcher, gui) = makeDispatcher()
+        let rows = [
+            Wire.QuickfixDrawerRow(id: 1, location: "lib/a.ex:4", text: "Minga change"),
+            Wire.QuickfixDrawerRow(id: 2, location: "lib/b.ex:9", text: "")
+        ]
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiQuickfixDrawer(.init(
+            offer: 8, focused: true, selectedID: 1, currentID: 0, title: "Quickfix 2",
+            hints: [], replaceRows: true, rows: rows
+        )))
+        dispatcher.dispatch(.guiQuickfixDrawer(.init(
+            offer: 8, focused: false, selectedID: 2, currentID: 2, title: "Quickfix 2",
+            hints: [], replaceRows: false, rows: []
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+
+        #expect(gui.quickfixDrawerState.drawer.rows.map(\.location) == ["lib/a.ex:4", "lib/b.ex:9"])
+        #expect(gui.quickfixDrawerState.drawer.currentID == 2)
+        #expect(!gui.quickfixDrawerState.drawer.focused)
+    }
+
     @Test("Diagnostics selection can retain rows installed earlier in the same frame")
     @MainActor func diagnosticsReplacementThenSelection() {
         let (dispatcher, gui) = makeDispatcher()

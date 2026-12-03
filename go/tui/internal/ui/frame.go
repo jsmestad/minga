@@ -31,6 +31,9 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 	if drawer := m.diagnosticsDrawerLayer(); drawer != nil {
 		overlays = append(overlays, drawer)
 	}
+	if drawer := m.quickfixDrawerLayer(); drawer != nil {
+		overlays = append(overlays, drawer)
+	}
 	if output != nil {
 		overlays = append(overlays, output)
 	}

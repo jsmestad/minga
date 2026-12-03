@@ -2114,6 +2114,14 @@ final class EditorNSView: MTKView {
             encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
             return
         }
+        // A focused quickfix drawer closes on a click outside it; once a jump hands the keyboard to the file,
+        // clicks in the file only move the cursor and the drawer stays.
+        let quickfix = dispatcher.guiState.quickfixDrawerState.drawer
+        if label == nil, quickfix.focused, quickfix.offer != 0 {
+            consumeLeftGestureTail = true
+            encoder.send(.quickfixDrawerAction(offer: quickfix.offer, kind: 0, row: 0))
+            return
+        }
         if handleReviewRibbonPress(at: point, secondary: false) {
             consumeLeftGestureTail = true
             return

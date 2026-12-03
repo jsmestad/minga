@@ -477,6 +477,8 @@ Chrome and shared UI (breadcrumbs, file trees, status bars, which-key popups, co
 
 The [Diagnostics drawer](GUI_PROTOCOL.md#0xb3-gui_diagnostics_drawer) sends one resident row list for a specific pane, buffer version and diagnostic publication. Moving selection updates metadata without resending the rows. A frontend click names the offer and row it displayed; the BEAM checks that source before it moves the cursor.
 
+The [quickfix drawer](GUI_PROTOCOL.md#0xb5-gui_quickfix_drawer) is a view of the editor's one shared quickfix list (`MingaEditor.Quickfix`), never a copy. The list's identity is the drawer's offer, and each row's label is built once when the list is published. Visits go through `MingaEditor.QuickfixWorkflow`, the same path `]q` / `[q` take, so the list keeps working after the drawer closes.
+
 Because the model carries character offsets, not pixel positions, the same model drives both monospaced and variable-width font rendering in GUI frontends: a monospaced frontend multiplies by cell width; a proportional frontend measures preceding characters to find the pixel X. The `measure_text` opcode handles the cases where the BEAM needs the frontend to measure precise display widths.
 
 The agent composer reuses the editor text surface so that typing, wrapping, selection and input methods cannot disagree with a separate chrome renderer. `PromptBuffer` owns the editable draft. `PromptRenderWindow` projects it through `WrapMap` into the existing window-content transport as window 65534. The wrapped prompt uses the windowed lifecycle, not a resident store.

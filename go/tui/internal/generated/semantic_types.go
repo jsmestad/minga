@@ -486,6 +486,11 @@ type DiagnosticsDrawerRow struct {
 	Producer string
 }
 
+type QuickfixDrawerRow struct {
+	Location string
+	Text     string
+}
+
 type OutputDrawerRow struct {
 	ID        uint32
 	Level     uint8
@@ -1053,6 +1058,17 @@ type GuiDiagnosticsDrawerFields struct {
 	Empty       EmptyList
 	ReplaceRows uint8
 	Rows        []DiagnosticsDrawerRow
+}
+
+type GuiQuickfixDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint32
+	CurrentID   uint32
+	Title       string
+	Hints       []TasksDrawerHint
+	ReplaceRows uint8
+	Rows        []QuickfixDrawerRow
 }
 
 type GuiOutputDrawerFields struct {

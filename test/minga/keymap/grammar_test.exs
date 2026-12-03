@@ -79,7 +79,7 @@ defmodule Minga.Keymap.GrammarTest do
           into: MapSet.new(),
           do: {key, context}
 
-    # ⌃Q sends to quickfix (#4059), ⌃\ ⌃N leaves the terminal and ⌃. opens its act menu (#4060).
+    # ⌃\ ⌃N leaves the terminal and ⌃. opens its act menu (#4060).
     assert unmatched == @pending_conventions
   end
 

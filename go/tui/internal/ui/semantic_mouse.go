@@ -579,13 +579,14 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
 	diagnostics, diagnosticsStamp := m.presentedDiagnosticsHandler(layers)
+	quickfix, quickfixStamp := m.presentedQuickfixHandler(layers)
 	if m.pickerVisible() || m.whichKeyVisible() {
 		output = outputDrawerPresentation{}
 	}
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -628,6 +629,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && diagnostics != nil {
 				diagnostics(click)
 			}
+			if !claim.claimed && quickfix != nil {
+				quickfix(click)
+			}
 			if !claim.claimed && output.layer != nil {
 				claim.output, claim.claimed = output.press(click, layers)
 			}
@@ -653,7 +657,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ sidebarStamp ^ labelStamp ^ output.stamp()
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ output.stamp()
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {

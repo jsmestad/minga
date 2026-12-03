@@ -1163,6 +1163,22 @@ func DecodeDiagnosticsDrawerRow(data []byte, offset int, windowEnd int) (Diagnos
 	}, pos, nil
 }
 
+func DecodeQuickfixDrawerRow(data []byte, offset int, windowEnd int) (QuickfixDrawerRow, int, error) {
+	pos := offset
+	location, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return QuickfixDrawerRow{}, offset, err
+	}
+	text, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return QuickfixDrawerRow{}, offset, err
+	}
+	return QuickfixDrawerRow{
+		Location: location,
+		Text:     text,
+	}, pos, nil
+}
+
 func DecodeOutputDrawerRow(data []byte, offset int, windowEnd int) (OutputDrawerRow, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+4, "id"); err != nil {
@@ -4182,6 +4198,85 @@ func DecodeGuiDiagnosticsDrawerFields(data []byte, offset int, windowEnd int) (G
 		Title:       title,
 		Hints:       hints,
 		Empty:       empty,
+		ReplaceRows: replaceRows,
+		Rows:        rows,
+	}, pos, nil
+}
+
+// Command field decoder for gui_quickfix_drawer
+
+func DecodeGuiQuickfixDrawerFields(data []byte, offset int, windowEnd int) (GuiQuickfixDrawerFields, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "offer"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	offer := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "focused"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	focused := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "selected_id"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	selectedID := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "current_id"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	currentID := decodeU32(data, pos)
+	pos += 4
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "hints count"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	hintsCount := int(data[pos])
+	pos += 1
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/3 {
+		return GuiQuickfixDrawerFields{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]TasksDrawerHint, 0, hintsCount)
+	for i := 0; i < hintsCount; i++ {
+		item, nextPos, err := DecodeTasksDrawerHint(data, pos, windowEnd)
+		if err != nil {
+			return GuiQuickfixDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		hints = append(hints, item)
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "replace_rows"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	replaceRows := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "rows count"); err != nil {
+		return GuiQuickfixDrawerFields{}, offset, err
+	}
+	rowsCount := int(decodeU32(data, pos))
+	pos += 4
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/6 {
+		return GuiQuickfixDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
+	}
+	rows := make([]QuickfixDrawerRow, 0, rowsCount)
+	for i := 0; i < rowsCount; i++ {
+		item, nextPos, err := DecodeQuickfixDrawerRow(data, pos, windowEnd)
+		if err != nil {
+			return GuiQuickfixDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		rows = append(rows, item)
+	}
+	return GuiQuickfixDrawerFields{
+		Offer:       offer,
+		Focused:     focused,
+		SelectedID:  selectedID,
+		CurrentID:   currentID,
+		Title:       title,
+		Hints:       hints,
 		ReplaceRows: replaceRows,
 		Rows:        rows,
 	}, pos, nil

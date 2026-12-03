@@ -61,6 +61,7 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiActMenu:                "gui_act_menu",
 	OPGuiDiagnosticsDrawer:      "gui_diagnostics_drawer",
 	OPGuiOutputDrawer:           "gui_output_drawer",
+	OPGuiQuickfixDrawer:         "gui_quickfix_drawer",
 }
 
 var GoSkippedOpcodes = map[byte]string{

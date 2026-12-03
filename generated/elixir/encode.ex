@@ -641,6 +641,17 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_quickfix_drawer_row(map()) :: iodata()
+  def encode_quickfix_drawer_row(model), do: encode_quickfix_drawer_row(model, :quickfix_drawer_row, [])
+
+  @spec encode_quickfix_drawer_row(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_quickfix_drawer_row(model, command, path) do
+    [
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:location | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :location)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
+    ]
+  end
+
   @spec encode_output_drawer_row(map()) :: iodata()
   def encode_output_drawer_row(model), do: encode_output_drawer_row(model, :output_drawer_row, [])
 
@@ -1853,6 +1864,23 @@ defmodule Minga.Protocol.Encode do
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
       (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_diagnostics_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
+    ]
+  end
+
+  @spec encode_gui_quickfix_drawer(map()) :: iodata()
+  def encode_gui_quickfix_drawer(model), do: encode_gui_quickfix_drawer(model, :gui_quickfix_drawer, [])
+
+  @spec encode_gui_quickfix_drawer(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_quickfix_drawer(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer)),
+      (fn value -> validate_uint!(command, [:focused | path], value, 255); <<value::8>> end).(Map.fetch!(model, :focused)),
+      (fn value -> validate_uint!(command, [:selected_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :selected_id)),
+      (fn value -> validate_uint!(command, [:current_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :current_id)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:hints | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:hints | path]]) end)] end).(Map.fetch!(model, :hints)),
+      (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_quickfix_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
     ]
   end
 
