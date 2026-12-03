@@ -1125,6 +1125,52 @@ func TestDecodeCursorDiagnosticOnRetainedGutter(t *testing.T) {
 	}
 }
 
+func TestDecodeGutterDiagnosticOverview(t *testing.T) {
+	window := section(0x01, []byte{0, 7, 0, 1, 0, 2, 0, 3, 1, 0, 80})
+	config := section(0x02, []byte{0, 0, 0, 1, 1, 4, 2})
+	entries := section(0x03, []byte{0, 0})
+	header := func(revision, retain byte) []byte {
+		return section(0x0A, []byte{0, 0, 0, 0, 0, 0, 0, revision, retain})
+	}
+	marks := func(pairs ...[2]byte) []byte {
+		body := []byte{0, byte(len(pairs))}
+		for _, pair := range pairs {
+			body = append(body, 0, 0, 0, pair[0], pair[1])
+		}
+		return section(0x0B, body)
+	}
+	for _, tc := range []struct {
+		name     string
+		sections [][]byte
+		valid    bool
+	}{
+		{"snapshot in two chunks", [][]byte{header(9, 0), marks([2]byte{3, 0}, [2]byte{8, 1}), marks([2]byte{40, 3})}, true},
+		{"retain", [][]byte{header(9, 1)}, true},
+		{"no overview", nil, true},
+		{"snapshot without marks", [][]byte{header(9, 0)}, false},
+		{"retain with marks", [][]byte{header(9, 1), marks([2]byte{3, 0})}, false},
+		{"marks without a header", [][]byte{marks([2]byte{3, 0})}, false},
+		{"revision zero", [][]byte{header(0, 0), marks()}, false},
+		{"lines out of order across chunks", [][]byte{header(9, 0), marks([2]byte{8, 0}), marks([2]byte{8, 1})}, false},
+		{"unknown severity", [][]byte{header(9, 0), marks([2]byte{3, 4})}, false},
+	} {
+		packet := []byte{generated.OPGuiGutter, byte(3 + len(tc.sections))}
+		packet = append(packet, window...)
+		packet = append(packet, config...)
+		packet = append(packet, entries...)
+		for _, s := range tc.sections {
+			packet = append(packet, s...)
+		}
+		command, err := DecodeCommand(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := command.Chrome.WindowGutter.DecodeError; (got == "") != tc.valid {
+			t.Errorf("%s: decode error %q, want valid %v", tc.name, got, tc.valid)
+		}
+	}
+}
+
 func TestDecodeResidentGutterChunksAndImplicitBaseline(t *testing.T) {
 	window := section(0x01, []byte{0, 7, 0, 1, 0, 2, 0, 3, 1, 0, 80})
 	config := section(0x02, []byte{0, 0, 0, 1, 1, 4, 2})

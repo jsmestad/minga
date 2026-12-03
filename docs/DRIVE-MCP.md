@@ -2,7 +2,7 @@
 
 `scripts/minga-drive mcp` is a Model Context Protocol server that lets an agent in any MCP-capable harness drive isolated debug Minga.app instances live. The agent launches an instance, clicks and types in it by naming what's on screen (`filetree/row:lib/ledger`, `picker/item:project_search.ex`), and gets back a capture of what the window shows. It is the live counterpart of the script runner, `scripts/minga-drive run`, and both share one launcher and one socket client, so a step that works in one works in the other.
 
-Each instance is a checkout's debug build with its own private profile and project copy. It takes input in its own window, never the shared pointer or keyboard focus, and it never comes to the front, so you can keep typing while an agent drives one or several instances. Two agents can each run their own server at the same time for the same reason.
+Each instance is a checkout's debug build with its own private profile and project copy. It takes input in its own window, never the shared pointer or keyboard focus, and it never comes to the front, so you can keep typing while an agent drives one or several instances. Two agents can each run their own server at the same time for the same reason. [Out of the way](#out-of-the-way) explains how.
 
 This server is unrelated to `docs/MCP.md`, which covers Minga's own agent connecting to MCP servers as a client.
 
@@ -62,13 +62,23 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `activate` | Activates an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
-| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`. A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
+| `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`, `placement` (see [Out of the way](#out-of-the-way)). A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | The window PNG as an image, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position. Files stay in the instance's output folder. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 
 Input tools wait for the editor to handle the input and present the frame before they return, so the next `capture` or `list_targets` sees the result. Pass `settle: false` to skip that wait.
 
 Give the project copy a marker such as `mix.exs` or `.git`; without one, the file tree and the picker have no project to show.
+
+## Out of the way
+
+A driven instance is a background app. It never becomes the active app, so it never takes the keyboard or the front from the app you are typing in, at launch or on any action, and it shows in neither the Dock nor the app switcher. Its activation policy is `.prohibited` from before AppKit handles its launch, which closes every route to activation at once, including a click AppKit would otherwise answer by activating the app.
+
+Its window opens tucked past the bottom-right corner of the right-most screen, and below the normal window level, so it sits behind every other app's windows even when AppKit orders it front. AppKit keeps part of a titled window on its screen, so a corner a few dozen points across stays there, behind everything; the rest is off the screen. The window still draws there, and `capture` still captures it, because the driver sends every event into the window itself and captures the window's own image. A move or resize puts it back in the corner at once, and an alert, sheet or popover moves with it, so none of them shows either. Every point the driver reports or takes is in window points, so where the window sits never shows in a script.
+
+Because the instance is never active, SwiftUI does not refresh the menu bar's items for it, so before a key with Command held the driver brings the menu items up to date, as AppKit does before it opens a menu; `<D-o>` and `<D-s>` then find their items enabled.
+
+The `placement` action reports the facts behind this: whether the instance is active, its activation policy, which app is frontmost now and was when the instance started, and for each window its frame in screen coordinates, how much of it is on a screen, whether it is key, and whether it is in front of a window of the frontmost app. In a script, `{"action": "assert", "that": "staysBehind"}` checks them all; `test/drive/stays_behind.jsonl` launches an instance while another app is frontmost, clicks, types, resizes and opens a sheet, and asserts after each step that the other app is still active and in front.
 
 ## Drive another worktree
 
@@ -134,7 +144,7 @@ A target action resolves the name against the window as it is when the action ru
 
 An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. `list_targets.windows` identifies those windows. Pointer targets under `targets` receive real events through hit testing. Keys go to the open sheet, a popover that takes the keyboard, or the editor. `capture` draws the overlays where they sit.
 
-Native Open and Save panels can host buttons in a separate macOS process. With Accessibility permission, `list_targets` reports those buttons separately in `nativeTargets`. To dismiss an Open panel, pass the exact Cancel name from that list (for example, `sheet/button:Cancel`) and the running instance ID to `activate`, then capture the editor to confirm the sheet closed. This uses Accessibility to press the button; it does not test mouse hit testing. If macOS denies access, grant Accessibility to the app that launches the driver under System Settings → Privacy & Security → Accessibility.
+While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. The native file panels (Open, Save As) are the exception: macOS draws them in a service of its own, which takes no clicks or keys and exposes no controls to an app that is not active, and a driven instance never is (see [Out of the way](#out-of-the-way)). So a script can open one and capture it, as `test/drive/open_file_sheet.jsonl` does with `<D-o>`, but cannot press its buttons, and the sheet stays open until the instance quits. To drive Minga's own quit prompt instead, see `test/drive/quit_prompt_cancel_discard.jsonl`.
 
 ## Drag
 

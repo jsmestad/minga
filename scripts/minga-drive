@@ -14,6 +14,9 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
         Checks the editor state of capture NAME. See ASSERTIONS below.
     {"action": "assert", "that": "exited", "message": "..."}
         Holds once the app has quit by itself, such as after a click on a quit prompt's Discard; it waits for the app to exit, up to the run's timeout.
+    {"action": "assert", "that": "staysBehind", "message": "..."}
+        Holds while the instance stays out of the way (#4795): it is neither the active nor the frontmost app, its activation policy keeps it that way, and each of its windows is tucked past a screen corner (at most a tenth of it on a screen), behind every window of the frontmost app and not key. The `placement` action returns the facts it reads.
+        It proves the instance is not frontmost, not that the app frontmost at launch still is, so a person switching apps during a run does not fail it.
 
 Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
@@ -269,6 +272,36 @@ def rows_match_file(rows, file_lines):
     return None
 
 
+# AppKit keeps a sliver of a titled window on its screen, so a parked window shows a corner a few dozen points across; a whole window, or a large part of one, means it was not parked.
+MOST_OFF_SCREEN = 0.1
+
+
+def stays_behind(report):
+    """None when a `placement` report shows the instance out of the user's way, otherwise why it is not."""
+    if not report.get("ok"):
+        return f"placement failed: {report.get('error')}"
+    if report.get("active"):
+        return "the instance is the active app"
+    if report.get("activationPolicy") != "prohibited":
+        return f"the activation policy is {report.get('activationPolicy')!r}, so the instance can become active and shows in the Dock"
+    # Only the instance itself counts: the person at the machine may switch apps during a run.
+    if (report.get("frontmost") or {}).get("pid") == report.get("pid"):
+        return "the instance is the frontmost app"
+    windows = report.get("windows") or []
+    if not windows:
+        return "the instance shows no window, so there is nothing to prove behind the frontmost app"
+    for window in windows:
+        name = f"window {window.get('number')} ({window.get('class')})"
+        shown = window.get("onScreenFraction", 1)
+        if shown > MOST_OFF_SCREEN:
+            return f"{shown:.0%} of {name} is on a screen, at {window.get('frame')}"
+        if window.get("inFrontOfFrontmost"):
+            return f"{name} is in front of a window of the frontmost app"
+        if window.get("key"):
+            return f"{name} is the key window"
+    return None
+
+
 def check(action, captures, file_lines):
     """None when the assertion holds, otherwise why it does not."""
     name = action.get("capture")
@@ -416,6 +449,7 @@ class Driven:
             if not self.opened.is_file():
                 raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
+        env["MINGA_DRIVER_PROJECT_DIRECTORY"] = str(self.project)
         config_lines = list(launch.get("config", []))
         if "agent" in launch:
             # The script stays outside the project copy, so the agent's own tools never see it.
@@ -703,7 +737,13 @@ class Instance:
             where = f"{self.script_name}:{number}"
             if kind == "assert":
                 self.assertions += 1
-                problem = driven.exited() if action.get("that") == "exited" else check(action, captures, file_lines)
+                that = action.get("that")
+                if that == "exited":
+                    problem = driven.exited()
+                elif that == "staysBehind":
+                    problem = stays_behind(driven.send({"action": "placement"}))
+                else:
+                    problem = check(action, captures, file_lines)
                 driven.note({"assert": action, "problem": problem})
                 if problem is None:
                     self.passed += 1
@@ -775,7 +815,7 @@ Launch runs the server's own checkout unless "checkout" names another worktree o
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
 
-For native file-panel buttons in list_targets.nativeTargets, use activate. It presses the control through macOS Accessibility, not a mouse event; capture to confirm a sheet closed. Pointer targets in list_targets.targets still use real hit testing. Split dividers are drag targets."""
+An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Split dividers are drag targets, not buttons."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -808,9 +848,9 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List pointer targets in `targets` and native controls usable with `activate` in `nativeTargets`. Each has an exact name and a frame in window points with top-left origin. `windows` lists overlay windows.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
             **INSTANCE_SCHEMA,
-            "all": {"type": "boolean", "description": "Also list covered targets, each with what covers it."},
+            "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
         tool("activate", "Activate a native file-panel button by its exact name from list_targets.nativeTargets. Uses macOS Accessibility, not mouse input, and requires Accessibility permission.", {
             **INSTANCE_SCHEMA,
@@ -827,12 +867,14 @@ def mcp_tools():
         tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
         }, ["instance"]),
-        tool("drag", "Press at a target, point or editor cell, move with the button held to another (to) or by an offset (by), and release, with real mouse events through Minga's own hit testing. Drag editor/divider:vertical to resize a split.", {
+        tool("drag", "Drag with real mouse events through Minga's own hit testing. To resize a split, use its named divider as `from` and a relative offset in `by`. A vertical divider moves left or right: a negative dx makes the left pane narrower. A horizontal divider moves up or down: a negative dy makes the top pane shorter.", {
             **INSTANCE_SCHEMA,
             "from": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the press lands: target, x and y, or row and col."},
             "to": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the release lands, in the same forms; instead of by."},
-            "by": {"type": "object", "properties": {"dx": {"type": "number"}, "dy": {"type": "number"}},
-                   "description": "Window points from the press to the release; instead of to."},
+            "by": {"type": "object", "properties": {
+                "dx": {"type": "number", "description": "Horizontal offset in window points. Negative moves left, positive moves right."},
+                "dy": {"type": "number", "description": "Vertical offset in window points. Negative moves up, positive moves down."},
+            }, "description": "Offset from the press, instead of `to`. Offsets are in window points, not text columns or rows. At the default editor font one column is about 8 points; allow for rounding and zoom."},
             "button": {"type": "string", "enum": ["left", "right", "middle"]},
             "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
             "steps": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Mouse-dragged events along the way (default 10)."},
@@ -1016,7 +1058,13 @@ class McpServer:
         request = {"action": "targets"}
         if arguments.get("all"):
             request["all"] = True
-        return self.reply(self.instance(arguments).send(request))
+        reply = self.instance(arguments).send(request)
+        windows = reply.get("windows", [])
+        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"}:
+            if not any(target["surface"] == kind and not target.get("unreachable") for target in reply["targets"]):
+                warning = f"The open {kind} is blocking editor targets but exposes no reachable named controls."
+                reply["warning"] = f"{reply['warning']}\n{warning}" if reply.get("warning") else warning
+        return self.reply(reply)
 
     def tool_activate(self, arguments):
         return self.drive(arguments, {"action": "activate", "target": arguments.get("target")})
@@ -1092,7 +1140,11 @@ class McpServer:
         """Sends an action and, after input, waits for the editor to settle, so the reply describes the frame the input produced."""
         driven = self.instance(arguments)
         reply = driven.send(request)
-        if reply.get("ok") and request["action"] in INPUT_ACTIONS and arguments.get("settle", True):
+        if not reply.get("ok"):
+            error = reply.get("error", "")
+            if error.startswith("no target named ") or " is covered at its centre by " in error:
+                reply["error"] = f"{error}. No input was sent. Refresh list_targets without all for the names you can use now."
+        elif request["action"] in INPUT_ACTIONS and arguments.get("settle", True):
             settled = driven.send({"action": "waitFrame"})
             reply["settled"] = settled
             if not settled.get("ok"):

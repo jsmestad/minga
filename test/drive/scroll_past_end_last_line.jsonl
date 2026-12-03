@@ -1,0 +1,50 @@
+# #4687: scrolling past the end stops with the last line of text on the top row, as in Neovim.
+# A final newline ends the last line instead of starting another, so the empty line after it never comes to the top alone.
+# The wheel and ⌃E stop at the same top, and empty files do not scroll.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture"}, "files": {"notes.txt": "line 0 of the notes\nline 1 of the notes\nline 2 of the notes\nline 3 of the notes\nline 4 of the notes\nline 5 of the notes\nline 6 of the notes\nline 7 of the notes\nline 8 of the notes\nline 9 of the notes\nline 10 of the notes\nline 11 of the notes\nline 12 of the notes\nline 13 of the notes\nline 14 of the notes\nline 15 of the notes\nline 16 of the notes\nline 17 of the notes\nline 18 of the notes\nline 19 of the notes\nline 20 of the notes\nline 21 of the notes\nline 22 of the notes\nline 23 of the notes\nline 24 of the notes\nline 25 of the notes\nline 26 of the notes\nline 27 of the notes\nline 28 of the notes\nline 29 of the notes\nline 30 of the notes\nline 31 of the notes\nline 32 of the notes\nline 33 of the notes\nline 34 of the notes\nline 35 of the notes\nline 36 of the notes\nline 37 of the notes\nline 38 of the notes\nline 39 of the notes\nline 40 of the notes\nline 41 of the notes\nline 42 of the notes\nline 43 of the notes\nline 44 of the notes\nline 45 of the notes\nline 46 of the notes\nline 47 of the notes\nline 48 of the notes\nline 49 of the notes\nline 50 of the notes\nline 51 of the notes\nline 52 of the notes\nline 53 of the notes\nline 54 of the notes\nline 55 of the notes\nline 56 of the notes\nline 57 of the notes\nline 58 of the notes\nline 59 of the notes", "ends_with_newline.txt": "line 0 of the notes\nline 1 of the notes\nline 2 of the notes\nline 3 of the notes\nline 4 of the notes\nline 5 of the notes\nline 6 of the notes\nline 7 of the notes\nline 8 of the notes\nline 9 of the notes\nline 10 of the notes\nline 11 of the notes\nline 12 of the notes\nline 13 of the notes\nline 14 of the notes\nline 15 of the notes\nline 16 of the notes\nline 17 of the notes\nline 18 of the notes\nline 19 of the notes\nline 20 of the notes\nline 21 of the notes\nline 22 of the notes\nline 23 of the notes\nline 24 of the notes\nline 25 of the notes\nline 26 of the notes\nline 27 of the notes\nline 28 of the notes\nline 29 of the notes\nline 30 of the notes\nline 31 of the notes\nline 32 of the notes\nline 33 of the notes\nline 34 of the notes\nline 35 of the notes\nline 36 of the notes\nline 37 of the notes\nline 38 of the notes\nline 39 of the notes\nline 40 of the notes\nline 41 of the notes\nline 42 of the notes\nline 43 of the notes\nline 44 of the notes\nline 45 of the notes\nline 46 of the notes\nline 47 of the notes\nline 48 of the notes\nline 49 of the notes\nline 50 of the notes\nline 51 of the notes\nline 52 of the notes\nline 53 of the notes\nline 54 of the notes\nline 55 of the notes\nline 56 of the notes\nline 57 of the notes\nline 58 of the notes\nline 59 of the notes\n", "empty.txt": "", "only_newline.txt": "\n"}, "open": "notes.txt", "config": ["set :lsp_auto_start, false"], "width": 1000, "height": 700}
+{"action": "waitFrame"}
+{"action": "scroll", "lines": 1000}
+{"action": "waitFrame", "quietMs": 1000}
+{"action": "capture", "name": "noNewline"}
+{"action": "assert", "capture": "noNewline", "that": "topLine", "op": "==", "value": "$noNewline.viewport.totalLines", "plus": -1, "message": "without a final newline the wheel stops with the last line on the top row"}
+{"action": "assert", "capture": "noNewline", "that": "topLine", "op": "==", "value": "$noNewline.committed.anchorTop", "message": "the view shows the BEAM's committed top"}
+{"action": "assert", "capture": "noNewline", "that": "rowsMatchFile"}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:ends_with_newline.txt"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "opened"}
+{"action": "assert", "capture": "opened", "that": "buffer", "op": "==", "value": "ends_with_newline.txt"}
+{"action": "scroll", "lines": 1000}
+{"action": "waitFrame", "quietMs": 1000}
+{"action": "capture", "name": "newline"}
+{"action": "assert", "capture": "newline", "that": "topLine", "op": "==", "value": "$newline.viewport.totalLines", "plus": -2, "message": "with a final newline the wheel stops with the last line of text on the top row, not the empty line after it"}
+{"action": "assert", "capture": "newline", "that": "topLine", "op": "==", "value": "$newline.committed.anchorTop", "message": "the view shows the BEAM's committed top"}
+{"action": "key", "keys": "gg<C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e>"}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "byKeys"}
+{"action": "assert", "capture": "byKeys", "that": "topLine", "op": "==", "value": "$newline.topLine", "message": "⌃E stops where the wheel stops"}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:empty.txt"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "scroll", "lines": 50}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "empty"}
+{"action": "assert", "capture": "empty", "that": "buffer", "op": "==", "value": "empty.txt"}
+{"action": "assert", "capture": "empty", "that": "topLine", "op": "==", "value": 0, "message": "an empty file does not scroll"}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:only_newline.txt"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "scroll", "lines": 50}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "capture", "name": "onlyNewline"}
+{"action": "assert", "capture": "onlyNewline", "that": "buffer", "op": "==", "value": "only_newline.txt"}
+{"action": "assert", "capture": "onlyNewline", "that": "topLine", "op": "==", "value": 0, "message": "a file that is only a newline shows its empty line and does not scroll"}

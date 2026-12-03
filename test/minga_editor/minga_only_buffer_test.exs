@@ -31,6 +31,39 @@ defmodule MingaEditor.MingaOnlyBufferTest do
     assert {:ok, ^buffer} = Buffer.pid_for_path(path)
   end
 
+  test "opening a file whose Minga-only buffer is closing opens a fresh buffer that stays", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "closing.ex")
+    File.write!(path, "one\n")
+    ctx = start_editor("", empty: true, rendering: :disabled)
+    task = holder()
+
+    {:ok, closing, :started} =
+      Buffer.acquire_file(path, ctx.events_registry, lease: task, swap_dir: nil)
+
+    on_exit(fn -> DynamicSupervisor.terminate_child(Minga.Buffer.Supervisor, closing) end)
+    monitor = Process.monitor(closing)
+    send_keys_sync(ctx, ":e #{path}")
+
+    # The lease's end is already queued when the editor asks for the buffer, so it closes before it hears the editor.
+    :ok = :sys.suspend(closing)
+    end_holder(task)
+    await_queued(closing, &match?({:DOWN, _ref, :process, _pid, _reason}, &1))
+    opening = Task.async(fn -> send_keys_sync(ctx, "<CR>") end)
+    await_queued(closing, &match?({:"$gen_call", _from, _request}, &1))
+    :ok = :sys.resume(closing)
+    Task.await(opening)
+
+    assert_receive {:DOWN, ^monitor, :process, ^closing, {:shutdown, :lease_ended}}
+    opened = active_buffer(ctx)
+    on_exit(fn -> DynamicSupervisor.terminate_child(Minga.Buffer.Supervisor, opened) end)
+    refute opened == closing
+    assert Process.alive?(opened)
+    assert Buffer.content(opened) == "one\n"
+    assert editor_state(ctx).workspace.buffers.list == [opened]
+  end
+
   defp holder do
     pid = spawn(fn -> receive do: (:stop -> :ok) end)
     on_exit(fn -> send(pid, :stop) end)
@@ -49,5 +82,11 @@ defmodule MingaEditor.MingaOnlyBufferTest do
       ^count -> :ok
       _other -> await_lease_count(buffer, count)
     end
+  end
+
+  # A suspended buffer holds its mailbox, so this waits until a matching message is queued.
+  defp await_queued(buffer, match?) do
+    {:messages, messages} = Process.info(buffer, :messages)
+    if Enum.any?(messages, match?), do: :ok, else: await_queued(buffer, match?)
   end
 end

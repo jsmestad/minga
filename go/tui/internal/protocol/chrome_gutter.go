@@ -22,6 +22,7 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 	sawDenseEntries := false
 	sawResidentHeader := false
 	sawOverrideChunk := false
+	overview := gutterOverviewCheck{}
 	offset := 2
 	for i := 0; i < int(payload[1]); i++ {
 		if len(payload) < offset+3 {
@@ -85,7 +86,18 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 				continue
 			}
 			gutter.CursorDiagnostic = string(section[2:])
+		case 0x0A:
+			if !overview.header(section) {
+				gutter.DecodeError = "malformed diagnostic overview header"
+			}
+		case 0x0B:
+			if !overview.marks(section) {
+				gutter.DecodeError = "malformed diagnostic overview marks"
+			}
 		}
+	}
+	if overview.sawHeader && !overview.retain && !overview.sawMarks {
+		gutter.DecodeError = "diagnostic overview snapshot missing marks"
 	}
 	if sawResidentHeader && sawDenseEntries {
 		gutter.DecodeError = "mixed dense and resident gutter entries"
@@ -105,6 +117,40 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 	}
 
 	return gutter, gutterSummary(gutter), offset
+}
+
+// gutterOverviewCheck validates the gutter's diagnostic overview (sections 0x0A and 0x0B). The overview marks the
+// whole document's diagnostics on the native scrollbar; the terminal has no scrollbar, so it keeps underlines, ]e / [e
+// and the Diagnostics drawer instead, and only checks that the sections are well formed.
+type gutterOverviewCheck struct {
+	sawHeader bool
+	retain    bool
+	sawMarks  bool
+	lastLine  int64
+}
+
+func (c *gutterOverviewCheck) header(section []byte) bool {
+	if c.sawHeader || len(section) != 9 || section[8] > 1 || binary.BigEndian.Uint64(section[0:8]) == 0 {
+		return false
+	}
+	c.sawHeader, c.retain, c.lastLine = true, section[8] == 1, -1
+	return true
+}
+
+func (c *gutterOverviewCheck) marks(section []byte) bool {
+	const wireSize = 5
+	if !c.sawHeader || c.retain || len(section) < 2 || len(section)-2 != int(u16(section, 0))*wireSize {
+		return false
+	}
+	for offset := 2; offset < len(section); offset += wireSize {
+		line := int64(u32(section, offset))
+		if line <= c.lastLine || section[offset+4] > 3 {
+			return false
+		}
+		c.lastLine = line
+	}
+	c.sawMarks = true
+	return true
 }
 
 func decodeGutterAuthorshipHeader(section []byte, gutter *Gutter) bool {

@@ -340,6 +340,11 @@ type GutterEntry struct {
 	SignText    string
 }
 
+type GutterDiagnosticMark struct {
+	Line     uint32
+	Severity uint8
+}
+
 type GutterAuthoredRegion struct {
 	Role        uint8
 	Unit        uint64
@@ -481,6 +486,11 @@ type DiagnosticsDrawerRow struct {
 	Producer string
 }
 
+type QuickfixDrawerRow struct {
+	Location string
+	Text     string
+}
+
 type OutputDrawerRow struct {
 	ID        uint32
 	Level     uint8
@@ -593,6 +603,7 @@ const (
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11
 	SurfacePlacementSize     = 13
+	GutterDiagnosticMarkSize = 5
 	GutterAuthoredRegionSize = 21
 	ThemeColorSize           = 4
 	CompletionMatchRangeSize = 4
@@ -799,6 +810,11 @@ type GuiGutterAuthorship struct {
 
 type GuiGutterCursorDiagnostic struct {
 	Message string
+}
+
+type GuiGutterDiagnosticOverview struct {
+	Revision uint64
+	Retain   uint8
 }
 
 type GuiWindowViewportDeltaHeader struct {
@@ -1042,6 +1058,17 @@ type GuiDiagnosticsDrawerFields struct {
 	Empty       EmptyList
 	ReplaceRows uint8
 	Rows        []DiagnosticsDrawerRow
+}
+
+type GuiQuickfixDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint32
+	CurrentID   uint32
+	Title       string
+	Hints       []TasksDrawerHint
+	ReplaceRows uint8
+	Rows        []QuickfixDrawerRow
 }
 
 type GuiOutputDrawerFields struct {

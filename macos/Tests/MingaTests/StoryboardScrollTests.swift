@@ -54,8 +54,9 @@ struct StoryboardScrollTests {
         return text.components(separatedBy: "\n")
     }()
 
-    /// The BEAM's last scroll top for the file: like Neovim, Zed and VS Code, the last line may scroll up to the top row.
-    private static var beamBottom: UInt32 { UInt32(lines.count - 1) }
+    /// The BEAM's last scroll top for the file: like Neovim, Zed and VS Code, the last line of text may scroll up to the
+    /// top row. The file ends with a newline, and the empty line after it is not a line of text (#4687).
+    private static var beamBottom: UInt32 { UInt32(lines.count - 2) }
 
     private func makeEditor(dispatcher: CommandDispatcher, gui: GUIState, encoder: OutboundActionEncoding) throws -> EditorNSView {
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)

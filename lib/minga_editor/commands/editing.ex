@@ -19,9 +19,10 @@ defmodule MingaEditor.Commands.Editing do
   alias MingaEditor.Shell.Traditional.ActMenuWorkflow
   alias MingaEditor.Shell.Traditional.BlockedReviewWorkflow
   alias MingaEditor.Shell.Traditional.InFileReview
+  alias MingaEditor.Shell.Traditional.RejectWorkflow
   alias MingaEditor.UI.Highlight
   alias MingaEditor.State.Registers
-  alias MingaEditor.UI.Prompt.RejectTask
+
   alias Minga.Mode
   alias Minga.Mode.ReplaceState
   alias Minga.Mode.VisualState
@@ -341,10 +342,15 @@ defmodule MingaEditor.Commands.Editing do
       when command in [:keep_minga_change, :reject_minga_change] do
     decision = if command == :keep_minga_change, do: :keep, else: :reject
 
-    if count == nil and BlockedReviewWorkflow.offered_for?(state, buf) do
-      BlockedReviewWorkflow.decide(state, buf, decision)
-    else
-      InFileReview.decide(state, buf, {:cursor, count || 1}, decision, {:normal, count})
+    cond do
+      count == nil and BlockedReviewWorkflow.offered_for?(state, buf) ->
+        BlockedReviewWorkflow.decide(state, buf, decision)
+
+      decision == :reject ->
+        RejectWorkflow.reject_change(state, buf, {{:cursor, count || 1}, {:normal, count}})
+
+      true ->
+        InFileReview.decide(state, buf, {:cursor, count || 1}, decision, {:normal, count})
     end
   end
 
@@ -361,13 +367,16 @@ defmodule MingaEditor.Commands.Editing do
     decision = if command == :keep_minga_change, do: :keep, else: :reject
     cursor = Buffer.cursor(buffer)
     selection = {:visual, visual.visual_type, visual.visual_anchor, cursor, version}
-    InFileReview.decide(state, buffer, selection, decision, {:visual, visual, cursor})
+
+    if decision == :reject,
+      do: RejectWorkflow.reject_change(state, buffer, {selection, {:visual, visual, cursor}}),
+      else: InFileReview.decide(state, buffer, selection, decision, {:visual, visual, cursor})
   end
 
   def execute(state, {:review_visual, _buffer, _version, _command}), do: state
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :undo_agent_session),
-    do: RejectTask.open(state, buf)
+    do: RejectWorkflow.reject_task(state, buf)
 
   # ── Paste ─────────────────────────────────────────────────────────────────
 

@@ -151,6 +151,8 @@ final class DriverSession {
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
         case .capture(let path):
             return try await DriverCapture.write(editor: editor, window: try requireWindow(), to: path)
+        case .placement:
+            return DriverBackground.report()
         case .quit:
             // Reply first; the app quits on a later run loop turn. Not from a main queue block: a quit that waits in
             // terminateLater for Minga's quit prompt would then block the main queue, and later actions could not answer it.
@@ -201,12 +203,24 @@ final class DriverSession {
     private func sendKey(_ key: DriverKey) throws {
         let window = DriverWindows.keyLayer(try layers()).window
         let events = DriverEvents.keyEvents(key, windowNumber: window.windowNumber, timestamp: uptime)
+        if key.modifiers.contains(.command) { Self.updateMainMenu() }
         for event in events {
             if event.type == .keyDown, event.modifierFlags.contains(.command),
                window.performKeyEquivalent(with: event) || NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
                 continue
             }
             window.sendEvent(event)
+        }
+    }
+
+    /// Brings the main menu's items up to date, as AppKit does before it opens a menu.
+    ///
+    /// SwiftUI refreshes the menu bar's items (whether Open… is enabled, say) only while the app is active, and a driven instance never is (#4795), so without this a key equivalent would meet the items as they were at launch, before the editor core connected.
+    private static func updateMainMenu() {
+        for item in NSApp.mainMenu?.items ?? [] {
+            guard let menu = item.submenu else { continue }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
         }
     }
 

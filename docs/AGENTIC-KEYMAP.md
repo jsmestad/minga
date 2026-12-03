@@ -149,8 +149,8 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | `SPC a e` | Rewrite the selection, inline |
 | `SPC a r` | Open the connected task's [review buffer](#in-the-task-review) beside the file |
 | `SPC a p` | Publish or discard the agent's staged edits, in one prompt |
-| `SPC a u` | Confirm rejection of all pending changes from the latest Minga task in this buffer. Your edits stay |
-| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection |
+| `SPC a u` | Confirm rejection of the latest Minga task in this buffer, in every file it edited, open or not. Your edits stay, and each file on disk is restored. With unsaved files it asks "Save N files and reject the task? (y/n)" first |
+| `SPC a d` | Reject the pending Minga change at the cursor or all changes touched by the Visual selection, and restore the file on disk. With unsaved edits it asks "Save <file> and reject the change? (y/n)" first |
 | `SPC a y` | Keep the pending Minga change at the cursor or all changes touched by the Visual selection |
 | `.` | Repeat the last successful file Keep or Reject at a new cursor position. A count such as `2SPC a y` applies to distinct changes in file order, and a count on `.` overrides the original count |
 | `SPC a W` | Why is this line like this? |
@@ -334,7 +334,7 @@ If you opened the review from a conversation, `↩` on a pending local change ta
 
 A jump from a conversation opens any folds covering the change. Window folds open only in the destination pane. Buffer decoration folds open in every pane showing that buffer.
 
-Use `:Minga review` to also put the unreviewed changes in the shared quickfix list. After you close the review, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
+Use `:Minga review` to put the unreviewed changes in the shared quickfix list and show them in the `*quickfix*` drawer instead of the review pane. After you close the drawer, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
 
 ## In the agent view
 
@@ -553,12 +553,26 @@ Find file, project search, the file switcher and every other list with a query l
 | `⌃.` | Open the shared act menu for the highlighted row |
 | `⌃V` | Open the highlighted file in a split (file switcher only) |
 | `⌃T` | Pin or unpin the highlighted file (file switcher and Find file) |
-| `⌃Q` | Send file or location matches to `*quickfix*` |
+| `⌃Q` | Send file or location matches to the `*quickfix*` drawer |
 | `esc` | Close the picker |
 
-Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`. To send file matches directly to `*quickfix*`, press `⌃Q` or choose **Send matches to Quickfix**.
+Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`. To send the matches to the quickfix list instead, press `⌃Q` or choose **Send matches to Quickfix**.
 
 In the exported buffer, `↩` opens the current row and `q` or `esc` closes the list. Select rows with `V` and a motion, then use `g.` or right-click inside the selection to act on those rows only. `Q` sends the selected rows to quickfix.
+
+### The quickfix drawer
+
+Sending results to quickfix opens the `*quickfix*` drawer below the editor. Its header names the count and where the list came from, such as "Quickfix 4 · from :Minga review".
+
+| Key | Action |
+|---|---|
+| `j` / `k` | Move the highlight |
+| `↩` | Jump to the highlighted item; the drawer stays open and the keyboard goes to the file |
+| `]q` / `[q` | Next / previous item, also after the drawer closes |
+| `q`, `esc` | Close the drawer; the list stays for `]q` / `[q` |
+| `⌃W j` | From the file, return the keyboard to the drawer after a jump |
+
+Click a row to jump to it, even after the keyboard has gone back to the file. A click outside the focused drawer closes it.
 
 ### File tree
 

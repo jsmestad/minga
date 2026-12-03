@@ -430,6 +430,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       content_width: 4,
       cursor_line: 1,
       cursor_diagnostic: "Expert: undefined",
+      diagnostic_overview: {3, [{1, :error}, {4, :hint}]},
       line_number_style: :hybrid,
       line_number_width: 4,
       sign_col_width: 2,

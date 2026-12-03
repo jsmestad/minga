@@ -206,7 +206,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_act_menu: 0xB1,
       gui_file_location_action: 0xB2,
       gui_diagnostics_drawer: 0xB3,
-      gui_output_drawer: 0xB4
+      gui_output_drawer: 0xB4,
+      gui_quickfix_drawer: 0xB5
     )
   end
 
@@ -295,7 +296,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       review_ribbon_act: 0x79,
       act_menu_target: 0x7A,
       diagnostics_drawer_action: 0x7B,
-      output_drawer_action: 0x7C
+      output_drawer_action: 0x7C,
+      quickfix_drawer_action: 0x7D
     )
   end
 

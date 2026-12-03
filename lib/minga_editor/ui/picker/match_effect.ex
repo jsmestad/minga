@@ -86,7 +86,7 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
         if snapshot.query == "", do: snapshot.title, else: "#{snapshot.title}: #{snapshot.query}"
 
       list = ResultList.new(list_kind, origin, entries)
-      content = if action in [:export, :quickfix], do: ResultList.content(list)
+      content = if action == :export, do: ResultList.content(list)
       {:ok, {:result_list, list, content}}
     end
   end

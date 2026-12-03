@@ -1797,10 +1797,6 @@ defmodule Minga.Test.HeadlessPort do
   defp sign_text(:git_modified), do: "~"
   defp sign_text(:git_deleted), do: "-"
   defp sign_text(:git_removed), do: "-"
-  defp sign_text(:diag_error), do: "!"
-  defp sign_text(:diag_warning), do: "!"
-  defp sign_text(:diag_info), do: "i"
-  defp sign_text(:diag_hint), do: "?"
   defp sign_text(_sign_type), do: ""
 
   @spec decode_status_bar(binary()) :: map()
@@ -2173,10 +2169,6 @@ defmodule Minga.Test.HeadlessPort do
   defp decode_sign_type(1), do: :git_added
   defp decode_sign_type(2), do: :git_modified
   defp decode_sign_type(3), do: :git_deleted
-  defp decode_sign_type(4), do: :diag_error
-  defp decode_sign_type(5), do: :diag_warning
-  defp decode_sign_type(6), do: :diag_info
-  defp decode_sign_type(7), do: :diag_hint
   defp decode_sign_type(8), do: :annotation
   defp decode_sign_type(9), do: :git_removed
   defp decode_sign_type(_), do: :none

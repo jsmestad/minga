@@ -49,6 +49,30 @@ struct CommandDispatcherRoutingTests {
         return (dispatcher, gui)
     }
 
+    @Test("Quickfix highlight can retain rows installed earlier in the same frame")
+    @MainActor func quickfixReplacementThenSelection() {
+        let (dispatcher, gui) = makeDispatcher()
+        let rows = [
+            Wire.QuickfixDrawerRow(id: 1, location: "lib/a.ex:4", text: "Minga change"),
+            Wire.QuickfixDrawerRow(id: 2, location: "lib/b.ex:9", text: "")
+        ]
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiQuickfixDrawer(.init(
+            offer: 8, focused: true, selectedID: 1, currentID: 0, title: "Quickfix 2",
+            hints: [], replaceRows: true, rows: rows
+        )))
+        dispatcher.dispatch(.guiQuickfixDrawer(.init(
+            offer: 8, focused: false, selectedID: 2, currentID: 2, title: "Quickfix 2",
+            hints: [], replaceRows: false, rows: []
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+
+        #expect(gui.quickfixDrawerState.drawer.rows.map(\.location) == ["lib/a.ex:4", "lib/b.ex:9"])
+        #expect(gui.quickfixDrawerState.drawer.currentID == 2)
+        #expect(!gui.quickfixDrawerState.drawer.focused)
+    }
+
     @Test("Diagnostics selection can retain rows installed earlier in the same frame")
     @MainActor func diagnosticsReplacementThenSelection() {
         let (dispatcher, gui) = makeDispatcher()
@@ -2868,7 +2892,7 @@ struct CommandDispatcherStagingTests {
         #expect(content.rowStore.rows(in: 0..<8).rows.map(\.bufLine) == [0, 0, 1, 2, 3, 4, 4, 5])
         #expect(content.presentationRowOrigin == 0)
 
-        let entries = (UInt32(0)..<6).map { Wire.GutterEntry(bufLine: $0, displayType: .normal, signType: .diagWarning) }
+        let entries = (UInt32(0)..<6).map { Wire.GutterEntry(bufLine: $0, displayType: .normal, signType: .gitModified) }
         let gutter = try residentGutter(windowId: 1, epoch: 8, lineCount: 6, overrides: entries)
         let presented = content.presentedRows(visibleRanks: 0..<content.presentationRowCount)
         let drawn = zip(presented.rows, presented.storeIndices).map { row, index in
@@ -2914,7 +2938,7 @@ struct CommandDispatcherStagingTests {
     @MainActor func residentGutterRetainAndClear() throws {
         let (dispatcher, _) = makeDispatcher()
         let warning = Wire.GutterEntry(
-            bufLine: 5, displayType: .normal, signType: .diagWarning
+            bufLine: 5, displayType: .normal, signType: .gitModified
         )
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
@@ -2933,7 +2957,7 @@ struct CommandDispatcherStagingTests {
 
         let retained = try #require(dispatcher.committedEditorSnapshot?.windowGutters[7])
         #expect(retained.cursorLine == 6)
-        #expect(retained.entries[5].signType == .diagWarning)
+        #expect(retained.entries[5].signType == .gitModified)
 
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
         dispatcher.dispatch(.guiGutter(data: try residentGutter(
@@ -2958,7 +2982,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.guiGutter(data: try residentGutter(
             epoch: 42,
             overrides: [Wire.GutterEntry(
-                bufLine: 5, displayType: .normal, signType: .diagWarning
+                bufLine: 5, displayType: .normal, signType: .gitModified
             )]
         )))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
@@ -3076,7 +3100,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.guiGutter(data: try residentGutter(
             epoch: 42, lineCount: 302,
             overrides: [Wire.GutterEntry(
-                bufLine: 53, displayType: .normal, signType: .diagWarning
+                bufLine: 53, displayType: .normal, signType: .gitModified
             )]
         )))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
@@ -3086,7 +3110,7 @@ struct CommandDispatcherStagingTests {
         let shiftedSuffix = try #require(insertedSnapshot.windowContents[7]?.rowStore.row(at: 53))
         #expect(shiftedSuffix.text == "row 51")
         #expect(shiftedSuffix.bufLine == 53)
-        #expect(insertedSnapshot.windowGutters[7]?.entries.entry(rowIndex: 53)?.signType == .diagWarning)
+        #expect(insertedSnapshot.windowGutters[7]?.entries.entry(rowIndex: 53)?.signType == .gitModified)
 
         let restoredLine = GUIWindowRowDeltaEntry.full(GUIVisualRow(
             kind: .normal, rowId: 51, bufLine: 50,

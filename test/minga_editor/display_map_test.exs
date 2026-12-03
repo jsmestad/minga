@@ -365,11 +365,11 @@ defmodule MingaEditor.DisplayMapTest do
 
     Enum.reduce(Enum.with_index(expected), viewport, fn {type, rank}, previous ->
       delta = if rank == 0, do: 0, else: 1
-      {page, next, bottom?} = DisplayMap.visual_page(groups, folds, previous, sources, delta)
+      {page, next, bottom?} = DisplayMap.visual_page(groups, folds, previous, sources, delta, 0)
       assert [{0, entry}] = DisplayMap.to_visible_line_map(page)
       assert elem(entry, 0) == type
       assert bottom? == (rank == 6)
-      assert {^page, ^next, ^bottom?} = DisplayMap.visual_page(groups, folds, next, sources, 0)
+      assert {^page, ^next, ^bottom?} = DisplayMap.visual_page(groups, folds, next, sources, 0, 0)
       next
     end)
   end
@@ -392,7 +392,7 @@ defmodule MingaEditor.DisplayMapTest do
       groups =
         folds |> DisplayMap.project(decorations, 1, width) |> DisplayMap.source_window(0, 0, 0)
 
-      DisplayMap.visual_page(groups, folds, viewport, sources, delta)
+      DisplayMap.visual_page(groups, folds, viewport, sources, delta, 0)
     end
 
     assert {%DisplayMap{entries: [{0, {:wrapped, 0}}]}, head, false} =

@@ -115,7 +115,9 @@ version = "2.0.0"
 # protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
 # protocol_version 72 (#4738) retires the tab strip: files open in the focused window, so gui_tab_bar (0x71), its tab_entry structure and the tab actions select_tab (0x01), close_tab (0x02), new_tab (0x08), tab_copy_path (0x3E), tab_reorder (0x48), tab_pin (0x49), tab_unpin (0x4A), tab_move_left (0x4B) and tab_move_right (0x4C) are gone.
 # protocol_version 73 splits the hover footer's Open action into a verb label and its key: gui_hover_action (0x96) appends open_key(string16) after open_label (#4686).
-protocol_version = 73
+# protocol_version 74 (#4700) takes diagnostics out of the gutter: sign types 4 to 7 and 10 are retired, and gui_gutter (0x7B) carries the document's diagnostic overview (sections 0x0A and 0x0B) for the native scrollbar.
+# protocol_version 75 (#4701) adds the quickfix drawer snapshot (0xB5), its action (0x7D) and focus surface 19.
+protocol_version = 75
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1262,6 +1264,14 @@ direction = "beam_to_frontend"
 consumers = ["swift", "go"]
 framing = "len32"
 
+[[opcodes]]
+category = "gui_semantic"
+name = "gui_quickfix_drawer"
+value = 0xB5
+direction = "beam_to_frontend"
+consumers = ["swift", "go"]
+framing = "len32"
+
 # Sub-opcodes inside gui_action (0x07).
 [[gui_actions]]
 name = "toggle_panel"
@@ -1703,6 +1713,11 @@ value = 0x7B
 [[gui_actions]]
 name = "output_drawer_action"
 value = 0x7C
+
+# Payload: offer(u64), kind(u8), row(u32). Kind 0 closes the drawer and 1 visits the row with that id (its index plus one) in the offered list. Row is 0 unless kind is 1.
+[[gui_actions]]
+name = "quickfix_drawer_action"
+value = 0x7D
 
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #
@@ -2155,6 +2170,13 @@ conditional_tail = { guard = "sign_type == 8", fields = [
 ] }
 
 [[structures]]
+name = "gutter_diagnostic_mark"
+fields = [
+  { name = "line", type = "u32" },
+  { name = "severity", type = "u8" },
+]
+
+[[structures]]
 name = "gutter_authored_region"
 fields = [
   { name = "role", type = "u8" },
@@ -2336,6 +2358,13 @@ fields = [
   { name = "message", type = "string32" },
   { name = "location", type = "string16" },
   { name = "producer", type = "string32" },
+]
+
+[[structures]]
+name = "quickfix_drawer_row"
+fields = [
+  { name = "location", type = "string16" },
+  { name = "text", type = "string32" },
 ]
 
 [[structures]]
@@ -2915,6 +2944,27 @@ fields = [
   { name = "message", type = "string16" },
 ]
 
+# The whole document's diagnostics for the scrollbar overview, keyed by the publication revision.
+# retain = 1 keeps the committed marks of the same window and revision and carries no 0x0B section.
+# retain = 0 replaces them with the marks in the following 0x0B chunks: one per source line, strictly ascending,
+# severity 0 error, 1 warning, 2 info, 3 hint. No 0x0A section means the window has no diagnostics.
+[[sections]]
+opcode = "gui_gutter"
+id = 0x0A
+name = "diagnostic_overview"
+fields = [
+  { name = "revision", type = "u64" },
+  { name = "retain", type = "u8" },
+]
+
+[[sections]]
+opcode = "gui_gutter"
+id = 0x0B
+name = "diagnostic_overview_marks"
+layout = "counted_array"
+count_type = "u16"
+element = "gutter_diagnostic_mark"
+
 # gui_window_viewport_delta (0xA1) sections
 
 [[sections]]
@@ -3364,6 +3414,20 @@ fields = [
   { name = "empty", type = "struct", element = "empty_list" },
   { name = "replace_rows", type = "u8" },
   { name = "rows", type = "counted_array", count_type = "u32", element = "diagnostics_drawer_row" },
+]
+
+# Offer zero hides the drawer; otherwise it names the shared quickfix list on screen. For a different offer or a keyframe, replace_rows is 1 and rows are complete; other frames only update focus, selection and the current entry. Rows carry no id: a row's id is its index plus one. Selected id and current id 0 mean none.
+[[command_fields]]
+opcode = "gui_quickfix_drawer"
+fields = [
+  { name = "offer", type = "u64" },
+  { name = "focused", type = "u8" },
+  { name = "selected_id", type = "u32" },
+  { name = "current_id", type = "u32" },
+  { name = "title", type = "string16" },
+  { name = "hints", type = "counted_array", count_type = "u8", element = "tasks_drawer_hint" },
+  { name = "replace_rows", type = "u8" },
+  { name = "rows", type = "counted_array", count_type = "u32", element = "quickfix_drawer_row" },
 ]
 
 # Offer zero hides the drawer. Replacement rows are complete for that filter. An update prunes expired IDs before appending matching rows.

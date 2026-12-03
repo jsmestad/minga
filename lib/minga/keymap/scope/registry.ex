@@ -30,6 +30,7 @@ defmodule Minga.Keymap.Scope.Registry do
     Minga.Keymap.Scope.Picker,
     Minga.Keymap.Scope.Prompt,
     Minga.Keymap.Scope.Queue,
+    Minga.Keymap.Scope.Quickfix,
     Minga.Keymap.Scope.ResultList,
     Minga.Keymap.Scope.SubagentPeek,
     Minga.Keymap.Scope.TaskReview,

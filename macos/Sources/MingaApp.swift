@@ -647,8 +647,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
 #if DEBUG
-        // A driven instance (#4656) records anatomy parts from the first view it builds, so every capture can export them.
-        if driverSocketPath != nil { AnatomyPartRecorder.shared = AnatomyPartRecorder() }
+        if driverSocketPath != nil {
+            // A driven instance (#4656) records anatomy parts from the first view it builds, so every capture can export them.
+            AnatomyPartRecorder.shared = AnatomyPartRecorder()
+            // It never activates and keeps its windows out of sight (#4795), from before AppKit handles the launch event.
+            DriverBackground.begin()
+        }
 #endif
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         desktopAgentNotifications = DesktopAgentNotifications(
@@ -743,12 +747,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Register the bundled Nerd Font for devicon rendering.
         registerBundledFonts()
 
+#if DEBUG
+        // A driven instance stays a background app that never asks for focus (#4795), so the user keeps the keyboard while scripts run.
+        if driverSocketPath == nil {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+        }
+#else
         // Register as a regular GUI app so macOS routes keyboard events to us.
         NSApp.setActivationPolicy(.regular)
-#if DEBUG
-        // A driven instance never asks for focus; the user keeps the keyboard while scripts run.
-        if driverSocketPath == nil { NSApp.activate() }
-#else
         NSApp.activate()
 #endif
         scheduleEditorWindowLaunchFallback()
@@ -1158,6 +1165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .open:
             let openPanel = NSOpenPanel()
+#if DEBUG
+            // A driven Open panel starts in its disposable project, not the login user's Documents folder.
+            if driverSocketPath != nil, let project = ProcessInfo.processInfo.environment["MINGA_DRIVER_PROJECT_DIRECTORY"] {
+                openPanel.directoryURL = URL(fileURLWithPath: project, isDirectory: true)
+            }
+#endif
             openPanel.allowsMultipleSelection = true
             openPanel.canChooseFiles = true
             openPanel.canChooseDirectories = false

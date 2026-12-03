@@ -9,6 +9,7 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Buffer
   alias Minga.Buffer.CursorContext
   alias Minga.Buffer.Document
+  alias Minga.Buffer.RenderSnapshot
   alias Minga.Core.Unicode
   alias Minga.Core.WrapMap
   alias Minga.Editing.Motion.VisualLine
@@ -459,24 +460,33 @@ defmodule MingaEditor.Commands.Movement do
     {cursor_line, cursor_col} = Buffer.cursor(buf)
     total_lines = Buffer.line_count(buf)
 
+    source = Buffer.render_snapshot(buf, 0, 0)
+
     {new_vp, new_cursor} =
       if effective_wrap_enabled?(state, buf) do
-        wrapped_scroll_down_line(state, buf, vp, {cursor_line, cursor_col}, total_lines)
+        wrapped_scroll_down_line(state, buf, vp, {cursor_line, cursor_col}, source)
       else
-        scroll_line(
-          state,
-          vp,
-          {cursor_line, cursor_col},
-          total_lines,
-          &Viewport.scroll_line_down/3
-        )
+        folds = viewport_folds(state)
+        last_row = FoldMap.buffer_to_visible(folds, RenderSnapshot.last_text_line(source))
+
+        scroll_line(state, vp, {cursor_line, cursor_col}, total_lines, fn viewport, row, rows ->
+          last_top = Viewport.last_scroll_top(last_row, rows, Viewport.content_rows(viewport))
+          Viewport.scroll_line_down(viewport, row, last_top)
+        end)
       end
 
     if new_cursor != {cursor_line, cursor_col} do
       Buffer.move_to(buf, new_cursor)
     end
 
-    put_active_viewport(state, new_vp)
+    # As in Vim, the view ⌃e sets stays until the cursor moves, even where the end of the file leaves the cursor
+    # inside the scroll margin, so ⌃e can bring the last line of text to the top.
+    state = put_active_viewport(state, new_vp)
+
+    %{
+      state
+      | workspace: MingaEditor.Session.State.hold_active_view(state.workspace, Buffer.cursor(buf))
+    }
   end
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :scroll_up_line) do
@@ -708,7 +718,8 @@ defmodule MingaEditor.Commands.Movement do
          %{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = state,
          :down
        ) do
-    if Drawers.showing?(shell.drawers, :output) do
+    # `C-w j` returns to an output or quickfix drawer below the windows, as Vim's does to its quickfix window.
+    if Drawers.showing?(shell.drawers, :output) or Drawers.showing?(shell.drawers, :quickfix) do
       runtime =
         Runtime.install_traditional_state(
           state.shell_runtime,
@@ -961,15 +972,29 @@ defmodule MingaEditor.Commands.Movement do
           pid(),
           Viewport.t(),
           {non_neg_integer(), non_neg_integer()},
-          non_neg_integer()
+          RenderSnapshot.t()
         ) :: {Viewport.t(), {non_neg_integer(), non_neg_integer()}}
-  defp wrapped_scroll_down_line(state, buf, vp, cursor, total_lines) do
+  defp wrapped_scroll_down_line(state, buf, vp, cursor, source) do
     vp = Viewport.source_rows(vp)
     content_w = content_width(state)
     oracle = width_oracle(state)
     top_rows = visual_row_count_for_line(buf, vp.top, content_w, oracle)
     current_row = cursor_visual_screen_row(buf, vp, cursor, content_w, oracle)
-    new_vp = Viewport.scroll_visual_row_down(vp, top_rows, total_lines, scroll_margin(buf))
+    last_line = RenderSnapshot.last_text_line(source)
+
+    # The rows of the last lines are measured only once the top reaches the last line of text.
+    last_top =
+      if vp.top >= last_line,
+        do:
+          Viewport.last_visual_top(
+            vp,
+            last_line,
+            source.line_count,
+            &visual_row_count_for_line(buf, &1, content_w, oracle)
+          ),
+        else: {last_line, 0}
+
+    new_vp = Viewport.scroll_visual_row_down(vp, top_rows, last_top, scroll_margin(buf))
 
     opts = wrap_opts(buf, oracle)
 
@@ -1078,8 +1103,8 @@ defmodule MingaEditor.Commands.Movement do
     {cursor_visual_row, _row} = WrapMap.row_at_byte(entry, cursor_col)
     visible = Viewport.content_rows(vp)
 
-    # The target row is in the cursor's line, so it is never past the last visual row (`Viewport.last_scroll_top/1`):
-    # like Neovim, `zt` on the last line brings it to the top.
+    # The target row is in the cursor's line, so it is never past the last visual row: like Neovim, `zt` on the last
+    # line brings it to the top.
     target_offset = wrapped_target_offset(cursor_visual_row, visible, position)
     Viewport.put_top_visual(vp, cursor_line, target_offset, max(Enum.count(entry), 1))
   catch

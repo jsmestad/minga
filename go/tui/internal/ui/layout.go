@@ -64,6 +64,8 @@ func (m Model) computeLayout() uiLayout {
 		drawerID = surfaceIDOutputDrawer
 	} else if _, visible := m.diagnosticsDrawer(); visible {
 		drawerID = surfaceIDDiagnostics
+	} else if _, visible := m.quickfixDrawer(); visible {
+		drawerID = surfaceIDQuickfix
 	} else if _, visible := m.tasksDrawer(); visible {
 		drawerID = surfaceIDTasksDrawer
 	}

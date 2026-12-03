@@ -104,6 +104,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case tasksDrawerAction(rowID: String, action: String)
     /// A visit, dismissal or recovery from the exact Diagnostics offer.
     case diagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64)
+    /// A jump to a row of, or the dismissal of, the exact quickfix list on screen. Row is the row id (its index plus one).
+    case quickfixDrawerAction(offer: UInt64, kind: UInt8, row: UInt32)
     case outputDrawerAction(offer: UInt64, streamInstance: UInt32, intent: Wire.OutputDrawerIntent)
     /// A click on a "needs you" notification: the BEAM opens the tasks drawer on the alert's task.
     case agentNotificationOpen(alert: UUID)

@@ -28,6 +28,8 @@ enum DriverCommand: Equatable, Sendable {
     case waitFrame(timeoutMilliseconds: Int, quietMilliseconds: Int)
     /// Writes `<path>.png` and `<path>.json` for the window as it is now.
     case capture(path: String)
+    /// Reports whether the instance stayed out of the user's way (#4795): whether it is active, which app is frontmost, and where its windows sit.
+    case placement
     /// Quits the instance.
     case quit
 }
@@ -309,6 +311,8 @@ extension DriverCommand {
             let path = try fields.string("path")
             guard path.hasPrefix("/") else { throw DriverParseError.invalid("capture: \"path\" is absolute") }
             return .capture(path: path)
+        case "placement":
+            return .placement
         case "quit":
             return .quit
         default:

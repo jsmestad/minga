@@ -6,13 +6,13 @@ defmodule MingaEditor.ViewportScrollTest do
   describe "scroll_line_down/3" do
     test "scrolls viewport down one line" do
       vp = Viewport.new(10, 80, 0)
-      {new_vp, _cursor} = Viewport.scroll_line_down(vp, 5, 100)
+      {new_vp, _cursor} = Viewport.scroll_line_down(vp, 5, 99)
       assert new_vp.top == 1
     end
 
     test "clamps cursor to viewport with scroll margin when it would go off-screen" do
       vp = Viewport.new(10, 80, 0)
-      {new_vp, clamped} = Viewport.scroll_line_down(vp, 0, 100)
+      {new_vp, clamped} = Viewport.scroll_line_down(vp, 0, 99)
       assert new_vp.top == 1
       # Cursor is pushed to first_visible + effective_margin to respect
       # scroll_margin (vim scrolloff behavior). With 10 visible rows and
@@ -21,18 +21,24 @@ defmodule MingaEditor.ViewportScrollTest do
       assert clamped == 5
     end
 
-    test "scrolls past the end of the file until the last line is the top row, as in Vim" do
+    test "scrolls past the end of the file until the last top is the top row, as in Vim" do
       vp = %{Viewport.new(10, 80, 0) | top: 90}
-      {new_vp, _cursor} = Viewport.scroll_line_down(vp, 95, 100)
+      {new_vp, _cursor} = Viewport.scroll_line_down(vp, 95, 98)
       assert new_vp.top == 91
 
-      {last, _cursor} = Viewport.scroll_line_down(%{vp | top: 99}, 99, 100)
-      assert last.top == 99
+      {last, _cursor} = Viewport.scroll_line_down(%{vp | top: 98}, 98, 98)
+      assert last.top == 98
+    end
+
+    test "a top past the last top stays instead of moving back up" do
+      vp = %{Viewport.new(10, 80, 0) | top: 99}
+      {new_vp, _cursor} = Viewport.scroll_line_down(vp, 99, 98)
+      assert new_vp.top == 99
     end
 
     test "cursor stays in place when still visible" do
       vp = Viewport.new(10, 80, 0)
-      {_new_vp, clamped} = Viewport.scroll_line_down(vp, 5, 100)
+      {_new_vp, clamped} = Viewport.scroll_line_down(vp, 5, 99)
       assert clamped == 5
     end
   end
