@@ -63,6 +63,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
 | `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`, `placement` (see [Out of the way](#out-of-the-way)). A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | By default, saves and returns the window PNG and detailed JSON. Use `format: "summary"` for presented panes, active buffer, viewport sizes, cursor, scroll position, open windows, and focus. A summary creates no capture files or image and omits visible text. `name` applies only to full captures. |
+| `expect` | Checks the current presented state or a named full capture without sending input. Returns `passed`, the actual and expected values, and the evidence for the check. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
 | `activate` | Activates a native file-panel control from `list_targets.nativeTargets`, including navigation controls. Does not send a mouse event. |
 | `select` | Replaces the native Open panel selection without opening anything. Pass one exact file name as `target`, or several exact file names as `targets`. |
@@ -75,6 +76,24 @@ Input tools wait for the editor to handle the input and present the frame before
 CUA mode distinguishes tapping Space from holding it through another keypress. To enter its Windows leader group, pass `{"action":"keyChord","hold":"<Space>","tap":"w"}` as the `action` argument to `act`, then send a separate `key` action with `"keys":"v"` to split the editor to the right. `hold` takes one unmodified key and `tap` takes one different key without Command. Older builds that do not support `keyChord` reject the action without typing either key.
 
 Give the project copy a marker such as `mix.exs` or `.git`; without one, the file tree and the picker have no project to show.
+
+## Use MCP for everyday UI checks
+
+Use `minga-drive` MCP for live exploration, reproduction, and verification. Launch an isolated instance, prefer named targets from `list_targets`, and use `expect` to check what changed. Use a full `capture` when you need visual evidence. Keep `minga-drive run` for repeatable, checked-in regressions and CI.
+
+Call `expect` with the instance ID and the check you need:
+
+- The active buffer: `{"instance":"1","that":"buffer","value":"report.ex"}`
+- No open overlay: `{"instance":"1","that":"windows","value":[]}`
+- The instance remains in the background: `{"instance":"1","that":"staysBehind"}`
+
+For a before-and-after comparison, take a full `capture` named `before`, perform the action, then call:
+
+```json
+{"instance":"1","that":"viewport.cols","op":"<=","baseline":"before","plus":-20}
+```
+
+The default is to check the currently presented frame once, without polling or writing an image. Pass `capture: "before"` to check that named snapshot instead. Capture names are local to the instance. A completed check with `passed: false` is a mismatch, not a failed tool call.
 
 ## Out of the way
 
@@ -170,4 +189,4 @@ Names come from the window's accessibility tree and the anatomy parts the chrome
 
 ## Output
 
-Each instance writes to the server's own `tmp/drive/mcp-<time>-<pid>/instance-<n>/`, whatever checkout it runs (or the folder `--out` names): every capture's PNG and JSON, `transcript.jsonl` with every request and reply, `minga.log`, and the editor's own logs. The profile and project copy are deleted when the instance quits.
+Each server creates a private directory under `tmp/drive/` or the parent directory you give with `--out`. The `output` path returned by `launch` points to that instance's copy of every capture's PNG and JSON, `transcript.jsonl`, `minga.log`, and the editor's own logs. The profile and project copy are deleted when the instance quits.
