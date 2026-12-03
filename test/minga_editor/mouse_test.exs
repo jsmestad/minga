@@ -1001,6 +1001,17 @@ defmodule MingaEditor.MouseTest do
       assert state.workspace.hover_observation.link == {{0, 6}, {0, 11}}
     end
 
+    test "leaving editor text clears the link without hovering another cell" do
+      {state, _buffer} = start_mouse_state("hello world\nfoo bar baz", width: 80)
+      {row, col} = buffer_screen_pos(state, 0, 8)
+      state = mouse(state, row, col, :none, :motion, @super)
+      assert state.workspace.hover_observation.link != nil
+
+      state = MingaEditor.Input.Router.dispatch_mouse(state, -1, -1, :none, 0, :motion, 1)
+      assert state.workspace.hover_observation.link == nil
+      assert state.workspace.hover_observation.cell == nil
+    end
+
     test "releasing the modifier clears the link decoration" do
       {state, _buffer} = start_mouse_state("hello world\nfoo bar baz", width: 80)
       {row, col} = buffer_screen_pos(state, 0, 8)

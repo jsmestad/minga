@@ -21,6 +21,15 @@ struct PresentedTextLayoutTests {
         #expect(layout.hit(at: CGPoint(x: 239, y: 55))?.target.utf16Offset == 9)
     }
 
+    @Test("A hover below the last drawn row does not target that row")
+    func hoverDoesNotSnapToLastRow() {
+        let row = row(text: "symbol")
+        let layout = PresentedTextLayout(panes: [.init(windowID: 2, presentationID: 44, rect: CGRect(x: 40, y: 20, width: 200, height: 40), scrollOffset: .zero, rows: [row])])
+        let x = row.x(at: 2)
+        #expect(layout.hit(at: CGPoint(x: x, y: 25), snapToRow: false)?.target.rowID == row.rowID)
+        #expect(layout.hit(at: CGPoint(x: x, y: 55), snapToRow: false) == nil)
+    }
+
     @Test("a retained continuation hit keeps its identity and UTF-16 offset at its new absolute rank")
     func retainedWrappedContinuationHit() throws {
         let fixture = WrappedScrollFixture()

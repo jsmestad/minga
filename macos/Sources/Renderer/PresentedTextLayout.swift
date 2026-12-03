@@ -105,7 +105,7 @@ final class PresentedTextLayout {
         }
     }
 
-    func hit(at point: CGPoint, capturedWindowID: UInt16? = nil) -> Hit? {
+    func hit(at point: CGPoint, capturedWindowID: UInt16? = nil, snapToRow: Bool = true) -> Hit? {
         let pane: Pane?
         if let capturedWindowID {
             pane = panes.first { $0.windowID == capturedWindowID }
@@ -115,8 +115,9 @@ final class PresentedTextLayout {
         guard let pane, !pane.rows.isEmpty else { return nil }
         let x = min(max(point.x, pane.rect.minX), pane.rect.maxX.nextDown)
         let y = min(max(point.y, pane.rect.minY), pane.rect.maxY.nextDown)
-        let row = pane.row(atY: y)
-            ?? (y < pane.rows[0].rect.minY ? pane.rows[0] : pane.rows[pane.rows.count - 1])
+        guard let row = pane.row(atY: y) ?? (snapToRow ? (y < pane.rows[0].rect.minY ? pane.rows[0] : pane.rows[pane.rows.count - 1]) : nil) else {
+            return nil
+        }
         return Hit(
             target: EditorTextTarget(windowID: pane.windowID, presentationID: pane.presentationID, rowIndex: row.rowIndex, rowID: row.rowID, utf16Offset: row.utf16(at: x)),
             scrollX: point.x < pane.rect.minX ? -1 : (point.x >= pane.rect.maxX ? 1 : 0),

@@ -450,6 +450,8 @@ click_count: u8            1 = single, 2 = double, 3 = triple (clamped)
 
 Total size: 9 bytes.
 
+Unmodified motion with no button and both coordinates set to `-1` clears the Command-hover link without starting a new hover. macOS sends it when the pointer leaves the editor text.
+
 
 **Button values:**
 

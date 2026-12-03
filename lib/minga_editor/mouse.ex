@@ -481,7 +481,7 @@ defmodule MingaEditor.Mouse do
     case focus_and_move_target(state, target, target_position(target)) do
       {:ok, focused, _position} ->
         focused
-        |> clear_cmd_hover_link_for_targeted_gesture()
+        |> clear_cmd_hover_link()
         |> normalize_mode_for_targeted_gesture()
         |> MingaEditor.dispatch_command(:goto_definition)
 
@@ -674,7 +674,7 @@ defmodule MingaEditor.Mouse do
          _target
        )
        when band(mods, @mod_ctrl) != 0,
-       do: clear_cmd_hover_link_for_targeted_gesture(state)
+       do: clear_cmd_hover_link(state)
 
   defp handle_text_motion_modifiers(state, %{mods: mods}, target)
        when band(mods, @mod_ctrl) != 0 do
@@ -682,7 +682,7 @@ defmodule MingaEditor.Mouse do
   end
 
   defp handle_text_motion_modifiers(state, _event, _target),
-    do: clear_cmd_hover_link_for_targeted_gesture(state)
+    do: clear_cmd_hover_link(state)
 
   @spec navigable_link_at_text_target(state(), TextTarget.t()) :: EditorState.cmd_hover_link()
   defp navigable_link_at_text_target(
@@ -1635,8 +1635,9 @@ defmodule MingaEditor.Mouse do
     end
   end
 
-  @spec clear_cmd_hover_link_for_targeted_gesture(state()) :: state()
-  defp clear_cmd_hover_link_for_targeted_gesture(state) do
+  @doc "Clears the go-to-definition preview without starting another hover."
+  @spec clear_cmd_hover_link(state()) :: state()
+  def clear_cmd_hover_link(state) do
     %{
       state
       | workspace: MingaEditor.Session.State.clear_cmd_hover_link(state.workspace)

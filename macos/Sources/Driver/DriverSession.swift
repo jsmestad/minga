@@ -34,11 +34,12 @@ final class DriverSession {
 
     private let editor: EditorNSView
     private let quit: @MainActor () -> Void
+    private let observedPanelDirectory: (NSSavePanel) -> URL?
     private let clock = ContinuousClock()
     /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
     private var hoveredAreas: [NSTrackingArea] = []
     private weak var listedNativePanel: NSSavePanel?
-    private var listedNativeButtons: [DriverNativePanel.Button] = []
+    private var listedNativeControls: [DriverNativePanel.Control] = []
     private var targetReferences: [String: ListedTarget] = [:]
     private static let targetReferencePrefix = "target-ref:"
 
@@ -56,9 +57,10 @@ final class DriverSession {
         }
     }
 
-    init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
+    init(editor: EditorNSView, quit: @escaping @MainActor () -> Void, observedPanelDirectory: @escaping (NSSavePanel) -> URL?) {
         self.editor = editor
         self.quit = quit
+        self.observedPanelDirectory = observedPanelDirectory
     }
 
     private var dispatcher: CommandDispatcher { editor.dispatcher }
@@ -123,12 +125,25 @@ final class DriverSession {
         case .drag(let drag):
             return try await sendDrag(drag)
         case .activate(let target):
-            let window = try requireWindow()
-            guard let panel = listedNativePanel, nativePanel(in: window) === panel,
-                  let button = listedNativeButtons.first(where: { $0.name == target }) else {
-                throw DriverNativePanel.Failure.missing(target)
+            let control = try listedControl(target)
+            let activation = try await Task.detached { try await DriverNativePanel.activate(control) }.value
+            switch activation {
+            case .pressed:
+                break
+            case .changedContents:
+                listedNativeControls.removeAll()
+            case .openedFolder(let directory):
+                listedNativeControls.removeAll()
+                try await confirmNativeDirectory(directory, window: try requireWindow())
             }
-            try await Task.detached { try DriverNativePanel.activate(button) }.value
+            return ["target": target]
+        case .selectNativeFile(let target):
+            let control = try listedControl(target)
+            try await Task.detached { try DriverNativePanel.select(control) }.value
+            return ["target": target]
+        case .setNativeFilename(let target, let filename):
+            let control = try listedControl(target)
+            try await Task.detached { try DriverNativePanel.setFilename(control, filename: filename) }.value
             return ["target": target]
         case .targets(let all):
             let window = try requireWindow()
@@ -156,21 +171,23 @@ final class DriverSession {
             let overlays = DriverCapture.windows(scan.tree.layers, editor: window)
             if !overlays.isEmpty { reply["windows"] = overlays }
             listedNativePanel = nil
-            listedNativeButtons.removeAll()
+            listedNativeControls.removeAll()
             if let panel = nativePanel(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
                 let editorFrame = axFrame(window.frame, screenTop: screenTop)
                 let panelFrame = axFrame(panel.frame, screenTop: screenTop)
+                let isOpen = panel is NSOpenPanel
                 do {
-                    let buttons = try await Task.detached {
-                        try DriverNativePanel.buttons(editorFrame: editorFrame, panelFrame: panelFrame)
+                    let native = try await Task.detached {
+                        try DriverNativePanel.controls(editorFrame: editorFrame, panelFrame: panelFrame, isOpen: isOpen)
                     }.value
                     if nativePanel(in: window) === panel {
                         listedNativePanel = panel
-                        listedNativeButtons = buttons
-                        reply["nativeTargets"] = buttons.map { button in
-                            let rect = button.screenFrame
+                        listedNativeControls = native.controls
+                        reply["nativeWarning"] = native.fileWarning
+                        reply["nativeTargets"] = native.controls.map { control in
+                            let rect = control.screenFrame
                             let frame = [rect.minX - window.frame.minX, rect.minY + window.frame.maxY - screenTop, rect.width, rect.height]
-                            return ["name": button.name, "label": button.title, "role": "button", "surface": "sheet", "frame": frame, "action": "activate"] as [String: Any]
+                            return ["name": control.name, "label": control.title, "role": control.role, "surface": "sheet", "frame": frame, "action": control.action] as [String: Any]
                         }
                     }
                 } catch {
@@ -415,6 +432,26 @@ final class DriverSession {
 
     private func nativePanel(in window: NSWindow) -> NSSavePanel? {
         DriverWindows.layers(of: window).first?.window as? NSSavePanel
+    }
+
+    private func listedControl(_ target: String) throws -> DriverNativePanel.Control {
+        let window = try requireWindow()
+        guard let panel = listedNativePanel, nativePanel(in: window) === panel,
+              let control = listedNativeControls.first(where: { $0.name == target }) else {
+            throw DriverNativePanel.Failure.missing(target)
+        }
+        return control
+    }
+
+    private func confirmNativeDirectory(_ target: URL, window: NSWindow) async throws {
+        let expectedPath = target.resolvingSymlinksInPath().path
+        let deadline = clock.now + .seconds(2)
+        while let panel = listedNativePanel, nativePanel(in: window) === panel {
+            if observedPanelDirectory(panel)?.resolvingSymlinksInPath().path == expectedPath { return }
+            guard clock.now < deadline else { break }
+            try await clock.sleep(for: .milliseconds(30))
+        }
+        throw Failure.timeout("The native panel did not confirm opening \(target.lastPathComponent). Refresh list_targets before continuing.")
     }
 
     private func axFrame(_ frame: CGRect, screenTop: CGFloat) -> CGRect {

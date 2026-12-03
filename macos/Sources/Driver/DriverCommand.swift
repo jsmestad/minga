@@ -24,6 +24,8 @@ enum DriverCommand: Equatable, Sendable {
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
     case targets(all: Bool)
     case activate(target: String)
+    case selectNativeFile(target: String)
+    case setNativeFilename(target: String, filename: String)
     /// Sets the window's content size in points.
     case resize(width: Double, height: Double)
     /// Waits until the BEAM has drained this instance's input and the last committed frame is on screen.
@@ -310,6 +312,17 @@ extension DriverCommand {
                 throw DriverParseError.invalid("activate: give a native target name from list_targets")
             }
             return .activate(target: target)
+        case "select":
+            return .selectNativeFile(target: try fields.string("target"))
+        case "set_filename":
+            let target = try fields.string("target")
+            let filename = try fields.string("filename")
+            guard !filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  filename != ".", filename != "..",
+                  !filename.utf8.contains(0x2F), !filename.utf8.contains(0) else {
+                throw DriverParseError.invalid("set_filename: give a file name without a directory")
+            }
+            return .setNativeFilename(target: target, filename: filename)
         case "resize":
             let width = try fields.double("width")
             let height = try fields.double("height")

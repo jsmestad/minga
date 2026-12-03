@@ -1,5 +1,5 @@
 # File Open is a native sheet. The driver lists it as a window over the editor, covers the editor's targets while it is open, and captures it in place.
-# A driven instance never becomes the active app (#4795), and macOS's file panel takes no clicks or keys and exposes no controls to an app that is not active, so the script cannot press Cancel; the runner quits the instance with the sheet open.
+# This fixture leaves the sheet open for discovery. The MCP server exposes controls from the open panel when the launcher has macOS Accessibility permission.
 {"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/report.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/report.ex", "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
 {"action": "key", "keys": "<D-o>"}
 {"action": "waitFrame", "quietMs": 500}

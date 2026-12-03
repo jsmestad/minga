@@ -116,6 +116,8 @@ final class EditorNSView: MTKView {
     /// Whether the BEAM currently reports a navigable go-to-definition symbol
     /// under the pointer (Cmd+hover, #2630). Drives the pointing-hand cursor.
     private var linkCursorActive = false
+    private var sentCommandHover = false
+    private static let commandHoverModifier = KeyPressIdentity.modifierBits(from: .command)
 
     /// Last observed Command-key state, so `flagsChanged` only re-sends a motion
     /// event when Cmd is pressed or released (not for other modifier changes).
@@ -1981,7 +1983,10 @@ final class EditorNSView: MTKView {
     /// (#2630). Driven by the BEAM's `set_link_cursor` command via the dispatcher.
     /// Uses the same guarded push/pop discipline as the split-divider cursor.
     func setLinkCursorActive(_ active: Bool) {
-        if active, let point = lastPointerPoint, fileLabel(at: point) != nil { return }
+        if active {
+            guard sentCommandHover else { return }
+            if let point = lastPointerPoint, fileLabel(at: point) != nil { return }
+        }
         guard linkCursorActive != active else { return }
         linkCursorActive = active
         if active {
@@ -1989,6 +1994,16 @@ final class EditorNSView: MTKView {
         } else {
             NSCursor.pop()
         }
+    }
+
+    private func clearCommandHoverOnLeave() {
+        guard sentCommandHover || linkCursorActive else { return }
+        sentCommandHover = false
+        lastTextHover = nil
+        lastMoveRow = -1
+        // Pop the hand before another native surface takes ownership of the cursor.
+        setLinkCursorActive(false)
+        encoder.send(.mouse(row: -1, column: -1, button: MOUSE_BUTTON_NONE, modifiers: 0, eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     // MARK: - Space leader helpers
@@ -2047,9 +2062,12 @@ final class EditorNSView: MTKView {
 
     private func sendPresentedText(at point: CGPoint, button: UInt8, modifiers: UInt8, eventType: UInt8, clickCount: UInt8) -> Bool {
         let capturedWindow = textGestureWindows[button]
-        let hit = dispatcher.visibleEditorPresentation?.textLayout?.hit(at: point, capturedWindowID: capturedWindow)
+        let layout = dispatcher.visibleEditorPresentation?.textLayout
+        let commandHover = eventType == MOUSE_MOTION && modifiers & Self.commandHoverModifier != 0
+        let hit = layout?.hit(at: point, capturedWindowID: capturedWindow, snapToRow: !commandHover)
         if eventType == MOUSE_RELEASE { textGestureWindows.removeValue(forKey: button) }
         guard let hit else {
+            if eventType == MOUSE_MOTION, layout != nil { clearCommandHoverOnLeave() }
             guard let capturedWindow else {
                 return agentChatVisible || editorPresentation?.textLayout?.promptTransform != nil
             }
@@ -2064,6 +2082,7 @@ final class EditorNSView: MTKView {
             guard lastTextHover != hit.target || lastTextHoverModifiers != modifiers else { return true }
             lastTextHover = hit.target
             lastTextHoverModifiers = modifiers
+            sentCommandHover = modifiers & Self.commandHoverModifier != 0
         }
         let row = eventType == MOUSE_MOTION ? Int16(clamping: Int(point.y / effectiveCellHeight)) : 0
         let col = eventType == MOUSE_MOTION ? cellColumn(at: point, row: row) : 0
@@ -2319,6 +2338,7 @@ final class EditorNSView: MTKView {
         guard !inLiveResize else { return }
         if dispatcher.guiState.hoverPopupState.capturesPointer(at: event.locationInWindow, window: window) {
             // An AppKit tracking area still receives motion under a SwiftUI overlay.
+            clearCommandHoverOnLeave()
             lastTextHover = nil
             lastPointerPoint = nil
             return
@@ -2326,30 +2346,40 @@ final class EditorNSView: MTKView {
         let point = convert(event.locationInWindow, from: nil)
         lastPointerPoint = point
         if fileLabel(at: point) != nil {
+            clearCommandHoverOnLeave()
             clearFileLabelPointerState()
             return
         }
         if editorPresentation?.textLayout?.promptTransform == nil {
             let divider = dividerHitState(at: point)
             let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
+            let pointerOnChrome = divider != .none || capsule != nil
+            if pointerOnChrome { clearCommandHoverOnLeave() }
             // Cursors are a stack: pop the hand before the divider pushes its cursor, and push it only after the divider popped.
             if capsule == nil { setFoldCapsuleHover(nil) }
             setDividerCursorState(divider)
             if capsule != nil { setFoldCapsuleHover(capsule) }
             updateGutterHover(at: point)
+            if pointerOnChrome { return }
         }
         let (row, col) = cellPosition(from: event)
         if sendPresentedText(event: event, button: MOUSE_BUTTON_NONE, eventType: MOUSE_MOTION, clickCount: 1) { return }
         lastTextHover = nil
-        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        var modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        if dispatcher.visibleEditorPresentation?.textLayout != nil {
+            // The native text hit test missed. A fallback event can still hover chrome, but must not preview a symbol behind it.
+            modifiers &= ~Self.commandHoverModifier
+        }
         guard row != lastMoveRow || col != lastMoveCol || modifiers != lastMoveModifiers else { return }
         lastMoveRow = row
         lastMoveCol = col
         lastMoveModifiers = modifiers
+        sentCommandHover = modifiers & Self.commandHoverModifier != 0
         encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: modifiers, eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     override func mouseExited(with event: NSEvent) {
+        clearCommandHoverOnLeave()
         lastPointerPoint = nil
         if dividerDragState == .none {
             setDividerCursorState(.none)
