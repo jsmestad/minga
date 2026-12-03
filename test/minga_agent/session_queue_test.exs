@@ -631,8 +631,9 @@ defmodule MingaAgent.SessionQueueTest do
       assert {oldest.identity, oldest.preview} == {{1, 1}, "one"}
     end
 
-    @tag :tmp_dir
-    test "removing a ninth input reports the permanently lost removal", %{tmp_dir: dir} do
+    test "removing a ninth input reports the permanently lost removal" do
+      dir = Minga.Test.TempDir.create!()
+
       session =
         start_test_session(
           provider: SessionSlowMockProvider,

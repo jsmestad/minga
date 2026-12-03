@@ -12,7 +12,7 @@ defmodule Minga.Storyboard.SessionParserTest do
 
   test "a session starts with the parser's highlights applied" do
     session = Registry.drive("edit.plain")
-    assert Session.highlight_span_count(session) > 0
+    assert Session.highlighted?(session)
     Session.stop(session)
   end
 

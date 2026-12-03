@@ -82,7 +82,8 @@ defmodule Minga.Buffer.AutoSaveTest do
         assert {:ok, @delay_ms} = BufferProcess.set_option(pid, :auto_save_delay_ms, @delay_ms)
 
         assert :ok = BufferProcess.insert_text(pid, "!")
-        refute_buffer_saved(path)
+        assert %{auto_save_timer: nil} = :sys.get_state(pid)
+        refute_received {:minga_event, :buffer_saved, %Events.BufferEvent{path: ^path}}
         assert File.read!(path) == "original"
         assert BufferProcess.dirty?(pid)
       end

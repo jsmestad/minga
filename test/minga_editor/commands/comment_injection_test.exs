@@ -5,9 +5,10 @@ defmodule MingaEditor.Commands.CommentInjectionTest do
   The buffer keeps the injection ranges of its last parse and reads the toggled line through the edits made since, so a toggle right after an edit that moved an embedded block uses the block's language, before the next parse of the edited text lands. The parser is the suite's shared storyboard parser, which `test/test_helper.exs` starts once before any async test.
   """
 
-  use Minga.Test.EditorCase, async: true
+  use Minga.Test.EditorCase, async: true, rendering: :disabled
 
   alias Minga.Buffer
+  alias Minga.Test.TempDir
 
   # The shared parser runs priv/minga-parser; test/test_helper.exs excludes this tag when the binary is missing.
   @moduletag :parser_binary
@@ -64,9 +65,11 @@ defmodule MingaEditor.Commands.CommentInjectionTest do
         message: "the parse never reported the #{language} region"
       )
 
-      # The typed line moves the block down one line and past the end of every region of the text the parse read, so
-      # an unmoved region would name another language. The toggle follows in the same burst, ahead of a new parse.
-      send_keys_sync(ctx, "ggO#{String.duplicate("t", 200)}<Esc>#{line + 2}Ggcc")
+      # A long inserted line moves the block past the old parse's injection ranges.
+      # Paste its contents in one edit and toggle before the parse of the new text.
+      send_keys_async(ctx, "ggO")
+      send(ctx.editor, {:minga_input, {:paste_event, String.duplicate("t", 200)}})
+      send_keys_async(ctx, "<Esc>#{line + 2}Ggcc")
 
       toggled = ctx |> buffer_content() |> String.split("\n") |> Enum.at(line + 1)
       expected = String.split(tag.text, "\n") |> Enum.at(line)
@@ -78,14 +81,7 @@ defmodule MingaEditor.Commands.CommentInjectionTest do
   end
 
   defp open_file(name, content) do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "minga_comment_injection_#{System.unique_integer([:positive])}"
-      )
-
-    File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    dir = TempDir.create!()
     path = Path.join(dir, name)
     File.write!(path, content)
 

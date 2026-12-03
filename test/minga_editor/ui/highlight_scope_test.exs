@@ -20,9 +20,19 @@ defmodule MingaEditor.UI.HighlightScopeTest do
   defp scope_in(hl, text, byte, read_text?),
     do: Highlight.scope_at(hl, position(text, byte), if(read_text?, do: line_text(text)))
 
-  defp line_text(text) do
+  defp line_text(text), do: text |> String.split("\n") |> List.to_tuple() |> line_reader()
+
+  defp line_reader(lines), do: fn line -> if line < tuple_size(lines), do: elem(lines, line) end
+
+  defp each_position(text, check) do
     lines = text |> String.split("\n") |> List.to_tuple()
-    fn line -> if line < tuple_size(lines), do: elem(lines, line) end
+    read = line_reader(lines)
+
+    Enum.reduce(0..(tuple_size(lines) - 1), 0, fn line, offset ->
+      size = byte_size(elem(lines, line))
+      Enum.each(0..size, fn col -> check.(offset + col, {line, col}, read) end)
+      offset + size + 1
+    end)
   end
 
   defp position(text, byte) do
@@ -231,10 +241,11 @@ defmodule MingaEditor.UI.HighlightScopeTest do
     check all({text, spans} <- case_gen(), max_runs: 1000) do
       hl = highlight(text, spans)
 
-      for byte <- 0..byte_size(text)//1 do
-        assert scope_in(hl, text, byte, true) == Oracle.scope_at(spans, names, byte, text)
-        assert scope_in(hl, text, byte, false) == Oracle.scope_at(spans, names, byte, nil)
-      end
+      each_position(text, fn byte, position, read ->
+        winner = Oracle.winner(spans, names, byte)
+        assert Highlight.scope_at(hl, position, read) == Oracle.classify_span(winner, names, text)
+        assert Highlight.scope_at(hl, position, nil) == Oracle.classify_span(winner, names, nil)
+      end)
     end
   end
 
@@ -270,17 +281,19 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       delta = EditDelta.deletion(from, to, {line, col}, {last, last_col})
       hl = text |> highlight(spans) |> Highlight.apply_buffer_change(delta, 1)
 
-      for byte <- 0..byte_size(new_text)//1, byte != from do
-        old_byte = if byte < from, do: byte, else: byte + (to - from)
-        winner = Oracle.winner(spans, names, old_byte)
-        by_name = Oracle.classify_span(winner, names, nil)
-        actual = scope_in(hl, new_text, byte, true)
+      each_position(new_text, fn byte, position, read ->
+        if byte != from do
+          old_byte = if byte < from, do: byte, else: byte + (to - from)
+          winner = Oracle.winner(spans, names, old_byte)
+          by_name = Oracle.classify_span(winner, names, nil)
+          actual = Highlight.scope_at(hl, position, read)
 
-        # The winning record is the line's own, so its capture decides; only a comment's start text may differ.
-        if by_name == :comment and elem(names, winner.capture_id) == "comment",
-          do: assert(actual in [:comment, :code]),
-          else: assert(actual == by_name, inspect({byte, old_byte}))
-      end
+          # The winning record is the line's own, so its capture decides; only a comment's start text may differ.
+          if by_name == :comment and elem(names, winner.capture_id) == "comment",
+            do: assert(actual in [:comment, :code]),
+            else: assert(actual == by_name, inspect({byte, old_byte}))
+        end
+      end)
     end
   end
 end

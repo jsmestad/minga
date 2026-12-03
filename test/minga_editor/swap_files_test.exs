@@ -12,14 +12,15 @@ defmodule MingaEditor.SwapFilesTest do
   alias Minga.Session.Snapshot
   alias Minga.Session.Swap
   alias Minga.Session.Swap.Recovery
+  alias Minga.Test.TempDir
 
-  @moduletag :tmp_dir
   @moduletag capture_log: true
 
   # No process has this id, so a swap written under it belongs to an editor that is gone.
   @dead_editor 99_999_999
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = TempDir.create!()
     root = Path.join(dir, "project")
     other = Path.join(dir, "other_project")
 
@@ -47,11 +48,11 @@ defmodule MingaEditor.SwapFilesTest do
     test "a file opened in the editor writes a swap file after its debounce, and saving removes it",
          ctx do
       editor = start_editor("", swap_dir: ctx.swap_dir)
-      send_ex_sync(editor, "e #{ctx.files.a}")
+      open_file(editor, ctx.files.a)
       buffer = active_buffer(editor)
       assert Buffer.file_path(buffer) == ctx.files.a
 
-      send_keys_sync(editor, "iunsaved <Esc>")
+      send_keys_async(editor, "iunsaved <Esc>")
       write_swap_after_debounce(buffer)
 
       swap_path = Swap.swap_path(ctx.files.a, swap_dir: ctx.swap_dir)
@@ -67,14 +68,14 @@ defmodule MingaEditor.SwapFilesTest do
     test "a new buffer that gets a file name with :w is covered from then on", ctx do
       named = Path.join(ctx.root, "lib/named_later.ex")
       editor = start_editor("", swap_dir: ctx.swap_dir)
-      send_ex_sync(editor, "new")
-      send_keys_sync(editor, "ifirst<Esc>")
-      send_ex_sync(editor, "w #{named}")
+      send_keys_async(editor, ":new<CR>ifirst<Esc>")
+      paste_ex(editor, "w #{named}")
       buffer = active_buffer(editor)
+      on_exit(fn -> stop_buffer(buffer) end)
       assert Buffer.file_path(buffer) == named
       assert File.read!(named) == "first"
 
-      send_keys_sync(editor, "aunsaved<Esc>")
+      send_keys_async(editor, "aunsaved<Esc>")
       write_swap_after_debounce(buffer)
 
       assert {:ok, _meta, "firstunsaved"} =
@@ -97,9 +98,9 @@ defmodule MingaEditor.SwapFilesTest do
   describe "quitting" do
     test "discarding changes leaves no swap file for the next start", ctx do
       editor = start_editor("", swap_dir: ctx.swap_dir)
-      send_ex_sync(editor, "e #{ctx.files.a}")
+      open_file(editor, ctx.files.a)
       buffer = active_buffer(editor)
-      send_keys_sync(editor, "idiscarded <Esc>")
+      send_keys_async(editor, "idiscarded <Esc>")
       write_swap_after_debounce(buffer)
       assert swap_files(ctx.swap_dir) != []
 
@@ -117,11 +118,9 @@ defmodule MingaEditor.SwapFilesTest do
 
     test "quitting within the debounce of the last edit also leaves nothing", ctx do
       editor = start_editor("", swap_dir: ctx.swap_dir)
-      send_ex_sync(editor, "e #{ctx.files.a}")
+      open_file(editor, ctx.files.a)
       buffer = active_buffer(editor)
-      send_keys_sync(editor, "idiscarded <Esc>")
-
-      send_ex_sync(editor, "qa!")
+      send_keys_async(editor, "idiscarded <Esc>:qa!<CR>")
       assert_receive {:shutdown, 0}, 2_000
 
       # The debounce timer of the last edit fires while the VM stops.
@@ -131,9 +130,9 @@ defmodule MingaEditor.SwapFilesTest do
 
     test ":cq gives the changes up as well", ctx do
       editor = start_editor("", swap_dir: ctx.swap_dir)
-      send_ex_sync(editor, "e #{ctx.files.a}")
+      open_file(editor, ctx.files.a)
       buffer = active_buffer(editor)
-      send_keys_sync(editor, "idiscarded <Esc>")
+      send_keys_async(editor, "idiscarded <Esc>")
       write_swap_after_debounce(buffer)
 
       send_ex_sync(editor, "cq")
@@ -273,6 +272,19 @@ defmodule MingaEditor.SwapFilesTest do
     end
   end
 
+  defp open_file(ctx, path) do
+    paste_ex(ctx, "e #{path}")
+    on_exit(fn -> stop_buffer_for(path) end)
+  end
+
+  # Paths are fixture data, not keybindings. Paste them as one input instead of
+  # having the command line recompute path completion for every prefix.
+  defp paste_ex(ctx, command) do
+    send_keys_async(ctx, ":")
+    send(ctx.editor, {:minga_input, {:paste_event, command}})
+    send_keys_async(ctx, "<CR>")
+  end
+
   defp open_project(ctx) do
     editor =
       start_editor("",
@@ -316,7 +328,6 @@ defmodule MingaEditor.SwapFilesTest do
   # Fires the debounce timer by hand, then waits for the write worker and its publication.
   defp write_swap_after_debounce(buffer) do
     send(buffer, :write_swap)
-    :sys.get_state(buffer)
 
     case :sys.get_state(buffer).swap.active do
       {_snapshot, worker, _monitor} ->

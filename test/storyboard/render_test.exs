@@ -45,7 +45,7 @@ defmodule Minga.Storyboard.RenderTest do
           try do
             grid = Session.screen_text(session)
 
-            assert Session.highlight_span_count(session) > 0 or
+            assert Session.highlighted?(session) or
                      not Session.highlight_expected?(session),
                    "#{@id} renders without syntax highlighting for a supported file type"
 
@@ -208,7 +208,7 @@ defmodule Minga.Storyboard.RenderTest do
     end
   end
 
-  # These grids only observe the settled minibuffer result. Paste the complete command or query
+  # These grids only observe the settled prompt result. Paste the complete command or query
   # rather than rendering every partial input. Registry checks and transcript drives still type it.
   @spec press_grid_reach(Session.t(), String.t()) :: Session.t()
   defp press_grid_reach(session, "1 : checkhealth SPC terminal ↩"),
@@ -216,6 +216,9 @@ defmodule Minga.Storyboard.RenderTest do
 
   defp press_grid_reach(session, "1 /limit_lable ↩"),
     do: paste_grid_prompt(session, "1 /", "limit_lable")
+
+  defp press_grid_reach(session, "1 SPC s p limit_lable ↩"),
+    do: paste_grid_prompt(session, "1 SPC s p", "limit_lable")
 
   defp press_grid_reach(
          session,
@@ -234,9 +237,10 @@ defmodule Minga.Storyboard.RenderTest do
 
   @spec paste_grid_input(Session.t(), String.t(), String.t(), String.t()) :: Session.t()
   defp paste_grid_input(session, opener, text, suffix) do
-    session = Session.press(session, opener)
-    send(session.ctx.editor, {:minga_input, {:paste_event, text}})
-    Session.press(session, suffix)
+    session
+    |> Session.press(opener)
+    |> Session.paste(text)
+    |> Session.press(suffix)
   end
 
   # The rows that differ, so a failure on CI says what changed rather than only that something did.

@@ -10,14 +10,15 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
   use Minga.Test.EditorCase, async: true
 
   alias Minga.Config.Options
+  alias Minga.Test.TempDir
   alias MingaAgent.Credentials
   alias MingaAgent.ModelCatalog
   alias MingaAgent.Session
   alias MingaAgent.Test.ModelSelectionFixture
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Shell.Runtime
+  alias MingaEditor.State.TabBar
 
-  @moduletag :tmp_dir
   @uncounted_rule "A rule nobody has counted"
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
   @ctrl 0x02
@@ -29,7 +30,8 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     :ok
   end
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = TempDir.create!()
     root = Path.join(dir, "project")
     File.mkdir_p!(Path.join(root, ".git"))
     File.write!(Path.join(root, "AGENTS.md"), "A first rule.\n")
@@ -235,6 +237,14 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     eventually(ctx, "expected the refusal to be shown", fn _state ->
       minibuffer(ctx) =~ "did not finish counting"
     end)
+
+    # Drive the armed autosave while the Session still holds its reply.
+    state = editor_state(ctx)
+
+    if token = state.workspace.agent_ui.draft_save.timer do
+      owner = TabBar.active_workspace_id(Runtime.state(state.shell_runtime).tab_bar)
+      send(ctx.editor, {:composer_draft_due, owner, token})
+    end
 
     eventually(ctx, "expected the kept draft to be saving", fn state ->
       match?(%{request: {:saving, _, _, _, _}}, state.workspace.agent_ui.draft_save)

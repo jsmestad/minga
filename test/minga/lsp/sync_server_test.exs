@@ -336,6 +336,7 @@ defmodule Minga.LSP.SyncServerTest do
       :ok = BufferProcess.insert_text(buf, "ß")
       first_revision = BufferProcess.version(buf)
       assert BufferProcess.content(buf) == "😀éß!\nz"
+      flush_buffer(sync, buf)
 
       assert_receive {:client_cast, ^utf8,
                       {:did_change_incremental, uri, [{_, {0, 6, 0, 6, "ß"}}], ^buf,
@@ -357,6 +358,7 @@ defmodule Minga.LSP.SyncServerTest do
       :ok = BufferProcess.insert_text(buf, "日本")
       second_revision = BufferProcess.version(buf)
       assert second_revision > first_revision
+      flush_buffer(sync, buf)
 
       assert_receive {:client_cast, ^utf8,
                       {:did_change_incremental, ^uri, [{_, {1, 0, 1, 0, "日本"}}], ^buf,
@@ -430,17 +432,28 @@ defmodule Minga.LSP.SyncServerTest do
       SyncServer.put_clients(buf, [full, incremental], sync.table)
       delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
 
-      Events.broadcast(
-        :buffer_changed,
-        changed_event(buf, delta, EditSource.user(), 1),
-        sync.events
-      )
+      server = Process.whereis(sync.name)
+      1 = :erlang.trace(server, true, [:send])
+      :ok = :sys.suspend(server)
 
-      sync_server(sync)
-      :ok = stop_supervised!(:closing_buffer)
+      try do
+        Events.broadcast(
+          :buffer_changed,
+          changed_event(buf, delta, EditSource.user(), 1),
+          sync.events
+        )
 
-      refute_receive {:client_cast, _client, _message}, 400
-      refute Map.has_key?(:sys.get_state(sync.name).pending_changes, buf)
+        :ok = stop_supervised!(:closing_buffer)
+        send(server, {:flush_did_change, buf})
+      after
+        :ok = :sys.resume(server)
+      end
+
+      refute Map.has_key?(:sys.get_state(server).pending_changes, buf)
+      ref = :erlang.trace_delivered(server)
+      assert_receive {:trace_delivered, ^server, ^ref}
+      refute_received {:trace, ^server, :send, {:"$gen_cast", _message}, ^full}
+      refute_received {:trace, ^server, :send, {:"$gen_cast", _message}, ^incremental}
     end
   end
 
@@ -563,14 +576,19 @@ defmodule Minga.LSP.SyncServerTest do
 
   # Flushes the buffer's pending changes and returns the text the client holds after applying what it was sent.
   defp flush_to_client(sync, buf, client) do
-    # The buffer publishes its changes after it replies, so wait for it and then for the sync server.
-    :sys.get_state(buf)
-    :sys.get_state(sync.name)
-    send(sync.name, {:flush_did_change, buf})
+    flush_buffer(sync, buf)
 
     # One flush sends this client one change, which the client process applies and reports here.
     assert_receive {:client_text, ^client, _uri, text}, 1_000
     text
+  end
+
+  @spec flush_buffer(map(), pid()) :: term()
+  defp flush_buffer(sync, buf) do
+    # The buffer publishes its changes after it replies, so wait for it and then for the sync server.
+    :sys.get_state(buf)
+    :sys.get_state(sync.name)
+    send(sync.name, {:flush_did_change, buf})
   end
 
   # Columns are bytes: the test client negotiates UTF-8 positions.

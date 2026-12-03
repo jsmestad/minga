@@ -124,6 +124,8 @@ defmodule Minga.Test.Storyboard.Session do
   `:open` (default false) opens the start file with `1` and waits for its syntax before the first key, for key paths that need the parser's folds or text objects on their first key.
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
+
+  `:paste_draft?` is for text-grid checks only: paste the fixture composer's draft instead of sending one key per character.
   """
   @spec start(keyword()) :: t()
   def start(opts \\ []) do
@@ -171,7 +173,7 @@ defmodule Minga.Test.Storyboard.Session do
 
     ctx =
       EditorCase.start_editor(
-        content || File.read!(file),
+        if(initial_file?, do: content || File.read!(file), else: ""),
         editor_opts ++
           Keyword.take(opts, [:capabilities, :agent_provider_module]) ++
           option_opts ++ project_opts
@@ -193,7 +195,15 @@ defmodule Minga.Test.Storyboard.Session do
 
     seed_tasks(ctx, Keyword.get(opts, :tasks, []))
     install_git_status(ctx, root, Keyword.get(opts, :git_status))
-    peek_parent = start_conversation(ctx, parser, file, Keyword.get(opts, :conversation))
+
+    peek_parent =
+      start_conversation(
+        ctx,
+        parser,
+        file,
+        Keyword.get(opts, :conversation),
+        Keyword.get(opts, :paste_draft?, false)
+      )
 
     session = %__MODULE__{
       ctx: ctx,
@@ -489,11 +499,12 @@ defmodule Minga.Test.Storyboard.Session do
           EditorCase.editor_ctx(),
           GenServer.server() | nil,
           Path.t(),
-          conversation() | nil
+          conversation() | nil,
+          boolean()
         ) :: {GenServer.server(), MingaAgent.SessionManager.foreground_identity()} | nil
-  defp start_conversation(_ctx, _parser, _file, nil), do: nil
+  defp start_conversation(_ctx, _parser, _file, nil, _paste_draft?), do: nil
 
-  defp start_conversation(ctx, parser, file, conversation) do
+  defp start_conversation(ctx, parser, file, conversation, paste_draft?) do
     conversation =
       Keyword.validate!(conversation,
         messages: [],
@@ -546,7 +557,7 @@ defmodule Minga.Test.Storyboard.Session do
 
     if conversation[:open?] do
       await_queue_contents!(ctx, conversation[:queue])
-      if conversation[:draft] != "", do: EditorCase.send_keys_sync(ctx, conversation[:draft])
+      seed_conversation_draft(ctx, conversation[:draft], paste_draft?)
     else
       EditorCase.send_keys_sync(ctx, "<Esc><Esc><SPC>av")
 
@@ -557,6 +568,15 @@ defmodule Minga.Test.Storyboard.Session do
     end
 
     peek_parent
+  end
+
+  @spec seed_conversation_draft(EditorCase.editor_ctx(), String.t(), boolean()) :: :ok
+  defp seed_conversation_draft(_ctx, "", _paste_draft?), do: :ok
+  defp seed_conversation_draft(ctx, draft, true), do: send_paste(ctx, draft)
+
+  defp seed_conversation_draft(ctx, draft, false) do
+    EditorCase.send_keys_sync(ctx, draft)
+    :ok
   end
 
   @spec seed_conversation_review(
@@ -1104,6 +1124,19 @@ defmodule Minga.Test.Storyboard.Session do
     session
   end
 
+  @doc "Pastes setup text through the frontend input path without adding keys to a grid-only drive."
+  @spec paste(t(), String.t()) :: t()
+  def paste(%__MODULE__{ctx: ctx} = session, text) do
+    :ok = send_paste(ctx, text)
+    session
+  end
+
+  @spec send_paste(EditorCase.editor_ctx(), String.t()) :: :ok
+  defp send_paste(%{editor: editor}, text) do
+    send(editor, {:minga_input, {:paste_event, text}})
+    :ok
+  end
+
   @spec await_action!(EditorCase.editor_ctx()) :: map()
   defp await_action!(ctx) do
     EditorCase.wait_until(
@@ -1412,40 +1445,14 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   @doc """
-  The most tree-sitter highlight spans any open buffer carries now. Zero without a parser.
-
-  It reads every buffer, not only the active one, so a scenario whose focus is elsewhere (the composer, a picker) still proves the file beside it shows real colours.
+  Whether any open buffer has tree-sitter spans. This includes the file beside a focused composer or picker.
   """
-  @spec highlight_span_count(t()) :: non_neg_integer()
-  def highlight_span_count(%__MODULE__{ctx: ctx}) do
+  @spec highlighted?(t()) :: boolean()
+  def highlighted?(%__MODULE__{ctx: ctx}) do
     state = EditorCase.editor_state(ctx)
 
-    state.parser.highlighting.highlights
-    |> Map.values()
-    |> Enum.map(&syntax_span_count/1)
-    |> Enum.max(fn -> 0 end)
-  end
-
-  # Every span has exactly one record that is not continued from the line above.
-  @spec syntax_span_count(MingaEditor.UI.Highlight.t()) :: non_neg_integer()
-  defp syntax_span_count(%MingaEditor.UI.Highlight{} = highlight) do
-    highlight
-    |> MingaEditor.UI.Highlight.syntax()
-    |> Syntax.line_store()
-    |> span_count()
-  end
-
-  @spec span_count(Minga.Language.Highlight.LineSpans.t() | nil) :: non_neg_integer()
-  defp span_count(nil), do: 0
-
-  defp span_count(store) do
-    store
-    |> Minga.Language.Highlight.LineSpans.lines()
-    |> Tuple.to_list()
-    |> Enum.sum_by(fn line ->
-      line
-      |> Minga.Language.Highlight.LineSpans.records()
-      |> Enum.count(&(not &1.continued_above))
+    Enum.any?(state.parser.highlighting.highlights, fn {_buffer, highlight} ->
+      highlight |> MingaEditor.UI.Highlight.syntax() |> Syntax.has_records?()
     end)
   end
 
@@ -1488,10 +1495,12 @@ defmodule Minga.Test.Storyboard.Session do
     end
   end
 
-  @doc "Returns the semantic frame the editor would commit now."
+  @doc "Returns the semantic frame the editor would commit now, or for the state a wait just read."
   @spec model(t()) :: Model.t()
-  def model(%__MODULE__{ctx: ctx}) do
-    state = EditorCase.editor_state(ctx)
+  def model(%__MODULE__{ctx: ctx} = session), do: model(session, EditorCase.editor_state(ctx))
+
+  @spec model(t(), MingaEditor.State.t()) :: Model.t()
+  def model(%__MODULE__{ctx: ctx}, %MingaEditor.State{} = state) do
     ui = semantic_ui(state)
 
     ui
@@ -1764,7 +1773,7 @@ defmodule Minga.Test.Storyboard.Session do
           RenderCorrelation.latest_intent_revision(correlation)
 
     # The receipt says the renderer handed the frame over; reading the port orders this after the port applied it.
-    if settled, do: Minga.Test.HeadlessPort.get_screen(port)
+    if settled, do: Minga.Test.HeadlessPort.ready?(port)
     settled
   end
 
@@ -1927,21 +1936,22 @@ defmodule Minga.Test.Storyboard.Session do
       ])
 
     ExUnit.Callbacks.on_exit(fn -> File.rm_rf(root) end)
-    write_project(root, file_name, content)
+    write_project(root, file_name, content, :private)
   end
 
   defp make_project(root, file_name, content) do
     File.rm_rf!(Path.dirname(Persistence.path_for(root, 0)))
-    write_project(root, file_name, content)
+    write_project(root, file_name, content, :shared)
   end
 
-  @spec write_project(Path.t(), Path.t(), String.t() | nil) :: Path.t()
-  defp write_project(root, file_name, content) do
-    for relative <- fixture_files() do
-      atomic_write!(Path.join(root, relative), File.read!(Path.join(@fixture_project, relative)))
-    end
+  @spec write_project(Path.t(), Path.t(), String.t() | nil, :private | :shared) :: Path.t()
+  defp write_project(root, file_name, content, sharing) do
+    Enum.each(fixture_files(), fn relative ->
+      contents = File.read!(Path.join(@fixture_project, relative))
+      write_fixture!(Path.join(root, relative), contents, sharing)
+    end)
 
-    if content, do: atomic_write!(Path.join(root, file_name), content)
+    if content, do: write_fixture!(Path.join(root, file_name), content, sharing)
 
     # The scenarios search for words the project does not hold, so the search answers from memory, never ripgrep.
     :ok = Minga.Test.ProjectSearchStub.set_results(root, [])
@@ -1955,6 +1965,20 @@ defmodule Minga.Test.Storyboard.Session do
     |> Path.wildcard(match_dot: true)
     |> Enum.filter(&File.regular?/1)
     |> Enum.map(&Path.relative_to(&1, @fixture_project))
+  end
+
+  @spec write_fixture!(Path.t(), String.t(), :private | :shared) :: :ok
+  defp write_fixture!(path, content, :private) do
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, content)
+  end
+
+  defp write_fixture!(path, content, :shared) do
+    # The next theme and concurrent captures already have most of these files.
+    case File.read(path) do
+      {:ok, ^content} -> :ok
+      _needs_refresh -> atomic_write!(path, content)
+    end
   end
 
   @spec atomic_write!(Path.t(), String.t()) :: :ok

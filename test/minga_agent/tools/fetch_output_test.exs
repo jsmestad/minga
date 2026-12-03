@@ -7,9 +7,9 @@ defmodule MingaAgent.Tools.FetchOutputTest do
   alias MingaAgent.Tool.Context
   alias MingaAgent.Tools.FetchOutput
 
-  @moduletag :tmp_dir
+  setup do
+    root = Minga.Test.TempDir.create!()
 
-  setup %{tmp_dir: root} do
     quota =
       start_supervised!(
         Supervisor.child_spec({ArtifactQuota, root: root},

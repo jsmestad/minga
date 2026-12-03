@@ -269,13 +269,16 @@ defmodule Minga.Parser.PoolTest do
       _ = :sys.get_state(owner)
       _ = :sys.get_state(other)
 
+      for worker <- [owner, other] do
+        ref = :erlang.trace_delivered(worker)
+        assert_receive {:trace_delivered, ^worker, ^ref}, 1_000
+      end
+
       for language <- ["elixir", "markdown_inline"] do
         prepare = Protocol.encode_prepare_language(language)
 
-        assert_receive {:trace, ^other, :call, {PortLifecycle, :write, [_port, [^prepare]]}},
-                       1_000
-
-        refute_receive {:trace, _worker, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 200
+        assert_received {:trace, ^other, :call, {PortLifecycle, :write, [_port, [^prepare]]}}
+        refute_received {:trace, _worker, :call, {PortLifecycle, :write, [_port, [^prepare]]}}
       end
     end
   end

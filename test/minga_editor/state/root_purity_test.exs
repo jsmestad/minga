@@ -64,10 +64,10 @@ defmodule MingaEditor.State.RootPurityTest do
     assert removed.workspace.buffers.list == []
     assert calls == []
     assert Process.info(self(), :monitors) == monitors_before
-    refute_receive {:probe_call, :buffer, _request}
-    refute_receive {:probe_call, :parser, _request}
-    refute_receive {:buffer_added, ^buffer_probe}
-    refute_receive {:buffer_died, ^buffer_probe}
+    refute_received {:probe_call, :buffer, _request}
+    refute_received {:probe_call, :parser, _request}
+    refute_received {:buffer_added, ^buffer_probe}
+    refute_received {:buffer_died, ^buffer_probe}
     refute File.exists?(Path.dirname(Persistence.path_for(root, 0)))
   end
 

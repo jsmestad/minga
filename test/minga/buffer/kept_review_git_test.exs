@@ -11,7 +11,6 @@ defmodule Minga.Buffer.KeptReviewGitTest do
   alias Minga.Git.Stub, as: GitStub
   alias Minga.Git.System, as: GitSystem
 
-  @moduletag :tmp_dir
   @moduletag timeout: 15_000
 
   @git_env [
@@ -23,8 +22,8 @@ defmodule Minga.Buffer.KeptReviewGitTest do
     {"GIT_COMMITTER_EMAIL", "test@test.com"}
   ]
 
-  setup %{tmp_dir: root} do
-    root = Path.expand(root)
+  setup do
+    root = Minga.Test.TempDir.create!()
     path = Path.join(root, "owned.txt")
     git!(root, ["init", "-q", "-b", "main"])
     File.write!(path, "a\nb\n")
