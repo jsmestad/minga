@@ -775,7 +775,7 @@ Launch runs the server's own checkout unless "checkout" names another worktree o
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
 
-An alert, sheet or popover is listed, clicked and captured like the rest of the window: its buttons read alert/button:Cancel or popover/button:..., and while an alert or sheet is open, everything under it is covered. A split divider is editor/divider:vertical or editor/divider:horizontal, which drag moves."""
+An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Split dividers are drag targets, not buttons."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -808,9 +808,9 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "Every clickable thing on screen now, each with its name, role and frame (window points, top-left origin), including the buttons of an open alert, sheet or popover; `windows` lists those overlay windows. Every listed name works as a target.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
             **INSTANCE_SCHEMA,
-            "all": {"type": "boolean", "description": "Also list covered targets, each with what covers it."},
+            "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
         tool("click", "Click a target, a window point or an editor cell with a real mouse event, through Minga's own hit testing.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA,
@@ -822,12 +822,14 @@ def mcp_tools():
         tool("hover", "Move the pointer onto a target, a window point or an editor cell without pressing a button.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA, **SETTLE_SCHEMA,
         }, ["instance"]),
-        tool("drag", "Press at a target, point or editor cell, move with the button held to another (to) or by an offset (by), and release, with real mouse events through Minga's own hit testing. Drag editor/divider:vertical to resize a split.", {
+        tool("drag", "Drag with real mouse events through Minga's own hit testing. To resize a split, use its named divider as `from` and a relative offset in `by`. A vertical divider moves left or right: a negative dx makes the left pane narrower. A horizontal divider moves up or down: a negative dy makes the top pane shorter.", {
             **INSTANCE_SCHEMA,
             "from": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the press lands: target, x and y, or row and col."},
             "to": {"type": "object", "properties": POSITION_SCHEMA, "description": "Where the release lands, in the same forms; instead of by."},
-            "by": {"type": "object", "properties": {"dx": {"type": "number"}, "dy": {"type": "number"}},
-                   "description": "Window points from the press to the release; instead of to."},
+            "by": {"type": "object", "properties": {
+                "dx": {"type": "number", "description": "Horizontal offset in window points. Negative moves left, positive moves right."},
+                "dy": {"type": "number", "description": "Vertical offset in window points. Negative moves up, positive moves down."},
+            }, "description": "Offset from the press, instead of `to`. Offsets are in window points, not text columns or rows. At the default editor font one column is about 8 points; allow for rounding and zoom."},
             "button": {"type": "string", "enum": ["left", "right", "middle"]},
             "modifiers": {"type": "array", "items": {"type": "string"}, "description": "shift, control, option, command"},
             "steps": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Mouse-dragged events along the way (default 10)."},
@@ -1010,7 +1012,13 @@ class McpServer:
         request = {"action": "targets"}
         if arguments.get("all"):
             request["all"] = True
-        return self.reply(self.instance(arguments).send(request))
+        reply = self.instance(arguments).send(request)
+        windows = reply.get("windows", [])
+        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"}:
+            if not any(target["surface"] == kind and not target.get("unreachable") for target in reply["targets"]):
+                warning = f"The open {kind} is blocking editor targets but exposes no reachable named controls."
+                reply["warning"] = f"{reply['warning']}\n{warning}" if reply.get("warning") else warning
+        return self.reply(reply)
 
     def tool_click(self, arguments):
         request = {"action": "click", **self.position(arguments)}
@@ -1083,7 +1091,11 @@ class McpServer:
         """Sends an action and, after input, waits for the editor to settle, so the reply describes the frame the input produced."""
         driven = self.instance(arguments)
         reply = driven.send(request)
-        if reply.get("ok") and request["action"] in INPUT_ACTIONS and arguments.get("settle", True):
+        if not reply.get("ok"):
+            error = reply.get("error", "")
+            if error.startswith("no target named ") or " is covered at its centre by " in error:
+                reply["error"] = f"{error}. No input was sent. Refresh list_targets without all for the names you can use now."
+        elif request["action"] in INPUT_ACTIONS and arguments.get("settle", True):
             settled = driven.send({"action": "waitFrame"})
             reply["settled"] = settled
             if not settled.get("ok"):
