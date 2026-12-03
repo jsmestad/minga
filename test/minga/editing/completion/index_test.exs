@@ -110,22 +110,27 @@ defmodule Minga.Editing.Completion.IndexTest do
     assert Enum.count_until(ranges_for.(256), 256) == 255
   end
 
-  test "100, 1,000, and 50,000 candidates produce bounded top-200 snapshots" do
-    for count <- [100, 1_000, 50_000] do
+  test "snapshots enforce the 200-item cutoff without ignoring later candidates" do
+    for count <- [199, 200, 201, 1_000] do
       items =
-        for index <- 1..count do
-          item(:scale, "candidate_#{String.pad_leading(Integer.to_string(index), 5, "0")}")
+        for index <- 1..(count - 1) do
+          item(:scale, "candidate_#{index}")
         end
+
+      best = item(:late, "candidate")
 
       snapshot =
         Index.empty()
         |> Index.put_provider(:scale, items, false)
+        |> Index.put_provider(:late, [best], false)
         |> Index.snapshot("candidate")
 
       assert snapshot.total_count == count
       assert snapshot.matched_count == count
       assert snapshot.work_count == count
       assert length(snapshot.items) == min(count, 200)
+      assert [%{id: id} | _] = snapshot.items
+      assert id == best.id
     end
   end
 

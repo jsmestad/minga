@@ -7,10 +7,8 @@ defmodule MingaAgent.Session.RetainedOutputTest do
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tool.Output.Range
 
-  @tag :tmp_dir
-  test "a reopened session reads the original tool range without confusing a different result", %{
-    tmp_dir: dir
-  } do
+  test "a reopened session reads the original tool range without confusing a different result" do
+    dir = Minga.Test.TempDir.create!()
     suffix = System.unique_integer([:positive])
 
     opts = [

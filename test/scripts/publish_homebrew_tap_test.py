@@ -34,9 +34,8 @@ class PublishHomebrewTapTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.remote = self.root / "tap.git"
         self.writer = self.root / "writer"
-        self.git("init", "--bare", "--initial-branch=main", self.remote)
-        self.git("init", "--initial-branch=main", self.writer)
-        self.git("remote", "add", "origin", self.remote.as_uri(), cwd=self.writer)
+        self.git("init", "--bare", "--template=", "--initial-branch=main", self.remote)
+        self.writer.mkdir()
         (self.writer / "README.md").write_text("unrelated tap content\n", encoding="utf-8")
 
     def git(self, *args, cwd=None):
@@ -52,9 +51,10 @@ class PublishHomebrewTapTest(unittest.TestCase):
             path = self.writer / recipe
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        self.git("add", "--all", cwd=self.writer)
-        self.git("commit", "-m", "Seed tap", cwd=self.writer)
-        self.git("push", "origin", MAIN, cwd=self.writer)
+        # Seed the disposable remote directly. Promotion still clones and pushes through Git.
+        work_tree = ("--git-dir", self.remote, "--work-tree", self.writer)
+        self.git(*work_tree, "add", "--all", cwd=self.writer)
+        self.git(*work_tree, "commit", "-m", "Seed tap", cwd=self.writer)
         return self.tip()
 
     def tip(self):

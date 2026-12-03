@@ -206,16 +206,36 @@ defmodule Minga.Storyboard.RenderTest do
     end
   end
 
-  # This grid only observes the settled Help view. The real minibuffer accepts a paste, so
-  # do not render every partial command. The registry checks and transcript drives type it.
+  # These grids only observe the settled minibuffer result. Paste the complete command or query
+  # rather than rendering every partial input. Registry checks and transcript drives still type it.
   @spec press_grid_reach(Session.t(), String.t()) :: Session.t()
-  defp press_grid_reach(session, "1 : checkhealth SPC terminal ↩") do
-    session = Session.press(session, "1 :")
-    send(session.ctx.editor, {:minga_input, {:paste_event, "checkhealth terminal"}})
-    Session.press(session, "↩")
+  defp press_grid_reach(session, "1 : checkhealth SPC terminal ↩"),
+    do: paste_grid_prompt(session, "1 :", "checkhealth terminal")
+
+  defp press_grid_reach(session, "1 /limit_lable ↩"),
+    do: paste_grid_prompt(session, "1 /", "limit_lable")
+
+  defp press_grid_reach(
+         session,
+         "SPC SPC retry_one ↩ SPC SPC retry_two ↩ SPC , retry_two ⌃t" <> clear
+       ) do
+    session
+    |> paste_grid_input("SPC SPC", "retry_one", "↩")
+    |> paste_grid_input("SPC SPC", "retry_two", "↩")
+    |> paste_grid_input("SPC ,", "retry_two", "⌃t" <> clear)
   end
 
   defp press_grid_reach(session, path), do: Session.press(session, path)
+
+  @spec paste_grid_prompt(Session.t(), String.t(), String.t()) :: Session.t()
+  defp paste_grid_prompt(session, opener, text), do: paste_grid_input(session, opener, text, "↩")
+
+  @spec paste_grid_input(Session.t(), String.t(), String.t(), String.t()) :: Session.t()
+  defp paste_grid_input(session, opener, text, suffix) do
+    session = Session.press(session, opener)
+    send(session.ctx.editor, {:minga_input, {:paste_event, text}})
+    Session.press(session, suffix)
+  end
 
   # The rows that differ, so a failure on CI says what changed rather than only that something did.
   @spec grid_difference([String.t()], [String.t()]) :: String.t()

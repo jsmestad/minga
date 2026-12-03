@@ -165,8 +165,8 @@ defmodule Minga.RenderModel.FrontendTokenGuardrailsTest do
   defp state_word_rows do
     targets = state_and_voice_words()
 
-    for {path, lines} <- frontend_sources(),
-        line <- lines,
+    for {path, source} <- frontend_sources(),
+        line <- String.split(source, "\n"),
         not comment?(line),
         [_quoted, literal] <- Regex.scan(@string_literal, line),
         names_state?(literal, targets) do
@@ -216,20 +216,23 @@ defmodule Minga.RenderModel.FrontendTokenGuardrailsTest do
 
   @spec colour_literal_rows() :: [{String.t(), String.t()}]
   defp colour_literal_rows do
-    for {path, lines} <- frontend_sources(),
-        line <- lines,
-        _match <- Regex.scan(colour_pattern(path), line) do
+    for {path, source} <- frontend_sources(),
+        pattern = colour_pattern(path),
+        # A file-level match is only a prefilter: the rule and baseline count matches per line.
+        Regex.match?(pattern, source),
+        line <- String.split(source, "\n"),
+        _match <- Regex.scan(pattern, line, capture: :first, return: :index) do
       {path, String.trim(line)}
     end
   end
 
-  @spec frontend_sources() :: [{String.t(), [String.t()]}]
+  @spec frontend_sources() :: [{String.t(), String.t()}]
   defp frontend_sources do
     swift = sources("macos/Sources/**/*.swift", @swift_exempt)
     go = sources("go/tui/internal/**/*.go", @go_exempt)
 
     for path <- swift ++ go do
-      {path, @repo_root |> Path.join(path) |> File.read!() |> String.split("\n")}
+      {path, @repo_root |> Path.join(path) |> File.read!()}
     end
   end
 

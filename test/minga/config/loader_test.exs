@@ -20,6 +20,7 @@ defmodule Minga.Config.LoaderTest do
   alias Minga.Language
   alias Minga.Language.Registry, as: LanguageRegistry
   alias Minga.LSP.ServerConfig
+  alias Minga.Test.ExtensionFixture
   alias Minga.Tool.Recipe
   alias Minga.Tool.Recipe.Registry, as: RecipeRegistry
   alias MingaEditor.UI.Theme
@@ -352,18 +353,10 @@ defmodule Minga.Config.LoaderTest do
       ExtRegistry.reset()
     end)
 
-    project_dir =
-      Path.join(
-        System.tmp_dir!(),
-        "minga_project_extensions_#{System.unique_integer([:positive])}"
-      )
-
-    File.mkdir_p!(project_dir)
+    project_dir = Minga.Test.TempDir.create!()
 
     project_ext_dir = Path.join(project_dir, "project_ext")
-    after_ext_dir = Path.join(project_dir, "after_ext")
     File.mkdir_p!(project_ext_dir)
-    File.mkdir_p!(after_ext_dir)
 
     File.write!(Path.join(project_ext_dir, "project_config_ext.ex"), """
     defmodule Minga.TestExtensions.ProjectConfigExt do
@@ -383,23 +376,24 @@ defmodule Minga.Config.LoaderTest do
     end
     """)
 
-    File.write!(Path.join(after_ext_dir, "after_config_ext.ex"), """
-    defmodule Minga.TestExtensions.AfterConfigExt do
-      use Minga.Extension
+    after_module =
+      ExtensionFixture.resident!("""
+      defmodule Minga.TestExtensions.AfterConfigExt do
+        use Minga.Extension
 
-      @impl true
-      def name, do: :after_config_ext
+        @impl true
+        def name, do: :after_config_ext
 
-      @impl true
-      def description, do: "After config extension"
+        @impl true
+        def description, do: "After config extension"
 
-      @impl true
-      def version, do: "1.0.0"
+        @impl true
+        def version, do: "1.0.0"
 
-      @impl true
-      def init(_config), do: {:ok, %{}}
-    end
-    """)
+        @impl true
+        def init(_config), do: {:ok, %{}}
+      end
+      """)
 
     File.write!(Path.join(project_dir, ".minga.exs"), """
     use Minga.Config
@@ -410,15 +404,12 @@ defmodule Minga.Config.LoaderTest do
     File.write!(Path.join(minga_dir, "after.exs"), """
     use Minga.Config
 
-    extension :after_config_ext, path: #{inspect(after_ext_dir)}
+    extension #{inspect(after_module)}
     """)
 
     on_exit(fn ->
-      File.rm_rf!(project_dir)
       :code.purge(Minga.TestExtensions.ProjectConfigExt)
       :code.delete(Minga.TestExtensions.ProjectConfigExt)
-      :code.purge(Minga.TestExtensions.AfterConfigExt)
-      :code.delete(Minga.TestExtensions.AfterConfigExt)
     end)
 
     name = :"loader_project_after_ext_#{System.unique_integer([:positive])}"

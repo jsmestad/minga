@@ -1283,21 +1283,19 @@ defmodule Minga.Buffer.ProvenanceTest do
             ) do
         initial = {Provenance.new(byte_size(original)), ProvenanceModel.new(original), original}
 
-        {prov, model, text} =
+        state =
           Enum.reduce(commands, initial, fn {kind, ca, cb, cc, ins}, state ->
-            next =
-              if rem(kind, 3) == 0,
-                do: batch_edit(state, ca, cb, cc, ins),
-                else: edit_command(state, ca, cb, cc, ins)
-
-            assert_matches(next)
-
-            next
+            if rem(kind, 3) == 0 do
+              next = batch_edit(state, ca, cb, cc, ins)
+              assert_matches(next)
+              next
+            else
+              # The single-edit property already checks these steps against the independent model. Here they build the histories that batch edits operate on.
+              edit_command(state, ca, cb, cc, ins)
+            end
           end)
 
-        assert_matches({prov, model, text})
-        {_prov, _model, _text} = state = batch_edit({prov, model, text}, a, b, c, inserted)
-        assert_matches(state)
+        state |> batch_edit(a, b, c, inserted) |> assert_matches()
       end
     end
 

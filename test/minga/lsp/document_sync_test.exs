@@ -10,7 +10,6 @@ defmodule Minga.LSP.DocumentSyncTest do
   use ExUnitProperties
 
   @moduletag :heavy
-  @moduletag :tmp_dir
 
   alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
@@ -30,7 +29,8 @@ defmodule Minga.LSP.DocumentSyncTest do
   @hover "textDocument/hover"
 
   # Each test owns its LSP supervisor, diagnostics store, event bus, options and SyncServer.
-  setup %{tmp_dir: dir} = context do
+  setup context do
+    dir = Minga.Test.TempDir.create!()
     id = System.unique_integer([:positive])
     events = :"document_sync_events_#{id}"
     start_supervised!(Events.child_spec(name: events))
@@ -43,12 +43,7 @@ defmodule Minga.LSP.DocumentSyncTest do
     File.write!(Path.join(dir, @root_marker), "")
     sync_kind = Map.get(context, :sync_kind, :incremental)
     server_config = MockLSPServer.server_config(incremental_sync: sync_kind == :incremental)
-
-    config = %{
-      server_config
-      | args: ["--erl", "+S 2:2 +A 1" | server_config.args],
-        root_markers: [@root_marker]
-    }
+    config = %{server_config | root_markers: [@root_marker]}
 
     root = RootDetector.find_root(Path.join(dir, "probe.txt"), config.root_markers)
 
@@ -372,21 +367,24 @@ defmodule Minga.LSP.DocumentSyncTest do
   # The history decides when the sync server sees each change: in random chunks, late, and after requests.
   # So requests race the changes they contain, as they do when the sync server is behind the buffer.
   defp check_histories(ctx) do
+    capture = :"document_sync_capture_#{System.unique_integer([:positive])}"
+    start_supervised!(Events.child_spec(name: capture), id: :capture_events)
+    Events.subscribe(:buffer_changed, capture)
+
     check all(
             steps <- list_of(step(), min_length: 4, max_length: 20),
             max_runs: 15,
             initial_size: 8
           ) do
-      capture = :"document_sync_capture_#{System.unique_integer([:positive])}"
-      start_supervised!(Events.child_spec(name: capture), id: {:capture_events, capture})
-      Events.subscribe(:buffer_changed, capture)
       doc = open_document(ctx, "alpha\nbeta\ngamma\n", events_registry: capture)
 
       held = Enum.reduce(steps, [], &run_step(ctx, doc, &1, &2))
       release(ctx, held ++ published(doc.buffer))
-      assert_synced(ctx, doc)
+      flush(ctx, doc)
+      transcript = transcript(ctx.client, doc.uri)
+      assert transcript["documents"][doc.uri]["text"] == BufferProcess.content(doc.buffer)
 
-      assert [{"textDocument/didOpen", 1} | changes] = document_versions(ctx.client, doc.uri)
+      assert [{"textDocument/didOpen", 1} | changes] = document_versions(transcript, doc.uri)
       versions = Enum.map(changes, fn {"textDocument/didChange", version} -> version end)
       assert versions == Enum.to_list(2..(length(versions) + 1)//1)
     end
@@ -560,26 +558,28 @@ defmodule Minga.LSP.DocumentSyncTest do
     end
   end
 
-  defp transcript(client) do
-    ref = Client.request(client, "mock/transcript", %{})
+  defp transcript(client, uri) do
+    ref = Client.request(client, "mock/transcript", %{"uri" => uri})
     assert_receive {:lsp_response, ^ref, {:ok, transcript}}, @response_timeout
     transcript
   end
 
   defp document_events(client, uri) do
-    for %{"uri" => ^uri} = event <- transcript(client)["events"],
+    for %{"uri" => ^uri} = event <- transcript(client, uri)["events"],
         do: {event["method"], event["version"], event["changeKind"]}
   end
 
-  defp document_versions(client, uri) do
-    for {method, version, _kind} <- document_events(client, uri), do: {method, version}
+  defp document_versions(%{"events" => events}, uri) do
+    for %{"uri" => ^uri} = event <- events, do: {event["method"], event["version"]}
   end
+
+  defp document_versions(client, uri), do: client |> transcript(uri) |> document_versions(uri)
 
   defp did_change_count(client, uri) do
     Enum.count(document_events(client, uri), &match?({"textDocument/didChange", _, _}, &1))
   end
 
-  defp server_text(client, uri), do: transcript(client)["documents"][uri]["text"]
+  defp server_text(client, uri), do: transcript(client, uri)["documents"][uri]["text"]
 
   defp start_sync_server(sync) do
     config = sync.config

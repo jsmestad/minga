@@ -1682,8 +1682,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
   use ExUnit.Case, async: true
   use Minga.Test.EditorCase
 
-  @moduletag :tmp_dir
-
   for operation <- [
         :tab_pin,
         :tab_unpin,
@@ -1695,6 +1693,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
         :select_tab
       ] do
     @operation operation
+    @tag :tmp_dir
     test "#{operation} names the inactive tab rather than the current one", %{tmp_dir: root} do
       first_path = Path.join(root, "first.txt")
       target_path = Path.join(root, "target.txt")
@@ -1793,31 +1792,39 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
     assert log =~ "reason=stale_generation"
   end
 
-  test "picker activates the named unhighlighted buffer through the editor", %{tmp_dir: root} do
+  test "picker activates the named unhighlighted buffer through the editor" do
+    root = Minga.Test.TempDir.create!()
     first_path = Path.join(root, "first.txt")
     target_path = Path.join(root, "named.txt")
     File.write!(first_path, "first buffer")
     File.write!(target_path, "named buffer")
-    ctx = start_editor("first buffer", file_path: first_path)
-    send_ex_sync(ctx, "e #{target_path}")
-    send_gui_action(ctx, {:execute_command, "buffer_list"})
+    ctx = start_editor("first buffer", file_path: first_path, rendering: :disabled)
+    assert :ok = MingaEditor.open_file(ctx.editor, target_path)
+    send(ctx.editor, {:minga_input, {:gui_action, {:execute_command, "buffer_list"}}})
     await_picker_fetch(ctx)
+
+    if MingaEditor.UI.Picker.selected_item(picker_state(ctx)).id == {:file, target_path} do
+      send_keys_sync(ctx, "<C-j>")
+    end
+
     payload = modal_picker!(ctx)
     offer = payload.picker_ui.activation_offer
 
-    {id, _index, item} =
+    {id, index, _item} =
       Enum.find(offer.items, fn {_id, _index, item} -> item.id == {:file, target_path} end)
 
-    assert item
+    refute index == payload.picker_ui.picker.selected
 
-    send_gui_action(
-      ctx,
-      %MingaEditor.Target{
-        surface: :picker,
-        intent: :activate_item,
-        generation: offer.generation,
-        item_id: <<id::32>>
-      }
+    send(
+      ctx.editor,
+      {:minga_input,
+       {:gui_action,
+        %MingaEditor.Target{
+          surface: :picker,
+          intent: :activate_item,
+          generation: offer.generation,
+          item_id: <<id::32>>
+        }}}
     )
 
     assert active_content(ctx) == "named buffer"
