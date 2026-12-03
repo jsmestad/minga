@@ -214,15 +214,27 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     await_working(ctx)
 
     ingest = editor_state(ctx).agent_connection.agent_ingest
+    composer = editor_state(ctx).workspace.agent_ui.draft_save.buffer
+    :ok = Session.subscribe(session, self(), role: :viewer)
     :ok = :sys.suspend(ingest)
+
+    # The draft is saved on a timer, so a save that started before the refusal can finish at any
+    # moment. Hold the Editor so no save starts, and edit the composer behind it (net unchanged) so
+    # the kept draft is always newer than what was saved.
+    :ok = :sys.suspend(ctx.editor)
+    :ok = Minga.Buffer.insert_text(composer, "x")
+    :ok = Minga.Buffer.delete_before(composer)
     send(counting, {:fail, :apple_count_timeout})
+
+    # The Session publishes its error and answers the send in one step, so once the error is out,
+    # holding the Session leaves the answer with the Editor and keeps every later save out.
+    assert_receive {:agent_event, ^session, {:error, _message}}, 5_000
+    :ok = :sys.suspend(session)
+    :ok = :sys.resume(ctx.editor)
 
     eventually(ctx, "expected the refusal to be shown", fn _state ->
       minibuffer(ctx) =~ "did not finish counting"
     end)
-
-    # The kept draft is saved again; holding the Session keeps that save out.
-    :ok = :sys.suspend(session)
 
     eventually(ctx, "expected the kept draft to be saving", fn state ->
       match?(%{request: {:saving, _, _, _, _}}, state.workspace.agent_ui.draft_save)
