@@ -20,12 +20,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.StatusBar.Data, as: StatusBarData
 
-  @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
   @alt 0x04
   @cmd 0x08
 
-  setup %{tmp_dir: dir} do
+  setup tags do
+    dir = Minga.Test.TempDir.create!()
     path = Path.join(dir, "journey.txt")
     File.write!(path, "A file beside the conversation")
     options = start_supervised!(Supervisor.child_spec({Options, name: nil}, id: make_ref()))
@@ -37,16 +37,24 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         shell: :traditional,
         capabilities: @capabilities,
         options_server: options,
+        input_only: not Map.get(tags, :rendered, false),
         agent_provider_module: Minga.Test.SessionSlowMockProvider,
         agent_arrival_budget_ms: 4_000
       )
 
     send_keys_sync(ctx, "<SPC>av")
-    session = await_session(ctx)
-    configure_model(ctx)
+
+    session =
+      if Map.get(tags, :draft_loaded, true) do
+        session = await_session(ctx)
+        configure_model(ctx)
+        session
+      end
+
     %{editor_ctx: ctx, session: session}
   end
 
+  @tag draft_loaded: false
   test "SPC a v opens the conversation with the composer focused in Insert", %{editor_ctx: ctx} do
     state = editor_state(ctx)
     assert state.workspace.agent_ui.panel.input_focused
@@ -193,6 +201,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert state.workspace.agent_ui.panel.input_focused
   end
 
+  @tag :rendered
   test "a queue click cannot remove a row with a stale conversation or revision", %{
     editor_ctx: ctx,
     session: session
@@ -235,6 +244,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert Session.get_queued_messages(session) == {[], ["first", "third"]}
   end
 
+  @tag :rendered
   test "keyboard and pointer put a message back into its empty queue from the other queue", %{
     editor_ctx: ctx,
     session: session
@@ -269,6 +279,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   for {label, stop} <- [{"SPC a s", "<Esc><Esc><SPC>as"}, {"Cmd+.", :cmd_period}] do
+    @tag :rendered
     test "#{label} stops, keeps the queue and the draft, and the modeline says Minga stopped", %{
       editor_ctx: ctx,
       session: session
@@ -295,6 +306,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   for {input, draft} <- [{:keyboard, ""}, {:click, "not yet"}] do
+    @tag :rendered
     test "Continue via #{input} resumes the interrupted response without sending the draft or queue",
          %{editor_ctx: ctx, session: session} do
       send_keys_sync(ctx, "go")
@@ -340,6 +352,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         {"SPC a a went back to the file", "<Esc><Esc><SPC>aa"},
         {"the file's window has the focus", "<Esc><Esc><C-w>h"}
       ] do
+    @tag :rendered
     test "SPC a s stops the working turn when #{label}", %{editor_ctx: ctx, session: session} do
       send_keys_sync(ctx, "go")
       send_key_sync(ctx, 13, @cmd)
@@ -364,6 +377,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     end
   end
 
+  @tag draft_loaded: false
   test "Ctrl+U deletes to the start of the line and no longer scrolls while typing", %{
     editor_ctx: ctx
   } do
@@ -375,6 +389,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert prompt(ctx) == "keep\n"
   end
 
+  @tag draft_loaded: false
   test "q in the composer's Normal mode is Vim's; q in chat navigation closes the split", %{
     editor_ctx: ctx
   } do
