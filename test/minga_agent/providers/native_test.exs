@@ -2553,10 +2553,17 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   defp assert_effect_batch(provider, gate, finished) do
-    assert_receive {:session_effect_workers_registered, _session, ^provider, workers}, 2_000
+    assert_receive {:session_effect_workers_registered, _session, ^provider, workers}, 10_000
     assert_receive {^gate, :registered_after, observed}, 2_000
     assert observed == finished
     workers
+  end
+
+  defp advance_tool_clock(turn, clock, now) do
+    ack = make_ref()
+    send(turn, {clock, :advance_tool_clock, now, ack})
+    assert_receive {^ack, :tool_clock_advanced, next}, 10_000
+    next
   end
 
   describe "tool effect scheduling" do
@@ -2821,27 +2828,13 @@ defmodule MingaAgent.Providers.NativeTest do
            "a timed-out read does not cancel a sibling already executing after approval"}
         ] do
       test name, %{tmp_dir: dir} do
-        {tool_timeout, approval_delay} = sibling_approval_timing(unquote(order))
         test_pid = self()
         gate = make_ref()
-        held_started = make_ref()
-
-        manager =
-          start_effect_registration_manager(test_pid, fn ->
-            receive do
-              ^gate -> :ok
-            end
-          end)
+        clock = make_ref()
 
         tools = [
           declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
-          declared_tool("held_read", :read_only, fn _args ->
-            send(test_pid, {held_started, :ran})
-
-            receive do
-              {^gate, :release} -> inline_tool_result("held")
-            end
-          end)
+          declared_tool("held_read", :read_only, gated_callback(test_pid, gate, "held_read"))
         ]
 
         {:ok, pid} =
@@ -2849,32 +2842,32 @@ defmodule MingaAgent.Providers.NativeTest do
             tmp_dir: dir,
             llm_client: tool_call_batch_client(["hung_read", "held_read"]),
             tools: tools,
-            session_manager: manager,
             approval_tools: ["held_read"],
-            config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
+            tool_deadline_clock: {test_pid, clock, 0},
+            config: agent_config(tool_call_timeout_ms: 200, approval_timeout_ms: 10_000)
           )
 
         assert :ok = send_prompt(pid, "Run a hung read beside an approval")
-
-        assert_receive {:session_effect_workers_registered, _session, ^pid, [hung, held]},
-                       2_000
-
+        hung = assert_tool_started(gate, "hung_read")
         hung_ref = Process.monitor(hung)
-        send(manager, gate)
-        assert ^hung = assert_tool_started(gate, "hung_read")
+        assert_receive {^clock, :tool_clock_ready, turn}, 10_000
+        assert_receive {^clock, :tool_deadline, ^turn, ^hung, 200}, 10_000
 
         assert_receive {:agent_provider_event,
-                        %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: ^held}},
+                        %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
                        2_000
 
-        approve_sibling(approval_delay, held, held_started, {hung, hung_ref})
+        approve_sibling(unquote(order), {turn, clock}, {hung, hung_ref}, {held, gate})
 
         release_tool(gate, held)
         events = collect_run_events()
 
         assert Enum.any?(
                  events,
-                 &match?(%Event.ToolEnd{name: "held_read", is_error: false, result: "held"}, &1)
+                 &match?(
+                   %Event.ToolEnd{name: "held_read", is_error: false, result: "held_read result"},
+                   &1
+                 )
                )
 
         refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
@@ -2901,6 +2894,7 @@ defmodule MingaAgent.Providers.NativeTest do
           llm_client: tool_call_batch_client(["approved_read"]),
           tools: [reader],
           approval_tools: ["approved_read"],
+          tool_deadline_clock: {test_pid, approval, 0},
           config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
         )
 
@@ -2910,11 +2904,12 @@ defmodule MingaAgent.Providers.NativeTest do
                       %Event.ToolApproval{tool_call_id: "tc_approved_read", reply_to: worker}},
                      2_000
 
-      Process.send_after(self(), {approval, :past_deadline}, tool_timeout + 1)
-      assert_receive {^approval, :past_deadline}, 2_000
+      assert_receive {^approval, :tool_clock_ready, turn}, 10_000
+      assert advance_tool_clock(turn, approval, 201) == :infinity
       send(worker, {:tool_approval_response, "tc_approved_read", :approve})
 
       assert_receive {^approval, :executed}, 2_000
+      assert_receive {^approval, :tool_deadline, ^turn, ^worker, 401}, 10_000
       events = collect_run_events()
 
       assert Enum.any?(
@@ -2950,35 +2945,31 @@ defmodule MingaAgent.Providers.NativeTest do
     end
   end
 
-  @spec sibling_approval_timing(:before_timeout | :after_timeout) ::
-          {pos_integer(), pos_integer() | nil}
-  defp sibling_approval_timing(:before_timeout), do: {600, 300}
-  defp sibling_approval_timing(:after_timeout), do: {200, nil}
-
-  @spec approve_sibling(pos_integer() | nil, pid(), reference(), {pid(), reference()}) :: term()
-  defp approve_sibling(nil, held, held_started, {hung, hung_ref}) do
-    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
+  @spec approve_sibling(
+          :before_timeout | :after_timeout,
+          {pid(), reference()},
+          {pid(), reference()},
+          {pid(), reference()}
+        ) :: term()
+  defp approve_sibling(:before_timeout, {turn, clock}, {hung, hung_ref}, {held, gate}) do
+    assert advance_tool_clock(turn, clock, 100) == 100
     send(held, {:tool_approval_response, "tc_held_read", :approve})
-    assert_receive {^held_started, :ran}, 2_000
+    assert ^held = assert_tool_started(gate, "held_read")
+    assert_receive {^clock, :tool_deadline, ^turn, ^held, 300}, 10_000
+
+    assert advance_tool_clock(turn, clock, 199) == 1
+    assert advance_tool_clock(turn, clock, 200) == 100
+    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
   end
 
-  defp approve_sibling(delay, held, held_started, {hung, hung_ref}) do
-    # Stagger the deadlines so the approved sibling is still executing when the hung read expires.
-    Process.send_after(self(), {held_started, :approve}, delay)
-    assert_receive {^held_started, :approve}, 2_000
+  defp approve_sibling(:after_timeout, {turn, clock}, {hung, hung_ref}, {held, gate}) do
+    assert advance_tool_clock(turn, clock, 199) == 1
+    assert advance_tool_clock(turn, clock, 200) == :infinity
+    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
+
     send(held, {:tool_approval_response, "tc_held_read", :approve})
-
-    receive do
-      {^held_started, :ran} ->
-        :ok
-
-      {:DOWN, ^hung_ref, :process, ^hung, _reason} ->
-        flunk("hung read expired before approval ran")
-    after
-      2_000 -> flunk("approved read did not start")
-    end
-
-    assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
+    assert ^held = assert_tool_started(gate, "held_read")
+    assert_receive {^clock, :tool_deadline, ^turn, ^held, 400}, 10_000
   end
 
   describe "abort" do

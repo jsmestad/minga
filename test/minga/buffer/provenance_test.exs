@@ -1887,9 +1887,10 @@ defmodule Minga.Buffer.ProvenanceTest do
   # `replaced_by`, a record with no made run left is pulled and owned, links go both ways, and nothing faulted.
   # `pulls` cannot be recomputed from the runs; the never-drop model checks what they do.
   defp assert_records(prov) do
-    runs = Provenance.runs(prov)
-    records = Provenance.change_records(prov)
+    assert_records(prov, Provenance.runs(prov), Provenance.change_records(prov))
+  end
 
+  defp assert_records(prov, runs, records) do
     made =
       for run <- runs, run.made_by != nil, reduce: %{} do
         acc -> Map.update(acc, run.made_by, [run.id], &[run.id | &1])
@@ -1905,10 +1906,11 @@ defmodule Minga.Buffer.ProvenanceTest do
 
     owned =
       for {change, %{owner: owner}} <- records, is_integer(owner), reduce: %{} do
-        acc -> Map.update(acc, owner, [change], &Enum.sort([change | &1]))
+        acc -> Map.update(acc, owner, [change], &[change | &1])
       end
 
-    assert Provenance.owned_changes(prov) == owned
+    assert Provenance.owned_changes(prov) ==
+             Map.new(owned, fn {owner, ids} -> {owner, Enum.sort(ids)} end)
 
     for {change, record} <- records do
       # A record outlives its made runs only while something pulls it, and then keeps the group that made them.
@@ -2042,22 +2044,23 @@ defmodule Minga.Buffer.ProvenanceTest do
       assert ProvenanceModel.text(world.model) == world.text
       assert Provenance.size(world.prov) == byte_size(world.text)
       assert spans(world.prov, world.text) == ProvenanceModel.authors(world.model)
-      assert_records(world.prov)
-      oracle_census(before, world)
+      runs = Provenance.runs(world.prov)
+      records = Provenance.change_records(world.prov)
+      assert_records(world.prov, runs, records)
+      oracle_census(before, world, runs, records)
     end)
   end
 
   # Counts what the history exercised, so the properties can show they generate it.
-  defp oracle_census(before, world) do
+  defp oracle_census(before, world, runs, records) do
     skipped = length(world.model.skipped) - length(before.model.skipped)
     if skipped > 0, do: count(:skips)
-    records = Provenance.change_records(world.prov)
     if Enum.any?(records, fn {_id, r} -> is_integer(r.owner) end), do: count(:runless)
 
-    if Enum.any?(Provenance.runs(world.prov), &(&1.bytes == 0)), do: count(:anchored)
+    if Enum.any?(runs, &(&1.bytes == 0)), do: count(:anchored)
 
     writers =
-      for run <- Provenance.runs(world.prov), run.made_by != nil, reduce: %{} do
+      for run <- runs, run.made_by != nil, reduce: %{} do
         acc -> Map.update(acc, run.made_by, MapSet.new([run.group]), &MapSet.put(&1, run.group))
       end
 
@@ -2423,7 +2426,7 @@ defmodule Minga.Buffer.ProvenanceTest do
              |> Enum.map(&{&1.group, &1.id})
              |> Enum.sort()
 
-    assert_records(prov)
+    assert_records(prov, runs, Provenance.change_records(prov))
     assert Enum.all?(runs, &(&1.bytes > 0))
     assert Enum.all?(runs, &match?([_ | _], &1.id))
     refute Enum.any?(runs, &match?([_, _, _, _, _ | _], &1.id))

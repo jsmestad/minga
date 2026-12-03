@@ -17,6 +17,7 @@ final class DriverSession {
         case timeout(String)
         case capture(String)
         case target(DriverTargetError)
+        case pointerBehindModal(DriverWindowKind)
 
         var description: String {
             switch self {
@@ -26,6 +27,7 @@ final class DriverSession {
             case .timeout(let detail): detail
             case .capture(let detail): detail
             case .target(let error): error.description
+            case .pointerBehindModal(let kind): "the open \(kind.rawValue) blocks pointer input to this position"
             }
         }
     }
@@ -37,6 +39,22 @@ final class DriverSession {
     private var hoveredAreas: [NSTrackingArea] = []
     private weak var listedNativePanel: NSSavePanel?
     private var listedNativeButtons: [DriverNativePanel.Button] = []
+    private var targetReferences: [String: ListedTarget] = [:]
+    private static let targetReferencePrefix = "target-ref:"
+
+    private final class ListedTarget {
+        weak var element: AnyObject?
+        let name: String
+        let node: DriverNode
+        let frameSeq: UInt32
+
+        init(element: AnyObject, name: String, node: DriverNode, frameSeq: UInt32) {
+            self.element = element
+            self.name = name
+            self.node = node
+            self.frameSeq = frameSeq
+        }
+    }
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
@@ -99,7 +117,7 @@ final class DriverSession {
             return aim.reply
         case .hover(let at, let modifiers):
             let aim = try aim(at, in: try requireWindow())
-            let (window, location) = try route(editorPoint(aim.point))
+            let (window, location, _) = try route(aim.point)
             try sendHover(at: location, in: window, modifiers: modifiers)
             return aim.reply
         case .drag(let drag):
@@ -115,15 +133,24 @@ final class DriverSession {
         case .targets(let all):
             let window = try requireWindow()
             let scan = DriverTargets.scan(editor, in: window)
+            targetReferences.removeAll(keepingCapacity: true)
             var reply: [String: Any]
             if all {
                 reply = ["targets": scan.targets.map { target in
                     var entry = target.json
-                    if let problem = DriverTargets.problem(target, scan: scan, in: window) { entry["unreachable"] = problem }
+                    if let problem = DriverTargets.problem(target, scan: scan, in: window) {
+                        entry["unreachable"] = problem
+                    } else if let reference = issueReference(for: target, scan: scan) {
+                        entry["targetRef"] = reference
+                    }
                     return entry
                 }]
             } else {
-                reply = ["targets": DriverTargets.listed(scan, in: window).map(\.json)]
+                reply = ["targets": DriverTargets.listed(scan, in: window).map { target in
+                    var entry = target.json
+                    if let reference = issueReference(for: target, scan: scan) { entry["targetRef"] = reference }
+                    return entry
+                }]
             }
             if let problem = scan.tree.swiftUIProblem { reply["warning"] = problem }
             let overlays = DriverCapture.windows(scan.tree.layers, editor: window)
@@ -161,6 +188,8 @@ final class DriverSession {
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
         case .capture(let path):
             return try await DriverCapture.write(editor: editor, window: try requireWindow(), to: path)
+        case .captureSummary:
+            return DriverCapture.summary(editor: editor, window: try requireWindow())
         case .placement:
             return DriverBackground.report()
         case .quit:
@@ -200,11 +229,20 @@ final class DriverSession {
         DriverWindows.layers(of: try requireWindow())
     }
 
-    /// The window a pointer at `point` (editor window points, top-left origin) lands in, and the point in that window's base coordinates.
-    private func route(_ point: CGPoint) throws -> (window: NSWindow, location: NSPoint) {
+    /// Resolves the press or motion before sending an event. A native modal blocks the windows beneath it, and an editor cell never means a point in a sheet.
+    private func route(_ at: DriverPoint?) throws -> (window: NSWindow, location: NSPoint, point: CGPoint) {
         let editorWindow = try requireWindow()
-        let window = DriverWindows.layer(at: point, in: try layers(), editor: editorWindow).window
-        return (window, DriverWindows.location(point, in: window, editor: editorWindow))
+        let layers = DriverWindows.layers(of: editorWindow)
+        let modal = layers.firstIndex(where: \.kind.isModal)
+        if let modal {
+            guard case .window = at else { throw Failure.pointerBehindModal(layers[modal].kind) }
+        }
+        let point = try editorPoint(at)
+        let window = DriverWindows.layer(at: point, in: layers, editor: editorWindow).window
+        if let modal, !layers[...modal].contains(where: { $0.window === window }) {
+            throw Failure.pointerBehindModal(layers[modal].kind)
+        }
+        return (window, DriverWindows.location(point, in: window, editor: editorWindow), point)
     }
 
     /// Sends one key's down and up to the window that would be key.
@@ -235,7 +273,7 @@ final class DriverSession {
     }
 
     private func sendWheel(_ wheel: DriverWheel) throws {
-        let (window, location) = try route(editorPoint(wheel.at))
+        let (window, location, _) = try route(wheel.at)
         guard let event = DriverEvents.wheelEvent(wheel, location: location, windowNumber: window.windowNumber, timestamp: uptime) else {
             throw Failure.eventUnavailable("scroll-wheel")
         }
@@ -287,7 +325,7 @@ final class DriverSession {
     ///
     /// AppKit hands a click in an inactive window to the view only when the view accepts the first mouse, and most views (SwiftUI's hosting view among them) do not. A driven window stands in for the window the user is working in, so the view the click lands on accepts it (`acceptFirstMouse`).
     private func sendClick(_ click: DriverClick) throws {
-        let (window, location) = try route(editorPoint(click.at))
+        let (window, location, _) = try route(click.at)
         let tracks = try prepareHit(at: location, in: window)
         for number in 1...click.count {
             guard let events = DriverEvents.clickEvents(click, clickNumber: number, location: location,
@@ -324,7 +362,7 @@ final class DriverSession {
         let editorWindow = try requireWindow()
         // Both ends resolve before the first event, so a drag never starts against one frame and ends against another.
         let start = try aim(drag.from, in: editorWindow)
-        let from = try editorPoint(start.point)
+        let (window, _, from) = try route(start.point)
         var reply: [String: Any] = [:]
         if let target = start.reply["target"] { reply["from"] = target }
         let to: CGPoint
@@ -336,7 +374,6 @@ final class DriverSession {
         case .by(let dx, let dy):
             to = CGPoint(x: from.x + dx, y: from.y + dy)
         }
-        let (window, _) = try route(from)
         let locations = DriverEvents.dragPath(from: from, to: to, steps: drag.steps).map {
             DriverWindows.location($0, in: window, editor: editorWindow)
         }
@@ -384,11 +421,35 @@ final class DriverSession {
         CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    /// Only a numbered, individually identifiable target needs a reference. Retain no accessibility control beyond its normal lifetime.
+    private func issueReference(for target: DriverTarget, scan: DriverTargets.Scan) -> String? {
+        guard target.isAmbiguous, let index = target.node else { return nil }
+        let reference = Self.targetReferencePrefix + UUID().uuidString
+        targetReferences[reference] = ListedTarget(element: scan.tree.objects[index], name: target.name,
+                                                   node: scan.tree.nodes[index], frameSeq: dispatcher.lastCommittedFrameSeq)
+        return reference
+    }
+
     /// Resolves a named target to the window point at its centre, after checking that a pointer there lands on it. Other points pass through unchanged.
     private func aim(_ point: DriverPoint?, in window: NSWindow) throws -> (point: DriverPoint?, reply: [String: Any]) {
         guard case .target(let name) = point else { return (point, [:]) }
         do {
-            let target = try DriverTargets.aim(name, scan: DriverTargets.scan(editor, in: window), in: window)
+            let scan = DriverTargets.scan(editor, in: window)
+            let target: DriverTarget
+            if name.hasPrefix(Self.targetReferencePrefix) {
+                guard let listed = targetReferences[name], let element = listed.element,
+                      listed.frameSeq == dispatcher.lastCommittedFrameSeq,
+                      let current = scan.targets.first(where: { candidate in
+                          guard candidate.name == listed.name, let index = candidate.node else { return false }
+                          return scan.tree.objects[index] === element && scan.tree.nodes[index] == listed.node
+                      }) else {
+                    throw DriverTargetError.staleReference
+                }
+                try DriverTargets.checkReachable(current, scan: scan, in: window)
+                target = current
+            } else {
+                target = try DriverTargets.aim(name, scan: scan, in: window)
+            }
             let center = target.center
             return (.window(x: center.x, y: center.y), ["target": target.json])
         } catch let error as DriverTargetError {

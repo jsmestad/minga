@@ -10,8 +10,6 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
   alias MingaAgent.Tool.Context
   alias MingaAgent.Tools
 
-  @moduletag :tmp_dir
-
   defmodule ProbeBackend do
     @moduledoc false
     @behaviour MingaAgent.Tools.ProcessBackend
@@ -31,7 +29,9 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
     end
   end
 
-  setup %{tmp_dir: root} do
+  setup do
+    root = Minga.Test.TempDir.create!()
+
     quota =
       start_supervised!(
         Supervisor.child_spec({ArtifactQuota, root: root}, id: make_ref(), restart: :temporary)
@@ -46,16 +46,18 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
         )
       )
 
-    session = start_supervised!({JobSessionStub, []}, id: make_ref())
+    session = start_supervised!({JobSessionStub, observer: self()}, id: make_ref())
 
     %{root: root, store: store, session: session}
   end
 
-  test "a foreground shell call runs as a job the session records with its exit code", ctx do
+  test "a foreground shell call runs as a job the session records with its exit code",
+       %{session: session} = ctx do
     shell = shell_callback(ctx, JobSessionStub.metadata(ctx.session))
 
     assert {:ok, _output} = shell.(%{"command" => "make test"})
     assert backend_runs(ctx) == ["make test"]
+    assert_receive {:job_settled, ^session, _id}, 5_000
 
     assert [%Record{background?: false, status: {:terminal, :failed, 7}, notice: :none}] =
              Session.jobs(ctx.session)
@@ -69,10 +71,11 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
     assert message =~ id
   end
 
-  test "job_status and job_output read the session's record", ctx do
+  test "job_status and job_output read the session's record", %{session: session} = ctx do
     metadata = JobSessionStub.metadata(ctx.session)
     assert {:ok, _output} = shell_callback(ctx, metadata).(%{"command" => "make test"})
     [%Record{id: id}] = Session.jobs(ctx.session)
+    assert_receive {:job_settled, ^session, ^id}, 5_000
 
     assert {:ok, status} = tool_callback(ctx, "job_status", metadata).(%{"job_id" => id})
     assert status =~ "Status: failed"
@@ -83,7 +86,8 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
     assert output =~ "Full output reference for fetch_output"
   end
 
-  test "a background job captures under its own key, apart from the start call's result", ctx do
+  test "a background job captures under its own key, apart from the start call's result",
+       %{session: session} = ctx do
     metadata = JobSessionStub.metadata(ctx.session)
     capture_key = {:delivery, "checkpoint", "call-background"}
 
@@ -94,7 +98,8 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
              })
 
     [%Record{id: id}] = Session.jobs(ctx.session)
-    assert {:ok, %Record{output_ref: reference}} = await_terminal(ctx.session, id)
+    assert_receive {:job_settled, ^session, ^id}, 5_000
+    assert {:ok, %Record{output_ref: reference}} = Session.job(ctx.session, id)
     assert %MingaAgent.Tool.Output.Reference{} = reference
 
     assert {:ok, stored} =
@@ -102,18 +107,6 @@ defmodule MingaAgent.Tools.ShellJobPathTest do
 
     assert stored.reference == reference
     assert {:error, :unknown_delivery} = ArtifactStore.lookup_delivery(ctx.store, capture_key)
-  end
-
-  # The background task settles asynchronously, so poll the public query.
-  defp await_terminal(session, id, attempts \\ 100) do
-    case Session.job(session, id) do
-      {:ok, %Record{status: :running}} when attempts > 0 ->
-        Process.sleep(10)
-        await_terminal(session, id, attempts - 1)
-
-      result ->
-        result
-    end
   end
 
   test "without an owning session the shell refuses instead of running the command", ctx do

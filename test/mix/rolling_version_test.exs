@@ -40,7 +40,7 @@ defmodule Minga.RollingVersionTest do
     '''
 
     {output, status} =
-      System.cmd("elixir", ["-e", code],
+      System.cmd("elixir", ["--erl", "+S 1:1", "-e", code],
         cd: Path.expand("../..", __DIR__),
         env: [{"MIX_ENV", "prod"}, {"MINGA_ROLLING_VERSION", nil}],
         stderr_to_stdout: true

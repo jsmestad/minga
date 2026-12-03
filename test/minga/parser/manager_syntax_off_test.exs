@@ -692,13 +692,15 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
     end
 
     test "a parse inside a budget longer than the stall timeout is not killed as a stall", ctx do
-      server = start_manager(ctx, stall_timeout_ms: 100, parse_budget_ms: 1_000)
+      server = start_manager(ctx, stall_timeout_ms: 100, parse_budget_ms: 60_000)
       a = register(server, "lib/a.ex")
       {token, :full} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
 
-      # Past the plain stall timeout, still inside the parse's budget.
-      refute_receive {:parser_os_process_killed, _}, 400
+      {_barrier, timer} = server |> in_flight() |> InFlight.watchdog()
+      remaining = Process.read_timer(timer)
+      assert is_integer(remaining) and remaining > 100
+      refute_received {:parser_os_process_killed, _}
       complete_parse(server, a)
       refute syntax_off?(server, a)
     end

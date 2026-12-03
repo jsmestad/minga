@@ -45,12 +45,17 @@ defmodule MingaEditor.Journeys.QueueRestoreTest do
         agent_arrival_budget_ms: 4_000
       )
 
-    send_keys_sync(ctx, "<SPC>aSh")
-    send_keys_sync(ctx, title)
+    send_keys_async(ctx, "<SPC>aSh")
+    send(ctx.editor, {:minga_input, {:paste_event, title}})
 
-    wait_until(ctx, fn _state ->
-      %{picker_ui: %{activation_offer: offer}} = modal_picker!(ctx)
-      Enum.any?(offer.items, fn {_, _, item} -> match?({^record, {:disk, _}}, item.id) end)
+    wait_until(ctx, fn state ->
+      case state.shell_runtime.state.modal do
+        {:picker, %{picker_ui: %{activation_offer: %{items: items}}}} ->
+          Enum.any?(items, fn {_, _, item} -> match?({^record, {:disk, _}}, item.id) end)
+
+        _ ->
+          false
+      end
     end)
 
     send_keys_sync(ctx, "<CR>")

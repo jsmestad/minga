@@ -530,6 +530,59 @@ struct DriverHandlerTests {
         #expect(mounted.spy.actions.count == before, "the editor under the child window got nothing")
     }
 
+    @Test("a listed duplicate target reference cannot click the button that takes its numbered name")
+    func duplicateTargetReference() async throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let origin = mounted.window.frame.origin
+        let overlay = RecordingPopoverWindow(contentRect: NSRect(x: origin.x + 40, y: origin.y + 40, width: 200, height: 175),
+                                             styleMask: [.borderless], backing: .buffered, defer: false)
+        overlay.isReleasedWhenClosed = false
+        let content = try #require(overlay.contentView)
+        let buttons = [100.0, 60.0, 20.0].map { y in
+            let button = NSButton(title: "Apply", target: nil, action: nil)
+            button.frame = CGRect(x: 20, y: y, width: 100, height: 24)
+            content.addSubview(button)
+            return button
+        }
+        let literal = NSButton(title: "Apply#1", target: nil, action: nil)
+        literal.frame = CGRect(x: 20, y: 140, width: 100, height: 24)
+        content.addSubview(literal)
+        mounted.window.addChildWindow(overlay, ordered: .above)
+        defer { mounted.window.removeChildWindow(overlay); overlay.close(); drainQueuedMouseUps() }
+
+        func reference() async throws -> String {
+            let response = try reply(await mounted.controller.handle(line: #"{"action":"targets"}"#))
+            let targets = try #require(response["targets"] as? [[String: Any]])
+            let matches = targets.filter { $0["name"] as? String == "popover/button:Apply#1" }
+            #expect(matches.count == 2, "the literal label collides with the numbered duplicate")
+            return try #require(matches.compactMap { $0["targetRef"] as? String }.first)
+        }
+        func click(_ target: String) async throws -> [String: Any] {
+            try reply(await mounted.controller.handle(line: #"{"action":"click","target":"\#(target)"}"#))
+        }
+        func hitLastPress() -> NSView? {
+            guard let point = overlay.received.last?.locationInWindow else { return nil }
+            return content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        }
+
+        let original = try await reference()
+        #expect(try await click(original)["ok"] as? Bool == true)
+        #expect(hitLastPress() === buttons[0])
+        drainQueuedMouseUps()
+
+        buttons[0].removeFromSuperview()
+        let delivered = overlay.received.count
+        let stale = try await click(original)
+        #expect(stale["ok"] as? Bool == false)
+        #expect((stale["error"] as? String)?.contains("no longer matches") == true)
+        #expect(overlay.received.count == delivered)
+
+        let refreshed = try await reference()
+        #expect(try await click(refreshed)["ok"] as? Bool == true)
+        #expect(hitLastPress() === buttons[1])
+    }
+
     @Test("keys deferred after a Command key go one run loop turn each, so a key after one that opens a modal loop is sent inside that loop (#4742)")
     func deferredKeysInTurns() async {
         let sent = SentLog()
@@ -565,6 +618,32 @@ struct DriverHandlerTests {
         #expect(active["topLine"] as? Int == 50 && active["bottomLine"] as? Int == 69)
         #expect((active["rows"] as? [[String: Any]])?.first?["text"] as? String == "line 50")
         #expect((active["committed"] as? [String: Any])?["anchorTop"] as? Int == 50)
+    }
+
+    @Test("a compact capture reports the shown pane and its scroll position without visible text")
+    func compactCapture() throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let summary = DriverCapture.summary(editor: mounted.editor, window: mounted.window)
+        let editor = try #require(summary["editor"] as? [String: Any])
+        let active = try #require(editor["active"] as? [String: Any])
+        #expect(active["topRank"] as? Double == 50)
+        #expect((active["viewport"] as? [String: Any])?["rows"] as? Int == 20)
+        #expect(active["rows"] == nil)
+    }
+
+    @Test("a compact capture identifies the native control actually receiving keys")
+    func compactCaptureFocus() throws {
+        let mounted = try mount()
+        defer { mounted.window.close() }
+        let query = NSTextField(string: "not exposed in capture")
+        query.frame = CGRect(x: 20, y: 20, width: 130, height: 24)
+        query.setAccessibilityIdentifier("test-focus-field")
+        mounted.editor.addSubview(query)
+        try #require(mounted.window.makeFirstResponder(query))
+        let summary = DriverCapture.summary(editor: mounted.editor, window: mounted.window)
+        let focus = try #require(summary["focus"] as? [String: Any])
+        #expect((focus["control"] as? [String: String])?["identifier"] == "test-focus-field")
     }
 }
 

@@ -18,15 +18,18 @@ defmodule MingaEditor.Input.PromptKeysWiringTest do
     File.write!(other, "other\n")
 
     ctx = start_editor("origin", file_path: origin)
-    send_ex_sync(ctx, "e #{other}")
+    send_keys_async(ctx, ":")
+    send(ctx.editor, {:minga_input, {:paste_event, "e #{other}"}})
+    send_keys_async(ctx, "<CR>")
 
     send_keys_sync(ctx, "<Space>bb")
     assert picker_open?(ctx)
     await_picker_fetch(ctx)
+    assert %{id: {:file, initial}} = MingaEditor.UI.Picker.selected_item(picker_state(ctx))
 
     send_keys_sync(ctx, "<C-j>")
-    picker = modal_picker!(ctx).picker_ui.picker
-    assert %{id: {:file, highlighted}} = MingaEditor.UI.Picker.selected_item(picker)
+    assert %{id: {:file, highlighted}} = MingaEditor.UI.Picker.selected_item(picker_state(ctx))
+    refute highlighted == initial
 
     send_keys_sync(ctx, "<C-v>")
 

@@ -6,9 +6,9 @@ defmodule MingaAgent.Tools.RetainedShellStreamTest do
   alias MingaAgent.Tool.Output.Range
   alias MingaAgent.Tools.OutputCapture
 
-  @moduletag :tmp_dir
+  setup do
+    root = Minga.Test.TempDir.create!()
 
-  setup %{tmp_dir: root} do
     quota =
       start_supervised!(
         Supervisor.child_spec({ArtifactQuota, root: root},

@@ -131,6 +131,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   property "line-addressed painting equals the naive painter on every line, with and without a semantic layer" do
     check all({text, spans, semantic} <- case_gen(), max_runs: 300) do
       hl = highlight(text, spans, semantic)
+      syntax_only = Highlight.with_semantic(hl, nil)
       {all_spans, names} = absolute(hl, spans, semantic)
       lines = lines_with_offsets(text)
       batch = Highlight.styles_for_visible_lines(hl, 0, Enum.map(lines, &elem(&1, 0)), nil)
@@ -152,7 +153,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
         # Scope reads the parser's records only: a semantic layer never changes it.
         for col <- 0..byte_size(line)//1 do
           assert Highlight.scope_at(hl, {index, col}, nil) ==
-                   Highlight.scope_at(Highlight.with_semantic(hl, nil), {index, col}, nil)
+                   Highlight.scope_at(syntax_only, {index, col}, nil)
         end
       end)
 

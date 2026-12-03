@@ -8,8 +8,6 @@ defmodule MingaAgent.Tools.RetainedShellTimeoutTest do
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tools
 
-  @moduletag :tmp_dir
-
   defmodule TimeoutBackend do
     @moduledoc false
     @behaviour MingaAgent.Tools.ProcessBackend
@@ -26,7 +24,9 @@ defmodule MingaAgent.Tools.RetainedShellTimeoutTest do
     end
   end
 
-  test "the canonical shell timeout becomes an incomplete retained Output", %{tmp_dir: root} do
+  test "the canonical shell timeout becomes an incomplete retained Output" do
+    root = Minga.Test.TempDir.create!()
+
     quota =
       start_supervised!(
         Supervisor.child_spec({ArtifactQuota, root: root},

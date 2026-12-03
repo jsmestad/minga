@@ -6,10 +6,8 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTimeoutTest do
   alias MingaAgent.ToolRouter.Context
   alias MingaAgent.ToolRouter.SourceCapture
 
-  @moduletag :tmp_dir
-
-  test "a disk read whose capture commit stalls reports storage_timeout and leaves nothing retained",
-       %{tmp_dir: root} do
+  test "a disk read whose capture commit stalls reports storage_timeout and leaves nothing retained" do
+    root = Minga.Test.TempDir.create!()
     path = Path.join(root, "slow.txt")
     File.write!(path, "α one\n  two\nthree")
     test_pid = self()
@@ -42,7 +40,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTimeoutTest do
     assert {:error, :storage_timeout} =
              SourceCapture.capture(%Context{}, path, store, delivery_key, [])
 
-    assert_receive {:stalled, ^store}
+    assert_receive {:stalled, ^store}, 5_000
     send(store, :release)
 
     # The store completes the stalled append, then cancels the abandoned capture.

@@ -42,6 +42,31 @@ enum DriverCapture {
                 "editor": editorState]
     }
 
+    static func summary(editor: EditorNSView, window: NSWindow) -> [String: Any] {
+        let layers = DriverWindows.layers(of: window)
+        let key = DriverWindows.keyLayer(layers)
+        var focus: [String: Any] = ["window": key.kind.rawValue]
+        if key.kind == .editor,
+           let owner = editor.dispatcher.guiState.focusOwnerState.decodedOwner,
+           let responder = owner.responderKind {
+            focus["committedResponder"] = String(describing: responder)
+        }
+        if let view = key.window.firstResponder as? NSView {
+            let control = (view as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil } ?? view
+            var identity: [String: String] = [:]
+            if let label = control.accessibilityLabel(), !label.isEmpty { identity["label"] = label }
+            let identifier = control.accessibilityIdentifier()
+            if !identifier.isEmpty { identity["identifier"] = identifier }
+            if !identity.isEmpty { focus["control"] = identity }
+        }
+        return [
+            "format": "summary",
+            "editor": editorPanes(editor: editor, includingRows: false),
+            "windows": windows(layers, editor: window),
+            "focus": focus,
+        ]
+    }
+
     /// The windows over the editor window, front to back, each with its kind, AppKit class and frame in the editor window's points.
     static func windows(_ layers: [DriverLayer], editor: NSWindow) -> [[String: Any]] {
         layers.filter { $0.kind != .editor }.map { layer in
@@ -79,7 +104,7 @@ enum DriverCapture {
     // MARK: - Editor panes
 
     /// Every editor pane in the last presented frame, as the user sees it.
-    static func editorPanes(editor: EditorNSView) -> [String: Any] {
+    static func editorPanes(editor: EditorNSView, includingRows: Bool = true) -> [String: Any] {
         guard let visible = editor.dispatcher.visibleEditorPresentation else { return ["presented": false] }
         let snapshot = visible.snapshot
         let rowHeight = editor.scrollRowHeightForDriver
@@ -87,7 +112,7 @@ enum DriverCapture {
         let panes: [[String: Any]] = snapshot.surfaces.filter { $0.windowId != 65534 }.map { surface in
             let offset = visible.localTransform?.windowId == surface.windowId ? visible.localTransform?.offset.y ?? 0 : 0
             return pane(surface, localOffsetRows: rowHeight > 0 ? Double(offset / rowHeight) : 0,
-                        active: surface.windowId == activeID)
+                        active: surface.windowId == activeID, includingRows: includingRows)
         }
         var state: [String: Any] = ["presented": true, "frameSeq": Int(snapshot.frameSeq), "panes": panes]
         if let active = panes.first(where: { $0["active"] as? Bool == true }) { state["active"] = active }
@@ -97,18 +122,10 @@ enum DriverCapture {
     /// One pane: the buffer it shows (by the name the editor reads aloud), where it is scrolled and the rows it shows.
     ///
     /// `topRank` is the visible rank on the top row, counting the local scroll offset, so it is fractional mid-gesture. `rows` starts at the first row any part of which shows, one entry per text-area row.
-    static func pane(_ surface: PresentedWindowSurface, localOffsetRows: Double, active: Bool) -> [String: Any] {
+    static func pane(_ surface: PresentedWindowSurface, localOffsetRows: Double, active: Bool, includingRows: Bool = true) -> [String: Any] {
         let content = surface.content
         let viewport = surface.paneGeometry.viewport
         let origin = content.presentationRowOrigin
-        let firstRow = Int((localOffsetRows + 0.001).rounded(.down))
-        var rows: [[String: Any]] = []
-        for index in 0..<Int(viewport.rows) {
-            guard let (_, row) = content.row(atPresentationRow: firstRow + index) else { break }
-            var entry: [String: Any] = ["line": Int(row.bufLine), "text": row.text]
-            if row.kind != .normal { entry["kind"] = kindName(row.kind) }
-            rows.append(entry)
-        }
         var pane: [String: Any] = [
             "windowId": Int(surface.windowId),
             "active": active,
@@ -121,13 +138,23 @@ enum DriverCapture {
             "originRank": origin,
             "localOffsetRows": (localOffsetRows * 1000).rounded() / 1000,
             "topRank": (Double(origin) * 1000 + localOffsetRows * 1000).rounded() / 1000,
-            "rows": rows,
             "cursor": ["row": Int(content.cursorRow), "col": Int(content.cursorCol), "visible": content.cursorVisible],
         ]
-        if let top = rows.first?["line"] { pane["topLine"] = top }
-        if let bottom = rows.last?["line"] {
-            pane["bottomLine"] = bottom
-            pane["bottomRank"] = origin + firstRow + rows.count - 1
+        if includingRows {
+            let firstRow = Int((localOffsetRows + 0.001).rounded(.down))
+            var rows: [[String: Any]] = []
+            for index in 0..<Int(viewport.rows) {
+                guard let (_, row) = content.row(atPresentationRow: firstRow + index) else { break }
+                var entry: [String: Any] = ["line": Int(row.bufLine), "text": row.text]
+                if row.kind != .normal { entry["kind"] = kindName(row.kind) }
+                rows.append(entry)
+            }
+            pane["rows"] = rows
+            if let top = rows.first?["line"] { pane["topLine"] = top }
+            if let bottom = rows.last?["line"] {
+                pane["bottomLine"] = bottom
+                pane["bottomRank"] = origin + firstRow + rows.count - 1
+            }
         }
         if let maxTop = content.residentMaxTop { pane["maxTopRank"] = maxTop }
         if let scroll = content.scrollPresentation {

@@ -818,6 +818,8 @@ Launch runs the server's own checkout unless "checkout" names another worktree o
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
 
+For a duplicate label, use targetRef in place of the target name when list_targets provides it. The reference fails without clicking if the control changed. Refresh list_targets to get a new reference.
+
 An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Use activate for native file-panel buttons listed in nativeTargets; it uses macOS Accessibility, not a mouse event. Split dividers are drag targets, not buttons."""
 
 POSITION_SCHEMA = {
@@ -851,7 +853,7 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. On a which-key row, `keyHint` is the key the panel shows for that row. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Use `targetRef` as the `target` value when present to avoid acting on a different control after duplicate names are renumbered. On a which-key row, `keyHint` is the displayed key. `windows` lists overlays front to back. Re-list after the window changes.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
@@ -896,9 +898,10 @@ def mcp_tools():
             "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
             **SETTLE_SCHEMA,
         }, ["instance", "action"]),
-        tool("capture", "Capture the window: its PNG, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position.", {
+        tool("capture", "Capture what the window shows. Default full capture returns a PNG and detailed JSON. Use format: summary to verify the active buffer, pane sizes, cursor, scroll position, key-routing window and open overlays without an image or visible text.", {
             **INSTANCE_SCHEMA,
             "name": {"type": "string", "description": "File name for the capture in the instance's output folder."},
+            "format": {"type": "string", "enum": ["full", "summary"], "description": "Full (default) writes PNG and JSON files; summary returns only window and editor state."},
         }, ["instance"]),
     ]
 
@@ -1113,6 +1116,13 @@ class McpServer:
 
     def tool_capture(self, arguments):
         driven = self.instance(arguments)
+        capture_format = arguments.get("format", "full")
+        if capture_format == "summary":
+            if "name" in arguments:
+                raise ToolError("name is only available for full captures")
+            return self.reply(driven.send({"action": "captureSummary"}))
+        if capture_format != "full":
+            raise ToolError("format is full or summary")
         with self.lock:
             self.captures += 1
             name = arguments.get("name") or f"capture-{self.captures}"

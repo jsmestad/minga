@@ -125,6 +125,7 @@ defmodule MingaAgent.Providers.Native do
           config: AgentConfig.t(),
           selection: ModelSelection.t(),
           session_manager: pid() | nil,
+          tool_deadline_clock: {pid(), reference(), non_neg_integer()} | nil,
           execution: ExecutionState.t(),
           tools: [term()],
           project_root: String.t(),
@@ -427,6 +428,7 @@ defmodule MingaAgent.Providers.Native do
       mcp_errors: %{},
       mcp_registry: mcp_registry,
       session_manager: Keyword.get(opts, :session_manager),
+      tool_deadline_clock: Keyword.get(opts, :tool_deadline_clock),
       read_only?: read_only?,
       tool_allowlist: tool_allowlist,
       tool_metadata: tool_metadata
@@ -1216,6 +1218,7 @@ defmodule MingaAgent.Providers.Native do
       max_turns: state.max_turns,
       max_cost: state.max_cost,
       session_cost: state.session_cost,
+      tool_deadline_clock: state.tool_deadline_clock,
       inference_routes: state.inference_routes
     }
 
@@ -2509,6 +2512,11 @@ defmodule MingaAgent.Providers.Native do
         {monitor_ref, result_ref}
       end)
 
+    case lctx.tool_deadline_clock do
+      nil -> :ok
+      {owner, ref, _now} -> send(owner, {ref, :tool_clock_ready, self()})
+    end
+
     results = collect_tool_results(lctx, waits, monitors, timeout, %{})
 
     Enum.map(tasks, fn {index, _tool_call, _pid, _monitor_ref, result_ref} ->
@@ -2534,6 +2542,8 @@ defmodule MingaAgent.Providers.Native do
     do: results
 
   defp collect_tool_results(lctx, waits, monitors, timeout, results) do
+    clock = lctx.tool_deadline_clock
+
     receive do
       {result_ref, :tool_result, result} when is_map_key(waits, result_ref) ->
         {wait, waits} = Map.pop!(waits, result_ref)
@@ -2541,8 +2551,16 @@ defmodule MingaAgent.Providers.Native do
         collect_tool_results(lctx, waits, monitors, timeout, Map.put(results, result_ref, result))
 
       {result_ref, :executing} when is_map_key(waits, result_ref) ->
-        waits = Map.update!(waits, result_ref, &start_tool_clock(&1, timeout))
+        waits = Map.update!(waits, result_ref, &start_tool_clock(&1, timeout, clock))
+        report_tool_deadline(clock, Map.fetch!(waits, result_ref))
         collect_tool_results(lctx, waits, monitors, timeout, results)
+
+      {ref, :advance_tool_clock, now, ack}
+      when is_tuple(clock) and ref == elem(clock, 1) and now >= elem(clock, 2) ->
+        lctx = %{lctx | tool_deadline_clock: {elem(clock, 0), ref, now}}
+        {expired, waits} = expire_tool_waits(lctx, waits)
+        send(elem(clock, 0), {ack, :tool_clock_advanced, next_tool_deadline_ms(waits, now)})
+        collect_tool_results(lctx, waits, monitors, timeout, Map.merge(results, expired))
 
       {:DOWN, monitor_ref, :process, _pid, reason} when is_map_key(monitors, monitor_ref) ->
         result_ref = Map.fetch!(monitors, monitor_ref)
@@ -2550,30 +2568,48 @@ defmodule MingaAgent.Providers.Native do
         result = receive_tool_result_after_down(lctx, wait.tool_call, result_ref, reason)
         collect_tool_results(lctx, waits, monitors, timeout, Map.put(results, result_ref, result))
     after
-      next_tool_deadline_ms(waits) ->
+      tool_receive_timeout(waits, clock) ->
         {expired, waits} = expire_tool_waits(lctx, waits)
         collect_tool_results(lctx, waits, monitors, timeout, Map.merge(results, expired))
     end
   end
 
-  @spec start_tool_clock(tool_wait(), timeout()) :: tool_wait()
-  defp start_tool_clock(wait, :infinity), do: wait
+  @typep tool_deadline_clock :: {pid(), reference(), non_neg_integer()} | nil
 
-  defp start_tool_clock(wait, timeout_ms),
-    do: %{wait | deadline: System.monotonic_time(:millisecond) + timeout_ms}
+  @spec start_tool_clock(tool_wait(), timeout(), tool_deadline_clock()) :: tool_wait()
+  defp start_tool_clock(wait, :infinity, _clock), do: wait
 
-  @spec next_tool_deadline_ms(%{reference() => tool_wait()}) :: timeout()
-  defp next_tool_deadline_ms(waits) do
+  defp start_tool_clock(wait, timeout_ms, clock),
+    do: %{wait | deadline: tool_clock_now(clock) + timeout_ms}
+
+  @spec report_tool_deadline(tool_deadline_clock(), tool_wait()) :: :ok
+  defp report_tool_deadline(nil, _wait), do: :ok
+
+  defp report_tool_deadline({owner, ref, _now}, wait) do
+    send(owner, {ref, :tool_deadline, self(), wait.pid, wait.deadline})
+    :ok
+  end
+
+  @spec tool_clock_now(tool_deadline_clock()) :: integer()
+  defp tool_clock_now(nil), do: System.monotonic_time(:millisecond)
+  defp tool_clock_now({_owner, _ref, now}), do: now
+
+  @spec tool_receive_timeout(%{reference() => tool_wait()}, tool_deadline_clock()) :: timeout()
+  defp tool_receive_timeout(waits, nil), do: next_tool_deadline_ms(waits, tool_clock_now(nil))
+  defp tool_receive_timeout(_waits, {_owner, _ref, _now}), do: :infinity
+
+  @spec next_tool_deadline_ms(%{reference() => tool_wait()}, integer()) :: timeout()
+  defp next_tool_deadline_ms(waits, now) do
     case waits |> Map.values() |> Enum.map(& &1.deadline) |> Enum.reject(&is_nil/1) do
       [] -> :infinity
-      deadlines -> max(Enum.min(deadlines) - System.monotonic_time(:millisecond), 0)
+      deadlines -> max(Enum.min(deadlines) - now, 0)
     end
   end
 
   @spec expire_tool_waits(loop_ctx(), %{reference() => tool_wait()}) ::
           {%{reference() => tool_execution_result()}, %{reference() => tool_wait()}}
   defp expire_tool_waits(lctx, waits) do
-    now = System.monotonic_time(:millisecond)
+    now = tool_clock_now(lctx.tool_deadline_clock)
 
     {expired, remaining} =
       Map.split_with(waits, fn {_result_ref, wait} ->

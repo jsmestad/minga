@@ -70,8 +70,9 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
 
       :ok = adopt(buffer, old_swap, "unsaved text")
 
-      # Auto-save would have written the file by now. The text is on the screen, not in the file.
-      refute_receive {:minga_event, :buffer_saved, _event}, 400
+      # Recovery does not arm an auto-save; only an edit can start that timer.
+      assert %{auto_save_timer: nil} = :sys.get_state(buffer)
+      refute_received {:minga_event, :buffer_saved, _event}
       assert File.read!(ctx.path) == "saved text"
       assert Buffer.dirty?(buffer)
 
