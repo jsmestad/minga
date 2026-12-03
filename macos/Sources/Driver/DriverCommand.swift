@@ -21,6 +21,7 @@ enum DriverCommand: Equatable, Sendable {
     case drag(DriverDrag)
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
     case targets(all: Bool)
+    case activate(target: String)
     /// Sets the window's content size in points.
     case resize(width: Double, height: Double)
     /// Waits until the BEAM has drained this instance's input and the last committed frame is on screen.
@@ -289,6 +290,11 @@ extension DriverCommand {
             return .drag(try fields.drag())
         case "targets":
             return .targets(all: try fields.optionalBool("all") ?? false)
+        case "activate":
+            guard let target = try fields.optionalString("target"), !target.isEmpty else {
+                throw DriverParseError.invalid("activate: give a native target name from list_targets")
+            }
+            return .activate(target: target)
         case "resize":
             let width = try fields.double("width")
             let height = try fields.double("height")
