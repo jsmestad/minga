@@ -815,7 +815,7 @@ Launch runs the server's own checkout unless "checkout" names another worktree o
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
 
-An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Split dividers are drag targets, not buttons."""
+An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Use activate for native file-panel buttons listed in nativeTargets; it uses macOS Accessibility, not a mouse event. Split dividers are drag targets, not buttons."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -848,7 +848,7 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
+        tool("list_targets", "List exact target names and frames for the current window. Use pointer actions for reachable entries in `targets`, including overlay controls and split dividers. Use `activate` for buttons in `nativeTargets`. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
@@ -1060,7 +1060,7 @@ class McpServer:
             request["all"] = True
         reply = self.instance(arguments).send(request)
         windows = reply.get("windows", [])
-        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"}:
+        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"} and not reply.get("nativeTargets"):
             if not any(target["surface"] == kind and not target.get("unreachable") for target in reply["targets"]):
                 warning = f"The open {kind} is blocking editor targets but exposes no reachable named controls."
                 reply["warning"] = f"{reply['warning']}\n{warning}" if reply.get("warning") else warning

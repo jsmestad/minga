@@ -58,7 +58,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | Tool | What it does |
 |---|---|
 | `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`), `agent` (a scripted stand-in agent, below). Returns the instance id. |
-| `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
+| `list_targets` | Pointer targets in `targets`, enabled native file-panel buttons in `nativeTargets` when macOS exposes them, and overlays in `windows`. `all: true` adds covered pointer targets with what covers each. |
 | `activate` | Activates an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |
@@ -144,7 +144,7 @@ A target action resolves the name against the window as it is when the action ru
 
 An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. `list_targets.windows` identifies those windows. Pointer targets under `targets` receive real events through hit testing. Keys go to the open sheet, a popover that takes the keyboard, or the editor. `capture` draws the overlays where they sit.
 
-While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. The native file panels (Open, Save As) are the exception: macOS draws them in a service of its own, which takes no clicks or keys and exposes no controls to an app that is not active, and a driven instance never is (see [Out of the way](#out-of-the-way)). So a script can open one and capture it, as `test/drive/open_file_sheet.jsonl` does with `<D-o>`, but cannot press its buttons, and the sheet stays open until the instance quits. To drive Minga's own quit prompt instead, see `test/drive/quit_prompt_cancel_discard.jsonl`.
+While an alert or sheet is open it takes every click, so targets behind it are covered. The native Open and Save panels run in a separate macOS service and do not take the driver's pointer or key events. When `list_targets` exposes a native button, use its exact name from `nativeTargets` with `activate`, then capture the window to confirm the result. This uses macOS Accessibility, so the driver's launcher needs Accessibility permission. To drive Minga's own quit prompt, see `test/drive/quit_prompt_cancel_discard.jsonl`.
 
 ## Drag
 
