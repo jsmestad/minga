@@ -848,7 +848,7 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. On a which-key row, `keyHint` is the key the panel shows for that row. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
