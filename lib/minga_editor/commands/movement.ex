@@ -1041,15 +1041,26 @@ defmodule MingaEditor.Commands.Movement do
     if line_idx < 0 or line_idx >= Enum.count(lines) do
       0
     else
-      wrap_map = WrapMap.compute(lines, content_w, wrap_opts(buf, oracle))
-
-      cursor_entry = Enum.at(wrap_map, line_idx)
-      {visual_row_idx, _row} = WrapMap.row_at_byte(cursor_entry, cursor_col)
-      rows_before = wrap_map |> Enum.take(line_idx) |> WrapMap.visual_row_count()
-      rows_before + visual_row_idx - vp.visual_row_offset
+      visual_row_in_lines(lines, line_idx, cursor_col, content_w, wrap_opts(buf, oracle)) -
+        vp.visual_row_offset
     end
   catch
     :exit, _ -> 0
+  end
+
+  @spec visual_row_in_lines(
+          [String.t()],
+          non_neg_integer(),
+          non_neg_integer(),
+          pos_integer(),
+          keyword()
+        ) ::
+          non_neg_integer()
+  defp visual_row_in_lines(lines, line_idx, cursor_col, content_w, opts) do
+    wrap_map = WrapMap.compute(lines, content_w, opts)
+    {visual_row, _row} = WrapMap.row_at_byte(Enum.at(wrap_map, line_idx), cursor_col)
+    rows_before = wrap_map |> Enum.take(line_idx) |> WrapMap.visual_row_count()
+    rows_before + visual_row
   end
 
   @spec center_wrapped_viewport(
@@ -1310,25 +1321,31 @@ defmodule MingaEditor.Commands.Movement do
     content_w = content_width(state)
     oracle = width_oracle(state)
     opts = wrap_opts(buf, oracle)
-    cursor = Buffer.cursor(buf)
-
-    # Walk from the cursor, or from the top row of the view when the cursor is off screen.
-    {start, steps} =
-      case wrapped_screen_row(buf, vp, cursor, content_w, oracle) do
-        {:in_view, _row} ->
-          {cursor, distance}
-
-        {:off_screen, row} ->
-          row = row |> max(margin) |> min(Viewport.content_rows(vp) - 1 - margin)
-          {{vp.top, 0}, vp.visual_row_offset + row + distance}
-      end
 
     state = scroll_window(state, window, buf, distance)
 
-    Buffer.apply_motion(buf, fn doc, _pos ->
-      # An edit may have removed the viewport's anchor since the last frame.
-      {line, col} = start
-      start = {min(line, Document.line_count(doc) - 1), col}
+    Buffer.apply_motion(buf, fn doc, cursor ->
+      # An edit may have removed the top line or shortened its wrapped rows.
+      top = min(vp.top, Document.line_count(doc) - 1)
+
+      vp =
+        if vp.visual_row_offset == 0 do
+          Viewport.put_top(vp, top)
+        else
+          row_count = doc |> Document.line_at(top) |> WrapMap.count_rows(content_w, opts)
+          Viewport.put_top_visual(vp, top, vp.visual_row_offset, row_count)
+        end
+
+      {start, steps} =
+        case wrapped_screen_row(doc, vp, cursor, content_w, opts) do
+          {:in_view, _row} ->
+            {cursor, distance}
+
+          {:off_screen, row} ->
+            row = row |> max(margin) |> min(Viewport.content_rows(vp) - 1 - margin)
+            {{top, 0}, vp.visual_row_offset + row + distance}
+        end
+
       walk_visual_rows(doc, start, steps, content_w, opts)
     end)
 
@@ -1338,24 +1355,26 @@ defmodule MingaEditor.Commands.Movement do
   # Where the cursor sits among the view's screen rows. Off screen, the row is -1 above the view and the row count
   # below it.
   @spec wrapped_screen_row(
-          pid(),
+          Document.t(),
           Viewport.t(),
           Buffer.position(),
           pos_integer(),
-          Minga.Core.WidthOracle.t()
+          keyword()
         ) :: {:in_view | :off_screen, integer()}
-  defp wrapped_screen_row(buf, vp, {line, _col} = cursor, content_w, oracle) do
+  defp wrapped_screen_row(doc, vp, {line, col}, content_w, opts) do
     rows = Viewport.content_rows(vp)
+    line_idx = line - vp.top
 
     cond do
-      line < vp.top ->
+      line_idx < 0 ->
         {:off_screen, -1}
 
-      line - vp.top >= rows ->
+      line_idx >= rows ->
         {:off_screen, rows}
 
       true ->
-        row = cursor_visual_screen_row(buf, vp, cursor, content_w, oracle)
+        lines = Document.lines(doc, vp.top, line_idx + 1)
+        row = visual_row_in_lines(lines, line_idx, col, content_w, opts) - vp.visual_row_offset
 
         cond do
           row < 0 -> {:off_screen, -1}
