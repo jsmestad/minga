@@ -225,6 +225,7 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x7B), opcodes.GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION);
     try std.testing.expectEqual(@as(u8, 0x7C), opcodes.GUI_ACTION_OUTPUT_DRAWER_ACTION);
     try std.testing.expectEqual(@as(u8, 0x7D), opcodes.GUI_ACTION_QUICKFIX_DRAWER_ACTION);
+    try std.testing.expectEqual(@as(u8, 0x7E), opcodes.GUI_ACTION_HOVER_FOCUS);
 }
 
 test "protocol re-exports generated opcode constants" {
@@ -446,6 +447,7 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION, protocol.GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION);
     try std.testing.expectEqual(opcodes.GUI_ACTION_OUTPUT_DRAWER_ACTION, protocol.GUI_ACTION_OUTPUT_DRAWER_ACTION);
     try std.testing.expectEqual(opcodes.GUI_ACTION_QUICKFIX_DRAWER_ACTION, protocol.GUI_ACTION_QUICKFIX_DRAWER_ACTION);
+    try std.testing.expectEqual(opcodes.GUI_ACTION_HOVER_FOCUS, protocol.GUI_ACTION_HOVER_FOCUS);
 }
 
 test "protocol exposes generated opcode declarations" {
@@ -668,5 +670,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION")) @compileError("missing GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION");
         if (!@hasDecl(protocol, "GUI_ACTION_OUTPUT_DRAWER_ACTION")) @compileError("missing GUI_ACTION_OUTPUT_DRAWER_ACTION");
         if (!@hasDecl(protocol, "GUI_ACTION_QUICKFIX_DRAWER_ACTION")) @compileError("missing GUI_ACTION_QUICKFIX_DRAWER_ACTION");
+        if (!@hasDecl(protocol, "GUI_ACTION_HOVER_FOCUS")) @compileError("missing GUI_ACTION_HOVER_FOCUS");
     }
 }

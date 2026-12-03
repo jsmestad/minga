@@ -29,6 +29,7 @@ private struct HoverPointerSurface: NSViewRepresentable {
 public struct HoverPopupOverlay: View {
     public enum Action: Equatable, Sendable {
         case activate(offer: UInt64, action: UInt16)
+        case focus(offer: UInt64)
     }
 
     public init(state: HoverPopupState, maxWidth: CGFloat = 500, sendAction: ViewActionHandler<Action>?) {
@@ -73,7 +74,7 @@ public struct HoverPopupOverlay: View {
                     }
                 }
                 .anatomyPart("hover.document", text: "Hover documentation")
-                if let offer = content.offer, offer.showsActions || !offer.openLabel.isEmpty {
+                if let offer = content.offer, offer.showsActions || offer.canFocusDocument || !offer.openLabel.isEmpty {
                     Divider()
                         .overlay(theme.popupBorder)
                         .padding(.horizontal, Spacing.lg)
@@ -124,6 +125,12 @@ public struct HoverPopupOverlay: View {
                 HoverFooterAction(label: offer.openLabel, shortcut: offer.openKey, part: "hover.openAction", theme: theme) {
                     sendAction?(.activate(offer: offer.id, action: 0))
                 }
+            }
+            if offer.canFocusDocument {
+                HoverFooterAction(label: "Focus", shortcut: "K", part: "hover.focusAction", theme: theme) {
+                    sendAction?(.focus(offer: offer.id))
+                }
+                .accessibilityHint("Show the full hover. Shortcut: K")
             }
             if offer.showsActions {
                 HoverFooterAction(label: "Actions", shortcut: "g.", part: "hover.actions", theme: theme) {

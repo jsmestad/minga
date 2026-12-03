@@ -297,7 +297,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       act_menu_target: 0x7A,
       diagnostics_drawer_action: 0x7B,
       output_drawer_action: 0x7C,
-      quickfix_drawer_action: 0x7D
+      quickfix_drawer_action: 0x7D,
+      hover_focus: 0x7E
     )
   end
 

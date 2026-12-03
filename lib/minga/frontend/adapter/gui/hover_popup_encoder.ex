@@ -53,7 +53,8 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoder do
 
   defp fingerprint(%HoverPopup{} = model) do
     {model.visible?, model.anchor_row, model.anchor_col, model.focused?, model.scroll_offset,
-     model.content_lines, model.offer_id, model.actions?, model.open_label, model.open_key}
+     model.content_lines, model.offer_id, model.actions?, model.focus_document?, model.open_label,
+     model.open_key}
   end
 
   @spec encode_line(Line.t(), Writer.t()) :: Writer.t()
@@ -67,16 +68,18 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoder do
   end
 
   @spec encode_hover_action(HoverPopup.t()) :: binary()
-  defp encode_hover_action(%HoverPopup{actions?: false, open_label: nil}),
+  defp encode_hover_action(%HoverPopup{actions?: false, focus_document?: false, open_label: nil}),
     do: <<@op_gui_hover_action, 1::16, 0::8>>
 
   defp encode_hover_action(%HoverPopup{} = model) do
+    flags = if(model.actions?, do: 1, else: 0) + if(model.focus_document?, do: 2, else: 0)
+
     payload =
       :gui_hover_action
       |> Writer.new()
       |> Writer.append(<<1::8>>)
       |> Writer.uint64(:offer_id, model.offer_id)
-      |> Writer.uint8(:actions, if(model.actions?, do: 1, else: 0))
+      |> Writer.uint8(:flags, flags)
       |> Writer.string16(:open_label, model.open_label || "")
       |> Writer.string16(:open_key, open_key(model))
       |> Writer.finish()

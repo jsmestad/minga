@@ -1299,14 +1299,16 @@ public enum Wire {
     public struct HoverOffer: Sendable, Equatable {
         public let id: UInt64
         public let showsActions: Bool
+        public let canFocusDocument: Bool
         /// The Open action's verb, for example "Open conversation". Empty means no Open action.
         public let openLabel: String
         /// The key that runs the Open action, for example "↩". Empty means no key runs it.
         public let openKey: String
 
-        public init(id: UInt64, showsActions: Bool, openLabel: String, openKey: String = "") {
+        public init(id: UInt64, showsActions: Bool, canFocusDocument: Bool = false, openLabel: String, openKey: String = "") {
             self.id = id
             self.showsActions = showsActions
+            self.canFocusDocument = canFocusDocument
             self.openLabel = openLabel
             self.openKey = openKey
         }

@@ -369,6 +369,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:hover_open_action, offer, action}),
     do: MingaEditor.Shell.Traditional.HoverPopupWorkflow.activate_offer(state, offer, action)
 
+  defp dispatch_action(state, {:hover_focus, offer}),
+    do: MingaEditor.Shell.Traditional.HoverPopupWorkflow.activate_offer(state, offer, :focus)
+
   defp dispatch_action(state, {:empty_state_activate, item_id}) do
     Commands.Launchpad.activate(state, item_id)
   end

@@ -216,6 +216,7 @@ private struct ActMenuEditorBoundsKey: PreferenceKey {
 
 private enum EditorOverlayAction: Equatable, Sendable {
     case openHover(offer: UInt64, action: UInt16)
+    case focusHover(offer: UInt64)
     case selectCompletion(generation: UInt32, itemID: String)
 }
 
@@ -250,6 +251,7 @@ private struct EditorOverlayHost<ExtensionContent: View>: View {
                             HoverPopupOverlay(state: input.hoverPopupState, maxWidth: max(0, viewport.size.width - Spacing.md), sendAction: translatedAction {
                                 switch $0 {
                                 case .activate(let offer, let action): .openHover(offer: offer, action: action)
+                                case .focus(let offer): .focusHover(offer: offer)
                                 }
                             })
                         }
@@ -1022,6 +1024,7 @@ public struct ContentView<EditorSurface: View>: View {
                 sendAction: translatedAction { (action: EditorOverlayAction) in
                     switch action {
                     case .openHover(let offer, let action): .hoverOpen(offer: offer, action: action)
+                    case .focusHover(let offer): .hoverFocus(offer: offer)
                     case .selectCompletion(let generation, let itemID): .semanticItemActivate(surface: .completion, intent: 1, generation: generation, itemID: Data(itemID.utf8))
                     }
                 },

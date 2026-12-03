@@ -77,6 +77,19 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoderTest do
                <<@op_gui_hover_action, 14::16, 1, 42::64, 1, 0::16, 0::16>>
     end
 
+    test "updates a visible offer when its Focus capability changes" do
+      preview = %{hover_model() | focused?: false, scroll_offset: 0, open_label: nil}
+      {_, caches} = HoverPopupEncoder.encode(preview, Caches.new())
+
+      {full_available, caches} =
+        HoverPopupEncoder.encode(%{preview | focus_document?: true}, caches)
+
+      assert full_available =~ <<@op_gui_hover_action, 14::16, 1, 42::64, 0x03, 0::16, 0::16>>
+
+      {revoked, _caches} = HoverPopupEncoder.encode(preview, caches)
+      assert revoked =~ <<@op_gui_hover_action, 14::16, 1, 42::64, 0x01, 0::16, 0::16>>
+    end
+
     test "encodes syntax fallback foreground" do
       model = %HoverPopup{
         visible?: true,

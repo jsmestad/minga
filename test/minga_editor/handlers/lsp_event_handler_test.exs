@@ -13,7 +13,9 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.CompletionTrigger
   alias MingaEditor.Extension.Sidebar
+  alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
   alias MingaEditor.Handlers.FileEventHandler
+  alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Handlers.LspEventHandler
   alias MingaEditor.HoverPopup
   alias MingaEditor.Input.Hover
@@ -929,6 +931,27 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert {:handled, focused} = Hover.handle_key(state, ?K, 0)
       assert "The rest of the docs." in lines.(focused)
+
+      %{offer_id: first_offer} = Runtime.state(state.shell_runtime).hover_popup
+      replacement = CodeHoverWorkflow.open_cursor(state)
+      assert_receive {:lsp_request, "textDocument/hover", _, _, ref}
+      markdown = "Another first paragraph.\n\nOnly the replacement's full document."
+
+      {replacement, [:render_now]} =
+        LspEventHandler.handle(
+          replacement,
+          {:lsp_response, ref, {:ok, %{"contents" => markdown}}}
+        )
+
+      %{offer_id: replacement_offer} = Runtime.state(replacement.shell_runtime).hover_popup
+      assert lines.(replacement) == ["Unknown call", "", "Another first paragraph."]
+
+      stale_click = focus_hover_offer(replacement, first_offer)
+      assert lines.(stale_click) == lines.(replacement)
+
+      current_click = focus_hover_offer(stale_click, replacement_offer)
+      assert "Only the replacement's full document." in lines.(current_click)
+      assert Minga.Buffer.cursor(buffer) == {0, 0}
     end
 
     test "a disconnected or replaced provider cannot discard focused local diagnostics or add stale docs" do
@@ -992,6 +1015,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       popup = Runtime.state(state.shell_runtime).hover_popup
       assert {:open_session, "writer", "tool-42"} = popup.open_action
       assert HoverPopup.copy_text(popup) =~ "Minga · Task writer\nUnreviewed · "
+      assert focus_hover_offer(state, popup.offer_id) == state
 
       register_lsp_client(buffer, start_fake_lsp_client())
       state = CodeHoverWorkflow.open_cursor(state)
@@ -1003,7 +1027,18 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       popup = Runtime.state(state.shell_runtime).hover_popup
       assert {:open_session, "writer", "tool-42"} = popup.open_action
       assert HoverPopup.copy_text(popup) =~ "Docs first.\n\nMinga · Task writer\nUnreviewed · "
+      assert focus_hover_offer(state, popup.offer_id) == state
       assert Minga.Buffer.cursor(buffer) == {0, 0}
+    end
+
+    defp focus_hover_offer(state, offer) do
+      {:ok, action} =
+        ProtocolGUI.decode_gui_action(
+          Minga.Protocol.Opcodes.gui_action_hover_focus(),
+          <<offer::64>>
+        )
+
+      GuiActionHandler.dispatch(state, action)
     end
 
     test "a later edit closes the displayed hover; a delayed event for its own revision does not" do

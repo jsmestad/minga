@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 75
+  def protocol_version, do: 76
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -461,5 +461,7 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_output_drawer_action, do: 0x7C
   @spec gui_action_quickfix_drawer_action() :: non_neg_integer()
   def gui_action_quickfix_drawer_action, do: 0x7D
+  @spec gui_action_hover_focus() :: non_neg_integer()
+  def gui_action_hover_focus, do: 0x7E
 
 end

@@ -334,6 +334,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return sequence > 0 ? nil : .invalidPayload("Input barrier requires a positive input sequence")
         case .gitPullAndRetry(let toastID):
             return toastID > 0 ? nil : .invalidPayload("Git retry requires a positive toast identity")
+        case .hoverFocus(let offer):
+            return offer > 0 ? nil : .invalidPayload("Hover focus requires a positive offer identity")
         case .actMenuTarget(.fileTree(_, let itemID)), .actMenuTarget(.tasksDrawer(let itemID)):
             return oversizedString(itemID, limit: Int(UInt16.max))
         case .actMenuTarget(.approval(let sessionID, let requestID, let toolCallID)):
@@ -424,6 +426,7 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             encodeOutputDrawerAction(offer: offer, streamInstance: stream, intent: intent)
         case .agentNotificationOpen(let alert): encodeAgentNotificationOpen(alert: alert)
         case .hoverOpen(let offer, let action): encodeHoverOpenAction(offer: offer, action: action)
+        case .hoverFocus(let offer): encodeHoverFocus(offer: offer)
         case .pickerQueryChanged(let generation, let editSequence, let text): encodePickerQueryChanged(generation: generation, editSeq: editSequence, text: text)
         case .pickerItemActivate(let generation, let activationID): encodePickerItemActivate(generation: generation, activationID: activationID)
         case .actMenuAction(let offerID, let actionID):
@@ -1026,6 +1029,14 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[1] = GUI_ACTION_HOVER_OPEN_ACTION
         writeU64(&buf, 2, offer)
         writeU16(&buf, 10, action)
+        writeFrame(buf)
+    }
+
+    private func encodeHoverFocus(offer: UInt64) {
+        var buf = Data(count: 10)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_HOVER_FOCUS
+        writeU64(&buf, 2, offer)
         writeFrame(buf)
     }
 

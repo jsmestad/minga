@@ -164,8 +164,11 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
   def activate_open(state), do: state
 
   @doc "Applies only an action from the still-presented hover offer."
-  @spec activate_offer(EditorState.t(), pos_integer(), :open | :actions | {:link, pos_integer()}) ::
-          EditorState.t()
+  @spec activate_offer(
+          EditorState.t(),
+          pos_integer(),
+          :open | :actions | :focus | {:link, pos_integer()}
+        ) :: EditorState.t()
   def activate_offer(
         %{shell_runtime: %{state: %ShellState{hover_popup: %HoverPopup{offer_id: offer}}}} = state,
         offer,
@@ -185,6 +188,23 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
       )
       when source != nil,
       do: ActMenuWorkflow.open_hover(state, source)
+
+  def activate_offer(
+        %{
+          shell_runtime: %{
+            state: %ShellState{
+              hover_popup: %HoverPopup{offer_id: offer, code_source: source} = popup
+            }
+          }
+        } = state,
+        offer,
+        :focus
+      )
+      when is_map(source) do
+    if HoverPopup.can_focus_document?(popup) and CodeHoverWorkflow.source_live?(state, source),
+      do: focus(state),
+      else: state
+  end
 
   def activate_offer(
         %{shell_runtime: %{state: %ShellState{hover_popup: %HoverPopup{offer_id: offer} = popup}}} =
