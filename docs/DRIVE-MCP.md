@@ -67,6 +67,8 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 
 Input tools wait for the editor to handle the input and present the frame before they return, so the next `capture` or `list_targets` sees the result. Pass `settle: false` to skip that wait.
 
+CUA mode distinguishes tapping Space from holding it through another keypress. To enter its Windows leader group, pass `{"action":"keyChord","hold":"<Space>","tap":"w"}` as the `action` argument to `act`, then send a separate `key` action with `"keys":"v"` to split the editor to the right. `hold` takes one unmodified key and `tap` takes one different key without Command. Older builds that do not support `keyChord` reject the action without typing either key.
+
 Give the project copy a marker such as `mix.exs` or `.git`; without one, the file tree and the picker have no project to show.
 
 ## Drive another worktree

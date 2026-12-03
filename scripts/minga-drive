@@ -15,7 +15,10 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
     {"action": "assert", "that": "exited", "message": "..."}
         Holds once the app has quit by itself, such as after a click on a quit prompt's Discard; it waits for the app to exit, up to the run's timeout.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), keyChord, text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
+
+    {"action": "keyChord", "hold": "<Space>", "tap": "w"}
+        Holds one unmodified key while tapping a different key, without Command. In CUA mode this opens the Windows leader group; tap "v" with key once the editor settles to split the editor.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
 
@@ -765,7 +768,7 @@ def run_script(path, instances, out_root, timeout):
 # `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INPUT_ACTIONS = {"key", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
+INPUT_ACTIONS = {"key", "keyChord", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
 
 MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
 
@@ -840,7 +843,7 @@ def mcp_tools():
             "momentumLines": {"type": "integer", "description": "Rows of trackpad momentum after the fingers lift."},
             **SETTLE_SCHEMA,
         }, ["instance", "lines"]),
-        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation, such as \"<Space>ff\" or \"<C-u>\"; a Command key such as \"<D-q>\" goes to the menu bar first), text, wheel, scroll, click, hover, drag, resize, waitFrame or targets. `scripts/minga-drive --help` describes the fields.", {
+        tool("act", "Send any minga-drive action and return its reply: key (keys in Vim notation such as \"<Space>ff\" or \"<C-u>\"; Command keys such as \"<D-q>\" go to the menu bar first), keyChord (hold one key while tapping another, e.g. {\"action\":\"keyChord\",\"hold\":\"<Space>\",\"tap\":\"w\"} for the CUA Space leader), text, wheel, scroll, click, hover, drag, resize, waitFrame or targets.", {
             **INSTANCE_SCHEMA,
             "action": {"type": "object", "description": "One action object, such as {\"action\": \"key\", \"keys\": \"gg\"}."},
             **SETTLE_SCHEMA,
