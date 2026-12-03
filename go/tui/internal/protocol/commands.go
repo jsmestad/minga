@@ -144,38 +144,43 @@ type ChromePayload struct {
 }
 
 type WindowContent struct {
-	ID                      uint16
-	CursorRow               uint16
-	CursorCol               uint16
-	CursorShape             byte
-	CursorVisible           bool
-	ScrollLeft              uint16
-	ScrollLeftSet           bool
-	ContentEpoch            uint32
-	AccessibilityGeneration uint64
-	AccessibilitySet        bool
-	FileIdentity            generated.PaneFileIdentity
-	FileIdentitySet         bool
-	Cursorline              Cursorline
-	Selection               Selection
-	SearchMatches           []SearchMatch
-	Diagnostics             []DiagnosticRange
-	Highlights              []DocumentHighlight
-	Annotations             []LineAnnotation
-	Geometry                PaneGeometry
-	Scroll                  ScrollPresentation
-	Rows                    []WindowRow
-	BaseRowCount            uint32
-	ResultRowCount          uint32
-	RowSplices              []WindowRowSplice
-	RowSplicesSet           bool
-	SelectionSet            bool
-	SearchSet               bool
-	DiagnosticsSet          bool
-	HighlightsSet           bool
-	AnnotationsSet          bool
-	GeometrySet             bool
-	ScrollSet               bool
+	ID                       uint16
+	CursorRow                uint16
+	CursorCol                uint16
+	CursorShape              byte
+	CursorVisible            bool
+	ScrollLeft               uint16
+	ScrollLeftSet            bool
+	ContentEpoch             uint32
+	AccessibilityGeneration  uint64
+	AccessibilitySet         bool
+	AccessibilityLabel       string
+	AccessibilityCursorRow   uint16
+	AccessibilityCursorUTF16 uint32
+	AccessibilityCursorSet   bool
+	AccessibilityRanges      []generated.AccessibilityRange
+	FileIdentity             generated.PaneFileIdentity
+	FileIdentitySet          bool
+	Cursorline               Cursorline
+	Selection                Selection
+	SearchMatches            []SearchMatch
+	Diagnostics              []DiagnosticRange
+	Highlights               []DocumentHighlight
+	Annotations              []LineAnnotation
+	Geometry                 PaneGeometry
+	Scroll                   ScrollPresentation
+	Rows                     []WindowRow
+	BaseRowCount             uint32
+	ResultRowCount           uint32
+	RowSplices               []WindowRowSplice
+	RowSplicesSet            bool
+	SelectionSet             bool
+	SearchSet                bool
+	DiagnosticsSet           bool
+	HighlightsSet            bool
+	AnnotationsSet           bool
+	GeometrySet              bool
+	ScrollSet                bool
 	// ResidentRows marks a complete row store with an unwrapped presentation.
 	// A row's current source line is the sum of the source-line counts before its group, so a retained BufferLine can be historical.
 	// Deltas keep the mode.
@@ -417,10 +422,16 @@ func decodeWindowContent(payload []byte) (Command, error) {
 		case 0x0A:
 			decodeScrollPresentation(section, &window)
 		case 0x0C:
-			if len(section) < 18 {
+			accessibility, used, err := generated.DecodeGuiWindowContentAccessibility(section, 0, len(section))
+			if window.AccessibilitySet || err != nil || used != len(section) {
 				return Command{}, fmt.Errorf("malformed semantic window accessibility")
 			}
-			window.AccessibilityGeneration = binary.BigEndian.Uint64(section[:8])
+			window.AccessibilityGeneration = accessibility.Generation
+			window.AccessibilityLabel = accessibility.Label
+			window.AccessibilityCursorRow = accessibility.CursorRow
+			window.AccessibilityCursorUTF16 = accessibility.CursorUtf16
+			window.AccessibilityCursorSet = true
+			window.AccessibilityRanges = accessibility.SelectionRanges
 			window.AccessibilitySet = true
 		case 0x0D:
 			if window.HiddenRowsSet || !decodeHiddenRows(section, &window) {
@@ -479,7 +490,6 @@ func decodeOverlayDelta(payload []byte) (Command, error) {
 	// opcode(1) + window_id(2) + content_epoch(4) + flags(1) + cursor_row(2) +
 	// cursor_col(2) + cursor_shape(1), optional cursorline(5), the mandatory
 	// accessibility_cursor_utf16(4), then optional resident source highlights.
-	// The TUI must consume the AX trailer even though it does not expose native AX.
 	const base = 13
 	if len(payload) < base {
 		return Command{}, fmt.Errorf("short overlay delta")
@@ -506,6 +516,9 @@ func decodeOverlayDelta(payload []byte) (Command, error) {
 	if len(payload) < size {
 		return Command{}, fmt.Errorf("short overlay delta accessibility cursor")
 	}
+	window.AccessibilityCursorRow = window.CursorRow
+	window.AccessibilityCursorUTF16 = u32(payload, size-4)
+	window.AccessibilityCursorSet = true
 
 	if payload[7]&overlayDeltaHighlightsFlag != 0 {
 		if len(payload)-size < 2 {

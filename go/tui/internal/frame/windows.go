@@ -339,7 +339,14 @@ func MergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowConte
 	}
 	if delta.AccessibilitySet {
 		window.AccessibilityGeneration = delta.AccessibilityGeneration
+		window.AccessibilityLabel = delta.AccessibilityLabel
+		window.AccessibilityRanges = delta.AccessibilityRanges
 		window.AccessibilitySet = true
+	}
+	if delta.AccessibilityCursorSet {
+		window.AccessibilityCursorRow = delta.AccessibilityCursorRow
+		window.AccessibilityCursorUTF16 = delta.AccessibilityCursorUTF16
+		window.AccessibilityCursorSet = true
 	}
 	if delta.FileIdentitySet {
 		window.FileIdentity = delta.FileIdentity

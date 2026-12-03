@@ -39,6 +39,14 @@ func TestEncodeReadyReportsSemanticTUI(t *testing.T) {
 	}
 }
 
+func TestEncodeNativeReadyUsesNativeFrontendTypeWithoutChangingTUI(t *testing.T) {
+	tui := EncodeReady(113, 37)
+	gtk := EncodeNativeReady(113, 37)
+	if gtk[7] != 1 || tui[7] != 0 || !bytes.Equal(gtk[:7], tui[:7]) || !bytes.Equal(gtk[8:], tui[8:]) {
+		t.Fatalf("native ready = %x, TUI ready = %x", gtk, tui)
+	}
+}
+
 func TestEncodeInputEventLayouts(t *testing.T) {
 	key := EncodeKeyPress('A', 0x03, 4242)
 	if len(key) != 10 || key[0] != generated.OPKeyPress || binary.BigEndian.Uint32(key[6:10]) != 4242 {

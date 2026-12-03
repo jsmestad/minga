@@ -13,6 +13,7 @@ arch=$3
 docker run --rm --platform "linux/$arch" -v "$packages:/packages:ro" \
   -e VERSION="$version" -e ARCH="$arch" ubuntu:24.04 bash -euo pipefail -c '
   export DEBIAN_FRONTEND=noninteractive
+  export LC_ALL=C.UTF-8
   export HOME=$(mktemp -d)
   export TMPDIR="$HOME/tmp"
   export XDG_RUNTIME_DIR="$HOME/runtime"
@@ -56,10 +57,13 @@ docker run --rm --platform "linux/$arch" -v "$packages:/packages:ro" \
   printf "original\n" > "review draft.txt"
   export GDK_BACKEND=x11 MINGA_STARTUP_TIMER=1
   timeout 25 xvfb-run -a bash -euo pipefail -c '\''
-    minga --minimal --safe --editor "review draft.txt" > editor.log 2>&1 &
+    minga --safe --editor "review draft.txt" > editor.log 2>&1 &
     editor=$!
     trap "kill $editor 2>/dev/null || true; test ! -f editor.log || cat editor.log" EXIT
-    window=$(xdotool search --sync --onlyvisible --name ".+" | head -n 1)
+    until window=$(xdotool search --onlyvisible --name "review draft.txt" | head -n 1); do
+      kill -0 "$editor"
+      sleep 0.05
+    done
     until grep -Fq first_render_dispatched "$TMPDIR/minga-startup-timer.txt" 2>/dev/null; do
       kill -0 "$editor"
       sleep 0.05

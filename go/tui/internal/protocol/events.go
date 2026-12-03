@@ -54,13 +54,22 @@ func EncodeLogMessage(level byte, msg string) []byte {
 }
 
 func EncodeReady(width, height uint16) []byte {
+	return encodeReady(width, height, 0)
+}
+
+// EncodeNativeReady reports a native window with a measured monospace grid.
+func EncodeNativeReady(width, height uint16) []byte {
+	return encodeReady(width, height, 1)
+}
+
+func encodeReady(width, height uint16, frontendType byte) []byte {
 	return []byte{
 		generated.OPReady,
 		byte(width >> 8), byte(width),
 		byte(height >> 8), byte(height),
-		2,          // capability format version
-		20,         // original 7 fields plus resource-policy tail
-		0,          // frontend_type: tui
+		2,  // capability format version
+		20, // original 7 fields plus resource-policy tail
+		frontendType,
 		2,          // color_depth: rgb
 		1,          // unicode_width: unicode_15
 		0,          // image_support: none
