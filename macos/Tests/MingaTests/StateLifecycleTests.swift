@@ -200,11 +200,23 @@ struct WhichKeyStateLifecycleTests {
     @MainActor func longSectionSplits() {
         let entries = (0..<5).map { Wire.WhichKeyEntry(kind: 0, key: $0 == 4 ? "SPC" : "\($0)", label: "Row \($0)", section: "Often") }
         let state = WhichKeyState(model: Wire.WhichKey(visible: true, path: "SPC", entries: entries))
-        let columns = WhichKeyLayout.columns(state.sections, maxRows: 3)
+        let columns = WhichKeyLayout.columns(state.sections, maxRows: 3, displayScale: 2)
 
         #expect(columns.map { $0.entries.map(\.key) } == [["0", "1", "2"], ["3", "SPC"]])
         #expect(columns.map(\.title) == ["Often", ""])
         #expect(columns[1].keyWidth > columns[0].keyWidth)
+    }
+
+    @Test("The key slot fits the widest key at the display's pixel precision before adding the gap")
+    @MainActor func keySlotsFollowDisplayScale() {
+        let entries = ["a", "ab", "SPC"].map { Wire.WhichKeyEntry(kind: 0, key: $0, label: "Command") }
+        let state = WhichKeyState(model: Wire.WhichKey(visible: true, path: "SPC", entries: entries))
+
+        let standard = WhichKeyLayout.columns(state.sections, maxRows: 1, displayScale: 1)
+        let retina = WhichKeyLayout.columns(state.sections, maxRows: 1, displayScale: 2)
+
+        #expect(standard.map(\.keyWidth) == [15, 22, 29])
+        #expect(retina.map(\.keyWidth) == [15, 22, 28.5])
     }
 }
 

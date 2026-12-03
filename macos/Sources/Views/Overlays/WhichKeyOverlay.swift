@@ -9,6 +9,7 @@
 /// Every row and every breadcrumb crumb is a button (docs/design/surfaces.md, Mouse): a row presses its key, a crumb
 /// goes back up to it. Each click names the panel's path, so the BEAM ignores one aimed at a panel that has moved on.
 
+import AppKit
 import SwiftUI
 import MingaProtocol
 
@@ -26,6 +27,7 @@ public struct WhichKeyOverlay: View {
     public let sendAction: ViewActionHandler<Action>?
     @Environment(\.themeColors) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
 
     /// anatomy.md row pitch: every clickable row is 24 pt.
     static let rowPitch: CGFloat = 24
@@ -159,7 +161,7 @@ public struct WhichKeyOverlay: View {
 
     private var columns: some View {
         HStack(alignment: .top, spacing: Spacing.panel) {
-            ForEach(WhichKeyLayout.columns(state.sections, maxRows: Self.maxRowsPerColumn)) { column in
+            ForEach(WhichKeyLayout.columns(state.sections, maxRows: Self.maxRowsPerColumn, displayScale: displayScale)) { column in
                 columnView(column)
             }
         }
@@ -266,15 +268,21 @@ public enum WhichKeyLayout {
         public let keyWidth: CGFloat
     }
 
-    public static func columns(_ sections: [WhichKeySection], maxRows: Int) -> [Column] {
+    public static func columns(_ sections: [WhichKeySection], maxRows: Int, displayScale: CGFloat) -> [Column] {
         let titled = sections.contains { !$0.title.isEmpty }
+        let font = NSFont.monospacedSystemFont(ofSize: Typography.Step.small.rawValue, weight: .medium)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let rows = max(maxRows, 1)
         var columns: [Column] = []
         for section in sections {
-            let rows = max(maxRows, 1)
             var start = 0
             while start < section.entries.count {
                 let chunk = Array(section.entries[start..<min(start + rows, section.entries.count)])
-                let keyWidth = chunk.map { ModelineMetrics.textWidth($0.key, weight: .medium, monospaced: true) }.max() ?? 0
+                let widest = chunk.reduce(CGFloat.zero) { width, entry in
+                    max(width, (entry.key as NSString).size(withAttributes: attributes).width)
+                }
+                // Match SwiftUI Text's backing-pixel fit before adding the key-to-label gap.
+                let keyWidth = (widest * displayScale).rounded(.up) / displayScale
                 columns.append(Column(
                     id: columns.count,
                     title: start == 0 ? section.title : "",
