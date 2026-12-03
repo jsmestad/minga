@@ -53,7 +53,7 @@ defmodule MingaAgent.ProjectView.Direct do
   @impl true
   @spec read_file(ProjectView.t(), String.t()) :: {:ok, binary()} | {:error, term()}
   def read_file(%ProjectView{} = view, relative_path) do
-    with {:ok, source} <- resolve_source(view, relative_path), do: read_source(source)
+    view |> resolve_source(relative_path) |> read_live()
   end
 
   @impl true
@@ -272,14 +272,16 @@ defmodule MingaAgent.ProjectView.Direct do
     :exit, reason -> {:error, {:buffer_unavailable, reason}}
   end
 
-  @spec read_source(Source.t()) :: {:ok, binary()} | {:error, term()}
-  defp read_source(%Source{owner: {:buffer, buffer}}) do
+  # Reads the text you would see: the open buffer's, or the file on disk when no buffer has it.
+  @spec read_live({:ok, Source.t()} | {:error, term()}) :: {:ok, binary()} | {:error, term()}
+  defp read_live({:ok, %Source{owner: {:buffer, buffer}}}) do
     {:ok, Buffer.content(buffer)}
   catch
     :exit, reason -> {:error, {:buffer_unavailable, reason}}
   end
 
-  defp read_source(%Source{owner: {:disk, path}}), do: File.read(path)
+  defp read_live({:ok, %Source{owner: {:disk, path}}}), do: File.read(path)
+  defp read_live({:error, _reason} = error), do: error
 
   @spec directory_path(ProjectView.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   defp directory_path(%ProjectView{project_root: root}, ""), do: {:ok, root}
