@@ -33,6 +33,8 @@ type chromeView struct {
 	pickerPanel, pickerRows            *gtk.Box
 	pickerHeading, pickerQuery         *gtk.Label
 	pickerDetail                       *gtk.Label
+	outputFocus                        *gtk.Label
+	lastOutput                         uint64
 	preedit                            *gtk.Label
 	fit                                protocol.PickerFit
 	previous                           map[byte]protocol.ChromePayload
@@ -46,20 +48,22 @@ func (f *frontend) nativeFooterHeight() int {
 	if f.scene.chrome[generated.OPGuiMinibuffer].Mini.Visible {
 		height += minibufferHeight
 	}
-	return height
+	return height + f.outputHeight()
 }
 func (f *frontend) publishChrome() {
 	ui := &f.chromeView
-	if ui.lastWidth == f.width && ui.lastHeight == f.height && reflect.DeepEqual(ui.previous, f.scene.chrome) {
+	if ui.lastWidth == f.width && ui.lastHeight == f.height && ui.lastOutput == f.scene.outputVersion && reflect.DeepEqual(ui.previous, f.scene.chrome) {
 		return
 	}
 	ui.lastWidth, ui.lastHeight = f.width, f.height
+	ui.lastOutput = f.scene.outputVersion
 	ui.previous = f.scene.chrome
 	for _, widget := range ui.widgets {
 		f.overlays.Remove(widget)
 	}
 	ui.widgets = ui.widgets[:0]
 	ui.preedit = nil
+	ui.outputFocus = nil
 	f.applyChromeTheme()
 	if home := f.scene.chrome[generated.OPGuiEmptyState].EmptyState; home.Visible {
 		f.showHome(home)
@@ -70,6 +74,7 @@ func (f *frontend) publishChrome() {
 	if mini := f.scene.chrome[generated.OPGuiMinibuffer].Mini; mini.Visible {
 		f.showMinibuffer(mini)
 	}
+	f.showOutput()
 	if which := f.scene.chrome[generated.OPGuiWhichKey].Which; which.Visible {
 		f.showWhichKey(which)
 	}
@@ -101,7 +106,9 @@ func (f *frontend) applyChromeTheme() {
 .minga-modeline button, .minga-popover button { background: none; border: none; box-shadow: none; color: inherit; min-height: 0; min-width: 0; padding: 0 6px; }
 .minga-popover .selected { background-color: alpha(currentColor, 0.16); }
 .minga-popover .heading { font-weight: bold; }
-.minga-popover .muted { opacity: 0.72; }`, bg, fg, popBG, popFG))
+.minga-popover .muted { opacity: 0.72; }
+.minga-output button { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
+.minga-output-list row { padding: 0; }`, bg, fg, popBG, popFG))
 }
 
 type sizedWidget interface {
@@ -224,7 +231,7 @@ func (f *frontend) showMinibuffer(mini protocol.Minibuffer) {
 	if mini.Context != "" {
 		bar.Append(label(mini.Context))
 	}
-	y := max(0, f.height-f.nativeFooterHeight())
+	y := max(0, f.height-modelineHeight-minibufferHeight)
 	f.place(bar, 0, y, f.width, minibufferHeight)
 	if len(mini.Items) == 0 {
 		return
