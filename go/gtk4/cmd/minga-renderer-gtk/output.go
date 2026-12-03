@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"time"
@@ -155,6 +156,7 @@ type outputView struct {
 	selected                    int
 	resume                      uint32
 	observing                   bool
+	y, width, height            int
 }
 
 func (d *outputState) visible(fit int) []generated.OutputDrawerRow {
@@ -162,7 +164,7 @@ func (d *outputState) visible(fit int) []generated.OutputDrawerRow {
 		return nil
 	}
 	if len(d.Rows) == 0 {
-		d.anchor, d.reveal = 0, false
+		d.reveal = false
 		return nil
 	}
 	first := d.start(fit)
@@ -193,10 +195,14 @@ func (f *frontend) showOutput() {
 		ui = f.newOutputView(d.target())
 		f.chromeView.output = ui
 		f.overlays.Put(ui.panel, 0, float64(y))
-	} else {
+	} else if y != ui.y {
 		f.overlays.Move(ui.panel, 0, float64(y))
 	}
-	ui.panel.SetSizeRequest(f.width, f.outputHeight())
+	ui.y = y
+	if height := f.outputHeight(); height != ui.height || f.width != ui.width {
+		ui.panel.SetSizeRequest(f.width, height)
+		ui.width, ui.height = f.width, height
+	}
 	ui.title.SetText(d.Title)
 	ui.query.SetText(d.Query)
 	visible := d.visible(fit)
@@ -289,6 +295,8 @@ func (ui *outputView) updateRows(visible []generated.OutputDrawerRow, selectedID
 		for _, row := range ui.rows {
 			ui.list.Remove(row)
 		}
+		clear(ui.rows)
+		clear(ui.visible)
 		ui.rows = ui.rows[:0]
 		ui.visible = append(ui.visible[:0], visible...)
 		ui.selected = -1
@@ -341,5 +349,12 @@ func setOutputSelected(row *gtk.ListBoxRow, selected bool) {
 	} else {
 		row.RemoveCSSClass("selected")
 	}
-	row.Accessible.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateSelected}, []coreglib.Value{*coreglib.NewValue(selected)})
+	// GTK collects selected as an optional boolean, using G_TYPE_INT to also represent undefined.
+	var flag int32
+	if selected {
+		flag = 1
+	}
+	value := coreglib.NewValue(flag)
+	row.Accessible.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateSelected}, []coreglib.Value{*value})
+	runtime.KeepAlive(value)
 }
