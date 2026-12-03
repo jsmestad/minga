@@ -718,7 +718,8 @@ defmodule MingaEditor.Commands.Movement do
          %{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = state,
          :down
        ) do
-    if Drawers.showing?(shell.drawers, :output) do
+    # `C-w j` returns to an output or quickfix drawer below the windows, as Vim's does to its quickfix window.
+    if Drawers.showing?(shell.drawers, :output) or Drawers.showing?(shell.drawers, :quickfix) do
       runtime =
         Runtime.install_traditional_state(
           state.shell_runtime,
