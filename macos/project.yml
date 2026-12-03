@@ -598,6 +598,10 @@ targets:
       # The launchpad watermark (MingaLogo) and other catalog assets must be
       # bundled for previews; the app target gets them via `path: Resources`.
       - path: Resources/Assets.xcassets
+      # Storyboard renders draw the title bar wordmark in the bundled face.
+      - path: Resources/Fonts
+        type: folder
+        buildPhase: resources
       - path: .generated/protocol/ProtocolOpcodes.generated.swift
         name: ProtocolOpcodes.generated.swift
         type: file

@@ -27,7 +27,7 @@ public struct SidebarHeaderButton: View {
             Image(systemName: systemName)
                 .font(Typography.font(.small, weight: .medium))
                 .foregroundStyle(barFg.opacity(isHovered ? 0.7 : 0.45))
-                .frame(width: 28, height: 34)
+                .frame(width: 28, height: SidebarSizing.headerHeight)
                 .contentShape(Rectangle())
                 .background(
                     RoundedRectangle(cornerRadius: Radius.sm)

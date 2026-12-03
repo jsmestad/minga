@@ -97,7 +97,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         ))
         let header = minimumWidth(NativeSidebarHeader(
             input: gui.shellInput, item: item, sendAction: nil,
-            projectName: "minga", gitBranch: "main", leadingPadding: TitleBarMetrics.windowControlClearance
+            projectName: "minga", gitBranch: "main", leadingPadding: SidebarSizing.headerLeadingInset
         ))
         let body = minimumWidth(NativeSidebarBody(input: gui.shellInput, item: item, sendAction: nil, frameProbe: nil))
 
@@ -112,7 +112,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         PreviewFixtures.populateFileTree(fileTree)
         let header = FileTreeHeaderView(
             fileTreeState: fileTree, sendAction: recorder.handler, branchName: "main",
-            leadingPadding: TitleBarMetrics.windowControlClearance
+            leadingPadding: SidebarSizing.headerLeadingInset
         )
             .environment(\.themeColors, ThemeColors())
         let menus = try header.inspect().findAll(ViewType.Menu.self) { menu in
@@ -135,7 +135,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         fileTree.projectRoot = "/tmp/an-exceptionally-long-project-directory-name-for-minga"
         let header = FileTreeHeaderView(
             fileTreeState: fileTree, sendAction: nil, branchName: "feature/an-exceptionally-long-branch-name",
-            leadingPadding: TitleBarMetrics.windowControlClearance
+            leadingPadding: SidebarSizing.headerLeadingInset
         )
 
         // `ViewThatFits` keeps the first row whose ideal width fits, and the full row reports its truncated minimum as its ideal.

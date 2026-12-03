@@ -24,10 +24,16 @@ public enum Spacing {
     public static let section: CGFloat = 32
 }
 
-/// Native window geometry, independent of the cross-frontend spacing scale.
+/// Title bar insets shared by the shell layout and the wordmark.
 enum TitleBarMetrics {
-    /// 84pt: leading clearance for the native window controls in a windowed toolbar.
-    static let windowControlClearance: CGFloat = 84
+    /// 12pt: space around the trailing and bottom edges of the native window controls.
+    static let trafficLightGap: CGFloat = Spacing.lg
+    /// 12pt: the wordmark's leading inset in full screen, where the traffic lights were.
+    static let fullScreenLeadingInset: CGFloat = Spacing.lg
+    /// 30pt: the title bar height when the native controls are absent in full screen.
+    static let fullScreenHeight: CGFloat = 30
+    /// 40pt: room for the 15pt `minga` wordmark, so the centred title never runs under it.
+    static let wordmarkWidth: CGFloat = 40
 }
 
 /// Chrome text sizes and shared styles, independent of theme and editor state.

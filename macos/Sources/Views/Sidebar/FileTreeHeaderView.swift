@@ -172,7 +172,7 @@ public struct FileTreeHeaderView: View {
             Image(systemName: "ellipsis")
                 .font(Typography.font(.small, weight: .medium))
                 .foregroundStyle(theme.tabInactiveFg.opacity(0.55))
-                .frame(width: 28, height: 34)
+                .frame(width: 28, height: SidebarSizing.headerHeight)
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)

@@ -60,6 +60,22 @@ public struct EditorGeometry: Equatable, Sendable {
     )
 }
 
+/// Native title-bar measurements in points, with the button frame relative to the top-left of the window.
+public struct NativeTitleBarGeometry: Equatable, Sendable {
+    let height: CGFloat
+    let trafficLightFrame: CGRect
+
+    public init(nativeHeight: CGFloat, trafficLightFrame: CGRect) {
+        self.height = max(nativeHeight, trafficLightFrame.maxY + TitleBarMetrics.trafficLightGap)
+        self.trafficLightFrame = trafficLightFrame
+    }
+
+    /// Standard macOS title-bar dimensions until the window can supply its own, or in a canvas preview.
+    public static let standard = NativeTitleBarGeometry(
+        nativeHeight: 32, trafficLightFrame: CGRect(x: 9, y: 9, width: 60, height: 14)
+    )
+}
+
 /// Window chrome metrics the shell needs to lay out the title bar and overlays.
 ///
 /// Inputs are `@Observable` on `AppState`, so a plain value stays fresh: the app
@@ -67,8 +83,7 @@ public struct EditorGeometry: Equatable, Sendable {
 public struct WindowChrome: Equatable, Sendable {
     /// Whether the window is in macOS full-screen mode.
     public var isFullScreen: Bool
-    /// Vertical center of the traffic-light buttons, measured from the window top.
-    public var trafficLightMidY: CGFloat
+    let nativeTitleBar: NativeTitleBarGeometry
     /// Window title (drives `.navigationTitle`).
     public var title: String
     /// Whether the BEAM-selected background is dark (drives `.preferredColorScheme`).
@@ -76,20 +91,33 @@ public struct WindowChrome: Equatable, Sendable {
 
     public init(
         isFullScreen: Bool,
-        trafficLightMidY: CGFloat,
+        nativeTitleBar: NativeTitleBarGeometry = .standard,
         title: String,
         backgroundIsDark: Bool
     ) {
         self.isFullScreen = isFullScreen
-        self.trafficLightMidY = trafficLightMidY
+        self.nativeTitleBar = nativeTitleBar
         self.title = title
         self.backgroundIsDark = backgroundIsDark
+    }
+
+    var titleBarHeight: CGFloat {
+        isFullScreen ? TitleBarMetrics.fullScreenHeight : nativeTitleBar.height
+    }
+
+    var titleBarCenterY: CGFloat {
+        isFullScreen ? TitleBarMetrics.fullScreenHeight / 2 : nativeTitleBar.trafficLightFrame.midY
+    }
+
+    var titleBarLeadingInset: CGFloat {
+        isFullScreen
+            ? TitleBarMetrics.fullScreenLeadingInset
+            : nativeTitleBar.trafficLightFrame.maxX + TitleBarMetrics.trafficLightGap
     }
 
     /// Canvas-preview chrome: windowed and dark.
     public static let preview = WindowChrome(
         isFullScreen: false,
-        trafficLightMidY: 20,
         title: "Minga",
         backgroundIsDark: true
     )

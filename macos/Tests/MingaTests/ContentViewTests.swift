@@ -2242,8 +2242,7 @@ struct ContentViewTests {
         keyframe(4, panes: [])
         #expect(dispatcher.guiState.focusedFileIdentity == nil)
         for semanticTitle in ["Home — Minga", "Agent — Minga"] {
-            let chrome = WindowChrome(isFullScreen: false, trafficLightMidY: 20, title: semanticTitle,
-                                      backgroundIsDark: true)
+            let chrome = WindowChrome(isFullScreen: false, title: semanticTitle, backgroundIsDark: true)
             let root = ContentView(gui: dispatcher.guiState, encoder: { nil }, editorGeometry: { .preview },
                                    chrome: chrome, onAgentChatVisibleChange: { _ in }) { Color.clear }
             _ = try root.inspect().find(text: semanticTitle)

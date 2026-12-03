@@ -34,7 +34,7 @@
           "rows": 45
         },
         "minibuffer:2": {
-          "rows": 40
+          "rows": 41
         },
         "minibuffer:3": {
           "rows": 39
@@ -43,7 +43,7 @@
           "rows": 45
         },
         "minibuffer:2+task_review": {
-          "rows": 40
+          "rows": 41
         },
         "tasks_drawer": {
           "rows": 32
@@ -60,7 +60,7 @@
           "prompt": {"cols": 177, "rows": 8}
         },
         "output_drawer": {
-          "rows": 35
+          "rows": 36
         },
         "tasks_drawer+minibuffer:2": {
           "rows": 28

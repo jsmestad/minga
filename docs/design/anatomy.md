@@ -59,6 +59,27 @@ These are what the layout audit measures.
 5. **Nothing clips.** Text either fits, truncates with `…` at a word boundary, or wraps where the part allows wrapping. A clipped glyph or half a key is a failure.
 6. **The same part measures the same everywhere.** A list row in the tasks drawer and a list row in the diagnostics drawer have identical insets, gaps and pitch.
 
+## Title bar
+
+macOS only; the TUI has no title bar, and its terminal tab title carries the file and project ([surfaces.md](surfaces.md#title-bar)).
+
+| Part | Token | macOS |
+|---|---|---|
+| Bar height | `TitleBarMetrics.trafficLightGap` / `fullScreenHeight` | Uses the native title area with at least 12 pt below the traffic lights. In full screen it is 30 pt. |
+| Traffic lights to wordmark | `TitleBarMetrics.trafficLightGap` (`lg`) | 12 pt after the lights' measured trailing edge |
+| Wordmark leading inset in full screen | `TitleBarMetrics.fullScreenLeadingInset` (`lg`) | 12 pt, where the traffic lights were |
+| Room kept for the wordmark | `TitleBarMetrics.wordmarkWidth` | 40 pt; the title keeps it plus `lg` clear on both sides, so it stays centred on the window |
+| Basename to directory | `sm` | 6 pt |
+| Bottom border | `pixel` | 1 pt rule across the full width |
+
+Parts, all tagged with `.anatomyPart`:
+
+- `titleBar.wordmark`: the word `minga` in Instrument Serif italic at the `toolbar` step (15 pt), in `text_muted`. The face ships with the app under the SIL Open Font License and is registered at launch; if it does not load, the wordmark uses the system serif italic at the same step.
+- `titleBar.basename`: the focused file's name, `body` semibold, in `text`.
+- `titleBar.directory`: its project-relative directory, `body`, in `text_muted`, truncated at the head so the nearest folder stays.
+
+The wordmark and file title line up with the centers of the traffic lights. In full screen they sit at the center of the bar. The background is `surface_bar`. Nothing else sits in the bar; a sidebar's header sits at the top of the sidebar column, below it.
+
 ## Drawer
 
 A real split along the bottom of the window. Structure: divider, header, body.

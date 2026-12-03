@@ -13,8 +13,7 @@ final class AppState {
     var windowBgIsDark: Bool = true
     /// Whether the window is currently in macOS full-screen mode.
     var isFullScreen: Bool = false
-    /// Vertical center of the traffic light buttons, measured from the window top.
-    var trafficLightMidY: CGFloat = 14
+    var nativeTitleBar: NativeTitleBarGeometry = .standard
     /// Native startup presentation. A committed editor replaces it.
     var startup: StartupPresentation? = .starting
     var compilingExtension: String?
