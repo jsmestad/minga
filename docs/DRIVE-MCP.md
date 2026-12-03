@@ -148,6 +148,8 @@ An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each op
 
 While an alert or sheet is open it takes every click, so targets behind it are covered. The native Open and Save panels run in a separate macOS service and do not take the driver's pointer or key events. When `list_targets` exposes a native button, use its exact name from `nativeTargets` with `activate`, then capture the window to confirm the result. This uses macOS Accessibility, so the driver's launcher needs Accessibility permission. To drive Minga's own quit prompt, see `test/drive/quit_prompt_cancel_discard.jsonl`.
 
+While a native alert or sheet is open, pointer actions cannot reach windows beneath it, even when given raw window points or editor cells. Editor cells still mean the editor, not a position in the sheet. To point into a sheet, use a reachable named target or window points inside it.
+
 ## Drag
 
 `drag` sends a real press, mouse-dragged events and a release, so Minga's own hit testing decides what the press grabs. `test/drive/drag_split_divider.jsonl` drags `editor/divider:vertical` by `{"dx": -200}` to narrow the left pane, then to a point to widen it. Both ends resolve before the first event; the whole drag goes to the window the press lands in, as AppKit sends it.

@@ -17,6 +17,7 @@ final class DriverSession {
         case timeout(String)
         case capture(String)
         case target(DriverTargetError)
+        case pointerBehindModal(DriverWindowKind)
 
         var description: String {
             switch self {
@@ -26,6 +27,7 @@ final class DriverSession {
             case .timeout(let detail): detail
             case .capture(let detail): detail
             case .target(let error): error.description
+            case .pointerBehindModal(let kind): "the open \(kind.rawValue) blocks pointer input to this position"
             }
         }
     }
@@ -99,7 +101,7 @@ final class DriverSession {
             return aim.reply
         case .hover(let at, let modifiers):
             let aim = try aim(at, in: try requireWindow())
-            let (window, location) = try route(editorPoint(aim.point))
+            let (window, location, _) = try route(aim.point)
             try sendHover(at: location, in: window, modifiers: modifiers)
             return aim.reply
         case .drag(let drag):
@@ -200,11 +202,20 @@ final class DriverSession {
         DriverWindows.layers(of: try requireWindow())
     }
 
-    /// The window a pointer at `point` (editor window points, top-left origin) lands in, and the point in that window's base coordinates.
-    private func route(_ point: CGPoint) throws -> (window: NSWindow, location: NSPoint) {
+    /// Resolves the press or motion before sending an event. A native modal blocks the windows beneath it, and an editor cell never means a point in a sheet.
+    private func route(_ at: DriverPoint?) throws -> (window: NSWindow, location: NSPoint, point: CGPoint) {
         let editorWindow = try requireWindow()
-        let window = DriverWindows.layer(at: point, in: try layers(), editor: editorWindow).window
-        return (window, DriverWindows.location(point, in: window, editor: editorWindow))
+        let layers = DriverWindows.layers(of: editorWindow)
+        let modal = layers.firstIndex(where: \.kind.isModal)
+        if let modal {
+            guard case .window = at else { throw Failure.pointerBehindModal(layers[modal].kind) }
+        }
+        let point = try editorPoint(at)
+        let window = DriverWindows.layer(at: point, in: layers, editor: editorWindow).window
+        if let modal, !layers[...modal].contains(where: { $0.window === window }) {
+            throw Failure.pointerBehindModal(layers[modal].kind)
+        }
+        return (window, DriverWindows.location(point, in: window, editor: editorWindow), point)
     }
 
     /// Sends one key's down and up to the window that would be key.
@@ -235,7 +246,7 @@ final class DriverSession {
     }
 
     private func sendWheel(_ wheel: DriverWheel) throws {
-        let (window, location) = try route(editorPoint(wheel.at))
+        let (window, location, _) = try route(wheel.at)
         guard let event = DriverEvents.wheelEvent(wheel, location: location, windowNumber: window.windowNumber, timestamp: uptime) else {
             throw Failure.eventUnavailable("scroll-wheel")
         }
@@ -287,7 +298,7 @@ final class DriverSession {
     ///
     /// AppKit hands a click in an inactive window to the view only when the view accepts the first mouse, and most views (SwiftUI's hosting view among them) do not. A driven window stands in for the window the user is working in, so the view the click lands on accepts it (`acceptFirstMouse`).
     private func sendClick(_ click: DriverClick) throws {
-        let (window, location) = try route(editorPoint(click.at))
+        let (window, location, _) = try route(click.at)
         let tracks = try prepareHit(at: location, in: window)
         for number in 1...click.count {
             guard let events = DriverEvents.clickEvents(click, clickNumber: number, location: location,
@@ -324,7 +335,7 @@ final class DriverSession {
         let editorWindow = try requireWindow()
         // Both ends resolve before the first event, so a drag never starts against one frame and ends against another.
         let start = try aim(drag.from, in: editorWindow)
-        let from = try editorPoint(start.point)
+        let (window, _, from) = try route(start.point)
         var reply: [String: Any] = [:]
         if let target = start.reply["target"] { reply["from"] = target }
         let to: CGPoint
@@ -336,7 +347,6 @@ final class DriverSession {
         case .by(let dx, let dy):
             to = CGPoint(x: from.x + dx, y: from.y + dy)
         }
-        let (window, _) = try route(from)
         let locations = DriverEvents.dragPath(from: from, to: to, steps: drag.steps).map {
             DriverWindows.location($0, in: window, editor: editorWindow)
         }
