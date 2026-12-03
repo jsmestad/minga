@@ -3730,7 +3730,7 @@ func TestPublishedHoverRoutesEachVisibleActionAndWrappedLink(t *testing.T) {
 			{Segments: []protocol.RichSegment{{Style: 1, Text: "Read "}, {Style: 14, LinkID: 2, Text: "Documentation"}}},
 			{Segments: []protocol.RichSegment{{Style: 14, LinkID: 2, Text: "continued"}}},
 		}}},
-		generated.OPGuiHoverAction: {HoverAction: protocol.HoverAction{Offer: 51, Actions: true, OpenLabel: "Open documentation"}},
+		generated.OPGuiHoverAction: {HoverAction: protocol.HoverAction{Offer: 51, Actions: true, OpenLabel: "Open documentation", OpenKey: "↩"}},
 	}
 	// The hover popup is registry-placed now (#2281): it renders at its BEAM
 	// placement rect and its hover-action zone is scanned from there.
@@ -3739,7 +3739,7 @@ func TestPublishedHoverRoutesEachVisibleActionAndWrappedLink(t *testing.T) {
 	}
 	shown := model.View()
 	rendered := ansi.Strip(shown.Content)
-	if !strings.Contains(rendered, "Read Documentation") || !strings.Contains(rendered, "Open documentation   g. actions") {
+	if !strings.Contains(rendered, "Read Documentation") || !strings.Contains(rendered, "Open documentation ↩   Actions g.") {
 		t.Fatalf("rendered hover hides a styled span or footer action:\n%s", rendered)
 	}
 
@@ -4246,4 +4246,25 @@ func commandQuits(cmd tea.Cmd) bool {
 		}
 	}
 	return false
+}
+
+func TestHoverFooterShowsAccentLabelsWithDimmedShortcuts(t *testing.T) {
+	model := New(60, 16, nil)
+	style := model.panelStyle().Width(0)
+	footer, cells := model.hoverFooter(protocol.HoverAction{Offer: 7, Actions: true, OpenLabel: "Open conversation", OpenKey: "↩"}, style, 56)
+	if got := ansi.Strip(footer); got != "Open conversation ↩   Actions g." || cells != len([]rune(got)) {
+		t.Fatalf("footer = %q (%d cells)", got, cells)
+	}
+	label := style.Foreground(model.palette().Accent())
+	key := hoverFooterText.style(model.palette()).Inherit(style)
+	for _, part := range []string{label.Render("Open conversation"), label.Render("Actions"), key.Render("↩"), key.Render("g.")} {
+		if !strings.Contains(footer, part) {
+			t.Fatalf("footer %q lacks styled part %q", footer, part)
+		}
+	}
+
+	narrow, _ := model.hoverFooter(protocol.HoverAction{Offer: 7, Actions: true, OpenLabel: "Open conversation", OpenKey: "↩"}, style, 20)
+	if got := ansi.Strip(narrow); got != "Open conversation ↩" {
+		t.Fatalf("narrow footer = %q, want only the item that fits whole", got)
+	}
 }

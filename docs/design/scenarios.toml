@@ -860,8 +860,8 @@ status = "designed"
 boards = { macos = "Batch7_hover_code.dc.html", tui = "Batch7_hover_code.dc.html" }
 transient = true
 exits = [
-  { key = "K", click = "K more", to = "code.hover.focused" },
-  { key = "g.", click = "g. actions", to = "minga.act_menu" },
+  { key = "g.", click = "Actions", to = "minga.act_menu" },
+  { key = "K", click = "", to = "code.hover.focused", keyboard_only = "focuses the hover for copying and links" },
   { key = "esc", click = "move the pointer away", to = "edit.plain" },
 ]
 notes = "A pointer hover stays open while the pointer is inside it. The footer leads to the act menu rather than repeating its actions."
@@ -876,7 +876,7 @@ status = "designed"
 boards = { macos = "V3Diagnostics.dc.html", tui = "Batch8_code_diagnostics_hover.dc.html" }
 transient = true
 exits = [
-  { key = "g.", click = "g. actions", to = "minga.act_menu" },
+  { key = "g.", click = "Actions", to = "minga.act_menu" },
   { key = "K", click = "", to = "code.hover.focused", keyboard_only = "focuses the hover for copying and links" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
@@ -2476,8 +2476,8 @@ status = "designed"
 boards = { macos = "Batch7_hover_minga_and_chrome.dc.html", tui = "Batch7_hover_minga_and_chrome.dc.html" }
 transient = true
 exits = [
-  { key = "g.", click = "g. actions", to = "minga.act_menu" },
-  { key = "↩", click = "conversation", to = "minga.conversation" },
+  { key = "g.", click = "Actions", to = "minga.act_menu" },
+  { key = "↩", click = "Open conversation", to = "minga.conversation" },
   { key = "esc", click = "move the pointer away", to = "minga.review.in_file" },
 ]
 

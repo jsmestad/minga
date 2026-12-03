@@ -81,7 +81,7 @@ One surface answers "what is this?" for everything: code, diagnostics, Minga's l
 - **Order:** the most urgent first: the diagnostic, then the signature, then the docs, then attribution ("Minga · 4 min ago · task · change 1 of 2 · unreviewed").
 - **Calm:** fixed position with no jitter, never covers the cursor line, a maximum size and then scrolling, no animation under Reduce Motion.
 - **It teaches keys:** hovering a modeline segment or a glyph shows its meaning and its key ("1 task needs you · SPC a a"). In the terminal the text goes to the echo area instead of a floating tooltip, and only when the terminal reports pointer motion.
-- **One source of actions:** the footer reads "`g.` actions" instead of carrying buttons. Content arrives as BEAM-styled spans, so markdown renders identically in both frontends.
+- **One source of actions:** the footer offers "Actions `g.`", which opens the act menu, plus at most one direct Open action such as "Open conversation `↩`", rather than repeating the act menu's actions. Each item is a clickable verb with its key beside it ([anatomy](anatomy.md#hover-popover)). Content arrives as BEAM-styled spans, so markdown renders identically in both frontends.
 
 ## Act menu
 

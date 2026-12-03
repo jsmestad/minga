@@ -114,7 +114,8 @@ version = "2.0.0"
 # protocol_version 71 replaces the tabbed bottom panel with the editor-owned output drawer (0xB4) and its targeted actions (0x7C).
 # protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
 # protocol_version 72 (#4738) retires the tab strip: files open in the focused window, so gui_tab_bar (0x71), its tab_entry structure and the tab actions select_tab (0x01), close_tab (0x02), new_tab (0x08), tab_copy_path (0x3E), tab_reorder (0x48), tab_pin (0x49), tab_unpin (0x4A), tab_move_left (0x4B) and tab_move_right (0x4C) are gone.
-protocol_version = 72
+# protocol_version 73 splits the hover footer's Open action into a verb label and its key: gui_hover_action (0x96) appends open_key(string16) after open_label (#4686).
+protocol_version = 73
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -977,7 +978,7 @@ framing = "len16"
 
 [[opcodes]]
 category = "gui_semantic"
-# Payload: valid(u8); when set, offer_id(u64) + actions(u8) + open_label(string16).
+# Payload: valid(u8); when set, offer_id(u64) + actions(u8) + open_label(string16) + open_key(string16).
 name = "gui_hover_action"
 value = 0x96
 direction = "beam_to_frontend"

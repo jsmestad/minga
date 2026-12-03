@@ -67,7 +67,14 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoderTest do
       assert HoverPopupEncoder.encode_command(hover_model()) ==
                <<@op_gui_hover_popup, 1, 5::16, 10::16, 1, 2::16, 1::16, 0, 2::16, 0, 5::16,
                  "hello", 13, 0x11, 0x22, 0x33, 0x01, 5::16, "world", @op_gui_hover_action,
-                 23::16, 1, 42::64, 1, 11::16, "Open source">>
+                 28::16, 1, 42::64, 1, 11::16, "Open source", 3::16, "↩">>
+    end
+
+    test "never sends a key without its label" do
+      model = %{hover_model() | open_label: nil, open_key: "↩"}
+
+      assert HoverPopupEncoder.encode_command(model) =~
+               <<@op_gui_hover_action, 14::16, 1, 42::64, 1, 0::16, 0::16>>
     end
 
     test "encodes syntax fallback foreground" do
@@ -105,7 +112,8 @@ defmodule Minga.Frontend.Adapter.GUI.HoverPopupEncoderTest do
       ],
       offer_id: 42,
       actions?: true,
-      open_label: "Open source"
+      open_label: "Open source",
+      open_key: "↩"
     }
   end
 end
