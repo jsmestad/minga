@@ -58,7 +58,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | Tool | What it does |
 |---|---|
 | `launch` | Starts an instance and waits for its first frame. Optional: `checkout` (the worktree whose build to run; see below), `copy` (project path to a file or folder relative to that checkout, or absolute), `files` (project path to text), `open` (a project file; without it the project folder opens), `width` and `height` (points), `config` (lines for the instance's `config.exs`), `agent` (a scripted stand-in agent, below). Returns the instance id. |
-| `list_targets` | Pointer targets in `targets`, enabled native file-panel buttons in `nativeTargets` when macOS exposes them, and overlays in `windows`. `all: true` adds covered pointer targets with what covers each. |
+| `list_targets` | Every clickable thing a pointer reaches right now, each with its name, role and frame. `all: true` adds covered targets with what covers each. |
 | `activate` | Activates an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
 | `click`, `hover`, `scroll` | Aim with `target` (a name from `list_targets`), `x` and `y` (window points, top-left origin) or `row` and `col` (a cell of the active editor pane). |
 | `drag` | Presses at `from`, moves with the button held to `to` or by `by` (`dx` and `dy` in window points), and releases there. `from` and `to` each take a `target`, `x` and `y`, or `row` and `col`. Optional: `button`, `modifiers`, `steps` (mouse-dragged events along the way, default 10). |

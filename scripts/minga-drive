@@ -808,7 +808,7 @@ def run_script(path, instances, out_root, timeout):
 # `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INPUT_ACTIONS = {"key", "keyChord", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
+INPUT_ACTIONS = {"key", "keyChord", "text", "wheel", "scroll", "click", "hover", "drag", "resize", "activate"}
 
 MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
 
@@ -851,7 +851,7 @@ def mcp_tools():
         }),
         tool("quit", "Quit an instance and delete its profile and project copy. Its captures and logs stay in its output folder.", INSTANCE_SCHEMA, ["instance"]),
         tool("list_instances", "List the running instances with their checkout, project and output folders.", {}),
-        tool("list_targets", "List exact target names and frames for the current window. Use pointer actions for reachable entries in `targets`, including overlay controls and split dividers. Use `activate` for buttons in `nativeTargets`. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
+        tool("list_targets", "List exact target names and frames for the current window, including reachable overlay controls and split dividers. Re-list after an action changes what is visible. `windows` lists the overlays in front-to-back order.", {
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
