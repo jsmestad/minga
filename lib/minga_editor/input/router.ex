@@ -411,6 +411,9 @@ defmodule MingaEditor.Input.Router do
     direct_mouse(state, row, col, :left, mods, event_type, click_count)
   end
 
+  def dispatch_mouse(state, -1, -1, :none, 0, :motion, _click_count),
+    do: MingaEditor.Mouse.clear_cmd_hover_link(state)
+
   def dispatch_mouse(state, row, col, _button, _mods, _event_type, _click_count)
       when row < 0 or col < 0 do
     state

@@ -113,12 +113,52 @@ enum DriverAccessibility {
 /// Native file panels host their controls out of process. Query the public AX tree off the main actor, because AX may call back into AppKit.
 enum DriverNativePanel {
     // AXUIElement is an immutable remote reference. All calls on it still run off the main actor.
-    struct Button: @unchecked Sendable {
+    struct Control: @unchecked Sendable {
+        enum Kind {
+            case press(role: String)
+            case viewOptions
+            case viewChoice(menuButton: AXUIElement)
+            case folder(URL)
+            case file(URL, list: AXUIElement, row: AXUIElement)
+            case filename
+        }
+
         let title: String
         let screenFrame: CGRect
         fileprivate let element: AXUIElement
+        fileprivate let kind: Kind
 
-        nonisolated var name: String { "sheet/button:\(title)" }
+        nonisolated var role: String {
+            switch kind {
+            case .press(let role): role
+            case .viewOptions: "menu"
+            case .viewChoice: "menuitem"
+            case .folder: "folder"
+            case .file: "file"
+            case .filename: "field"
+            }
+        }
+
+        nonisolated var action: String {
+            switch kind {
+            case .press, .viewOptions, .viewChoice, .folder: "activate"
+            case .file: "select"
+            case .filename: "set_filename"
+            }
+        }
+
+        nonisolated var name: String { "sheet/\(role):\(title)" }
+    }
+
+    enum Activation: Sendable {
+        case pressed
+        case changedContents
+        case openedFolder(URL)
+    }
+
+    struct Scan: Sendable {
+        let controls: [Control]
+        let fileWarning: String?
     }
 
     enum Failure: Error, CustomStringConvertible {
@@ -130,60 +170,143 @@ enum DriverNativePanel {
         nonisolated var description: String {
             switch self {
             case .denied: "Native panel controls require macOS Accessibility permission."
-            case .missing(let name): "No enabled native control named \(name) is available. Refresh list_targets."
+            case .missing(let name): "No enabled native control named \(name) supports this action. Refresh list_targets."
             case .timeout: "Native Accessibility did not answer before the deadline."
-            case .action(let error): "Native Accessibility activation failed (AXError \(error.rawValue))."
+            case .action(let error): "Native Accessibility action failed (AXError \(error.rawValue))."
             }
         }
     }
 
-    nonisolated static func activate(_ button: Button) throws {
-        guard AXIsProcessTrusted() else { throw Failure.denied }
-        let query = Query()
-        guard try query.attribute(button.element, kAXEnabledAttribute) as? Bool == true else { throw Failure.missing(button.name) }
-        try query.prepare(button.element)
-        let error = AXUIElementPerformAction(button.element, kAXPressAction as CFString)
-        guard error == .success else { throw Failure.action(error) }
+    nonisolated static func activate(_ control: Control) async throws -> Activation {
+        let query = try queryForAction(control, "activate")
+        switch control.kind {
+        case .press(let role):
+            try query.perform(control.element, kAXPressAction)
+            return role == "button" ? .pressed : .changedContents
+        case .viewOptions:
+            try query.perform(control.element, kAXPressAction)
+            try await waitForViewMenu(control.element, isOpen: true)
+            return .changedContents
+        case .viewChoice(let button):
+            try query.perform(control.element, kAXPressAction)
+            try await waitForViewMenu(button, isOpen: false)
+            return .changedContents
+        case .folder(let url):
+            guard try query.attribute(control.element, kAXURLAttribute) as? URL == url,
+                  let directory = (url as NSURL).filePathURL else { throw Failure.missing(control.name) }
+            do {
+                try query.perform(control.element, "AXOpen")
+            } catch Failure.action(.attributeUnsupported), Failure.action(.cannotComplete) {
+                // AppKit can navigate but return an error. The session still requires the live panel to confirm the exact directory.
+            }
+            return .openedFolder(directory)
+        default:
+            throw Failure.missing(control.name)
+        }
     }
 
-    nonisolated static func buttons(editorFrame: CGRect, panelFrame: CGRect) throws -> [Button] {
+    private nonisolated static func waitForViewMenu(_ button: AXUIElement, isOpen: Bool) async throws {
+        let query = Query()
+        do {
+            while (try query.viewMenu(in: button) != nil) != isOpen {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        } catch Failure.action(.invalidUIElement) where !isOpen {
+            // Changing view can replace the original button when it dismisses the menu.
+        }
+    }
+
+    nonisolated static func select(_ control: Control) throws {
+        let query = try queryForAction(control, "select")
+        guard case .file(let url, let list, let row) = control.kind,
+              try query.attribute(control.element, kAXURLAttribute) as? URL == url else {
+            throw Failure.missing(control.name)
+        }
+        try query.set(list, kAXSelectedRowsAttribute, [row] as CFArray)
+    }
+
+    nonisolated static func setFilename(_ control: Control, filename: String) throws {
+        let query = try queryForAction(control, "set_filename")
+        try query.set(control.element, kAXValueAttribute, filename as CFString)
+    }
+
+    private nonisolated static func queryForAction(_ control: Control, _ action: String) throws -> Query {
+        guard AXIsProcessTrusted() else { throw Failure.denied }
+        let query = Query()
+        guard control.action == action, try query.attribute(control.element, kAXEnabledAttribute) as? Bool == true else {
+            throw Failure.missing(control.name)
+        }
+        return query
+    }
+
+    nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool) throws -> Scan {
         guard AXIsProcessTrusted() else { throw Failure.denied }
         let app = AXUIElementCreateApplication(getpid())
         let query = Query()
-        let windows = try query.attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let windows = try query.elements(app, kAXWindowsAttribute, limit: 32) ?? []
         let sheets = try windows.filter { window in
             guard let rect = try query.frame(window) else { return false }
             return abs(rect.midX - editorFrame.midX) <= 2 && abs(rect.midY - editorFrame.midY) <= 2
                 && abs(rect.width - editorFrame.width) <= 2 && abs(rect.height - editorFrame.height) <= 2
-        }.flatMap(query.children).filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-        guard sheets.count == 1, let sheet = sheets.first else { return [] }
+        }.flatMap { try query.children($0) }.filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
+        guard sheets.count == 1, let sheet = sheets.first else { return Scan(controls: [], fileWarning: nil) }
 
-        var found: [Button] = []
+        var found: [Control] = []
+        var fileList: AXUIElement?
+        var hasViewOptions = false
+        var viewChoices: [Control] = []
         var queue = try query.children(sheet)
         var cursor = 0
         while cursor < min(queue.count, 256) {
             let element = queue[cursor]
             cursor += 1
-            switch try query.attribute(element, kAXRoleAttribute) as? String {
-            case kAXButtonRole:
-                guard let title = try query.attribute(element, kAXTitleAttribute) as? String, !title.isEmpty,
-                      try query.attribute(element, kAXEnabledAttribute) as? Bool == true,
-                      let frame = try query.frame(element), panelFrame.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
-                var actions: CFArray?
-                try query.prepare(element)
-                let result = AXUIElementCopyActionNames(element, &actions)
-                if result == .cannotComplete { throw Failure.timeout }
-                guard result == .success, (actions as? [String])?.contains(kAXPressAction) == true else { continue }
-                found.append(Button(title: title, screenFrame: frame, element: element))
-            case kAXGroupRole, kAXSplitGroupRole, nil:
-                queue.append(contentsOf: try query.children(element).prefix(max(0, 256 - queue.count)))
+            let role = try query.attribute(element, kAXRoleAttribute) as? String
+            switch role {
+            case kAXButtonRole, kAXDisclosureTriangleRole:
+                let isDisclosure = role == kAXDisclosureTriangleRole
+                if isDisclosure, try query.attribute(element, kAXIdentifierAttribute) as? String != "NS_OPEN_SAVE_DISCLOSURE_TRIANGLE" { continue }
+                let titleAttribute = isDisclosure ? kAXDescriptionAttribute : kAXTitleAttribute
+                guard let title = try query.attribute(element, titleAttribute) as? String, !title.isEmpty,
+                      let frame = try query.visibleEnabledFrame(element, in: panelFrame),
+                      try query.supportsPress(element) else { continue }
+                found.append(Control(title: title, screenFrame: frame, element: element,
+                                     kind: .press(role: isDisclosure ? "disclosure" : "button")))
+            case kAXMenuButtonRole:
+                guard try query.attribute(element, kAXIdentifierAttribute) as? String == "View Options",
+                      let frame = try query.visibleEnabledFrame(element, in: panelFrame),
+                      try query.supportsPress(element) else { continue }
+                hasViewOptions = true
+                found.append(Control(title: "View Options", screenFrame: frame, element: element, kind: .viewOptions))
+                if let menu = try query.viewMenu(in: element) {
+                    viewChoices = try query.viewChoices(in: menu, button: element)
+                }
+            case kAXTextFieldRole where !isOpen:
+                guard try query.attribute(element, kAXIdentifierAttribute) as? String == "saveAsNameTextField",
+                      let frame = try query.visibleEnabledFrame(element, in: panelFrame) else { continue }
+                found.append(Control(title: "filename", screenFrame: frame, element: element, kind: .filename))
+            case kAXOutlineRole, kAXTableRole:
+                if try query.attribute(element, kAXIdentifierAttribute) as? String == "ListView" { fileList = element }
+            case kAXGroupRole, kAXSplitGroupRole, kAXScrollAreaRole, nil:
+                queue.append(contentsOf: try query.children(element, limit: 256 - queue.count))
             default:
                 break
             }
         }
-        // Never guess which control to activate if native buttons share one title.
+        var fileWarning: String?
+        if !viewChoices.isEmpty {
+            found = viewChoices
+        } else if let fileList {
+            do {
+                found.append(contentsOf: try Query().fileEntries(in: fileList, panelFrame: panelFrame, isOpen: isOpen))
+            } catch {
+                fileWarning = "Could not list native file entries: \(error)"
+            }
+        } else if hasViewOptions {
+            fileWarning = "Named files and folders require List view. Activate View Options, re-list, then activate the List menu item."
+        }
+        // Never guess which native control to use when two share a name.
         let counts = Dictionary(found.map { ($0.name, 1) }, uniquingKeysWith: +)
-        return found.filter { counts[$0.name] == 1 }
+        return Scan(controls: found.filter { counts[$0.name] == 1 }, fileWarning: fileWarning)
     }
 
     private struct Query: Sendable {
@@ -209,8 +332,80 @@ enum DriverNativePanel {
             }
         }
 
-        nonisolated func children(_ element: AXUIElement) throws -> [AXUIElement] {
-            try attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        nonisolated func perform(_ element: AXUIElement, _ action: String) throws {
+            try prepare(element)
+            let error = AXUIElementPerformAction(element, action as CFString)
+            guard error == .success else { throw Failure.action(error) }
+        }
+
+        nonisolated func set(_ element: AXUIElement, _ attribute: String, _ value: CFTypeRef) throws {
+            try prepare(element)
+            let error = AXUIElementSetAttributeValue(element, attribute as CFString, value)
+            guard error == .success else { throw Failure.action(error) }
+        }
+
+        nonisolated func supportsPress(_ element: AXUIElement) throws -> Bool {
+            try prepare(element)
+            var actions: CFArray?
+            let result = AXUIElementCopyActionNames(element, &actions)
+            if result == .cannotComplete { throw Failure.timeout }
+            return result == .success && (actions as? [String])?.contains(kAXPressAction) == true
+        }
+
+        nonisolated func visibleEnabledFrame(_ element: AXUIElement, in panel: CGRect) throws -> CGRect? {
+            guard try attribute(element, kAXEnabledAttribute) as? Bool == true,
+                  let frame = try frame(element), panel.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return nil }
+            return frame
+        }
+
+        nonisolated func viewMenu(in button: AXUIElement) throws -> AXUIElement? {
+            try children(button, limit: 4).first { try attribute($0, kAXRoleAttribute) as? String == kAXMenuRole }
+        }
+
+        nonisolated func viewChoices(in menu: AXUIElement, button: AXUIElement) throws -> [Control] {
+            let identifiers = ["cmdViewAsIcons:", "cmdViewAsList:", "cmdViewAsColumns:"]
+            return try children(menu, limit: 16).compactMap { item in
+                guard let identifier = try attribute(item, kAXIdentifierAttribute) as? String, identifiers.contains(identifier),
+                      try attribute(item, kAXEnabledAttribute) as? Bool == true,
+                      let title = try attribute(item, kAXTitleAttribute) as? String,
+                      let frame = try frame(item) else { return nil }
+                return Control(title: title, screenFrame: frame, element: item, kind: .viewChoice(menuButton: button))
+            }
+        }
+
+        nonisolated func fileEntries(in list: AXUIElement, panelFrame: CGRect, isOpen: Bool) throws -> [Control] {
+            let rows = try elements(list, kAXVisibleRowsAttribute, limit: 128) ?? children(list, limit: 128)
+            var entries: [Control] = []
+            for row in rows where try attribute(row, kAXRoleAttribute) as? String == kAXRowRole {
+                guard let nameCell = try children(row, limit: 1).first else { continue }
+                for field in try children(nameCell, limit: 8) {
+                    guard let url = try attribute(field, kAXURLAttribute) as? URL, url.isFileURL,
+                          url.hasDirectoryPath || isOpen,
+                          let title = try attribute(field, kAXValueAttribute) as? String, !title.isEmpty,
+                          let frame = try visibleEnabledFrame(field, in: panelFrame) else { continue }
+                    let kind: Control.Kind = url.hasDirectoryPath ? .folder(url) : .file(url, list: list, row: row)
+                    entries.append(Control(title: title, screenFrame: frame, element: field, kind: kind))
+                    break
+                }
+            }
+            return entries
+        }
+
+        nonisolated func elements(_ element: AXUIElement, _ name: String, limit: Int) throws -> [AXUIElement]? {
+            guard limit > 0 else { return [] }
+            try prepare(element)
+            var values: CFArray?
+            switch AXUIElementCopyAttributeValues(element, name as CFString, 0, limit, &values) {
+            case .success: return values as? [AXUIElement]
+            case .noValue, .attributeUnsupported: return nil
+            case .illegalArgument: return [] // AppKit rejects index zero for an empty array.
+            case .cannotComplete: throw Failure.timeout
+            case let error: throw Failure.action(error)
+            }
+        }
+
+        nonisolated func children(_ element: AXUIElement, limit: Int = 64) throws -> [AXUIElement] {
+            try elements(element, kAXChildrenAttribute, limit: limit) ?? []
         }
 
         nonisolated func frame(_ element: AXUIElement) throws -> CGRect? {

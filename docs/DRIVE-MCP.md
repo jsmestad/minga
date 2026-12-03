@@ -64,7 +64,9 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`, `placement` (see [Out of the way](#out-of-the-way)). A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | By default, saves and returns the window PNG and detailed JSON. Use `format: "summary"` for presented panes, active buffer, viewport sizes, cursor, scroll position, open windows, and focus. A summary creates no capture files or image and omits visible text. `name` applies only to full captures. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
-| `activate` | Presses an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
+| `activate` | Activates a native file-panel button, folder, disclosure, or view option from `list_targets.nativeTargets`. Does not send a mouse event. |
+| `select` | Selects a named file in a native Open panel without opening it. |
+| `set_filename` | Sets the filename in a native Save As panel without saving it. |
 
 In a summary, `focus.window` names the window the driver routes keys to. `focus.committedResponder`, when present, is the editor core's last reported responder kind. `focus.control`, when available from AppKit, identifies the current native control separately. An instance's normal transcript records both kinds of capture.
 
@@ -150,7 +152,9 @@ A target action resolves the name against the window as it is when the action ru
 
 An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. `list_targets.windows` identifies those windows. Pointer targets under `targets` receive real events through hit testing. Keys go to the open sheet, a popover that takes the keyboard, or the editor. `capture` draws the overlays where they sit.
 
-While an alert or sheet is open it takes every click, so targets behind it are covered. The native Open and Save panels run in a separate macOS service and do not take the driver's pointer or key events. When `list_targets` exposes a native button, use its exact name from `nativeTargets` with `activate`, then capture the window to confirm the result. This uses macOS Accessibility, so the driver's launcher needs Accessibility permission. To drive Minga's own quit prompt, see `test/drive/quit_prompt_cancel_discard.jsonl`.
+While an alert or sheet is open it takes every click, so targets behind it are covered. Native Open and Save panels run in a separate macOS service and do not take the driver's pointer or key events. Use the exact name and tool in each `list_targets.nativeTargets` entry. Activate a folder to navigate, then re-list the visible entries. To open a file, select it, re-list, then activate Open. To save a file, set the filename, then activate Save. You can activate the disclosure to expand the Save panel and choose a folder. Capture the window to confirm the result. These operations require the driver's launcher to have macOS Accessibility permission. To drive Minga's own quit prompt, see `test/drive/quit_prompt_cancel_discard.jsonl`.
+
+Named file entries appear in the native panel's List view. If the panel is showing Icons or Columns, activate View Options, re-list, then activate the List menu item.
 
 While a native alert or sheet is open, pointer actions cannot reach windows beneath it, even when given raw window points or editor cells. Editor cells still mean the editor, not a position in the sheet. To point into a sheet, use a reachable named target or window points inside it.
 

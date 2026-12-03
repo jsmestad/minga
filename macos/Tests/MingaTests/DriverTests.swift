@@ -327,7 +327,7 @@ struct DriverHandlerTests {
         window.makeFirstResponder(editor)
         try commit(editor, frame: 1)
         editor.draw(editor.bounds)
-        let controller = DriverController(session: DriverSession(editor: editor, quit: {}))
+        let controller = DriverController(session: DriverSession(editor: editor, quit: {}, observedPanelDirectory: { _ in nil }))
         return Mounted(editor: editor, window: window, spy: spy, controller: controller)
     }
 

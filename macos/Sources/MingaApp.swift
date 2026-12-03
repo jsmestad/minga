@@ -619,6 +619,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coreApprovedQuit = false
     private var farewellStarted = false
     private var activeFilePanel: NSSavePanel?
+#if DEBUG
+    private var drivenPanelDirectory: URL?
+#endif
     private var inputRejectionAlert: NSAlert?
     private var coreConnectionIsLive = false
     private var recoveryManager: RecoveryManager?
@@ -940,7 +943,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editor.focusPolicy.activatesApplication = false
         // Named targets (#4664) read SwiftUI's accessibility elements, which SwiftUI builds only once accessibility is asked for.
         DriverAccessibility.enable()
-        let controller = DriverController(session: DriverSession(editor: editor, quit: { NSApp.terminate(nil) }))
+        let controller = DriverController(session: DriverSession(editor: editor, quit: { NSApp.terminate(nil) }, observedPanelDirectory: { [weak self] panel in
+            guard let self, self.activeFilePanel === panel else { return nil }
+            return self.drivenPanelDirectory ?? panel.directoryURL
+        }))
         do {
             try DriverSocket.start(path: path) { line in await controller.handle(line: line) }
         } catch {
@@ -1165,12 +1171,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .open:
             let openPanel = NSOpenPanel()
-#if DEBUG
-            // A driven Open panel starts in its disposable project, not the login user's Documents folder.
-            if driverSocketPath != nil, let project = ProcessInfo.processInfo.environment["MINGA_DRIVER_PROJECT_DIRECTORY"] {
-                openPanel.directoryURL = URL(fileURLWithPath: project, isDirectory: true)
-            }
-#endif
             openPanel.allowsMultipleSelection = true
             openPanel.canChooseFiles = true
             openPanel.canChooseDirectories = false
@@ -1180,6 +1180,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             configureSavePanel(savePanel, suggestedPath: request.suggestedPath)
             panel = savePanel
         }
+
+#if DEBUG
+        // An unnamed buffer's Save panel, like Open, must not start in the login user's Documents folder when driven.
+        if driverSocketPath != nil, !request.suggestedPath.hasPrefix("/"),
+           let project = ProcessInfo.processInfo.environment["MINGA_DRIVER_PROJECT_DIRECTORY"] {
+            panel.directoryURL = URL(fileURLWithPath: project, isDirectory: true)
+        }
+        if driverSocketPath != nil {
+            drivenPanelDirectory = nil
+            panel.delegate = self
+        }
+#endif
 
         activeFilePanel = panel
         editorNSView?.focusPolicy.beginNativeModal()
@@ -1742,3 +1754,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentTerminalTransportFailure(message: error.userFacingMessage)
     }
 }
+
+#if DEBUG
+extension AppDelegate: NSOpenSavePanelDelegate {
+    func panel(_ sender: Any, didChangeToDirectoryURL url: URL?) {
+        guard let panel = sender as? NSSavePanel, activeFilePanel === panel else { return }
+        drivenPanelDirectory = url
+    }
+}
+#endif
