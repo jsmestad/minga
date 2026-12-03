@@ -306,31 +306,42 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   for {input, draft} <- [{:keyboard, ""}, {:click, "not yet"}] do
-    @tag :rendered
+    @tag rendered: input == :click
     test "Continue via #{input} resumes the interrupted response without sending the draft or queue",
          %{editor_ctx: ctx, session: session} do
       send_keys_async(ctx, "go")
       send_key_sync(ctx, 13, @cmd)
       await_working(ctx)
       queue(ctx, "later")
-      await_prompt(ctx, "")
       send_keys_async(ctx, unquote(draft))
 
       %{stop_target: interrupted} = Session.editor_snapshot(session)
       send_key_sync(ctx, ?., @cmd)
 
-      wait_until(ctx, fn _state -> modeline(ctx) =~ "Minga stopped" end,
-        message: "expected the exact stopped turn to be displayed"
+      wait_until(
+        ctx,
+        fn state ->
+          agent = MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state)
+          agent.continue_target == {session, interrupted}
+        end,
+        message: "expected the composer to offer Continue for the exact stopped turn"
       )
 
       assert %{continue_target: ^interrupted} = Session.editor_snapshot(session)
       {record, _request} = interrupted
-      send_gui_action(ctx, {:agent_continue_turn, {record, "another request"}})
-      assert Session.status(session) == :stopped
 
       case unquote(input) do
-        :keyboard -> send_keys_sync(ctx, "<Esc><CR>")
-        :click -> send_gui_action(ctx, {:agent_continue_turn, interrupted})
+        :keyboard ->
+          send_keys_sync(ctx, "<Esc><CR>")
+
+        :click ->
+          wait_until(ctx, fn _state -> modeline(ctx) =~ "Minga stopped" end,
+            message: "expected the exact stopped turn to be displayed"
+          )
+
+          send_gui_action(ctx, {:agent_continue_turn, {record, "another request"}})
+          assert Session.status(session) == :stopped
+          send_gui_action(ctx, {:agent_continue_turn, interrupted})
       end
 
       await_working(ctx)
