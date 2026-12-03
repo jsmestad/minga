@@ -1165,6 +1165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .open:
             let openPanel = NSOpenPanel()
+#if DEBUG
+            // A driven Open panel starts in its disposable project, not the login user's Documents folder.
+            if driverSocketPath != nil, let project = ProcessInfo.processInfo.environment["MINGA_DRIVER_PROJECT_DIRECTORY"] {
+                openPanel.directoryURL = URL(fileURLWithPath: project, isDirectory: true)
+            }
+#endif
             openPanel.allowsMultipleSelection = true
             openPanel.canChooseFiles = true
             openPanel.canChooseDirectories = false
