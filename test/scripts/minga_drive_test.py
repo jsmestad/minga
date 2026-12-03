@@ -443,6 +443,12 @@ class StaysBehindAssertionTest(unittest.TestCase):
         self.assertIn("in front of a window of the frontmost app", drive.stays_behind(self.report(windows=self.window(inFrontOfFrontmost=True))))
         self.assertIn("is the key window", drive.stays_behind(self.report(windows=self.window(key=True))))
 
+    def test_an_instance_with_no_window_fails(self):
+        self.assertEqual(drive.stays_behind(self.report(windows=[])), "the instance shows no window, so there is nothing to prove behind the frontmost app")
+        report = self.report()
+        del report["windows"]
+        self.assertIsNotNone(drive.stays_behind(report))
+
     def test_a_failed_placement_fails(self):
         self.assertEqual(drive.stays_behind({"ok": False, "error": "unknown action placement"}), "placement failed: unknown action placement")
 
