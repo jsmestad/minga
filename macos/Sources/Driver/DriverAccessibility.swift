@@ -121,10 +121,19 @@ enum DriverNativePanel {
             case folder(URL)
             case file(URL, list: AXUIElement, row: AXUIElement)
             case filename
+            case parentFolder(URL)
+            case page(down: Bool)
         }
 
         let title: String
         let screenFrame: CGRect
+
+        nonisolated var navigatesPanel: Bool {
+            switch kind {
+            case .parentFolder, .page: true
+            default: false
+            }
+        }
         fileprivate let element: AXUIElement
         fileprivate let kind: Kind
 
@@ -136,12 +145,14 @@ enum DriverNativePanel {
             case .folder: "folder"
             case .file: "file"
             case .filename: "field"
+            case .parentFolder: "navigation"
+            case .page: "scroll"
             }
         }
 
         nonisolated var action: String {
             switch kind {
-            case .press, .viewOptions, .viewChoice, .folder: "activate"
+            case .press, .viewOptions, .viewChoice, .folder, .parentFolder, .page: "activate"
             case .file: "select"
             case .filename: "set_filename"
             }
@@ -200,6 +211,33 @@ enum DriverNativePanel {
                 // AppKit can navigate but return an error. The session still requires the live panel to confirm the exact directory.
             }
             return .openedFolder(directory)
+        case .parentFolder(let directory):
+            try query.perform(control.element, kAXPressAction)
+            try await waitForViewMenu(control.element, isOpen: true)
+            let menuQuery = Query()
+            guard let menu = try menuQuery.viewMenu(in: control.element) else { throw Failure.missing(control.name) }
+            let ancestors = try menuQuery.children(menu, limit: 2)
+            guard ancestors.count == 2,
+                  try ancestors.allSatisfy({ try menuQuery.attribute($0, kAXIdentifierAttribute) as? String == "retargetFromMenuItem:" }) else {
+                try menuQuery.perform(menu, "AXCancel")
+                throw Failure.missing(control.name)
+            }
+            try menuQuery.perform(ancestors[1], kAXPressAction)
+            try await waitForViewMenu(control.element, isOpen: false)
+            return .openedFolder(directory)
+        case .page(let down):
+            guard let paging = try query.filePaging(in: control.element),
+                  down ? paging.value < 1 : paging.value > 0 else { throw Failure.missing(control.name) }
+            let destination = min(1, max(0, paging.value + (down ? paging.step : -paging.step)))
+            try query.set(paging.bar, kAXValueAttribute, destination as NSNumber)
+            while true {
+                guard let value = try query.attribute(paging.bar, kAXValueAttribute) as? Double, value.isFinite else {
+                    throw Failure.missing(control.name)
+                }
+                if down ? value > paging.value : value < paging.value { break }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            return .changedContents
         default:
             throw Failure.missing(control.name)
         }
@@ -248,7 +286,7 @@ enum DriverNativePanel {
         return query
     }
 
-    nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool) throws -> Scan {
+    nonisolated static func controls(editorFrame: CGRect, panelFrame: CGRect, isOpen: Bool, directory: URL?) throws -> Scan {
         guard AXIsProcessTrusted() else { throw Failure.denied }
         let app = AXUIElementCreateApplication(getpid())
         let query = Query()
@@ -289,6 +327,12 @@ enum DriverNativePanel {
                 if let menu = try query.viewMenu(in: element) {
                     viewChoices = try query.viewChoices(in: menu, button: element)
                 }
+            case kAXPopUpButtonRole:
+                guard let directory, directory.path != "/",
+                      try query.attribute(element, kAXIdentifierAttribute) as? String == "where popup",
+                      let frame = try query.visibleEnabledFrame(element, in: panelFrame) else { continue }
+                found.append(Control(title: "Parent folder", screenFrame: frame, element: element,
+                                     kind: .parentFolder(directory.deletingLastPathComponent())))
             case kAXTextFieldRole where !isOpen:
                 guard try query.attribute(element, kAXIdentifierAttribute) as? String == "saveAsNameTextField",
                       let frame = try query.visibleEnabledFrame(element, in: panelFrame) else { continue }
@@ -307,6 +351,7 @@ enum DriverNativePanel {
         } else if let fileList {
             do {
                 found.append(contentsOf: try Query().fileEntries(in: fileList, panelFrame: panelFrame, isOpen: isOpen))
+                found.append(contentsOf: try Query().filePages(in: fileList, panelFrame: panelFrame))
             } catch {
                 fileWarning = "Could not list native file entries: \(error)"
             }
@@ -382,6 +427,52 @@ enum DriverNativePanel {
             }
         }
 
+        nonisolated func filePaging(in list: AXUIElement) throws -> (bar: AXUIElement, value: Double, step: Double, frame: CGRect)? {
+            guard try attribute(list, kAXIdentifierAttribute) as? String == "ListView",
+                  let parent = try attribute(list, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            let area = parent as! AXUIElement
+            guard try attribute(area, kAXRoleAttribute) as? String == kAXScrollAreaRole,
+                  let frame = try frame(area),
+                  let bar = try children(area, limit: 8).first(where: {
+                      try attribute($0, kAXRoleAttribute) as? String == kAXScrollBarRole &&
+                          attribute($0, kAXOrientationAttribute) as? String == kAXVerticalOrientationValue
+                  }),
+                  let value = try attribute(bar, kAXValueAttribute) as? Double, (0...1).contains(value),
+                  let total = try count(list, kAXRowsAttribute),
+                  let visible = try count(list, kAXVisibleRowsAttribute), visible > 0 else { return nil }
+            if total == visible, value == 0,
+               let last = try elements(list, kAXVisibleRowsAttribute, limit: 1, index: visible - 1)?.first,
+               let lastFrame = try self.frame(last), lastFrame.maxY <= frame.maxY { return nil }
+            // Keep the stride inside the rows the listing can show, with overlap at the edges.
+            let pageRows = max(1, min(visible, 128) - 2)
+            let step = min(1, Double(pageRows) / Double(max(1, total - pageRows)))
+            return (bar, value, step, frame)
+        }
+
+        nonisolated func filePages(in list: AXUIElement, panelFrame: CGRect) throws -> [Control] {
+            guard let paging = try filePaging(in: list),
+                  panelFrame.contains(CGPoint(x: paging.frame.midX, y: paging.frame.midY)) else { return [] }
+            var controls: [Control] = []
+            if paging.value > 0 {
+                controls.append(Control(title: "Previous page", screenFrame: paging.frame, element: list, kind: .page(down: false)))
+            }
+            if paging.value < 1 {
+                controls.append(Control(title: "Next page", screenFrame: paging.frame, element: list, kind: .page(down: true)))
+            }
+            return controls
+        }
+
+        nonisolated func count(_ element: AXUIElement, _ name: String) throws -> Int? {
+            try prepare(element)
+            var count = 0
+            switch AXUIElementGetAttributeValueCount(element, name as CFString, &count) {
+            case .success: return count
+            case .noValue, .attributeUnsupported: return nil
+            case .cannotComplete: throw Failure.timeout
+            case let error: throw Failure.action(error)
+            }
+        }
+
         nonisolated func fileEntries(in list: AXUIElement, panelFrame: CGRect, isOpen: Bool) throws -> [Control] {
             let rows = try elements(list, kAXVisibleRowsAttribute, limit: 128) ?? children(list, limit: 128)
             var entries: [Control] = []
@@ -400,11 +491,11 @@ enum DriverNativePanel {
             return entries
         }
 
-        nonisolated func elements(_ element: AXUIElement, _ name: String, limit: Int) throws -> [AXUIElement]? {
+        nonisolated func elements(_ element: AXUIElement, _ name: String, limit: Int, index: Int = 0) throws -> [AXUIElement]? {
             guard limit > 0 else { return [] }
             try prepare(element)
             var values: CFArray?
-            switch AXUIElementCopyAttributeValues(element, name as CFString, 0, limit, &values) {
+            switch AXUIElementCopyAttributeValues(element, name as CFString, index, limit, &values) {
             case .success: return values as? [AXUIElement]
             case .noValue, .attributeUnsupported: return nil
             case .illegalArgument: return [] // AppKit rejects index zero for an empty array.
