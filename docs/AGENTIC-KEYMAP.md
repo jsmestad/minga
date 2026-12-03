@@ -570,6 +570,7 @@ Sending results to quickfix opens the `*quickfix*` drawer below the editor. Its 
 | `↩` | Jump to the highlighted item; the drawer stays open and the keyboard goes to the file |
 | `]q` / `[q` | Next / previous item, also after the drawer closes |
 | `q`, `esc` | Close the drawer; the list stays for `]q` / `[q` |
+| `⌃W j` | From the file, return the keyboard to the drawer after a jump |
 
 Click a row to jump to it, even after the keyboard has gone back to the file. A click outside the focused drawer closes it.
 

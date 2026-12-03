@@ -299,6 +299,7 @@ When nothing matches, the picker says so and offers its next steps as rows in th
 | `]q` / `[q` | Next / previous item, also after the drawer closes |
 | `:cdo` / `:cfdo` | Run a command on every item or file (hints in which-key) |
 | `q`, `esc` | Close |
+| `⌃W j` | From the file, return to the drawer after a jump, as in Vim |
 
 ## Bare keys in other special buffers
 
