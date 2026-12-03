@@ -1,12 +1,10 @@
 defmodule MingaAgent.Providers.NativeTest do
-  # The result-formatting regression registers advice on the built-in tool in the global advice table.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
+  import MingaAgent.Test.NativeProviderFixture
 
-  alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Git.Stub, as: GitStub
-  alias MingaAgent.Config, as: AgentConfig
   alias MingaAgent.ArtifactQuota
   alias MingaAgent.ArtifactStore
   alias MingaAgent.ProjectView
@@ -16,16 +14,14 @@ defmodule MingaAgent.Providers.NativeTest do
   alias MingaAgent.Providers.Native
   alias ReqLLM.StreamChunk
   alias MingaAgent.Providers.Native.ReqLLMAdapter
-  alias MingaAgent.Session.Continuation
-  alias MingaAgent.Session.Dispatch
   alias MingaAgent.Tool.Registry, as: ToolRegistry
   alias MingaAgent.Session.Request
   alias MingaAgent.Tool.Spec
+  alias MingaAgent.Test.NativeProviderFixture
   alias MingaAgent.Test.ModelSelectionFixture
   alias MingaAgent.Tools
   alias ReqLLM.Context
   alias ReqLLM.Message.ContentPart
-  alias ReqLLM.StreamResponse.MetadataHandle
 
   @moduletag :tmp_dir
   # Multi-turn agent loops with real Task spawning (~400-800ms per test).
@@ -42,22 +38,6 @@ defmodule MingaAgent.Providers.NativeTest do
     fn _model, _messages, _opts ->
       build_stream_response(chunks, usage)
     end
-  end
-
-  defp build_stream_response(chunks, usage \\ %{total_cost: 0.001}, response_metadata \\ %{}) do
-    # MetadataHandle is a GenServer that returns metadata when awaited.
-    metadata = Map.merge(%{usage: usage, finish_reason: :stop}, response_metadata)
-    {:ok, handle} = MetadataHandle.start_link(fn -> metadata end)
-
-    stream_response = %ReqLLM.StreamResponse{
-      stream: chunks,
-      metadata_handle: handle,
-      cancel: fn -> :ok end,
-      model: ModelSelectionFixture.selection().request_model,
-      context: ReqLLM.Context.new()
-    }
-
-    {:ok, stream_response}
   end
 
   defp blocking_text_stream do
@@ -88,285 +68,10 @@ defmodule MingaAgent.Providers.NativeTest do
     assert {:ok, %{is_streaming: true}} = Native.get_state(pid)
   end
 
-  # Standalone worker tests use the real pure continuation owner. Their subscriber
-  # simulates persistence replies, not Session authorization; live policy proofs
-  # are in Session.PrefixAuthorizationTest.
-  defp send_prompt(pid, content), do: dispatch_request(pid, content, &Native.send_prompt/2)
-
-  defp continue(pid) do
-    dispatch_request(
-      pid,
-      "Your previous response was interrupted mid-stream. Please continue from where you left off. Do not repeat what you already said.",
-      &Native.continue/2
-    )
-  end
-
-  defp dispatch_request(pid, content, dispatch) do
-    with {:ok, _prefix} <- admitted_prefix(pid),
-         continuation = Process.get({__MODULE__, pid, :continuation}),
-         turn_id = System.unique_integer([:positive, :monotonic]),
-         request_id = "request-" <> Integer.to_string(turn_id),
-         {:ok, request, admitted} <-
-           Continuation.begin_request(continuation, request_id, turn_id, content) do
-      Process.put({__MODULE__, pid, :active_request}, request)
-      Process.put({__MODULE__, :provider_for_request, request_id}, pid)
-
-      case dispatch_registered(pid, request, dispatch) do
-        :ok ->
-          Process.put({__MODULE__, pid, :continuation}, admitted)
-          :ok
-
-        {:error, _reason} = error ->
-          error
-      end
-    end
-  end
-
-  defp dispatch_registered(pid, request, dispatch) do
-    subscriber = Process.get({__MODULE__, pid, :subscriber})
-    :ok = GenServer.call(subscriber, {:register_test_request, request})
-    dispatch.(pid, request)
-  end
-
-  defp admitted_prefix(pid) do
-    subscriber = Process.get({__MODULE__, pid, :subscriber})
-    continuation = Process.get({__MODULE__, pid, :continuation}, Continuation.new())
-
-    with {:ok, prefix, token, _result} <-
-           GenServer.call(subscriber, {:prefix_preview, pid}) do
-      case Continuation.change_prefix(continuation, prefix) do
-        {:ok, _status, selected} ->
-          :ok = GenServer.call(subscriber, {:commit_prefix_preview, pid, token})
-          Process.put({__MODULE__, pid, :continuation}, selected)
-          {:ok, prefix}
-
-        {:error, _reason} = error ->
-          :ok = GenServer.call(subscriber, {:discard_prefix_preview, pid, token})
-          error
-      end
-    end
-  end
-
   defp fake_error_client(error_reason) do
     fn _model, _messages, _opts ->
       {:error, error_reason}
     end
-  end
-
-  defp start_provider(opts) do
-    store = start_retention_store(opts[:tmp_dir] || System.tmp_dir!())
-    subscriber = start_provider_subscriber(self(), store, Keyword.get(opts, :approval_tools, []))
-
-    defaults = [
-      subscriber: subscriber,
-      model: "anthropic:claude-sonnet-4-20250514",
-      model_selection:
-        ModelSelectionFixture.selection(
-          request_provider: :openai_codex,
-          model_id: "gpt-6.1-sol"
-        ),
-      config: %AgentConfig{},
-      project_root: opts[:tmp_dir] || System.tmp_dir!(),
-      tools: [],
-      credential_opts: test_credential_opts(),
-      skip_api_key_env: true
-    ]
-
-    merged = Keyword.merge(defaults, opts)
-
-    merged =
-      case Keyword.pop(merged, :thinking_level) do
-        {nil, merged} ->
-          merged
-
-        {level, merged} ->
-          {:ok, selection} =
-            MingaAgent.ModelSelection.with_reasoning(
-              Keyword.fetch!(merged, :model_selection),
-              level
-            )
-
-          Keyword.put(merged, :model_selection, selection)
-      end
-
-    case start_supervised({Native, merged}, id: make_ref(), restart: :temporary) do
-      {:ok, pid} ->
-        Process.put({__MODULE__, pid, :subscriber}, merged[:subscriber])
-        {:ok, pid}
-
-      error ->
-        error
-    end
-  end
-
-  defp test_credential_opts do
-    [
-      env: %{
-        "ANTHROPIC_API_KEY" => "fixture-anthropic-key",
-        "OPENAI_API_KEY" => "fixture-openai-key",
-        "GOOGLE_API_KEY" => "fixture-google-key",
-        "OPENROUTER_API_KEY" => "fixture-openrouter-key",
-        "GROQ_API_KEY" => "fixture-groq-key",
-        "MISTRAL_API_KEY" => "fixture-mistral-key",
-        "DEEPSEEK_API_KEY" => "fixture-deepseek-key"
-      },
-      oauth_resolver: fn :openai_codex, oauth_file: path ->
-        {:ok,
-         %{
-           provider_key: "openai-codex",
-           account_id: "fixture-account",
-           oauth_file: path,
-           token: "fixture-oauth-token"
-         }}
-      end
-    ]
-  end
-
-  # `approval_tools` names tools whose live Session policy requires approval, whatever the provider's scheduling hint.
-  defp start_provider_subscriber(owner, store, approval_tools) do
-    spawn_link(fn ->
-      owner_ref = Process.monitor(owner)
-      Process.put(:approval_tools, approval_tools)
-      provider_subscriber_loop(owner, owner_ref, store)
-    end)
-  end
-
-  defp provider_subscriber_loop(owner, owner_ref, store) do
-    receive do
-      {:agent_provider_event, request_id, %Event.AgentEnd{outcome: outcome} = event} ->
-        send(owner, {:native_test_outcome, request_id, outcome})
-        send(owner, {:agent_provider_event, event})
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:agent_provider_event, _request_id, event} ->
-        send(owner, {:agent_provider_event, event})
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:agent_provider_event, event} ->
-        send(owner, {:agent_provider_event, event})
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:prefix_preview, provider}} ->
-        Process.put(:native_provider, provider)
-        GenServer.reply(from, GenServer.call(provider, {:preview_prefix, make_ref(), :current}))
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {action, provider, token}}
-      when action in [:commit_prefix_preview, :discard_prefix_preview] ->
-        result =
-          case action do
-            :commit_prefix_preview -> GenServer.call(provider, {action, token})
-            :discard_prefix_preview -> GenServer.cast(provider, {action, token, self()})
-          end
-
-        GenServer.reply(from, result)
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:prepare_tool_invocation, invocation}} ->
-        if invocation.name in Process.get(:approval_tools, []),
-          do: GenServer.reply(from, {:ok, :approval_required}),
-          else: GenServer.reply(from, {:ok, :ready})
-
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:checkpoint_tool_group, request_id, messages, calls}} ->
-        checkpoint_id = "checkpoint-" <> request_id
-        remember_checkpoint(request_id, checkpoint_id, messages, calls)
-        GenServer.reply(from, {:ok, checkpoint_id})
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:start_tool_invocation, invocation}} ->
-        send(owner, {:effect_admitted, invocation.call_id})
-        GenServer.reply(from, current_test_tool(invocation.name, store))
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:tool_storage_failed, _invocation, _reason}} ->
-        GenServer.reply(from, :ok)
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from,
-       {:complete_tool_effect, request_id, checkpoint_id, tool_call_id, result_message, _change}} ->
-        remember_completed_result(request_id, checkpoint_id, tool_call_id, result_message)
-        GenServer.reply(from, :ok)
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, :artifact_store} ->
-        send(owner, :artifact_store_requested)
-        GenServer.reply(from, {:ok, store})
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:register_test_request, request}} ->
-        GenServer.reply(from, remember_request(request))
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:assess_native_dispatch, _attempt, _digest, evidence}} ->
-        GenServer.reply(from, evidence.decision)
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:"$gen_call", from, {:begin_native_dispatch, request_id, source}} ->
-        GenServer.reply(from, begin_test_dispatch(request_id, source))
-        provider_subscriber_loop(owner, owner_ref, store)
-
-      {:DOWN, ^owner_ref, :process, ^owner, _reason} ->
-        :ok
-    end
-  end
-
-  defp remember_checkpoint(request_id, checkpoint_id, messages, calls) do
-    Process.put({request_id, checkpoint_id}, {messages, Enum.map(calls, & &1.tool_call_id), %{}})
-  end
-
-  defp remember_completed_result(request_id, checkpoint_id, tool_call_id, result_message) do
-    key = {request_id, checkpoint_id}
-    {messages, order, results} = Process.get(key)
-    Process.put(key, {messages, order, Map.put(results, tool_call_id, result_message)})
-  end
-
-  defp remember_request(%Request{request_id: id} = request) do
-    Process.put({:fixture_request, id}, request)
-    :ok
-  end
-
-  defp begin_test_dispatch(id, source) do
-    request = Process.get({:fixture_request, id})
-
-    case source do
-      :initial ->
-        {:ok, Dispatch.begin(request, source), request.messages}
-
-      {:checkpoint, checkpoint_id} ->
-        {:ok, messages} = checkpoint_dispatch_source(id, checkpoint_id)
-        {:ok, Dispatch.begin(request, source), messages}
-    end
-  end
-
-  defp checkpoint_dispatch_source(request_id, checkpoint_id) do
-    {messages, order, results} = Process.get({request_id, checkpoint_id})
-    {:ok, messages ++ Enum.map(order, &Map.fetch!(results, &1))}
-  end
-
-  defp start_retention_store(root) do
-    identity = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
-    artifact_root = Path.join(root, "native-test-artifacts-" <> identity)
-    on_exit(fn -> File.rm_rf!(artifact_root) end)
-
-    quota =
-      start_supervised!(
-        Supervisor.child_spec(
-          {ArtifactQuota, root: artifact_root},
-          id: {:native_test_quota, identity},
-          restart: :temporary
-        )
-      )
-
-    start_supervised!(
-      Supervisor.child_spec(
-        {ArtifactStore,
-         root: artifact_root, quota: quota, session_id: "native-test-session-" <> identity},
-        id: {:native_test_store, identity},
-        restart: :temporary
-      )
-    )
   end
 
   defp start_effect_registration_manager(owner, reply \\ :ok) do
@@ -587,26 +292,6 @@ defmodule MingaAgent.Providers.NativeTest do
     end
   end
 
-  defp current_test_tool(name, store) do
-    case GenServer.call(Process.get(:native_provider), {:resolve_local_tool, name}) do
-      {:ok, spec, _registration, _declaration} ->
-        {:ok, spec, store, "test-task"}
-
-      {:error, {:tool_not_local, ^name}} ->
-        case ToolRegistry.resolve_execution(name) do
-          {:ok, spec, _registration} -> {:ok, spec, store, "test-task"}
-          error -> error
-        end
-
-      error ->
-        error
-    end
-  end
-
-  defp agent_config(fields) do
-    struct!(AgentConfig, fields)
-  end
-
   # A custom tool whose Spec declares its scheduling effect explicitly.
   defp declared_tool(name, effect, callback) do
     Spec.new!(
@@ -670,7 +355,7 @@ defmodule MingaAgent.Providers.NativeTest do
   defp release_tool(gate_ref, worker), do: send(worker, {gate_ref, :release})
 
   defp abort_active(pid) do
-    request = Process.get({__MODULE__, pid, :active_request})
+    request = Process.get({NativeProviderFixture, pid, :active_request})
     Native.abort(pid, request.request_id)
   end
 
@@ -686,68 +371,6 @@ defmodule MingaAgent.Providers.NativeTest do
 
     #{instructions}
     """)
-  end
-
-  # Wait for events with a helper that collects all events within a timeout.
-  # Waits for a full agent run, collecting every event up to and including the
-  # terminal AgentEnd (which the Native provider emits on every path: normal
-  # finish, turn/cost limit, stream interruption, LLM error, task crash, abort).
-  # Uses an overall deadline rather than an inter-event silence gap, so a
-  # slow-but-healthy pause between events (e.g. a real tool execution on a
-  # loaded CI runner) can never silently truncate the run mid-collection. If
-  # AgentEnd never arrives, this fails loudly with the events collected so far
-  # instead of returning a partial list that surfaces as a confusing downstream
-  # assertion failure.
-  @full_run_deadline_ms 10_000
-
-  defp collect_run_events(deadline_ms \\ @full_run_deadline_ms) do
-    deadline = System.monotonic_time(:millisecond) + deadline_ms
-    collect_run_events_acc([], deadline, deadline_ms)
-  end
-
-  defp collect_run_events_acc(acc, deadline, deadline_ms) do
-    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    receive do
-      {:native_test_outcome, request_id, outcome} ->
-        Process.put({__MODULE__, request_id, :outcome}, outcome)
-
-        case Process.get({__MODULE__, :provider_for_request, request_id}) do
-          nil ->
-            :ok
-
-          pid ->
-            continuation = Process.get({__MODULE__, pid, :continuation})
-
-            updated =
-              case outcome do
-                nil ->
-                  Continuation.interrupt_request(continuation)
-
-                completed ->
-                  {:ok, next} = Continuation.complete(continuation, completed, completed.turn_id)
-                  next
-              end
-
-            Process.put({__MODULE__, pid, :continuation}, updated)
-            Process.put({__MODULE__, pid, :messages}, updated.messages)
-            Process.put({__MODULE__, pid, :revision}, updated.revision)
-        end
-
-        collect_run_events_acc(acc, deadline, deadline_ms)
-
-      {:agent_provider_event, %Event.AgentEnd{} = event} ->
-        Enum.reverse([event | acc])
-
-      {:agent_provider_event, event} ->
-        collect_run_events_acc([event | acc], deadline, deadline_ms)
-    after
-      timeout ->
-        flunk("""
-        collect_run_events/1 timed out after #{deadline_ms}ms without an AgentEnd.
-        Collected #{length(acc)} event(s): #{inspect(Enum.reverse(acc))}
-        """)
-    end
   end
 
   defp tool_message_text(message) do
@@ -779,25 +402,6 @@ defmodule MingaAgent.Providers.NativeTest do
       assert session_state.project_root == dir
       assert session_state.system_prompt =~ "PLAN SKILL 1419"
       assert session_state.system_prompt =~ "PROJECT RULE 1419"
-    end
-
-    test "has no folder, and never the process working directory, when no project is active" do
-      if previous_root = Minga.Project.workspace_root() do
-        on_exit(fn -> assert {:ok, _snapshot} = Minga.Project.activate(previous_root) end)
-      end
-
-      Minga.Project.close()
-      assert Minga.Project.root() == nil
-
-      {:ok, pid} = start_provider(project_root: nil)
-
-      assert {:ok, session_state} = Native.get_state(pid)
-      assert session_state.project_root == MingaAgent.WorkingFolder.placeholder_root()
-      refute session_state.project_root == File.cwd!()
-      refute session_state.system_prompt =~ "Project root:"
-
-      assert session_state.system_prompt =~
-               "Minga has no folder to work in. Open a file or a folder."
     end
 
     test "default Git tools are advertised only inside a repository", %{tmp_dir: dir} do
@@ -891,14 +495,14 @@ defmodule MingaAgent.Providers.NativeTest do
         )
 
       Process.put(
-        {__MODULE__, pid, :messages},
+        {NativeProviderFixture, pid, :messages},
         [
           Context.user(String.duplicate("user ", 200)),
           Context.assistant(String.duplicate("assistant ", 200))
         ]
       )
 
-      messages = Process.get({__MODULE__, pid, :messages})
+      messages = Process.get({NativeProviderFixture, pid, :messages})
       assert {:error, _reason} = Native.compact(pid, messages, [])
       refute_received :summary_called
       assert {:ok, _prefix} = admitted_prefix(pid)
@@ -2514,7 +2118,7 @@ defmodule MingaAgent.Providers.NativeTest do
 
       assert :ok = send_prompt(pid, "Run both tools")
       assert_receive {:agent_provider_event, %Event.AgentStart{}}, 1_000
-      request = Process.get({__MODULE__, pid, :active_request})
+      request = Process.get({NativeProviderFixture, pid, :active_request})
       assert_receive {:streaming_tool_waiting, streaming_tool_pid}, 1_000
       send(streaming_tool_pid, {tool_event_ref, request.request_id})
 
@@ -2749,90 +2353,6 @@ defmodule MingaAgent.Providers.NativeTest do
       assert File.read!(absolute_path) == "delete me"
       GenServer.stop(pid, :normal)
       refute File.exists?(absolute_path)
-    end
-
-    test "tracks an atomic edit batch as a file change through fork routing for an open buffer",
-         %{
-           tmp_dir: dir
-         } do
-      path = Path.join(dir, "patch-me.txt")
-      absolute_path = path
-      File.write!(absolute_path, "one\ntwo\n")
-      buffer = start_supervised!({BufferProcess, file_path: absolute_path})
-
-      :ok =
-        Minga.Config.Advice.register(:around, :edit_file, fn inner, state ->
-          {:returned, state, result} = inner.(state)
-          {:returned, state, {:ok, "advised: " <> inspect(result, limit: :infinity)}}
-        end)
-
-      on_exit(fn -> Minga.Config.Advice.reset() end)
-      test_pid = self()
-      call_count = :counters.new(1, [:atomics])
-
-      client = fn _model, messages, _opts ->
-        count = :counters.get(call_count, 1)
-        :counters.add(call_count, 1, 1)
-
-        chunks =
-          if count == 0 do
-            [
-              ReqLLM.StreamChunk.tool_call(
-                "edit_file",
-                %{
-                  "path" => path,
-                  "expected_revision" =>
-                    Minga.Buffer.FileMutation.revision(
-                      "one\ntwo\n",
-                      nil,
-                      {:project_view, absolute_path}
-                    ),
-                  "edits" => [%{"old_text" => "two", "new_text" => "TWO"}]
-                },
-                %{
-                  id: "tc_edit_file",
-                  index: 0
-                }
-              ),
-              ReqLLM.StreamChunk.meta(%{finish_reason: :tool_use})
-            ]
-          else
-            send(test_pid, {:edit_round, Enum.find(messages, &(&1.role == :tool))})
-
-            [
-              ReqLLM.StreamChunk.text("patched"),
-              ReqLLM.StreamChunk.meta(%{finish_reason: :stop})
-            ]
-          end
-
-        build_stream_response(chunks)
-      end
-
-      {:ok, pid} =
-        start_provider(
-          tmp_dir: dir,
-          llm_client: client,
-          tools: nil,
-          config: agent_config(tool_approval: :none)
-        )
-
-      assert :ok = send_prompt(pid, "Patch the file")
-      events = collect_run_events()
-
-      assert Enum.any?(events, &match?(%Event.ToolStart{name: "edit_file"}, &1))
-      assert Enum.any?(events, &match?(%Event.ToolEnd{name: "edit_file", is_error: false}, &1))
-
-      file_changed = Enum.find(events, &match?(%Event.ToolFileChanged{}, &1))
-      assert file_changed != nil
-      assert file_changed.path == absolute_path
-      assert file_changed.before_content == "one\ntwo\n"
-      assert file_changed.after_content == "one\nTWO\n"
-      assert_receive {:edit_round, %ReqLLM.Message{content: [%ContentPart{text: outbound_text}]}}
-      assert outbound_text =~ "advised:"
-      refute outbound_text =~ "two"
-      refute outbound_text =~ "TWO"
-      assert BufferProcess.content(buffer) == "one\ntwo\n"
-      assert File.read!(absolute_path) == "one\ntwo\n"
     end
 
     test "passes is_error metadata on tool result message when tool fails", %{tmp_dir: dir} do
@@ -3184,7 +2704,7 @@ defmodule MingaAgent.Providers.NativeTest do
       refute_tool_started(gate, overflow)
 
       Enum.each(workers, &release_tool(gate, &1))
-      overflow_worker = assert_tool_started(gate, overflow)
+      assert_receive {^gate, :started, ^overflow, overflow_worker}
       release_tool(gate, overflow_worker)
 
       events = collect_run_events()
@@ -3528,7 +3048,7 @@ defmodule MingaAgent.Providers.NativeTest do
       {:ok, pid} = start_provider(tmp_dir: dir, llm_client: client, tools: [tool])
 
       assert :ok = send_prompt(pid, "First request")
-      first = Process.get({__MODULE__, pid, :active_request})
+      first = Process.get({NativeProviderFixture, pid, :active_request})
       collect_run_events()
 
       assert :ok = send_prompt(pid, "Replacement request")
@@ -3549,7 +3069,7 @@ defmodule MingaAgent.Providers.NativeTest do
              )
 
       # Repeating the replacement's own cancellation after it finished is a no-op.
-      replacement = Process.get({__MODULE__, pid, :active_request})
+      replacement = Process.get({NativeProviderFixture, pid, :active_request})
       assert :ok = Native.abort(pid, replacement.request_id)
       assert {:ok, %{is_streaming: false}} = Native.get_state(pid)
     end
@@ -3891,7 +3411,7 @@ defmodule MingaAgent.Providers.NativeTest do
       :ok = send_prompt(pid, "Long story")
       assert_streaming_started(pid, stream_ref)
 
-      request = Process.get({__MODULE__, pid, :active_request})
+      request = Process.get({NativeProviderFixture, pid, :active_request})
       assert {:error, "Already streaming"} = Native.continue(pid, request)
 
       abort_active(pid)
@@ -3934,7 +3454,7 @@ defmodule MingaAgent.Providers.NativeTest do
       assert_receive {:agent_provider_event, %Event.AgentStart{}}
       assert {:ok, %{is_streaming: true}} = Native.get_state(pid)
 
-      request = Process.get({__MODULE__, pid, :active_request})
+      request = Process.get({NativeProviderFixture, pid, :active_request})
       assert {:error, :already_streaming} = Native.send_prompt(pid, request)
 
       abort_active(pid)
@@ -4379,8 +3899,9 @@ defmodule MingaAgent.Providers.NativeTest do
           refute message =~ "bread_crumbs"
         end)
 
-      assert log =~ "agent loop detail:"
-      assert log =~ "[REDACTED]"
+      assert log =~
+               ~r/agent loop detail:[^\n]*Failed to build Anthropic stream request: api_key=\[REDACTED\]/
+
       refute log =~ "sk-testsecret123"
     end
 

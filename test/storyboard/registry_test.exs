@@ -146,39 +146,36 @@ defmodule Minga.Storyboard.RegistryTest do
       @id entry.id
 
       @tag scenario: entry.id
-      test "#{entry.id} is reached by its key path and classified back to itself" do
+      test "#{entry.id} is reached by its key path and matches its design checks" do
         entry = Registry.fetch!(@id)
-        session = Registry.drive(entry)
-        model = Session.model(session)
 
-        assert Registry.classify(model) == entry.id,
-               "#{entry.id} via #{inspect(entry.reach)} classified as #{inspect(Registry.classify(model))}: " <>
-                 Minga.Test.Storyboard.Model.signature(model)
-      end
+        Explorer.with_session(fn -> Registry.drive(entry) end, fn session ->
+          model = Session.model(session)
+          classified = Registry.classify(model)
 
-      if entry.checks != [] do
-        @tag scenario: entry.id
-        test "#{entry.id} matches its design checks" do
-          entry = Registry.fetch!(@id)
-          model = entry |> Registry.drive() |> Session.model()
+          assert classified == entry.id,
+                 "#{entry.id} via #{inspect(entry.reach)} classified as #{inspect(classified)}: " <>
+                   Minga.Test.Storyboard.Model.signature(model)
 
-          failures =
-            for %Check{pending: nil} = check <- entry.checks,
-                {:error, message} <- [Check.run(check, model)],
-                do: "#{check.name}: #{message}"
+          if entry.checks != [] do
+            failures =
+              for %Check{pending: nil} = check <- entry.checks,
+                  {:error, message} <- [Check.run(check, model)],
+                  do: "#{check.name}: #{message}"
 
-          assert failures == [],
-                 "#{entry.id} differs from its design:\n" <> Enum.join(failures, "\n")
+            assert failures == [],
+                   "#{entry.id} differs from its design:\n" <> Enum.join(failures, "\n")
 
-          promoted =
-            for %Check{pending: issue} = check <- entry.checks,
-                issue != nil,
-                Check.run(check, model) == :ok,
-                do: "#{check.name} (##{issue})"
+            promoted =
+              for %Check{pending: issue} = check <- entry.checks,
+                  issue != nil,
+                  Check.run(check, model) == :ok,
+                  do: "#{check.name} (##{issue})"
 
-          assert promoted == [],
-                 "#{entry.id}: pending checks now pass; make them active with Check.new/2: #{inspect(promoted)}"
-        end
+            assert promoted == [],
+                   "#{entry.id}: pending checks now pass; make them active with Check.new/2: #{inspect(promoted)}"
+          end
+        end)
       end
     end
   end

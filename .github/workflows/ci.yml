@@ -684,9 +684,6 @@ jobs:
     timeout-minutes: 65
     env:
       MINGA_REQUIRE_METAL: "1"
-    outputs:
-      correctness: ${{ steps.correctness.outcome }}
-      integration: ${{ steps.integration.outcome }}
     steps:
       - &macos-checkout
         uses: actions/checkout@v7
@@ -734,7 +731,6 @@ jobs:
             exit 1
           fi
       - name: Swift correctness
-        id: correctness
         timeout-minutes: 45
         uses: ./.github/actions/swift-correctness
         with:
@@ -743,7 +739,6 @@ jobs:
           recovery: ${{ needs.changes.outputs.recovery }}
       # Reuse the BEAM build, but verify the protocol even if correctness failed.
       - name: Swift protocol integration
-        id: integration
         if: ${{ !cancelled() && steps.beam-deps.outcome == 'success' }}
         timeout-minutes: 15
         uses: ./.github/actions/swift-integration
@@ -767,55 +762,6 @@ jobs:
       - *verify-xcode-27
       - name: Swift performance
         uses: ./.github/actions/swift-performance
-
-  swift:
-    # Preserve the required check name and require both Swift lanes or an explicit negative decision for each.
-    name: Swift (macOS GUI)
-    # Superseded pull request runs should stop without queuing another runner.
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    needs: [changes, swift-tests, swift-performance]
-    steps:
-      - name: Require Swift correctness and performance
-        env:
-          DETECTOR: ${{ needs.changes.outputs.native_detection }}
-          WORKER: ${{ needs.swift-tests.result }}
-          CORRECTNESS: ${{ needs.swift-tests.outputs.correctness }}
-          CORRECTNESS_REQUIRED: ${{ needs.changes.outputs.swift }}
-          PERFORMANCE: ${{ needs.swift-performance.result }}
-          PERFORMANCE_REQUIRED: ${{ needs.changes.outputs.swift_performance }}
-        run: |
-          printf 'Detector: %s; macOS worker: %s; Swift correctness: %s (required: %s); Swift performance: %s (required: %s)\n' \
-            "$DETECTOR" "$WORKER" "$CORRECTNESS" "$CORRECTNESS_REQUIRED" "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
-          accepted() { [[ ( "$2" == true && "$1" == success ) || ( "$2" == false && "$1" == skipped ) ]]; }
-          [[ "$DETECTOR" == success ]] && accepted "$PERFORMANCE" "$PERFORMANCE_REQUIRED" || exit 1
-          case "$CORRECTNESS_REQUIRED" in
-            true) [[ ( "$WORKER" == success || "$WORKER" == failure ) && "$CORRECTNESS" == success ]] ;;
-            false) [[ "$WORKER" == skipped ]] ;;
-            *) exit 1 ;;
-          esac
-
-  swift-integration:
-    name: Swift Protocol Integration
-    needs: [changes, swift-tests]
-    if: >-
-      ${{ !cancelled() &&
-        !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Require the native protocol result
-        env:
-          DETECTOR: ${{ needs.changes.outputs.native_detection }}
-          SELECTED: ${{ needs.changes.outputs.swift }}
-          WORKER: ${{ needs.swift-tests.result }}
-          INTEGRATION: ${{ needs.swift-tests.outputs.integration }}
-        run: |
-          printf 'Detector: %s; selected: %s; macOS worker: %s; Swift integration: %s\n' \
-            "$DETECTOR" "$SELECTED" "$WORKER" "$INTEGRATION"
-          [[ "$DETECTOR" == success && "$SELECTED" == true &&
-             ( "$WORKER" == success || "$WORKER" == failure ) && "$INTEGRATION" == success ]]
 
   dialyzer:
     name: Dialyzer
@@ -1003,7 +949,6 @@ jobs:
     permissions: {}
     outputs:
       run_attempt: ${{ steps.release-coverage-attestation.outputs.run_attempt }}
-    # Swift aggregates its own lanes; docs deploys only on main.
     needs:
       - changes
       - lint
@@ -1013,9 +958,8 @@ jobs:
       - conformance
       - test-zig
       - test-go-tui
-      - swift
       - swift-tests
-      - swift-integration
+      - swift-performance
       - dialyzer
       - release-prerequisites-linux-x64
       - release-prerequisites-linux-arm64
@@ -1038,13 +982,14 @@ jobs:
           decisions = changes.get("outputs", {})
           native_valid = decisions.get("native_detection") == "success"
           no_swift = native_valid and decisions.get("swift") == "false"
+          no_swift_performance = native_valid and decisions.get("swift_performance") == "false"
           no_release = native_valid and decisions.get("release") == "false"
           # GitHub leaves an empty job output out of `needs`, so a missing `tla_models` means no model was affected.
           no_tla = native_valid and decisions.get("tla_models", "") == ""
           linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
               "swift-tests": no_swift,
-              "swift-integration": no_swift,
+              "swift-performance": no_swift_performance,
               **dict.fromkeys(linux_release_jobs, no_release),
               "release-prerequisites-macos": no_release,
               "tla-models": no_tla,

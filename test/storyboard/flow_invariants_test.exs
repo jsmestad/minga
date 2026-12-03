@@ -19,7 +19,6 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
   alias Minga.Test.Storyboard.Session
 
   @moduletag :storyboard
-  # Each "real editor" invariant drives every built scenario in the realistic fixture project, one after another.
   @moduletag timeout: 300_000
 
   @action_states ["needs_you", "waiting", "failed", "done"]
@@ -150,12 +149,32 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
   end
 
   describe "the real editor" do
-    test "1. every built scenario is reached by keys from the cold start" do
-      for entry <- Registry.built() do
-        model = entry |> Registry.drive() |> Session.model()
+    for entry <- Registry.built() do
+      @id entry.id
+      @tag scenario: entry.id
 
-        assert Registry.classify(model) == entry.id,
-               "#{entry.id} via #{inspect(entry.reach)}: #{Model.signature(model)}"
+      test "#{entry.id} is reachable, offers its next step, and has a way out" do
+        entry = Registry.fetch!(@id)
+        replay = fn -> Registry.drive(entry) end
+
+        Explorer.with_session(replay, fn session ->
+          model = Session.model(session)
+
+          assert Registry.classify(model) == entry.id,
+                 "#{entry.id} via #{inspect(entry.reach)}: #{Model.signature(model)}"
+
+          if action_state?(entry.id) do
+            assert model.which_key != nil or Model.open?(model, :picker) or
+                     Model.open?(model, :minibuffer) or composer_ready?(model) or
+                     drawer_offers_action?(model) or peek_offers_action?(model) or
+                     notification_offers_action?(model) or modeline_offers_action?(model) or
+                     review_offers_action?(model),
+                   "#{entry.id} shows a state that needs action without offering one: #{Model.signature(model)}"
+          end
+
+          assert_errors_name_next_step(model)
+          assert Explorer.way_out(session, replay, model) == :ok, "#{entry.id} has no way out"
+        end)
       end
     end
 
@@ -174,35 +193,6 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
       end
 
       for %Entry{click_reach: {:pending, issue}} <- pending, do: assert(issue > 0)
-    end
-
-    test "2. at most three Escape or q presses return from every built scenario to editing" do
-      for entry <- Registry.built() do
-        session = Registry.drive(entry)
-
-        assert Explorer.way_out(session, fn -> Registry.drive(entry) end) == :ok,
-               "#{entry.id} has no way out"
-      end
-    end
-
-    test "3. every built scenario that shows a state that needs action offers an action" do
-      for entry <- Registry.built(), action_state?(entry.id) do
-        model = entry |> Registry.drive() |> Session.model()
-
-        # A composer with the keyboard offers the reply itself.
-        assert model.which_key != nil or Model.open?(model, :picker) or
-                 Model.open?(model, :minibuffer) or composer_ready?(model) or
-                 drawer_offers_action?(model) or peek_offers_action?(model) or
-                 notification_offers_action?(model) or modeline_offers_action?(model) or
-                 review_offers_action?(model),
-               "#{entry.id} shows a state that needs action without offering one: #{Model.signature(model)}"
-      end
-    end
-
-    test "4. every error notice in a built scenario names its next step" do
-      for entry <- Registry.built() do
-        entry |> Registry.drive() |> Session.model() |> assert_errors_name_next_step()
-      end
     end
 
     test "5. every built list scenario has a registry entry for its empty state" do

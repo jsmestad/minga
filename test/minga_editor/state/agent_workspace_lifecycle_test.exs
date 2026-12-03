@@ -519,7 +519,19 @@ defmodule MingaEditor.State.AgentWorkspaceLifecycleTest do
 
   test "with a file in front, a restarted Session is still the conversation shown last" do
     old = spawn_link(fn -> Process.sleep(:infinity) end)
-    replacement = spawn_link(fn -> Process.sleep(:infinity) end)
+
+    # Disconnect on the snapshot request so the fallback runs without a call timeout.
+    replacement =
+      start_supervised!(
+        {Task,
+         fn ->
+           receive do
+             {:"$gen_call", _from, :editor_snapshot} -> :ok
+           end
+         end},
+        restart: :temporary
+      )
+
     {state, workspace_id, _file_ref} = state_with_active_agent_workspace(old)
 
     # The conversation was working when a file in the manual workspace took the front.

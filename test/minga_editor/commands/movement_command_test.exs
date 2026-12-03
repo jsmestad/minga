@@ -538,6 +538,36 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       assert {top(up), BufferProcess.cursor(buf)} == {20, {25, 0}}
     end
 
+    test "half-page down recovers when an edit removes the wrapped viewport's top line" do
+      buf = start_buffer(lines(0..29))
+      state = buf |> build_state(rows: 10) |> put_top(20)
+
+      BufferProcess.replace_content(buf, "first\nlast")
+      BufferProcess.move_to(buf, {0, 0})
+
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {1, {1, 0}}
+    end
+
+    for old_top <- [11, 20] do
+      @old_top old_top
+      test "half-page up recovers when wrapped rows at line #{old_top} are lost to an edit" do
+        buf = start_buffer(lines(0..(@old_top - 1)) <> "\n" <> String.duplicate("word ", 80))
+        state = build_state(buf, rows: 10)
+        windows = state.workspace.windows
+        window = Windows.active_struct(windows)
+        viewport = Viewport.put_top_visual(window.viewport, @old_top, 4, 5)
+        windows = Windows.set_viewport(windows, window.id, viewport)
+        state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+        BufferProcess.replace_content(buf, lines(0..11))
+        BufferProcess.move_to(buf, {0, 0})
+
+        up = Movement.execute(state, :half_page_up)
+        assert {top(up), BufferProcess.cursor(buf)} == {7, {10, 0}}
+      end
+    end
+
     test "with lines that wrap over several rows the cursor moves the screen rows the view moves" do
       # Each line is 100 columns, so in this 40-column pane it wraps over at least three rows.
       text = Enum.map_join(0..99, "\n", fn n -> "#{n} " <> String.duplicate("word ", 20) end)
