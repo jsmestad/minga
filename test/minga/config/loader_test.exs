@@ -358,22 +358,8 @@ defmodule Minga.Config.LoaderTest do
     project_ext_dir = Path.join(project_dir, "project_ext")
     File.mkdir_p!(project_ext_dir)
 
-    File.write!(Path.join(project_ext_dir, "project_config_ext.ex"), """
-    defmodule Minga.TestExtensions.ProjectConfigExt do
-      use Minga.Extension
-
-      @impl true
-      def name, do: :project_config_ext
-
-      @impl true
-      def description, do: "Project config extension"
-
-      @impl true
-      def version, do: "1.0.0"
-
-      @impl true
-      def init(_config), do: {:ok, %{}}
-    end
+    File.write!(Path.join(project_ext_dir, "plugin.json"), """
+    {"name":"project_config_ext","description":"Project config extension","version":"1.0.0"}
     """)
 
     after_module =
@@ -408,8 +394,8 @@ defmodule Minga.Config.LoaderTest do
     """)
 
     on_exit(fn ->
-      :code.purge(Minga.TestExtensions.ProjectConfigExt)
-      :code.delete(Minga.TestExtensions.ProjectConfigExt)
+      :code.delete(Minga.Extension.Plugin.ProjectConfigExt)
+      :code.purge(Minga.Extension.Plugin.ProjectConfigExt)
     end)
 
     name = :"loader_project_after_ext_#{System.unique_integer([:positive])}"
@@ -420,10 +406,12 @@ defmodule Minga.Config.LoaderTest do
     assert Loader.load_error(pid) == nil
     assert {:ok, project_entry} = ExtRegistry.get(:project_config_ext)
     assert project_entry.status == :running
-    assert Process.alive?(project_entry.pid)
+    project_runtime = InstanceRegistry.via(InstanceRegistry, :runtime, :project_config_ext)
+    assert RuntimeSupervisor.local_child(project_runtime) == {:ok, project_entry.pid}
     assert {:ok, after_entry} = ExtRegistry.get(:after_config_ext)
     assert after_entry.status == :running
-    assert Process.alive?(after_entry.pid)
+    after_runtime = InstanceRegistry.via(InstanceRegistry, :runtime, :after_config_ext)
+    assert RuntimeSupervisor.local_child(after_runtime) == {:ok, after_entry.pid}
 
     on_exit(fn ->
       :ok =

@@ -11,8 +11,9 @@ defmodule MingaAgent.Tools.SubagentWorktreeHeavyTest do
   alias ReqLLM.StreamChunk
 
   @moduletag :heavy
-  @moduletag :tmp_dir
   @moduletag timeout: 30_000
+
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "real Git preserves a changed foreground worktree with metadata", %{tmp_dir: dir} do
     root = init_git_repo!(dir)

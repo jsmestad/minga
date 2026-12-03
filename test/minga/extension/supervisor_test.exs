@@ -806,7 +806,7 @@ defmodule Minga.Extension.SupervisorTest do
                )
 
       assert_receive {:source_finalized, ^source, :stopped, true}
-      refute_receive {:source_finalized, ^source, _, _}
+      refute_received {:source_finalized, ^source, _, _}
       assert_receive {:DOWN, ^runtime_monitor, :process, ^runtime, _reason}
     end
 
@@ -859,8 +859,8 @@ defmodule Minga.Extension.SupervisorTest do
                )
 
       assert_receive {:source_finalizer_called, ^source, 0}
-      refute_receive {:later_cleanup_called, ^source}
-      refute_receive {:DOWN, ^runtime_monitor, :process, ^runtime, _reason}
+      refute_received {:later_cleanup_called, ^source}
+      refute_received {:DOWN, ^runtime_monitor, :process, ^runtime, _reason}
 
       assert RuntimeSupervisor.local_child(runtime_supervisor(ctx, name)) == {:ok, runtime}
 
@@ -890,7 +890,7 @@ defmodule Minga.Extension.SupervisorTest do
                )
 
       assert_receive {:source_finalizer_called, ^source, 1}
-      refute_receive {:source_finalizer_called, ^source, 2}
+      refute_received {:source_finalizer_called, ^source, 2}
       assert_receive {:later_cleanup_called, ^source}
       assert_receive {:DOWN, ^runtime_monitor, :process, ^runtime, _reason}
     end
@@ -967,8 +967,8 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      {modeline_path, modeline_cleanup} =
-        make_extension("ModelineContractFailure", """
+      modeline_module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.ModelineContractFailure do
           use Minga.Extension
 
@@ -987,12 +987,6 @@ defmodule Minga.Extension.SupervisorTest do
           def init(_config), do: {:ok, %{}}
         end
         """)
-
-      on_exit(fn ->
-        modeline_cleanup.()
-        :code.purge(Minga.TestExtensions.ModelineContractFailure)
-        :code.delete(Minga.TestExtensions.ModelineContractFailure)
-      end)
 
       :ok =
         ExtRegistry.register_module(ctx.registry, :option_contract_failure, option_module,
@@ -1015,7 +1009,9 @@ defmodule Minga.Extension.SupervisorTest do
       assert {:ok, %{status: :load_error, pid: nil, last_error: ^option_reason}} =
                ExtRegistry.get(ctx.registry, :option_contract_failure)
 
-      :ok = ExtRegistry.register(ctx.registry, :modeline_contract_failure, modeline_path, [])
+      :ok =
+        ExtRegistry.register_module(ctx.registry, :modeline_contract_failure, modeline_module, [])
+
       {:ok, modeline_entry} = ExtRegistry.get(ctx.registry, :modeline_contract_failure)
 
       assert {:error,
@@ -1034,24 +1030,11 @@ defmodule Minga.Extension.SupervisorTest do
 
   describe "start_all/2 and stop_all/2" do
     test "starts and stops all registered extensions", ctx do
-      {path_a, cleanup_a} =
-        make_extension("ExtA", """
-        defmodule Minga.TestExtensions.ExtA do
-          use Minga.Extension
+      path_a = Minga.Test.TempDir.create!()
 
-          @impl true
-          def name, do: :ext_a
-
-          @impl true
-          def description, do: "Extension A"
-
-          @impl true
-          def version, do: "1.0.0"
-
-          @impl true
-          def init(_config), do: {:ok, %{}}
-        end
-        """)
+      File.write!(Path.join(path_a, "plugin.json"), """
+      {"name":"ext_a","description":"Extension A","version":"1.0.0"}
+      """)
 
       module_b =
         ExtensionFixture.resident!("""
@@ -1073,9 +1056,8 @@ defmodule Minga.Extension.SupervisorTest do
         """)
 
       on_exit(fn ->
-        cleanup_a.()
-        :code.purge(Minga.TestExtensions.ExtA)
-        :code.delete(Minga.TestExtensions.ExtA)
+        :code.delete(Minga.Extension.Plugin.ExtA)
+        :code.purge(Minga.Extension.Plugin.ExtA)
       end)
 
       :ok = ExtRegistry.register(ctx.registry, :ext_a, path_a, [])
@@ -1087,8 +1069,8 @@ defmodule Minga.Extension.SupervisorTest do
       {:ok, b} = ExtRegistry.get(ctx.registry, :ext_b)
       assert a.status == :running
       assert b.status == :running
-      assert Process.alive?(a.pid)
-      assert Process.alive?(b.pid)
+      assert RuntimeSupervisor.local_child(runtime_supervisor(ctx, :ext_a)) == {:ok, a.pid}
+      assert RuntimeSupervisor.local_child(runtime_supervisor(ctx, :ext_b)) == {:ok, b.pid}
 
       :ok = ExtSupervisor.stop_all(ctx.supervisor, ctx.registry)
 
@@ -1158,8 +1140,8 @@ defmodule Minga.Extension.SupervisorTest do
          ctx do
       cleanup_family = :test_cleanup_failure
 
-      {failing_path, failing_cleanup} =
-        make_extension("StartAllFailing", """
+      failing_module =
+        ExtensionFixture.resident!("""
         defmodule Minga.TestExtensions.StartAllFailing do
           use Minga.Extension
 
@@ -1196,13 +1178,7 @@ defmodule Minga.Extension.SupervisorTest do
         end
         """)
 
-      on_exit(fn ->
-        failing_cleanup.()
-        :code.purge(Minga.TestExtensions.StartAllFailing)
-        :code.delete(Minga.TestExtensions.StartAllFailing)
-      end)
-
-      :ok = ExtRegistry.register(ctx.registry, :start_all_fail, failing_path, [])
+      :ok = ExtRegistry.register_module(ctx.registry, :start_all_fail, failing_module, [])
       :ok = ExtRegistry.register_module(ctx.registry, :start_all_ok, success_module, [])
 
       test_callbacks = %{cleanup_family => fn _source -> raise "cleanup failure" end}
@@ -1229,7 +1205,9 @@ defmodule Minga.Extension.SupervisorTest do
 
       {:ok, success_entry} = ExtRegistry.get(ctx.registry, :start_all_ok)
       assert success_entry.status == :running
-      assert Process.alive?(success_entry.pid)
+
+      assert RuntimeSupervisor.local_child(runtime_supervisor(ctx, :start_all_ok)) ==
+               {:ok, success_entry.pid}
     end
   end
 

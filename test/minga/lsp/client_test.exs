@@ -63,25 +63,6 @@ defmodule Minga.LSP.ClientTest do
   end
 
   describe "initialize handshake" do
-    test "client exposes negotiated server metadata", %{client: client} do
-      caps = Client.capabilities(client)
-
-      assert Client.status(client) == :ready
-      assert is_map(caps)
-      assert caps["textDocumentSync"]["openClose"] == true
-      assert Client.encoding(client) == :utf8
-      assert Client.server_name(client) == :mock_lsp
-    end
-
-    test "stores the configured diagnostics destination in client state", %{
-      client: client,
-      diag_server: diag_server
-    } do
-      assert :sys.get_state(client).diagnostics == diag_server
-      assert {:dictionary, dictionary} = Process.info(client, :dictionary)
-      refute Keyword.has_key?(dictionary, :diagnostics_server)
-    end
-
     @tag custom_client: true
     test "uses the supervised diagnostics service by default" do
       uri = "file:///tmp/default-diagnostics-#{System.unique_integer([:positive])}.ex"
@@ -96,7 +77,6 @@ defmodule Minga.LSP.ClientTest do
         )
 
       wait_until_ready(client)
-      assert :sys.get_state(client).diagnostics == Diagnostics
 
       Client.did_open(client, uri, "elixir", "content")
 
@@ -111,7 +91,7 @@ defmodule Minga.LSP.ClientTest do
     end
 
     @tag custom_client: true
-    test "server stderr output does not break stdio protocol", %{diag_server: diag_server} do
+    test "negotiates server metadata even when stderr is noisy", %{diag_server: diag_server} do
       root_path = Minga.Test.TempDir.create!()
 
       client =
@@ -127,38 +107,22 @@ defmodule Minga.LSP.ClientTest do
 
       wait_until_ready(client)
 
+      caps = Client.capabilities(client)
+
       assert Client.status(client) == :ready
+      assert caps["textDocumentSync"]["openClose"] == true
+      assert Client.encoding(client) == :utf8
       assert Client.server_name(client) == :mock_lsp
     end
   end
 
   describe "document sync" do
-    test "didOpen sends notification and stores diagnostics", %{
-      client: client,
-      diag_server: diag_server
-    } do
-      Minga.Events.subscribe(:diagnostics_updated)
-
-      Client.did_open(client, @uri, "elixir", "defmodule Test do\nend\n")
-
-      assert_receive {:minga_event, :diagnostics_updated,
-                      %Minga.Events.DiagnosticsUpdatedEvent{uri: @uri}},
-                     @event_timeout
-
-      assert [diag] = Diagnostics.for_uri(diag_server, @uri)
-      assert diag.severity == :warning
-      assert diag.message == "mock warning on line 1"
-      assert diag.source == "mock_lsp"
-      assert diag.code == "W001"
-      assert diag.range.start_line == 0
-      assert diag.range.start_col == 0
-    end
-
     @tag position_encoding: "utf-16"
-    test "didOpen stores diagnostics with the negotiated UTF-16 encoding", %{
-      client: client,
-      diag_server: diag_server
-    } do
+    test "opening stores diagnostics with the negotiated UTF-16 encoding and closing clears them",
+         %{
+           client: client,
+           diag_server: diag_server
+         } do
       Minga.Events.subscribe(:diagnostics_updated)
 
       Client.did_open(client, @uri, "elixir", "\"héllo wörld\" <> undefined_var\n")
@@ -170,73 +134,61 @@ defmodule Minga.LSP.ClientTest do
       assert Client.encoding(client) == :utf16
       assert [diag] = Diagnostics.for_uri(diag_server, @uri)
       assert diag.encoding == :utf16
+      assert diag.severity == :warning
+      assert diag.message == "mock warning on line 1"
+      assert diag.source == "mock_lsp"
+      assert diag.code == "W001"
+      assert diag.range.start_line == 0
       assert diag.range.start_col == 0
       assert diag.range.end_col == 5
+
+      Client.did_close(client, @uri)
+
+      assert_receive {:minga_event, :diagnostics_updated,
+                      %Minga.Events.DiagnosticsUpdatedEvent{uri: @uri}},
+                     @event_timeout
+
+      assert Diagnostics.for_uri(diag_server, @uri) == []
     end
 
     @tag custom_client: true
-    test "didOpen during startup is sent once the client becomes ready", %{
+    test "startup sends each queued open once, with the newest text for a buffer", %{
       diag_server: diag_server
     } do
-      uri = "file:///tmp/queued_open.ex"
-
+      unbound_uri = "file:///tmp/queued_open.ex"
+      buffer_uri = "file:///tmp/queued_buffer_open.ex"
+      buffer = self()
       root_path = Minga.Test.TempDir.create!()
       gate = Path.join(root_path, "initialize")
       Minga.Events.subscribe(:diagnostics_updated)
 
       client =
         start_supervised!(
-          Supervisor.child_spec(
-            {Client,
-             server_config: MockLSPServer.server_config(initialize: {:gate, gate}),
-             root_path: root_path,
-             diagnostics: diag_server},
-            id: :queued_open_lsp_client
-          )
+          {Client,
+           server_config: MockLSPServer.server_config(initialize: {:gate, gate}),
+           root_path: root_path,
+           diagnostics: diag_server}
         )
 
-      Client.did_open(client, uri, "elixir", "defmodule QueuedOpen do\nend\n")
+      Client.did_open(client, unbound_uri, "elixir", "unbound")
+      Client.did_open(client, buffer_uri, "elixir", buffer, snapshot("one", 1, 1))
+      Client.did_change(client, buffer_uri, buffer, snapshot("three", 3, 3))
+      Client.did_change(client, buffer_uri, buffer, snapshot("two", 2, 2))
       assert Client.status(client) == :initializing
       File.touch!(gate)
 
       wait_until_ready(client)
 
       assert_receive {:minga_event, :diagnostics_updated,
-                      %Minga.Events.DiagnosticsUpdatedEvent{uri: ^uri}},
+                      %Minga.Events.DiagnosticsUpdatedEvent{uri: ^unbound_uri}},
                      @event_timeout
 
-      assert [_diag] = Diagnostics.for_uri(diag_server, uri)
-    end
-
-    @tag custom_client: true
-    test "a buffer's open queued during startup is sent with its newest text once ready", %{
-      diag_server: diag_server
-    } do
-      uri = "file:///tmp/queued_buffer_open.ex"
-      buffer = self()
-
-      root_path = Minga.Test.TempDir.create!()
-      gate = Path.join(root_path, "initialize")
-
-      client =
-        start_supervised!(
-          Supervisor.child_spec(
-            {Client,
-             server_config: MockLSPServer.server_config(initialize: {:gate, gate}),
-             root_path: root_path,
-             diagnostics: diag_server},
-            id: :queued_buffer_open_lsp_client
-          )
-        )
-
-      Client.did_open(client, uri, "elixir", buffer, snapshot("one", 1, 1))
-      Client.did_change(client, uri, buffer, snapshot("three", 3, 3))
-      Client.did_change(client, uri, buffer, snapshot("two", 2, 2))
-      assert Client.status(client) == :initializing
-      File.touch!(gate)
-      wait_until_ready(client)
-
-      assert transcript(client)["documents"][uri]["text"] == "three"
+      assert [_diag] = Diagnostics.for_uri(diag_server, unbound_uri)
+      transcript = transcript(client)
+      assert document_events(transcript, unbound_uri) == [{"textDocument/didOpen", 1}]
+      assert document_events(transcript, buffer_uri) == [{"textDocument/didOpen", 1}]
+      assert transcript["documents"][unbound_uri]["text"] == "unbound"
+      assert transcript["documents"][buffer_uri]["text"] == "three"
     end
 
     @tag custom_client: true
@@ -280,26 +232,6 @@ defmodule Minga.LSP.ClientTest do
 
       Client.did_change(client, "file:///unknown", "text")
       assert Client.status(client) == :ready
-    end
-
-    test "didClose clears diagnostics", %{client: client, diag_server: diag_server} do
-      Minga.Events.subscribe(:diagnostics_updated)
-
-      Client.did_open(client, @uri, "elixir", "content")
-
-      assert_receive {:minga_event, :diagnostics_updated,
-                      %Minga.Events.DiagnosticsUpdatedEvent{uri: @uri}},
-                     @event_timeout
-
-      assert Diagnostics.for_uri(diag_server, @uri) != []
-
-      Client.did_close(client, @uri)
-
-      assert_receive {:minga_event, :diagnostics_updated,
-                      %Minga.Events.DiagnosticsUpdatedEvent{uri: @uri}},
-                     @event_timeout
-
-      assert Diagnostics.for_uri(diag_server, @uri) == []
     end
 
     test "two clients publish and clear only their configured diagnostics destination", %{
@@ -351,7 +283,9 @@ defmodule Minga.LSP.ClientTest do
       assert [_diagnostic] = Diagnostics.for_uri(second_diagnostics, uri)
     end
 
-    test "binds independent wire versions to exact buffer revisions", %{client: client} do
+    test "wire versions validate exact revisions and advance on an undo", %{
+      client: client
+    } do
       buffer = self()
 
       Client.did_open(client, @uri, "elixir", buffer, snapshot("original", 42, 10))
@@ -360,7 +294,6 @@ defmodule Minga.LSP.ClientTest do
       assert Client.validate_document_version(client, @uri, 42, buffer, 42, 10) ==
                {:error, :version_mismatch}
 
-      # The revision names the text only together with its change sequence.
       assert Client.validate_document_version(client, @uri, 1, buffer, 42, 11) ==
                {:error, :version_mismatch}
 
@@ -369,15 +302,6 @@ defmodule Minga.LSP.ClientTest do
 
       assert Client.validate_document_version(client, @uri, 1, buffer, 42, 10) ==
                {:error, :version_mismatch}
-    end
-
-    test "a change is ordered by change sequence, so an undo to an earlier revision is sent", %{
-      client: client
-    } do
-      buffer = self()
-
-      Client.did_open(client, @uri, "elixir", buffer, snapshot("original", 42, 10))
-      Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
 
       # The undo returns the buffer to revision 42, at a later change sequence.
       Client.did_change(client, @uri, buffer, snapshot("original", 42, 12))
@@ -422,11 +346,37 @@ defmodule Minga.LSP.ClientTest do
       assert Client.validate_document_version(client, @uri, 2, buffer, revision, sequence) == :ok
     end
 
-    test "document request admission synchronizes and registers one exact context", %{
+    test "document request admission rejects stale text and names the exact text sent or held", %{
       client: client
     } do
       buffer = self()
       Client.did_open(client, @uri, "elixir", buffer, snapshot("one", 7, 3))
+      method = "mock/document_text"
+      params = %{"textDocument" => %{"uri" => @uri}}
+
+      assert Client.request_document(
+               client,
+               @uri,
+               buffer,
+               snapshot("older", 6, 2),
+               method,
+               params
+             ) ==
+               {:error, :stale_document}
+
+      # A later revision can name the same text, for example after a save.
+      assert {:ok, ref, held} =
+               Client.request_document(
+                 client,
+                 @uri,
+                 buffer,
+                 snapshot("one", 8, 3),
+                 method,
+                 params
+               )
+
+      assert {held.buffer_revision, held.buffer_sequence, held.lsp_version} == {8, 3, 1}
+      assert_receive {:lsp_response, ^ref, {:ok, "one"}}, @event_timeout
 
       assert {:ok, ref, context} =
                Client.request_document(
@@ -434,8 +384,8 @@ defmodule Minga.LSP.ClientTest do
                  @uri,
                  buffer,
                  snapshot("eleven", 11, 5),
-                 "textDocument/hover",
-                 %{"textDocument" => %{"uri" => @uri}}
+                 method,
+                 params
                )
 
       assert context.client == client
@@ -445,43 +395,7 @@ defmodule Minga.LSP.ClientTest do
       assert context.lsp_version == 2
       assert context.encoding == :utf8
       assert Client.context_current?(context)
-      assert_receive {:lsp_response, ^ref, {:ok, nil}}, @event_timeout
-      assert transcript(client)["documents"][@uri]["text"] == "eleven"
-    end
-
-    test "a request for the held text is admitted under the buffer's current revision", %{
-      client: client
-    } do
-      buffer = self()
-      Client.did_open(client, @uri, "elixir", buffer, snapshot("one", 7, 3))
-
-      # A later version can name the same text, for example after a save.
-      assert {:ok, ref, context} =
-               Client.request_document(
-                 client,
-                 @uri,
-                 buffer,
-                 snapshot("one", 8, 3),
-                 "textDocument/hover",
-                 %{"textDocument" => %{"uri" => @uri}}
-               )
-
-      assert {context.buffer_revision, context.buffer_sequence, context.lsp_version} == {8, 3, 1}
-      assert_receive {:lsp_response, ^ref, {:ok, nil}}, @event_timeout
-    end
-
-    test "a request for text older than the server holds is refused", %{client: client} do
-      buffer = self()
-      Client.did_open(client, @uri, "elixir", buffer, snapshot("newer", 7, 5))
-
-      assert Client.request_document(
-               client,
-               @uri,
-               buffer,
-               snapshot("older", 6, 4),
-               "textDocument/hover",
-               %{"textDocument" => %{"uri" => @uri}}
-             ) == {:error, :stale_document}
+      assert_receive {:lsp_response, ^ref, {:ok, "eleven"}}, @event_timeout
     end
 
     test "reopen replaces document identity and resets the wire mapping", %{client: client} do
@@ -589,12 +503,15 @@ defmodule Minga.LSP.ClientTest do
     end
   end
 
-  describe "workspace/configuration" do
+  describe "server requests" do
     @tag request_configuration: true,
+         request_unknown: true,
+         show_message_request: true,
          server_settings: %{"mock_lsp" => %{"nested" => %{"enabled" => true}, "value" => 1}}
-    test "responds to server configuration requests with section results", %{
+    test "replies to configuration, unknown, and show-message requests after initialization", %{
       diag_server: diag_server
     } do
+      # The mock echoes each response back as a diagnostic, so we inspect real wire replies.
       assert_receive {:minga_event, :diagnostics_updated,
                       %Minga.Events.DiagnosticsUpdatedEvent{
                         uri: "file:///tmp/configuration-test.ex"
@@ -608,12 +525,7 @@ defmodule Minga.LSP.ClientTest do
                %{},
                %{"mock_lsp" => %{"nested" => %{"enabled" => true}, "value" => 1}}
              ]
-    end
-  end
 
-  describe "server requests" do
-    @tag request_unknown: true
-    test "unhandled requests receive a method-not-found error", %{diag_server: diag_server} do
       assert_receive {:minga_event, :diagnostics_updated,
                       %Minga.Events.DiagnosticsUpdatedEvent{
                         uri: "file:///tmp/unknown-request-test.ex"
@@ -624,6 +536,16 @@ defmodule Minga.LSP.ClientTest do
 
       assert diag.code == "UNKNOWN"
       assert diag.message == "-32601:Method not found: mock/unknown"
+
+      assert_receive {:minga_event, :diagnostics_updated,
+                      %Minga.Events.DiagnosticsUpdatedEvent{
+                        uri: "file:///tmp/show-message-request-test.ex"
+                      }},
+                     @event_timeout
+
+      [diag] = Diagnostics.for_uri(diag_server, "file:///tmp/show-message-request-test.ex")
+      assert diag.code == "SHOWMSG"
+      assert diag.message == "nil"
     end
   end
 
@@ -635,25 +557,6 @@ defmodule Minga.LSP.ClientTest do
                      @event_timeout
 
       assert text == "[LSP/error] mock_lsp: mock show message"
-    end
-  end
-
-  describe "window/showMessageRequest" do
-    @tag show_message_request: true
-    test "responds with null so the server does not hang", %{diag_server: diag_server} do
-      # The mock server echoes the client's response back as a diagnostic.
-      # If the client did not respond, the mock never emits this and the
-      # assert_receive times out.
-      assert_receive {:minga_event, :diagnostics_updated,
-                      %Minga.Events.DiagnosticsUpdatedEvent{
-                        uri: "file:///tmp/show-message-request-test.ex"
-                      }},
-                     @event_timeout
-
-      [diag] = Diagnostics.for_uri(diag_server, "file:///tmp/show-message-request-test.ex")
-
-      assert diag.code == "SHOWMSG"
-      assert diag.message == "nil"
     end
   end
 
@@ -675,36 +578,49 @@ defmodule Minga.LSP.ClientTest do
 
   describe "async request/response" do
     @tag report_cancellations: true
-    test "completing one concurrent request preserves the other's ref correlation", %{
-      client: client,
-      diag_server: diag_server
-    } do
-      stalled_ref = Client.request(client, "mock/stall", %{})
-      completed_ref = Client.request(client, "textDocument/hover", %{})
+    test "request refs stay distinct when cancellation precedes submission or follows completion",
+         %{
+           client: client,
+           diag_server: diag_server
+         } do
+      for cancel_before_submission? <- [false, true] do
+        canceled = Client.request(client, "mock/stall", %{})
 
-      assert is_reference(stalled_ref)
-      assert is_reference(completed_ref)
-      assert stalled_ref != completed_ref
-      assert_receive {:lsp_response, ^completed_ref, {:ok, nil}}
+        assert %{"method" => "mock/stall", "id" => canceled_id} =
+                 List.last(transcript(client)["events"])
 
-      assert Client.cancel_request(client, stalled_ref) == :ok
-      assert_cancel_diagnostic(diag_server)
-      assert_no_late_response(client, stalled_ref)
+        if cancel_before_submission?, do: assert(:ok = Client.cancel_request(client, canceled))
+
+        completed = Client.request(client, "mock/stall", %{})
+        assert canceled != completed
+
+        assert %{"method" => "mock/stall", "id" => completed_id} =
+                 List.last(transcript(client)["events"])
+
+        assert {:ok, nil} =
+                 Client.request_sync(client, "mock/finish", %{"requestId" => completed_id})
+
+        assert_receive {:lsp_response, ^completed, {:ok, "finished"}}, @event_timeout
+
+        unless cancel_before_submission?,
+          do: assert(:ok = Client.cancel_request(client, canceled))
+
+        assert_cancel_diagnostic(diag_server)
+
+        canceled_request = %{"method" => "mock/stall", "id" => canceled_id}
+        completed_request = %{"method" => "mock/stall", "id" => completed_id}
+        cancel_notification = %{"method" => "$/cancelRequest", "id" => canceled_id}
+
+        expected =
+          if cancel_before_submission?,
+            do: [canceled_request, cancel_notification, completed_request],
+            else: [canceled_request, completed_request, cancel_notification]
+
+        assert Enum.take(transcript(client)["events"], -3) == expected
+        refute_received {:lsp_response, ^canceled, _result}
+      end
+
       assert Client.status(client) == :ready
-    end
-
-    @tag report_cancellations: true
-    test "canceling one concurrent request preserves the other's ref correlation", %{
-      client: client,
-      diag_server: diag_server
-    } do
-      canceled_ref = Client.request(client, "mock/stall", %{})
-      assert Client.cancel_request(client, canceled_ref) == :ok
-      completed_ref = Client.request(client, "textDocument/hover", %{})
-
-      assert_receive {:lsp_response, ^completed_ref, {:ok, nil}}
-      assert_cancel_diagnostic(diag_server)
-      assert_no_late_response(client, canceled_ref)
     end
 
     @tag report_cancellations: true

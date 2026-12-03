@@ -1815,6 +1815,8 @@ defmodule MingaEditor.Frontend.ManagerTest do
       :code.get_path()
       |> Enum.flat_map(fn path -> ["-pa", List.to_string(path)] end)
 
-    System.cmd(elixir, code_path_args ++ ["-e", script], stderr_to_stdout: true)
+    System.cmd(elixir, ["--erl", "+S 1:1" | code_path_args] ++ ["-e", script],
+      stderr_to_stdout: true
+    )
   end
 end

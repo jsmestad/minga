@@ -5,10 +5,12 @@ defmodule MingaAgent.Tools.ShellTest do
   alias MingaAgent.Tools.Shell
   alias MingaAgent.Tools.OutputLimit
 
-  @moduletag :tmp_dir
+  @collector_debounce_ms 200
   # Real OS commands with wall-clock timeouts make these inherently slow (~500-1000ms).
   # Excluded from test.llm; runs in test.heavy and full suite.
   @moduletag :heavy
+
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   @external_command_timeout_seconds 15
 
@@ -23,7 +25,22 @@ defmodule MingaAgent.Tools.ShellTest do
   end
 
   test "ordinary output includes a background writer after the shell exits", %{tmp_dir: dir} do
-    command = "printf head; (sleep 0.1; printf tail) & exit 0"
+    command = ~S"""
+    printf head
+    parent=$$
+    (
+      # The helper keeps the shell leader waitable until output drains.
+      while :; do
+        case "$(ps -p "$parent" -o stat=)" in
+          *Z*|'') break ;;
+        esac
+        sleep 0.01
+      done
+      printf tail
+    ) &
+    exit 0
+    """
+
     assert {:ok, "headtail"} = Shell.execute(command, dir, @external_command_timeout_seconds)
   end
 
@@ -40,7 +57,7 @@ defmodule MingaAgent.Tools.ShellTest do
     exec yes flood
     """
 
-    {clock, monotonic_ms} = collector_clock()
+    {clock, monotonic_ms} = collector_clock(@collector_debounce_ms)
 
     task =
       Task.async(fn ->
@@ -219,20 +236,23 @@ defmodule MingaAgent.Tools.ShellTest do
   end
 
   defp poll_file_loop(path, deadline) do
-    if File.exists?(path) do
-      true
-    else
-      if System.monotonic_time(:millisecond) >= deadline do
-        false
-      else
-        Process.sleep(50)
-        poll_file_loop(path, deadline)
-      end
+    case File.read(path) do
+      {:ok, <<_first, _rest::binary>>} ->
+        true
+
+      _not_ready ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          false
+        else
+          Process.sleep(10)
+          poll_file_loop(path, deadline)
+        end
     end
   end
 
-  defp collector_clock do
+  defp collector_clock(initial_offset \\ 0) do
     offset = :atomics.new(1, signed: false)
+    :atomics.put(offset, 1, initial_offset)
     {offset, fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end}
   end
 
@@ -400,29 +420,41 @@ defmodule MingaAgent.Tools.ShellTest do
       assert is_binary(JSON.encode!(%{output: combined}))
     end
 
-    test "stream truncation stays valid when the cap splits a UTF-8 character across chunks", %{
-      tmp_dir: dir
-    } do
-      test_pid = self()
+    test "streamed and final truncation stay valid when the cap splits a UTF-8 character across chunks",
+         %{tmp_dir: dir} do
+      kept_bytes = OutputLimit.default_max_bytes() - 1
+      kept = :binary.copy("x", kept_bytes)
+      File.write!(Path.join(dir, "utf8-prefix"), binary_part(kept, 0, kept_bytes - 1))
+      release = Path.join(dir, "release-utf8")
+      emitted = :atomics.new(1, [])
 
-      on_output = fn chunk ->
-        send(test_pid, {:shell_chunk, chunk})
-        :ok
-      end
+      command = ~S"""
+      cat utf8-prefix
+      printf 'x\342'
+      while [ ! -f release-utf8 ]; do sleep 0.01; done
+      printf '\202\254'
+      """
 
-      command =
-        "elixir -e 'IO.write(String.duplicate(\"x\", 51199)); IO.binwrite(:stdio, <<226>>); Process.sleep(50); IO.binwrite(:stdio, <<130, 172>>)'"
-
-      assert {:ok, _output} =
+      assert {:ok, output} =
                Shell.execute(command, dir, @external_command_timeout_seconds,
-                 on_output: on_output
+                 on_output: fn chunk ->
+                   send(self(), {:shell_chunk, chunk})
+
+                   # The producer cannot finish the code point until the preceding text
+                   # has reached the collector's stream callback.
+                   if :atomics.add_get(emitted, 1, byte_size(chunk)) == kept_bytes do
+                     File.write!(release, "")
+                   end
+
+                   :ok
+                 end
                )
 
       combined = collect_shell_chunks() |> IO.iodata_to_binary()
-
-      assert String.valid?(combined)
-      assert combined =~ "[stream truncated at 51KB]"
+      assert combined == kept <> "\n\n[stream truncated at 51KB]\n"
+      assert output == kept <> "\n\n[truncated at 51KB]"
       assert is_binary(JSON.encode!(%{output: combined}))
+      assert is_binary(JSON.encode!(%{output: output}))
     end
 
     test "works without on_output callback", %{tmp_dir: dir} do
@@ -450,8 +482,8 @@ defmodule MingaAgent.Tools.ShellTest do
     end
 
     test "truncates verbose command output before returning it to the model", %{tmp_dir: dir} do
-      assert {:ok, output} =
-               Shell.execute("elixir -e 'IO.write(String.duplicate(\"x\", 70000))'", dir, 5)
+      File.write!(Path.join(dir, "verbose.txt"), :binary.copy("x", 70_000))
+      assert {:ok, output} = Shell.execute("cat verbose.txt", dir, 5)
 
       marker = "\n\n[truncated at 51KB]"
       assert String.ends_with?(output, marker)
@@ -459,8 +491,8 @@ defmodule MingaAgent.Tools.ShellTest do
     end
 
     test "preserves valid UTF-8 when truncating multibyte output", %{tmp_dir: dir} do
-      assert {:ok, output} =
-               Shell.execute("elixir -e 'IO.write(String.duplicate(\"€\", 30000))'", dir, 5)
+      File.write!(Path.join(dir, "utf8.txt"), :binary.copy("€", 30_000))
+      assert {:ok, output} = Shell.execute("cat utf8.txt", dir, 5)
 
       assert String.valid?(output)
       assert output =~ "€"
@@ -468,28 +500,26 @@ defmodule MingaAgent.Tools.ShellTest do
       assert is_binary(JSON.encode!(%{output: output}))
     end
 
-    test "final truncation stays valid when the cap splits a UTF-8 character across chunks", %{
-      tmp_dir: dir
-    } do
-      command =
-        "elixir -e 'IO.write(String.duplicate(\"x\", 51199)); IO.binwrite(:stdio, <<226>>); Process.sleep(50); IO.binwrite(:stdio, <<130, 172>>)'"
-
-      assert {:ok, output} = Shell.execute(command, dir, 15)
-
-      assert String.valid?(output)
-      assert output =~ "[truncated at 51KB]"
-      assert is_binary(JSON.encode!(%{output: output}))
-    end
-
     test "runs in the specified directory", %{tmp_dir: dir} do
       assert {:ok, output} = Shell.execute("pwd", dir, 5)
-      # Resolve symlinks (macOS /private/var vs /var)
-      assert Path.expand(output) == Path.expand(dir)
+      assert {:ok, canonical} = Minga.Project.Root.canonical_path(dir)
+      assert {:ok, ^canonical} = Minga.Project.Root.canonical_path(output)
     end
 
     test "times out long-running commands with their bounded partial output", %{tmp_dir: dir} do
+      {clock, monotonic_ms} = collector_clock(@collector_debounce_ms)
+
       assert {:error, {:incomplete, :timeout, output}} =
-               Shell.execute("printf 'before timeout'; sleep 60", dir, 1)
+               Shell.execute(
+                 "printf 'before timeout'; sleep 60",
+                 dir,
+                 @external_command_timeout_seconds,
+                 monotonic_ms: monotonic_ms,
+                 on_output: fn
+                   "before timeout" -> expire_collector(clock)
+                   _other -> :ok
+                 end
+               )
 
       assert output == "before timeout"
     end

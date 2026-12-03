@@ -10,6 +10,7 @@ defmodule MingaAgent.Tools.JobOwnerTest do
   @moduletag :heavy
 
   @epoch 3
+  @collector_debounce_ms 200
 
   defmodule CrashBackend do
     @moduledoc false
@@ -57,7 +58,9 @@ defmodule MingaAgent.Tools.JobOwnerTest do
       offset = :atomics.new(1, signed: false)
 
       opts = [
-        monotonic_ms: fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end,
+        monotonic_ms: fn ->
+          System.monotonic_time(:millisecond) + @collector_debounce_ms + :atomics.get(offset, 1)
+        end,
         on_output: fn
           "started" -> :atomics.put(offset, 1, timeout_secs * 1_000)
           _chunk -> :ok
@@ -154,12 +157,8 @@ defmodule MingaAgent.Tools.JobOwnerTest do
   end
 
   describe "owner death" do
-    @tag :tmp_dir
-    test "a killed owner takes its running job's OS process with it", %{
-      owner: owner,
-      tmp_dir: dir
-    } do
-      dir = Path.expand(dir)
+    test "a killed owner takes its running job's OS process with it", %{owner: owner} do
+      dir = Minga.Test.TempDir.create!()
       pid_file = Path.join(dir, "job.pid")
 
       record =
@@ -171,7 +170,14 @@ defmodule MingaAgent.Tools.JobOwnerTest do
 
       assert :ok = JobOwner.start_background(owner, record)
 
-      os_pid = await(fn -> File.read(pid_file) end) |> String.trim()
+      os_pid =
+        await(fn ->
+          with {:ok, bytes} <- File.read(pid_file),
+               pid when pid != "" <- String.trim(bytes) do
+            {:ok, pid}
+          end
+        end)
+
       assert os_alive?(os_pid)
 
       ref = Process.monitor(owner)
@@ -219,13 +225,13 @@ defmodule MingaAgent.Tools.JobOwnerTest do
 
   # The OS process ends asynchronously after its port closes, so poll its observable state.
   @spec await((-> {:ok, term()} | term()), non_neg_integer()) :: term()
-  defp await(check, attempts \\ 100) do
+  defp await(check, attempts \\ 500) do
     case check.() do
       {:ok, value} ->
         value
 
       _not_yet when attempts > 0 ->
-        Process.sleep(50)
+        Process.sleep(10)
         await(check, attempts - 1)
 
       other ->

@@ -29,7 +29,7 @@ defmodule Minga.Test.MockLSPServer.Script do
   end
 
   defp loop do
-    with length when is_integer(length) <- read_content_length(""),
+    with length when is_integer(length) <- read_content_length(nil),
          json when is_binary(json) and byte_size(json) == length <- IO.binread(:stdio, length) do
       handle_message(JSON.decode!(json))
       loop()
@@ -38,30 +38,21 @@ defmodule Minga.Test.MockLSPServer.Script do
     end
   end
 
-  # The header ends at CRLF CRLF. Read exactly the declared body, so a read
-  # never blocks on bytes from the next request.
-  defp read_content_length(headers) do
-    case IO.binread(:stdio, 1) do
-      byte when is_binary(byte) ->
-        headers = headers <> byte
+  # Read only the header as lines. The body still uses the exact wire byte count.
+  defp read_content_length(length) do
+    case IO.binread(:stdio, :line) do
+      line when line in ["\n", "\r\n"] ->
+        length
 
-        case :binary.split(headers, "\r\n\r\n") do
-          [headers, <<>>] -> parse_content_length(headers)
-          [_partial] -> read_content_length(headers)
-        end
+      "Content-Length: " <> value ->
+        read_content_length(value |> String.trim() |> String.to_integer())
+
+      line when is_binary(line) ->
+        read_content_length(length)
 
       _eof_or_error ->
         nil
     end
-  end
-
-  defp parse_content_length(headers) do
-    headers
-    |> String.split("\r\n")
-    |> Enum.find_value(fn
-      "Content-Length: " <> value -> String.to_integer(String.trim(value))
-      _header -> nil
-    end)
   end
 
   defp handle_message(%{"method" => "initialize", "id" => id}) do
@@ -148,6 +139,15 @@ defmodule Minga.Test.MockLSPServer.Script do
     record_transcript("mock/stall", %{"id" => id})
   end
 
+  defp handle_message(%{
+         "method" => "mock/finish",
+         "id" => id,
+         "params" => %{"requestId" => request_id}
+       }) do
+    send_response(request_id, "finished")
+    send_response(id, nil)
+  end
+
   # Declares a body larger than the client's framing limit without sending it, so the client stops on the header.
   # A one-shot request, unlike a startup flag, keeps the restarted mock healthy.
   defp handle_message(%{"method" => "mock/oversized_frame", "id" => _id}) do
@@ -182,6 +182,15 @@ defmodule Minga.Test.MockLSPServer.Script do
     send_response(id, %{"data" => data})
   end
 
+  defp handle_message(%{
+         "method" => "mock/document_text",
+         "id" => id,
+         "params" => %{"textDocument" => %{"uri" => uri}}
+       }) do
+    document = Process.get(:documents) |> Map.fetch!(uri)
+    send_response(id, document["text"])
+  end
+
   defp handle_message(%{"method" => "mock/transcript", "id" => id} = request) do
     documents = Process.get(:documents, %{})
     events = Process.get(:transcript, [])
@@ -202,10 +211,13 @@ defmodule Minga.Test.MockLSPServer.Script do
       end
 
     documents =
-      documents
-      |> Map.new(fn {uri, document} ->
-        {uri, Map.put(document, "bytes", :binary.bin_to_list(document["text"]))}
-      end)
+      if get_in(request, ["params", "includeBytes"]) do
+        Map.new(documents, fn {uri, document} ->
+          {uri, Map.put(document, "bytes", :binary.bin_to_list(document["text"]))}
+        end)
+      else
+        documents
+      end
 
     send_response(id, %{
       "events" => events,
