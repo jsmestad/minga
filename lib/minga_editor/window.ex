@@ -314,17 +314,17 @@ defmodule MingaEditor.Window do
   end
 
   @doc """
-  Scrolls a buffer window's viewport by `delta` visible lines, as far as the last line at the top of the pane.
+  Scrolls a buffer window's viewport by `delta` visible lines, as far as the last line of text at the top of the pane.
 
-  A buffer scrolls past the end of the file like Neovim, Zed and VS Code (`Viewport.last_scroll_top/1`). It pins when
-  the last line comes into view. `total_lines` counts visible lines.
+  A buffer scrolls past the end of the file like Neovim, Zed and VS Code, until `last_top` is the top line
+  (`Viewport.last_scroll_top/3`). It pins when the last line comes into view. `total_lines` counts visible lines.
   """
-  @spec scroll_buffer_viewport(t(), integer(), non_neg_integer()) :: t()
-  def scroll_buffer_viewport(%__MODULE__{} = window, 0, _total_lines), do: window
+  @spec scroll_buffer_viewport(t(), integer(), non_neg_integer(), non_neg_integer()) :: t()
+  def scroll_buffer_viewport(%__MODULE__{} = window, 0, _total_lines, _last_top), do: window
 
-  def scroll_buffer_viewport(%__MODULE__{viewport: vp} = window, delta, total_lines) do
+  def scroll_buffer_viewport(%__MODULE__{viewport: vp} = window, delta, total_lines, last_top) do
     bottom_page = max(total_lines - Viewport.content_rows(vp), 0)
-    new_top = (vp.top + delta) |> max(0) |> min(Viewport.last_scroll_top(total_lines))
+    new_top = Viewport.scroll_top(vp.top, delta, last_top)
 
     %{
       window
@@ -369,6 +369,15 @@ defmodule MingaEditor.Window do
         scroll_detach_cursor: cursor_pos
     }
   end
+
+  @doc """
+  Holds the view a scroll command set until the cursor leaves `cursor`, as a wheel scroll's view is held.
+
+  Like Vim's ⌃e, a scroll command may leave the cursor inside the scroll margin: at the end of the file the cursor
+  cannot move down far enough to keep it, so following the cursor would pull the view back from the end.
+  """
+  @spec hold_view(t(), Buffer.position()) :: t()
+  def hold_view(%__MODULE__{} = window, cursor), do: %{window | scroll_detach_cursor: cursor}
 
   @doc """
   Records the full committed pane position as one that is not a jump.

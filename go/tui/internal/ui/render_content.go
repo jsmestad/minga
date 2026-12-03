@@ -441,10 +441,10 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 		return bounds.top(offset)
 	}
 	before, _ := m.presentationPayloadOverscanBounds(window, height)
-	// Scroll-past-end: the last document line can reach the top of the
-	// viewport, so maxStart is rows-1 (not rows-height). Rows past the
-	// document end render as tilde fills.
-	maxStart := max(m.windowVisibleRowCount(window)-1, 0)
+	// Scroll-past-end: the last line of text can reach the top of the
+	// viewport (documentLastTop). Rows past the document end render as
+	// tilde fills.
+	maxStart := max(m.documentLastTop(window), before)
 	if !m.windowCoversDocument(window) {
 		maxStart = max(m.windowVisibleRowCount(window)-height, 0)
 	}
@@ -455,18 +455,70 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 	return min(max(start, 0), maxStart)
 }
 
-// wrappedResidentMaxTop is the last visual rank local motion may bring to the top of a wrapped resident store.
-// Like Neovim, Zed and VS Code, a scroll may go past the end until the last visual row is the top row; the BEAM stops
-// a scroll at the same row (Viewport.last_scroll_top/1), so its echo never moves the view.
+// wrappedResidentMaxTop is the last visual rank local motion may bring to the top of a wrapped resident store: the first
+// screen row of the last line of text (documentLastTop). A committed anchor further down, which following the cursor
+// can leave in a short pane, stays where the BEAM put it.
 func (m Model) wrappedResidentMaxTop(window protocol.WindowContent) int {
-	return max(m.windowVisibleRowCount(window)-1, 0)
+	return max(m.documentLastTop(window), m.presentationPayloadStart(window))
+}
+
+// documentLastTop is the last visible rank local motion may bring to the top of a pane whose rows hold the whole
+// document. Like Neovim, Zed and VS Code, a scroll may go past the end until the row that carries the last line of text
+// is the top row, with wrap on or off (lastTextLineRank); when the rows from there to the end do not fit the pane, it
+// goes on until the last row is on the bottom row. The BEAM stops a scroll at the same row (Viewport.last_scroll_top/3),
+// so its echo never moves the view.
+func (m Model) documentLastTop(window protocol.WindowContent) int {
+	count := m.windowVisibleRowCount(window)
+	return max(m.lastTextLineRank(window), max(count-int(window.Geometry.ViewportRows), 0))
+}
+
+// lastTextLineRank is the visible rank of the row that carries the document's last line of text, in a pane whose rows
+// hold the whole document. A newline at the end of a document ends its last line instead of starting another, as in
+// Neovim, though the pane still shows the empty line after it. So when the last line's own row is empty and a line comes
+// before it, that line is the last line of text, as RenderSnapshot.last_text_line/1 decides on the BEAM.
+func (m Model) lastTextLineRank(window protocol.WindowContent) int {
+	count := m.windowVisibleRowCount(window)
+	if store, ok := m.paintedStore(window.ID); ok && store.complete() {
+		return store.lastTextLineRank()
+	}
+	// A windowed payload carries ordered buffer lines, so the last line's row and the row that shows the line before it
+	// are at its end. That row is the line's own, or the header of a closed fold that ends on it: the payload covers
+	// the end of the document, so a header followed directly by the last line's row folds every line between them.
+	last := int(window.Geometry.TotalLines) - 1
+	lastIndex, previousIndex := -1, -1
+scan:
+	for index := count - 1; index >= 0; index-- {
+		row, ok := m.windowRow(window, index)
+		if !ok || int(row.BufferLine) > last {
+			break
+		}
+		if row.Kind != protocol.WindowRowNormal && row.Kind != protocol.WindowRowFoldStart {
+			continue
+		}
+		switch {
+		case int(row.BufferLine) == last:
+			lastIndex = index
+		case lastIndex >= 0 && (int(row.BufferLine) == last-1 || row.Kind == protocol.WindowRowFoldStart):
+			previousIndex = index
+			break scan
+		default:
+			break scan
+		}
+	}
+	if lastIndex < 0 {
+		return max(count-1, 0)
+	}
+	if row, _ := m.windowRow(window, lastIndex); last > 0 && row.Text == "" && previousIndex >= 0 {
+		return previousIndex
+	}
+	return lastIndex
 }
 
 // residentScroll holds the local scroll bounds of an unwrapped resident store, in visible ranks.
 type residentScroll struct {
 	// anchor is the visible rank of the committed anchor in the current store.
 	anchor int
-	// maxTop is the last top local motion may reach: scroll-past-end lets the last visible row come to the top.
+	// maxTop is the last top local motion may reach: scroll-past-end lets the last line of text come to the top.
 	maxTop int
 }
 
@@ -484,7 +536,7 @@ func (m Model) unwrappedResidentScroll(window protocol.WindowContent) (residentS
 	if !ok || store.mode != residentMode || !window.ScrollSet {
 		return residentScroll{}, false
 	}
-	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.visibleCount()-1, 0)}, true
+	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: m.documentLastTop(window)}, true
 }
 
 func scrollOverscanBefore(scroll protocol.ScrollPresentation) int {
@@ -541,14 +593,12 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 }
 
 // presentationDocumentRowBounds clamps the local offset to a windowed payload that covers the document.
-// Scroll-past-end: the last row can reach the top of the viewport (VSCode
-// default), so the max forward offset is documentRows - 1 - before rather than
-// documentRows - visibleRows - before. Rows past the document end render as
-// tilde fills.
+// Scroll-past-end: the last line of text can reach the top of the viewport
+// (documentLastTop), so the max forward offset runs to it rather than to the
+// last full page. Rows past the document end render as tilde fills.
 func (m Model) presentationDocumentRowBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
-	documentRows := m.windowVisibleRowCount(window)
-	return before, max(documentRows-1-before, 0)
+	return before, max(m.documentLastTop(window)-before, 0)
 }
 
 func (m Model) presentationPayloadOverscanBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
@@ -661,8 +711,8 @@ func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, s
 		if total <= viewportHeight {
 			return scrollbarState{}
 		}
-		// The view may scroll past the end until the last row is the top row, so the thumb travels with the top over
-		// every row and stops at the bottom of the track.
+		// The view may scroll past the end of the file, so the thumb travels with the top over every row and stops at
+		// the bottom of the track.
 		thumbSize := max(viewportHeight*viewportHeight/total, 1)
 		thumbTop := min(sourceStart*viewportHeight/total, viewportHeight-thumbSize)
 		return scrollbarState{active: true, thumbTop: thumbTop, thumbBot: thumbTop + thumbSize}

@@ -100,9 +100,10 @@ struct EditorScrollTrackTests {
         #expect(abs(thumb.y - (42.5 / 99 * 80)) < 0.001)
     }
 
-    @Test("wrapped residence uses rank, reaches past the end to the last row, and clamps only the matching pane's offset")
+    @Test("wrapped residence uses rank, reaches past the end to the last line, and clamps only the matching pane's offset")
     @MainActor func wrappedThumbUsesResidentRank() throws {
-        let fixture = WrappedScrollFixture()
+        // Line 3, the last line, has two rows starting at rank 6.
+        let fixture = WrappedScrollFixture(groups: [3, 1, 2, 2])
         let content = try fixture.content(top: 0, continuation: 1)
         let geometry = try #require(content.paneGeometry)
         let surface = PresentedWindowSurface(content: content, gutter: .none, paneGeometry: geometry, indentGuides: nil)
@@ -119,13 +120,14 @@ struct EditorScrollTrackTests {
         #expect(matching.totalRows == 8)
         #expect(matching.visibleRows == 3)
         #expect(matching.displayedTop == 2.5)
-        // Like Neovim, Zed and VS Code, the view may scroll past the end until the last row, rank 7, is the top row.
-        #expect(matching.maxTop == 7)
+        // Like Neovim, Zed and VS Code, the view may scroll past the end until the last line's first row, rank 6, is the
+        // top row.
+        #expect(matching.maxTop == 6)
         #expect(matching.presentsLocally)
         #expect(try metrics(windowID: 2, offset: 30).displayedTop == 1)
-        #expect(try metrics(windowID: 1, offset: 200).displayedTop == 7)
+        #expect(try metrics(windowID: 1, offset: 200).displayedTop == 6)
         #expect(try metrics(windowID: 1, offset: -200).displayedTop == 0)
-        #expect(EditorScrollTrack.target(forDraggedY: 100, dragOffset: 0, viewHeight: 100, metrics: matching) == 7)
+        #expect(EditorScrollTrack.target(forDraggedY: 100, dragOffset: 0, viewHeight: 100, metrics: matching) == 6)
     }
 
     @Test("windowed wrapping has no track without an absolute visual rank")

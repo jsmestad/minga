@@ -129,13 +129,8 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 	if len(visible) != 4 || !strings.HasPrefix(visible[0], "     a界") || !strings.Contains(visible[3], "fragment 5") {
 		t.Fatalf("the last full page should begin on a blank-gutter continuation: %q", visible)
 	}
-	// The view may go on past the end until the last row is the top row, so the thumb reaches the end of the track
-	// only there.
-	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active || sb.thumbBot == 4 {
-		t.Fatalf("scrollbar should not reach its endpoint on the last full page: %+v", sb)
-	}
-	if sb := model.computeScrollbar(model.windows[7], 4, 5); !sb.active || sb.thumbBot != 4 {
-		t.Fatalf("scrollbar should reach its endpoint with the last row at the top: %+v", sb)
+	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active {
+		t.Fatalf("scrollbar should show on the last full page: %+v", sb)
 	}
 	assertTextTarget(t, model, model.layout.body.X+6, model.layout.body.Y, 7, 70, 2, 3, 1)
 	if cursor := model.residentCursor(); cursor == nil || cursor.Y != model.layout.grid.Y+1 || cursor.X != 8 {
@@ -152,33 +147,61 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 		t.Fatal("resident diagnostic did not follow its continuation")
 	}
 
-	// Like Neovim, Zed and VS Code, the wheel goes past the end until the last visual row is the top row, and stops.
+	// The only line is taller than the pane, so the wheel stops with its last row on the bottom row, where the BEAM
+	// stops (Viewport.last_scroll_top/3), instead of going on until the last row is the top row.
 	wheel(tea.MouseWheelDown, 1, 0)
-	assertTop(3)
 	wheel(tea.MouseWheelDown, 1, 0)
-	wheel(tea.MouseWheelDown, 1, 0)
-	assertTop(5)
-	pastEnd := stripRenderedLines(model.renderWindowRows(model.windows[7]))
-	if !strings.Contains(pastEnd[0], "fragment 5") || strings.Contains(strings.Join(pastEnd[1:], ""), "fragment") {
-		t.Fatalf("the last row should be the top row with nothing below it: %q", pastEnd)
-	}
-	wheel(tea.MouseWheelDown, 1, 0)
-	assertTop(5)
+	assertTop(2)
 
 	wheel(tea.MouseWheelUp, -1, 1)
-	assertTop(4)
-	echo(2, 5, 5) // Delayed frame at the last row, committed before the reversal.
-	assertTop(4)
-	echo(3, 5, 4)
-	assertTop(4)
+	assertTop(1)
+	echo(2, 5, 2) // Delayed frame at the last top, committed before the reversal.
+	assertTop(1)
+	echo(3, 5, 1)
+	assertTop(1)
 	wheel(tea.MouseWheelUp, -1, 1)
 	wheel(tea.MouseWheelDown, 1, 0) // Net offset zero, but earlier echoes remain possible.
-	echo(4, 5, 3)
-	assertTop(4)
-	echo(5, 5, 4)
-	assertTop(4)
+	echo(4, 5, 0)
+	assertTop(1)
+	echo(5, 5, 1)
+	assertTop(1)
 	echo(6, 6, 0)
 	assertTop(0)
+}
+
+// A newline at the end of the file leaves an empty last line, which is not a line of text: the wheel stops with the
+// first row of the line before it at the top, the BEAM's last top, and its echo keeps the view.
+func TestWrappedResidentWheelStopsOnTheLastLineOfText(t *testing.T) {
+	out := make(chan []byte, 32)
+	model := New(20, 8, out)
+	// Lines of 3, 2 and 1 rows; the last is empty, so line 1 at rank 3 is the last line of text.
+	window := wrappedTestWindow(4, 3, 2, 1)
+	window.Rows[5].Text = ""
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
+		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), commitFrame(1))
+	if model.lastFrameOutcome != frameOutcomeApplied {
+		t.Fatalf("wrapped hydration rejected: %v", model.lastFrameOutcome)
+	}
+	drainOutboundPackets(out)
+	for range 6 {
+		updated, _ := model.Update(tea.MouseWheelMsg(tea.Mouse{Button: tea.MouseWheelDown, X: 5, Y: model.layout.body.Y}))
+		model = updated.(Model)
+	}
+	drainOutboundPackets(out)
+	if got := model.presentationSourceStart(model.windows[7], 4); got != 3 {
+		t.Fatalf("the wheel stopped at visual row %d, want 3, the first row of the last line of text", got)
+	}
+	if got := model.wrappedResidentMaxTop(model.windows[7]); got != 3 {
+		t.Fatalf("the last top is %d, want 3", got)
+	}
+
+	// Without the final newline the last line is a line of text.
+	window.Rows[5].Text = "fragment 5"
+	model = applyTo(t, model, beginFrame(2, 1),
+		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), commitFrame(2))
+	if got := model.wrappedResidentMaxTop(model.windows[7]); got != 5 {
+		t.Fatalf("the last top is %d, want 5, the last line", got)
+	}
 }
 
 func TestWrappedWindowedWheelWaitsForCommittedTrimmedPayload(t *testing.T) {

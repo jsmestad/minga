@@ -264,6 +264,15 @@ defmodule MingaEditor.Session.State do
     end
   end
 
+  @doc "Holds the active window's view until its cursor leaves `cursor` (`Window.hold_view/2`)."
+  @spec hold_active_view(t(), Minga.Buffer.position()) :: t()
+  def hold_active_view(%__MODULE__{} = workspace, cursor) do
+    case active_window_struct(workspace) do
+      nil -> workspace
+      %Window{id: id} = window -> replace_window(workspace, id, Window.hold_view(window, cursor))
+    end
+  end
+
   @doc "Scrolls the agent chat window viewport when one exists."
   @spec scroll_agent_chat_window(t(), integer()) :: t()
   def scroll_agent_chat_window(%__MODULE__{} = workspace, delta) do

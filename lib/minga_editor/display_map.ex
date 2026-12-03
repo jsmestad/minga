@@ -354,20 +354,26 @@ defmodule MingaEditor.DisplayMap do
     next_groups(projection, next, count - 1, [group | acc])
   end
 
-  @doc "Resolves a page, optionally moving by visual rows or following a source cursor."
+  @doc """
+  Resolves a page, optionally moving by visual rows or following a source cursor.
+
+  A move by rows stops with `last_source`'s own row at the top: the source line that shows the last line of text
+  (`Viewport.last_scroll_top/3`).
+  """
   @spec visual_page(
           [group()],
           FoldMap.t(),
           Viewport.t(),
           sources(),
           integer()
-          | {non_neg_integer(), non_neg_integer(), non_neg_integer(), :anchor | :above}
+          | {non_neg_integer(), non_neg_integer(), non_neg_integer(), :anchor | :above},
+          non_neg_integer()
         ) :: {t(), Viewport.t(), boolean()}
-  def visual_page(groups, fold_map, viewport, sources, motion) do
+  def visual_page(groups, fold_map, viewport, sources, motion, last_source) do
     wrap_count = fn line -> sources |> Map.fetch!(line) |> elem(4) end
 
     {groups, indexed, viewport, at_bottom?} =
-      visual_anchor(groups, fold_map, viewport, wrap_count, motion)
+      visual_anchor(groups, fold_map, viewport, wrap_count, {motion, last_source})
 
     entries =
       visual_entries(
@@ -382,22 +388,23 @@ defmodule MingaEditor.DisplayMap do
     {%__MODULE__{entries: entries, sources: sources}, viewport, at_bottom?}
   end
 
-  @doc "Resolves wheel bounds from exact counts without constructing render entries."
+  @doc "Resolves wheel bounds from exact counts without constructing render entries, stopping as `visual_page/6` does."
   @spec visual_scroll(
           [group()],
           FoldMap.t(),
           Viewport.t(),
           %{non_neg_integer() => pos_integer()},
-          integer()
+          integer(),
+          non_neg_integer()
         ) :: {Viewport.t(), boolean()}
-  def visual_scroll(groups, fold_map, viewport, counts, delta) do
+  def visual_scroll(groups, fold_map, viewport, counts, delta, last_source) do
     {_, _, viewport, at_bottom?} =
-      visual_anchor(groups, fold_map, viewport, &Map.fetch!(counts, &1), delta)
+      visual_anchor(groups, fold_map, viewport, &Map.fetch!(counts, &1), {delta, last_source})
 
     {viewport, at_bottom?}
   end
 
-  defp visual_anchor(groups, fold_map, viewport, wrap_count, motion) do
+  defp visual_anchor(groups, fold_map, viewport, wrap_count, {motion, last_source}) do
     top = FoldMap.visible_to_buffer(fold_map, viewport.top)
     top_index = Enum.find_index(groups, fn {line, _, _, _} -> line > top end)
     top_index = if top_index, do: max(top_index - 1, 0), else: length(groups) - 1
@@ -417,7 +424,11 @@ defmodule MingaEditor.DisplayMap do
 
     indexed = Viewport.put_top_visual(viewport, top_index, offset, count.(top_index))
     delta = visual_delta(motion, indexed, groups, count)
-    {indexed, at_bottom?} = move_visual_anchor(motion, indexed, delta, tuple_size(groups), count)
+    last_top = last_group_top(groups, last_source, count)
+
+    {indexed, at_bottom?} =
+      move_visual_anchor(motion, indexed, delta, {tuple_size(groups), last_top}, count)
+
     {line, kind, above, _below} = elem(groups, indexed.top)
     start = indexed.visual_row_offset
     top = FoldMap.buffer_to_visible(fold_map, line)
@@ -460,11 +471,38 @@ defmodule MingaEditor.DisplayMap do
 
   # A wheel or page moves the view and may go past the end of the file. Following the cursor stops with the last row on
   # the bottom row unless the view is already past there (`Viewport.follow_visual_rows/5`).
-  defp move_visual_anchor(motion, indexed, delta, group_count, count) when is_integer(motion),
-    do: Viewport.scroll_visual_rows(indexed, delta, group_count, count)
+  defp move_visual_anchor(motion, indexed, delta, {group_count, last_top}, count)
+       when is_integer(motion),
+       do: Viewport.scroll_visual_rows(indexed, delta, group_count, count, last_top)
 
-  defp move_visual_anchor({_line, _segment, _margin, from}, indexed, delta, group_count, count),
-    do: Viewport.follow_visual_rows(indexed, delta, group_count, count, from)
+  defp move_visual_anchor(
+         {_line, _segment, _margin, from},
+         indexed,
+         delta,
+         {group_count, _},
+         count
+       ),
+       do: Viewport.follow_visual_rows(indexed, delta, group_count, count, from)
+
+  # The last top a scroll may reach among the groups, as a group index and a row in it: the own row of `last_source`,
+  # after the rows above it. Groups that end before it stop at their last row, and groups that start after it stop at
+  # their first.
+  @spec last_group_top(tuple(), non_neg_integer(), (non_neg_integer() -> pos_integer())) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp last_group_top(groups, last_source, count) do
+    last = tuple_size(groups) - 1
+
+    case Enum.find(0..last, fn index -> elem(elem(groups, index), 0) >= last_source end) do
+      nil ->
+        {last, count.(last) - 1}
+
+      index ->
+        case elem(groups, index) do
+          {^last_source, _kind, above, _below} -> {index, length(above)}
+          _after -> {index, 0}
+        end
+    end
+  end
 
   defp visual_delta(delta, _viewport, _groups, _count) when is_integer(delta), do: delta
 

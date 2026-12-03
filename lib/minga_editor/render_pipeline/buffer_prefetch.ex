@@ -1222,7 +1222,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     do: {Viewport.source_rows(viewport), first}
 
   defp layout_anchor(viewport, _first, nil, false, line_count) do
-    viewport = Viewport.put_top(viewport, min(viewport.top, Viewport.last_scroll_top(line_count)))
+    viewport = Viewport.put_top(viewport, min(viewport.top, max(line_count - 1, 0)))
     {viewport, viewport.top}
   end
 
@@ -1411,9 +1411,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       |> List.to_tuple()
 
     {viewport, _shows_last_row?} =
-      Viewport.scroll_visual_rows(viewport, 0, snapshot.line_count, fn line ->
-        elem(counts, line - measured.first_line)
-      end)
+      Viewport.scroll_visual_rows(
+        viewport,
+        0,
+        snapshot.line_count,
+        &elem(counts, &1 - measured.first_line),
+        {RenderSnapshot.last_text_line(snapshot), 0}
+      )
 
     top = viewport.top
 
