@@ -1,0 +1,19 @@
+# A driven instance stays out of the way (#4795): run it while you work in another app, and that app stays active and in front.
+# After launch, clicks, keys, text, a resize and an open sheet, the instance is neither active nor frontmost, and its windows are tucked past a screen corner and behind the frontmost app's windows.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/report.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/report.ex", "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
+{"action": "assert", "that": "staysBehind", "message": "launch leaves the frontmost app in front"}
+{"action": "click", "target": "editor/pane:report.ex, pane 1"}
+{"action": "key", "keys": "Ggg"}
+{"action": "text", "text": "ihello"}
+{"action": "key", "keys": "<Esc>u"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "assert", "that": "staysBehind", "message": "clicks, keys and text leave the frontmost app in front"}
+{"action": "resize", "width": 900, "height": 600}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "assert", "that": "staysBehind", "message": "a resize keeps the window tucked away"}
+{"action": "capture", "name": "resized"}
+{"action": "assert", "capture": "resized", "that": "buffer", "op": "==", "value": "report.ex", "message": "the tucked-away window still draws and captures"}
+{"action": "key", "keys": "<D-o>"}
+{"action": "waitFrame", "quietMs": 500}
+{"action": "targets"}
+{"action": "assert", "that": "staysBehind", "message": "an open sheet stays out of the way"}

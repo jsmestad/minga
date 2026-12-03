@@ -429,10 +429,12 @@
 		BC7E4A33AC8A2DA8D861FB64 /* ThumbDragSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11AEAD1E631064BE3B13E42C /* ThumbDragSession.swift */; };
 		BCCC8F959EDD3B7C8525BA61 /* EditorNSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98DB822E0C8D06C7B45D329F /* EditorNSView.swift */; };
 		BCDDCCE45F1A5697D22AFA23 /* RawAccessibilityAccessDispositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF88C789F51E0AB39AC03E1 /* RawAccessibilityAccessDispositionTests.swift */; };
+		BD954549D50892AAB3C06DC2 /* DriverBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */; };
 		BE641E9C9A297B61330D54C6 /* PreviewRegistry+Storyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5517EF46795E64AA8CF53409 /* PreviewRegistry+Storyboard.swift */; };
 		BEEF842411279AB7C445726F /* BEAMLaunchConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3CFD7FB5483CCC2DD1208CA /* BEAMLaunchConfiguration.swift */; };
 		BF41C04B7AF7C400A4DC1474 /* ProtocolEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CDC524DEAE5431F6B18A31B /* ProtocolEncoder.swift */; };
 		BF4E98B0BE647893CB5DA85C /* PipelineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE75BA15B74A84B77B5B911 /* PipelineCache.swift */; };
+		BF54CF0A4B9D580215EC0AC0 /* DriverBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */; };
 		BF89605C029E1F2F4EE328EA /* CoreTextMetalRendererCursorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BA668E827BD6B77C72E9D6 /* CoreTextMetalRendererCursorTests.swift */; };
 		BFF766FB4240D9E306D3557E /* MingaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A647814918768E62822D4A1 /* MingaApp.swift */; };
 		C0045FC06E7719B592B639CC /* EditorSceneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C2A8FE2ECED7745F4E45DF /* EditorSceneTests.swift */; };
@@ -532,6 +534,7 @@
 		E83FE0F57269470F961BB883 /* MingaMenuTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3071CE420790A3C046C25D6E /* MingaMenuTests.swift */; };
 		E8DAC5BD5013095E550BF4E8 /* CompletionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124E376C3B8F6EC62765F5C1 /* CompletionState.swift */; };
 		E986DB2DA0989A52D16B1E69 /* PickerState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60980E90FDD864409144BA5B /* PickerState.swift */; };
+		EB3D7D82AC1EF843BB784B4F /* DriverBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */; };
 		EB7FEB894A1499C8F63EAB27 /* MenuSnapshotProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B81375947A9D7F9FCA85C91 /* MenuSnapshotProbe.swift */; };
 		EB8E1E4DF2A4FC6B81880314 /* DriverCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D8DEE346F3CEEF50532A9A /* DriverCapture.swift */; };
 		EC0DB310814080693C5162E5 /* TextHighlightingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F080E3BF9A53CC0B7586E63E /* TextHighlightingTests.swift */; };
@@ -577,6 +580,7 @@
 		FEA6C5122187ECB0AA636824 /* StartupOwnershipTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC4B870A0D37A3659FC480B /* StartupOwnershipTests.swift */; };
 		FEA7FDF0B8C5551790872FCA /* WindowContentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7FC26DB745A436D50E3AA6 /* WindowContentTests.swift */; };
 		FEBC3172AEDA17BF96AB80D1 /* FocusResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39A366B91ACA44228DF74A92 /* FocusResolution.swift */; };
+		FEC4C545DD67DA3D5F38CFFA /* DriverBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */; };
 		FEE7A22BC5E84F37E0054B6F /* DecodedFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F42C05E1FECBE9422C61790 /* DecodedFrame.swift */; };
 		FEFCEFCDC21C5AA5456036D0 /* SystemColorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B00002D020FED57D265C74 /* SystemColorTests.swift */; };
 		FF0739EA09327D30D5B6DD3B /* PipelineCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE75BA15B74A84B77B5B911 /* PipelineCache.swift */; };
@@ -1015,6 +1019,7 @@
 		D068C9707F3A44D03F7C3222 /* HoverPopupState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverPopupState.swift; sourceTree = "<group>"; };
 		D0D4C9BE8CA9DC30BCE6ED49 /* WorkspaceHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceHeaderView.swift; sourceTree = "<group>"; };
 		D17B2A4D2BADE64E249073E1 /* PreviewRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewRegistry.swift; sourceTree = "<group>"; };
+		D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverBackground.swift; sourceTree = "<group>"; };
 		D1EBF8F752B40004FCD33C6F /* AgentToolCallCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentToolCallCard.swift; sourceTree = "<group>"; };
 		D1EC68F918782FE2FCDB2413 /* WorkspaceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceState.swift; sourceTree = "<group>"; };
 		D2B011E9582FCA7EC7DC536D /* MingaTestHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MingaTestHost.swift; sourceTree = "<group>"; };
@@ -1266,6 +1271,7 @@
 			isa = PBXGroup;
 			children = (
 				EC9190D377C8E7134FFA3D62 /* DriverAccessibility.swift */,
+				D19B621774C8E2C4A8C1F959 /* DriverBackground.swift */,
 				04D8DEE346F3CEEF50532A9A /* DriverCapture.swift */,
 				4465535B55AD12C1CF8A393E /* DriverCommand.swift */,
 				AC2CE8446A24846D9022A94E /* DriverEvents.swift */,
@@ -2186,6 +2192,7 @@
 				DAB6615DF756BFD9BFC420FF /* DecodedFrame.swift in Sources */,
 				DBF5FA82D18DE477A9C604B7 /* DesktopAgentNotifications.swift in Sources */,
 				D2BACEEF64EF314A373138AD /* DriverAccessibility.swift in Sources */,
+				BD954549D50892AAB3C06DC2 /* DriverBackground.swift in Sources */,
 				EB8E1E4DF2A4FC6B81880314 /* DriverCapture.swift in Sources */,
 				858369C6EC685F43BF09102A /* DriverCommand.swift in Sources */,
 				F80948BC5E2A3F1522EAE6BC /* DriverEvents.swift in Sources */,
@@ -2274,6 +2281,7 @@
 				199BEA8FC7B5C8696014027F /* DecodedFrame.swift in Sources */,
 				1F63B0C5DDEE8531953BF846 /* DesktopAgentNotifications.swift in Sources */,
 				F48B1367423B630067567690 /* DriverAccessibility.swift in Sources */,
+				BF54CF0A4B9D580215EC0AC0 /* DriverBackground.swift in Sources */,
 				81857DD4A2F49C55ACE48AEF /* DriverCapture.swift in Sources */,
 				9FDB76E5AEB0B22ACED39B58 /* DriverCommand.swift in Sources */,
 				2CE47E14772E4B5C8386A6C0 /* DriverEvents.swift in Sources */,
@@ -2356,6 +2364,7 @@
 				FEE7A22BC5E84F37E0054B6F /* DecodedFrame.swift in Sources */,
 				3DED9AD4B9A768CA8111F889 /* DesktopAgentNotifications.swift in Sources */,
 				2C5782C6DAF4C42AC90AB126 /* DriverAccessibility.swift in Sources */,
+				EB3D7D82AC1EF843BB784B4F /* DriverBackground.swift in Sources */,
 				175EBF154A918FA41D68C81A /* DriverCapture.swift in Sources */,
 				00B5D4B4321202B3F1F0547D /* DriverCommand.swift in Sources */,
 				57D6DBC3B2E27E2632D4172F /* DriverEvents.swift in Sources */,
@@ -2634,6 +2643,7 @@
 				A6327C6FAB3DCFD57327FBF4 /* DecoderRobustnessTests.swift in Sources */,
 				463197516602299FF78E1AAE /* DesktopAgentNotifications.swift in Sources */,
 				81069B98878339928A39D8EB /* DriverAccessibility.swift in Sources */,
+				FEC4C545DD67DA3D5F38CFFA /* DriverBackground.swift in Sources */,
 				3BE4C3870EE198C43952E011 /* DriverCapture.swift in Sources */,
 				BBFF4809DF2DAC837516A640 /* DriverCommand.swift in Sources */,
 				404DCB56188853484DC948A3 /* DriverEvents.swift in Sources */,
