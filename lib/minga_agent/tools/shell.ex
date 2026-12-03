@@ -19,7 +19,8 @@ defmodule MingaAgent.Tools.Shell do
           artifact_store: GenServer.server() | nil,
           capture_key: term() | nil,
           helper_path: String.t(),
-          sandbox: MingaAgent.Tools.SandboxPolicy.t()
+          sandbox: MingaAgent.Tools.SandboxPolicy.t(),
+          monotonic_ms: (-> integer())
         ]
 
   alias MingaAgent.ArtifactStore.Capture
@@ -53,6 +54,8 @@ defmodule MingaAgent.Tools.Shell do
       uncaptured output reaches the byte limit and the command is stopped.
     - `:running_indicator_ms` — override the silence threshold before sending
       a "running..." indicator (default: #{@running_indicator_ms})
+    - `:monotonic_ms` — clock for output collection, in the VM's monotonic
+      millisecond time domain. Startup and teardown always use the VM clock.
     - `:env` — additional environment variables to include in the command process.
   """
   @spec execute(String.t(), String.t(), pos_integer(), execute_opts()) :: result()
@@ -81,9 +84,11 @@ defmodule MingaAgent.Tools.Shell do
   @spec run(String.t(), String.t(), pos_integer(), execute_opts(), capture()) :: result()
   defp run(command, cwd, timeout_secs, opts, capture) do
     now = System.monotonic_time(:millisecond)
+    clock = Keyword.get(opts, :monotonic_ms, fn -> System.monotonic_time(:millisecond) end)
 
     state = %{
       deadline: now + timeout_secs * 1_000,
+      clock: clock,
       on_output: Keyword.get(opts, :on_output),
       on_exit_status: Keyword.get(opts, :on_exit_status),
       indicator_ms: Keyword.get(opts, :running_indicator_ms, @running_indicator_ms),
@@ -151,6 +156,7 @@ defmodule MingaAgent.Tools.Shell do
            {sent_bytes :: non_neg_integer(), truncated? :: boolean(), utf8_tail :: binary()}
   @typep collect_state :: %{
            deadline: integer(),
+           clock: (-> integer()),
            on_output: (String.t() -> :ok) | nil,
            on_exit_status: (integer() -> :ok) | nil,
            indicator_ms: pos_integer(),
@@ -164,7 +170,7 @@ defmodule MingaAgent.Tools.Shell do
 
   @spec collect_output(transport(), collect_state()) :: result()
   defp collect_output(reader, state) do
-    remaining = max(state.deadline - System.monotonic_time(:millisecond), 0)
+    remaining = max(state.deadline - state.clock.(), 0)
 
     if remaining == 0 do
       timeout_result(reader, state)
@@ -187,7 +193,7 @@ defmodule MingaAgent.Tools.Shell do
     if output_state_empty?(state.pending) do
       @debounce_ms
     else
-      max(state.last_flush + @debounce_ms - System.monotonic_time(:millisecond), 0)
+      max(state.last_flush + @debounce_ms - state.clock.(), 0)
     end
   end
 
@@ -214,7 +220,7 @@ defmodule MingaAgent.Tools.Shell do
 
   @spec handle_port_data(transport(), binary(), collect_state()) :: result()
   defp handle_port_data(port, data, state) do
-    now = System.monotonic_time(:millisecond)
+    now = state.clock.()
 
     if now >= state.deadline do
       timeout_result(port, state)
@@ -241,7 +247,7 @@ defmodule MingaAgent.Tools.Shell do
 
   @spec continue_after_append(transport(), collect_state()) :: result()
   defp continue_after_append(port, state) do
-    now = System.monotonic_time(:millisecond)
+    now = state.clock.()
 
     if now >= state.deadline do
       timeout_result(port, state)
@@ -269,7 +275,7 @@ defmodule MingaAgent.Tools.Shell do
 
   @spec handle_port_exit(transport(), integer(), collect_state()) :: result()
   defp handle_port_exit(port, exit_code, state) do
-    if System.monotonic_time(:millisecond) >= state.deadline do
+    if state.clock.() >= state.deadline do
       timeout_result(port, state)
     else
       if state.on_exit_status, do: state.on_exit_status.(exit_code)
@@ -307,7 +313,7 @@ defmodule MingaAgent.Tools.Shell do
 
   @spec handle_port_wait(transport(), collect_state()) :: result()
   defp handle_port_wait(port, state) do
-    now = System.monotonic_time(:millisecond)
+    now = state.clock.()
 
     if now >= state.deadline do
       timeout_result(port, state)

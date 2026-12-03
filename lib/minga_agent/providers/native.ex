@@ -4142,24 +4142,17 @@ defmodule MingaAgent.Providers.Native do
 
     case UsageLimitSignal.detect(reason, usage_limit_service(provider), now) do
       {:ok, limit} -> usage_limit_event(limit, provider, now)
-      :none -> classified_error_event(message, reason, selection, provider)
+      :none -> classified_error_event(message, reason, provider)
     end
   end
 
-  @spec classified_error_event(String.t(), term(), ModelSelection.t(), String.t()) ::
-          Event.Error.t()
-  defp classified_error_event(message, reason, selection, provider) do
+  @doc false
+  @spec classified_error_event(String.t(), term(), String.t()) :: Event.Error.t()
+  def classified_error_event(message, reason, provider) do
     kind = classify_error_reason(reason)
 
     %Event.Error{
-      message:
-        error_event_message(
-          kind,
-          message,
-          provider,
-          reason,
-          selection.route.execution.provider_model_id
-        ),
+      message: error_event_message(kind, message, provider, reason),
       kind: kind,
       provider: provider
     }
@@ -4272,28 +4265,27 @@ defmodule MingaAgent.Providers.Native do
   defp contributed_error(registry, route_id, reason),
     do: InferenceRouteRegistry.classify_error(registry, route_id, reason)
 
-  @spec error_event_message(Event.Error.kind(), String.t(), String.t() | nil, term(), String.t()) ::
-          String.t()
-  defp error_event_message(:auth_failed, _message, provider, _reason, _model) do
+  @spec error_event_message(Event.Error.kind(), String.t(), String.t(), term()) :: String.t()
+  defp error_event_message(:auth_failed, _message, provider, _reason) do
     "Couldn't authenticate with #{provider_label(provider)}. #{auth_hint_for_provider(provider)}"
   end
 
-  defp error_event_message(:rate_limited, _message, _provider, _reason, _model) do
+  defp error_event_message(:rate_limited, _message, _provider, _reason) do
     "The model provider is rate limiting requests. Wait a moment, then try again."
   end
 
-  defp error_event_message(:unreachable, _message, _provider, _reason, _model) do
+  defp error_event_message(:unreachable, _message, _provider, _reason) do
     "Couldn't reach the model provider. Check your network connection, then try again."
   end
 
-  defp error_event_message(:context_transition_required, _message, _provider, _reason, _model),
+  defp error_event_message(:context_transition_required, _message, _provider, _reason),
     do: Event.Error.context_transition_message()
 
-  defp error_event_message(:provider_error, _message, _provider, _reason, _model) do
+  defp error_event_message(:provider_error, _message, _provider, _reason) do
     "The model provider returned an unexpected error. Open Messages for details, or pick another configured model with /model."
   end
 
-  defp error_event_message(:invalid_model, message, "openai_codex", reason, _model) do
+  defp error_event_message(:invalid_model, message, "openai_codex", reason) do
     if codex_chatgpt_model_incompatible?(reason) do
       "This model isn't available for your ChatGPT account. Open /model and choose an available route, then retry."
     else
@@ -4301,7 +4293,7 @@ defmodule MingaAgent.Providers.Native do
     end
   end
 
-  defp error_event_message(:invalid_model, message, _provider, _reason, _model), do: message
+  defp error_event_message(:invalid_model, message, _provider, _reason), do: message
 
   @spec classify_error_reason(term()) :: Event.Error.kind()
   defp classify_error_reason(:invalid_format), do: :invalid_model

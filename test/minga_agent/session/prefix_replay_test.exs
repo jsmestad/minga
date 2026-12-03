@@ -915,7 +915,8 @@ defmodule MingaAgent.Session.PrefixReplayTest do
     assert %{"revision" => 1, "durable" => true, "task_count" => 2} =
              tool_json(written, "checklist-first")
 
-    Enum.each(1..4, fn turn ->
+    # Six recent groups keep these ordinary turns, not the checklist tool exchange.
+    Enum.each(1..3, fn turn ->
       assert :ok = Session.send_prompt(session, "Ordinary turn #{turn}")
       await_idle(session)
     end)
@@ -938,6 +939,7 @@ defmodule MingaAgent.Session.PrefixReplayTest do
     assert :ok = Session.send_prompt(session, "Continue the restored task list")
     await_done(session, "todo_read")
     assert_receive {:transport_request, 2, restored, _options}, @timeout
+    refute Enum.any?(restored, &(&1.role == :tool and &1.tool_call_id == "checklist-first"))
 
     assert %{"revision" => 1, "durable" => true, "tasks" => restored_tasks, "next_offset" => nil} =
              tool_json(restored, "checklist-read")
@@ -970,13 +972,16 @@ defmodule MingaAgent.Session.PrefixReplayTest do
     assert {:ok, _progress} = ArtifactStore.append(store, capture, "build receipt")
     assert {:ok, %{reference: %{token: token}}} = ArtifactStore.finish(store, capture, :complete)
 
+    description = String.duplicate("d", 512)
+    note = String.duplicate("n", 2048)
+
     tasks =
       for i <- 1..100 do
         %{
           "id" => "task-#{i}",
-          "description" => String.duplicate("d", 512),
+          "description" => description,
           "status" => "blocked",
-          "note" => String.duplicate("n", 2048),
+          "note" => note,
           "result_ref" => if(i == 100, do: token)
         }
       end

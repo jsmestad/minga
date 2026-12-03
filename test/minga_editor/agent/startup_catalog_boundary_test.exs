@@ -2,6 +2,7 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
   # Erlang trace patterns are global; serialize this boundary probe.
   use ExUnit.Case, async: false
 
+  alias MingaAgent.ModelCatalog
   alias MingaEditor.Agent.UIState
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Shell.Runtime
@@ -116,15 +117,34 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
   end
 
   test "the launch preload loads the catalog off the Editor so the next open skips the load" do
-    _catalog = LLMDB.providers()
+    tasks = start_supervised!(Task.Supervisor)
+    original = :sys.get_state(ModelCatalog)
+    test = self()
     saved = LLMDB.Catalog.get()
     LLMDB.Catalog.clear!()
     previous = Application.get_env(:minga, :agent_catalog_preload)
     Application.put_env(:minga, :agent_catalog_preload, true)
 
     on_exit(fn ->
-      :persistent_term.put(:llm_db_store, saved)
+      :sys.replace_state(ModelCatalog, fn state ->
+        %{state | loader: original.loader, task_supervisor: original.task_supervisor}
+      end)
+
+      if saved, do: :persistent_term.put(:llm_db_store, saved), else: LLMDB.Catalog.clear!()
       Application.put_env(:minga, :agent_catalog_preload, previous)
+    end)
+
+    # The catalog owner and its task are real; decoding the packaged catalog is
+    # not part of the Editor's preload contract.
+    :sys.replace_state(ModelCatalog, fn state ->
+      loader = fn ->
+        send(test, {:catalog_loading, self()})
+        receive do: (:finish_load -> :ok)
+        {:ok, _snapshot} = LLMDB.load_empty()
+        {:ok, :ready}
+      end
+
+      %{state | loader: loader, task_supervisor: tasks}
     end)
 
     options = start_supervised!({Minga.Config.Options, name: nil})
@@ -136,25 +156,17 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
     assert waiting.agent_connection.session_starts == %{}
     refute_received {:start_requested, ^manager}
 
-    test = self()
-    handler = {__MODULE__, make_ref()}
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:minga, :agent, :catalog_load, :start],
-        fn _event, _measurements, metadata, _config -> send(test, {:catalog_load, metadata}) end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
     launched = MingaEditor.Agent.CatalogStartup.preload(cold)
-    assert_receive {:catalog_load, %{trigger: :preload}}, 2_000
+    assert_receive {:catalog_loading, loader}
+    refute loader == self()
 
-    # A start that arrives during the preload joins it instead of loading again.
-    assert {:ok, :ready} = MingaAgent.ModelCatalog.load()
-    refute_received {:catalog_load, _metadata}
+    # Keep the first load held until the concurrent request reaches its owner.
+    waiter = :gen_server.send_request(ModelCatalog, :load)
+    _ = :sys.get_state(ModelCatalog)
+    assert Task.Supervisor.children(tasks) == [loader]
+    send(loader, :finish_load)
+
+    assert {:reply, {:ok, :ready}} = :gen_server.wait_response(waiter, 2_000)
     refute LLMDB.epoch() == 0
 
     opened = MingaEditor.Commands.Agent.new_agent_session(launched)

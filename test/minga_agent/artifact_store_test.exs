@@ -11,11 +11,11 @@ defmodule MingaAgent.ArtifactStoreTest do
   alias MingaAgent.Tool.Output.Range
   alias MingaAgent.Tool.Output.Reference
 
-  @moduletag :tmp_dir
-
   # Bound for the stalled-call tests. Only the deliberately stalled call may exceed it.
   # Unstalled calls in those tests skip fsync and get room for a loaded CI runner.
   @stall_bound 500
+
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "a composer selection reads its exact retained text only with the captured revision and owner",
        %{tmp_dir: root} do
@@ -1001,15 +1001,27 @@ defmodule MingaAgent.ArtifactStoreTest do
 
     baseline = ArtifactQuota.usage(quota)
 
-    assert {:error, :storage_timeout} =
-             DraftAttachment.capture_text(store, {:selection, "test.ex", "selection", "late"})
+    task =
+      Task.async(fn ->
+        receive do
+          :capture ->
+            DraftAttachment.capture_text(store, {:selection, "test.ex", "selection", "late"})
+        end
+      end)
 
-    assert_receive {:stalled, store_pid}
+    caller = task.pid
+    :erlang.trace(caller, true, [:send])
+    send(caller, :capture)
+
+    assert_receive {:stalled, ^store}, 5_000
+
+    # Cancel is sent after finish has timed out. Let cleanup finish without spending its own bounds.
+    assert_receive {:trace, ^caller, :send, {:"$gen_call", _from, {:cancel, _capture}}, ^store},
+                   5_000
+
     :atomics.put(stall, 1, 0)
-    send(store_pid, :release)
-
-    # The late finish commits, then the queued abandon, cancel, and release run.
-    :sys.get_state(store)
+    send(store, :release)
+    assert {:error, :storage_timeout} = Task.await(task)
 
     assert {:ok, 1} = ArtifactStore.cleanup_unreferenced(store)
     assert ArtifactQuota.usage(quota) == baseline

@@ -1,8 +1,7 @@
 defmodule Minga.Test.LLMFormatterTest do
-  # capture_io replaces the global IO device, and one test starts a nested Mix process.
+  # The teardown test starts a standalone ExUnit process to exercise its real event ordering.
   use ExUnit.Case, async: false
 
-  @moduletag :tmp_dir
   @moduletag timeout: 120_000
 
   import ExUnit.CaptureIO
@@ -55,11 +54,12 @@ defmodule Minga.Test.LLMFormatterTest do
     refute output =~ "Failed test locations"
   end
 
-  @tag :heavy
-  test "does not double-count failures when module teardown also fails", %{tmp_dir: tmp_dir} do
-    fixture = Path.join(tmp_dir, "formatter_teardown_failure_test.exs")
+  test "does not double-count failures when module teardown also fails" do
+    formatter = Path.join(__DIR__, "llm_formatter.ex")
 
-    File.write!(fixture, """
+    fixture = """
+    ExUnit.start(formatters: [Minga.Test.LLMFormatter])
+
     defmodule Minga.Test.LLMFormatterTeardownFailureFixture do
       use ExUnit.Case, async: true
 
@@ -76,12 +76,10 @@ defmodule Minga.Test.LLMFormatterTest do
         flunk("fixture test failure")
       end
     end
-    """)
+    """
 
     {output, exit_status} =
-      System.cmd("mix", ["test", "--formatter", "Minga.Test.LLMFormatter", fixture],
-        stderr_to_stdout: true
-      )
+      System.cmd("elixir", ["-r", formatter, "-e", fixture], stderr_to_stdout: true)
 
     assert exit_status != 0
     assert output =~ "Modules: 0 passed, 1 failed"

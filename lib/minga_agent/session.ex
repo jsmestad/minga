@@ -146,6 +146,7 @@ defmodule MingaAgent.Session do
           event_log_failure: event_log_failure() | nil,
           provider: ProviderLifecycle.t(),
           prefix_preview_timeout: timeout(),
+          prefix_count_wait: timeout(),
           credentials_configured_fn: credentials_configured_fn() | nil,
           credentials_snapshot_fn: credentials_snapshot_fn(),
           credential_readiness: Credentials.readiness(),
@@ -1703,6 +1704,8 @@ defmodule MingaAgent.Session do
       event_log_failure: nil,
       provider: provider,
       prefix_preview_timeout: 5_000,
+      # A synchronous prompt can refuse while a slow count keeps running for the next attempt.
+      prefix_count_wait: 3_000,
       credentials_configured_fn: credentials_configured_fn,
       credentials_snapshot_fn: credentials_snapshot_fn,
       credential_readiness: credential_readiness,
@@ -10002,25 +10005,28 @@ defmodule MingaAgent.Session do
     """
   end
 
-  # Turns provider errors into one human line for the transcript. New provider
-  # paths pass structured `Event.Error.kind` and `provider` fields, so the
-  # session does not infer meaning from text. The string classifier below is
-  # only a compatibility fallback for external providers or old persisted events
-  # that still send `kind: :unknown`.
   @spec humanize_error(Event.Error.t(), state()) :: String.t()
-  defp humanize_error(%Event.Error{kind: :unknown, message: message, provider: provider}, state) do
-    humanize_legacy_error(message, provider || provider_slug(state))
-  end
-
   # A contributed route already turned its failure into one actionable sentence.
   defp humanize_error(%Event.Error{kind: kind, message: message}, %{
          model_selection: %ModelSelection{route: %{request_provider: :contributed}}
        })
-       when kind != :context_transition_required and is_binary(message) and message != "",
+       when kind not in [:unknown, :context_transition_required] and is_binary(message) and
+              message != "",
        do: message
 
-  defp humanize_error(%Event.Error{kind: kind, message: message, provider: provider}, state) do
-    humanize_error_kind(kind, message, provider || provider_slug(state))
+  defp humanize_error(%Event.Error{provider: provider} = event, state) do
+    transcript_error_message(event, provider || provider_slug(state))
+  end
+
+  # `:unknown` is the compatibility path for external providers and old persisted events.
+  @doc false
+  @spec transcript_error_message(Event.Error.t(), String.t()) :: String.t()
+  def transcript_error_message(%Event.Error{kind: :unknown, message: message}, provider) do
+    humanize_legacy_error(message, provider)
+  end
+
+  def transcript_error_message(%Event.Error{kind: kind, message: message}, provider) do
+    humanize_error_kind(kind, message, provider)
   end
 
   @spec humanize_error_kind(Event.Error.kind(), String.t(), String.t()) :: String.t()
@@ -10331,9 +10337,13 @@ defmodule MingaAgent.Session do
         do: {:with_questions, preview_operation},
         else: preview_operation
 
-    timeout = state.prefix_preview_timeout
-
-    case preview_native_prefix(provider_pid, preview_operation, wait, timeout) do
+    case preview_native_prefix(
+           provider_pid,
+           preview_operation,
+           wait,
+           state.prefix_preview_timeout,
+           state.prefix_count_wait
+         ) do
       {:ok, candidate, token, result} ->
         commit_native_prefix_preview(state, operation, candidate, token, result)
 
@@ -10392,17 +10402,13 @@ defmodule MingaAgent.Session do
 
   defp question_schema_enabled?(_state, :unknown, _operation), do: false
 
-  # How long a caller that cannot be answered later waits for a prefix the provider is still
-  # counting. The count is not stopped when the wait ends, so the next ask finds its result.
-  @prefix_count_wait 3_000
-
-  @spec preview_native_prefix(pid(), term(), :wait | :defer, timeout()) :: term()
-  defp preview_native_prefix(provider, operation, wait, timeout) do
+  @spec preview_native_prefix(pid(), term(), :wait | :defer, timeout(), timeout()) :: term()
+  defp preview_native_prefix(provider, operation, wait, timeout, count_wait) do
     token = make_ref()
 
     try do
       case GenServer.call(provider, {:preview_prefix, token, operation}, timeout) do
-        {:pending, ^token} when wait == :wait -> await_native_prefix(provider, token)
+        {:pending, ^token} when wait == :wait -> await_native_prefix(provider, token, count_wait)
         reply -> reply
       end
     catch
@@ -10412,12 +10418,12 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec await_native_prefix(pid(), reference()) :: term()
-  defp await_native_prefix(provider, token) do
+  @spec await_native_prefix(pid(), reference(), timeout()) :: term()
+  defp await_native_prefix(provider, token, wait) do
     receive do
       {:prefix_preview_ready, ^token, reply} -> reply
     after
-      @prefix_count_wait ->
+      wait ->
         discard_native_prefix_preview(provider, token)
 
         {:error,

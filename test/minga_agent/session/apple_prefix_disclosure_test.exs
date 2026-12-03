@@ -20,43 +20,47 @@ defmodule MingaAgent.Session.ApplePrefixDisclosureTest do
     env = Map.new(Credentials.known_providers(), &{Credentials.env_var_for(&1), nil})
     credential_opts = [config_dir: dir, oauth_path: Path.join(dir, "oauth.json"), env: env]
 
+    owner = self()
+
     # Counts one token per four bytes of each candidate, as a stand-in for the Apple tokenizer.
     # A prefix with the stuck rule never answers, like a stuck helper. A count hangs by what it
     # counts, not by when it runs, so a count the Session starts on its own cannot slip past.
     counter = fn texts, candidates, _tools, _reserve ->
       if Enum.any?(texts, &(&1 =~ @stuck_rule)) do
+        ref = Process.monitor(owner)
+        send(owner, :apple_counter_blocked)
+
         receive do
-          :never -> :ok
+          {:DOWN, ^ref, :process, ^owner, _reason} -> {:error, :fixture_finished}
         end
+      else
+        counts =
+          for candidate <- candidates do
+            candidate |> Enum.map_join("\n\n", &Enum.at(texts, &1)) |> byte_size() |> div(4)
+          end
+
+        {:ok, %{counts: counts, context: 4_096}}
       end
-
-      counts =
-        for candidate <- candidates do
-          candidate |> Enum.map_join("\n\n", &Enum.at(texts, &1)) |> byte_size() |> div(4)
-        end
-
-      {:ok, %{counts: counts, context: 4_096}}
     end
 
-    session =
-      start_supervised!(
-        {Session,
-         provider: MingaAgent.Providers.Native,
-         provider_opts: [
-           credential_opts: credential_opts,
-           project_root: root,
-           apple_counter: counter,
-           model_resolver_opts:
-             ModelSelectionFixture.resolver_opts()
-             |> Keyword.delete(:credential_snapshot)
-             |> Keyword.put(:apple_availability_fn, fn -> {:ok, 4_096} end)
-         ],
-         persist?: false,
-         hooks_enabled?: false,
-         session_start_hook_enabled?: false,
-         recover_interrupted_work?: false},
-        id: make_ref()
-      )
+    opts = [
+      provider: MingaAgent.Providers.Native,
+      provider_opts: [
+        credential_opts: credential_opts,
+        project_root: root,
+        apple_counter: counter,
+        model_resolver_opts:
+          ModelSelectionFixture.resolver_opts()
+          |> Keyword.delete(:credential_snapshot)
+          |> Keyword.put(:apple_availability_fn, fn -> {:ok, 4_096} end)
+      ],
+      persist?: false,
+      hooks_enabled?: false,
+      session_start_hook_enabled?: false,
+      recover_interrupted_work?: false
+    ]
+
+    session = start_supervised!({Session, opts}, id: make_ref())
 
     %{session: session, root: root}
   end
@@ -77,11 +81,42 @@ defmodule MingaAgent.Session.ApplePrefixDisclosureTest do
     root: root
   } do
     assert :ok = Session.set_model(session, "apple:system")
+
+    %{prefix_count_wait: count_budget} = :sys.get_state(session)
+
+    # Exhaust the count budget only after selection has finished its own asynchronous count.
+    :sys.replace_state(session, &%{&1 | prefix_count_wait: 0})
     File.write!(Path.join(root, "AGENTS.md"), "#{@stuck_rule}.\n")
 
-    # The Editor sends prompts with this same default 5 s GenServer.call.
-    assert {:error, reason} = Session.send_prompt(session, "hi")
+    trace = :trace.session_create(__MODULE__, self(), [])
+
+    {:error, reason} =
+      try do
+        task =
+          Task.async(fn ->
+            receive do
+              :prompt -> Session.send_prompt(session, "hi")
+            end
+          end)
+
+        1 = :trace.function(trace, {GenServer, :call, 3}, true, [:local])
+        1 = :trace.process(trace, task.pid, true, [:call])
+        caller = task.pid
+        send(caller, :prompt)
+
+        assert_receive {:trace, ^caller, :call,
+                        {GenServer, :call, [^session, {:send_prompt, "hi"}, call_timeout]}}
+
+        assert is_integer(count_budget) and is_integer(call_timeout) and
+                 count_budget < call_timeout
+
+        Task.await(task)
+      after
+        :trace.session_destroy(trace)
+      end
+
     assert reason =~ "still counting its fixed instructions and tools"
+    assert_receive :apple_counter_blocked
 
     assert Enum.any?(
              system_messages(session),

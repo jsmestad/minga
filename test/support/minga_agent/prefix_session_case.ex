@@ -22,7 +22,6 @@ defmodule MingaAgent.Test.PrefixSessionCase do
   using do
     quote do
       import MingaAgent.Test.PrefixSessionCase
-      @moduletag :tmp_dir
     end
   end
 
@@ -33,7 +32,8 @@ defmodule MingaAgent.Test.PrefixSessionCase do
     :ok
   end
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     suffix = System.unique_integer([:positive])
     events = unique_name("Events", suffix)
     start_supervised!({Registry, name: events, keys: :duplicate})

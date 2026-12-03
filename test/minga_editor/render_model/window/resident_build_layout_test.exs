@@ -123,7 +123,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
 
   # The row's text names the line identity it is anchored on and what it shows, so a test can read both back.
   defp entry({row_id, identity}, row_type, content, source_lines, line) do
-    text = inspect({identity, content})
+    text = {identity, content} |> :erlang.term_to_binary() |> Base.encode64()
 
     row = %Row{
       row_id: row_id,
@@ -264,9 +264,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     end
   end
 
-  defp stored_rows(%ResidentBuild{store: store}, _doc) do
+  defp stored_rows(%ResidentBuild{store: store}) do
     for %VisualRow{row: row} <- ResidentStore.payloads(store) do
-      {{identity, content}, _binding} = Code.eval_string(row.text)
+      {identity, content} = row.text |> Base.decode64!() |> :erlang.binary_to_term([:safe])
 
       case {row.row_type, content} do
         {:fold_start, {:window_header, _token, hidden, _closer}} ->
@@ -282,21 +282,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
   end
 
   # The stored rows that show: every row outside the layout's hidden ranges.
-  defp shown_rows(%ResidentBuild{layout: layout} = state, doc) do
+  defp shown_rows(%ResidentBuild{layout: layout}, rows) do
     hidden =
       for {start, count} <- RowLayout.hidden_ranges(layout),
           index <- start..(start + count - 1),
           into: MapSet.new(),
           do: index
 
-    for {row, index} <- Enum.with_index(stored_rows(state, doc)),
+    for {row, index} <- Enum.with_index(rows),
         not MapSet.member?(hidden, index),
         do: row
   end
 
   defp assert_stores_document(state, doc) do
-    assert stored_rows(state, doc) == store_oracle(doc)
-    assert shown_rows(state, doc) == display_oracle(doc)
+    rows = stored_rows(state)
+    assert rows == store_oracle(doc)
+    assert shown_rows(state, rows) == display_oracle(doc)
     assert_anchors_show(state)
   end
 

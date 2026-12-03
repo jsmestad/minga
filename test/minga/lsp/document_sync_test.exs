@@ -43,7 +43,13 @@ defmodule Minga.LSP.DocumentSyncTest do
     File.write!(Path.join(dir, @root_marker), "")
     sync_kind = Map.get(context, :sync_kind, :incremental)
     server_config = MockLSPServer.server_config(incremental_sync: sync_kind == :incremental)
-    config = %{server_config | root_markers: [@root_marker]}
+
+    config = %{
+      server_config
+      | args: ["--erl", "+S 2:2 +A 1" | server_config.args],
+        root_markers: [@root_marker]
+    }
+
     root = RootDetector.find_root(Path.join(dir, "probe.txt"), config.root_markers)
 
     {:ok, client} =

@@ -24,7 +24,7 @@ defmodule MingaAgent.SessionStoreTest do
   alias MingaAgent.TurnUsage
   alias ReqLLM.Context
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   # A session that started and was never prompted: its transcript holds only the start notice.
   defp never_prompted(id) do

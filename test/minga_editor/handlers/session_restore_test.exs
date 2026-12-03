@@ -16,7 +16,7 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.TabBar
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "late parser results survive switching between restored tabs", %{tmp_dir: dir} do
     first_path = Path.join(dir, "first.ex")
@@ -84,13 +84,10 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
 
     %EditorState{} = state = initial_state(dir)
 
-    restored =
-      SessionRestore.restore_session(%{state | frontend: %{state.frontend | backend: :tui}})
+    assert {1, restored} = restore_and_count_refreshes(state)
 
     assert [_, _] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == first_path
-    assert_receive :request_code_lens_and_inlay_hints, 5_000
-    refute_receive :request_code_lens_and_inlay_hints, 900
   end
 
   test "partial non-headless restore schedules one refresh for the live buffer", %{tmp_dir: dir} do
@@ -107,13 +104,10 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     assert :ok = Session.save(snapshot, session_dir: dir, project_root: dir)
     %EditorState{} = state = initial_state(dir)
 
-    restored =
-      SessionRestore.restore_session(%{state | frontend: %{state.frontend | backend: :tui}})
+    assert {1, restored} = restore_and_count_refreshes(state)
 
     assert [_] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == existing_path
-    assert_receive :request_code_lens_and_inlay_hints, 5_000
-    refute_receive :request_code_lens_and_inlay_hints, 900
   end
 
   test "all-missing non-headless restore schedules no refresh", %{tmp_dir: dir} do
@@ -129,12 +123,10 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     assert :ok = Session.save(snapshot, session_dir: dir, project_root: dir)
     %EditorState{} = state = initial_state(dir)
 
-    restored =
-      SessionRestore.restore_session(%{state | frontend: %{state.frontend | backend: :tui}})
+    assert {0, restored} = restore_and_count_refreshes(state)
 
     assert [] = TabBar.visible_file_tabs(restored.shell_runtime.state.tab_bar)
     assert restored.shell_runtime.state.tab_bar.active_id == nil
-    refute_receive :request_code_lens_and_inlay_hints, 900
   end
 
   test "restoring loose files under a marker-bearing home keeps the workspace unset", %{
@@ -313,6 +305,36 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == existing_path
     refute File.exists?(missing_path)
     refute_receive :request_code_lens_and_inlay_hints, 20
+  end
+
+  # Observe scheduled LSP refreshes before their debounce expires, including the
+  # absence of redundant per-buffer refreshes.
+  defp restore_and_count_refreshes(state) do
+    tracer = Task.async(fn -> count_refreshes(0) end)
+    trace = :trace.session_create(__MODULE__, tracer.pid, [])
+    match = [{[self(), :request_code_lens_and_inlay_hints, :_], [], []}]
+
+    try do
+      assert 1 = :trace.function(trace, {Process, :send_after, 3}, match, [:global])
+      assert 1 = :trace.process(trace, self(), true, [:call])
+
+      restored =
+        SessionRestore.restore_session(%{state | frontend: %{state.frontend | backend: :tui}})
+
+      ref = :erlang.trace_delivered(self())
+      assert_receive {:trace_delivered, _, ^ref}
+      send(tracer.pid, :done)
+      {Task.await(tracer), restored}
+    after
+      :trace.session_destroy(trace)
+    end
+  end
+
+  defp count_refreshes(count) do
+    receive do
+      {:trace, _, :call, {Process, :send_after, _args}} -> count_refreshes(count + 1)
+      :done -> count
+    end
   end
 
   @spec initial_state(String.t(), keyword()) :: EditorState.t()

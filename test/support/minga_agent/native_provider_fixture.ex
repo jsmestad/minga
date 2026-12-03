@@ -98,8 +98,15 @@ defmodule MingaAgent.Test.NativeProviderFixture do
 
   @spec start_provider(keyword()) :: {:ok, pid()} | {:error, term()}
   def start_provider(opts) do
-    store = start_retention_store(opts[:tmp_dir] || System.tmp_dir!())
-    subscriber = start_provider_subscriber(self(), store, Keyword.get(opts, :approval_tools, []))
+    subscriber =
+      Keyword.get_lazy(opts, :subscriber, fn ->
+        store =
+          if Keyword.get(opts, :tools, []) != [] do
+            start_retention_store(opts[:tmp_dir] || System.tmp_dir!())
+          end
+
+        start_provider_subscriber(self(), store, Keyword.get(opts, :approval_tools, []))
+      end)
 
     defaults = [
       subscriber: subscriber,
@@ -167,7 +174,7 @@ defmodule MingaAgent.Test.NativeProviderFixture do
   end
 
   # `approval_tools` names tools whose live Session policy requires approval, whatever the provider's scheduling hint.
-  @spec start_provider_subscriber(pid(), pid(), [String.t()]) :: pid()
+  @spec start_provider_subscriber(pid(), pid() | nil, [String.t()]) :: pid()
   def start_provider_subscriber(owner, store, approval_tools) do
     spawn_link(fn ->
       owner_ref = Process.monitor(owner)
@@ -237,7 +244,8 @@ defmodule MingaAgent.Test.NativeProviderFixture do
 
       {:"$gen_call", from, :artifact_store} ->
         send(owner, :artifact_store_requested)
-        GenServer.reply(from, {:ok, store})
+        result = if store, do: {:ok, store}, else: {:error, :retention_unavailable}
+        GenServer.reply(from, result)
         provider_subscriber_loop(owner, owner_ref, store)
 
       {:"$gen_call", from, {:register_test_request, request}} ->
@@ -319,8 +327,8 @@ defmodule MingaAgent.Test.NativeProviderFixture do
     )
   end
 
-  @spec current_test_tool(String.t(), pid()) ::
-          {:ok, term(), pid(), String.t()} | {:error, term()}
+  @spec current_test_tool(String.t(), pid() | nil) ::
+          {:ok, term(), pid() | nil, String.t()} | {:error, term()}
   def current_test_tool(name, store) do
     case GenServer.call(Process.get(:native_provider), {:resolve_local_tool, name}) do
       {:ok, spec, _registration, _declaration} ->

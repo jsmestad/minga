@@ -125,6 +125,13 @@ defmodule Minga.Test.Storyboard.Explorer do
     end
   end
 
+  @doc "Whether the current model is already a resting view with focus in the session's starting window."
+  @spec resting_in_home_window?(Session.t(), Model.t()) :: boolean()
+  def resting_in_home_window?(session, model) do
+    Registry.resting?(Registry.classify(model)) and
+      match?(%{window_id: window} when window == session.home_window, model.focus)
+  end
+
   @doc "Runs `fun` on a fresh session from `start`, then stops that session."
   @spec with_session((-> Session.t()), (Session.t() -> result)) :: result when result: term()
   def with_session(start, fun) when is_function(start, 0) and is_function(fun, 1) do
@@ -174,16 +181,10 @@ defmodule Minga.Test.Storyboard.Explorer do
     model = model || Session.model(session)
 
     cond do
-      home?(session, model) -> :ok
+      resting_in_home_window?(session, model) -> :ok
       presses == 0 -> {:error, Model.signature(model)}
       true -> session |> Session.press(key) |> escape(key, presses - 1)
     end
-  end
-
-  @spec home?(Session.t(), Model.t()) :: boolean()
-  defp home?(session, model) do
-    Registry.resting?(Registry.classify(model)) and
-      match?(%{window_id: window} when window == session.home_window, model.focus)
   end
 
   @spec keymap_probes(Entry.t()) :: [probe()]

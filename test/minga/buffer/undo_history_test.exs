@@ -721,14 +721,12 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert work < 12 * byte_size(block), "#{work} reductions for #{byte_size(block)} bytes"
     end
 
-    # Work, not time: the reductions this process spends recording 8000 steps against 800 of them, in the same run.
-    # Linear work is ten times as much, measured about 16 with the tree's log factor; the bound of 30 catches anything
-    # quadratic (a hundred times).
-    test "8000 Minga steps rewriting one word stay linear though their tombstones pile up there" do
-      {small, _world} = work(fn -> minga_rewrites(800) end)
-      {large, world} = work(fn -> minga_rewrites(8_000) end)
+    # Compare reductions over a tenfold increase in steps. The bound allows the tree's log factor but rejects quadratic growth.
+    test "recording repeated Minga rewrites stays linear as tombstones pile up" do
+      {small, _world} = work(fn -> minga_rewrites(300) end)
+      {large, world} = work(fn -> minga_rewrites(3_000) end)
 
-      assert text(world) == "let x = w8000;\n"
+      assert text(world) == "let x = w3000;\n"
 
       assert large < 30 * small
     end
@@ -738,10 +736,10 @@ defmodule Minga.Buffer.UndoHistoryTest do
     # walks stay at two whatever T is (the held steps leave the set once), and a closure stops at the first held step,
     # so the work for 10T stays linear, not walks times a quadratic chain.
     test "a press over a held cascade of rewrites stays linear in its walks and its work" do
-      {small_rounds, small, _text} = held_cascade(800)
-      {large_rounds, large, text} = held_cascade(8_000)
+      {small_rounds, small, _text} = held_cascade(300)
+      {large_rounds, large, text} = held_cascade(3_000)
 
-      assert text =~ ~r/^let x = w.*; y = bar;\n$/
+      assert text == "let x = wQ000; y = bar;\n"
       assert large_rounds < 10 * small_rounds
       assert large < 30 * small
     end

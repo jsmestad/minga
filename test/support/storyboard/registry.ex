@@ -86,17 +86,19 @@ defmodule Minga.Test.Storyboard.Registry do
   Starts a headless editor and drives it to a built scenario. Raises for pending and frontend-local entries.
 
   `opts` go to `Minga.Test.Storyboard.Session.start/1`, merged over the entry's own `start` options.
+  `:press_reach` optionally substitutes a driver for the reach keys, without skipping the scenario recognition and settle checks.
   """
   @spec drive(String.t() | Entry.t(), keyword()) :: Session.t()
   def drive(id_or_entry, opts \\ [])
   def drive(id, opts) when is_binary(id), do: id |> fetch!() |> drive(opts)
 
   def drive(%Entry{status: :built} = entry, opts) do
+    {press, opts} = Keyword.pop(opts, :press_reach, &Session.press/2)
     session = entry.start |> Keyword.merge(opts) |> Session.start()
 
     case entry.reach do
       "" -> session
-      path -> session |> Session.press(path) |> await_recognized(entry) |> Session.settle()
+      path -> session |> press.(path) |> await_recognized(entry) |> Session.settle()
     end
   end
 

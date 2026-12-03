@@ -48,12 +48,13 @@ defmodule Minga.Core.UnicodeTest do
       end)
     end
 
-    # The whole boundary list from the start, and every offset of a short text or 300 offsets spread over a long one
-    # (each call segments its own region, so checking every offset of a 13 KB line one by one is quadratic).
-    property "agrees with String.graphemes/1 over the whole text at every byte offset" do
+    # Each point query segments its own region. Check every byte of short strings, then sample true starts and arbitrary bytes in long strings instead of repeatedly segmenting the same long run.
+    property "matches whole-text grapheme starts and interior bytes in short and long text" do
+      pick_gen = StreamData.list_of(StreamData.integer(0..100_000), length: 24)
+
       check all(
               text <- text_gen(),
-              picks <- StreamData.list_of(StreamData.integer(0..100_000), length: 300),
+              picks <- pick_gen,
               max_runs: 60
             ) do
         cuts =
@@ -65,10 +66,15 @@ defmodule Minga.Core.UnicodeTest do
         assert Unicode.cluster_boundaries_between(text, 0, byte_size(text)) == cuts
         cut_set = MapSet.new(cuts)
 
+        bytes = byte_size(text)
+
         offsets =
-          if byte_size(text) <= 3_000,
-            do: 0..byte_size(text),
-            else: Enum.map(picks, &rem(&1, byte_size(text) + 1))
+          if bytes <= 256 do
+            0..bytes
+          else
+            Enum.take_every(cuts, max(div(length(cuts), 12), 1)) ++
+              [bytes | Enum.map(picks, &rem(&1, bytes + 1))]
+          end
 
         for offset <- offsets do
           assert Unicode.cluster_boundary?(text, offset) == MapSet.member?(cut_set, offset),

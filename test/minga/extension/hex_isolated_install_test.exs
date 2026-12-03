@@ -248,20 +248,21 @@ defmodule Minga.Extension.HexIsolatedInstallTest do
                install_dir: install_dir
              )
 
-    first = Enum.find(ebins, &String.ends_with?(&1, "/#{app}/ebin"))
+    assert first = Enum.find(ebins, &String.ends_with?(&1, "/#{app}/ebin"))
+    on_exit(fn -> Code.delete_path(first) end)
 
-    # A different dependency list builds in a new directory; the version is unchanged.
-    assert {:ok, []} =
-             HexIsolatedInstall.install([{app, ">= 0.1.0", path: package}], [app],
-               install_dir: install_dir
-             )
+    # Version selection happens on the host after Mix reports build paths. Use the real installed
+    # artifacts in two distinct build directories without booting Mix again for the comparison.
+    same = copy_ebin(first, install_dir, app, "same")
+    assert {:ok, []} = HexIsolatedInstall.admit_ebins([same], install_dir, [app])
 
-    write_package(root, app, source, version: "0.2.0")
+    newer = copy_ebin(first, install_dir, app, "newer")
+    app_file = Path.join(newer, "#{app}.app")
+    assert {:ok, [{:application, ^app, properties}]} = :file.consult(app_file)
+    properties = Keyword.replace!(properties, :vsn, ~c"0.2.0")
+    File.write!(app_file, :io_lib.format("~tp.~n", [{:application, app, properties}]))
 
-    assert {:error, message} =
-             HexIsolatedInstall.install([{app, "~> 0.2", path: package}], [app],
-               install_dir: install_dir
-             )
+    assert {:error, message} = HexIsolatedInstall.admit_ebins([newer], install_dir, [app])
 
     assert message =~ "restart Minga to switch :#{app} from 0.1.0 to 0.2.0"
     assert List.to_string(:code.which(module)) =~ first
@@ -323,6 +324,13 @@ defmodule Minga.Extension.HexIsolatedInstallTest do
 
     assert :ok = DisposableBeam.run(:hex_installer, request, install_dir, 120_000)
     assert {:ok, %{"status" => "ok"}} = report |> File.read!() |> JSON.decode()
+  end
+
+  defp copy_ebin(source, install_dir, app, build) do
+    target = Path.join([install_dir, "fixture", build, "_build", "prod", "lib", "#{app}", "ebin"])
+    File.mkdir_p!(Path.dirname(target))
+    File.cp_r!(source, target)
+    target
   end
 
   defp write_package(root, app, source, opts \\ []) do

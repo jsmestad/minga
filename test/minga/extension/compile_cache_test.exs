@@ -10,6 +10,7 @@ defmodule Minga.Extension.CompileCacheTest do
 
   alias Minga.Extension.ArtifactAdmission
   alias Minga.Extension.ArtifactGenerationState
+  alias Minga.Extension.ArtifactInventory
   alias Minga.Extension.CompileCache
 
   setup do
@@ -625,41 +626,16 @@ defmodule Minga.Extension.CompileCacheTest do
     refute File.exists?(context.cache)
   end
 
-  test "compiler timeout kills the standalone BEAM process", context do
-    module = unique_module("CompilerTimeout")
-    file = Path.join(context.root, "timeout.ex")
-    pid_file = Path.join(context.root, "compiler.pid")
-
-    File.write!(file, """
-    File.write!(#{inspect(pid_file)}, System.pid())
-    receive do
-    after
-      :infinity -> :ok
-    end
-    defmodule #{inspect(module)}, do: def(marker, do: :never_loaded)
-    """)
-
-    assert {:error, "isolated compiler timed out"} =
-             load(context, [file], :compiler_timeout,
-               enabled: false,
-               subprocess_timeout: 5_000
-             )
-
-    pid = File.read!(pid_file)
-    refute pid == System.pid()
-    assert await_os_pid_dead(pid, 1_000)
-    refute Code.ensure_loaded?(module)
-  end
-
-  test "compiler timeout stops the OS processes the build started, not only the BEAM",
-       context do
+  test "compiler timeout stops the standalone BEAM and its OS descendants", context do
     module = unique_module("CompilerTimeoutDescendants")
     file = Path.join(context.root, "timeout_descendants.ex")
+    compiler_pid_file = Path.join(context.root, "compiler.pid")
     pid_file = Path.join(context.root, "descendants.pids")
 
     # The compile-time shell runs as a port program in its own session, and its
     # background sleep is a grandchild of that shell.
     File.write!(file, """
+    File.write!(#{inspect(compiler_pid_file)}, System.pid())
     System.cmd("sh", ["-c", "sleep 300 & echo $$ $! > #{pid_file}; wait"])
     defmodule #{inspect(module)}, do: def(marker, do: :never_loaded)
     """)
@@ -667,18 +643,21 @@ defmodule Minga.Extension.CompileCacheTest do
     assert {:error, "isolated compiler timed out"} =
              load(context, [file], :compiler_timeout_descendants,
                enabled: false,
-               subprocess_timeout: 5_000
+               subprocess_timeout: 2_500
              )
+
+    compiler_pid = File.read!(compiler_pid_file)
+    refute compiler_pid == System.pid()
 
     [shell_pid, sleep_pid] = pid_file |> File.read!() |> String.split()
 
-    stopped? = await_os_pid_dead(shell_pid, 2_000) and await_os_pid_dead(sleep_pid, 2_000)
+    survivors = Enum.reject([compiler_pid, shell_pid, sleep_pid], &await_os_pid_dead(&1, 2_000))
 
-    # Only clean up survivors; a confirmed-dead pid may already belong to another process.
-    unless stopped?,
-      do: System.cmd("kill", ["-KILL", shell_pid, sleep_pid], stderr_to_stdout: true)
+    # Only signal survivors; a confirmed-dead PID may already belong to another process.
+    if survivors != [],
+      do: System.cmd("kill", ["-KILL" | survivors], stderr_to_stdout: true)
 
-    assert stopped?
+    assert survivors == []
     refute Code.ensure_loaded?(module)
   end
 
@@ -816,38 +795,44 @@ defmodule Minga.Extension.CompileCacheTest do
     end)
   end
 
-  test "artifact and manifest limits are enforced for fresh staging and cache validation",
+  test "artifact and manifest limits are honored across cache validation and fresh staging",
        context do
-    module = unique_module("LimitTable")
+    module = ArtifactInventory
+    module_name = Atom.to_string(module)
+    beam_name = module_name <> ".beam"
+    {^module, beam, _path} = :code.get_object_code(module)
     file = write_module(context.root, module, ":limits")
-    assert {:ok, %{source: :compiled}} = load(context, [file], :limit_table_seed)
-    cache_dir = cache_key_dir(context.cache)
 
-    cases = [
-      {:max_artifact_bytes, 1, "artifact_too_large"},
-      {:max_total_bytes, 1, "total_artifact_bytes_exceeded"},
-      {:max_atoms_per_artifact, 1, "atom_limit_exceeded"},
-      {:max_total_atoms, 1, "total_atom_limit_exceeded"},
-      {:max_atom_name_bytes, 5, "invalid_atom_name"},
-      {:max_manifest_bytes, 1, "too_large"}
-    ]
+    cache_dir = Path.join(context.root, "limit_cache")
+    File.mkdir!(cache_dir)
+    File.write!(Path.join(cache_dir, beam_name), beam)
 
-    Enum.each(cases, fn {option, value, expected} ->
-      assert {:error, reason} =
-               Minga.Extension.ArtifactInventory.validate_cache(cache_dir, [{option, value}])
+    assert {:ok, inventory} =
+             ArtifactInventory.validate_in_disposable(cache_dir, {:staging, [module_name]}, [])
 
+    assert :ok = ArtifactInventory.write_manifest(cache_dir, inventory)
+
+    compiler = fn _files, staging, _opts ->
+      File.write!(Path.join(staging, beam_name), beam)
+      {:ok, %{expected_modules: [module_name], diagnostics: []}}
+    end
+
+    for {option, limit, expected} <- [
+          {:max_artifact_bytes, 1, "artifact_too_large"},
+          {:max_total_bytes, 1, "total_artifact_bytes_exceeded"},
+          {:max_atoms_per_artifact, 1, "atom_limit_exceeded"},
+          {:max_total_atoms, 1, "total_atom_limit_exceeded"},
+          {:max_atom_name_bytes, 5, "invalid_atom_name"},
+          {:max_manifest_bytes, 1, "too_large"}
+        ] do
+      assert {:error, reason} = ArtifactInventory.validate_cache(cache_dir, [{option, limit}])
       assert inspect(reason) =~ expected
-    end)
 
-    fresh_module = unique_module("FreshLimit")
-    fresh_file = write_module(context.root, fresh_module, ":fresh_limit")
-
-    Enum.each(cases, fn {option, value, expected} ->
       assert {:error, message} =
-               load(context, [fresh_file], unique_module("FreshLimitCase"), [{option, value}])
+               load(context, [file], :fresh_limit, [{:compiler, compiler}, {option, limit}])
 
       assert message =~ expected
-    end)
+    end
   end
 
   test "the cache key and compiler both use the immutable source snapshot", context do

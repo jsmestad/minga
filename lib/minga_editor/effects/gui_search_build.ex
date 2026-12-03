@@ -59,11 +59,16 @@ defmodule MingaEditor.Effects.GuiSearchBuild do
 
   @impl true
   @spec run(t()) :: {:ok, Result.t()} | {:error, String.t()}
-  def run(%__MODULE__{} = effect) do
+  def run(%__MODULE__{} = effect), do: run(effect, @snapshot_timeout_ms)
+
+  @doc "Builds the search index with an explicit budget for acquiring the buffer snapshot."
+  @spec run(t(), non_neg_integer()) :: {:ok, Result.t()} | {:error, String.t()}
+  def run(%__MODULE__{} = effect, snapshot_timeout)
+      when is_integer(snapshot_timeout) and snapshot_timeout >= 0 do
     monitor = Process.monitor(effect.buffer)
     token = make_ref()
     :ok = Buffer.request_sync_snapshot(effect.buffer, :full, self(), token)
-    await_snapshot(effect, token, monitor)
+    await_snapshot(effect, token, monitor, snapshot_timeout)
   end
 
   @impl true
@@ -110,8 +115,9 @@ defmodule MingaEditor.Effects.GuiSearchBuild do
   def render?(%Outcome{value: {:failed, _reason}}), do: true
   def render?(%Outcome{}), do: false
 
-  @spec await_snapshot(t(), reference(), reference()) :: {:ok, Result.t()} | {:error, String.t()}
-  defp await_snapshot(effect, token, monitor) do
+  @spec await_snapshot(t(), reference(), reference(), non_neg_integer()) ::
+          {:ok, Result.t()} | {:error, String.t()}
+  defp await_snapshot(effect, token, monitor, snapshot_timeout) do
     receive do
       {:buffer_sync_snapshot,
        %SyncSnapshot{
@@ -138,7 +144,7 @@ defmodule MingaEditor.Effects.GuiSearchBuild do
       {:DOWN, ^monitor, :process, _buffer, reason} ->
         {:error, "buffer unavailable: #{inspect(reason)}"}
     after
-      @snapshot_timeout_ms ->
+      snapshot_timeout ->
         Process.demonitor(monitor, [:flush])
         {:error, "buffer snapshot timed out"}
     end

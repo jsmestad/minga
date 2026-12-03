@@ -58,23 +58,17 @@ defmodule MingaEditor.Effects.GuiSearchBuildTest do
     assert message =~ "buffer unavailable"
   end
 
-  @tag timeout: 3_000
   test "an alive non-buffer target becomes an explicit acquisition timeout" do
-    target = spawn(fn -> ignore_messages() end)
+    target = start_supervised!({Task, fn -> receive do: (:stop -> :ok) end})
 
-    assert {:error, "buffer snapshot timed out"} =
-             GuiSearchBuild.run(%GuiSearchBuild{
-               buffer: target,
-               query: "foo",
-               options: [],
-               search_revision: 1,
-               select_first?: false
-             })
-  end
+    effect = %GuiSearchBuild{
+      buffer: target,
+      query: "foo",
+      options: [],
+      search_revision: 1,
+      select_first?: false
+    }
 
-  defp ignore_messages do
-    receive do
-      _message -> ignore_messages()
-    end
+    assert {:error, "buffer snapshot timed out"} = GuiSearchBuild.run(effect, 0)
   end
 end

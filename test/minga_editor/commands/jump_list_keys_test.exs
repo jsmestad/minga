@@ -61,7 +61,7 @@ defmodule MingaEditor.Commands.JumpListKeysTest do
 
     ctx = start_editor(@content)
     send_keys_sync(ctx, "G")
-    send_ex_sync(ctx, "e #{other}")
+    open_file(ctx, other)
     other_buffer = editor_state(ctx).workspace.buffers.active
     refute other_buffer == ctx.buffer
 
@@ -89,7 +89,7 @@ defmodule MingaEditor.Commands.JumpListKeysTest do
       end
 
     ctx = start_editor(@content)
-    Enum.each(paths, &send_ex_sync(ctx, "e #{&1}"))
+    Enum.each(paths, &open_file(ctx, &1))
     origin = editor_state(ctx).workspace.buffers.active
     send_keys_sync(ctx, "2j")
 
@@ -120,5 +120,9 @@ defmodule MingaEditor.Commands.JumpListKeysTest do
     ctx = start_editor("hello")
     send_keys_sync(ctx, "<Space>;")
     assert editor_mode(ctx) == :eval
+  end
+
+  defp open_file(ctx, path) do
+    :ok = Minga.API.execute({:execute_ex_command, {:edit, path}}, ctx.editor)
   end
 end

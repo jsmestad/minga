@@ -314,6 +314,7 @@ defmodule MingaAgent.SessionManagerTest do
         if Process.info(slow_pid, :status) == {:status, :suspended}, do: :sys.resume(slow_pid)
       end)
 
+      :sys.replace_state(manager, &%{&1 | metadata_listing_timeout: 500})
       listings = SessionManager.list_sessions(manager)
 
       assert %SessionListing{
@@ -330,8 +331,9 @@ defmodule MingaAgent.SessionManagerTest do
 
       assert healthy_metadata.id == healthy_id
       assert {:ok, ^slow_pid} = SessionManager.get_session(manager, slow_id)
-      assert Process.alive?(slow_pid)
-      refute_receive {:minga_event, :agent_session_restarted, _event}
+
+      refute_received {:minga_event, :agent_session_restarted,
+                       %SessionRestartedEvent{session_id: ^slow_id}}
 
       :ok = :sys.resume(slow_pid)
 

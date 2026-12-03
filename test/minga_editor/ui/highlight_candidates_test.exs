@@ -116,19 +116,12 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   # New lines typed at every other line from the bottom, as separate edits.
   defp run(model, {:burst, count}) do
-    lines = model.text |> String.split("\n") |> length()
-
-    (lines - 1)..0//-2
+    model.text
+    |> lines_with_offsets()
+    |> Enum.reverse()
+    |> Enum.take_every(2)
     |> Enum.take(count)
-    |> Enum.reduce(model, fn line, model ->
-      at =
-        model.text
-        |> String.split("\n")
-        |> Enum.take(line)
-        |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
-
-      run(model, {:insert_at, at})
-    end)
+    |> Enum.reduce(model, fn {_line, at}, model -> run(model, {:insert_at, at}) end)
   end
 
   defp run(model, {:insert_at, at}), do: run(model, {:edit, at, :insert, "\n", 0})
@@ -158,7 +151,8 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   defp apply_frame_edits(%{frame_deltas: []} = model), do: model
 
   defp apply_frame_edits(model) do
-    painted = paint_all(painting(model), model.text)
+    painted = paint_projected(model)
+
     # The frame's edits, kept newest first.
     {splices, coverage} =
       model.frame_deltas |> Enum.reverse() |> EditDelta.line_splices_with_coverage()
@@ -191,6 +185,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   defp restyle(model, fingerprint) do
     painted = paint_all(model.hl, model.text)
+    count = length(painted)
 
     full =
       for {{row, now}, line} <- Enum.with_index(Enum.zip(model.rows, painted)),
@@ -199,11 +194,13 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
     candidates =
       case Highlight.lines_changed_since(model.hl, model.cursor) do
-        :all -> Enum.to_list(0..(length(painted) - 1)//1)
-        lines -> Enum.filter(lines, &(&1 < length(painted)))
+        :all -> Enum.to_list(0..(count - 1)//1)
+        lines -> Enum.filter(lines, &(&1 < count))
       end
 
-    rebuilt = Enum.filter(candidates, &(Enum.at(model.rows, &1) != Enum.at(painted, &1)))
+    previous_rows = List.to_tuple(model.rows)
+    painted_rows = List.to_tuple(painted)
+    rebuilt = Enum.filter(candidates, &(elem(previous_rows, &1) != elem(painted_rows, &1)))
 
     assert rebuilt == full,
            "candidates #{inspect(candidates)} missed rows #{inspect(full -- rebuilt)}"
@@ -220,13 +217,13 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
           cursor: Highlight.cursor(model.hl),
           seen_fp: Highlight.fingerprint(model.hl)
       },
-      else: %{model | rows: paint_all(painting(model), model.text), cursor: nil, seen_fp: nil}
+      else: %{model | rows: paint_projected(model), cursor: nil, seen_fp: nil}
   end
 
   # What a frame of the current text paints from: the highlight projected through the edits it has not followed,
   # as the renderer does with its edit history. It must paint exactly as the highlight will once those buffer
   # changes arrive.
-  defp painting(model) do
+  defp paint_projected(model) do
     edits = fn from, to ->
       {:ok, for(sequence <- (from + 1)..to//1, do: Map.fetch!(model.log, sequence))}
     end
@@ -241,14 +238,15 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
         Highlight.apply_buffer_change(hl, delta, sequence)
       end)
 
-    assert paint_all(projected, model.text) == paint_all(followed, model.text)
-    projected
+    painted = paint_all(projected, model.text)
+    assert painted == paint_all(followed, model.text)
+    painted
   end
 
   # A row's input: its text, its segments, and which of its bytes are comments, the TODO scope the builder adds.
   defp paint_all(hl, text) do
     text
-    |> String.split("\n")
+    |> :binary.split("\n", [:global])
     |> Enum.with_index()
     |> Enum.map(fn {line, index} ->
       todo_scope =
@@ -263,7 +261,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   defp lines_with_offsets(text) do
     {lines, _offset} =
       text
-      |> String.split("\n")
+      |> :binary.split("\n", [:global])
       |> Enum.map_reduce(0, fn line, offset -> {{line, offset}, offset + byte_size(line) + 1} end)
 
     lines

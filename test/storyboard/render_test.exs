@@ -34,7 +34,13 @@ defmodule Minga.Storyboard.RenderTest do
       grids =
         for theme <- themes do
           target = %{target | theme: theme}
-          session = Render.drive(@id, target)
+
+          session =
+            if transcripts do
+              Render.drive(@id, target)
+            else
+              Render.drive_grid(@id, target, &press_grid_reach/2)
+            end
 
           try do
             grid = Session.screen_text(session)
@@ -199,6 +205,17 @@ defmodule Minga.Storyboard.RenderTest do
       assert %{"grid_rows" => 40} = frame |> File.read!() |> JSON.decode!()
     end
   end
+
+  # This grid only observes the settled Help view. The real minibuffer accepts a paste, so
+  # do not render every partial command. The registry checks and transcript drives type it.
+  @spec press_grid_reach(Session.t(), String.t()) :: Session.t()
+  defp press_grid_reach(session, "1 : checkhealth SPC terminal ↩") do
+    session = Session.press(session, "1 :")
+    send(session.ctx.editor, {:minga_input, {:paste_event, "checkhealth terminal"}})
+    Session.press(session, "↩")
+  end
+
+  defp press_grid_reach(session, path), do: Session.press(session, path)
 
   # The rows that differ, so a failure on CI says what changed rather than only that something did.
   @spec grid_difference([String.t()], [String.t()]) :: String.t()

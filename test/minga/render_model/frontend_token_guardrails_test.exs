@@ -128,11 +128,13 @@ defmodule Minga.RenderModel.FrontendTokenGuardrailsTest do
       "Done editing"
     ]
 
+    targets = state_and_voice_words()
+
     for literal <- named,
-        do: assert(names_state?(literal), "#{inspect(literal)} should name a state")
+        do: assert(names_state?(literal, targets), "#{inspect(literal)} should name a state")
 
     for literal <- unnamed,
-        do: refute(names_state?(literal), "#{inspect(literal)} should not name a state")
+        do: refute(names_state?(literal, targets), "#{inspect(literal)} should not name a state")
   end
 
   test "every state word baseline row gives a reason" do
@@ -161,11 +163,13 @@ defmodule Minga.RenderModel.FrontendTokenGuardrailsTest do
 
   @spec state_word_rows() :: [{String.t(), String.t()}]
   defp state_word_rows do
+    targets = state_and_voice_words()
+
     for {path, lines} <- frontend_sources(),
         line <- lines,
         not comment?(line),
         [_quoted, literal] <- Regex.scan(@string_literal, line),
-        names_state?(literal) do
+        names_state?(literal, targets) do
       {path, String.trim(line)}
     end
   end
@@ -173,21 +177,19 @@ defmodule Minga.RenderModel.FrontendTokenGuardrailsTest do
   @spec comment?(String.t()) :: boolean()
   defp comment?(line), do: line |> String.trim_leading() |> String.starts_with?("//")
 
-  @spec names_state?(String.t()) :: boolean()
-  defp names_state?(literal) do
-    targets = state_and_voice_words()
-
+  @spec names_state?(String.t(), MapSet.t(String.t())) :: boolean()
+  defp names_state?(literal, targets) do
     @placeholder
     |> Regex.replace(literal, "")
     |> String.split(@segment_separator)
-    |> Enum.any?(&(normalise(&1) in targets))
+    |> Enum.any?(&MapSet.member?(targets, normalise(&1)))
   end
 
-  @spec state_and_voice_words() :: [String.t()]
+  @spec state_and_voice_words() :: MapSet.t(String.t())
   defp state_and_voice_words do
     words = Enum.map(Tokens.state_ids(), &Tokens.state_word/1)
     voice = Enum.map([:welcome, :done, :farewell], &Tokens.voice/1)
-    Enum.map(words ++ voice, &normalise/1)
+    MapSet.new(words ++ voice, &normalise/1)
   end
 
   @spec normalise(String.t()) :: String.t()

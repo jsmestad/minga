@@ -14,8 +14,7 @@ defmodule Minga.Chaos.EditorFuzzerTest do
       mix test.heavy test/minga/chaos/ --seed 12345  # reproduce
   """
 
-  # Mutates Application env (:minga, :shutdown_fn); must not run concurrently with other tests.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   use PropCheck
   use PropCheck.StateM.ModelDSL
 
@@ -28,24 +27,10 @@ defmodule Minga.Chaos.EditorFuzzerTest do
   @moduletag :heavy
   @moduletag timeout: 180_000
 
-  # Prevent :q/:qa/:wq from calling System.stop(0) and killing the VM.
-  # The editor still runs the quit path; it just becomes a no-op at the
-  # System.stop call site.
   setup do
-    prev = Application.get_env(:minga, :shutdown_fn)
-    # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-    Application.put_env(:minga, :shutdown_fn, fn _status -> :ok end)
-
-    on_exit(fn ->
-      case prev do
-        # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-        nil -> Application.delete_env(:minga, :shutdown_fn)
-        # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
-        fun -> Application.put_env(:minga, :shutdown_fn, fun)
-      end
-    end)
-
-    :ok
+    events_registry = :"chaos_events_#{System.unique_integer([:positive])}"
+    start_supervised!(Minga.Events.child_spec(name: events_registry))
+    %{events_registry: events_registry}
   end
 
   # ── Model state ──────────────────────────────────────────────────────────
@@ -64,12 +49,12 @@ defmodule Minga.Chaos.EditorFuzzerTest do
   defp store_ctx(ctx), do: Process.put(:chaos_editor_ctx, ctx)
   defp get_ctx, do: Process.get(:chaos_editor_ctx)
 
-  defp start_chaos_editor(content) do
+  defp start_chaos_editor(content, events_registry) do
     width = 80
     height = 24
     id = :erlang.unique_integer([:positive])
     {:ok, port} = HeadlessPort.start_link(width: width, height: height)
-    {:ok, buffer} = BufferProcess.start_link(content: content)
+    {:ok, buffer} = BufferProcess.start_link(content: content, events_registry: events_registry)
     BufferProcess.set_option(buffer, :clipboard, :none)
 
     # Stub clipboard with in-memory storage via ETS so yank/paste sequences
@@ -94,6 +79,8 @@ defmodule Minga.Chaos.EditorFuzzerTest do
         name: :"chaos_editor_#{id}",
         port_manager: port,
         buffer: buffer,
+        events_registry: events_registry,
+        parser_manager: nil,
         width: width,
         height: height,
         editing_model: :vim
@@ -347,9 +334,8 @@ defmodule Minga.Chaos.EditorFuzzerTest do
   # ── Property ──────────────────────────────────────────────────────────
 
   property "editor survives random action sequences",
-    numtests: 50,
-    max_size: 50,
-    max_shrinks: 50 do
+           [numtests: 50, max_size: 50, max_shrinks: 50],
+           %{events_registry: events_registry} do
     forall {content, cmds} <- content_and_commands() do
       # Trap exits so that if the editor or buffer crashes mid-sequence,
       # the test process survives and PropCheck can report/shrink the
@@ -357,7 +343,7 @@ defmodule Minga.Chaos.EditorFuzzerTest do
       prev_trap = Process.flag(:trap_exit, true)
 
       try do
-        ctx = start_chaos_editor(content)
+        ctx = start_chaos_editor(content, events_registry)
         store_ctx(ctx)
 
         try do

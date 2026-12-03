@@ -199,6 +199,9 @@ defmodule MingaAgent.Test.ModelSelectionFixture do
     }
   end
 
+  defp execution_defaults(:deepseek),
+    do: %{execution_defaults(:openai) | base_url: "https://deepseek.example/v1"}
+
   defp execution_defaults(:openai) do
     %{
       family: "openai_chat_compatible",
