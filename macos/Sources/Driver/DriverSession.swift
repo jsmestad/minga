@@ -61,6 +61,16 @@ final class DriverSession {
                 }
             }
             return later.isEmpty ? ["keys": keys.count] : ["keys": keys.count, "deferred": later.count]
+        case .keyChord(let held, let tapped):
+            let window = DriverWindows.keyLayer(try layers()).window
+            let timestamp = uptime
+            let outer = DriverEvents.keyEvents(held, windowNumber: window.windowNumber, timestamp: timestamp)
+            let inner = DriverEvents.keyEvents(tapped, windowNumber: window.windowNumber, timestamp: timestamp)
+            guard outer.count == 2, inner.count == 2 else { throw Failure.eventUnavailable("held-key") }
+            window.sendEvent(outer[0])
+            for event in inner { window.sendEvent(event) }
+            window.sendEvent(outer[1])
+            return ["keys": 2]
         case .text(let text):
             for character in text { try sendKey(DriverKey(base: .character(character), modifiers: [])) }
             return ["characters": text.count]

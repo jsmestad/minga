@@ -1,0 +1,12 @@
+# Hold Space while pressing w to start the CUA Windows leader group, then tap v to split the active editor.
+{"action":"launch","copy":{"lib/report.ex":"test/drive/fixtures/project_search.ex.fixture"},"open":"lib/report.ex","config":["set :lsp_auto_start, false","set :editing_model, :cua"],"width":1100,"height":760}
+{"action":"capture","name":"before"}
+{"action":"keyChord","hold":"<Space>","tap":"w"}
+{"action":"waitFrame","quietMs":300}
+{"action":"key","keys":"v"}
+{"action":"waitFrame","quietMs":500}
+{"action":"hover","target":"editor/divider:vertical"}
+{"action":"capture","name":"split"}
+{"action":"assert","capture":"split","that":"viewport.cols","op":"<","value":"$before.viewport.cols","message":"the CUA split shortcut created a narrower pane"}
+{"action":"assert","capture":"split","that":"buffer","op":"==","value":"report.ex","message":"the split still displays the original file"}
+{"action":"assert","capture":"split","that":"rowsMatchFile","message":"the held-key chord did not type a space or letter into the file"}
