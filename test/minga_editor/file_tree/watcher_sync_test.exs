@@ -227,6 +227,7 @@ defmodule MingaEditor.FileTree.WatcherSyncTest do
       state_with_tree(a, scheduler) |> establish_owned_root(a, scheduler) |> retarget_state(b)
 
     context = {self(), :exhausted, :wait}
+    {trace, tracer} = trace_watcher_retry_timers()
 
     state =
       Enum.reduce(1..6, state, fn attempt, current ->
@@ -237,13 +238,13 @@ defmodule MingaEditor.FileTree.WatcherSyncTest do
               watcher_context: context
             )
           else
-            assert_receive {:file_tree_watcher_retry, retry_token, retry_opts}, @timeout
+            {:retry, token, _attempt} = file_tree(current).watchers.phase
 
-            assert {:noreply, retried} =
-                     MingaEditor.handle_info(
-                       {:file_tree_watcher_retry, retry_token, retry_opts},
-                       current
-                     )
+            assert_receive {:scheduled_watcher_retry,
+                            {:file_tree_watcher_retry, ^token, _opts} = retry},
+                           @timeout
+
+            assert {:noreply, retried} = MingaEditor.handle_info(retry, current)
 
             retried
           end
@@ -272,7 +273,12 @@ defmodule MingaEditor.FileTree.WatcherSyncTest do
     assert state.shell_runtime.state.notice.message ==
              "File tree watcher recovery stopped after 6 attempts"
 
-    refute_receive {:file_tree_watcher_retry, _token, _opts}, 100
+    # Check scheduling, not whether a timer with an arbitrary delay has fired yet.
+    barrier = :trace.delivered(trace, self())
+    assert_receive {:trace_delivered, _, ^barrier}, @timeout
+    send(tracer, {:flush_watcher_retry_traces, self(), barrier})
+    assert_receive {:watcher_retry_traces_flushed, ^barrier}, @timeout
+    refute_received {:scheduled_watcher_retry, _retry}
   end
 
   test "A to B filter-winning reroot followed by C leaves only C owned", %{tmp_dir: root} do
@@ -414,6 +420,32 @@ defmodule MingaEditor.FileTree.WatcherSyncTest do
     EffectScheduler.finalize(scheduler, applied_cleanup)
     assert file_tree(state).watchers.candidates == MapSet.new()
     cancel_render_timer(state)
+  end
+
+  # Drive each observed retry message immediately. The partial-failure test above
+  # still waits for a real timer to deliver; here the contract is the retry budget.
+  defp trace_watcher_retry_timers do
+    owner = self()
+    tracer = start_supervised!({Task, &forward_watcher_retry_traces/0})
+    trace = :trace.session_create(__MODULE__, tracer, [])
+    on_exit(fn -> :trace.session_destroy(trace) end)
+
+    match = [{[owner, {:file_tree_watcher_retry, :_, :_}, :_], [], []}]
+    assert 1 = :trace.function(trace, {Process, :send_after, 3}, match, [:global])
+    assert 1 = :trace.process(trace, owner, true, [:call])
+    {trace, tracer}
+  end
+
+  defp forward_watcher_retry_traces do
+    receive do
+      {:trace, owner, :call, {Process, :send_after, [owner, retry, _delay]}} ->
+        send(owner, {:scheduled_watcher_retry, retry})
+
+      {:flush_watcher_retry_traces, owner, barrier} ->
+        send(owner, {:watcher_retry_traces_flushed, barrier})
+    end
+
+    forward_watcher_retry_traces()
   end
 
   defp establish_owned_root(state, root, scheduler) do

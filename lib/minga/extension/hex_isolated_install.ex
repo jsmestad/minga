@@ -254,9 +254,10 @@ defmodule Minga.Extension.HexIsolatedInstall do
 
   defp decode_report(_report), do: {:error, "isolated Hex installer returned an invalid report"}
 
+  @doc false
   @spec admit_ebins([String.t()], String.t(), [atom()]) ::
           {:ok, [String.t()]} | {:error, String.t()}
-  defp admit_ebins(ebins, install_dir, extension_apps) do
+  def admit_ebins(ebins, install_dir, extension_apps) do
     declared = MapSet.new(extension_apps, &Atom.to_string/1)
     resident = MapSet.new(:code.get_path(), &List.to_string/1)
 

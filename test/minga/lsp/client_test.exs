@@ -668,9 +668,9 @@ defmodule Minga.LSP.ClientTest do
                       %Minga.Events.LspStatusEvent{name: :mock_lsp, status: :stopped}},
                      @event_timeout
 
-      refute_receive {:minga_event, :lsp_status_changed,
-                      %Minga.Events.LspStatusEvent{status: :crashed}},
-                     200
+      # shutdown/1 returns after the client has terminated and sent its final status.
+      refute_received {:minga_event, :lsp_status_changed,
+                       %Minga.Events.LspStatusEvent{status: :crashed}}
     end
   end
 

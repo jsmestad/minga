@@ -2,7 +2,7 @@ defmodule Minga.Storyboard.KeyWalkPropertyTest do
   @moduledoc """
   A random walk over the active trie's keys, asserting flow-graph invariants 2 and 6 after every step.
 
-  Invariant 6: the editor survives the key (a dead editor fails the next key press) and the frame is defined (it builds, and a pending leader sequence always has which-key open, since the walk pauses after every prefix). Invariant 2: from that frame, three presses of `esc` or `q` reach plain editing in the starting window. The way-out check consumes the state, so it runs on a replay of the walk so far in a fresh editor; the walk is a list of choices, so a replay is exact.
+  Invariant 6: the editor survives the key (a dead editor fails the next key press) and the frame is defined (it builds, and a pending leader sequence always has which-key open, since the walk pauses after every prefix). Invariant 2: from that frame, three presses of `esc` or `q` reach plain editing in the starting window. If the frame is not already home, check the way out on a fresh editor replaying the exact keys pressed so far, since trying an exit consumes that state.
   """
 
   use ExUnit.Case, async: true
@@ -29,48 +29,48 @@ defmodule Minga.Storyboard.KeyWalkPropertyTest do
   end
 
   property "every step of a random key walk keeps a way out and lands on a defined state" do
+    home = Registry.fetch!(Registry.home())
+    start = fn -> Registry.drive(home) end
+
     check all(choices <- list_of(integer(0..10_000), min_length: 1, max_length: 6), max_runs: 25) do
-      walk(choices)
+      Explorer.with_session(start, &walk(&1, choices, start))
     end
   end
 
-  @spec walk([non_neg_integer()]) :: :ok
-  defp walk(choices) do
-    Explorer.with_session(fn -> Registry.drive(Registry.home()) end, &walk(&1, choices))
-  end
-
-  @spec walk(Session.t(), [non_neg_integer()]) :: :ok
-  defp walk(start, choices) do
+  @spec walk(Session.t(), [non_neg_integer()], (-> Session.t())) :: :ok
+  defp walk(session, choices, start) do
     {_session, _keys} =
-      choices
-      |> Enum.with_index(1)
-      |> Enum.reduce({start, []}, &walk_step(&1, &2, choices))
+      Enum.reduce(choices, {session, []}, fn choice, {session, keys} ->
+        {session, key} = KeyWalk.step(session, choice)
+        model = Session.model(session)
+        keys = [key | keys]
+        path = keys |> Enum.reverse() |> Enum.join(" · ")
+
+        assert_defined(model, path)
+
+        assert_way_out_if_needed(session, model, keys, start, path)
+
+        {session, keys}
+      end)
 
     :ok
   end
 
-  @spec walk_step({non_neg_integer(), pos_integer()}, {Session.t(), [String.t()]}, [
-          non_neg_integer()
-        ]) ::
-          {Session.t(), [String.t()]}
-  defp walk_step({choice, index}, {session, keys}, choices) do
-    {session, key} = KeyWalk.step(session, choice)
-    keys = [key | keys]
-    path = keys |> Enum.reverse() |> Enum.join(" · ")
+  @spec assert_way_out_if_needed(
+          Session.t(),
+          Model.t(),
+          [non_neg_integer()],
+          (-> Session.t()),
+          String.t()
+        ) :: :ok
+  defp assert_way_out_if_needed(session, model, keys, start, path) do
+    unless Explorer.resting_in_home_window?(session, model) do
+      replay = fn -> Enum.reduce(Enum.reverse(keys), start.(), &Session.press(&2, &1)) end
+      way_out = Explorer.with_session(replay, &Explorer.way_out(&1, replay))
+      assert way_out == :ok, "no way out after #{path}: #{inspect(way_out)}"
+    end
 
-    assert_defined(Session.model(session), path)
-
-    replay = fn -> replay(Enum.take(choices, index)) end
-    way_out = Explorer.with_session(replay, &Explorer.way_out(&1, replay))
-    assert way_out == :ok, "no way out after #{path}: #{inspect(way_out)}"
-    {session, keys}
-  end
-
-  @spec replay([non_neg_integer()]) :: Session.t()
-  defp replay(choices) do
-    Enum.reduce(choices, Registry.drive(Registry.home()), fn choice, session ->
-      session |> KeyWalk.step(choice) |> elem(0)
-    end)
+    :ok
   end
 
   @spec assert_defined(Model.t(), String.t()) :: :ok

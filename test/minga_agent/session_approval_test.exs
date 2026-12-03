@@ -482,8 +482,8 @@ defmodule MingaAgent.SessionApprovalTest do
       assert Session.list_tool_trust(session) == %{"read_file" => :session}
     end
 
-    @tag :tmp_dir
-    test "turn trust clears before automatically queued follow-up turns", %{tmp_dir: dir} do
+    test "turn trust clears before automatically queued follow-up turns" do
+      dir = Minga.Test.TempDir.create!()
       test_pid = self()
       File.write!(Path.join(dir, "test.txt"), "file contents")
       call_count = :counters.new(1, [:atomics])

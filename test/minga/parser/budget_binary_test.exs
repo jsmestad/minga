@@ -68,13 +68,20 @@ defmodule Minga.Parser.BudgetBinaryTest do
 
     # An edit does not hold the parser for another full budget: the buffer is not parsed again.
     flush_syntax(bad)
+    written_before = units_written(server)
+    :ok = Events.subscribe(:buffer_changed, events)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, byte_size(@deep_json), "[1, 2]\n")
 
-    refute_receive {:minga_event, :buffer_syntax_changed,
-                    %Events.BufferSyntaxEvent{buffer: ^bad}},
-                   1_000
-
+    # Wait for the broadcast to reach all subscribers, then drain any snapshot round trip through the parser.
+    assert_receive {:minga_event, :buffer_changed, %Events.BufferChangedEvent{buffer: ^bad}}
+    _ = Minga.Buffer.syntax(bad)
+    _ = :sys.get_state(server)
+    _ = Minga.Buffer.syntax(bad)
+    assert units_written(server) == written_before
     assert syntax_off?(server, bad)
+
+    refute_received {:minga_event, :buffer_syntax_changed,
+                     %Events.BufferSyntaxEvent{buffer: ^bad}}
 
     # Registering it again, as reopening it or :reload-highlights does, parses the edited text.
     _ = Manager.register_buffer(bad, json, server: server, label: "deep.json")

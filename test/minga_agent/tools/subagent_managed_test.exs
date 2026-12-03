@@ -29,7 +29,6 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
   alias ReqLLM.StreamChunk
   alias ReqLLM.StreamResponse.MetadataHandle
 
-  @moduletag :tmp_dir
   @timeout 5_000
   @model "openai:gpt-6.1-sol"
   @brief "same brief for both siblings"
@@ -39,7 +38,8 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
     :ok
   end
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     suffix = System.unique_integer([:positive])
     events = :"subagent_events_#{suffix}"
     options = :"subagent_options_#{suffix}"
@@ -460,10 +460,11 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
   test "the initial deadline refuses the waiter and disposes worktree setup when it returns",
        ctx do
     gate = make_ref()
+    initial_timeout = @timeout
 
     manager =
       start_manager(ctx,
-        foreground_timeout_ms: 500,
+        foreground_timeout_ms: initial_timeout,
         foreground_worktree_opts: [
           backend: SubagentWorktreeBackend,
           backend_opts: [root: ctx.root, test_pid: self(), setup_gate: gate]
@@ -486,7 +487,28 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
              )
 
     refute_receive {:worktree_command, _, ["worktree", "add" | _]}, 0
-    assert :ok = Session.send_prompt(parent, "begin an admitted tool")
+
+    trace = :trace.session_create(__MODULE__, self(), [])
+
+    deadline =
+      try do
+        1 = :trace.function(trace, {Process, :send_after, 3}, true, [:global])
+        1 = :trace.process(trace, manager, true, [:call])
+        assert :ok = Session.send_prompt(parent, "begin an admitted tool")
+
+        assert_receive {:trace, ^manager, :call,
+                        {Process, :send_after,
+                         [
+                           ^manager,
+                           {:foreground_deadline, _id, _ref} = deadline,
+                           ^initial_timeout
+                         ]}},
+                       @timeout
+
+        deadline
+      after
+        :trace.session_destroy(trace)
+      end
 
     assert_receive {:agent_event, ^parent,
                     {:tool_started,
@@ -497,6 +519,8 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
 
     assert_receive {:worktree_allocated, setup_pid, ^gate, path}, @timeout
     on_exit(fn -> send(setup_pid, {gate, :continue}) end)
+
+    send(manager, deadline)
 
     assert_receive {:agent_event, ^parent,
                     {:tool_ended, %Event.ToolEnd{tool_call_id: "deadline-call", result: result}}},

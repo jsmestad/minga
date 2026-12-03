@@ -11,7 +11,7 @@ defmodule MingaAgent.ArtifactStoresTest do
   alias MingaAgent.Tool.Output.Attachment
   alias MingaAgent.Tool.Output.Range
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "record actors are lazy and concurrent admission returns one namespace writer", %{
     tmp_dir: root
@@ -158,9 +158,10 @@ defmodule MingaAgent.ArtifactStoresTest do
     capture = begin_capture(source, "copy-call")
     bytes = String.duplicate("copy-safe-å", 8_000)
 
-    for chunk <- Enum.chunk_every(:binary.bin_to_list(bytes), 65_536) do
-      assert {:ok, _progress} =
-               ArtifactStore.append(source, capture, :binary.list_to_bin(chunk), item_ends: [])
+    <<first::binary-size(65_536), rest::binary>> = bytes
+
+    for chunk <- [first, rest] do
+      assert {:ok, _progress} = ArtifactStore.append(source, capture, chunk, item_ends: [])
     end
 
     assert {:ok, stored} = ArtifactStore.finish(source, capture, :complete)

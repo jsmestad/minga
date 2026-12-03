@@ -5,6 +5,8 @@ defmodule Minga.Parser.ManagerTest do
   @moduletag :heavy
   @moduletag timeout: 20_000
 
+  @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
+
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Buffer.Syntax
   alias Minga.Editing.Fold.Range, as: FoldRange
@@ -339,7 +341,7 @@ defmodule Minga.Parser.ManagerTest do
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, content)
       buffer_id = Manager.buffer_id(buffer, server)
-      _initial = await_lines(buffer)
+      initial = await_syntax(buffer, &Syntax.parse_settled?/1)
 
       invalid_edit = %{
         start_byte: 10_000,
@@ -355,9 +357,10 @@ defmodule Minga.Parser.ManagerTest do
         Protocol.encode_edit_buffer(buffer_id, 2, [invalid_edit])
       ])
 
-      _recovered = await_lines(buffer)
+      _recovered =
+        await_syntax(buffer, &(&1.version > initial.version and Syntax.parse_settled?(&1)))
 
-      refute_receive {:minga_highlight, {:request_reparse, ^buffer}}, 100
+      refute_received {:minga_highlight, {:request_reparse, ^buffer}}
     end
 
     test "a failed snapshot write replies to pending callers and automatically resyncs" do
@@ -754,7 +757,7 @@ defmodule Minga.Parser.ManagerTest do
   end
 
   defp start_parser_manager(opts \\ []) do
-    parser_path = Keyword.get(opts, :parser_path, parser_path())
+    parser_path = Keyword.get_lazy(opts, :parser_path, &packaged_parser_path!/0)
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
 
     start_supervised!(
@@ -765,7 +768,11 @@ defmodule Minga.Parser.ManagerTest do
     name
   end
 
-  defp parser_path do
-    Path.expand("../../../zig/zig-out/bin/minga-parser", __DIR__)
+  defp packaged_parser_path! do
+    unless File.exists?(@parser_path) do
+      flunk("Parser binary not found at #{@parser_path}. Run: mix native.build.support")
+    end
+
+    @parser_path
   end
 end

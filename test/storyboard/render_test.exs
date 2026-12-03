@@ -34,7 +34,13 @@ defmodule Minga.Storyboard.RenderTest do
       grids =
         for theme <- themes do
           target = %{target | theme: theme}
-          session = Render.drive(@id, target)
+
+          session =
+            if transcripts do
+              Render.drive(@id, target)
+            else
+              Render.drive_grid(@id, target, &press_grid_reach/2)
+            end
 
           try do
             grid = Session.screen_text(session)
@@ -200,6 +206,37 @@ defmodule Minga.Storyboard.RenderTest do
       # The journey starts with three units and keeps one. Y then opens a prompt, reducing native row fit.
       assert %{"grid_rows" => 40} = frame |> File.read!() |> JSON.decode!()
     end
+  end
+
+  # These grids only observe the settled minibuffer result. Paste the complete command or query
+  # rather than rendering every partial input. Registry checks and transcript drives still type it.
+  @spec press_grid_reach(Session.t(), String.t()) :: Session.t()
+  defp press_grid_reach(session, "1 : checkhealth SPC terminal ↩"),
+    do: paste_grid_prompt(session, "1 :", "checkhealth terminal")
+
+  defp press_grid_reach(session, "1 /limit_lable ↩"),
+    do: paste_grid_prompt(session, "1 /", "limit_lable")
+
+  defp press_grid_reach(
+         session,
+         "SPC SPC retry_one ↩ SPC SPC retry_two ↩ SPC , retry_two ⌃t" <> clear
+       ) do
+    session
+    |> paste_grid_input("SPC SPC", "retry_one", "↩")
+    |> paste_grid_input("SPC SPC", "retry_two", "↩")
+    |> paste_grid_input("SPC ,", "retry_two", "⌃t" <> clear)
+  end
+
+  defp press_grid_reach(session, path), do: Session.press(session, path)
+
+  @spec paste_grid_prompt(Session.t(), String.t(), String.t()) :: Session.t()
+  defp paste_grid_prompt(session, opener, text), do: paste_grid_input(session, opener, text, "↩")
+
+  @spec paste_grid_input(Session.t(), String.t(), String.t(), String.t()) :: Session.t()
+  defp paste_grid_input(session, opener, text, suffix) do
+    session = Session.press(session, opener)
+    send(session.ctx.editor, {:minga_input, {:paste_event, text}})
+    Session.press(session, suffix)
   end
 
   # The rows that differ, so a failure on CI says what changed rather than only that something did.

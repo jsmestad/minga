@@ -373,7 +373,7 @@ defmodule Minga.Buffer.ConditionalMutationTest do
     assert {:ok, "original"} = Fork.read_file(fork)
   end
 
-  test "queued conditional mutations wait for completion beyond the default call timeout" do
+  test "queued conditional mutations have no caller deadline" do
     parent = start_supervised!({Buffer, content: "original"})
     fork = start_supervised!({Fork, parent: parent, content: "original"})
 
@@ -384,36 +384,38 @@ defmodule Minga.Buffer.ConditionalMutationTest do
 
     prepared = Enum.map(contexts, fn ctx -> {ctx, revision(ctx)} end)
     Enum.each(contexts, fn ctx -> :sys.suspend(ctx.server) end)
-    test = self()
+    trace = :trace.session_create(__MODULE__, self(), [])
 
     pending =
-      Enum.map(prepared, fn {ctx, expected} ->
-        spawn_monitor(fn ->
-          result = mutate(ctx, expected, {:replace, "agent"})
-          send(test, {:mutation_completed, self(), result})
-        end)
-      end)
+      try do
+        1 = :trace.function(trace, {GenServer, :call, 3}, true, [:local])
 
-    try do
-      # Exercise the real five-second call deadline while both owners are queued.
-      receive do
+        pending =
+          for {ctx, expected} <- prepared do
+            task =
+              Task.async(fn ->
+                receive do
+                  :mutate -> mutate(ctx, expected, {:replace, "agent"})
+                end
+              end)
+
+            1 = :trace.process(trace, task.pid, true, [:call])
+            send(task.pid, :mutate)
+            {ctx.server, task}
+          end
+
+        for {owner, %Task{pid: pid}} <- pending do
+          assert_receive {:trace, ^pid, :call, {GenServer, :call, [^owner, request, :infinity]}}
+          assert elem(request, 0) == :conditional_mutate
+        end
+
+        pending
       after
-        5_100 -> :ok
+        :trace.session_destroy(trace)
+        Enum.each(contexts, fn ctx -> :sys.resume(ctx.server) end)
       end
 
-      for {pid, ref} <- pending do
-        refute_received {:DOWN, ^ref, :process, ^pid, _reason}
-        refute_received {:mutation_completed, ^pid, _result}
-      end
-    after
-      Enum.each(contexts, fn ctx -> :sys.resume(ctx.server) end)
-    end
-
-    for {pid, ref} <- pending do
-      assert_receive {:mutation_completed, ^pid, :ok}
-      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
-    end
-
+    for {_owner, task} <- pending, do: assert(Task.await(task) == :ok)
     for ctx <- contexts, do: assert(Buffer.content_with_version(ctx.server) == {"agent", 1})
   end
 

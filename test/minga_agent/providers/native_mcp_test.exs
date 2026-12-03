@@ -14,8 +14,9 @@ defmodule MingaAgent.Providers.NativeMCPTest do
   alias MingaAgent.Test.ModelSelectionFixture
   alias ReqLLM.StreamResponse.MetadataHandle
 
-  @moduletag :tmp_dir
   @receive_timeout 10_000
+
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   defp server_config(name \\ "Local Tools") do
     %ServerConfig{name: name, command: "ignored"}
@@ -562,25 +563,19 @@ defmodule MingaAgent.Providers.NativeMCPTest do
       )
 
     assert :ok = send_prompt(provider, "discover mcp")
-    events = collect_until_end()
 
-    assert Enum.any?(events, fn
-             %Event.Error{message: message} ->
-               refute message =~ secret
-               message =~ "[REDACTED]"
+    assert_receive {:agent_provider_lifecycle_event, %Event.Error{message: message}},
+                   @receive_timeout
 
-             _event ->
-               false
-           end)
+    refute message =~ secret
+    assert message =~ "[REDACTED]"
 
-    assert Enum.any?(events, fn
-             %Event.ToolEnd{name: "list_mcp_tools", result: result, is_error: true} ->
-               refute result =~ secret
-               result =~ "[REDACTED]"
+    assert_receive {:agent_provider_event,
+                    %Event.ToolEnd{name: "list_mcp_tools", result: result, is_error: true}},
+                   @receive_timeout
 
-             _event ->
-               false
-           end)
+    refute result =~ secret
+    assert result =~ "[REDACTED]"
 
     assert {:ok, %{mcp_status: [%{"error" => error}]}} = Native.get_state(provider)
     refute error =~ secret

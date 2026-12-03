@@ -4,7 +4,7 @@ defmodule Minga.Test.Storyboard.KeyWalk do
 
   `alphabet/1` reads the keys available in a frame from the keymap: the children of the open which-key node (a group child is followed by a pause, so which-key opens on it), or the Vim normal keys and `SPC (pause)` at rest, plus `esc` everywhere. Anywhere else (a prompt, a picker, Insert mode) the walk can type a letter or press `esc`. Leader commands in `Minga.Test.Storyboard.Explorer.skipped_commands/0`, and commands with a known violation the explorer already tracks (`Minga.Test.Storyboard.KnownViolations`), are left out.
 
-  A walk is a list of choices; `step/2` turns a choice into a key for the current frame, so the same choices always replay the same walk.
+  A walk is a list of choices; `step/2` turns a choice into a key for the current frame.
   """
 
   alias Minga.Keymap.Bindings
@@ -14,6 +14,11 @@ defmodule Minga.Test.Storyboard.KeyWalk do
   alias Minga.Test.Storyboard.KnownViolations
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.Storyboard.Session
+
+  @normal_keys for %{scope: :editor, state: :normal, origin: :effective, keys: [{cp, mods} | _]} <-
+                     Minga.Test.KeyGrammar.inventory(),
+                   uniq: true,
+                   do: Keys.format([{:key, cp, mods}])
 
   @doc "The keys the walk may press in this frame, in inventory notation."
   @spec alphabet(Model.t()) :: [String.t()]
@@ -27,7 +32,7 @@ defmodule Minga.Test.Storyboard.KeyWalk do
   def alphabet(%Model{mode: :normal} = model) do
     if Model.transient_open?(model),
       do: ["esc", "j"],
-      else: ["esc", "SPC (pause)" | normal_keys()]
+      else: ["esc", "SPC (pause)" | @normal_keys]
   end
 
   def alphabet(%Model{}), do: ["esc", "x"]
@@ -38,14 +43,6 @@ defmodule Minga.Test.Storyboard.KeyWalk do
     keys = session |> Session.model() |> alphabet()
     key = Enum.at(keys, rem(choice, length(keys)))
     {Session.press(session, key), key}
-  end
-
-  @spec normal_keys() :: [String.t()]
-  defp normal_keys do
-    for %{scope: :editor, state: :normal, origin: :effective, keys: [{codepoint, mods} | _]} <-
-          Minga.Test.KeyGrammar.inventory(),
-        uniq: true,
-        do: Keys.format([{:key, codepoint, mods}])
   end
 
   @spec which_key_keys(Bindings.node_t()) :: [String.t()]

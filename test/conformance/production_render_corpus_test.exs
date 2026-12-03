@@ -106,70 +106,65 @@ defmodule Minga.Conformance.ProductionRenderCorpusTest do
     port = start_supervised!({HeadlessPort, width: 80, height: 24})
     {renderer, frontend, intent} = start_acknowledged_renderer(frames)
 
-    {keyframe_commands, _state} = render_and_ack(renderer, frontend, port, intent, 1)
+    {keyframe_commands, state} = render_and_ack(renderer, frontend, port, intent, 1)
 
     assert count_opcode(keyframe_commands, Opcodes.gui_window_content()) == 1
     assert count_opcode(keyframe_commands, Opcodes.gui_window_rows_delta()) == 0
 
-    assert_observed(port, operations, "keyframe", :accepted)
-    state = HeadlessPort.production_state(port)
+    assert_observed(state, operations, "keyframe", :accepted)
     recovery_generation = state.recovery_generation
     assert state.windows[1].row_count == fixture["row_count"]
     assert byte_size(hd(state.windows[1].rows).text) == fixture["wide_text_bytes"]
 
-    {edit_commands, _state} = render_and_ack(renderer, frontend, port, intent, 2)
+    {edit_commands, state} = render_and_ack(renderer, frontend, port, intent, 2)
 
     assert count_opcode(edit_commands, Opcodes.gui_window_content()) == 0
     assert count_opcode(edit_commands, Opcodes.gui_window_rows_delta()) == 1
     assert IO.iodata_length(edit_commands) < IO.iodata_length(keyframe_commands)
     assert splice_work(edit_commands) == {1, 1}
-    assert_observed(port, operations, "ordinary_edit", :accepted)
+    assert_observed(state, operations, "ordinary_edit", :accepted)
+    assert state.windows[1].rows |> Enum.at(edit_index) |> Map.fetch!(:text) == "edited"
 
-    assert HeadlessPort.production_state(port).windows[1].rows
-           |> Enum.at(edit_index)
-           |> Map.fetch!(:text) == "edited"
-
-    {structural_commands, _state} = render_and_ack(renderer, frontend, port, intent, 3)
+    {structural_commands, state} = render_and_ack(renderer, frontend, port, intent, 3)
 
     assert count_opcode(structural_commands, Opcodes.gui_window_content()) == 0
     assert count_opcode(structural_commands, Opcodes.gui_window_rows_delta()) == 1
     assert IO.iodata_length(structural_commands) < IO.iodata_length(keyframe_commands)
     assert splice_work(structural_commands) == {1, 1}
 
-    assert_observed(port, operations, "structural_edit_near_start", :accepted)
+    assert_observed(state, operations, "structural_edit_near_start", :accepted)
 
-    {retained_frame_commands, _state} = render_and_ack(renderer, frontend, port, intent, 4)
+    {retained_frame_commands, committed} = render_and_ack(renderer, frontend, port, intent, 4)
     retained_commands = frame_payload(retained_frame_commands)
 
     assert count_refs(retained_commands) > 0
-    assert_observed(port, operations, "retained_reference", :accepted)
+    assert_observed(committed, operations, "retained_reference", :accepted)
 
-    committed = HeadlessPort.production_state(port)
     ref_miss_commands = patch_first_ref_id(retained_commands, 0xFFFF_FFFF_FFFF_FFFF)
-    submit(port, 5, 4, recovery_generation, ref_miss_commands)
-    assert_observed(port, operations, "reference_miss", :recovery_required)
-    assert HeadlessPort.production_state(port).windows == committed.windows
+    missed = submit(port, 5, 4, recovery_generation, ref_miss_commands)
+    assert_observed(missed, operations, "reference_miss", :recovery_required)
+    assert missed.windows == committed.windows
 
     stale_epoch_commands = patch_content_epoch(retained_commands, fixture["stale_content_epoch"])
-    submit(port, 6, 4, recovery_generation, stale_epoch_commands)
-    assert_observed(port, operations, "stale_content_epoch", :stale_discarded)
-    assert HeadlessPort.production_state(port).windows == committed.windows
+    stale = submit(port, 6, 4, recovery_generation, stale_epoch_commands)
+    assert_observed(stale, operations, "stale_content_epoch", :stale_discarded)
+    assert stale.windows == committed.windows
 
-    submit(port, 7, 4, recovery_generation - 1, retained_commands)
-    assert_observed(port, operations, "stale_recovery_generation", :stale_discarded)
-    assert HeadlessPort.production_state(port).windows == committed.windows
+    stale = submit(port, 7, 4, recovery_generation - 1, retained_commands)
+    assert_observed(stale, operations, "stale_recovery_generation", :stale_discarded)
+    assert stale.windows == committed.windows
 
     {reset_commands, _caches, _metrics} =
       GUI.encode_windows_with_metrics([window(rows, fixture["content_epoch"] + 1)], Caches.new())
 
-    submit(port, 8, 0, recovery_generation, reset_commands)
-    assert_observed(port, operations, "reset_full_recovery", :accepted)
-    assert HeadlessPort.production_state(port).windows[1].row_count == fixture["row_count"]
+    reset = submit(port, 8, 0, recovery_generation, reset_commands)
+    assert_observed(reset, operations, "reset_full_recovery", :accepted)
+    assert reset.windows[1].row_count == fixture["row_count"]
   end
 
   defp submit(port, seq, base, generation, commands) do
     :accepted = HeadlessPort.send_transaction(port, seq, base, generation, commands)
-    _ = HeadlessPort.production_state(port)
+    HeadlessPort.production_state(port)
   end
 
   defp start_acknowledged_renderer(frames) do
@@ -230,9 +225,8 @@ defmodule Minga.Conformance.ProductionRenderCorpusTest do
 
     assert begin_frame == Opcodes.begin_frame()
     assert Enum.at(commands, -1) == <<Opcodes.commit_frame(), frame_seq::32, 0::32>>
-    assert {:awaiting_ack, lease, nil} = :sys.get_state(renderer).frame_credit
-    assert lease.attempt.seq == frame_seq
-    assert lease.generation == generation
+    assert RendererServer.rendering?(renderer)
+    assert RendererServer.acknowledgement_state(renderer) == {generation, base_frame_seq}
     assert base_frame_seq == max(frame_seq - 1, 0)
 
     :accepted = HeadlessPort.send_commands(port, commands)
@@ -245,8 +239,8 @@ defmodule Minga.Conformance.ProductionRenderCorpusTest do
     {commands, applied}
   end
 
-  defp assert_observed(port, operations, name, observed) do
-    assert HeadlessPort.production_state(port).outcome == observed
+  defp assert_observed(state, operations, name, observed) do
+    assert state.outcome == observed
     assert expected(operations, name, "expect_status") == Atom.to_string(observed)
   end
 

@@ -12,7 +12,9 @@ defmodule MingaAgent.Providers.Native.OutputHydrationTest do
   alias ReqLLM.Message.ContentPart
   alias ReqLLM.Providers.Anthropic
 
-  @moduletag :tmp_dir
+  setup do
+    %{tmp_dir: Minga.Test.TempDir.create!()}
+  end
 
   test "multiple retained images reach the pinned wire encoder without exposing private references",
        %{tmp_dir: root} do
@@ -107,6 +109,31 @@ defmodule MingaAgent.Providers.Native.OutputHydrationTest do
 
     assert {:error, {:artifact_integrity_error, :unauthorized}} =
              OutputHydration.hydrate(durable, other_store, :supported)
+  end
+
+  test "corrupt or missing retained bytes refuse supported delivery", %{tmp_dir: root} do
+    store = start_store(root, "damaged")
+    durable = retained_message(store, png_bytes(), "call-damaged", "result.png", %{})
+    reference = durable.metadata.output.reference
+    assert {:ok, namespace, artifact_id} = Output.Reference.parse(reference.token)
+
+    assert {:ok, paths} =
+             MingaAgent.ArtifactStore.Paths.new(
+               Path.join([root, "namespaces", namespace]),
+               artifact_id
+             )
+
+    {:ok, file} = :file.open(paths.blob, [:read, :write, :binary, :raw])
+    :ok = :file.pwrite(file, MingaAgent.ArtifactStore.Limits.blob_header_bytes(), <<255>>)
+    :ok = :file.close(file)
+
+    assert {:error, {:artifact_integrity_error, :artifact_corrupt}} =
+             OutputHydration.hydrate(durable, store, :supported)
+
+    File.rm!(paths.blob)
+
+    assert {:error, {:artifact_integrity_error, :artifact_corrupt}} =
+             OutputHydration.hydrate(durable, store, :supported)
   end
 
   defp retained_message(store, bytes, call_id, filename, metadata) do

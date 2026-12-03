@@ -6,12 +6,10 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
   alias Minga.Buffer
   alias Minga.Config.Options
 
-  @moduletag :tmp_dir
-
   setup do
     options_server = start_supervised!({Options, name: nil})
     assert {:ok, 0} = Options.set(options_server, :auto_save_delay_ms, 0)
-    %{options_server: options_server}
+    %{options_server: options_server, tmp_dir: Minga.Test.TempDir.create!()}
   end
 
   test ":w with the current filename preserves external changes", %{
@@ -24,7 +22,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     assert :ok = Buffer.insert_text(ctx.buffer, "local ")
     File.write!(path, <<0, 1, 2, 255>>)
 
-    send_ex_sync(ctx, "w #{path}")
+    submit_ex(ctx, "w #{path}")
 
     assert File.read!(path) == <<0, 1, 2, 255>>
     assert Buffer.content(ctx.buffer) == "local original"
@@ -43,7 +41,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     assert :ok = Buffer.insert_text(ctx.buffer, "local ")
     File.write!(path, "external newer\n")
 
-    send_ex_sync(ctx, "saveas #{path}")
+    submit_ex(ctx, "saveas #{path}")
 
     assert File.read!(path) == "external newer\n"
     assert Buffer.content(ctx.buffer) == "local original"
@@ -63,7 +61,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     ctx = start_editor("source", file_path: source, options_server: options_server)
     assert :ok = Buffer.insert_text(ctx.buffer, "local ")
 
-    send_ex_sync(ctx, "w #{target}")
+    submit_ex(ctx, "w #{target}")
 
     assert File.read!(target) == <<0, 1, 2, 255>>
     assert Buffer.file_path(ctx.buffer) == source
@@ -81,7 +79,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     ctx = start_editor("local", options_server: options_server)
     assert :ok = Buffer.insert_text(ctx.buffer, "forced ")
 
-    send_ex_sync(ctx, "w! #{target}")
+    submit_ex(ctx, "w! #{target}")
 
     assert File.read!(target) == "forced local"
     assert Buffer.file_path(ctx.buffer) == target
@@ -104,7 +102,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     ctx = start_editor("defmodule Named, do: nil\n", options_server: options_server)
     assert :ok = Buffer.insert_text(ctx.buffer, "# saved\n")
 
-    send_ex_sync(ctx, "saveas #{target}")
+    submit_ex(ctx, "saveas #{target}")
 
     assert File.read!(target) == "# saved\ndefmodule Named, do: nil\n"
     assert Buffer.file_path(ctx.buffer) == target
@@ -114,5 +112,11 @@ defmodule MingaEditor.Commands.BufferManagementSaveAsTest do
     assert {:ok, buffer} = Buffer.pid_for_path(target)
     assert buffer == ctx.buffer
     assert notice_message(ctx) == "Wrote named.ex"
+  end
+
+  defp submit_ex(ctx, command) do
+    send_key_sync(ctx, ?:)
+    send(ctx.editor, {:minga_input, {:paste_event, command}})
+    send_key_sync(ctx, 13)
   end
 end

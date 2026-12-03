@@ -26,6 +26,7 @@ defmodule MingaAgent.SessionManager do
   @typedoc "Internal state of the SessionManager."
   @type state :: %{
           sessions: %{String.t() => session_entry()},
+          metadata_listing_timeout: timeout(),
           background_subagents: %{String.t() => Handle.t()},
           foreground_subagents: %{String.t() => foreground_entry()},
           foreground_worktree_opts: Worktree.create_opts(),
@@ -407,9 +408,8 @@ defmodule MingaAgent.SessionManager do
   @doc "Lists every active registration through the given manager without treating metadata failure as session death."
   @spec list_sessions(GenServer.server()) :: [SessionListing.t()]
   def list_sessions(manager) do
-    manager
-    |> GenServer.call(:list_session_registrations)
-    |> read_session_listings()
+    {registrations, metadata_timeout} = GenServer.call(manager, :list_session_registrations)
+    read_session_listings(registrations, metadata_timeout)
   end
 
   @doc "Looks up the PID for a session ID."
@@ -474,6 +474,7 @@ defmodule MingaAgent.SessionManager do
     {:ok,
      %{
        sessions: %{},
+       metadata_listing_timeout: @metadata_listing_timeout_ms,
        background_subagents: %{},
        foreground_subagents: %{},
        foreground_worktree_opts: Keyword.get(opts, :foreground_worktree_opts, []),
@@ -679,7 +680,7 @@ defmodule MingaAgent.SessionManager do
       |> Enum.filter(fn {_session_id, entry} -> active_session_entry?(entry) end)
       |> Enum.map(fn {session_id, %{pid: pid}} -> {session_id, pid} end)
 
-    {:reply, registrations, state}
+    {:reply, {registrations, state.metadata_listing_timeout}, state}
   end
 
   def handle_call({:get_session, session_id}, _from, state) do
@@ -2864,15 +2865,15 @@ defmodule MingaAgent.SessionManager do
     )
   end
 
-  @spec read_session_listings([{String.t(), pid()}]) :: [SessionListing.t()]
-  defp read_session_listings([]), do: []
+  @spec read_session_listings([{String.t(), pid()}], timeout()) :: [SessionListing.t()]
+  defp read_session_listings([], _timeout), do: []
 
-  defp read_session_listings(registrations) do
+  defp read_session_listings(registrations, timeout) do
     registrations
     |> Task.async_stream(
       fn {session_id, pid} -> SessionListing.read(session_id, pid) end,
       ordered: true,
-      timeout: @metadata_listing_timeout_ms,
+      timeout: timeout,
       max_concurrency: length(registrations),
       on_timeout: :kill_task
     )

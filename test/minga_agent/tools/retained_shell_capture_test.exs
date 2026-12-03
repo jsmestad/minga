@@ -15,7 +15,7 @@ defmodule MingaAgent.Tools.RetainedShellCaptureTest do
   alias MingaAgent.Tools.ProcessBackend.System, as: SystemBackend
   alias MingaAgent.Tools.Shell
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   # Gated producers cannot exit until the test writes their release file, so the only other end is this deadline.
   @gated_producer_secs 30
@@ -155,17 +155,27 @@ defmodule MingaAgent.Tools.RetainedShellCaptureTest do
   } do
     store = start_store(root)
     ctx = context(root, store, "timeout")
+    {clock, clock_opts} = capture_clock()
+    on_exit(fn -> File.write(Path.join(root, "release-retained-child"), "") end)
 
     command = """
-    printf 'before timeout \\t\\n'
-    (trap '' TERM; printf ready > retained-child-ready; sleep 2; printf late > retained-late-effect) &
+    sh -c '
+      trap "" TERM
+      echo "$$" > retained-child-pid
+      printf ready > retained-child-ready
+      printf "before timeout \\t\\n"
+      while [ ! -f release-retained-child ]; do sleep 0.01; done
+      printf late > retained-late-effect
+    ' &
     wait
     """
 
     assert {:error, %Output{capture: {:incomplete, :timeout}} = output} =
-             Shell.capture(command, root, 1,
-               artifact_store: store,
-               capture_key: ctx.capture_key
+             Shell.capture(
+               command,
+               root,
+               @gated_producer_secs,
+               capture_opts(ctx) ++ clock_opts ++ [on_output: fn _ -> expire_capture(clock) end]
              )
 
     assert output.view == "before timeout \t\n\n[command timed out]"
@@ -173,13 +183,14 @@ defmodule MingaAgent.Tools.RetainedShellCaptureTest do
     assert fetch_all(ctx, output.reference, :error) == "before timeout \t\n"
     assert File.read!(Path.join(root, "retained-child-ready")) == "ready"
 
-    # The external child would write after the timeout reply if cleanup missed it.
-    Process.sleep(2_000)
+    # The child ignores TERM and cannot exit or write the late effect on its own before release.
+    assert_producer_exited(root, "retained-child-pid")
     refute File.exists?(Path.join(root, "retained-late-effect"))
   end
 
   test "an append crossing the deadline cannot accept a queued successful exit", %{tmp_dir: root} do
     parent = self()
+    {clock, clock_opts} = capture_clock()
 
     injector = fn
       :before_blob_write ->
@@ -199,11 +210,22 @@ defmodule MingaAgent.Tools.RetainedShellCaptureTest do
 
     task =
       Task.Supervisor.async_nolink(supervisor, fn ->
-        Shell.capture("printf 'slow durable prefix'", root, 1, capture_opts(ctx))
+        Shell.capture(
+          ~S(echo "$$" > producer-pid; printf 'slow durable prefix'),
+          root,
+          @gated_producer_secs,
+          capture_opts(ctx) ++ clock_opts
+        )
       end)
 
-    assert_receive {:append_waiting, ^store}, 1_000
-    Process.send_after(store, :release_append, 1_100)
+    try do
+      assert_receive {:append_waiting, ^store}, @early_output_ms
+      # The shell has finished successfully while the collector is still handling its last append.
+      assert_producer_exited(root, "producer-pid")
+      expire_capture(clock)
+    after
+      send(store, :release_append)
+    end
 
     assert {:error, %Output{capture: {:incomplete, :timeout}} = output} = Task.await(task, 5_000)
     assert output.view == "slow durable prefix\n[command timed out]"
@@ -612,6 +634,43 @@ defmodule MingaAgent.Tools.RetainedShellCaptureTest do
     do: start_supervised!({MingaAgent.Test.JobSessionStub, []}, id: make_ref())
 
   defp capture_opts(ctx), do: [artifact_store: ctx.artifact_store, capture_key: ctx.capture_key]
+
+  defp capture_clock do
+    offset = :atomics.new(1, signed: false)
+
+    {offset,
+     [monotonic_ms: fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end]}
+  end
+
+  defp expire_capture(clock), do: :atomics.put(clock, 1, @gated_producer_secs * 1_000)
+
+  defp assert_producer_exited(root, pid_file) do
+    pid = root |> Path.join(pid_file) |> File.read!() |> String.trim()
+    deadline = System.monotonic_time(:millisecond) + 2_500
+    assert producer_exited?(pid, deadline), "shell process #{pid} is still running"
+  end
+
+  # The runner can leave the exited shell waitable until the reader consumes EOF.
+  # A killed descendant can also remain a zombie until its new parent reaps it.
+  defp producer_exited?(pid, deadline) do
+    case System.cmd("ps", ["-p", pid, "-o", "stat="]) do
+      {"", 1} ->
+        true
+
+      {status, 0} ->
+        cond do
+          String.starts_with?(String.trim_leading(status), "Z") ->
+            true
+
+          System.monotonic_time(:millisecond) >= deadline ->
+            false
+
+          true ->
+            Process.sleep(25)
+            producer_exited?(pid, deadline)
+        end
+    end
+  end
 
   defp fetch_all(ctx, reference, tag \\ :ok) do
     starts =

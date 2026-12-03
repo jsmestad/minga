@@ -7,8 +7,6 @@ defmodule MingaEditor.Agent.SessionFollowUpTest do
 
   use ExUnit.Case, async: true
 
-  @moduletag :tmp_dir
-
   alias Minga.Test.AgentSessionStart
   alias Minga.Test.HeldStartProvider
   alias MingaAgent.Session
@@ -35,7 +33,8 @@ defmodule MingaEditor.Agent.SessionFollowUpTest do
   # GenServer call timeout; a blocking call would take the full 5 s.
   @editor_budget_us 1_000_000
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     _catalog = LLMDB.providers()
     %{state: state(dir), dir: dir}
   end
@@ -386,17 +385,12 @@ defmodule MingaEditor.Agent.SessionFollowUpTest do
     opened = ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
     generation = picker_state.activation_offer.generation
 
-    picked =
-      opened
-      |> GuiActionHandler.dispatch({:picker_item_activate, generation, 1})
-      |> AgentSessionStart.settle()
+    picked = GuiActionHandler.dispatch(opened, {:picker_item_activate, generation, 1})
+    starting? = map_size(picked.agent_connection.session_starts) > 0
+    picked = AgentSessionStart.settle(picked)
 
-    # A resume that started a session holds its provider until released; one into an open tab starts none.
-    receive do
-      {:provider_start_held, provider} -> HeldStartProvider.release(provider)
-    after
-      2_000 -> :ok
-    end
+    # Only a new session has a provider start to release.
+    if starting?, do: HeldStartProvider.release(assert_provider_held())
 
     settle_through_editor(picked)
   end

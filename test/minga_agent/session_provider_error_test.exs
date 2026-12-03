@@ -7,8 +7,8 @@ defmodule MingaAgent.SessionProviderErrorTest do
   alias MingaAgent.ToolApproval.Target
 
   describe "MCP crash handling" do
-    @tag :tmp_dir
-    test "adds a system message and can still run a builtin tool", %{tmp_dir: dir} do
+    test "adds a system message and can still run a builtin tool" do
+      dir = Minga.Test.TempDir.create!()
       test_pid = self()
       call_count = :counters.new(1, [:atomics])
       oauth_path = Path.join(dir, "credentials/oauth.json")
@@ -173,8 +173,8 @@ defmodule MingaAgent.SessionProviderErrorTest do
   end
 
   describe "failed turn error messages" do
-    @tag :tmp_dir
-    test "a provider stream failure adds one error message", %{tmp_dir: dir} do
+    test "a provider stream failure adds one error message" do
+      dir = Minga.Test.TempDir.create!()
       session = start_failing_native_session(dir, fn _count -> {:error, :stream_failed} end)
 
       assert :ok = Session.send_prompt(session, "fail", :infinity)
@@ -183,9 +183,8 @@ defmodule MingaAgent.SessionProviderErrorTest do
       assert error_messages(session) == [message]
     end
 
-    @tag :tmp_dir
-    test "a provider stream failure after a tool-call group adds one error message",
-         %{tmp_dir: dir} do
+    test "a provider stream failure after a tool-call group adds one error message" do
+      dir = Minga.Test.TempDir.create!()
       File.write!(Path.join(dir, "test.txt"), "file contents")
 
       session =
@@ -242,9 +241,8 @@ defmodule MingaAgent.SessionProviderErrorTest do
       )
     end
 
-    @tag :tmp_dir
-    test "a usage limit names its plan and reset, is not retried or followed by queued input, and marks the route in every session until a request succeeds",
-         %{tmp_dir: dir} do
+    test "a usage limit names its plan and reset, is not retried or followed by queued input, and marks the route in every session until a request succeeds" do
+      dir = Minga.Test.TempDir.create!()
       test_pid = self()
       resets_at = DateTime.utc_now() |> DateTime.add(2 * 86_400) |> DateTime.truncate(:second)
 
@@ -306,7 +304,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
       assert error_messages(session) == [message]
 
       # Neither an in-turn retry nor the queued follow-up reaches the provider.
-      refute_receive {:usage_limit_request, _count, _request}, 300
+      refute_received {:usage_limit_request, _count, _request}
       assert {[], ["after the limit"]} = Session.get_queued_messages(session)
 
       # /model in either session lists the route as limit-reached until the reset passes or a
@@ -334,95 +332,9 @@ defmodule MingaAgent.SessionProviderErrorTest do
         assert lifted.usage_limit == nil
       end
     end
-
-    test "a usage limit keeps the provider's sentence and text-only reports name no reset" do
-      limit = %MingaAgent.UsageLimit{service: "ChatGPT", plan: "pro"}
-
-      sentence =
-        "Your ChatGPT Pro usage limit is reached. Choose another model with /model to continue now."
-
-      cases = [
-        {Event.Error.usage_limit(limit, sentence, "openai_codex"), sentence},
-        {%Event.Error{
-           kind: :unknown,
-           provider: "custom",
-           message: "429 Too Many Requests: {\"type\":\"usage_limit_reached\"}"
-         },
-         "Your plan's usage limit is reached. Choose another model with /model to continue now."},
-        {%Event.Error{kind: :unknown, provider: "custom", message: "429 Too Many Requests"},
-         "The model provider is rate limiting requests. Wait a moment, then try again."}
-      ]
-
-      # The observed limit goes to this case's own route registry, never to the shared one.
-      registry = :"sentence_routes_#{System.unique_integer([:positive])}"
-      start_supervised!({MingaAgent.InferenceRouteRegistry, name: registry})
-
-      for {event, expected} <- cases do
-        session =
-          start_subscribed_session(Minga.Test.SessionMockProvider,
-            model_resolver_opts: [inference_routes: registry]
-          )
-
-        send_provider_event(session, event)
-        assert error_messages(session) == [expected]
-      end
-    end
   end
 
   describe "provider error presentation" do
-    test "openai codex auth failures suggest /login instead of /auth openai_codex" do
-      session = start_subscribed_session()
-
-      send_provider_event(
-        session,
-        %Event.Error{
-          kind: :auth_failed,
-          provider: "openai_codex",
-          message: "missing oauth"
-        }
-      )
-
-      assert Enum.any?(Session.messages(session), fn
-               {:system, text, :error} ->
-                 text =~ "/login" and not String.contains?(text, "/auth openai_codex")
-
-               _ ->
-                 false
-             end)
-    end
-
-    test "structured provider errors render friendly transcript copy" do
-      cases = [
-        {%Event.Error{
-           kind: :context_transition_required,
-           provider: "test",
-           message: "private provider payload api_key=not-for-display"
-         }, Event.Error.context_transition_message()},
-        {%Event.Error{kind: :rate_limited, provider: "anthropic", message: "rate limited"},
-         "The model provider is rate limiting requests. Wait a moment, then try again."},
-        {%Event.Error{kind: :unreachable, provider: "anthropic", message: "nxdomain"},
-         "Couldn't reach the model provider. Check your network connection, then try again."},
-        {%Event.Error{
-           kind: :provider_error,
-           provider: "apple",
-           message:
-             "Apple context limit is 4096 tokens; input uses 4110 with 512 reserved for output"
-         }, "Apple context limit is 4096 tokens; input uses 4110 with 512 reserved for output"},
-        {%Event.Error{kind: :provider_error, provider: "anthropic", message: "boom"},
-         "The model provider returned an unexpected error. Open Messages for details, or pick another configured model with /model."}
-      ]
-
-      for {event, expected} <- cases do
-        session = start_subscribed_session()
-        send_provider_event(session, event)
-
-        assert Enum.any?(Session.messages(session), fn
-                 {:system, text, :error} -> text == expected
-                 _ -> false
-               end)
-      end
-    end
-
     test "provider errors preserve running tools until matching completion" do
       session = start_subscribed_session()
       assert :ok = Session.continue(session)

@@ -9,6 +9,7 @@ defmodule Minga.Storyboard.ScrollTest do
 
   use ExUnit.Case, async: true
 
+  alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Session
 
   @moduletag :storyboard
@@ -31,12 +32,9 @@ defmodule Minga.Storyboard.ScrollTest do
   @rows 35
   @half_page div(@rows, 2)
 
-  setup do
-    session = Session.start(rendering: :enabled) |> Session.open_file()
-    %{session: session}
-  end
-
   describe "bug 1: keys and the wheel reach the same viewport" do
+    setup :open_file
+
     test "the file opens where the scroll tests expect it", %{session: session} do
       assert %{top: @start_top, rows: @rows} = Session.presented(session)
       assert cursor(session) == Session.default_cursor()
@@ -84,6 +82,8 @@ defmodule Minga.Storyboard.ScrollTest do
   end
 
   describe "bug 2: rows at the scrolled position are the file's content" do
+    setup :open_file
+
     # Like Neovim, Zed and VS Code, the wheel scrolls past the end until the last line of text is the top row.
     test "a long wheel scroll shows the file's lines at the new top, down to the last line", %{
       session: session
@@ -127,6 +127,8 @@ defmodule Minga.Storyboard.ScrollTest do
   end
 
   describe "bug 3: the wheel view stays put when the cursor is off-screen" do
+    setup :open_file
+
     test "the wheel moves the view but never the cursor", %{session: session} do
       session = Session.wheel(session, 100)
       presented = Session.presented(session)
@@ -210,10 +212,7 @@ defmodule Minga.Storyboard.ScrollTest do
 
   describe "bug 4: the bottom of a wrapped buffer is reachable" do
     # At 60 columns most code lines near the end of the file wrap, so the last screen is mostly continuation rows.
-    setup %{session: session} do
-      Session.stop(session)
-      %{session: Session.start(rendering: :enabled, width: 60) |> Session.open_file() |> wrap()}
-    end
+    setup :open_narrow_file
 
     test "the narrow wrapped window really wraps the end of the file", %{session: session} do
       presented = session |> Session.press("G") |> Session.presented()
@@ -256,10 +255,7 @@ defmodule Minga.Storyboard.ScrollTest do
   end
 
   describe "a wrapped pane scrolls past the end of the file" do
-    setup %{session: session} do
-      Session.stop(session)
-      %{session: Session.start(rendering: :enabled, width: 60) |> Session.open_file() |> wrap()}
-    end
+    setup :open_narrow_file
 
     test "a view scrolled past the end stays through frames that do not move the cursor", %{
       session: session
@@ -351,9 +347,10 @@ defmodule Minga.Storyboard.ScrollTest do
     test "a search that jumps down to the end puts the last row on the bottom row", %{
       session: session
     } do
+      # Only the confirmed search matters here. Paste the query instead of searching every prefix.
+      session = paste_prompt(session, "/", "normalize_path(path)") |> Session.settle()
       # `n` from the top jumps with the prompt closed, so the pane has all its rows.
-      steps = Enum.map(String.to_charlist("/normalize_path(path)\r"), &{:key, &1, 0})
-      session = session |> Session.press(steps) |> Session.settle() |> Session.press("gg n")
+      session = Session.press(session, "gg n")
       presented = Session.presented(session)
 
       assert elem(cursor(session), 0) == @last_line - 2
@@ -422,7 +419,7 @@ defmodule Minga.Storyboard.ScrollTest do
       session = Session.start(rendering: :enabled, review_edits: review_edits())
 
       scroll_margin =
-        Minga.Buffer.get_option(Minga.Test.EditorCase.active_buffer(session.ctx), :scroll_margin)
+        Minga.Buffer.get_option(EditorCase.active_buffer(session.ctx), :scroll_margin)
 
       assert %{top: top} = Session.presented(session)
       assert cursor(session) == {261, 79}
@@ -449,6 +446,9 @@ defmodule Minga.Storyboard.ScrollTest do
       )
     ]
   end
+
+  defp open_file(_context), do: %{session: fresh()}
+  defp open_narrow_file(_context), do: %{session: fresh_narrow()}
 
   # The view after a long wheel scroll down and after many ⌃e presses, for a plain text start file with this content.
   # A plain text file has no grammar, so an empty file has no highlights to wait for.
@@ -479,15 +479,18 @@ defmodule Minga.Storyboard.ScrollTest do
     do: Session.start(rendering: :enabled, width: 60) |> Session.open_file() |> wrap()
 
   @spec wrap(Session.t()) :: Session.t()
-  defp wrap(session) do
-    steps = Enum.map(String.to_charlist(":set wrap\r"), &{:key, &1, 0})
-    session |> Session.press(steps) |> Session.settle()
+  defp wrap(session), do: paste_prompt(session, ":", "set wrap") |> Session.settle()
+
+  @spec paste_prompt(Session.t(), String.t(), String.t()) :: Session.t()
+  defp paste_prompt(session, opener, text) do
+    session = Session.press(session, opener)
+    send(session.ctx.editor, {:minga_input, {:paste_event, text}})
+    Session.press(session, "↩")
   end
 
   @spec cursor(Session.t()) :: {non_neg_integer(), non_neg_integer()}
   defp cursor(session) do
-    _ = Session.presented(session)
-    session |> Session.model() |> Map.fetch!(:window) |> Map.fetch!(:cursor)
+    session.ctx |> EditorCase.active_window_buffer() |> Minga.Buffer.cursor()
   end
 
   @spec assert_rows_are_file(Session.presented()) :: :ok

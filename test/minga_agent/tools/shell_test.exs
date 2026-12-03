@@ -41,12 +41,16 @@ defmodule MingaAgent.Tools.ShellTest do
     trap '' TERM
     printf 'ready\\n'
     while [ ! -f flood ]; do sleep 0.01; done
+    printf 'flooding' > flood-ready
     exec yes flood
     """
 
+    {clock, monotonic_ms} = collector_clock()
+
     task =
       Task.async(fn ->
-        Shell.execute(command, dir, 1,
+        Shell.execute(command, dir, @external_command_timeout_seconds,
+          monotonic_ms: monotonic_ms,
           on_output: fn
             "ready\n" ->
               send(parent, :ready_to_flood)
@@ -63,10 +67,12 @@ defmodule MingaAgent.Tools.ShellTest do
 
     assert_receive :ready_to_flood, 1_000
     File.write!(Path.join(dir, "flood"), "")
-    # Let the external producer fill its pipe and the operation deadline elapse.
-    Process.sleep(1_000)
+    assert poll_file(Path.join(dir, "flood-ready"), 1_000)
+    # The producer is at the flood step; give it time to fill the stopped reader's pipe.
+    Process.sleep(100)
     assert {:message_queue_len, queued} = Process.info(task.pid, :message_queue_len)
     assert queued <= 2
+    expire_collector(clock)
     send(task.pid, :resume_output)
     assert {:error, {:incomplete, :timeout, "ready"}} = Task.await(task)
   end
@@ -77,8 +83,17 @@ defmodule MingaAgent.Tools.ShellTest do
     wait
     """
 
-    assert {:error, {:incomplete, :timeout, ""}} = Shell.execute(command, dir, 1, [])
+    {clock, monotonic_ms} = collector_clock()
+
+    task =
+      Task.async(fn ->
+        Shell.execute(command, dir, @external_command_timeout_seconds, monotonic_ms: monotonic_ms)
+      end)
+
+    assert poll_file(Path.join(dir, "child-ready"), 1_000)
     assert File.read!(Path.join(dir, "child-ready")) == "ready"
+    expire_collector(clock)
+    assert {:error, {:incomplete, :timeout, ""}} = Task.await(task)
 
     assert_child_exited(dir)
     refute File.exists?(Path.join(dir, "late-effect"))
@@ -220,6 +235,14 @@ defmodule MingaAgent.Tools.ShellTest do
       end
     end
   end
+
+  defp collector_clock do
+    offset = :atomics.new(1, signed: false)
+    {offset, fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end}
+  end
+
+  defp expire_collector(clock),
+    do: :atomics.put(clock, 1, @external_command_timeout_seconds * 1_000)
 
   describe "execute/4 exit status" do
     test "reports the command's exit code through on_exit_status", %{tmp_dir: dir} do
@@ -473,6 +496,7 @@ defmodule MingaAgent.Tools.ShellTest do
       assert output == "before timeout"
     end
 
+    # This real expiry proves that fresh output cannot renew the wall-clock deadline.
     test "times out commands that continuously write below the capture cap", %{tmp_dir: dir} do
       command = "while true; do printf x; sleep 0.01; done"
       assert {:error, {:incomplete, :timeout, output}} = Shell.execute(command, dir, 1)

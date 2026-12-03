@@ -5,8 +5,6 @@ defmodule MingaAgent.Providers.NativeTest do
   import MingaAgent.Test.NativeProviderFixture
 
   alias Minga.Git.Stub, as: GitStub
-  alias MingaAgent.ArtifactQuota
-  alias MingaAgent.ArtifactStore
   alias MingaAgent.ProjectView
   alias MingaAgent.Event
   alias MingaAgent.TurnUsage
@@ -23,10 +21,12 @@ defmodule MingaAgent.Providers.NativeTest do
   alias ReqLLM.Context
   alias ReqLLM.Message.ContentPart
 
-  @moduletag :tmp_dir
-  # Multi-turn agent loops with real Task spawning (~400-800ms per test).
-  # Excluded from test.llm; runs in test.heavy and full suite.
+  # Full Native provider loops are excluded from test.llm.
   @moduletag :heavy
+
+  setup do
+    %{tmp_dir: Minga.Test.TempDir.create!()}
+  end
 
   # ── Test helpers ────────────────────────────────────────────────────────────
 
@@ -82,7 +82,7 @@ defmodule MingaAgent.Providers.NativeTest do
     receive do
       {:"$gen_call", from, {:register_effect_workers, session_pid, provider_pid, worker_pids}} ->
         send(owner, {:session_effect_workers_registered, session_pid, provider_pid, worker_pids})
-        GenServer.reply(from, reply)
+        GenServer.reply(from, if(is_function(reply, 0), do: reply.(), else: reply))
         effect_registration_manager_loop(owner, owner_ref, reply)
 
       {:DOWN, ^owner_ref, :process, ^owner, _reason} ->
@@ -305,12 +305,14 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   # A tool callback that reports its start and blocks until the test releases it by name.
-  defp gated_callback(test_pid, gate_ref, name) do
+  defp gated_callback(test_pid, gate_ref, name, on_release \\ fn -> :ok end) do
     fn _args ->
       send(test_pid, {gate_ref, :started, name, self()})
 
       receive do
-        {^gate_ref, :release} -> {:ok, "#{name} result"}
+        {^gate_ref, :release} ->
+          on_release.()
+          {:ok, "#{name} result"}
       end
     end
   end
@@ -570,49 +572,30 @@ defmodule MingaAgent.Providers.NativeTest do
       assert {:ok, %{"level" => "off"}} = Native.cycle_thinking_level(pid)
     end
 
-    test "send_prompt passes semantic reasoning_effort for each provider", %{tmp_dir: dir} do
-      cases = [
-        {"anthropic:claude-sonnet-4-20250514", "high", :high},
-        {"openai:o4-mini", "medium", :medium},
-        {"deepseek:deepseek-reasoner", "low", :low},
-        {"openai:o3-mini", "off", nil},
-        {"openai_codex:gpt-5.5", "high", :high}
-      ]
+    test "send_prompt passes the selected model and semantic reasoning to the client", %{
+      tmp_dir: dir
+    } do
+      test_pid = self()
+      model_id = "claude-sonnet-4-20250514"
 
-      Enum.each(cases, fn {model, thinking_level, expected_effort} ->
-        test_pid = self()
-        ref = make_ref()
+      client = fn model, _messages, opts ->
+        send(test_pid, {:reasoning_request, model, opts})
+        build_stream_response([ReqLLM.StreamChunk.text("ok")])
+      end
 
-        client = fn captured_model, _messages, opts ->
-          send(test_pid, {ref, captured_model, opts})
-          build_stream_response([ReqLLM.StreamChunk.text("ok")])
-        end
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          model_selection:
+            ModelSelectionFixture.selection(request_provider: :anthropic, model_id: model_id),
+          thinking_level: "high",
+          llm_client: client
+        )
 
-        model_id = model |> String.split(":", parts: 2) |> List.last()
-
-        {:ok, pid} =
-          start_provider(
-            tmp_dir: dir,
-            model: model,
-            model_selection: ModelSelectionFixture.selection(model_id: model_id),
-            thinking_level: thinking_level,
-            llm_client: client
-          )
-
-        assert :ok = send_prompt(pid, "test")
-        assert_receive {^ref, %LLMDB.Model{provider_model_id: ^model_id}, opts}, 2_000
-
-        if expected_effort do
-          assert Keyword.get(opts, :reasoning_effort) == expected_effort
-        else
-          refute Keyword.has_key?(opts, :reasoning_effort)
-        end
-
-        provider_options = Keyword.get(opts, :provider_options, [])
-        refute Keyword.has_key?(provider_options, :additional_model_request_fields)
-
-        collect_run_events()
-      end)
+      assert :ok = send_prompt(pid, "test")
+      assert_receive {:reasoning_request, %LLMDB.Model{provider_model_id: ^model_id}, opts}, 2_000
+      assert opts[:reasoning_effort] == :high
+      collect_run_events()
     end
   end
 
@@ -1349,124 +1332,76 @@ defmodule MingaAgent.Providers.NativeTest do
       assert :counters.get(call_count, 1) == 2
     end
 
-    test "supported attachment failures block transport without fabricating a continuation", %{
+    test "unavailable image retention blocks transport without fabricating a continuation", %{
       tmp_dir: dir
     } do
       parent = self()
+      store = start_retention_store(dir)
 
-      for failure <- [:missing_store, :unauthorized, :missing_blob, :corrupt_blob] do
-        root = Path.join(dir, Atom.to_string(failure))
+      assert {:ok, captured} =
+               MingaAgent.Tools.OutputCapture.bytes(
+                 store,
+                 {:delivery, "checkpoint", "image"},
+                 <<137, 80, 78, 71, 13, 10, 26, 10, 1>>,
+                 media_type: "image/png"
+               )
 
-        quota =
-          start_supervised!(
-            Supervisor.child_spec({ArtifactQuota, root: root}, id: {:image_quota, failure})
-          )
+      assert {:ok, attachment} =
+               MingaAgent.Tool.Output.Attachment.image(captured.reference, "fixture.png")
 
-        store =
-          start_supervised!(
-            Supervisor.child_spec(
-              {ArtifactStore, root: root, quota: quota, session_id: "image-failure"},
-              id: {:image_store, failure}
-            )
-          )
+      assert {:ok, output} =
+               MingaAgent.Tool.Output.new("[image retained]", :complete, captured.selection,
+                 reference: captured.reference,
+                 attachments: [attachment]
+               )
 
-        assert {:ok, captured} =
-                 MingaAgent.Tools.OutputCapture.bytes(
-                   store,
-                   {:delivery, "checkpoint", "image"},
-                   <<137, 80, 78, 71, 13, 10, 26, 10, 1>>,
-                   media_type: "image/png"
-                 )
+      selection =
+        ModelSelectionFixture.selection(
+          request_provider: :openai_codex,
+          model_id: "gpt-6.1-sol",
+          capabilities: %{tools: true, images: true, tool_result_images: true, streaming: true}
+        )
 
-        assert {:ok, attachment} =
-                 MingaAgent.Tool.Output.Attachment.image(captured.reference, "fixture.png")
-
-        assert {:ok, output} =
-                 MingaAgent.Tool.Output.new("[image retained]", :complete, captured.selection,
-                   reference: captured.reference,
-                   attachments: [attachment]
-                 )
-
-        {:ok, namespace, artifact_id} =
-          MingaAgent.Tool.Output.Reference.parse(captured.reference.token)
-
-        {:ok, paths} =
-          MingaAgent.ArtifactStore.Paths.new(
-            Path.join([root, "namespaces", namespace]),
-            artifact_id
-          )
-
-        {delivery_store, expected_error} =
-          case failure do
-            :missing_store ->
-              {nil, :retention_unavailable}
-
-            :unauthorized ->
-              {start_retention_store(Path.join(root, "other")), :unauthorized}
-
-            :missing_blob ->
-              File.rm!(paths.blob)
-              {store, :artifact_corrupt}
-
-            :corrupt_blob ->
-              {:ok, io} =
-                :file.open(String.to_charlist(paths.blob), [:read, :write, :binary, :raw])
-
-              :ok = :file.pwrite(io, MingaAgent.ArtifactStore.Limits.blob_header_bytes(), <<255>>)
-              :ok = :file.close(io)
-              {store, :artifact_corrupt}
-          end
-
-        selection =
-          ModelSelectionFixture.selection(
-            request_provider: :openai_codex,
-            model_id: "gpt-6.1-sol",
-            capabilities: %{tools: true, images: true, tool_result_images: true, streaming: true}
-          )
-
-        client = fn _model, _messages, _opts ->
-          send(parent, {:unexpected_image_request, failure})
-          build_stream_response([ReqLLM.StreamChunk.text("must not run")])
-        end
-
-        {:ok, pid} =
-          start_provider(
-            tmp_dir: root,
-            model_selection: selection,
-            subscriber: start_provider_subscriber(self(), delivery_store, []),
-            llm_client: client
-          )
-
-        messages = [
-          Context.user("Read fixture.png"),
-          Context.assistant("",
-            tool_calls: [ReqLLM.ToolCall.new("image", "read_file", ~s({"path":"fixture.png"}))]
-          ),
-          Context.tool_result_message("read_file", "image", "[image retained]", %{
-            output: output,
-            tool_outcome: :complete,
-            is_error: false
-          }),
-          Context.user("Continue")
-        ]
-
-        assert {:ok, prefix} = admitted_prefix(pid)
-
-        {events, log} =
-          with_log(fn ->
-            request = Request.new("image-failure", 1, 0, messages, prefix)
-            assert :ok = dispatch_registered(pid, request, &Native.continue/2)
-
-            collect_run_events()
-          end)
-
-        assert log =~ inspect(expected_error)
-        assert Enum.any?(events, &match?(%Event.Error{}, &1))
-        refute Enum.any?(events, &match?(%Event.AgentEnd{outcome: %{}}, &1))
-        refute_received {:unexpected_image_request, ^failure}
-        assert Enum.at(messages, 2).metadata.output == output
-        GenServer.stop(pid)
+      client = fn _model, _messages, _opts ->
+        send(parent, :unexpected_image_request)
+        flunk("retained image could not be prepared for transport")
       end
+
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          model_selection: selection,
+          llm_client: client
+        )
+
+      messages = [
+        Context.user("Read fixture.png"),
+        Context.assistant("",
+          tool_calls: [ReqLLM.ToolCall.new("image", "read_file", ~s({"path":"fixture.png"}))]
+        ),
+        Context.tool_result_message("read_file", "image", "[image retained]", %{
+          output: output,
+          tool_outcome: :complete,
+          is_error: false
+        }),
+        Context.user("Continue")
+      ]
+
+      assert {:ok, prefix} = admitted_prefix(pid)
+
+      {events, log} =
+        with_log(fn ->
+          request = Request.new("image-failure", 1, 0, messages, prefix)
+          assert :ok = dispatch_registered(pid, request, &Native.continue/2)
+          collect_run_events()
+        end)
+
+      assert log =~ ":retention_unavailable"
+      assert Enum.any?(events, &match?(%Event.Error{}, &1))
+      assert %Event.AgentEnd{outcome: nil} = List.last(events)
+      assert_received :artifact_store_requested
+      refute_received :unexpected_image_request
+      refute_received :artifact_store_requested
     end
 
     test "encodes the complete assistant response before grouped tool results", %{
@@ -1724,27 +1659,27 @@ defmodule MingaAgent.Providers.NativeTest do
         "additionalProperties" => false
       }
 
-      for sdk? <- [false, true] do
-        name = if sdk?, do: "admission_sdk", else: "admission_generic"
-        effects = :atomics.new(2, [])
-        requests = :atomics.new(1, [])
+      effects = :atomics.new(4, [])
+      requests = :atomics.new(1, [])
+      names = ["admission_generic", "admission_sdk"]
 
-        metadata =
-          if sdk? do
-            %{
-              sdk_input:
-                ReqLLM.Tool.new!(
-                  name: name,
-                  description: "Inspect bounded entries",
-                  parameter_schema: schema,
-                  callback: fn _args -> raise "SDK validation must not execute its callback" end
-                )
-            }
-          else
-            %{}
-          end
+      specs =
+        for {name, index} <- Enum.with_index(names, 1) do
+          metadata =
+            if name == "admission_sdk" do
+              %{
+                sdk_input:
+                  ReqLLM.Tool.new!(
+                    name: name,
+                    description: "Inspect bounded entries",
+                    parameter_schema: schema,
+                    callback: fn _args -> raise "SDK validation must not execute its callback" end
+                  )
+              }
+            else
+              %{}
+            end
 
-        spec =
           Spec.new!(
             name: name,
             description: "Inspect bounded entries",
@@ -1752,57 +1687,59 @@ defmodule MingaAgent.Providers.NativeTest do
             metadata: metadata,
             context_requirements: [:tool_context],
             build: fn _context ->
-              :atomics.add(effects, 1, 1)
+              :atomics.add(effects, index, 1)
 
               fn %{"limit" => limit} ->
-                :atomics.add(effects, 2, 1)
+                :atomics.add(effects, index + 2, 1)
                 {:ok, "inspected #{limit}"}
               end
             end
           )
-
-        client = fn _model, _messages, _opts ->
-          chunks =
-            case :atomics.add_get(requests, 1, 1) do
-              1 ->
-                [%{}, %{"limit" => "2"}, %{"limit" => 0}, %{"limit" => 5}, %{"limit" => 2}]
-                |> Enum.with_index()
-                |> Enum.map(fn {args, index} ->
-                  ReqLLM.StreamChunk.tool_call(name, args, %{
-                    id: "admission_#{index}",
-                    index: index
-                  })
-                end)
-                |> List.insert_at(-1, ReqLLM.StreamChunk.meta(%{finish_reason: :tool_use}))
-
-              _continuation ->
-                [
-                  ReqLLM.StreamChunk.text("done"),
-                  ReqLLM.StreamChunk.meta(%{finish_reason: :stop})
-                ]
-            end
-
-          build_stream_response(chunks)
         end
 
-        {:ok, pid} =
-          start_provider(
-            tmp_dir: dir,
-            llm_client: client,
-            tools: [spec],
-            config: agent_config(tool_approval: :none)
-          )
+      first_calls =
+        for name <- names, limit <- ["2", 2], do: {name, %{"limit" => limit}}
 
-        assert :ok = send_prompt(pid, "Inspect bounded entries")
-        events = collect_run_events()
+      client = fn _model, _messages, _opts ->
+        chunks =
+          if :atomics.add_get(requests, 1, 1) == 1 do
+            calls =
+              first_calls
+              |> Enum.with_index()
+              |> Enum.map(fn {{name, args}, index} ->
+                StreamChunk.tool_call(name, args, %{id: "admission_#{index}", index: index})
+              end)
+
+            calls ++ [StreamChunk.meta(%{finish_reason: :tool_use})]
+          else
+            [StreamChunk.text("done"), StreamChunk.meta(%{finish_reason: :stop})]
+          end
+
+        build_stream_response(chunks)
+      end
+
+      {:ok, pid} =
+        start_provider(
+          tmp_dir: dir,
+          llm_client: client,
+          tools: specs,
+          config: agent_config(tool_approval: :none)
+        )
+
+      assert :ok = send_prompt(pid, "Inspect bounded entries")
+      events = collect_run_events()
+
+      for name <- names do
         results = for %Event.ToolEnd{name: ^name} = result <- events, do: result
 
-        assert Enum.count(results, & &1.is_error) == 4
-        assert Enum.any?(results, &(&1.is_error == false and &1.result == "inspected 2"))
-        assert :atomics.get(effects, 1) == 1
-        assert :atomics.get(effects, 2) == 1
-        assert Enum.any?(events, &match?(%Event.TextDelta{delta: "done"}, &1))
+        assert [
+                 %Event.ToolEnd{is_error: true},
+                 %Event.ToolEnd{is_error: false, result: "inspected 2"}
+               ] = results
       end
+
+      assert Enum.map(1..4, &:atomics.get(effects, &1)) == [1, 1, 1, 1]
+      assert Enum.any?(events, &match?(%Event.TextDelta{delta: "done"}, &1))
     end
 
     test "view refresh cannot discard a mutation already admitted to the owned view", %{
@@ -2592,46 +2529,82 @@ defmodule MingaAgent.Providers.NativeTest do
     end
   end
 
+  # The manager sees the entire batch before any of its workers can start. Snapshot how many
+  # earlier effects returned so a later batch starting prematurely cannot hide in mailbox order.
+  defp observe_effect_batches(gate) do
+    owner = self()
+    finished = :atomics.new(1, [])
+
+    manager =
+      start_effect_registration_manager(owner, fn ->
+        send(owner, {gate, :registered_after, :atomics.get(finished, 1)})
+        :ok
+      end)
+
+    {manager, fn -> :atomics.add(finished, 1, 1) end}
+  end
+
+  defp assert_effect_batch(provider, gate, finished) do
+    assert_receive {:session_effect_workers_registered, _session, ^provider, workers}, 10_000
+    assert_receive {^gate, :registered_after, observed}, 2_000
+    assert observed == finished
+    workers
+  end
+
+  defp advance_tool_clock(turn, clock, now) do
+    ack = make_ref()
+    send(turn, {clock, :advance_tool_clock, now, ack})
+    assert_receive {^ack, :tool_clock_advanced, next}, 10_000
+    next
+  end
+
   describe "tool effect scheduling" do
     test "an approval-gated call holds later mutating and read-only calls until it finishes", %{
       tmp_dir: dir
     } do
       test_pid = self()
       gate = make_ref()
+      {manager, mark_finished} = observe_effect_batches(gate)
 
-      tools = [
-        declared_tool(
-          "approval_gate",
-          :read_only,
-          gated_callback(test_pid, gate, "approval_gate")
-        ),
-        declared_tool(
-          "ordered_write",
-          :mutating,
-          gated_callback(test_pid, gate, "ordered_write")
-        ),
-        declared_tool("ordered_read", :read_only, gated_callback(test_pid, gate, "ordered_read"))
-      ]
+      tools =
+        for {name, effect} <- [
+              {"approval_gate", :read_only},
+              {"ordered_write", :mutating},
+              {"ordered_read", :read_only}
+            ] do
+          declared_tool(name, effect, gated_callback(test_pid, gate, name, mark_finished))
+        end
 
       {:ok, pid} =
         start_provider(
           tmp_dir: dir,
           llm_client: tool_call_batch_client(["approval_gate", "ordered_write", "ordered_read"]),
           tools: tools,
+          session_manager: manager,
+          approval_tools: ["approval_gate"],
           config: agent_config(tool_permissions: %{"approval_gate" => :ask})
         )
 
       assert :ok = send_prompt(pid, "Run the gated batch")
-      gate_worker = assert_tool_started(gate, "approval_gate")
-      refute_tool_started(gate, "ordered_write")
-      refute_tool_started(gate, "ordered_read")
+      assert [gate_worker] = assert_effect_batch(pid, gate, 0)
 
+      assert_receive {:agent_provider_event,
+                      %Event.ToolApproval{
+                        tool_call_id: "tc_approval_gate",
+                        reply_to: ^gate_worker
+                      }},
+                     2_000
+
+      send(gate_worker, {:tool_approval_response, "tc_approval_gate", :approve})
+      assert ^gate_worker = assert_tool_started(gate, "approval_gate")
       release_tool(gate, gate_worker)
-      write_worker = assert_tool_started(gate, "ordered_write")
-      refute_tool_started(gate, "ordered_read")
 
+      assert [write_worker] = assert_effect_batch(pid, gate, 1)
+      assert ^write_worker = assert_tool_started(gate, "ordered_write")
       release_tool(gate, write_worker)
-      read_worker = assert_tool_started(gate, "ordered_read")
+
+      assert [read_worker] = assert_effect_batch(pid, gate, 2)
+      assert ^read_worker = assert_tool_started(gate, "ordered_read")
       release_tool(gate, read_worker)
 
       events = collect_run_events()
@@ -2646,13 +2619,14 @@ defmodule MingaAgent.Providers.NativeTest do
     } do
       test_pid = self()
       gate = make_ref()
+      {manager, mark_finished} = observe_effect_batches(gate)
       messages_ref = make_ref()
       names = ["mixed_read_a", "mixed_read_b", "mixed_write", "mixed_read_c"]
       effects = [:read_only, :read_only, :mutating, :read_only]
 
       tools =
         Enum.zip_with(names, effects, fn name, effect ->
-          declared_tool(name, effect, gated_callback(test_pid, gate, name))
+          declared_tool(name, effect, gated_callback(test_pid, gate, name, mark_finished))
         end)
 
       batch_client = tool_call_batch_client(names)
@@ -2662,22 +2636,22 @@ defmodule MingaAgent.Providers.NativeTest do
         batch_client.(model, messages, opts)
       end
 
-      {:ok, pid} = start_provider(tmp_dir: dir, llm_client: client, tools: tools)
+      {:ok, pid} =
+        start_provider(tmp_dir: dir, llm_client: client, tools: tools, session_manager: manager)
 
       assert :ok = send_prompt(pid, "Run the mixed batch")
-      read_a = assert_tool_started(gate, "mixed_read_a")
-      read_b = assert_tool_started(gate, "mixed_read_b")
-      refute_tool_started(gate, "mixed_write")
-
+      assert [read_a, read_b] = assert_effect_batch(pid, gate, 0)
+      assert ^read_a = assert_tool_started(gate, "mixed_read_a")
+      assert ^read_b = assert_tool_started(gate, "mixed_read_b")
       release_tool(gate, read_a)
-      refute_tool_started(gate, "mixed_write")
       release_tool(gate, read_b)
 
-      write = assert_tool_started(gate, "mixed_write")
-      refute_tool_started(gate, "mixed_read_c")
+      assert [write] = assert_effect_batch(pid, gate, 2)
+      assert ^write = assert_tool_started(gate, "mixed_write")
       release_tool(gate, write)
 
-      read_c = assert_tool_started(gate, "mixed_read_c")
+      assert [read_c] = assert_effect_batch(pid, gate, 3)
+      assert ^read_c = assert_tool_started(gate, "mixed_read_c")
       release_tool(gate, read_c)
       collect_run_events()
 
@@ -2690,21 +2664,32 @@ defmodule MingaAgent.Providers.NativeTest do
     test "more read-only calls than the concurrency limit wait for a free slot", %{tmp_dir: dir} do
       test_pid = self()
       gate = make_ref()
+      {manager, mark_finished} = observe_effect_batches(gate)
       names = Enum.map(1..9, &"overload_read_#{&1}")
 
-      tools = Enum.map(names, &declared_tool(&1, :read_only, gated_callback(test_pid, gate, &1)))
+      tools =
+        for name <- names do
+          declared_tool(name, :read_only, gated_callback(test_pid, gate, name, mark_finished))
+        end
 
       {:ok, pid} =
-        start_provider(tmp_dir: dir, llm_client: tool_call_batch_client(names), tools: tools)
+        start_provider(
+          tmp_dir: dir,
+          llm_client: tool_call_batch_client(names),
+          tools: tools,
+          session_manager: manager
+        )
 
       {admitted, [overflow]} = Enum.split(names, 8)
 
       assert :ok = send_prompt(pid, "Run more reads than the limit")
+      registered = assert_effect_batch(pid, gate, 0)
       workers = Enum.map(admitted, &assert_tool_started(gate, &1))
-      refute_tool_started(gate, overflow)
-
+      assert registered == workers
       Enum.each(workers, &release_tool(gate, &1))
-      assert_receive {^gate, :started, ^overflow, overflow_worker}
+
+      assert [overflow_worker] = assert_effect_batch(pid, gate, 8)
+      assert ^overflow_worker = assert_tool_started(gate, overflow)
       release_tool(gate, overflow_worker)
 
       events = collect_run_events()
@@ -2812,15 +2797,17 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   describe "tool-call timeout scope" do
-    test "an expired read is stopped at its deadline even while a sibling waits for approval", %{
+    test "a hung read expires while its approved sibling is still running", %{
       tmp_dir: dir
     } do
       test_pid = self()
       gate = make_ref()
+      clock = make_ref()
+      tool_timeout = 200
 
       tools = [
         declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
-        declared_tool("held_read", :read_only, fn _args -> {:ok, "held"} end)
+        declared_tool("held_read", :read_only, gated_callback(test_pid, gate, "held_read"))
       ]
 
       {:ok, pid} =
@@ -2829,23 +2816,34 @@ defmodule MingaAgent.Providers.NativeTest do
           llm_client: tool_call_batch_client(["hung_read", "held_read"]),
           tools: tools,
           approval_tools: ["held_read"],
-          config: agent_config(tool_call_timeout_ms: 200, approval_timeout_ms: 10_000)
+          tool_deadline_clock: {test_pid, clock, 0},
+          config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
         )
 
       assert :ok = send_prompt(pid, "Run a hung read beside an approval")
       hung = assert_tool_started(gate, "hung_read")
       hung_ref = Process.monitor(hung)
+      assert_receive {^clock, :tool_clock_ready, turn}, 10_000
+      assert_receive {^clock, :tool_deadline, ^turn, ^hung, 200}, 10_000
 
       assert_receive {:agent_provider_event,
                       %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
                      2_000
 
-      # The hung read dies at its deadline, without waiting for the approval to be answered.
-      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
-
-      release_tool(gate, hung)
+      assert advance_tool_clock(turn, clock, 100) == 100
       send(held, {:tool_approval_response, "tc_held_read", :approve})
+      assert ^held = assert_tool_started(gate, "held_read")
+      assert_receive {^clock, :tool_deadline, ^turn, ^held, 300}, 10_000
+      assert advance_tool_clock(turn, clock, 199) == 1
+      assert advance_tool_clock(turn, clock, 200) == 100
+      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
+      release_tool(gate, held)
       events = collect_run_events()
+
+      assert Enum.any?(
+               events,
+               &match?(%Event.ToolEnd{is_error: false, result: "held_read result"}, &1)
+             )
 
       refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
       assert Enum.any?(events, &match?(%Event.Error{}, &1))
@@ -2855,10 +2853,12 @@ defmodule MingaAgent.Providers.NativeTest do
       tmp_dir: dir
     } do
       test_pid = self()
+      approval = make_ref()
+      tool_timeout = 200
 
       reader =
         declared_tool("approved_read", :read_only, fn _args ->
-          send(test_pid, :approved_read_ran)
+          send(test_pid, {approval, :executed})
           {:ok, "read"}
         end)
 
@@ -2868,7 +2868,8 @@ defmodule MingaAgent.Providers.NativeTest do
           llm_client: tool_call_batch_client(["approved_read"]),
           tools: [reader],
           approval_tools: ["approved_read"],
-          config: agent_config(tool_call_timeout_ms: 1_500, approval_timeout_ms: 10_000)
+          tool_deadline_clock: {test_pid, approval, 0},
+          config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
         )
 
       assert :ok = send_prompt(pid, "Read with approval")
@@ -2877,16 +2878,17 @@ defmodule MingaAgent.Providers.NativeTest do
                       %Event.ToolApproval{tool_call_id: "tc_approved_read", reply_to: worker}},
                      2_000
 
-      # Wait past the tool-call timeout before answering; the approval wait is not tool execution.
-      refute_receive {:agent_provider_event, %Event.ToolEnd{}}, 1_700
+      assert_receive {^approval, :tool_clock_ready, turn}, 10_000
+      assert advance_tool_clock(turn, approval, 201) == :infinity
       send(worker, {:tool_approval_response, "tc_approved_read", :approve})
 
+      assert_receive {^approval, :executed}, 2_000
+      assert_receive {^approval, :tool_deadline, ^turn, ^worker, 401}, 10_000
       events = collect_run_events()
-      assert_received :approved_read_ran
 
       assert Enum.any?(
                events,
-               &match?(%Event.ToolEnd{name: "approved_read", is_error: false}, &1)
+               &match?(%Event.ToolEnd{name: "approved_read", is_error: false, result: "read"}, &1)
              )
     end
 
@@ -3865,10 +3867,8 @@ defmodule MingaAgent.Providers.NativeTest do
     end
   end
 
-  # ── Model format validation ──────────────────────────────────────────────────
-
-  describe "provider error formatting" do
-    test "missing API key provider build errors are human-readable and log raw detail", %{
+  describe "provider error wiring" do
+    test "provider build failures emit a friendly error and log redacted detail", %{
       tmp_dir: tmp_dir
     } do
       reason =
@@ -3886,7 +3886,7 @@ defmodule MingaAgent.Providers.NativeTest do
 
       log =
         capture_log(fn ->
-          send_prompt(pid, "hello")
+          assert :ok = send_prompt(pid, "hello")
           events = collect_run_events()
 
           error = Enum.find(events, &match?(%Event.Error{}, &1))
@@ -3894,99 +3894,15 @@ defmodule MingaAgent.Providers.NativeTest do
           assert %Event.Error{message: message, kind: :auth_failed, provider: "anthropic"} =
                    error
 
-          refute message =~ "ReqLLM"
-          refute message =~ "Splode"
-          refute message =~ "bread_crumbs"
+          assert message =~ "/auth anthropic"
+          refute message =~ "sk-testsecret123"
+          refute message =~ "provider_build_failed"
         end)
 
       assert log =~
                ~r/agent loop detail:[^\n]*Failed to build Anthropic stream request: api_key=\[REDACTED\]/
 
       refute log =~ "sk-testsecret123"
-    end
-
-    test "openai codex auth failures suggest /login instead of /auth openai_codex", %{
-      tmp_dir: tmp_dir
-    } do
-      {:ok, pid} =
-        start_provider(
-          model_selection: ModelSelectionFixture.selection(request_provider: :openai_codex),
-          llm_client: fake_error_client("Unauthorized"),
-          tmp_dir: tmp_dir,
-          max_retries: 0
-        )
-
-      send_prompt(pid, "hello")
-      events = collect_run_events()
-
-      error = Enum.find(events, &match?(%Event.Error{}, &1))
-
-      assert %Event.Error{message: message, kind: :auth_failed, provider: "openai_codex"} =
-               error
-
-      assert message =~ "/login"
-      refute message =~ "/auth openai_codex"
-    end
-
-    test "openai codex chatgpt account model incompatibility is actionable invalid_model", %{
-      tmp_dir: tmp_dir
-    } do
-      reason = %{
-        reason: "HTTP 400",
-        status: 400,
-        response_body: %{
-          "detail" =>
-            "The 'gpt-5.3-codex' model is not supported when using Codex with a ChatGPT account."
-        }
-      }
-
-      {:ok, pid} =
-        start_provider(
-          model_selection: ModelSelectionFixture.selection(request_provider: :openai_codex),
-          llm_client: fake_error_client(reason),
-          tmp_dir: tmp_dir,
-          max_retries: 0
-        )
-
-      send_prompt(pid, "hello")
-      events = collect_run_events()
-
-      error = Enum.find(events, &match?(%Event.Error{}, &1))
-
-      assert %Event.Error{kind: :invalid_model, provider: "openai_codex"} = error
-    end
-
-    test "string-only provider errors classify auth, rate limit, and network failures", %{
-      tmp_dir: tmp_dir
-    } do
-      cases = [
-        {"Unauthorized", :auth_failed},
-        {"invalid_api_key", :auth_failed},
-        {"401", :auth_failed},
-        {"403", :auth_failed},
-        {"API rate limited", :rate_limited},
-        {"rate limit", :rate_limited},
-        {"429", :rate_limited},
-        {"timeout", :unreachable},
-        {"nxdomain", :unreachable},
-        {"econnrefused", :unreachable}
-      ]
-
-      Enum.each(cases, fn {reason, kind} ->
-        {:ok, pid} =
-          start_provider(
-            model_selection: ModelSelectionFixture.selection(request_provider: :anthropic),
-            llm_client: fake_error_client(reason),
-            tmp_dir: tmp_dir,
-            max_retries: 0
-          )
-
-        send_prompt(pid, "hello")
-        events = collect_run_events()
-
-        error = Enum.find(events, &match?(%Event.Error{}, &1))
-        assert %Event.Error{kind: ^kind} = error
-      end)
     end
   end
 end

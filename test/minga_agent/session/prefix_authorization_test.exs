@@ -1266,13 +1266,15 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
   test "an allowed write after a pending approval waits for the approved call to finish",
        context do
     owner = self()
+    tool_timeout = 50
     install_write_tool(context)
+    prior_path = target(context)
 
     install_write_tool(
       context,
       "allowed\n",
       fn ->
-        send(owner, {:allowed_started, self()})
+        send(owner, {:allowed_started, self(), File.read(prior_path)})
         receive do: (:settle -> :ok)
       end,
       "allowed_write"
@@ -1286,6 +1288,13 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
 
     session =
       start_session(context,
+        provider_opts: [
+          config:
+            approval_config(context,
+              approval_timeout_ms: @timeout,
+              tool_call_timeout_ms: tool_timeout
+            )
+        ],
         tool_calls: [
           {"prefix_write", %{"path" => "effect.txt"}, "prefix-call"},
           {"allowed_write", %{"path" => "allowed.txt"}, "allowed-call"}
@@ -1298,19 +1307,24 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
                     {:approval_pending, %Public{target: %Target{} = approval_target}}},
                    @timeout
 
+    Process.send_after(self(), :approval_held_past_tool_deadline, tool_timeout + 1)
+    assert_receive :approval_held_past_tool_deadline
+    refute_received {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "prefix_write"}}}
+
     # Model order: the later mutating call is not admitted while the earlier call awaits approval.
-    refute_receive {:allowed_started, _worker}, 150
+    refute_received {:allowed_started, _worker, _prior_result}
     assert :ok = Session.respond_to_approval(session, approval_target, :approve)
 
     assert_receive {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "prefix_write"}}},
                    @timeout
 
     assert File.read!(target(context)) == "written\n"
-    assert_receive {:allowed_started, worker}, @timeout
+    assert_receive {:allowed_started, worker, {:ok, "written\n"}}, @timeout
     refute File.exists?(Path.join(context.project, "allowed.txt"))
     send(worker, :settle)
     await_done(session, "allowed_write")
     assert File.read!(Path.join(context.project, "allowed.txt")) == "allowed\n"
+    assert saved_tool_result(context, session).metadata.is_error == false
   end
 
   test "an expired approval cannot retain its slot or grant trust before a later allowed write",
@@ -1618,32 +1632,6 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     refute File.exists?(target(context))
   end
 
-  test "an approval answered after the tool timeout still runs the call", context do
-    install_write_tool(context)
-    assert {:ok, _} = Options.set(context.options_name, :agent_tool_approval, :all)
-
-    session =
-      start_session(context,
-        provider_opts: [
-          config:
-            approval_config(context, approval_timeout_ms: @timeout, tool_call_timeout_ms: 50)
-        ]
-      )
-
-    assert :ok = Session.send_prompt(session, "write")
-
-    assert_receive {:agent_event, ^session,
-                    {:approval_pending, %Public{target: approval_target}}},
-                   @timeout
-
-    # Wait past the tool-call timeout; the approval wait is not tool execution.
-    refute_receive {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{}}}, 150
-    assert :ok = Session.respond_to_approval(session, approval_target, :approve)
-    await_done(session)
-    assert File.read!(target(context)) == "written\n"
-    assert saved_tool_result(context, session).metadata.is_error == false
-  end
-
   test "a read the provider config would run at once still waits for live Session approval",
        context do
     owner = self()
@@ -1715,13 +1703,17 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
                    @timeout
 
     # Model order: the later write has neither run nor ended while approval is pending.
-    refute_receive {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "allowed_write"}}},
-                   150
+    refute_received {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: "allowed_write"}}}
 
     refute File.exists?(Path.join(context.project, "allowed.txt"))
     refute File.exists?(target(context))
     assert :ok = Session.respond_to_approval(session, approval_target, :reject)
-    await_done(session)
+
+    assert_receive {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{name: first_finished}}},
+                   @timeout
+
+    assert first_finished == "prefix_write"
+    await_done(session, "allowed_write")
     assert File.read!(Path.join(context.project, "allowed.txt")) == "allowed\n"
     assert saved_tool_result(context, session).metadata.is_error == true
 

@@ -12,7 +12,7 @@ defmodule Minga.Test.SessionListingManager do
 
   @impl true
   def handle_call(:list_session_registrations, _from, registrations) do
-    {:reply, registrations, registrations}
+    {:reply, {registrations, :infinity}, registrations}
   end
 end
 

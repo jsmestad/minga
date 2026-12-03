@@ -770,13 +770,15 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     buffer = active_buffer(ctx)
     assert {:ok, _previous} = BufferProcess.set_option(buffer, :format_on_save, true)
     :ok = Buffer.insert_text(buffer, " edited")
-    scheduler = rejecting_effect_scheduler(self(), :owner_unavailable)
+
+    # A live scheduler with no Editor owner rejects admission.
+    tasks = start_supervised!(Task.Supervisor)
+    scheduler = start_supervised!({MingaEditor.EffectScheduler, task_supervisor: tasks})
 
     state = %{editor_state(ctx) | effect_scheduler: scheduler}
     state = BufferManagement.handle_application_quit_request(state, 37)
     state = BufferManagement.handle_application_quit_decision(state, 37, :save)
 
-    assert_receive {:format_schedule_rejected, :owner_unavailable}
     assert state.session.application_quit == :idle
     assert Buffer.dirty?(buffer)
     assert File.read!(path) == "original"
@@ -1448,22 +1450,6 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
   end
 
   defp lifecycle_port_loop(parent, []), do: lifecycle_port_loop(parent, [:accepted])
-
-  defp rejecting_effect_scheduler(parent, reason) do
-    start_supervised!(
-      {Task, fn -> rejecting_effect_scheduler_loop(parent, reason) end},
-      id: make_ref()
-    )
-  end
-
-  defp rejecting_effect_scheduler_loop(parent, reason) do
-    receive do
-      {:"$gen_call", from, {:schedule, _request}} ->
-        send(parent, {:format_schedule_rejected, reason})
-        GenServer.reply(from, {:error, reason})
-        rejecting_effect_scheduler_loop(parent, reason)
-    end
-  end
 
   defp reset_options do
     Options.reset()

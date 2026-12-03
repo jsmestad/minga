@@ -8,10 +8,8 @@ defmodule MingaEditor.ProjectHomeTest do
   alias MingaEditor.Input.EmptyState, as: HomeInput
   alias MingaEditor.Shell.Runtime
 
-  @moduletag :tmp_dir
-
-  setup %{tmp_dir: dir} do
-    root = Path.join(dir, "project")
+  setup do
+    root = Path.join(Minga.Test.TempDir.create!(), "project")
     File.mkdir_p!(Path.join(root, "lib"))
     File.write!(Path.join(root, "mix.exs"), "defmodule P.MixProject do\nend\n")
     File.write!(Path.join(root, "lib/a.ex"), "alpha\nbeta\n")
@@ -338,8 +336,8 @@ defmodule MingaEditor.ProjectHomeTest do
 
   defp home_with_two_files(ctx) do
     editor = open_home(ctx)
-    send_keys_sync(editor, ":e #{Path.join(ctx.root, "lib/a.ex")}<CR>")
-    send_keys_sync(editor, ":e #{Path.join(ctx.root, "lib/b.ex")}<CR>")
+    assert :ok = MingaEditor.open_file(editor.editor, Path.join(ctx.root, "lib/a.ex"))
+    assert :ok = MingaEditor.open_file(editor.editor, Path.join(ctx.root, "lib/b.ex"))
     send_keys_sync(editor, "<Space>ph")
     assert showing_home?(editor)
     editor
@@ -365,7 +363,7 @@ defmodule MingaEditor.ProjectHomeTest do
     assert showing_home?(editor)
   end
 
-  test "killing a file from SPC , on the home closes it and keeps the home", ctx do
+  test "killing a file via the buffer picker keeps the home", ctx do
     editor = home_with_two_files(ctx)
     state = editor_state(editor)
     [buffer | _] = MingaEditor.Handlers.BufferRegistry.buffer_inventory(state)

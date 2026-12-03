@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Behavioral checks of the real packaged-resource/architecture consumer CLI."""
+"""Behavioral checks of the packaged-resource and architecture consumer."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import platform
 import plistlib
 import re
+import runpy
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/check-release-contents"
+CHECK = runpy.run_path(str(SCRIPT))["main"]
 
 
 def header(target):
@@ -75,8 +80,15 @@ class ReleaseContentsTest(unittest.TestCase):
         for name in ("tutor.txt", "tree_sitter/api.h", "tree_sitter/parser.h", "queries/elixir/highlights.scm"):
             self.put(self.priv / name)
 
-    def run_checker(self, *args, success=True):
-        result = subprocess.run([sys.executable, str(SCRIPT), str(self.release), "--target", self.target, *map(str, args)], capture_output=True, text=True, timeout=10)
+    def run_checker(self, *args, success=True, cli=False):
+        argv = [str(SCRIPT), str(self.release), "--target", self.target, *map(str, args)]
+        if cli:
+            result = subprocess.run([sys.executable, *argv], capture_output=True, text=True, timeout=10)
+        else:
+            out, err = StringIO(), StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+                status = CHECK()
+            result = subprocess.CompletedProcess(argv, status, out.getvalue(), err.getvalue())
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -417,7 +429,8 @@ class ReleaseContentsTest(unittest.TestCase):
         pins = json.loads((Path(__file__).resolve().parents[2] / "scripts/release_erts_sources.json").read_text())
         pins["otp"]["version"] = receipt["otp_version"]
         self.put(pins_path, json.dumps(pins).encode())
-        self.run_checker("--source-tree", source_tree, "--runtime-receipt", receipt_path)
+        # Exercise the real executable and native ABI inspector together once.
+        self.run_checker("--source-tree", source_tree, "--runtime-receipt", receipt_path, cli=True)
 
     @unittest.skipUnless(platform.system() == "Darwin", "Native Mach-O dependency checks require macOS")
     def test_relative_native_dependency_is_relocatable(self):

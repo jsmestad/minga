@@ -29,15 +29,14 @@ defmodule Minga.Parser.FaultCorpusTest do
   alias Minga.Protocol.Opcodes
 
   @moduletag :parser_binary
-  # The never-returning initializer waits out @known_defect_budget before it is killed.
   @moduletag timeout: 120_000
 
   @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
 
   # A deadline that only detects a parser that does not answer. A passing scenario returns as soon as it answers.
   @answer_timeout 30_000
-  # How long a known grammar defect may run before the scenario counts it as not answering and kills the process.
-  @known_defect_budget 5_000
+  # Only the never-returning fixture writes this packet, from inside its native initializer.
+  @initializer_entered <<0xFF, "hang">>
   # The barrier asks for the language at a buffer that no scenario registers, so the answer carries no other state.
   @barrier_buffer 0xFFFFFFF0
   @check_request 4242
@@ -374,6 +373,7 @@ defmodule Minga.Parser.FaultCorpusTest do
     %{
       name: "load_grammar: initializer never returns",
       cc: true,
+      initializer_hangs: true,
       steps: [[[{:load_grammar, "hangs", {:lib, "hangs"}}]]]
     },
     # A Port frames every packet itself, so these three write raw bytes to the parser's stdin from a file and end it.
@@ -451,23 +451,23 @@ defmodule Minga.Parser.FaultCorpusTest do
       assert {:ok, _} = barrier(port, @answer_timeout),
              "#{scenario.name}: the parser did not answer at startup"
 
-      budget = if known_defect, do: @known_defect_budget, else: @answer_timeout
-      outcome = run_steps(port, scenario.steps, context, budget, [])
+      outcome = run_steps(port, scenario.steps, context, [])
       check_outcome(port, scenario, known_defect, outcome, context)
     after
       stop(port)
     end
   end
 
-  defp run_steps(_port, [], _context, _budget, events), do: {:answered, events}
+  defp run_steps(_port, [], _context, events), do: {:answered, events}
 
-  defp run_steps(port, [step | rest], context, budget, events) do
+  defp run_steps(port, [step | rest], context, events) do
     step |> Enum.flat_map(&frames/1) |> Enum.each(&send_frame(port, &1, context))
 
-    case barrier(port, budget) do
-      {:ok, step_events} -> run_steps(port, rest, context, budget, events ++ step_events)
+    case barrier(port, @answer_timeout) do
+      {:ok, step_events} -> run_steps(port, rest, context, events ++ step_events)
       {:exited, status, step_events} -> {:exited, status, events ++ step_events}
       {:timeout, step_events} -> {:timeout, events ++ step_events}
+      :initializer_entered -> :initializer_entered
     end
   end
 
@@ -482,13 +482,26 @@ defmodule Minga.Parser.FaultCorpusTest do
     flunk("#{scenario.name}: the parser stopped answering: #{inspect(outcome, limit: 20)}")
   end
 
-  # A known grammar defect may kill the process or keep it busy. If the parser answers anyway, it must be healthy.
+  # The fixture cannot return from this initializer. Its packet proves the native parser reached the
+  # fault; run_scenario's cleanup kills and reaps it rather than waiting for an impossible reply.
+  defp check_outcome(_port, %{initializer_hangs: true}, _reason, :initializer_entered, _context),
+    do: :ok
+
+  defp check_outcome(_port, %{initializer_hangs: true} = scenario, _reason, outcome, _context) do
+    flunk("#{scenario.name}: never entered the initializer: #{inspect(outcome, limit: 20)}")
+  end
+
+  # Other known grammar defects may kill the process. If the parser answers anyway, it must be healthy.
   defp check_outcome(port, scenario, _reason, {:answered, _events}, context) do
     assert health(port) == {:ok, context.healthy_span_count},
            "#{scenario.name}: the parser survived but no longer highlights the health document"
   end
 
-  defp check_outcome(_port, _scenario, _reason, _outcome, _context), do: :ok
+  defp check_outcome(_port, _scenario, _reason, {:exited, _status, _events}, _context), do: :ok
+
+  defp check_outcome(_port, scenario, _reason, outcome, _context) do
+    flunk("#{scenario.name}: the parser stopped answering: #{inspect(outcome, limit: 20)}")
+  end
 
   # ── Port traffic ──
 
@@ -543,6 +556,9 @@ defmodule Minga.Parser.FaultCorpusTest do
 
   defp await_barrier(port, request_id, deadline, events) do
     receive do
+      {^port, {:data, @initializer_entered}} ->
+        :initializer_entered
+
       {^port, {:data, data}} ->
         case Protocol.decode_event(data) do
           {:ok, {:language_at_response, ^request_id, _}} -> {:ok, Enum.reverse(events)}

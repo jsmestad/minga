@@ -45,6 +45,7 @@ defmodule MingaAgent.Providers.Native.LoopCtx do
     :max_cost,
     :session_pid,
     :turn_pid,
+    :tool_deadline_clock,
     inference_routes: MingaAgent.InferenceRouteRegistry,
     history_projection: :unchanged,
     turn_count: 0,
@@ -71,6 +72,7 @@ defmodule MingaAgent.Providers.Native.LoopCtx do
           max_cost: float() | nil,
           session_pid: pid(),
           turn_pid: pid() | nil,
+          tool_deadline_clock: {pid(), reference(), non_neg_integer()} | nil,
           inference_routes: GenServer.server(),
           history_projection:
             :unchanged | {:ok, non_neg_integer(), [ReqLLM.Message.t()]} | {:error, term()},

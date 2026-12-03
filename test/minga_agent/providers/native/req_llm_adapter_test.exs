@@ -82,6 +82,29 @@ defmodule MingaAgent.Providers.Native.ReqLLMAdapterTest do
     assert opts[:reasoning_effort] == :high
   end
 
+  test "reasoning levels become semantic request options across provider protocols" do
+    for {provider, model, level, effort} <- [
+          {:anthropic, "claude-sonnet-4-20250514", "high", :high},
+          {:openai, "o4-mini", "medium", :medium},
+          {:deepseek, "deepseek-reasoner", "low", :low},
+          {:openai, "o3-mini", "off", nil},
+          {:openai_codex, "gpt-5.5", "high", :high}
+        ] do
+      selection = ModelSelectionFixture.selection(request_provider: provider, model_id: model)
+      assert {:ok, selection} = MingaAgent.ModelSelection.with_reasoning(selection, level)
+      assert {:ok, opts} = ReqLLMAdapter.stream_opts(selection, [], %AgentConfig{}, [])
+
+      if effort do
+        assert Keyword.fetch!(opts, :reasoning_effort) == effort
+      else
+        refute Keyword.has_key?(opts, :reasoning_effort)
+      end
+
+      provider_options = Keyword.get(opts, :provider_options, [])
+      refute Keyword.has_key?(provider_options, :additional_model_request_fields)
+    end
+  end
+
   test "cache options follow the executing protocol rather than the model source owner" do
     for {request_provider, owner, expected_cache?} <- [
           {:anthropic, "openai", true},

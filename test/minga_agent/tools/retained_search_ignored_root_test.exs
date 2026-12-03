@@ -11,7 +11,7 @@ defmodule MingaAgent.Tools.RetainedSearchIgnoredRootTest do
   alias MingaAgent.Tools.Find
   alias MingaAgent.Tools.Grep
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "ignored roots return complete recoverable empty captures rather than plain text", %{
     tmp_dir: dir

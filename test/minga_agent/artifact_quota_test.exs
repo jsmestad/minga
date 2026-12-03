@@ -9,7 +9,7 @@ defmodule MingaAgent.ArtifactQuotaTest do
   alias MingaAgent.ArtifactStore.Limits
   alias MingaAgent.Tool.Output.Reference
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
   test "admits before writes and reports session bytes, artifact counts, and open counts", %{
     tmp_dir: root

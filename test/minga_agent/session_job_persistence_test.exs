@@ -8,8 +8,6 @@ defmodule MingaAgent.SessionJobPersistenceTest do
   alias MingaAgent.Tool.Output.Range
   alias MingaAgent.Tools.JobOwner
 
-  @moduletag :tmp_dir
-
   # Runs jobs in the BEAM so these tests start no OS processes.
   defmodule InstantBackend do
     @moduledoc false
@@ -47,7 +45,8 @@ defmodule MingaAgent.SessionJobPersistenceTest do
     end
   end
 
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     %{dir: dir, runtime: start_artifact_runtime(Path.join(dir, "artifacts"))}
   end
 

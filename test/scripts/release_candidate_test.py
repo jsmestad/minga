@@ -13,7 +13,9 @@ import tempfile
 import unittest
 import warnings
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/release_candidate.py"
@@ -109,25 +111,32 @@ class ReleaseCandidateTest(unittest.TestCase):
                     archive.writestr(name, data)
         artifact["digest"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def call(self, command, *arguments, success=False):
+    def call(self, command, *arguments, success=False, cli=False):
         (self.root / "context.json").write_text(json.dumps(self.context))
         (self.root / "artifacts.json").write_text(json.dumps(self.metadata))
-        result = subprocess.run([
-            sys.executable, str(SCRIPT), command,
+        argv = [
+            command,
             "--context", str(self.root / "context.json"),
             "--artifacts", str(self.root / "artifacts.json"),
             "--source-tool-versions", str(self.source_tool_versions),
             "--source-runtime-pins", str(self.root / "source.runtime-pins.json"),
             "--downloads", str(self.downloads), *arguments,
-        ], capture_output=True, text=True)
+        ]
+        if cli:
+            result = subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True, timeout=10)
+        else:
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                status = candidate.main(argv)
+            result = subprocess.CompletedProcess(argv, status, out.getvalue(), err.getvalue())
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    def verify(self, success=False):
+    def verify(self, success=False, cli=False):
         return self.call("verify", "--manifest-artifact-id", str(self.handle_id),
                          "--manifest-sha256", self.handle_sha,
-                         "--receipt", str(self.root / "receipt.json"), success=success)
+                         "--receipt", str(self.root / "receipt.json"), success=success, cli=cli)
 
     def reject(self, message):
         # Stale successful output must not survive any rejected invocation.
@@ -165,7 +174,7 @@ class ReleaseCandidateTest(unittest.TestCase):
         self.reject("wrong build provenance")
 
     def test_complete_round_trip_emits_exact_handle_and_received_byte_hashes(self):
-        self.verify(success=True)
+        self.verify(success=True, cli=True)
         receipt = json.loads((self.root / "receipt.json").read_text())
         self.assertEqual(receipt["handle"], {"manifest_artifact_id": self.handle_id, "manifest_sha256": self.handle_sha})
         self.assertEqual(len(receipt["payloads"]), 4)

@@ -117,18 +117,31 @@ defmodule Minga.Test.Storyboard.Render do
   """
   @spec drive(String.t() | Entry.t(), target(), [String.t()], String.t() | nil) :: Session.t()
   def drive(id_or_entry, target, keys \\ [], name \\ nil) do
+    drive_target(id_or_entry, target, keys, name, record_packets: true)
+  end
+
+  @doc "Drives a TUI text-grid check without retaining a transcript of intermediate frames."
+  @spec drive_grid(String.t(), target(), (Session.t(), String.t() -> Session.t())) :: Session.t()
+  def drive_grid(id, target, press_reach) do
+    drive_target(id, target, [], nil, record_packets: false, press_reach: press_reach)
+  end
+
+  @spec drive_target(String.t() | Entry.t(), target(), [String.t()], String.t() | nil, keyword()) ::
+          Session.t()
+  defp drive_target(id_or_entry, target, keys, name, opts) do
     name = name || scenario_id(id_or_entry)
 
-    session =
-      Registry.drive(id_or_entry,
+    start_opts =
+      [
         root: project_root(name, target),
         rendering: :enabled,
-        record_packets: true,
         theme: target.theme,
         capabilities: capabilities(target.frontend),
         width: target.grid_cols,
         height: target.grid_rows
-      )
+      ] ++ opts
+
+    session = Registry.drive(id_or_entry, start_opts)
 
     keys
     |> Enum.reduce(session, &Session.press(&2, &1))

@@ -23,44 +23,33 @@ defmodule MockServer do
     Process.put(:documents, %{})
     Process.put(:transcript, [])
     if stderr_banner?(), do: IO.puts(:standard_error, "mock lsp stderr banner")
-    loop("")
+    loop()
   end
 
-  defp loop(buffer) do
-    case IO.binread(:stdio, 1) do
-      :eof ->
-        :ok
-
-      {:error, _reason} ->
-        :ok
-
-      data when is_binary(data) ->
-        buffer = buffer <> data
-        {messages, remaining} = decode_messages(buffer)
-        Enum.each(messages, &handle_message/1)
-        loop(remaining)
+  defp loop do
+    with length when is_integer(length) <- read_content_length(""),
+         json when is_binary(json) and byte_size(json) == length <- IO.binread(:stdio, length) do
+      handle_message(JSON.decode!(json))
+      loop()
+    else
+      _eof_or_error -> :ok
     end
   end
 
-  defp decode_messages(buffer) do
-    case :binary.split(buffer, "\r\n\r\n") do
-      [_partial] ->
-        {[], buffer}
+  # The header ends at CRLF CRLF. Read exactly the declared body, so a read
+  # never blocks on bytes from the next request.
+  defp read_content_length(headers) do
+    case IO.binread(:stdio, 1) do
+      byte when is_binary(byte) ->
+        headers = headers <> byte
 
-      [headers, rest] ->
-        case parse_content_length(headers) do
-          nil ->
-            {[], buffer}
-
-          length when byte_size(rest) >= length ->
-            <<json::binary-size(^length), remaining::binary>> = rest
-            msg = JSON.decode!(json)
-            {more_msgs, final_rest} = decode_messages(remaining)
-            {[msg | more_msgs], final_rest}
-
-          _length ->
-            {[], buffer}
+        case :binary.split(headers, "\r\n\r\n") do
+          [headers, <<>>] -> parse_content_length(headers)
+          [_partial] -> read_content_length(headers)
         end
+
+      _eof_or_error ->
+        nil
     end
   end
 
@@ -68,8 +57,8 @@ defmodule MockServer do
     headers
     |> String.split("\r\n")
     |> Enum.find_value(fn
-      "Content-Length: " <> val -> String.to_integer(String.trim(val))
-      _ -> nil
+      "Content-Length: " <> value -> String.to_integer(String.trim(value))
+      _header -> nil
     end)
   end
 
@@ -190,15 +179,33 @@ defmodule MockServer do
     send_response(id, %{"data" => data})
   end
 
-  defp handle_message(%{"method" => "mock/transcript", "id" => id}) do
+  defp handle_message(%{"method" => "mock/transcript", "id" => id} = request) do
+    documents = Process.get(:documents, %{})
+    events = Process.get(:transcript, [])
+
+    {documents, events} =
+      case get_in(request, ["params", "uri"]) do
+        nil ->
+          {documents, Enum.reverse(events)}
+
+        uri ->
+          selected =
+            Enum.reduce(events, [], fn
+              %{"uri" => ^uri} = event, acc -> [event | acc]
+              _event, acc -> acc
+            end)
+
+          {Map.take(documents, [uri]), selected}
+      end
+
     documents =
-      Process.get(:documents, %{})
+      documents
       |> Map.new(fn {uri, document} ->
         {uri, Map.put(document, "bytes", :binary.bin_to_list(document["text"]))}
       end)
 
     send_response(id, %{
-      "events" => Enum.reverse(Process.get(:transcript, [])),
+      "events" => events,
       "documents" => documents
     })
   end

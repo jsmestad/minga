@@ -13,14 +13,15 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
   alias MingaAgent.ToolRouter.Context
   alias MingaAgent.ToolRouter.SourceCapture
 
-  @moduletag :tmp_dir
   @moduletag :heavy
   @capture_bytes 16 * 1_024 * 1_024
 
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
   test "capture limit retains only complete UTF-8 code points", %{tmp_dir: root} do
     path = Path.join(root, "boundary.txt")
-    bytes = :binary.copy("a", @capture_bytes - 1) <> "€after-limit"
-    File.write!(path, bytes)
+    kept = :binary.copy("a", @capture_bytes - 1)
+    File.write!(path, [kept, "€after-limit"])
     store = start_store(Path.join(root, "artifacts"))
 
     assert {:error, output} =
@@ -35,8 +36,7 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
     assert output.capture == {:incomplete, :capture_byte_limit}
     assert output.reference.bytes == @capture_bytes - 1
     assert {:ok, fetched} = ArtifactStore.fetch(store, output.reference, output.selection)
-    assert String.valid?(fetched.bytes)
-    assert fetched.bytes == :binary.copy("a", @capture_bytes - 1)
+    assert fetched.bytes == kept
   end
 
   test "a completed disk line request stops before EOF and reports an unknown total", %{
@@ -280,10 +280,11 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
   end
 
   defp start_store(root) do
+    # Capture tests assert retained bytes and ranges, not SQLite commit durability.
     quota =
       start_supervised!(
         Supervisor.child_spec(
-          {ArtifactQuota, root: root},
+          {ArtifactQuota, root: root, synchronous: :off},
           id: {:source_capture_quota, make_ref()},
           restart: :temporary
         )
@@ -291,7 +292,8 @@ defmodule MingaAgent.ToolRouter.SourceCaptureTest do
 
     start_supervised!(
       Supervisor.child_spec(
-        {ArtifactStore, root: root, quota: quota, session_id: "source-capture-session"},
+        {ArtifactStore,
+         root: root, quota: quota, session_id: "source-capture-session", synchronous: :off},
         id: {:source_capture_store, make_ref()},
         restart: :temporary
       )

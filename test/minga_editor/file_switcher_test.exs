@@ -9,9 +9,8 @@ defmodule MingaEditor.FileSwitcherTest do
   alias MingaEditor.Shell.Traditional.{ActMenu, ActMenuWorkflow}
   alias MingaEditor.State.Pins
 
-  @moduletag :tmp_dir
-
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     root = Path.join(dir, "project")
     File.mkdir_p!(Path.join(root, "lib"))
     File.write!(Path.join(root, "mix.exs"), "defmodule P.MixProject do\nend\n")
@@ -38,7 +37,9 @@ defmodule MingaEditor.FileSwitcherTest do
 
   defp path(ctx, relative), do: Path.join(ctx.root, relative)
 
-  defp open_file(editor, path), do: send_keys_sync(editor, ":e #{path}<CR>")
+  defp open_file(editor, path) do
+    :ok = MingaEditor.open_file(editor.editor, path)
+  end
 
   defp open_switcher(editor) do
     send_keys_sync(editor, "<Space>,")

@@ -413,33 +413,30 @@ defmodule MingaAgent.RemoteAPITest do
   test "listing preserves a timed-out registration without a second metadata query", %{
     tmp_dir: dir
   } do
-    session_id = "remote-api-timeout-#{System.unique_integer([:positive])}"
+    assert {:ok, %SessionInfo{session_id: session_id, pid: pid, token: token}} =
+             RemoteAPI.start_session(provider: Minga.Test.StubProvider, session_store_dir: dir)
 
-    assert {:ok, ^session_id, pid} =
-             SessionManager.start_session(
-               session_id: session_id,
-               session_store_dir: dir,
-               provider: Minga.Test.StubProvider
-             )
+    on_exit(fn -> SessionManager.stop_session(session_id) end)
 
-    assert {:ok, token} = SessionManager.session_token(session_id)
+    %{metadata_listing_timeout: default_timeout} = :sys.get_state(SessionManager)
     :ok = :sys.suspend(pid)
 
-    on_exit(fn ->
-      if Process.info(pid, :status) == {:status, :suspended}, do: :sys.resume(pid)
-      SessionManager.stop_session(session_id)
-    end)
+    try do
+      :sys.replace_state(SessionManager, &%{&1 | metadata_listing_timeout: 250})
 
-    assert %SessionInfo{
-             session_id: ^session_id,
-             pid: ^pid,
-             token: ^token,
-             details: {:unavailable, :timeout},
-             metadata: nil
-           } = Enum.find(RemoteAPI.list_sessions(), &(&1.session_id == session_id))
+      assert %SessionInfo{
+               session_id: ^session_id,
+               pid: ^pid,
+               token: ^token,
+               details: {:unavailable, :timeout},
+               metadata: nil
+             } = Enum.find(RemoteAPI.list_sessions(), &(&1.session_id == session_id))
 
-    assert {:ok, ^pid} = SessionManager.get_session(session_id)
-    :ok = :sys.resume(pid)
+      assert {:ok, ^pid} = SessionManager.get_session(session_id)
+    after
+      :sys.replace_state(SessionManager, &%{&1 | metadata_listing_timeout: default_timeout})
+      :ok = :sys.resume(pid)
+    end
 
     assert %SessionInfo{
              session_id: ^session_id,
@@ -501,11 +498,19 @@ defmodule MingaAgent.RemoteAPITest do
              })
   end
 
-  test "remote records expose only normalized unavailable reasons" do
-    listing = SessionListing.unavailable("session", self(), :unreachable)
+  test "remote records keep unavailable registrations without reading their metadata" do
+    for reason <- [:timeout, :unreachable] do
+      pid = self()
+      listing = SessionListing.unavailable("session", pid, reason)
 
-    assert %SessionInfo{details: {:unavailable, :unreachable}, metadata: nil} =
-             SessionInfo.from_listing(listing, "token")
+      assert %SessionInfo{
+               session_id: "session",
+               pid: ^pid,
+               token: "token",
+               details: {:unavailable, ^reason},
+               metadata: nil
+             } = SessionInfo.from_listing(listing, "token")
+    end
 
     assert {:error, :unsupported_session_listing} =
              SessionInfo.normalize(%{
