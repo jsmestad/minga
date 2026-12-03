@@ -170,6 +170,40 @@ defmodule Minga.Buffer.MingaWaitTest do
                  on_wait: fn _buffer -> flunk("a stale edit must not wait") end
                )
     end
+
+    test "a request that arrives once you undid back to the saved text waits behind the earlier one",
+         ctx do
+      buffer = start_buffer(ctx)
+      saved = revision(buffer, ctx.path)
+      user_edit(buffer, {0, 0}, 3, "ONE")
+      first = start_mutation(buffer, ctx.path, {:edit, [{"two", "TWO"}]})
+      assert_waiting(first, buffer)
+
+      # The undo leaves the buffer clean, and the later request arrives before the parked one runs.
+      :ok = :sys.suspend(buffer)
+      undo = Task.async(fn -> Buffer.undo(buffer) end)
+      await_queued(buffer, undo.pid)
+      second = start_mutation_at(buffer, ctx.path, saved, {:edit, [{"three", "3"}]})
+      await_queued(buffer, second.pid)
+      :ok = :sys.resume(buffer)
+
+      assert :ok = Task.await(undo)
+      assert {:ok, %Receipt{after: "one\nTWO\nthree\n"}} = await_mutation(first)
+      assert {:ok, %Receipt{before: "one\nTWO\nthree\n"}} = await_mutation(second)
+      assert File.read!(ctx.path) == "one\nTWO\n3\n"
+    end
+
+    test "is made when you undo back to the saved text with auto-save off", ctx do
+      buffer = start_buffer(ctx)
+      user_edit(buffer, {0, 0}, 3, "ONE")
+      call = start_mutation(buffer, ctx.path, {:edit, [{"two", "TWO"}]})
+      assert_waiting(call, buffer)
+
+      assert :ok = Buffer.undo(buffer)
+
+      assert {:ok, %Receipt{waited?: true}} = await_mutation(call)
+      assert File.read!(ctx.path) == "one\nTWO\nthree\n"
+    end
   end
 
   describe "a waiting edit ends without a write" do
@@ -210,6 +244,26 @@ defmodule Minga.Buffer.MingaWaitTest do
       assert File.read!(ctx.path) == "ONE\ntwo\nthree\n"
     end
 
+    test "when its caller stopped before the save that would have made it", ctx do
+      buffer = start_buffer(ctx)
+      user_edit(buffer, {0, 0}, 3, "ONE")
+      call = start_mutation(buffer, ctx.path, {:edit, [{"two", "TWO"}]})
+      assert_waiting(call, buffer)
+
+      # The save is handled first, and the caller's DOWN is already queued behind it.
+      :ok = :sys.suspend(buffer)
+      save = Task.async(fn -> Buffer.save(buffer) end)
+      await_queued(buffer, save.pid)
+      Process.unlink(call.pid)
+      Process.exit(call.pid, :kill)
+      await_queued_down(buffer, call.pid)
+      :ok = :sys.resume(buffer)
+
+      assert :ok = Task.await(save)
+      assert File.read!(ctx.path) == "ONE\ntwo\nthree\n"
+      assert Buffer.content(buffer) == "ONE\ntwo\nthree\n"
+    end
+
     test "when the buffer stops", ctx do
       buffer = start_buffer(ctx)
       user_edit(buffer, {0, 0}, 3, "ONE")
@@ -236,9 +290,11 @@ defmodule Minga.Buffer.MingaWaitTest do
   end
 
   # Starts the edit in its own process, which reports `{:waiting, pid, buffer}` when the buffer parks it.
-  defp start_mutation(buffer, path, operation, source \\ @source) do
+  defp start_mutation(buffer, path, operation, source \\ @source),
+    do: start_mutation_at(buffer, path, revision(buffer, path), operation, source)
+
+  defp start_mutation_at(buffer, path, expected, operation, source \\ @source) do
     test = self()
-    expected = revision(buffer, path)
 
     Task.async(fn ->
       caller = self()
@@ -252,6 +308,23 @@ defmodule Minga.Buffer.MingaWaitTest do
   defp assert_waiting(%Task{pid: pid}, buffer), do: assert_receive({:waiting, ^pid, ^buffer})
 
   defp await_mutation(task), do: Task.await(task, :infinity)
+
+  # A suspended buffer holds its mailbox, so these wait until a message is queued in a known order.
+  defp await_queued(buffer, caller) do
+    {:messages, messages} = Process.info(buffer, :messages)
+
+    if Enum.any?(messages, &match?({:"$gen_call", {^caller, _tag}, _request}, &1)),
+      do: :ok,
+      else: await_queued(buffer, caller)
+  end
+
+  defp await_queued_down(buffer, caller) do
+    {:messages, messages} = Process.info(buffer, :messages)
+
+    if Enum.any?(messages, &match?({:DOWN, _ref, :process, ^caller, _reason}, &1)),
+      do: :ok,
+      else: await_queued_down(buffer, caller)
+  end
 
   defp await_no_waits(buffer) do
     if MingaWaits.empty?(:sys.get_state(buffer).minga_waits),
