@@ -109,6 +109,122 @@ enum DriverAccessibility {
         )
     }
 }
+
+/// Native file panels host their controls out of process. Query the public AX tree off the main actor, because AX may call back into AppKit.
+enum DriverNativePanel {
+    // AXUIElement is an immutable remote reference. All calls on it still run off the main actor.
+    struct Button: @unchecked Sendable {
+        let title: String
+        let screenFrame: CGRect
+        fileprivate let element: AXUIElement
+
+        nonisolated var name: String { "sheet/button:\(title)" }
+    }
+
+    enum Failure: Error, CustomStringConvertible {
+        case denied
+        case missing(String)
+        case action(AXError)
+        case timeout
+
+        nonisolated var description: String {
+            switch self {
+            case .denied: "Native panel controls require macOS Accessibility permission."
+            case .missing(let name): "No enabled native control named \(name) is available. Refresh list_targets."
+            case .timeout: "Native Accessibility did not answer before the deadline."
+            case .action(let error): "Native Accessibility activation failed (AXError \(error.rawValue))."
+            }
+        }
+    }
+
+    nonisolated static func activate(_ button: Button) throws {
+        guard AXIsProcessTrusted() else { throw Failure.denied }
+        let query = Query()
+        guard try query.attribute(button.element, kAXEnabledAttribute) as? Bool == true else { throw Failure.missing(button.name) }
+        try query.prepare(button.element)
+        let error = AXUIElementPerformAction(button.element, kAXPressAction as CFString)
+        guard error == .success else { throw Failure.action(error) }
+    }
+
+    nonisolated static func buttons(editorFrame: CGRect, panelFrame: CGRect) throws -> [Button] {
+        guard AXIsProcessTrusted() else { throw Failure.denied }
+        let app = AXUIElementCreateApplication(getpid())
+        let query = Query()
+        let windows = try query.attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let sheets = try windows.filter { window in
+            guard let rect = try query.frame(window) else { return false }
+            return abs(rect.midX - editorFrame.midX) <= 2 && abs(rect.midY - editorFrame.midY) <= 2
+                && abs(rect.width - editorFrame.width) <= 2 && abs(rect.height - editorFrame.height) <= 2
+        }.flatMap(query.children).filter { try query.attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
+        guard sheets.count == 1, let sheet = sheets.first else { return [] }
+
+        var found: [Button] = []
+        var queue = try query.children(sheet)
+        var cursor = 0
+        while cursor < min(queue.count, 256) {
+            let element = queue[cursor]
+            cursor += 1
+            switch try query.attribute(element, kAXRoleAttribute) as? String {
+            case kAXButtonRole:
+                guard let title = try query.attribute(element, kAXTitleAttribute) as? String, !title.isEmpty,
+                      try query.attribute(element, kAXEnabledAttribute) as? Bool == true,
+                      let frame = try query.frame(element), panelFrame.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+                var actions: CFArray?
+                try query.prepare(element)
+                let result = AXUIElementCopyActionNames(element, &actions)
+                if result == .cannotComplete { throw Failure.timeout }
+                guard result == .success, (actions as? [String])?.contains(kAXPressAction) == true else { continue }
+                found.append(Button(title: title, screenFrame: frame, element: element))
+            case kAXGroupRole, kAXSplitGroupRole, nil:
+                queue.append(contentsOf: try query.children(element).prefix(max(0, 256 - queue.count)))
+            default:
+                break
+            }
+        }
+        // Never guess which control to activate if native buttons share one title.
+        let counts = Dictionary(found.map { ($0.name, 1) }, uniquingKeysWith: +)
+        return found.filter { counts[$0.name] == 1 }
+    }
+
+    private struct Query: Sendable {
+        let deadline = DispatchTime.now() + .seconds(4)
+
+        nonisolated func prepare(_ element: AXUIElement) throws {
+            let now = DispatchTime.now()
+            guard now < deadline else { throw Failure.timeout }
+            let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
+            let result = AXUIElementSetMessagingTimeout(element, Float(remaining))
+            guard result == .success else { throw Failure.action(result) }
+        }
+
+        nonisolated func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
+            try prepare(element)
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            switch result {
+            case .success: return value
+            case .noValue, .attributeUnsupported: return nil
+            case .cannotComplete: throw Failure.timeout
+            default: throw Failure.action(result)
+            }
+        }
+
+        nonisolated func children(_ element: AXUIElement) throws -> [AXUIElement] {
+            try attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+
+        nonisolated func frame(_ element: AXUIElement) throws -> CGRect? {
+            guard let position = try attribute(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+                  let bounds = try attribute(element, kAXSizeAttribute), CFGetTypeID(bounds) == AXValueGetTypeID() else { return nil }
+            var origin = CGPoint.zero
+            var size = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+                  AXValueGetValue(bounds as! AXValue, .cgSize, &size),
+                  size.width > 0, size.height > 0 else { return nil }
+            return CGRect(origin: origin, size: size)
+        }
+    }
+}
 #endif
 
 #if DEBUG

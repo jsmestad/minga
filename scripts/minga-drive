@@ -808,7 +808,7 @@ def run_script(path, instances, out_root, timeout):
 # `minga-drive mcp` serves the Model Context Protocol over stdio: one JSON-RPC 2.0 message per line in each direction. It is written against the standard library rather than the Python MCP SDK, so the script keeps running on the system python3 with nothing to install, and its blocking socket client needs no async adapter. The server answers initialize, ping, tools/list and tools/call, which is all a tools-only server needs.
 
 MCP_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INPUT_ACTIONS = {"key", "keyChord", "text", "wheel", "scroll", "click", "hover", "drag", "resize"}
+INPUT_ACTIONS = {"key", "keyChord", "text", "wheel", "scroll", "click", "hover", "drag", "resize", "activate"}
 
 MCP_INSTRUCTIONS = """Drives isolated debug Minga.app instances. Each instance has its own profile and project copy and takes input in its own window, so instances never share the pointer, keyboard focus or screen, and several can run at once.
 
@@ -818,7 +818,7 @@ Launch runs the server's own checkout unless "checkout" names another worktree o
 
 Target names are surface/role:label, such as filetree/row:lib/ledger or picker/item:project_search.ex, with #n added in visual order when several share a label. A target action fails, sending nothing, when no target has the name or something else covers its centre.
 
-An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Split dividers are drag targets, not buttons."""
+An alert, sheet or popover can expose its controls as named targets, such as alert/button:Cancel. While a modal is open, targets behind it cannot be clicked. Use the current list rather than assuming an overlay exposes a particular control. Use activate for native file-panel buttons listed in nativeTargets; it uses macOS Accessibility, not a mouse event. Split dividers are drag targets, not buttons."""
 
 POSITION_SCHEMA = {
     "target": {"type": "string", "description": "A name from list_targets, such as filetree/row:lib/ledger. Aims at the target's centre."},
@@ -855,6 +855,11 @@ def mcp_tools():
             **INSTANCE_SCHEMA,
             "all": {"type": "boolean", "description": "Also include covered targets for diagnosis. Entries marked `unreachable` cannot receive pointer input. Default: only reachable targets."},
         }, ["instance"]),
+        tool("activate", "Activate a native file-panel button by its exact name from list_targets.nativeTargets. Uses macOS Accessibility, not mouse input, and requires Accessibility permission.", {
+            **INSTANCE_SCHEMA,
+            "target": {"type": "string", "description": "Exact native control name returned by list_targets."},
+            **SETTLE_SCHEMA,
+        }, ["instance", "target"]),
         tool("click", "Click a target, a window point or an editor cell with a real mouse event, through Minga's own hit testing.", {
             **INSTANCE_SCHEMA, **POSITION_SCHEMA,
             "button": {"type": "string", "enum": ["left", "right", "middle"]},
@@ -993,6 +998,7 @@ class McpServer:
         name, arguments = params.get("name"), params.get("arguments") or {}
         tools = {"launch": self.tool_launch, "quit": self.tool_quit, "list_instances": self.tool_list_instances,
                  "list_targets": self.tool_list_targets, "click": self.tool_click, "hover": self.tool_hover,
+                 "activate": self.tool_activate,
                  "scroll": self.tool_scroll, "drag": self.tool_drag, "act": self.tool_act, "capture": self.tool_capture}
         if name not in tools:
             raise ValueError(f"unknown tool {name!r}")
@@ -1058,11 +1064,14 @@ class McpServer:
             request["all"] = True
         reply = self.instance(arguments).send(request)
         windows = reply.get("windows", [])
-        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"}:
+        if windows and (kind := windows[0]["kind"]) in {"alert", "sheet"} and not reply.get("nativeTargets"):
             if not any(target["surface"] == kind and not target.get("unreachable") for target in reply["targets"]):
                 warning = f"The open {kind} is blocking editor targets but exposes no reachable named controls."
                 reply["warning"] = f"{reply['warning']}\n{warning}" if reply.get("warning") else warning
         return self.reply(reply)
+
+    def tool_activate(self, arguments):
+        return self.drive(arguments, {"action": "activate", "target": arguments.get("target")})
 
     def tool_click(self, arguments):
         request = {"action": "click", **self.position(arguments)}

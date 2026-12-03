@@ -64,6 +64,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`, `placement` (see [Out of the way](#out-of-the-way)). A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | The window PNG as an image, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position. Files stay in the instance's output folder. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
+| `activate` | Presses an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
 
 Input tools wait for the editor to handle the input and present the frame before they return, so the next `capture` or `list_targets` sees the result. Pass `settle: false` to skip that wait.
 
@@ -143,9 +144,9 @@ A target action resolves the name against the window as it is when the action ru
 
 ## Alerts, sheets and popovers
 
-An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. The driver treats them as part of the editor window. `list_targets` lists their controls, with frames in the editor window's points, and a `windows` field naming each overlay window. A pointer action lands in the front-most window under its point, so a click on `sheet/button:Cancel` presses that button and not the editor underneath. Keys go to the window that would be key: an open sheet or alert, else a popover that takes the keyboard, else the editor. `capture` draws the overlay windows over the editor window where they sit; a part of a popover outside the editor window is cut off.
+An `NSAlert` shown as a sheet, a native file panel and a SwiftUI popover each open a window of their own over the editor window. `list_targets.windows` identifies those windows. Pointer targets under `targets` receive real events through hit testing. Keys go to the open sheet, a popover that takes the keyboard, or the editor. `capture` draws the overlays where they sit.
 
-While an alert or sheet is open it takes every click, so every target outside it is covered, and an action naming one fails with that reason. The native file panels (Open, Save As) are the exception: macOS draws them in a service of its own, which takes no clicks or keys and exposes no controls to an app that is not active, and a driven instance never is (see [Out of the way](#out-of-the-way)). So a script can open one and capture it, as `test/drive/open_file_sheet.jsonl` does with `<D-o>`, but cannot press its buttons, and the sheet stays open until the instance quits. To drive Minga's own quit prompt instead, see `test/drive/quit_prompt_cancel_discard.jsonl`.
+While an alert or sheet is open it takes every click, so targets behind it are covered. The native Open and Save panels run in a separate macOS service and do not take the driver's pointer or key events. When `list_targets` exposes a native button, use its exact name from `nativeTargets` with `activate`, then capture the window to confirm the result. This uses macOS Accessibility, so the driver's launcher needs Accessibility permission. To drive Minga's own quit prompt, see `test/drive/quit_prompt_cancel_discard.jsonl`.
 
 ## Drag
 

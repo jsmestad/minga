@@ -35,6 +35,8 @@ final class DriverSession {
     private let clock = ContinuousClock()
     /// Tracking areas the last `hover` entered, so the next one can send their owners `mouseExited`.
     private var hoveredAreas: [NSTrackingArea] = []
+    private weak var listedNativePanel: NSSavePanel?
+    private var listedNativeButtons: [DriverNativePanel.Button] = []
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
@@ -102,6 +104,14 @@ final class DriverSession {
             return aim.reply
         case .drag(let drag):
             return try await sendDrag(drag)
+        case .activate(let target):
+            let window = try requireWindow()
+            guard let panel = listedNativePanel, nativePanel(in: window) === panel,
+                  let button = listedNativeButtons.first(where: { $0.name == target }) else {
+                throw DriverNativePanel.Failure.missing(target)
+            }
+            try await Task.detached { try DriverNativePanel.activate(button) }.value
+            return ["target": target]
         case .targets(let all):
             let window = try requireWindow()
             let scan = DriverTargets.scan(editor, in: window)
@@ -118,6 +128,28 @@ final class DriverSession {
             if let problem = scan.tree.swiftUIProblem { reply["warning"] = problem }
             let overlays = DriverCapture.windows(scan.tree.layers, editor: window)
             if !overlays.isEmpty { reply["windows"] = overlays }
+            listedNativePanel = nil
+            listedNativeButtons.removeAll()
+            if let panel = nativePanel(in: window), let screenTop = NSScreen.screens.first?.frame.maxY {
+                let editorFrame = axFrame(window.frame, screenTop: screenTop)
+                let panelFrame = axFrame(panel.frame, screenTop: screenTop)
+                do {
+                    let buttons = try await Task.detached {
+                        try DriverNativePanel.buttons(editorFrame: editorFrame, panelFrame: panelFrame)
+                    }.value
+                    if nativePanel(in: window) === panel {
+                        listedNativePanel = panel
+                        listedNativeButtons = buttons
+                        reply["nativeTargets"] = buttons.map { button in
+                            let rect = button.screenFrame
+                            let frame = [rect.minX - window.frame.minX, rect.minY + window.frame.maxY - screenTop, rect.width, rect.height]
+                            return ["name": button.name, "label": button.title, "role": "button", "surface": "sheet", "frame": frame, "action": "activate"] as [String: Any]
+                        }
+                    }
+                } catch {
+                    reply["nativeWarning"] = String(describing: error)
+                }
+            }
             return reply
         case .resize(let width, let height):
             let window = try requireWindow()
@@ -343,6 +375,14 @@ final class DriverSession {
     }
 
     // MARK: - Targets
+
+    private func nativePanel(in window: NSWindow) -> NSSavePanel? {
+        DriverWindows.layers(of: window).first?.window as? NSSavePanel
+    }
+
+    private func axFrame(_ frame: CGRect, screenTop: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
+    }
 
     /// Resolves a named target to the window point at its centre, after checking that a pointer there lands on it. Other points pass through unchanged.
     private func aim(_ point: DriverPoint?, in window: NSWindow) throws -> (point: DriverPoint?, reply: [String: Any]) {
