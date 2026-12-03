@@ -677,20 +677,28 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     assert_receive {:review_finished, ^editor, id, ^expected}
 
-    if expected == :open, do: assert_received({:review_started, ^editor, ^id})
+    case expected do
+      :open ->
+        assert_received({:review_started, ^editor, ^id})
 
-    if expected in [:open, :open_with_quickfix] do
-      state =
+        state =
+          wait_until(ctx, fn state ->
+            TaskReviewWorkflow.focused(state) != nil
+          end)
+
+        {_, {buffer, _, _}} = TaskReviewWorkflow.focused(state)
+        buffer
+
+      :open_with_quickfix ->
         wait_until(ctx, fn state ->
-          TaskReviewWorkflow.focused(state) != nil and
-            (expected == :open or
-               match?({:task_review, _, _, _}, state.interaction.quickfix.source))
+          MingaEditor.FocusOwner.derive(state).surface == :quickfix and
+            match?({:task_review, _, _, _}, state.interaction.quickfix.source)
         end)
 
-      {_, {buffer, _, _}} = TaskReviewWorkflow.focused(state)
-      buffer
-    else
-      active_window_buffer(ctx)
+        active_window_buffer(ctx)
+
+      _ ->
+        active_window_buffer(ctx)
     end
   end
 end
