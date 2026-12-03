@@ -460,7 +460,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
         agent_arrival_budget_ms: 4_000
       )
 
-    :erlang.trace(ctx.editor, true, [:receive])
+    observe_review_completions(ctx)
     ctx
   end
 
@@ -604,7 +604,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
       Workflow.install_agent_ui(state, ui)
     end)
 
-    :erlang.trace(ctx.editor, true, [:receive])
+    observe_review_completions(ctx)
     ctx
   end
 
@@ -629,16 +629,29 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert {:ok, _receipt} = Context.conditional_mutate(context, path, expected, {:replace, text})
   end
 
+  defp observe_review_completions(%{editor: editor}) do
+    owner = self()
+
+    observe = fn
+      _acc,
+      {:in,
+       {:effect_result, _,
+        %Outcome{request: %{effect: %TaskReviewWorkflow{action: action}}, value: {:completed, _}}}},
+      _state ->
+        send(owner, {:review_completed, editor, action})
+        nil
+
+      acc, _event, _state ->
+        acc
+    end
+
+    assert :ok = :sys.install(editor, {observe, nil})
+  end
+
   defp await_review(ctx, expected) do
     editor = ctx.editor
 
-    assert_receive {:trace, ^editor, :receive,
-                    {:effect_result, _,
-                     %Outcome{
-                       request: %{effect: %TaskReviewWorkflow{action: action}},
-                       value: {:completed, _}
-                     }}},
-                   1_000
+    assert_receive {:review_completed, ^editor, action}
 
     assert if(is_tuple(action), do: elem(action, 0), else: action) == expected
     active_window_buffer(ctx)
