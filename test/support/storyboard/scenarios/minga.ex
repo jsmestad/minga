@@ -251,7 +251,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         ],
         # Minga waits on you in the session, so the modeline carries Minga's state and the Tasks row its live
         # needs-you count while which-key is open.
-        start: Keyword.put(review_start(), :minga, :needs_you),
+        start: Keyword.merge(review_start(), minga: :needs_you, save_review_edits?: true),
         recognize: &Edit.which_key?(&1, "SPC a"),
         explore: :which_key,
         checks: [
@@ -514,7 +514,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         ]
       ),
       Entry.built("minga.reject_all.confirm",
-        start: [review_edits: review_edits()],
+        start: [review_edits: review_edits(), save_review_edits?: true],
         reach: "SPC a u",
         click_reach: [
           {:gui_action, {:execute_command, "which_key_open"}},

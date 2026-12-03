@@ -106,6 +106,7 @@ defmodule Minga.Test.Storyboard.Session do
   `:agent_provider_module` chooses a fixture provider without opening a conversation first, for flows that start their own task.
 
   `:review_edits` opens the fixture file and applies attributed edits before the keys or clicks that lead to a review scenario.
+  `:save_review_edits?` saves those edits before input for scenarios that need the saved-file review path.
 
   `:review_neighbor` (`{relative_path, edits}`) tracks a second project file with its own attributed edits for a multi-file review journey.
 
@@ -217,7 +218,9 @@ defmodule Minga.Test.Storyboard.Session do
       children: [relay | option_children ++ project_children ++ conversation_children]
     }
 
-    session = seed_review(session, Keyword.get(opts, :review_edits, []))
+    session =
+      seed_review(session, Keyword.get(opts, :review_edits, []), opts[:save_review_edits?])
+
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
     session = %{session | home_window: window_id(session)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
@@ -686,13 +689,14 @@ defmodule Minga.Test.Storyboard.Session do
   @spec open_file(t()) :: t()
   def open_file(%__MODULE__{} = session), do: session |> press("1") |> settle()
 
-  @spec seed_review(t(), [review_edit()]) :: t()
-  defp seed_review(session, []), do: session
+  @spec seed_review(t(), [review_edit()], boolean() | nil) :: t()
+  defp seed_review(session, [], _save?), do: session
 
-  defp seed_review(session, edits) do
+  defp seed_review(session, edits, save?) do
     session = open_file(session)
     buffer = EditorCase.active_buffer(session.ctx)
     Enum.each(edits, &apply_drawn_edit(session.ctx, buffer, &1))
+    if save?, do: :ok = Buffer.save(buffer)
     settle(session)
   end
 
