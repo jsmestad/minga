@@ -35,7 +35,7 @@ struct QuadGPU {
 
 // Shared with QuadPaint in CoreTextShaders.metal.
 private enum QuadPaint: UInt32 {
-    case solid, wave, dots, errorSign, warningSign, capsule, foldMark
+    case solid, wave, dots, capsule, foldMark
 }
 
 /// GPU line instance for texture blitting (must match LineInstance in CoreTextShaders.metal).
@@ -329,6 +329,9 @@ final class CoreTextMetalRenderer {
     /// Scroll indicator opacity (0.0 = hidden, 1.0 = fully visible).
     /// Set by EditorNSView based on scroll activity and fade timer.
     var scrollIndicatorAlpha: Float = 0.0
+
+    /// The last placed overview. Placing reads the resident store once per mark, so it is redone only when its key changes.
+    private var overviewPlacement: (key: EditorScrollTrack.OverviewPlacementKey, marks: [EditorScrollTrack.OverviewMark])?
 
     /// Notification observer for system color changes. Stored so we can
     /// remove it in deinit if needed (though the renderer lives for the
@@ -2042,6 +2045,45 @@ final class CoreTextMetalRenderer {
             )
         }
 
+        // The diagnostic overview stays on the track while the thumb fades, so the file's problems are always in view.
+        var overviewQuads: [QuadGPU] = []
+        if let scrollMetrics, scrollMetrics.canScroll, let surface = renderingPrompt ? nil : activeSurface,
+           let overview = surface.renderGutter.diagnosticOverview {
+            let viewHeight = viewportSize.height / CGFloat(scale)
+            let content = surface.content
+            let key = EditorScrollTrack.OverviewPlacementKey(
+                windowId: surface.windowId, revision: overview.revision, metrics: scrollMetrics,
+                viewHeight: viewHeight, content: content
+            )
+            let marks: [EditorScrollTrack.OverviewMark]
+            if let placed = overviewPlacement, placed.key == key {
+                marks = placed.marks
+            } else {
+                marks = EditorScrollTrack.overviewMarks(overview, viewHeight: viewHeight, metrics: scrollMetrics) {
+                    EditorScrollTrack.trackPosition(ofSourceLine: $0, in: content, metrics: scrollMetrics)
+                }
+                overviewPlacement = (key, marks)
+            }
+            let colors = frameState.gutterColors
+            let markWidth: Float = 6.0 * scale
+            let markX = Float(viewportSize.width) - markWidth - 2.0 * scale
+            overviewQuads = marks.map { mark in
+                // The same severity roles and weights as the underlines in the text.
+                let (tone, alpha): (UInt32, Float) = switch mark.severity {
+                case .error: (colors.errorFg, 1)
+                case .warning: (colors.warningFg, 0.7)
+                case .info, .hint: (colors.hintFg, 0.55)
+                }
+                var quad = QuadGPU()
+                quad.position = SIMD2<Float>(markX, Float(mark.y) * scale)
+                quad.size = SIMD2<Float>(markWidth, Float(EditorScrollTrack.overviewMarkHeight) * scale)
+                quad.color = colorFromU24(tone, default: .zero)
+                quad.alpha = alpha
+                quad.paint = QuadPaint.capsule.rawValue
+                return quad
+            }
+        }
+
         if let scrollMetrics,
            let thumb = EditorScrollTrack.thumb(
                viewHeight: viewportSize.height / CGFloat(scale),
@@ -2068,6 +2110,7 @@ final class CoreTextMetalRenderer {
             encoder.setVertexBytes(&trackQuad, length: MemoryLayout<QuadGPU>.stride, index: 0)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
+            drawOverview(overviewQuads, encoder: encoder, uniforms: &uniforms)
 
             var scrollQuad = QuadGPU()
             scrollQuad.position = SIMD2<Float>(thumbX, thumbY)
@@ -2079,6 +2122,9 @@ final class CoreTextMetalRenderer {
             encoder.setVertexBytes(&scrollQuad, length: MemoryLayout<QuadGPU>.stride, index: 0)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
+        } else {
+            // With the thumb faded out the marks stand alone on the track.
+            drawOverview(overviewQuads, encoder: encoder, uniforms: &uniforms)
         }
 
         if let atlas {
@@ -2661,24 +2707,7 @@ final class CoreTextMetalRenderer {
             let barHeight = round(2.0 * scale)
             appendClippedGutterQuad(x: xOffset, y: yPos + cellH * scale - barHeight, width: cellW * 2 * scale, height: barHeight, color: gutterSignColor(entry.signType, frameState: frameState), alpha: 1.0, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
 
-        case .diagError, .diagWarning:
-            let isError = entry.signType == .diagError
-            // A 1.5 pt outline needs more than the error bar's 3 pt width.
-            let width = (isError ? 3.0 : 4.5) * scale
-            let height = 12.0 * scale
-            let y = yPos + (cellH * scale - height) / 2
-            let top = max(yPos, clipTop)
-            let bottom = min(yPos + cellH * scale, clipBottom)
-            guard let clipped = Self.clipVerticalQuad(y: y, height: height, top: top, bottom: bottom) else { return }
-            var sign = QuadGPU()
-            sign.position = SIMD2<Float>(xOffset + (8.0 * scale - width) / 2, clipped.y)
-            sign.size = SIMD2<Float>(width, clipped.height)
-            sign.color = gutterSignColor(entry.signType, frameState: frameState)
-            sign.paint = (isError ? QuadPaint.errorSign : .warningSign).rawValue
-            sign.paintOffset.y = clipped.y - y
-            bgQuads.append(sign)
-
-        case .gitRemoved, .diagInfo, .diagHint, .diagAdvisory:
+        case .gitRemoved:
             let (text, fg) = gutterTextSignAndColor(entry.signType, frameState: frameState)
             let cacheKey = AtlasKey.diagnosticSign(windowId: windowId, row: atlasRow)
             let contentHash = gutterContentHash(text: text, fg: fg)
@@ -3183,6 +3212,25 @@ final class CoreTextMetalRenderer {
         return counts
     }
 
+    /// Draws the scrollbar overview's marks. They are not part of the frame's preallocated quad buffer, so they go
+    /// through inline vertex bytes, as many instances per draw as Metal's 4 KB inline limit holds.
+    private func drawOverview(_ quads: [QuadGPU], encoder: MTLRenderCommandEncoder, uniforms: inout CTUniformsGPU) {
+        guard !quads.isEmpty else { return }
+        let stride = MemoryLayout<QuadGPU>.stride
+        let perDraw = max(4096 / stride, 1)
+        encoder.setRenderPipelineState(bgPipeline)
+        var start = 0
+        while start < quads.count {
+            let batch = Array(quads[start..<min(start + perDraw, quads.count)])
+            batch.withUnsafeBytes { bytes in
+                encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 0)
+            }
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+            start += perDraw
+        }
+    }
+
     /// Draws all `quads` in a single instanced draw call backed by the
     /// current frame's reusable quad buffer.
     ///
@@ -3278,43 +3326,22 @@ final class CoreTextMetalRenderer {
         }
     }
 
-    /// Returns the color for a git/diagnostic gutter sign from the line buffer's theme colors.
+    /// Returns the color for a Git gutter sign from the line buffer's theme colors.
     private func gutterSignColor(_ signType: Wire.GutterSignType, frameState: FrameState) -> SIMD3<Float> {
         switch signType {
         case .gitAdded: return colorFromU24(frameState.gutterColors.gitAddedFg, default: .zero)
         case .gitModified: return colorFromU24(frameState.gutterColors.gitModifiedFg, default: .zero)
         case .gitDeleted: return colorFromU24(frameState.gutterColors.gitDeletedFg, default: .zero)
         case .gitRemoved: return colorFromU24(frameState.gutterColors.gitDeletedFg, default: .zero)
-        case .diagError: return colorFromU24(frameState.gutterColors.errorFg, default: .zero)
-        case .diagWarning: return colorFromU24(frameState.gutterColors.warningFg, default: .zero)
-        case .diagInfo: return colorFromU24(frameState.gutterColors.infoFg, default: .zero)
-        case .diagHint: return colorFromU24(frameState.gutterColors.hintFg, default: .zero)
-        // Advisory amber, derived from this theme's warning + error colors
-        // (mirrors the TUI renderer) so it suits every palette without a
-        // dedicated wire color slot.
-        case .diagAdvisory:
-            return colorFromU24(blendU24(frameState.gutterColors.warningFg, frameState.gutterColors.errorFg), default: .zero)
         case .annotation: return .zero  // Annotation color is per-entry, not from theme
         case .none: return .zero
         }
-    }
-
-    /// Midpoint blend of two 24-bit RGB colors. Matches the BEAM TUI renderer's
-    /// `blend_rgb/2` so advisory amber looks identical across clients.
-    private func blendU24(_ a: UInt32, _ b: UInt32) -> UInt32 {
-        let ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF
-        let br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF
-        return (((ar + br) / 2) << 16) | (((ag + bg) / 2) << 8) | ((ab + bb) / 2)
     }
 
     /// Returns the sign character and fg color (as U24) for a text-rendered gutter sign.
     private func gutterTextSignAndColor(_ signType: Wire.GutterSignType, frameState: FrameState) -> (String, UInt32) {
         switch signType {
         case .gitRemoved: return ("-", frameState.gutterColors.gitDeletedFg)
-        case .diagInfo: return ("I", frameState.gutterColors.infoFg)
-        case .diagHint: return ("H", frameState.gutterColors.hintFg)
-        case .diagAdvisory:
-            return ("?", blendU24(frameState.gutterColors.warningFg, frameState.gutterColors.errorFg))
         default: return ("", 0)
         }
     }
@@ -3448,9 +3475,9 @@ final class CoreTextMetalRenderer {
 
     private nonisolated static func signTextureDemand(_ signType: Wire.GutterSignType) -> Int {
         switch signType {
-        case .gitRemoved, .diagInfo, .diagHint, .diagAdvisory, .annotation:
+        case .gitRemoved, .annotation:
             return 1
-        case .gitAdded, .gitModified, .gitDeleted, .diagError, .diagWarning, .none:
+        case .gitAdded, .gitModified, .gitDeleted, .none:
             return 0
         }
     }

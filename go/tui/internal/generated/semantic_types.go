@@ -340,6 +340,11 @@ type GutterEntry struct {
 	SignText    string
 }
 
+type GutterDiagnosticMark struct {
+	Line     uint32
+	Severity uint8
+}
+
 type GutterAuthoredRegion struct {
 	Role        uint8
 	Unit        uint64
@@ -593,6 +598,7 @@ const (
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11
 	SurfacePlacementSize     = 13
+	GutterDiagnosticMarkSize = 5
 	GutterAuthoredRegionSize = 21
 	ThemeColorSize           = 4
 	CompletionMatchRangeSize = 4
@@ -799,6 +805,11 @@ type GuiGutterAuthorship struct {
 
 type GuiGutterCursorDiagnostic struct {
 	Message string
+}
+
+type GuiGutterDiagnosticOverview struct {
+	Revision uint64
+	Retain   uint8
 }
 
 type GuiWindowViewportDeltaHeader struct {

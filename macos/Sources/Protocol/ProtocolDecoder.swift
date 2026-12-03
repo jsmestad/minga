@@ -2068,6 +2068,9 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var authorshipHeader: (kind: UInt8, base: UInt64, revision: UInt64)?
         var addedRegions: [Wire.AuthoredGutterRegion] = []
         var removedRegions: [Wire.AuthoredGutterRegion] = []
+        var overviewHeader: (revision: UInt64, retain: Bool)?
+        var overviewMarks: [Wire.DiagnosticOverviewMark] = []
+        var sawOverviewMarks = false
 
         for _ in 0..<gutterSectionCount {
             guard data.count >= gutterPos + 3 else { throw ProtocolDecodeError.malformed }
@@ -2152,6 +2155,29 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 else { throw ProtocolDecodeError.malformed }
                 cursorDiagnostic = message
 
+            case 0x0A: // Diagnostic overview: revision(8) + retain(1)
+                guard overviewHeader == nil, gsLen == 9 else { throw ProtocolDecodeError.malformed }
+                let revision = try readU64(data, gsStart)
+                let retainByte = data[gsStart + 8]
+                guard revision != 0, retainByte <= 1 else { throw ProtocolDecodeError.malformed }
+                overviewHeader = (revision, retainByte == 1)
+
+            case 0x0B: // Overview marks: count(2) + (line(4) + severity(1))..., strictly ascending across chunks
+                guard let header = overviewHeader, !header.retain, gsLen >= 2 else { throw ProtocolDecodeError.malformed }
+                let count = Int(try readU16(data, gsStart))
+                guard gsLen == 2 + count * 5 else { throw ProtocolDecodeError.malformed }
+                try FrameDecodeAccounting.reserve(.arrayEntries, count)
+                overviewMarks.reserveCapacity(overviewMarks.count + count)
+                var markPos = gsStart + 2
+                for _ in 0..<count {
+                    let line = try readU32(data, markPos)
+                    guard let severity = GUIDiagnosticSeverity(rawValue: data[markPos + 4]),
+                          overviewMarks.last.map({ $0.line < line }) ?? true else { throw ProtocolDecodeError.malformed }
+                    overviewMarks.append(Wire.DiagnosticOverviewMark(line: line, severity: severity))
+                    markPos += 5
+                }
+                sawOverviewMarks = true
+
             default: break
             }
 
@@ -2193,6 +2219,16 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             }
         }
 
+        var overviewUpdate: Wire.DiagnosticOverviewUpdate?
+        if let overviewHeader {
+            if overviewHeader.retain {
+                overviewUpdate = .retain(revision: overviewHeader.revision)
+            } else {
+                guard sawOverviewMarks else { throw ProtocolDecodeError.malformed }
+                overviewUpdate = .replace(Wire.DiagnosticOverview(revision: overviewHeader.revision, marks: overviewMarks))
+            }
+        }
+
         if cursorDiagnostic != nil {
             guard sawWindow, sawConfig, isActive else { throw ProtocolDecodeError.malformed }
             if let residentIdentity, cursorLine >= residentIdentity.lineCount {
@@ -2205,7 +2241,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
             cursorLine: cursorLine, lineNumberStyle: style, lineNumberWidth: lnWidth,
             signColWidth: signWidth, entryUpdate: entryUpdate, authorshipUpdate: authorship,
-            cursorDiagnostic: cursorDiagnostic
+            cursorDiagnostic: cursorDiagnostic, diagnosticOverviewUpdate: overviewUpdate
         )
         return (.guiGutter(data: windowGutter), gutterPos - offset)
 

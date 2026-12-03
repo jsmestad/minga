@@ -1008,7 +1008,7 @@ Git awareness runs as a lightweight per-buffer process (`Minga.Git.Buffer`) unde
 4. Diffs them in pure Elixir using `Minga.Core.Diff.diff_lines/2`, with direct hunks for empty sides and Myers comparisons otherwise
 5. Produces a hunk list and a sign map (line number → `:added` | `:modified` | `:deleted`)
 
-The sign map feeds the gutter renderer. Each line gets a 2-character sign column showing `▎` for added/modified lines and `▁` for deleted lines. Diagnostic signs (errors, warnings) take priority on the same line.
+The sign map feeds the gutter renderer. Each line gets a 2-character sign column showing `▎` for added/modified lines and `▁` for deleted lines. Diagnostics never take the sign column: they are underlines in the text and, on macOS, marks on the scrollbar, which the gutter command carries as the document's diagnostic overview (`docs/GUI_PROTOCOL.md`, 0x7B).
 
 Git paths resolve filesystem aliases before deriving the repository-relative path, so a symlinked project does not turn a tracked file into an apparent new file. New and removed files bypass Myers entirely: their single addition or deletion hunk takes linear work instead of building a quadratic diff workspace.
 

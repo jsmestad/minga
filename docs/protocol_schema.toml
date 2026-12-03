@@ -115,7 +115,8 @@ version = "2.0.0"
 # protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
 # protocol_version 72 (#4738) retires the tab strip: files open in the focused window, so gui_tab_bar (0x71), its tab_entry structure and the tab actions select_tab (0x01), close_tab (0x02), new_tab (0x08), tab_copy_path (0x3E), tab_reorder (0x48), tab_pin (0x49), tab_unpin (0x4A), tab_move_left (0x4B) and tab_move_right (0x4C) are gone.
 # protocol_version 73 splits the hover footer's Open action into a verb label and its key: gui_hover_action (0x96) appends open_key(string16) after open_label (#4686).
-protocol_version = 73
+# protocol_version 74 (#4700) takes diagnostics out of the gutter: sign types 4 to 7 and 10 are retired, and gui_gutter (0x7B) carries the document's diagnostic overview (sections 0x0A and 0x0B) for the native scrollbar.
+protocol_version = 74
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -2155,6 +2156,13 @@ conditional_tail = { guard = "sign_type == 8", fields = [
 ] }
 
 [[structures]]
+name = "gutter_diagnostic_mark"
+fields = [
+  { name = "line", type = "u32" },
+  { name = "severity", type = "u8" },
+]
+
+[[structures]]
 name = "gutter_authored_region"
 fields = [
   { name = "role", type = "u8" },
@@ -2914,6 +2922,27 @@ name = "cursor_diagnostic"
 fields = [
   { name = "message", type = "string16" },
 ]
+
+# The whole document's diagnostics for the scrollbar overview, keyed by the publication revision.
+# retain = 1 keeps the committed marks of the same window and revision and carries no 0x0B section.
+# retain = 0 replaces them with the marks in the following 0x0B chunks: one per source line, strictly ascending,
+# severity 0 error, 1 warning, 2 info, 3 hint. No 0x0A section means the window has no diagnostics.
+[[sections]]
+opcode = "gui_gutter"
+id = 0x0A
+name = "diagnostic_overview"
+fields = [
+  { name = "revision", type = "u64" },
+  { name = "retain", type = "u8" },
+]
+
+[[sections]]
+opcode = "gui_gutter"
+id = 0x0B
+name = "diagnostic_overview_marks"
+layout = "counted_array"
+count_type = "u16"
+element = "gutter_diagnostic_mark"
 
 # gui_window_viewport_delta (0xA1) sections
 

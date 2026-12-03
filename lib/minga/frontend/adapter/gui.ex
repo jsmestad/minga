@@ -180,11 +180,24 @@ defmodule Minga.Frontend.Adapter.GUI do
     {file_identity_update, caches} =
       Caches.prepare_file_identity(caches, window.window_id, window.file_identity)
 
+    {overview, caches} =
+      Caches.prepare_diagnostic_overview(
+        caches,
+        window.window_id,
+        window.gutter,
+        window.full_refresh
+      )
+
     {retain_gutter?, authored_change, caches} =
       Caches.prepare_gutter(caches, window.window_id, window.gutter, window.full_refresh)
 
     {metadata, metadata_metrics} =
-      WindowEncoder.encode_frame_metadata_with_metrics(window, retain_gutter?, authored_change)
+      WindowEncoder.encode_frame_metadata_with_metrics(
+        window,
+        retain_gutter?,
+        authored_change,
+        overview
+      )
 
     previous_content_fp = Map.get(caches.last_window_content_fps, window.window_id)
     previous_overlay_fp = Map.get(caches.last_window_overlay_fps, window.window_id)

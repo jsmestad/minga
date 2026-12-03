@@ -381,6 +381,17 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gutter_diagnostic_mark(map()) :: iodata()
+  def encode_gutter_diagnostic_mark(model), do: encode_gutter_diagnostic_mark(model, :gutter_diagnostic_mark, [])
+
+  @spec encode_gutter_diagnostic_mark(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gutter_diagnostic_mark(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :line)),
+      (fn value -> validate_uint!(command, [:severity | path], value, 255); <<value::8>> end).(Map.fetch!(model, :severity)),
+    ]
+  end
+
   @spec encode_gutter_authored_region(map()) :: iodata()
   def encode_gutter_authored_region(model), do: encode_gutter_authored_region(model, :gutter_authored_region, [])
 
@@ -1287,6 +1298,27 @@ defmodule Minga.Protocol.Encode do
     [
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:message | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :message)),
     ]
+  end
+
+  @spec encode_gui_gutter_diagnostic_overview(map()) :: iodata()
+  def encode_gui_gutter_diagnostic_overview(model), do: encode_gui_gutter_diagnostic_overview(model, :gui_gutter, [:diagnostic_overview])
+
+  @spec encode_gui_gutter_diagnostic_overview(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_gutter_diagnostic_overview(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:revision | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :revision)),
+      (fn value -> validate_uint!(command, [:retain | path], value, 255); <<value::8>> end).(Map.fetch!(model, :retain)),
+    ]
+  end
+
+  @spec encode_gui_gutter_diagnostic_overview_marks([term()]) :: iodata()
+  def encode_gui_gutter_diagnostic_overview_marks(items) when is_list(items), do: encode_gui_gutter_diagnostic_overview_marks(items, :gui_gutter, [:diagnostic_overview_marks])
+
+  @spec encode_gui_gutter_diagnostic_overview_marks([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_gutter_diagnostic_overview_marks(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 65535)
+    [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_gutter_diagnostic_mark(value, command, [index | path]) end)]
   end
 
   @spec encode_gui_window_viewport_delta_header(map()) :: iodata()

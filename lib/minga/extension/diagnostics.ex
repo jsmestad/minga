@@ -3,15 +3,16 @@ defmodule Minga.Extension.Diagnostics do
   Sanctioned diagnostics surface for extensions.
 
   Lets an extension publish line-level findings (linters, analyzers,
-  advisory agents) through the core diagnostics pipeline (gutter signs,
-  hover, navigation, and the picker) without importing core internals.
+  advisory agents) through the core diagnostics pipeline (underlines, the
+  macOS scrollbar overview, hover, navigation, and the picker) without
+  importing core internals.
 
   Findings are namespaced under the extension's own source (`:"ext:<name>"`),
   so an extension can never publish under or clear another producer's
   diagnostics (LSP, compiler). Severity is clamped to `:hint`: advice must
-  never outrank a compiler error in the gutter. Findings are flagged
-  `advisory: true`, so they render as a distinct, themeable advisory sign
-  (`:diag_advisory`) rather than a normal hint.
+  never outrank a compiler error. Findings are flagged `advisory: true`,
+  which keeps them distinguishable from a language server's own hints; they
+  draw as hint underlines and hint marks on the scrollbar.
 
   `uri` accepts either a `file://` URI or an absolute path.
   """

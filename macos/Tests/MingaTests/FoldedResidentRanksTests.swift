@@ -168,6 +168,20 @@ struct FoldedResidentFixture {
         #expect(local.boundaryBefore == (before > 0 ? 1 : 0))
     }
 
+    @Test("a diagnostic overview mark counts visible ranks, so a line a closed fold hides marks its header")
+    func overviewMarksUseVisibleRanks() throws {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        let geometry = try #require(content.paneGeometry)
+        let surface = PresentedWindowSurface(content: content, gutter: .none, paneGeometry: geometry, indentGuides: nil)
+        let metrics = try #require(EditorScrollTrack.metrics(surface: surface, localTransform: nil, rowPitch: 10))
+        #expect(metrics.coordinate == .residentRow)
+        #expect(metrics.totalRows == 30)
+        let position = { EditorScrollTrack.trackPosition(ofSourceLine: $0, in: content, metrics: metrics) }
+        #expect(position(9) == 9)
+        #expect(position(20) == 10)
+        #expect(position(44) == 24)
+    }
+
     @Test("a top past the last full page may still travel to the last row, never to the last line")
     func pastEndTravelCountsRows() throws {
         // Line 44 is rank 24, past the last full page at rank 20, so the scroll past the end runs to rank 29.

@@ -129,6 +129,10 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_gutter_authorship_added 0x07
   @section_gutter_authorship_removed 0x08
   @section_gutter_cursor_diagnostic 0x09
+  @section_gutter_diagnostic_overview 0x0A
+  @section_gutter_diagnostic_overview_marks 0x0B
+  # A mark is line(4) + severity(1); a chunk holds as many as fit after its u16 count.
+  @overview_marks_per_chunk div(65_535 - 2, 5)
   @authored_regions_per_section div(65_535 - 2, 21)
   @no_fold_range 0xFFFF_FFFF
 
@@ -244,11 +248,26 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     commands
   end
 
-  @doc "Encodes per-frame window metadata with byte metrics."
-  @spec encode_frame_metadata_with_metrics(RenderWindow.t(), boolean(), Authorship.update()) ::
+  @doc """
+  Encodes per-frame window metadata with byte metrics.
+
+  Without an `overview` update the gutter carries its whole diagnostic overview.
+  """
+  @spec encode_frame_metadata_with_metrics(
+          RenderWindow.t(),
+          boolean(),
+          Authorship.update(),
+          overview_update() | nil
+        ) ::
           {[binary()], metrics()}
-  def encode_frame_metadata_with_metrics(%RenderWindow{} = window, retain_gutter?, authorship) do
-    gutter = encode_gutter(window.gutter, retain_gutter?, authorship)
+  def encode_frame_metadata_with_metrics(
+        %RenderWindow{} = window,
+        retain_gutter?,
+        authorship,
+        overview \\ nil
+      ) do
+    overview = overview || overview_snapshot(window.gutter)
+    gutter = encode_gutter(window.gutter, retain_gutter?, authorship, overview)
 
     text_presentation =
       case encode_text_presentation(window) do
@@ -1253,18 +1272,36 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
   # ── Gutter ──────────────────────────────────────────────────────────────
 
-  @doc "Encodes ownership retirement for a previously committed gutter."
+  @typedoc """
+  How a gutter command carries the window's diagnostic overview: not at all (the window has none), as a retained revision the frontend already committed, or whole.
+  """
+  @type overview_update ::
+          :absent
+          | {:retain, pos_integer()}
+          | {:snapshot, pos_integer(), [{non_neg_integer(), :error | :warning | :info | :hint}]}
+
+  @doc "The overview update that sends a gutter's whole overview, with no retained state to rely on."
+  @spec overview_snapshot(Gutter.t() | nil) :: overview_update()
+  def overview_snapshot(%Gutter{diagnostic_overview: {revision, marks}}),
+    do: {:snapshot, revision, marks}
+
+  def overview_snapshot(_gutter), do: :absent
+
+  @doc "Encodes ownership retirement for a previously committed gutter. A retired window shows no overview."
   @spec encode_retired_gutter(Gutter.t()) :: binary()
-  def encode_retired_gutter(%Gutter{} = gutter), do: encode_gutter_binary(gutter, false, :absent)
+  def encode_retired_gutter(%Gutter{} = gutter),
+    do: encode_gutter_binary(gutter, false, :absent, :absent)
 
-  @spec encode_gutter(Gutter.t() | nil, boolean(), Authorship.update()) :: [binary()]
-  defp encode_gutter(nil, _retain?, _authorship), do: []
+  @spec encode_gutter(Gutter.t() | nil, boolean(), Authorship.update(), overview_update()) ::
+          [binary()]
+  defp encode_gutter(nil, _retain?, _authorship, _overview), do: []
 
-  defp encode_gutter(%Gutter{} = gutter, retain?, authorship),
-    do: [encode_gutter_binary(gutter, retain?, authorship)]
+  defp encode_gutter(%Gutter{} = gutter, retain?, authorship, overview),
+    do: [encode_gutter_binary(gutter, retain?, authorship, overview)]
 
-  @spec encode_gutter_binary(Gutter.t(), boolean(), Authorship.update()) :: binary()
-  defp encode_gutter_binary(%Gutter{} = gutter, retain?, authorship) do
+  @spec encode_gutter_binary(Gutter.t(), boolean(), Authorship.update(), overview_update()) ::
+          binary()
+  defp encode_gutter_binary(%Gutter{} = gutter, retain?, authorship, overview) do
     command = :gui_gutter
 
     window_payload =
@@ -1293,7 +1330,9 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         encode_gutter_section(@section_gutter_config, config_payload)
       ] ++
         gutter_entry_sections(gutter.entries, retain?) ++
-        authorship_sections(authorship) ++ gutter_cursor_diagnostic(gutter.cursor_diagnostic)
+        authorship_sections(authorship) ++
+        gutter_cursor_diagnostic(gutter.cursor_diagnostic) ++
+        diagnostic_overview_sections(overview)
 
     command
     |> Writer.new()
@@ -1316,6 +1355,57 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
     [encode_gutter_section(@section_gutter_cursor_diagnostic, payload)]
   end
+
+  @spec diagnostic_overview_sections(overview_update()) :: [binary()]
+  defp diagnostic_overview_sections(:absent), do: []
+
+  defp diagnostic_overview_sections({:retain, revision}),
+    do: [diagnostic_overview_header(revision, true)]
+
+  defp diagnostic_overview_sections({:snapshot, revision, marks}) do
+    chunks =
+      marks
+      |> Enum.chunk_every(@overview_marks_per_chunk)
+      |> Enum.map(fn chunk ->
+        payload =
+          :gui_gutter
+          |> Writer.new()
+          |> Writer.uint16(:overview_mark_count, length(chunk))
+          |> Writer.append(Enum.map(chunk, &encode_overview_mark/1))
+          |> Writer.finish()
+
+        encode_gutter_section(@section_gutter_diagnostic_overview_marks, payload)
+      end)
+
+    [diagnostic_overview_header(revision, false) | chunks]
+  end
+
+  @spec diagnostic_overview_header(pos_integer(), boolean()) :: binary()
+  defp diagnostic_overview_header(revision, retain?) do
+    payload =
+      :gui_gutter
+      |> Writer.new()
+      |> Writer.uint64(:overview_revision, revision)
+      |> Writer.uint8(:overview_retain, if(retain?, do: 1, else: 0))
+      |> Writer.finish()
+
+    encode_gutter_section(@section_gutter_diagnostic_overview, payload)
+  end
+
+  @spec encode_overview_mark({non_neg_integer(), :error | :warning | :info | :hint}) :: binary()
+  defp encode_overview_mark({line, severity}) do
+    :gui_gutter
+    |> Writer.new()
+    |> Writer.uint32(:overview_line, line)
+    |> Writer.uint8(:overview_severity, encode_overview_severity(severity))
+    |> Writer.finish()
+  end
+
+  @spec encode_overview_severity(:error | :warning | :info | :hint) :: 0..3
+  defp encode_overview_severity(:error), do: 0
+  defp encode_overview_severity(:warning), do: 1
+  defp encode_overview_severity(:info), do: 2
+  defp encode_overview_severity(:hint), do: 3
 
   @spec gutter_entry_sections([GutterEntry.t()] | Gutter.ResidentRows.t(), boolean()) :: [
           binary()
@@ -1506,13 +1596,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   defp encode_sign_type(:git_added), do: 1
   defp encode_sign_type(:git_modified), do: 2
   defp encode_sign_type(:git_deleted), do: 3
-  defp encode_sign_type(:diag_error), do: 4
-  defp encode_sign_type(:diag_warning), do: 5
-  defp encode_sign_type(:diag_info), do: 6
-  defp encode_sign_type(:diag_hint), do: 7
   defp encode_sign_type(:annotation), do: 8
   defp encode_sign_type(:git_removed), do: 9
-  defp encode_sign_type(:diag_advisory), do: 10
 
   # ── Cursorline ─────────────────────────────────────────────────────────
 

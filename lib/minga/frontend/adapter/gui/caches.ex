@@ -54,6 +54,7 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
           last_window_gutter_fps: %{non_neg_integer() => term()},
           last_window_gutters: %{non_neg_integer() => Minga.RenderModel.Window.Gutter.t()},
           pending_gutter_ids: MapSet.t(non_neg_integer()),
+          pending_overview_ids: MapSet.t(non_neg_integer()),
           last_window_content_epochs: %{non_neg_integer() => non_neg_integer()},
           last_window_row_keys: %{non_neg_integer() => [{non_neg_integer(), non_neg_integer()}]},
           last_resident_row_keys: %{non_neg_integer() => [{non_neg_integer(), non_neg_integer()}]},
@@ -105,6 +106,7 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
             last_window_gutter_fps: %{},
             last_window_gutters: %{},
             pending_gutter_ids: MapSet.new(),
+            pending_overview_ids: MapSet.new(),
             last_window_row_keys: %{},
             last_window_rows: %{},
             last_resident_row_keys: %{},
@@ -181,6 +183,44 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
            pending_file_identity_ids: MapSet.put(caches.pending_file_identity_ids, id)
        }}
     end
+  end
+
+  @doc """
+  Decides whether a window's diagnostic overview is sent whole or retained.
+
+  The frontend keeps the committed overview per window, so an unchanged publication revision is retained once the frame that sent it has been acknowledged. A full refresh, an unacknowledged snapshot or a different revision sends the whole overview again. Call it before `prepare_gutter/4`, which records the gutter this one compares against.
+  """
+  @spec prepare_diagnostic_overview(
+          t(),
+          non_neg_integer(),
+          Minga.RenderModel.Window.Gutter.t() | nil,
+          boolean()
+        ) :: {Minga.Frontend.Adapter.GUI.WindowEncoder.overview_update(), t()}
+  def prepare_diagnostic_overview(caches, id, gutter, full_refresh?) do
+    current = if gutter, do: gutter.diagnostic_overview
+
+    previous =
+      case Map.get(caches.last_window_gutters, id) do
+        %Gutter{diagnostic_overview: overview} -> overview
+        nil -> nil
+      end
+
+    reusable? = not full_refresh? and not MapSet.member?(caches.pending_overview_ids, id)
+
+    update =
+      case {current, previous} do
+        {nil, _previous} -> :absent
+        {{revision, _marks}, {revision, _}} when reusable? -> {:retain, revision}
+        {{revision, marks}, _previous} -> {:snapshot, revision, marks}
+      end
+
+    pending =
+      case update do
+        {:snapshot, _revision, _marks} -> MapSet.put(caches.pending_overview_ids, id)
+        _ -> MapSet.delete(caches.pending_overview_ids, id)
+      end
+
+    {update, %{caches | pending_overview_ids: pending}}
   end
 
   @doc "Prepares a gutter snapshot or retention instruction against acknowledged content."
@@ -266,7 +306,8 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
       caches
       | pending_window_delta_ids: MapSet.new(),
         pending_file_identity_ids: MapSet.new(),
-        pending_gutter_ids: MapSet.new()
+        pending_gutter_ids: MapSet.new(),
+        pending_overview_ids: MapSet.new()
     }
   end
 end

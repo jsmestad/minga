@@ -1573,6 +1573,8 @@ public struct ResidentRowStore: Sendable {
     }
     /// Whether the store contains no rows.
     public var isEmpty: Bool { count == 0 }
+    /// The tree version that holds these rows. Nodes are immutable, so any row change, including a re-wrap that keeps the row count, builds a new root. Two stores with the same version (compared with `===`) hold the same rows, and a holder keeps the version alive, so a later tree can't reuse its identity.
+    public var version: AnyObject? { storage.root }
     /// Number of sequence leaf chunks.
     public var chunkCount: Int { storage.root?.chunkCount ?? 0 }
     /// Cumulative deterministic store-operation counters.

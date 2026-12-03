@@ -1421,7 +1421,7 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 	return style.Render(fitStyled(content, width)) + mark
 }
 
-// gutterSignColor returns the sign's diagnostic, Git, or annotation color.
+// gutterSignColor returns the sign's Git or annotation color. Diagnostics never take the sign column.
 func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 	switch entry.SignType {
 	case 1: // git_added
@@ -1430,10 +1430,6 @@ func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 		return m.palette().GitModified(), true
 	case 3: // git_deleted
 		return m.palette().GitDeleted(), true
-	case 4: // diag_error
-		return m.palette().Diagnostic(diagnosticSeverityError), true
-	case 5: // diag_warning
-		return m.palette().Diagnostic(1), true
 	case 8: // annotation with custom fg
 		if entry.SignFG != 0 {
 			return lipgloss.Color(fmt.Sprintf("#%06X", entry.SignFG)), true
@@ -1484,12 +1480,6 @@ func (m Model) gutterSign(entry protocol.GutterEntry) string {
 	}
 	if entry.SignType == 9 {
 		return "- "
-	}
-	switch entry.SignType {
-	case 4: // diag_error
-		return "E "
-	case 5: // diag_warning
-		return "W "
 	}
 	if entry.SignType != 0 {
 		return "│ "
