@@ -51,11 +51,13 @@ defmodule Minga.Buffer.FileMutationTest do
           {"one one", [{"one", "ONE"}], {:edit_failed, 1, :ambiguous_match}},
           {"aaa", [{"aa", "b"}], {:edit_failed, 1, :ambiguous_match}},
           {"one two", [{"one", "ONE"}, {"ONE", "new"}], {:edit_failed, 2, :overlapping_edit}},
+          {"one two", [{"one", "two"}, {"two", "x"}], {:edit_failed, 2, :ambiguous_match}},
           {"a b", [{"a", "a"}, {"a", "A"}], {:edit_failed, 2, :overlapping_edit}},
           {"one", [{"", ""}], {:edit_failed, 1, :empty_edit}},
           {"one", [{"", <<255>>}], {:edit_failed, 1, :invalid_text}},
           {"one", [{"", "two"}, {"one\ntwo", "x"}], {:edit_failed, 2, :overlapping_edit}},
           {"one", [{"one", <<255>>}], {:edit_failed, 1, :invalid_text}},
+          {"one", [{"one", 42}], {:edit_failed, 1, :invalid_edit}},
           {"", [{"one", "new"}], {:edit_failed, 1, :not_found}}
         ] do
       assert {:error, ^reason} =
@@ -89,6 +91,24 @@ defmodule Minga.Buffer.FileMutationTest do
                  {:edit, [{"", new}]}
                )
     end
+  end
+
+  test "appends apply in batch order and later edits cannot touch appended bytes" do
+    content = "one\ntwo"
+    revision = FileMutation.revision(content, 0, @identity)
+    edits = [{"one", "ONE"}, {"", "three"}, {"", "four\n"}]
+
+    assert {:ok, "ONE\ntwo\nthree\nfour\n", _splices} =
+             FileMutation.prepare({:ok, content}, 0, @identity, revision, {:edit, edits})
+
+    assert {:error, {:edit_failed, 4, :overlapping_edit}} =
+             FileMutation.prepare(
+               {:ok, content},
+               0,
+               @identity,
+               revision,
+               {:edit, edits ++ [{"three\nfour", "x"}]}
+             )
   end
 
   test "full revision identity and generation reject stale bytes and ranged reads" do

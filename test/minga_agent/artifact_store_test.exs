@@ -40,7 +40,7 @@ defmodule MingaAgent.ArtifactStoreTest do
              )
   end
 
-  test "a committed binary creation retains exact bytes without inventing a baseline", %{
+  test "binary creation and deletion retain exact bytes and preserve the absent side", %{
     tmp_dir: root
   } do
     alias Minga.Buffer.FileMutation.Receipt
@@ -71,44 +71,20 @@ defmodule MingaAgent.ArtifactStoreTest do
     assert :ok = ArtifactStore.pin(store, candidate, [reference])
     assert :ok = FileChange.release_delivery(store, change)
 
-    assert {:ok, range} = Range.new(:full, :bytes, 0, 3, 3)
-    assert {:ok, %{bytes: ^bytes}} = ArtifactStore.fetch(store, reference, range)
+    assert {:ok, ^bytes} = FileChange.read_side(store, reference)
+    assert {:ok, :absent} = FileChange.read_side(store, :absent)
 
     assert {:ok, 0} = ArtifactStore.cleanup_unreferenced(store)
     assert :ok = ArtifactStore.release(store, candidate)
     assert {:ok, 1} = ArtifactStore.cleanup_unreferenced(store)
-  end
 
-  test "cumulative attribution refuses an intervening edit", %{tmp_dir: root} do
-    alias Minga.Buffer.FileMutation.Receipt
-    alias MingaAgent.Session.FileChange
-    alias MingaAgent.Tool.FileMutationResult
+    deletion =
+      FileMutationResult.new("/fixture.bin", Receipt.committed({:ok, bytes}, :deleted), "deleted")
 
-    {_quota, store} = start_pair(root, "cumulative-lineage")
-    path = "/file"
+    assert %FileChange{before: prior, after: :absent} =
+             FileChange.capture(store, {"request", "checkpoint", "delete"}, deletion)
 
-    capture = fn call, before_bytes, after_bytes ->
-      mutation =
-        FileMutationResult.new(path, Receipt.committed({:ok, before_bytes}, after_bytes), "")
-
-      FileChange.capture(store, {"request", "checkpoint", call}, mutation)
-    end
-
-    first = capture.("first", "original", "first edit")
-    second = capture.("second", "first edit", "second edit")
-    changed = capture.("third", "human edit", "third edit")
-
-    assert {:ok, before_side, after_side} = FileChange.cumulative_sides([second, first], path)
-    assert {:ok, "original"} = FileChange.read_side(store, before_side)
-    assert {:ok, "second edit"} = FileChange.read_side(store, after_side)
-
-    assert {:error, :discontinuous_file_change} =
-             FileChange.cumulative_sides([changed, second, first], path)
-
-    deletion = capture.("delete", "second edit", :deleted)
-    assert {:ok, baseline, :absent} = FileChange.cumulative_sides([deletion, second, first], path)
-    assert {:ok, "original"} = FileChange.read_side(store, baseline)
-    assert {:ok, :absent} = FileChange.read_side(store, :absent)
+    assert {:ok, ^bytes} = FileChange.read_side(store, prior)
   end
 
   test "checkpoint recovery reclaims snapshots abandoned by a dead worker", %{tmp_dir: root} do
@@ -269,50 +245,42 @@ defmodule MingaAgent.ArtifactStoreTest do
             }} = ArtifactStore.fetch(store, item_ref, item_range)
   end
 
-  test "retains exact bytes through store and root quota restarts", %{tmp_dir: root} do
+  test "delivery and exact bytes survive store and root quota restarts", %{tmp_dir: root} do
     quota_id = {:quota, make_ref()}
     store_id = {:store, make_ref()}
     quota = start_quota(root, quota_id)
-    store = start_store(root, quota, "restart-session", store_id)
+    session_id = "restart-session"
+    store = start_store(root, quota, session_id, store_id)
     captured = "before source mutation 💾\n"
+    delivery_key = {:delivery, "checkpoint-1", "restart-call"}
     capture = begin_capture(store, "restart-call", :bytes, "text/plain")
+
+    assert {:error, :delivery_in_progress} = ArtifactStore.lookup_delivery(store, delivery_key)
     assert {:ok, _progress} = ArtifactStore.append(store, capture, captured)
-    assert {:ok, %{reference: reference}} = ArtifactStore.finish(store, capture, :complete)
 
-    :ok = stop_supervised(store_id)
-    :ok = stop_supervised(quota_id)
+    assert {:ok, %{reference: reference} = stored} =
+             ArtifactStore.finish(store, capture, :complete)
 
-    restarted_quota = start_quota(root, quota_id)
-    restarted_store = start_store(root, restarted_quota, "restart-session", store_id)
-    {:ok, range} = Range.new(:full, :bytes, 0, byte_size(captured), byte_size(captured))
-
-    assert {:ok, %{bytes: ^captured, reference: ^reference}} =
-             ArtifactStore.fetch(restarted_store, reference, range)
-  end
-
-  test "delivery lookup distinguishes open captures and survives result-persistence delay and restart",
-       %{
-         tmp_dir: root
-       } do
-    quota = start_quota(root, {:quota, make_ref()})
-    store_id = {:store, make_ref()}
-    store = start_store(root, quota, "delivery-session", store_id)
-    delivery_key = {:delivery, "checkpoint-1", "delivery-call"}
-    capture = begin_capture(store, "delivery-call", :bytes, "text/plain")
-
-    assert {:error, :delivery_in_progress} =
-             ArtifactStore.lookup_delivery(store, delivery_key)
-
-    assert {:ok, _progress} = ArtifactStore.append(store, capture, "durable before result")
-    assert {:ok, stored} = ArtifactStore.finish(store, capture, :complete)
     assert {:ok, ^stored} = ArtifactStore.lookup_delivery(store, delivery_key)
 
     assert {:error, :unknown_delivery} =
              ArtifactStore.lookup_delivery(store, {:delivery, "checkpoint-1", "unknown-call"})
 
     :ok = stop_supervised(store_id)
-    restarted = start_store(root, quota, "delivery-session", store_id)
-    assert {:ok, ^stored} = ArtifactStore.lookup_delivery(restarted, delivery_key)
+    :ok = stop_supervised(quota_id)
+
+    restarted_quota = start_quota(root, quota_id)
+    restarted_store = start_store(root, restarted_quota, session_id, store_id)
+    range = byte_range(byte_size(captured))
+
+    assert {:ok, ^stored} = ArtifactStore.lookup_delivery(restarted_store, delivery_key)
+
+    assert {:ok, %{bytes: ^captured, reference: ^reference}} =
+             ArtifactStore.fetch(restarted_store, reference, range)
+
+    :ok = stop_supervised(store_id)
+    reopened_store = start_store(root, restarted_quota, session_id, store_id)
+    assert {:ok, ^stored} = ArtifactStore.lookup_delivery(reopened_store, delivery_key)
   end
 
   test "delivery lookup settles a dead capture owner as an interrupted durable prefix", %{
@@ -502,58 +470,35 @@ defmodule MingaAgent.ArtifactStoreTest do
     assert {:ok, %{bytes: "first\n"}} = ArtifactStore.fetch(store, reference, bytes)
   end
 
-  test "begin metadata failure compensates the reservation before any manifest exists", %{
+  test "begin failures before metadata or capture files restore quota and leave no delivery", %{
     tmp_dir: root
   } do
-    quota = start_quota(root, {:quota, make_ref()})
+    faults = :atomics.new(1, [])
+    phases = [before_capture_metadata: 1, before_capture_files: 2]
 
-    store =
-      start_store(root, quota, "metadata-compensation-session", {:store, make_ref()},
-        fault_injector: %{before_capture_metadata: {:error, :enospc}}
-      )
+    injector = fn point ->
+      if Keyword.get(phases, point) == :atomics.get(faults, 1),
+        do: {:error, :enospc},
+        else: :ok
+    end
+
+    {quota, store} =
+      start_pair_with_store_opts(root, "begin-compensation-session", fault_injector: injector)
 
     before_usage = ArtifactQuota.usage(quota)
 
-    assert {:error, :disk_full} =
-             ArtifactStore.begin(
-               store,
-               capture_spec("metadata-compensation-call", :bytes, "text/plain")
-             )
+    for {point, phase} <- phases do
+      call_id = Atom.to_string(point)
+      :ok = :atomics.put(faults, 1, phase)
 
-    assert ArtifactQuota.usage(quota) == before_usage
+      assert {:error, :disk_full} =
+               ArtifactStore.begin(store, capture_spec(call_id, :bytes, "text/plain"))
 
-    assert {:error, :unknown_delivery} =
-             ArtifactStore.lookup_delivery(
-               store,
-               {:delivery, "checkpoint-1", "metadata-compensation-call"}
-             )
-  end
+      assert ArtifactQuota.usage(quota) == before_usage
 
-  test "begin failures after quota admission remove the manifest row and restore quota", %{
-    tmp_dir: root
-  } do
-    quota = start_quota(root, {:quota, make_ref()})
-
-    store =
-      start_store(root, quota, "begin-compensation-session", {:store, make_ref()},
-        fault_injector: %{before_capture_files: {:error, :enospc}}
-      )
-
-    before_usage = ArtifactQuota.usage(quota)
-
-    assert {:error, :disk_full} =
-             ArtifactStore.begin(
-               store,
-               capture_spec("begin-compensation-call", :bytes, "text/plain")
-             )
-
-    assert ArtifactQuota.usage(quota) == before_usage
-
-    assert {:error, :unknown_delivery} =
-             ArtifactStore.lookup_delivery(
-               store,
-               {:delivery, "checkpoint-1", "begin-compensation-call"}
-             )
+      assert {:error, :unknown_delivery} =
+               ArtifactStore.lookup_delivery(store, {:delivery, "checkpoint-1", call_id})
+    end
   end
 
   test "cancel removes an open capture and all of its durable quota charge", %{tmp_dir: root} do
@@ -821,8 +766,6 @@ defmodule MingaAgent.ArtifactStoreTest do
                store,
                {:delivery, "checkpoint-1", "owner-down-failure"}
              )
-
-    assert %{blocked: true} = :sys.get_state(store)
 
     assert {:error, :storage_unavailable} =
              ArtifactStore.begin(

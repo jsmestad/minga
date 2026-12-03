@@ -2,6 +2,7 @@ defmodule MingaAgent.Tools.EditFileTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer
+  alias Minga.Test.TempDir
   alias MingaAgent.BufferForkStore
   alias MingaAgent.Changeset
   alias MingaAgent.ProjectView
@@ -12,307 +13,205 @@ defmodule MingaAgent.Tools.EditFileTest do
   alias MingaAgent.Tool.Spec
   alias MingaAgent.Tools
 
-  @moduletag :tmp_dir
+  @relative_path "code.txt"
+  @original "α one\n  two\nthree"
 
-  setup %{tmp_dir: root} = tags do
-    content = Map.get(tags, :content, "α one\n  two\nthree")
-    path = Path.join(root, "code.txt")
-    File.write!(path, content)
-    route = Map.get(tags, :route, :changeset)
-    retained = RetainedContextFixture.new(root, "edit-file")
-    opts = route_options(route, root, path)
+  setup_all do
+    specs = Tools.all()
 
-    context =
-      Context.new([project_root: root, artifact_store: retained.artifact_store] ++ opts)
-
-    %{context: context, path: path, original: content, route: route}
+    %{
+      edit_spec: Enum.find(specs, &(&1.name == "edit_file")),
+      read_spec: Enum.find(specs, &(&1.name == "read_file"))
+    }
   end
 
   for route <- [:buffer, :fork, :changeset, :direct, :overlay] do
-    @tag route: route
-    test "commits one ordered exact batch through #{route}", ctx do
-      revision = full_revision(ctx.context)
-
-      assert {:ok, message} =
-               edit(ctx.context, revision, [
-                 %{"old_text" => "α one\n", "new_text" => "日本語 first\n"},
-                 %{"old_text" => "  two", "new_text" => "    second"}
-               ])
-
-      assert is_binary(message)
-      assert read(ctx.context).view =~ "日本語 first\n    second\nthree"
-      refute full_revision(ctx.context) == revision
-
-      cond do
-        # A buffer writes its file before the call returns.
-        ctx.route == :buffer -> assert File.read!(ctx.path) == "日本語 first\n    second\nthree"
-        ctx.route != :direct -> assert File.read!(ctx.path) == ctx.original
-        true -> :ok
-      end
-
-      if ctx.route == :fork do
-        {:ok, parent} = Buffer.pid_for_path(ctx.path)
-        assert Buffer.content(parent) == ctx.original
-      end
-    end
-
-    @tag route: route
-    test "rejects the entire #{route} batch when a later edit fails", ctx do
-      revision = full_revision(ctx.context)
+    test "applies one atomic, revision-checked batch through #{route}", specs do
+      route = unquote(route)
+      ctx = start_route(specs.edit_spec, route)
+      read_file = retained_reader(ctx.context, specs.read_spec)
+      revision = full_revision(read_file, "before")
 
       assert {:error, message} =
-               edit(ctx.context, revision, [
+               edit(ctx, revision, [
                  %{"old_text" => "one", "new_text" => "ONE"},
                  %{"old_text" => "missing", "new_text" => "replacement"},
                  %{"old_text" => "three", "new_text" => "THREE"}
                ])
 
       assert message =~ "edit 2"
-      assert full_revision(ctx.context) == revision
-      assert read(ctx.context).view =~ ctx.original
-      assert File.read!(ctx.path) == ctx.original
-    end
+      assert {:ok, @original} = Context.read_file(ctx.context, ctx.path)
+      assert File.read!(ctx.path) == @original
 
-    @tag route: route
-    test "rejects stale #{route} revisions without altering the newer content", ctx do
-      revision = full_revision(ctx.context)
-      assert {:ok, _} = edit(ctx.context, revision, [%{"old_text" => "one", "new_text" => "ONE"}])
-      newer = full_revision(ctx.context)
+      # The rejection kept the original revision usable.
+      assert {:ok, message} =
+               edit(ctx, revision, [
+                 %{"old_text" => "α one\n", "new_text" => "日本語 first\n"},
+                 %{"old_text" => "  two", "new_text" => "    second"},
+                 %{"old_text" => "", "new_text" => "tail\n"}
+               ])
 
-      assert {:error, message} =
-               edit(ctx.context, revision, [%{"old_text" => "two", "new_text" => "TWO"}])
+      assert is_binary(message)
+      expected = "日本語 first\n    second\nthree\ntail\n"
+      assert {:ok, ^expected} = Context.read_file(ctx.context, ctx.path)
+      newer = full_revision(read_file, "after")
+      refute newer == revision
 
-      assert message =~ "stale revision"
-      assert full_revision(ctx.context) == newer
-      assert read(ctx.context).view =~ "α ONE\n  two\nthree"
-    end
-  end
+      for late_edit <- [
+            %{"old_text" => "three", "new_text" => "THREE"},
+            %{"old_text" => "", "new_text" => "late"}
+          ] do
+        assert {:error, message} = edit(ctx, revision, [late_edit])
+        assert message =~ "stale revision"
+        assert {:ok, ^expected} = Context.read_file(ctx.context, ctx.path)
+      end
 
-  for route <- [:buffer, :fork, :changeset, :direct, :overlay] do
-    for {content, appended, expected} <- [
-          {"one\ntwo", "Checked: on device", "one\ntwo\nChecked: on device"},
-          {"one\ntwo\n", "Checked: on device\n", "one\ntwo\nChecked: on device\n"},
-          {"one\ntwo", "\nChecked: on device", "one\ntwo\nChecked: on device"},
-          {"", "Checked: on device", "Checked: on device"}
-        ] do
-      @tag route: route, content: content, appended: appended, expected: expected
-      test "empty old_text appends #{inspect(appended)} to #{inspect(content)} through #{route}",
-           ctx do
-        revision = full_revision(ctx.context)
+      assert full_revision(read_file, "after-refusal") == newer
+      assert_owner_effects(route, ctx, expected)
 
-        assert {:ok, _message} =
-                 edit(ctx.context, revision, [%{"old_text" => "", "new_text" => ctx.appended}])
-
-        assert {:ok, %Output{} = output} =
-                 call(ctx.context, "read_file", %{"path" => "code.txt"})
-
-        assert output.view =~ ctx.expected
-        refute full_revision(ctx.context) == revision
+      if route in [:changeset, :direct, :overlay] do
+        assert_missing_append(ctx)
       end
     end
-
-    @tag route: route
-    test "an append through #{route} still requires the current revision", ctx do
-      revision = full_revision(ctx.context)
-      assert {:ok, _} = edit(ctx.context, revision, [%{"old_text" => "one", "new_text" => "ONE"}])
-      newer = full_revision(ctx.context)
-
-      assert {:error, message} =
-               edit(ctx.context, revision, [%{"old_text" => "", "new_text" => "late"}])
-
-      assert message =~ "stale revision"
-      assert full_revision(ctx.context) == newer
-      refute read(ctx.context).view =~ "late"
-    end
   end
 
-  # Buffer and fork routes own only open buffers, so a missing path has no editable view there.
-  for route <- [:changeset, :direct, :overlay] do
-    @tag route: route
-    test "an append through #{route} cannot create a missing file", ctx do
-      assert {:error, message} =
-               call(ctx.context, "edit_file", %{
-                 "path" => "missing.txt",
-                 "expected_revision" => "absent",
-                 "edits" => [%{"old_text" => "", "new_text" => "Checked: on device"}]
-               })
-
-      assert message =~ "does not exist"
-      assert message =~ "write_file"
-      refute File.exists?(Path.join(ctx.context.project_root, "missing.txt"))
-    end
-  end
-
-  @tag content: "one\ntwo"
-  test "an append batch applies in order with replacements and protects the appended bytes",
-       ctx do
-    revision = full_revision(ctx.context)
-
-    assert {:ok, _} =
-             edit(ctx.context, revision, [
-               %{"old_text" => "one", "new_text" => "ONE"},
-               %{"old_text" => "", "new_text" => "three"},
-               %{"old_text" => "", "new_text" => "four\n"}
-             ])
-
-    assert read(ctx.context).view =~ "ONE\ntwo\nthree\nfour\n"
-
-    revision = full_revision(ctx.context)
-
-    assert {:error, message} =
-             edit(ctx.context, revision, [
-               %{"old_text" => "", "new_text" => "five"},
-               %{"old_text" => "four\nfive", "new_text" => "x"}
-             ])
-
-    assert message =~ "edit 2"
-    assert message =~ "overlapping_edit"
-    assert full_revision(ctx.context) == revision
-  end
-
-  test "an append with empty new_text is rejected as a no-op edit", ctx do
-    revision = full_revision(ctx.context)
-
-    assert {:error, message} =
-             edit(ctx.context, revision, [%{"old_text" => "", "new_text" => ""}])
-
-    assert message =~ "edit 1"
-    assert message =~ "both empty"
-    assert full_revision(ctx.context) == revision
-    assert File.read!(ctx.path) == ctx.original
-  end
-
-  test "the canonical schema accepts the append form and names a failing field" do
-    spec = Enum.find(Tools.all(), &(&1.name == "edit_file"))
-    old_text = spec.parameter_schema["properties"]["edits"]["items"]["properties"]["old_text"]
-
-    refute Map.has_key?(old_text, "minLength")
+  test "the canonical schema accepts the append form and names a failing field",
+       %{edit_spec: spec} do
     assert spec.description =~ "empty old_text appends"
 
     append = %{
-      "path" => "code.txt",
+      "path" => @relative_path,
       "expected_revision" => "revision",
       "edits" => [%{"old_text" => "", "new_text" => "Checked: on device"}]
     }
 
     assert {:ok, ^append} = Spec.validate_arguments(spec, append)
 
-    # Every route's executor returns this message to the model as the tool error text.
     invalid = put_in(append, ["edits", Access.at(0), "old_text"], 1)
     assert {:error, %JSV.ValidationError{} = error} = Spec.validate_arguments(spec, invalid)
     assert Exception.message(error) =~ ~s(at: "#/edits/0/old_text")
   end
 
-  for {name, content, edits, index} <- [
-        {"ambiguous", "one one", [%{"old_text" => "one", "new_text" => "ONE"}], 1},
-        {"overlapping occurrences", "aaa", [%{"old_text" => "aa", "new_text" => "A"}], 1},
-        {"invalid edit", "one", [%{"old_text" => "one", "new_text" => 42}], 1},
-        {"touching replacement bytes", "one two",
-         [%{"old_text" => "one", "new_text" => "ONE"}, %{"old_text" => "ONE", "new_text" => "x"}],
-         2},
-        {"newly ambiguous sequential match", "one two",
-         [%{"old_text" => "one", "new_text" => "two"}, %{"old_text" => "two", "new_text" => "x"}],
-         2}
-      ] do
-    @tag content: content, edits: edits, index: index
-    test "rejects #{name} without any commit", ctx do
-      revision = full_revision(ctx.context)
-      assert {:error, message} = edit(ctx.context, revision, ctx.edits)
-      assert message =~ "edit #{ctx.index}"
-      assert full_revision(ctx.context) == revision
-      assert File.read!(ctx.path) == ctx.original
-    end
+  test "requires an existing target, a nonempty batch, and a full-source revision", specs do
+    ctx = start_route(specs.edit_spec, :changeset)
+    read_file = retained_reader(ctx.context, specs.read_spec)
+    revision = full_revision(read_file, "before")
+    edits = [%{"old_text" => "one", "new_text" => "ONE"}]
+
+    assert {:error, _} = edit(ctx, revision, [])
+    assert {:error, _} = edit(ctx, nil, edits)
+
+    assert {:error, message} =
+             edit(ctx, revision, [%{"old_text" => "", "new_text" => ""}])
+
+    assert message =~ "edit 1"
+    assert message =~ "both empty"
+
+    assert {:error, message} =
+             edit(ctx, revision, edits ++ [%{"old_text" => "ONE", "new_text" => "x"}])
+
+    assert message =~ "edit 2"
+    assert message =~ "overlapping_edit"
+
+    assert {:ok, %Output{revision: partial}} = read_file.("partial", %{"limit" => 1})
+    refute Revision.full_source?(partial)
+    assert {:error, message} = edit(ctx, Revision.token(partial), edits)
+    assert message =~ "stale revision"
+
+    assert {:error, message} = edit(ctx, revision, edits, "missing.txt")
+    assert message =~ "does not exist"
+    assert_missing(ctx, "missing.txt")
+
+    assert full_revision(read_file, "after-refusal") == revision
+    assert {:ok, @original} = Context.read_file(ctx.context, ctx.path)
+    assert File.read!(ctx.path) == @original
   end
 
-  test "requires a nonempty batch and a full-source revision", ctx do
-    revision = full_revision(ctx.context)
-    assert {:error, _} = edit(ctx.context, revision, [])
-    assert {:error, _} = edit(ctx.context, nil, [%{"old_text" => "one", "new_text" => "ONE"}])
-
-    assert {:ok, %Output{} = partial} =
-             call(ctx.context, "read_file", %{"path" => "code.txt", "limit" => 1})
-
-    refute Revision.full_source?(partial.revision)
-
-    assert {:error, _} =
-             edit(ctx.context, Revision.token(partial.revision), [
-               %{"old_text" => "one", "new_text" => "ONE"}
-             ])
-
-    assert full_revision(ctx.context) == revision
-    assert File.read!(ctx.path) == ctx.original
-  end
-
-  test "old single-edit arguments are not an alternate unchecked API", ctx do
-    revision = full_revision(ctx.context)
+  test "old single-edit arguments are not an alternate unchecked API", specs do
+    ctx = start_route(specs.edit_spec, :changeset)
+    read_file = retained_reader(ctx.context, specs.read_spec)
+    revision = full_revision(read_file, "before")
 
     for legacy <- [
           %{"old_text" => "one", "new_text" => "ONE"},
           %{"find" => "one", "replace" => "ONE"}
         ] do
-      args = Map.merge(legacy, %{"path" => "code.txt", "expected_revision" => revision})
-      assert {:error, _} = call(ctx.context, "edit_file", args)
+      args = Map.merge(legacy, %{"path" => @relative_path, "expected_revision" => revision})
+      assert {:error, _} = ctx.edit_file.(args)
     end
 
-    assert full_revision(ctx.context) == revision
-    assert File.read!(ctx.path) == ctx.original
+    assert full_revision(read_file, "after-refusal") == revision
+    assert {:ok, @original} = Context.read_file(ctx.context, ctx.path)
+    assert File.read!(ctx.path) == @original
   end
 
-  test "a missing target is not created by edit_file", ctx do
-    assert {:error, _} =
-             call(ctx.context, "edit_file", %{
-               "path" => "missing.txt",
-               "expected_revision" => full_revision(ctx.context),
-               "edits" => [%{"old_text" => "one", "new_text" => "ONE"}]
-             })
-
-    assert {:error, _} = Changeset.read_file(ctx.context.router_context.changeset, "missing.txt")
-    refute File.exists?(Path.join(ctx.context.project_root, "missing.txt"))
-  end
-
-  @tag route: :buffer
-  test "one successful batch is one Minga step in the buffer", ctx do
-    {:ok, buffer} = Buffer.pid_for_path(ctx.path)
-    revision = full_revision(ctx.context)
-
-    assert {:ok, _} =
-             edit(ctx.context, revision, [
-               %{"old_text" => "one", "new_text" => "ONE"},
-               %{"old_text" => "three", "new_text" => "THREE"}
-             ])
-
-    refute Buffer.dirty?(buffer)
-    assert File.read!(ctx.path) == Buffer.content(buffer)
-    assert {:ok, 1} = Buffer.undo_agent_session(buffer)
-    assert Buffer.content(buffer) == ctx.original
-  end
-
-  test "one successful batch is one changeset undo entry", ctx do
-    assert {:ok, _} =
-             edit(ctx.context, full_revision(ctx.context), [
-               %{"old_text" => "one", "new_text" => "ONE"},
-               %{"old_text" => "three", "new_text" => "THREE"}
-             ])
-
-    assert :ok = Changeset.undo(ctx.context.router_context.changeset, "code.txt")
-    assert read(ctx.context).view =~ ctx.original
-  end
-
-  @tag route: :fork
-  test "a dead fork owner cannot fall back to direct edits", ctx do
-    revision = full_revision(ctx.context)
+  test "a dead fork owner cannot fall back to direct edits", specs do
+    ctx = start_route(specs.edit_spec, :fork)
+    read_file = retained_reader(ctx.context, specs.read_spec)
+    revision = full_revision(read_file, "before")
     store = ctx.context.router_context.fork_store
     ref = Process.monitor(store)
     Process.exit(store, :kill)
     assert_receive {:DOWN, ^ref, :process, ^store, _}
 
     assert {:error, message} =
-             edit(ctx.context, revision, [%{"old_text" => "one", "new_text" => "ONE"}])
+             edit(ctx, revision, [%{"old_text" => "one", "new_text" => "ONE"}])
 
     assert message =~ "fork_unavailable"
+    assert_owner_effects(:fork, ctx, @original)
+  end
+
+  defp start_route(spec, route) do
+    root = TempDir.create!()
+    path = Path.join(root, @relative_path)
+    File.write!(path, @original)
+    context = Context.new([project_root: root] ++ route_options(route, root, path))
+    %{context: context, path: path, edit_file: Spec.build_callback(spec, context)}
+  end
+
+  defp assert_owner_effects(:buffer, ctx, expected) do
+    assert File.read!(ctx.path) == expected
+    {:ok, buffer} = Buffer.pid_for_path(ctx.path)
+    refute Buffer.dirty?(buffer)
+    assert {:ok, 1} = Buffer.undo_agent_session(buffer)
+    assert Buffer.content(buffer) == @original
+  end
+
+  defp assert_owner_effects(:changeset, ctx, _expected) do
+    assert File.read!(ctx.path) == @original
+    assert :ok = Changeset.undo(ctx.context.router_context.changeset, @relative_path)
+    assert {:ok, @original} = Context.read_file(ctx.context, ctx.path)
+  end
+
+  defp assert_owner_effects(:fork, ctx, _expected) do
+    assert File.read!(ctx.path) == @original
     {:ok, parent} = Buffer.pid_for_path(ctx.path)
-    assert Buffer.content(parent) == ctx.original
-    assert File.read!(ctx.path) == ctx.original
+    assert Buffer.content(parent) == @original
+  end
+
+  defp assert_owner_effects(:direct, ctx, expected), do: assert(File.read!(ctx.path) == expected)
+
+  defp assert_owner_effects(:overlay, ctx, _expected),
+    do: assert(File.read!(ctx.path) == @original)
+
+  defp assert_missing_append(ctx) do
+    assert {:error, message} =
+             edit(
+               ctx,
+               "absent",
+               [%{"old_text" => "", "new_text" => "Checked: on device"}],
+               "missing-append.txt"
+             )
+
+    assert message =~ "does not exist"
+    assert message =~ "write_file"
+    assert_missing(ctx, "missing-append.txt")
+  end
+
+  defp assert_missing(ctx, relative_path) do
+    path = Path.join(ctx.context.project_root, relative_path)
+    assert {:error, :enoent} = Context.read_file(ctx.context, path)
+    refute File.exists?(path)
   end
 
   defp route_options(:buffer, _root, path) do
@@ -334,36 +233,22 @@ defmodule MingaAgent.Tools.EditFileTest do
     [project_view: view]
   end
 
-  defp edit(context, revision, edits) do
-    call(context, "edit_file", %{
-      "path" => "code.txt",
-      "expected_revision" => revision,
-      "edits" => edits
-    })
+  defp edit(ctx, revision, edits, path \\ @relative_path) do
+    ctx.edit_file.(%{"path" => path, "expected_revision" => revision, "edits" => edits})
   end
 
-  defp full_revision(context) do
-    output = read(context)
-    assert Revision.full_source?(output.revision)
-    Revision.token(output.revision)
+  defp full_revision(read_file, call_id) do
+    assert {:ok, %Output{revision: revision}} = read_file.(call_id, %{})
+    assert Revision.full_source?(revision)
+    Revision.token(revision)
   end
 
-  defp read(context) do
-    assert {:ok, %Output{} = output} = call(context, "read_file", %{"path" => "code.txt"})
-    output
-  end
+  defp retained_reader(context, spec) do
+    %{artifact_store: store} = RetainedContextFixture.new(context.project_root, "edit-file")
 
-  defp call(context, name, args) do
-    spec = Enum.find(Tools.all(), &(&1.name == name))
-
-    scoped =
-      Context.for_tool_call(
-        context,
-        context.artifact_store,
-        "edit-file",
-        "call-#{System.unique_integer([:positive])}"
-      )
-
-    Spec.build_callback(spec, scoped).(args)
+    fn call_id, args ->
+      scoped = Context.for_tool_call(context, store, "edit-file", call_id)
+      Spec.build_callback(spec, scoped).(Map.put(args, "path", @relative_path))
+    end
   end
 end

@@ -457,6 +457,22 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
                  "#{mode} draft"
       end
     end
+
+    test "Ctrl+C and Escape leave Replace mode without unfocusing the composer", %{state: state} do
+      state = state |> focus_prompt("xyz") |> walk_keys([{?0, 0}, {?R, 0}, {?a, 0}, {?b, 0}])
+      assert Minga.Editing.mode(state) == :replace
+      assert PromptBuffer.prompt_text(state.workspace.agent_ui) == "abz"
+
+      {:handled, normal} = walk_surface_handlers(state, ?c, 0x02)
+      assert Minga.Editing.mode(normal) == :normal
+      assert normal.workspace.agent_ui.panel.input_focused
+      assert PromptBuffer.prompt_text(normal.workspace.agent_ui) == "abz"
+
+      escaped = walk_keys(normal, [{?R, 0}, {?c, 0}, {27, 0}])
+      assert Minga.Editing.mode(escaped) == :normal
+      assert escaped.workspace.agent_ui.panel.input_focused
+      assert PromptBuffer.prompt_text(escaped.workspace.agent_ui) == "abc"
+    end
   end
 
   describe "agent scope — insert mode" do
