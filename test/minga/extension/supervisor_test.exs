@@ -654,7 +654,7 @@ defmodule Minga.Extension.SupervisorTest do
       {:ok, current_entry} = ExtRegistry.get(ctx.registry, :stale_stop)
       assert current_entry.status == :stopped
       assert current_entry.pid == nil
-      assert_receive {:DOWN, ^monitor, :process, ^replacement_pid, _reason}
+      assert_receive {:DOWN, ^monitor, :process, ^replacement_pid, :shutdown}
     end
 
     test "stops a running extension while retaining its admitted module", ctx do
@@ -685,7 +685,7 @@ defmodule Minga.Extension.SupervisorTest do
       {:ok, running_entry} = ExtRegistry.get(ctx.registry, :stop_me)
       :ok = ExtSupervisor.stop_extension(ctx.supervisor, ctx.registry, :stop_me, running_entry)
 
-      assert_receive {:DOWN, ^monitor, :process, ^pid, _reason}
+      assert_receive {:DOWN, ^monitor, :process, ^pid, :shutdown}
 
       {:ok, stopped} = ExtRegistry.get(ctx.registry, :stop_me)
       assert stopped.status == :stopped
