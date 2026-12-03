@@ -160,6 +160,10 @@ func (f *frontend) accept(commands []protocol.Command) {
 				f.handleResult(f.frames.Reject(candidate, frame.Rejection{Reason: protocol.RejectDecodeFailure, Description: err.Error()}))
 				continue
 			}
+			if next.chrome[generated.OPGuiFocusOwner].FocusOwner != f.owner() {
+				// Unbind the old IM before publishing or removing its client widget.
+				f.input.detach()
+			}
 			f.scene = next
 			f.publishScene(candidate)
 			f.send(f.frames.Commit(candidate))
@@ -233,9 +237,11 @@ func (f *frontend) prepareScene(candidate *frame.Candidate) (scene, error) {
 			switch chrome.Opcode {
 			case generated.OPGuiTheme, generated.OPGuiFocusOwner, generated.OPGuiStatusBar,
 				generated.OPGuiMinibuffer, generated.OPGuiWhichKey, generated.OPGuiPicker,
-				generated.OPGuiPickerSelection, generated.OPGuiPickerPreview, generated.OPGuiEmptyState,
+				generated.OPGuiPickerPreview, generated.OPGuiEmptyState,
 				generated.OPGuiSurfaceLayout, generated.OPGuiSplitSeparators, generated.OPGuiOutputDrawer:
 				next.chrome[chrome.Opcode] = chrome
+			case generated.OPGuiPickerSelection:
+				applyPickerSelection(next.chrome, chrome.PickerSelection)
 			}
 		}
 	}
@@ -328,12 +334,15 @@ func (f *frontend) applyFocus() {
 	}
 	owner := f.owner()
 	target := focusable(f.backdrop)
-	if owner.Responder == 1 && f.chromeView.pickerQuery != nil {
+	if owner.Responder == pickerQueryResponder {
+		if f.chromeView.pickerQuery == nil {
+			return
+		}
 		target = f.chromeView.pickerQuery
 	} else if pane := f.panes[uint16(owner.WindowID)]; pane != nil {
 		target = pane.view
 	}
-	f.input.focus(target)
+	f.focusInput(target)
 }
 
 func gridBounds(rect protocol.Rect, width, height int) (x, y, w, h int) {

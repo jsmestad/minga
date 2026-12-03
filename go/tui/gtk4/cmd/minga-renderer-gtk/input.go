@@ -17,17 +17,33 @@ type inputState struct {
 	widget        focusable
 	sequence      uint32
 	composing     bool
-	resetting     bool
 	preedit       string
 	owner         generated.GuiFocusOwnerFields
 	preeditSerial uint64
+	binding       uint64
 }
 
-func (i *inputState) focus(target focusable) {
+func (i *inputState) detach() {
+	im := i.im
+	if im == nil {
+		return
+	}
+	// Invalidate callbacks before Reset or FocusOut. The next binding uses a fresh context.
+	i.binding++
+	i.im, i.widget = nil, nil
+	i.preedit, i.composing = "", false
+	im.Reset()
+	im.FocusOut()
+	im.SetClientWidget(nil)
+}
+
+func (f *frontend) focusInput(target focusable) {
+	i := &f.input
 	if i.widget != target {
-		i.im.FocusOut()
+		i.detach()
+		i.widget, i.owner = target, f.owner()
+		i.im = f.newInputMethod()
 		i.im.SetClientWidget(target)
-		i.widget = target
 		i.im.FocusIn()
 	}
 	target.GrabFocus()
@@ -41,33 +57,43 @@ func (i *inputState) nextSequence() uint32 {
 	return i.sequence
 }
 
-func (f *frontend) installInput() {
+func (f *frontend) newInputMethod() *gtk.IMMulticontext {
 	i := &f.input
-	i.im = gtk.NewIMMulticontext()
-	i.im.SetUsePreedit(true)
-	i.im.ConnectPreeditStart(func() {
-		i.preeditSerial++
-		i.composing = true
-		i.owner = f.owner()
+	im := gtk.NewIMMulticontext()
+	im.SetUsePreedit(true)
+	binding := i.binding
+	current := func() bool {
+		return i.binding == binding && i.owner == f.owner()
+	}
+	im.ConnectPreeditStart(func() {
+		if current() {
+			i.preeditSerial++
+			i.composing = true
+		}
 	})
-	i.im.ConnectPreeditChanged(func() {
-		i.preedit, _, _ = i.im.PreeditString()
-		f.queueFocusedPane()
+	im.ConnectPreeditChanged(func() {
+		if current() {
+			i.preedit, _, _ = i.im.PreeditString()
+			f.queueFocusedPane()
+		}
 	})
-	i.im.ConnectPreeditEnd(func() {
-		// GTK IM modules may emit commit after preedit-end in the same event. Keep the captured owner until that event unwinds.
+	im.ConnectPreeditEnd(func() {
+		if !current() {
+			return
+		}
+		// GTK IM modules may emit commit after preedit-end in the same event.
 		i.preedit = ""
 		serial := i.preeditSerial
 		glib.IdleAdd(func() {
-			if i.preeditSerial == serial {
+			if current() && i.preeditSerial == serial {
 				i.composing = false
 				f.applyFocus()
 			}
 		})
 		f.queueFocusedPane()
 	})
-	i.im.ConnectCommit(func(text string) {
-		if i.resetting || text == "" || i.composing && i.owner != f.owner() {
+	im.ConnectCommit(func(text string) {
+		if !current() || text == "" {
 			return
 		}
 		if r, n := utf8.DecodeRuneInString(text); n == len(text) && !i.composing {
@@ -76,6 +102,11 @@ func (f *frontend) installInput() {
 			f.send(protocol.EncodePaste(text))
 		}
 	})
+	return im
+}
+
+func (f *frontend) installInput() {
+	i := &f.input
 	keys := gtk.NewEventControllerKey()
 	keys.SetPropagationPhase(gtk.PhaseCapture)
 	keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
@@ -98,10 +129,7 @@ func (f *frontend) installInput() {
 		}
 		plain := mods&(protocol.ModCtrl|protocol.ModAlt|protocol.ModSuper) == 0
 		if keyval == gdk.KEY_Escape && i.composing {
-			i.resetting = true
-			i.im.Reset()
-			i.resetting = false
-			i.preedit, i.composing = "", false
+			i.detach()
 			f.queueFocusedPane()
 			f.applyFocus()
 			return true
@@ -113,7 +141,7 @@ func (f *frontend) installInput() {
 		unicodeChord := mods == protocol.ModCtrl|protocol.ModShift && (keyval == gdk.KEY_u || keyval == gdk.KEY_U)
 		// Committed modal keys are not text. A running preedit can still consume Return to finish composition.
 		textKey := plain && keyval != gdk.KEY_Escape && keyval != gdk.KEY_Return && keyval != gdk.KEY_KP_Enter
-		if (i.composing || f.acceptsText() && (textKey || unicodeChord)) && filterInputMethod(i.im, keys) {
+		if i.im != nil && (i.composing || f.acceptsText() && (textKey || unicodeChord)) && filterInputMethod(i.im, keys) {
 			return true
 		}
 		r, mods := keyCode(keyval, mods)
@@ -133,8 +161,11 @@ func (f *frontend) installInput() {
 
 func (f *frontend) acceptsText() bool {
 	owner := f.owner()
+	if owner.Surface == pickerFocusSurface {
+		return owner.Responder == pickerQueryResponder
+	}
 	if owner.Responder != 0 {
-		return owner.Responder == 1 || owner.Responder == 2 || owner.Responder == 3
+		return owner.Responder == pickerQueryResponder || owner.Responder == 2 || owner.Responder == 3
 	}
 	mini := f.scene.chrome[generated.OPGuiMinibuffer].Mini
 	mode := f.scene.chrome[generated.OPGuiStatusBar].Status.Mode
@@ -155,6 +186,10 @@ func (f *frontend) clipboardPaste() {
 func (f *frontend) queueFocusedPane() {
 	if pane := f.panes[uint16(f.owner().WindowID)]; pane != nil {
 		pane.view.QueueDraw()
+	}
+	if f.owner().Responder == pickerQueryResponder {
+		f.updatePickerQuery()
+		return
 	}
 	if f.chromeView.preedit != nil {
 		f.chromeView.preedit.SetLabel(f.input.preedit)

@@ -12,12 +12,15 @@ import (
 )
 
 const (
-	chromeInset      = 8
-	chromeGap        = 6
-	modelineHeight   = 28
-	minibufferHeight = 34
-	listingRowHeight = 28
-	pickerTopHeight  = 52
+	chromeInset          = 8
+	chromeGap            = 6
+	modelineHeight       = 28
+	minibufferHeight     = 34
+	listingRowHeight     = 28
+	maxPickerRows        = 14
+	pickerSurfaceID      = 14
+	pickerFocusSurface   = 8
+	pickerQueryResponder = 1
 )
 
 type focusable interface {
@@ -27,7 +30,9 @@ type focusable interface {
 
 type chromeView struct {
 	widgets                            []gtk.Widgetter
-	pickerQuery                        *gtk.Label
+	pickerPanel, pickerRows            *gtk.Box
+	pickerHeading, pickerQuery         *gtk.Label
+	pickerDetail                       *gtk.Label
 	preedit                            *gtk.Label
 	fit                                protocol.PickerFit
 	previous                           map[byte]protocol.ChromePayload
@@ -71,8 +76,12 @@ func (f *frontend) publishChrome() {
 	if picker := f.scene.chrome[generated.OPGuiPicker].Picker; picker.Visible {
 		f.showPicker(picker)
 	} else {
+		if ui.pickerPanel != nil {
+			f.overlays.Remove(ui.pickerPanel)
+			ui.pickerPanel, ui.pickerRows = nil, nil
+			ui.pickerHeading, ui.pickerQuery, ui.pickerDetail = nil, nil, nil
+		}
 		ui.fit = protocol.PickerFit{}
-		ui.pickerQuery = nil
 	}
 }
 
@@ -208,7 +217,7 @@ func (f *frontend) showMinibuffer(mini protocol.Minibuffer) {
 	text.SetHExpand(true)
 	text.SetMarginStart(chromeInset)
 	bar.Append(text)
-	if f.chromeView.preedit == nil {
+	if f.owner().Responder != pickerQueryResponder {
 		f.chromeView.preedit = label(f.input.preedit)
 		bar.Append(f.chromeView.preedit)
 	}
@@ -287,76 +296,220 @@ func (f *frontend) showWhichKey(which protocol.WhichKey) {
 	f.place(body, 0, max(0, f.height-f.nativeFooterHeight()-height), f.width, height)
 }
 
-func (f *frontend) showPicker(picker protocol.Picker) {
+// Fold narrow updates into the current full payload in wire order. A later full
+// payload installs its own Selected index, even for the same activation generation.
+func applyPickerSelection(chrome map[byte]protocol.ChromePayload, selection protocol.PickerSelection) {
+	payload := chrome[generated.OPGuiPicker]
+	picker := &payload.Picker
+	if !picker.Visible || picker.Generation != selection.Generation || selection.SelectedID == 0 {
+		return
+	}
+	for index, item := range picker.Items {
+		if item.ActivationID == selection.SelectedID {
+			picker.Selected = uint16(index)
+			chrome[generated.OPGuiPicker] = payload
+			return
+		}
+	}
+}
+
+func (f *frontend) mountPicker() {
 	ui := &f.chromeView
-	width := min(680, f.width)
-	rows := max(1, min(14, (f.height-f.nativeFooterHeight()-pickerTopHeight)/(2*listingRowHeight)))
-	fit := protocol.PickerFit{Generation: picker.Generation, Rows: uint16(rows)}
-	if fit != ui.fit && f.send(protocol.EncodeGUIPickerFit(fit)) {
-		ui.fit = fit
+	ui.pickerPanel = gtk.NewBox(gtk.OrientationVertical, 0)
+	ui.pickerPanel.AddCSSClass("minga-popover")
+	ui.pickerPanel.SetOverflow(gtk.OverflowHidden)
+	ui.pickerHeading, ui.pickerQuery, ui.pickerDetail = label(""), label(""), label("")
+	ui.pickerHeading.AddCSSClass("heading")
+	// Query and IM preedit are presentation only. Edits go to the BEAM.
+	ui.pickerQuery.SetFocusable(true)
+	for _, line := range []*gtk.Label{ui.pickerHeading, ui.pickerQuery, ui.pickerDetail} {
+		line.SetMarginStart(chromeInset)
+		ui.pickerPanel.Append(line)
 	}
-	panel := gtk.NewBox(gtk.OrientationVertical, 0)
-	panel.AddCSSClass("minga-popover")
-	heading := label(picker.Title)
-	heading.AddCSSClass("heading")
-	heading.SetMarginStart(chromeInset)
-	panel.Append(heading)
-	// Query and IM preedit are presentation only; the key controller routes edits to the BEAM.
-	query := label(picker.ModePrefix + picker.Query)
-	query.SetFocusable(true)
-	query.SetMarginStart(chromeInset)
-	panel.Append(query)
-	ui.pickerQuery = query
-	if ui.preedit == nil {
-		ui.preedit = label(f.input.preedit)
-		panel.Append(ui.preedit)
+	ui.pickerRows = gtk.NewBox(gtk.OrientationVertical, 0)
+	ui.pickerPanel.Append(ui.pickerRows)
+	wheel := gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical | gtk.EventControllerScrollDiscrete)
+	wheel.ConnectScroll(func(_, dy float64) bool {
+		f.scrollPicker(int(dy))
+		return true
+	})
+	ui.pickerPanel.AddController(wheel)
+	f.overlays.Put(ui.pickerPanel, 0, 0)
+}
+
+func (f *frontend) scrollPicker(steps int) {
+	owner := f.owner()
+	picker := f.scene.chrome[generated.OPGuiPicker].Picker
+	rect, placed := f.placement(pickerSurfaceID)
+	if !placed || !picker.Visible || owner.Surface != pickerFocusSurface || owner.Generation != picker.Generation {
+		return
 	}
-	selectedID := picker.SelectedID
-	if side := f.scene.chrome[generated.OPGuiPickerSelection].PickerSelection; side.Generation == picker.Generation && side.SelectedID != 0 {
-		selectedID = side.SelectedID
+	// Both the wire picker rectangle and its backdrop route wheel presses to the picker.
+	button := byte(0x41)
+	if steps < 0 {
+		button, steps = 0x40, -steps
 	}
-	lastGroup, lastSubgroup := "", ""
-	shown := 0
-	for _, item := range picker.Items {
-		if shown >= rows {
+	for range steps {
+		if !f.send(protocol.EncodeMouseEvent(int16(rect.Row), int16(rect.Col), button, 0, protocol.MousePress, 1)) {
 			break
 		}
-		if item.Group != "" && item.Group != lastGroup {
-			group := label(item.Group)
-			group.AddCSSClass("heading")
-			panel.Append(group)
+	}
+}
+
+func (f *frontend) updatePickerQuery() {
+	if query := f.chromeView.pickerQuery; query != nil {
+		picker := f.scene.chrome[generated.OPGuiPicker].Picker
+		text := picker.ModePrefix + picker.Query
+		if owner := f.owner(); owner.Responder == pickerQueryResponder && f.input.owner == owner {
+			text += f.input.preedit
 		}
-		if item.Subgroup != "" && item.Subgroup != lastSubgroup {
-			group := label(item.Subgroup)
-			group.AddCSSClass("muted")
-			panel.Append(group)
+		query.SetLabel(text)
+	}
+}
+
+func (f *frontend) showPicker(picker protocol.Picker) {
+	ui := &f.chromeView
+	if ui.pickerPanel == nil {
+		f.mountPicker()
+	} else {
+		// Keep the focused query and its parent mounted, but put the picker above rebuilt chrome.
+		ui.pickerPanel.InsertBefore(f.overlays, nil)
+	}
+	ui.pickerHeading.SetLabel(picker.Title)
+	ui.pickerHeading.SetVisible(true)
+	f.updatePickerQuery()
+	detail := picker.LoadError
+	if picker.Empty != nil {
+		detail = controlText(picker.Empty.Title, picker.Empty.Why)
+	}
+	ui.pickerDetail.SetLabel(detail)
+	ui.pickerDetail.SetVisible(detail != "")
+	_, headingHeight, _, _ := ui.pickerHeading.Measure(gtk.OrientationVertical, -1)
+	_, queryHeight, _, _ := ui.pickerQuery.Measure(gtk.OrientationVertical, -1)
+	_, detailHeight, _, _ := ui.pickerDetail.Measure(gtk.OrientationVertical, -1)
+	rowHeight := max(listingRowHeight, headingHeight, queryHeight, detailHeight)
+	topHeight := headingHeight + queryHeight + detailHeight
+	bottom := max(0, f.height-f.nativeFooterHeight())
+	// On short windows make room for a result before optional header lines.
+	if len(picker.Items) != 0 && bottom < topHeight+rowHeight {
+		ui.pickerDetail.SetVisible(false)
+		topHeight -= detailHeight
+		if bottom < topHeight+rowHeight {
+			ui.pickerHeading.SetVisible(false)
+			topHeight -= headingHeight
 		}
-		lastGroup, lastSubgroup = item.Group, item.Subgroup
-		button := actionButton(controlText(item.Label, item.Description, item.Status), item.Annotation, func() {
+	}
+	budget := min(maxPickerRows, max(0, bottom-topHeight)/rowHeight)
+	selected := min(int(picker.Selected), len(picker.Items)-1)
+	start, end, rows, headers := pickerWindow(picker.Items, selected, budget)
+	generation, revision := picker.Generation, picker.ListRevision
+	for child := ui.pickerRows.FirstChild(); child != nil; child = ui.pickerRows.FirstChild() {
+		ui.pickerRows.Remove(child)
+	}
+	for index := start; index < end; index++ {
+		item := picker.Items[index]
+		id := item.ActivationID
+		if headers {
+			group, subgroup := pickerHeaders(picker.Items, index, start)
+			appendPickerHeader(ui.pickerRows, group, "heading", rowHeight, chromeInset)
+			appendPickerHeader(ui.pickerRows, subgroup, "muted", rowHeight, chromeInset*2)
+		}
+		button := gtk.NewButton()
+		button.SetChild(label(controlText(item.Label, item.Description, item.Status)))
+		button.SetFocusOnClick(false)
+		button.SetTooltipText(item.Annotation)
+		button.ConnectClicked(func() {
 			now := f.scene.chrome[generated.OPGuiPicker].Picker
-			if now.Visible && picker.Generation == now.Generation && picker.ListRevision == now.ListRevision {
-				f.send(protocol.EncodeGUISemanticItemActivate(2, 1, picker.Generation, pickerID(item.ActivationID)))
+			if now.Visible && now.Generation == generation && now.ListRevision == revision {
+				f.send(protocol.EncodeGUISemanticItemActivate(2, 1, generation, pickerID(id)))
 			}
 		})
-		button.SetSizeRequest(-1, listingRowHeight)
-		if item.ActivationID == selectedID {
+		button.SetSizeRequest(-1, rowHeight)
+		if index == selected {
 			button.AddCSSClass("selected")
 		}
-		panel.Append(button)
-		shown++
+		ui.pickerRows.Append(button)
 	}
-	if shown == 0 && picker.LoadError != "" {
-		panel.Append(label(picker.LoadError))
-	}
-	if picker.Empty != nil {
-		panel.Append(label(controlText(picker.Empty.Title, picker.Empty.Why)))
-	}
-	height := pickerTopHeight + shown*listingRowHeight
-	y := max(0, f.height-f.nativeFooterHeight()-height)
-	if placed, ok := f.placement(14); ok {
+	width, height := min(680, f.width), topHeight+rows*rowHeight
+	y := bottom - height
+	if placed, ok := f.placement(pickerSurfaceID); ok {
 		y = int(placed.Row) * f.rowHeight
 	}
-	f.place(panel, (f.width-width)/2, y, width, height)
+	ui.pickerPanel.SetSizeRequest(max(width, 1), max(height, 1))
+	f.overlays.Move(ui.pickerPanel, float64((f.width-width)/2), float64(pickerTop(y, bottom, height)))
+	fit := protocol.PickerFit{Generation: generation, Rows: uint16(end - start)}
+	if fit.Rows != 0 && fit.Generation != 0 && fit != ui.fit && f.send(protocol.EncodeGUIPickerFit(fit)) {
+		ui.fit = fit
+	}
+}
+
+// The wire's top is a grid-cell anchor, not an allocation for native GTK rows.
+func pickerTop(anchor, bottom, height int) int {
+	return min(max(anchor, 0), max(0, bottom-height))
+}
+
+func appendPickerHeader(parent *gtk.Box, text, class string, height, inset int) {
+	if text == "" {
+		return
+	}
+	line := label(text)
+	line.AddCSSClass(class)
+	line.SetMarginStart(inset)
+	line.SetSizeRequest(-1, height)
+	parent.Append(line)
+}
+
+func pickerHeaders(items []protocol.PickerItem, index, start int) (group, subgroup string) {
+	item := items[index]
+	if index == start || item.Group != items[index-1].Group {
+		return item.Group, item.Subgroup
+	}
+	if item.Subgroup != items[index-1].Subgroup {
+		return "", item.Subgroup
+	}
+	return "", ""
+}
+
+// Count presentation slots, not model indexes. Headers are display-only and
+// repeat when the first visible result begins partway through a group.
+func pickerWindow(items []protocol.PickerItem, selected, budget int) (start, end, rows int, headers bool) {
+	if len(items) == 0 || budget == 0 {
+		return 0, 0, 0, false
+	}
+	headerRows := func(index, start int) (n int) {
+		group, subgroup := pickerHeaders(items, index, start)
+		if group != "" {
+			n++
+		}
+		if subgroup != "" {
+			n++
+		}
+		return n
+	}
+	start, end = selected, selected+1
+	rows = 1 + headerRows(selected, selected)
+	if rows > budget {
+		// The selected item is more important than its headings.
+		return max(0, end-budget), end, min(end, budget), false
+	}
+	for start > 0 {
+		// Going back one result replaces the current first result's headings.
+		need := 1 + headerRows(start-1, start-1) + headerRows(start, start-1) - headerRows(start, start)
+		if rows+need > budget {
+			break
+		}
+		start--
+		rows += need
+	}
+	for end < len(items) {
+		need := 1 + headerRows(end, start)
+		if rows+need > budget {
+			break
+		}
+		end++
+		rows += need
+	}
+	return start, end, rows, true
 }
 
 func (f *frontend) showHome(home protocol.EmptyState) {
