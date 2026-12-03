@@ -312,8 +312,8 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 				}
 				commit := func(offered []protocol.TimelineFile) {
 					t.Helper()
-					seq := model.lastCommittedSeq + 1
-					commands := append([]protocol.Command{beginFrame(seq, model.lastCommittedSeq)}, timelineChromeCommands(t, offered, rect, placements...)...)
+					seq := model.frames.Sequence() + 1
+					commands := append([]protocol.Command{beginFrame(seq, model.frames.Sequence())}, timelineChromeCommands(t, offered, rect, placements...)...)
 					commands = append(commands, mini)
 					if mode == "review" {
 						chat.Visible = false
@@ -334,7 +334,7 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 					)
 					updated, _ := model.Update(port.PacketMsg{Commands: commands})
 					model = updated.(Model)
-					if model.lastCommittedSeq != seq {
+					if model.frames.Sequence() != seq {
 						t.Fatalf("composed chrome frame %d rejected", seq)
 					}
 				}

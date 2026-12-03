@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -31,7 +32,7 @@ func TestPaletteResolvesDesignTokenRolesFromThemeSlots(t *testing.T) {
 }
 
 func TestThemeRequiresEveryDesignTokenRoleSlot(t *testing.T) {
-	missing := missingThemeSlots(protocol.Theme{Colors: map[byte]uint32{}})
+	missing := renderframe.MissingThemeSlots(protocol.Theme{Colors: map[byte]uint32{}})
 	for _, role := range generated.ColorRoles {
 		found := false
 		for _, slot := range missing {

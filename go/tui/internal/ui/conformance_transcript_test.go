@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
@@ -357,10 +358,10 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 			ID: 1, ContentEpoch: fixture.ContentEpoch, Rows: rows,
 		}})
 	observed := map[string]productionStatus{"keyframe": statusFromOutcome(model.lastFrameOutcome)}
-	if got := model.residentRows[1].count(); got != fixture.RowCount {
+	if got := model.frames.Rows[1].Count(); got != fixture.RowCount {
 		t.Fatalf("step %d: keyframe rows = %d, want %d", i, got, fixture.RowCount)
 	}
-	first, _ := model.residentRows[1].get(0)
+	first, _ := model.frames.Rows[1].Get(0)
 	if len(first.Text) != fixture.WideTextBytes {
 		t.Fatalf("step %d: wide carrier did not survive", i)
 	}
@@ -378,7 +379,7 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 	if model.renderWork.rowUpdates != 1 || model.renderWork.rowsFetched > 8 {
 		t.Fatalf("step %d: ordinary production work = %+v", i, *model.renderWork)
 	}
-	gotEdit, _ := model.residentRows[1].get(fixture.OrdinaryEditIndex)
+	gotEdit, _ := model.frames.Rows[1].Get(fixture.OrdinaryEditIndex)
 	if got := gotEdit; got.ContentHash != edit.ContentHash || got.Text != "edited" {
 		t.Fatalf("step %d: ordinary splice was not applied", i)
 	}
@@ -390,20 +391,20 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 			RowSplicesSet: true, RowSplices: []protocol.WindowRowSplice{{StartIndex: uint32(fixture.StructuralEditIndex), InsertRows: []protocol.WindowRow{inserted}}},
 		}})
 	observed["structural_edit_near_start"] = statusFromOutcome(model.lastFrameOutcome)
-	gotInserted, _ := model.residentRows[1].get(fixture.StructuralEditIndex)
+	gotInserted, _ := model.frames.Rows[1].Get(fixture.StructuralEditIndex)
 	if got := gotInserted.ID; got != inserted.ID {
 		t.Fatalf("step %d: near-start structural splice id = %d", i, got)
 	}
 
 	retainedIndex := fixture.OrdinaryEditIndex + 1 // insertion shifted the edited row right
-	retained, _ := model.residentRows[1].get(retainedIndex)
+	retained, _ := model.frames.Rows[1].Get(retainedIndex)
 	applyProductionFrame(model, 4, 3, fixture.RecoveryGeneration,
 		protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 			ID: 1, ContentEpoch: fixture.ContentEpoch, BaseRowCount: uint32(fixture.RowCount + 1), ResultRowCount: uint32(fixture.RowCount + 1),
 			RowSplicesSet: true, RowSplices: []protocol.WindowRowSplice{{StartIndex: uint32(retainedIndex), DeleteCount: 1, InsertRows: []protocol.WindowRow{{Ref: true, ID: retained.ID, ContentHash: retained.ContentHash}}}},
 		}})
 	observed["retained_reference"] = statusFromOutcome(model.lastFrameOutcome)
-	gotRetained, _ := model.residentRows[1].get(retainedIndex)
+	gotRetained, _ := model.frames.Rows[1].Get(retainedIndex)
 	if got := gotRetained; got.ID != retained.ID || got.ContentHash != retained.ContentHash {
 		t.Fatalf("step %d: retained reference did not resolve", i)
 	}
@@ -411,14 +412,14 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 	if fixture.StaleContentEpoch >= fixture.ContentEpoch || fixture.StaleRecoveryGeneration >= fixture.RecoveryGeneration {
 		t.Fatalf("step %d: stale epoch/generation descriptor is not stale", i)
 	}
-	beforeCount := model.residentRows[1].count()
+	beforeCount := model.frames.Rows[1].Count()
 	applyProductionFrame(model, 5, 4, fixture.RecoveryGeneration,
 		protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 			ID: 1, ContentEpoch: fixture.ContentEpoch, BaseRowCount: uint32(fixture.RowCount + 1), ResultRowCount: 1,
 			RowSplicesSet: true, RowSplices: []protocol.WindowRowSplice{{StartIndex: 0, DeleteCount: uint32(fixture.RowCount + 1), InsertRows: []protocol.WindowRow{{Ref: true, ID: ^uint64(0), ContentHash: 1}}}},
 		}})
 	observed["reference_miss"] = statusFromOutcome(model.lastFrameOutcome)
-	if model.residentRows[1].count() != beforeCount {
+	if model.frames.Rows[1].Count() != beforeCount {
 		t.Fatalf("step %d: ref miss changed committed rows", i)
 	}
 
@@ -427,7 +428,7 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 			ID: 1, ContentEpoch: fixture.StaleContentEpoch, Rows: []protocol.WindowRow{{Ref: true, ID: 1, ContentHash: 1}},
 		}})
 	observed["stale_content_epoch"] = statusFromOutcome(model.lastFrameOutcome)
-	if model.residentRows[1].count() != beforeCount {
+	if model.frames.Rows[1].Count() != beforeCount {
 		t.Fatalf("step %d: stale epoch changed committed rows", i)
 	}
 
@@ -440,7 +441,7 @@ func applyProductionFixture(t *testing.T, model *Model, i int, step conformanceS
 			ID: 1, ContentEpoch: fixture.ContentEpoch + 1, Rows: rows,
 		}})
 	observed["reset_full_recovery"] = statusFromOutcome(model.lastFrameOutcome)
-	if model.residentRows[1].count() != fixture.RowCount {
+	if model.frames.Rows[1].Count() != fixture.RowCount {
 		t.Fatalf("step %d: reset recovery count mismatch", i)
 	}
 	for _, operation := range step.Operations {
@@ -472,13 +473,13 @@ func (s productionStatus) String() string {
 	}
 }
 
-func statusFromOutcome(outcome frameOutcome) productionStatus {
+func statusFromOutcome(outcome renderframe.Outcome) productionStatus {
 	switch outcome {
-	case frameOutcomeApplied:
+	case renderframe.Applied:
 		return productionAccepted
-	case frameOutcomeRecoveryRequired:
+	case renderframe.RecoveryRequired:
 		return productionRecoveryRequired
-	case frameOutcomeStale, frameOutcomeRejected:
+	case renderframe.Stale, renderframe.Rejected:
 		return productionStaleDiscarded
 	default:
 		return productionUnknown
@@ -557,45 +558,45 @@ func conformanceWindowID(model *Model) uint16 {
 func applyConformanceWindowCommand(model *Model, command protocol.Command) bool {
 	switch command.Kind {
 	case protocol.CommandWindowContent:
-		store, err := buildWindowRowStore(command.Window)
+		store, err := renderframe.BuildWindowRowStore(command.Window)
 		if err != nil {
 			return false
 		}
 		window := command.Window
-		window.Rows = compatibilityRows(store)
-		if store.validateComplete(window) != nil {
+		window.Rows = renderframe.CompatibilityRows(store)
+		if store.ValidateComplete(window) != nil {
 			return false
 		}
 		model.publishWindow(window, store)
 	case protocol.CommandWindowDelta:
 		delta := command.Window
-		window, ok := model.windows[delta.ID]
+		window, ok := model.frames.Windows[delta.ID]
 		if !ok || window.ContentEpoch != delta.ContentEpoch {
 			return true
 		}
-		next := model.residentRows[delta.ID]
+		next := model.frames.Rows[delta.ID]
 		if delta.Rows != nil || delta.RowSplicesSet {
 			var refMiss bool
 			var err error
 			if delta.RowSplicesSet {
-				next, refMiss, err = next.splice(delta, model.renderWork)
+				next, refMiss, err = next.Splice(delta, nil)
 			} else {
-				next, refMiss, err = next.resolveRows(delta.Rows)
+				next, refMiss, err = next.ResolveRows(delta.Rows)
 			}
 			if refMiss {
 				model.removeWindow(delta.ID)
 				return true
 			}
 			if err == nil {
-				next, err = next.withHiddenRows(delta)
+				next, err = next.WithWireHiddenRows(delta)
 			}
 			if err != nil {
 				return false
 			}
-			window.Rows = compatibilityRows(next)
+			window.Rows = renderframe.CompatibilityRows(next)
 		}
-		merged := mergeWindowDelta(window, delta)
-		if next.validateComplete(merged) != nil {
+		merged := renderframe.MergeWindowDelta(window, delta)
+		if next.ValidateComplete(merged) != nil {
 			return false
 		}
 		model.publishWindow(merged, next)
@@ -608,10 +609,10 @@ func applyConformanceWindowCommand(model *Model, command protocol.Command) bool 
 }
 
 // committedHiddenRanges reads the hidden list a store holds back into wire ranges.
-func committedHiddenRanges(store residentRows) []conformanceHiddenRange {
-	ranges := make([]conformanceHiddenRange, 0, len(store.hidden.starts))
-	for i, start := range store.hidden.starts {
-		ranges = append(ranges, conformanceHiddenRange{StartRow: uint32(start), RowCount: uint32(store.hidden.ends[i] - start)})
+func committedHiddenRanges(store renderframe.Rows) []conformanceHiddenRange {
+	var ranges []conformanceHiddenRange
+	for start, end := range store.Hidden().Ranges {
+		ranges = append(ranges, conformanceHiddenRange{StartRow: uint32(start), RowCount: uint32(end - start)})
 	}
 	return ranges
 }
@@ -619,7 +620,7 @@ func committedHiddenRanges(store residentRows) []conformanceHiddenRange {
 func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceStep, windowID uint16, offsetBefore bool) {
 	t.Helper()
 	expect := step.Expect
-	window, present := model.windows[windowID]
+	window, present := model.frames.Windows[windowID]
 
 	if expect.StorePresent != nil && present != *expect.StorePresent {
 		t.Fatalf("step %d (%s): store_present = %v, want %v", i, step.Note, present, *expect.StorePresent)
@@ -629,10 +630,10 @@ func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceS
 		assertConformanceRows(t, i, step, window.Rows, *expect.Rows)
 	}
 
-	store := model.residentRows[windowID]
-	if present && store.complete() {
+	store := model.frames.Rows[windowID]
+	if present && store.Complete() {
 		// The test helpers bypass the frame transaction, so judge the final store here.
-		if err := store.validateComplete(window); err != nil {
+		if err := store.ValidateComplete(window); err != nil {
 			t.Fatalf("step %d (%s): final resident store rejected: %v", i, step.Note, err)
 		}
 	}
@@ -647,7 +648,7 @@ func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceS
 		}
 	}
 	for _, want := range expect.LineRanks {
-		first, countRow := store.lineGroupStart(want.Line), store.lineCountRank(want.Line)
+		first, countRow := store.LineGroupStart(want.Line), store.LineCountRank(want.Line)
 		if first != want.GroupFirstRank || countRow != want.CountRowRank {
 			t.Fatalf("step %d (%s): line %d ranks = {group_first:%d count_row:%d}, want {group_first:%d count_row:%d}",
 				i, step.Note, want.Line, first, countRow, want.GroupFirstRank, want.CountRowRank)
@@ -708,8 +709,8 @@ func injectConformanceOffset(model *Model, step conformanceStep) {
 	// State injection (the point of the input suite): set a nonzero local offset
 	// mid-transcript with anchor keys matching the currently-stored frame, so the
 	// reconciler compares it against the next committed frame's keys.
-	window := model.windows[step.WindowID]
-	anchor, valid := model.residentRows[step.WindowID].anchorRank(window.Scroll)
+	window := model.frames.Windows[step.WindowID]
+	anchor, valid := model.frames.Rows[step.WindowID].AnchorRank(window.Scroll)
 	scroll := capturePresentationScroll(window, anchor)
 	scroll.predictingWrapped = window.WrappedResidentRows && valid
 	scroll.rowOffset, scroll.colOffset = step.RowOffset, step.ColOffset
@@ -718,7 +719,7 @@ func injectConformanceOffset(model *Model, step conformanceStep) {
 
 func assertConformancePointer(t *testing.T, model *Model, i int, step conformanceStep) {
 	t.Helper()
-	window := model.windows[step.WindowID]
+	window := model.frames.Windows[step.WindowID]
 
 	// Drive the real pointer path: mousePacket -> normalizePresentationMouse.
 	// mousePacket subtracts the header height (input.go), so the encoded row is
@@ -736,7 +737,7 @@ func assertConformancePointer(t *testing.T, model *Model, i int, step conformanc
 	normalizedBodyRow := int(mouseRow(packet))
 	bufferLine := int(window.Scroll.AnchorTop) + normalizedBodyRow
 	storeIndex := normalizedBodyRow
-	if store := model.residentRows[step.WindowID]; store.complete() {
+	if store := model.frames.Rows[step.WindowID]; store.Complete() {
 		// A resident store's rows are not its lines, and hidden rows have no rank.
 		// The committed row resolves through its visible rank to a store row and that row's source line.
 		row, index, found := model.windowVisibleRow(window, model.presentationPayloadStart(window)+normalizedBodyRow)
@@ -774,8 +775,8 @@ func applyConformanceTranscriptFrame(t *testing.T, model *Model, i int, step con
 	if err != nil {
 		t.Fatalf("step %d (%s): DecodeCommand: %v", i, step.Note, err)
 	}
-	seq := model.lastCommittedSeq + 1
-	base := model.lastCommittedSeq
+	seq := model.frames.Sequence() + 1
+	base := model.frames.Sequence()
 	commands := []protocol.Command{beginFrame(seq, base)}
 	if base == 0 {
 		commands = append(commands, testThemeCommand())

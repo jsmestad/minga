@@ -523,12 +523,12 @@ func pickerItemIndexByID(picker protocol.Picker, itemID string) int {
 
 func (m Model) applyIndentGuide(window protocol.WindowContent, style lipgloss.Style, sourceRowIndex int, contentRowIndex int, col int, text string) (lipgloss.Style, string) {
 	if semantics := m.residentSemanticsFor(window); semantics != nil {
-		level, ok := semantics.guideLevel(uint32(sourceRowIndex))
-		if !ok || text != " " || semantics.tabWidth == 0 || !residentGuideColumnVisible(semantics.guideCols, col) || col/int(semantics.tabWidth) >= int(level) {
+		level, ok := semantics.GuideLevel(uint32(sourceRowIndex))
+		if !ok || text != " " || semantics.TabWidth == 0 || !residentGuideColumnVisible(semantics.GuideCols, col) || col/int(semantics.TabWidth) >= int(level) {
 			return style, text
 		}
 		guideStyle := style.Foreground(m.palette().GutterText())
-		if uint16(col) == semantics.activeGuideCol {
+		if uint16(col) == semantics.ActiveGuideCol {
 			guideStyle = guideStyle.Foreground(m.palette().GutterCurrentText())
 		}
 		return guideStyle, "│"

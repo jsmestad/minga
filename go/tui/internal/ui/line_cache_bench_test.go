@@ -65,9 +65,9 @@ func BenchmarkComposeWarmCacheOneDirtyRow(b *testing.B) {
 		// Mutate one row's hash so exactly one line misses the cache, like a
 		// single-line edit delivered as a delta-with-refs frame.
 		dirtyHash++
-		win := m.windows[1]
+		win := m.frames.Windows[1]
 		win.Rows[30].ContentHash = 9_000_000 + dirtyHash
-		m.windows[1] = win
+		m.frames.Windows[1] = win
 		_ = m.content()
 	}
 }

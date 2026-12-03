@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -22,17 +21,10 @@ type LogMsg struct {
 	Text  string
 }
 
-func StartReader(program *tea.Program, reader io.Reader) <-chan error {
-	result := make(chan error, 1)
-	go func() {
-		result <- readPackets(reader, program.Send)
-		close(result)
-	}()
-	return result
-}
-
-func readPackets(reader io.Reader, send func(tea.Msg)) error {
-	warn := func(level byte, text string) { send(LogMsg{Level: level, Text: text}) }
+// ReadPackets delivers decoded packets and diagnostics in stream order on the
+// calling goroutine. A callback may block to provide consumer back-pressure.
+func ReadPackets(reader io.Reader, receive func(PacketMsg), log func(LogMsg)) error {
+	warn := func(level byte, text string) { log(LogMsg{Level: level, Text: text}) }
 	for {
 		packet, err := protocol.ReadPacket(reader)
 		if errors.Is(err, io.EOF) {
@@ -42,8 +34,7 @@ func readPackets(reader io.Reader, send func(tea.Msg)) error {
 			return err
 		}
 
-		commands := decodePacket(packet, warn)
-		send(PacketMsg{Commands: commands})
+		receive(PacketMsg{Commands: decodePacket(packet, warn)})
 	}
 }
 

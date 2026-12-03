@@ -1,4 +1,4 @@
-package ui
+package frame
 
 import (
 	"math/rand"
@@ -14,7 +14,7 @@ func TestResidentRowsRandomizedSplicesMatchSliceModel(t *testing.T) {
 	for i := range model {
 		model[i] = protocol.WindowRow{ID: uint64(i + 1), ContentHash: uint32(i + 1), Text: "base"}
 	}
-	store, err := newResidentRows(model, windowedMode)
+	store, err := newResidentRows(model, Windowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestResidentRowsRandomizedSplicesMatchSliceModel(t *testing.T) {
 			nextID++
 		}
 		delta := protocol.WindowContent{BaseRowCount: uint32(len(model)), ResultRowCount: uint32(len(model) - deleteCount + insertCount), RowSplices: []protocol.WindowRowSplice{{StartIndex: uint32(start), DeleteCount: uint32(deleteCount), InsertRows: inserted}}}
-		next, miss, err := store.splice(delta, nil)
+		next, miss, err := store.Splice(delta, nil)
 		if err != nil || miss {
 			t.Fatalf("iteration %d: miss=%v err=%v", iteration, miss, err)
 		}
@@ -44,12 +44,12 @@ func TestResidentRowsRandomizedSplicesMatchSliceModel(t *testing.T) {
 		updated = append(updated, inserted...)
 		updated = append(updated, model[start+deleteCount:]...)
 		model, store = updated, next
-		if store.count() != len(model) || !reflect.DeepEqual(store.materialize(), model) {
+		if store.Count() != len(model) || !reflect.DeepEqual(store.Materialize(), model) {
 			t.Fatalf("iteration %d: store diverged", iteration)
 		}
 		if len(model) > 0 {
 			index := rng.Intn(len(model))
-			if got, ok := store.get(index); !ok || !reflect.DeepEqual(got, model[index]) {
+			if got, ok := store.Get(index); !ok || !reflect.DeepEqual(got, model[index]) {
 				t.Fatalf("iteration %d index %d mismatch", iteration, index)
 			}
 		}
@@ -85,7 +85,7 @@ func TestResidentRowsApplyUnequalSplicesAgainstTheBase(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store, err := newResidentRows(base, windowedMode)
+			store, err := newResidentRows(base, Windowed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,14 +98,14 @@ func TestResidentRowsApplyUnequalSplicesAgainstTheBase(t *testing.T) {
 			}
 			want = append(want, base[position:]...)
 			delta := protocol.WindowContent{BaseRowCount: uint32(len(base)), ResultRowCount: uint32(len(want)), RowSplices: tc.splices}
-			next, miss, err := store.splice(delta, nil)
+			next, miss, err := store.Splice(delta, nil)
 			if err != nil || miss {
 				t.Fatalf("miss=%v err=%v", miss, err)
 			}
-			if next.count() != len(want) || !reflect.DeepEqual(next.materialize(), want) {
-				t.Fatalf("store has %d rows, want %d, or the rows differ", next.count(), len(want))
+			if next.Count() != len(want) || !reflect.DeepEqual(next.Materialize(), want) {
+				t.Fatalf("store has %d rows, want %d, or the rows differ", next.Count(), len(want))
 			}
-			if store.count() != len(base) {
+			if store.Count() != len(base) {
 				t.Fatalf("the base store changed")
 			}
 		})
@@ -114,16 +114,16 @@ func TestResidentRowsApplyUnequalSplicesAgainstTheBase(t *testing.T) {
 
 func TestResidentRowsRefMissAndInvalidSplicePreserveValue(t *testing.T) {
 	rows := []protocol.WindowRow{{ID: 1, ContentHash: 1, Text: "one"}, {ID: 2, ContentHash: 2, Text: "two"}}
-	store, _ := newResidentRows(rows, windowedMode)
+	store, _ := newResidentRows(rows, Windowed)
 	cases := []protocol.WindowContent{
 		{BaseRowCount: 2, ResultRowCount: 2, RowSplices: []protocol.WindowRowSplice{{StartIndex: 0, DeleteCount: 1, InsertRows: []protocol.WindowRow{{Ref: true, ID: 99, ContentHash: 99}}}}},
 		{BaseRowCount: 2, ResultRowCount: 2, RowSplices: []protocol.WindowRowSplice{{StartIndex: 3, DeleteCount: 1}}},
 	}
 	for _, delta := range cases {
-		if _, _, err := store.splice(delta, nil); err == nil {
+		if _, _, err := store.Splice(delta, nil); err == nil {
 			t.Fatal("invalid splice accepted")
 		}
-		if !reflect.DeepEqual(store.materialize(), rows) {
+		if !reflect.DeepEqual(store.Materialize(), rows) {
 			t.Fatal("failed splice mutated committed value")
 		}
 	}
@@ -131,7 +131,7 @@ func TestResidentRowsRefMissAndInvalidSplicePreserveValue(t *testing.T) {
 
 func TestResidentRowsRejectsDuplicateInsertionStartsTransactionally(t *testing.T) {
 	rows := []protocol.WindowRow{{ID: 1, ContentHash: 1, Text: "one"}, {ID: 2, ContentHash: 2, Text: "two"}}
-	store, err := newResidentRows(rows, windowedMode)
+	store, err := newResidentRows(rows, Windowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,11 +142,11 @@ func TestResidentRowsRejectsDuplicateInsertionStartsTransactionally(t *testing.T
 			{StartIndex: 0, InsertRows: []protocol.WindowRow{{ID: 4, ContentHash: 4, Text: "inserted two"}}},
 		},
 	}
-	if _, _, err := store.splice(delta, nil); err == nil {
+	if _, _, err := store.Splice(delta, nil); err == nil {
 		t.Fatal("duplicate insertion-only start accepted")
 	}
-	if !reflect.DeepEqual(store.materialize(), rows) {
-		t.Fatalf("duplicate insertion-only start mutated committed rows: %+v", store.materialize())
+	if !reflect.DeepEqual(store.Materialize(), rows) {
+		t.Fatalf("duplicate insertion-only start mutated committed rows: %+v", store.Materialize())
 	}
 }
 
@@ -155,7 +155,7 @@ func TestNewResidentRowsRejectsDecreasingBufferLines(t *testing.T) {
 		{ID: 1, BufferLine: 10, Text: "ten"},
 		{ID: 2, BufferLine: 9, Text: "nine"},
 	}
-	if _, err := newResidentRows(rows, windowedMode); err == nil {
+	if _, err := newResidentRows(rows, Windowed); err == nil {
 		t.Fatal("decreasing buffer-line order accepted")
 	}
 }
@@ -166,7 +166,7 @@ func TestUnwrappedResidentRowsProjectBufferLinesAcrossStructuralSplices(t *testi
 		{ID: 2, BufferLine: 1, SourceLines: 1, Text: "one"},
 		{ID: 3, BufferLine: 2, SourceLines: 1, Text: "two"},
 	}
-	store, err := newResidentRows(rows, residentMode)
+	store, err := newResidentRows(rows, Resident)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +177,11 @@ func TestUnwrappedResidentRowsProjectBufferLinesAcrossStructuralSplices(t *testi
 			InsertRows: []protocol.WindowRow{{ID: 4, BufferLine: 1, SourceLines: 1, Text: "inserted one"}, {ID: 5, BufferLine: 2, SourceLines: 1, Text: "inserted two"}},
 		}},
 	}
-	store, miss, err := store.splice(insert, nil)
+	store, miss, err := store.Splice(insert, nil)
 	if err != nil || miss {
 		t.Fatalf("unwrapped resident insert failed: miss=%v err=%v", miss, err)
 	}
-	for index, row := range store.materialize() {
+	for index, row := range store.Materialize() {
 		if row.BufferLine != uint32(index) {
 			t.Fatalf("inserted row %d projects buffer line %d", index, row.BufferLine)
 		}
@@ -190,11 +190,11 @@ func TestUnwrappedResidentRowsProjectBufferLinesAcrossStructuralSplices(t *testi
 		BaseRowCount: 5, ResultRowCount: 3,
 		RowSplices: []protocol.WindowRowSplice{{StartIndex: 1, DeleteCount: 2}},
 	}
-	store, miss, err = store.splice(deleteInserted, nil)
+	store, miss, err = store.Splice(deleteInserted, nil)
 	if err != nil || miss {
 		t.Fatalf("unwrapped resident deletion failed: miss=%v err=%v", miss, err)
 	}
-	if got := store.materialize(); !reflect.DeepEqual(got, rows) {
+	if got := store.Materialize(); !reflect.DeepEqual(got, rows) {
 		t.Fatalf("unwrapped resident deletion did not restore projected rows: %+v", got)
 	}
 }
@@ -210,7 +210,7 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 	for _, rank := range []int{0, firstGroup, firstGroup + 1} {
 		rows[rank].Kind, rows[rank].SourceLines = protocol.WindowRowNormal, 1
 	}
-	store, err := newResidentRows(rows, residentWrappedMode)
+	store, err := newResidentRows(rows, Wrapped)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,29 +224,29 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 			{StartIndex: uint32(firstGroup), InsertRows: []protocol.WindowRow{{ID: uint64(total + 2), SourceLines: 1}}},
 		},
 	}
-	next, miss, err := store.splice(delta, nil)
+	next, miss, err := store.Splice(delta, nil)
 	if err != nil || miss {
 		t.Fatalf("grouped multi-splice failed: miss=%v err=%v", miss, err)
 	}
 	starts := []int{0, firstGroup + 1, firstGroup + 2, firstGroup + 3}
-	if store.lineCount() != 3 || next.lineCount() != len(starts) {
-		t.Fatalf("logical extents: old=%d new=%d", store.lineCount(), next.lineCount())
+	if store.LineCount() != 3 || next.LineCount() != len(starts) {
+		t.Fatalf("logical extents: old=%d new=%d", store.LineCount(), next.LineCount())
 	}
 	for line, rank := range starts {
-		if got := next.lowerBoundBufferLine(uint32(line)); got != rank {
+		if got := next.LowerBoundBufferLine(uint32(line)); got != rank {
 			t.Fatalf("logical line %d selected rank %d, want %d", line, got, rank)
 		}
 	}
-	for i, row := range next.rangeRows(firstGroup-1, 6) {
+	for i, row := range next.RangeRows(firstGroup-1, 6) {
 		want := []uint32{0, 0, 1, 2, 3, 3}[i]
 		if row.BufferLine != want {
 			t.Fatalf("slice row %d projects line %d, want %d", i, row.BufferLine, want)
 		}
 	}
-	anchor, ok := next.anchorRank(protocol.ScrollPresentation{AnchorTop: 3, AnchorVisualRowOffset: 4_999})
-	last, _ := next.get(anchor)
-	originalLast, _ := store.get(total - 1)
-	if !ok || anchor != next.count()-1 || last.ID != originalLast.ID || last.BufferLine != 3 || originalLast.BufferLine != 2 {
+	anchor, ok := next.AnchorRank(protocol.ScrollPresentation{AnchorTop: 3, AnchorVisualRowOffset: 4_999})
+	last, _ := next.Get(anchor)
+	originalLast, _ := store.Get(total - 1)
+	if !ok || anchor != next.Count()-1 || last.ID != originalLast.ID || last.BufferLine != 3 || originalLast.BufferLine != 2 {
 		t.Fatalf("retained continuation moved incorrectly: anchor=%d valid=%v old=%+v new=%+v", anchor, ok, originalLast, last)
 	}
 }
@@ -254,13 +254,13 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 // A newline at the end of a document leaves an empty last line, which is not a line of text: the last top is the row of
 // the line before it. An empty document and one that is only a newline have line 0 as their last line of text.
 func TestResidentLastTextLineRankSkipsTheEmptyLineAfterAFinalNewline(t *testing.T) {
-	store := func(texts ...string) residentRows {
+	store := func(texts ...string) Rows {
 		t.Helper()
 		rows := make([]protocol.WindowRow, len(texts))
 		for line, text := range texts {
 			rows[line] = protocol.WindowRow{Kind: protocol.WindowRowNormal, SourceLines: 1, ID: uint64(line + 1), BufferLine: uint32(line), Text: text}
 		}
-		built, err := newResidentRows(rows, residentMode)
+		built, err := newResidentRows(rows, Resident)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +278,7 @@ func TestResidentLastTextLineRankSkipsTheEmptyLineAfterAFinalNewline(t *testing.
 		{"only a newline", []string{"", ""}, 0},
 	}
 	for _, tc := range cases {
-		if got := store(tc.texts...).lastTextLineRank(); got != tc.want {
+		if got := store(tc.texts...).LastTextLineRank(); got != tc.want {
 			t.Errorf("%s: last line of text at rank %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -286,40 +286,7 @@ func TestResidentLastTextLineRankSkipsTheEmptyLineAfterAFinalNewline(t *testing.
 	// A closed fold that hides the last line of text answers with its header.
 	folded := store("a", "b", "c", "d", "")
 	folded.hidden = newHiddenRows([]protocol.HiddenRowRange{{StartRow: 2, RowCount: 2}})
-	if got := folded.lastTextLineRank(); got != 1 {
+	if got := folded.LastTextLineRank(); got != 1 {
 		t.Errorf("a folded last line of text at rank %d, want 1, its header", got)
-	}
-}
-
-// A windowed payload that reaches the end of the document finds the last line of text from its rows. When a closed fold
-// ends on the line before the empty last line, the fold's header carries it, as FoldMap.buffer_to_visible/2 decides on
-// the BEAM, so a scroll stops on the header instead of one row further, on the empty line alone.
-func TestWindowedLastTextLineRankFindsAFoldEndingOnTheLastLineOfText(t *testing.T) {
-	row := func(line int, kind byte, text string) protocol.WindowRow {
-		return protocol.WindowRow{Kind: kind, SourceLines: 1, ID: uint64(line + 1), BufferLine: uint32(line), Text: text}
-	}
-	payload := func(rows ...protocol.WindowRow) protocol.WindowContent {
-		return protocol.WindowContent{ID: 7, Rows: rows, GeometrySet: true, Geometry: protocol.PaneGeometry{TotalLines: 61, ViewportRows: 3}}
-	}
-	model := New(20, 8, make(chan []byte, 1))
-	cases := []struct {
-		name   string
-		window protocol.WindowContent
-		want   int
-	}{
-		{"a fold over lines 50 to 59, then the empty line 60", payload(
-			row(48, protocol.WindowRowNormal, "line 48"), row(49, protocol.WindowRowNormal, "line 49"),
-			row(50, protocol.WindowRowFoldStart, "fold 50"), row(60, protocol.WindowRowNormal, "")), 2},
-		{"line 59, then the empty line 60", payload(
-			row(58, protocol.WindowRowNormal, "line 58"), row(59, protocol.WindowRowNormal, "line 59"),
-			row(60, protocol.WindowRowNormal, "")), 1},
-		{"a last line of text", payload(
-			row(58, protocol.WindowRowNormal, "line 58"), row(59, protocol.WindowRowNormal, "line 59"),
-			row(60, protocol.WindowRowNormal, "line 60")), 2},
-	}
-	for _, tc := range cases {
-		if got := model.lastTextLineRank(tc.window); got != tc.want {
-			t.Errorf("%s: last line of text at rank %d, want %d", tc.name, got, tc.want)
-		}
 	}
 }

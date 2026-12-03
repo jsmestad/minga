@@ -32,12 +32,12 @@ type peekTranscriptFrame struct {
 
 // The parent and child may use the same epoch and message IDs. Only the
 // committed child token can carry its store forward into the next frame.
-func (m *Model) preparePeekTranscript() (peekTranscriptFrame, transcriptDropReason) {
+func (m *Model) preparePeekTranscript(commands []protocol.Command, keyframe bool) (peekTranscriptFrame, transcriptDropReason) {
 	token := m.peekToken
-	if m.staging.base == 0 {
+	if keyframe {
 		token = ""
 	}
-	for _, cmd := range m.staging.commands {
+	for _, cmd := range commands {
 		if cmd.Kind == protocol.CommandChrome && cmd.Chrome.Opcode == generated.OPGuiSubagentPeek {
 			token = ""
 			if panes := cmd.Chrome.SubagentPeek.Panes; len(panes) != 0 {
@@ -47,13 +47,13 @@ func (m *Model) preparePeekTranscript() (peekTranscriptFrame, transcriptDropReas
 	}
 	frame := peekTranscriptFrame{token: token}
 	if token != "" {
-		if token == m.peekToken && m.staging.base != 0 {
+		if token == m.peekToken && !keyframe {
 			frame.store = m.peekTranscript
 		} else {
 			frame.store = newResidentTranscript()
 		}
 	}
-	for _, cmd := range m.staging.commands {
+	for _, cmd := range commands {
 		if cmd.Kind != protocol.CommandChrome || cmd.Chrome.Opcode != generated.OPGuiSubagentPeekTranscript {
 			continue
 		}

@@ -6,27 +6,62 @@ import (
 	"io"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func TestReadPacketsReportsTruncatedPacket(t *testing.T) {
 	truncated := []byte{0, 0, 0, 2, generated.OPSetCursorShape}
-	err := readPackets(bytes.NewReader(truncated), func(tea.Msg) {})
+	err := ReadPackets(bytes.NewReader(truncated), func(PacketMsg) {}, func(LogMsg) {})
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("readPackets error = %v, want io.ErrUnexpectedEOF", err)
+		t.Fatalf("ReadPackets error = %v, want io.ErrUnexpectedEOF", err)
 	}
 }
 
 func TestReadPacketsReportsCleanEOFWithoutSending(t *testing.T) {
 	sent := 0
-	err := readPackets(bytes.NewReader(nil), func(tea.Msg) { sent++ })
+	err := ReadPackets(bytes.NewReader(nil), func(PacketMsg) { sent++ }, func(LogMsg) { sent++ })
 	if err != nil {
-		t.Fatalf("readPackets error = %v, want nil", err)
+		t.Fatalf("ReadPackets error = %v, want nil", err)
 	}
 	if sent != 0 {
 		t.Fatalf("readPackets sent %d messages for clean EOF, want 0", sent)
+	}
+}
+
+func TestReadPacketsDeliversDecodeMarkerWithoutDroppingNextPacket(t *testing.T) {
+	var input bytes.Buffer
+	for _, payload := range [][]byte{
+		{generated.OPSetCursorShape, 1, 0xff},
+		{generated.OPSetCursorShape, 2},
+	} {
+		if err := protocol.WritePacket(&input, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step := 0
+	err := ReadPackets(&input, func(packet PacketMsg) {
+		switch step {
+		case 1:
+			if len(packet.Commands) != 2 || packet.Commands[0].CursorShape != 1 || packet.Commands[1].Kind != protocol.CommandStreamError {
+				t.Fatalf("malformed packet lost its valid prefix or stream marker: %+v", packet.Commands)
+			}
+		case 2:
+			if len(packet.Commands) != 1 || packet.Commands[0].CursorShape != 2 {
+				t.Fatalf("next packet was not delivered intact: %+v", packet.Commands)
+			}
+		default:
+			t.Fatalf("packet delivered out of order at step %d", step)
+		}
+		step++
+	}, func(log LogMsg) {
+		if step != 0 || log.Level != protocol.LogLevelWarn {
+			t.Fatalf("unexpected decode diagnostic at step %d: %+v", step, log)
+		}
+		step++
+	})
+	if err != nil || step != 3 {
+		t.Fatalf("stream stopped at step %d: %v", step, err)
 	}
 }
 

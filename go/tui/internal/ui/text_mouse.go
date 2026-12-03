@@ -87,7 +87,7 @@ func (m Model) presentedEditorCaretRow() uint16 {
 		return uint16(y - m.layout.grid.Y)
 	}
 	for _, id := range m.windowOrder {
-		window := m.windows[id]
+		window := m.frames.Windows[id]
 		if window.CursorVisible && m.residentSemanticsFor(window) == nil {
 			return window.Geometry.TextRect.Row + window.CursorRow
 		}
@@ -145,7 +145,7 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 			return editorTextTarget{}, false
 		}
 	}
-	window, ok := m.windows[windowID]
+	window, ok := m.frames.Windows[windowID]
 	if !ok {
 		return editorTextTarget{}, false
 	}

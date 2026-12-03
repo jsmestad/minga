@@ -70,15 +70,15 @@ func updateQueueTestModel(model Model, msg tea.Msg) Model {
 
 func commitQueueTestModel(t *testing.T, model Model, queue generated.GuiAgentQueueFields, commands ...protocol.Command) Model {
 	t.Helper()
-	seq := model.lastCommittedSeq + 1
-	frame := []protocol.Command{beginFrame(seq, model.lastCommittedSeq)}
-	if model.lastCommittedSeq == 0 {
+	seq := model.frames.Sequence() + 1
+	frame := []protocol.Command{beginFrame(seq, model.frames.Sequence())}
+	if model.frames.Sequence() == 0 {
 		frame = append(frame, testThemeCommand())
 	}
 	frame = append(frame, queueTestCommand(t, queue))
 	frame = append(frame, commands...)
 	model = updateQueueTestModel(model, port.PacketMsg{Commands: append(frame, commitFrame(seq))})
-	if model.lastCommittedSeq != seq {
+	if model.frames.Sequence() != seq {
 		t.Fatalf("queue frame %d was not committed", seq)
 	}
 	return model
@@ -203,9 +203,9 @@ func TestAgentQueueNoSelectedHintEmptyAndAtomicHide(t *testing.T) {
 	}
 	model = assertQueueClick(t, out, model, shown, hint.StartX, hint.StartY, queueActionTestHex(5, 0, 0, 0, 0))
 
-	seq := model.lastCommittedSeq + 1
+	seq := model.frames.Sequence() + 1
 	model = updateQueueTestModel(model, port.PacketMsg{Commands: []protocol.Command{
-		beginFrame(seq, model.lastCommittedSeq), queueTestCommand(t, generated.GuiAgentQueueFields{}), focusOwnerCommand(0, 2),
+		beginFrame(seq, model.frames.Sequence()), queueTestCommand(t, generated.GuiAgentQueueFields{}), focusOwnerCommand(0, 2),
 	}})
 	if model.View().Content != shown.Content {
 		t.Fatal("uncommitted hide changed the painted view")

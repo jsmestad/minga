@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -200,7 +201,7 @@ func TestResidentGutterAuthorshipPatchAndUnmatchedBase(t *testing.T) {
 	// Replaying the patch cannot overwrite the already-committed revision.
 	model = applyTo(t, model, beginFrame(3, 2), patch, commitFrame(3))
 	after, _ := model.windowGutter(7)
-	if model.lastCommittedSeq != 2 || after.Authorship != gutter.Authorship {
+	if model.frames.Sequence() != 2 || after.Authorship != gutter.Authorship {
 		t.Fatal("stale authored base changed the committed frame")
 	}
 }
@@ -359,7 +360,7 @@ func TestOpenFoldMarkFollowsTheCursorRowAndKeepsItsClickTarget(t *testing.T) {
 			frame := uint32(seq + 1)
 			model = applyTo(t, model, beginFrame(frame, frame-1), gutterAt(tc.cursor, false), commitFrame(frame))
 		}
-		rows := model.renderWindowRows(model.windows[windowID])
+		rows := model.renderWindowRows(model.frames.Windows[windowID])
 		if got := strings.Contains(rows[0], "▾"); got != tc.mark {
 			t.Errorf("cursor on line %d: open mark shown %t, want %t", tc.cursor, got, tc.mark)
 		}
@@ -390,7 +391,7 @@ func TestCursorDiagnosticMovesAndClearsWithoutReplacingResidentRows(t *testing.T
 		update.Chrome.WindowGutter.CursorDiagnostic = tc.text
 		seq := uint32(i + 2)
 		model = applyTo(t, model, beginFrame(seq, seq-1), update, commitFrame(seq))
-		for row, line := range model.renderWindowRows(model.windows[windowID]) {
+		for row, line := range model.renderWindowRows(model.frames.Windows[windowID]) {
 			if got, want := strings.Contains(line, "Expert:"), uint32(row) == tc.line && tc.text != ""; got != want {
 				t.Errorf("frame %d row %d: diagnostic presence %t, want %t", seq, row, got, want)
 			}
@@ -416,7 +417,7 @@ func TestCursorDiagnosticStaysOnItsVisibleFoldHeader(t *testing.T) {
 		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
 			Opcode: generated.OPGuiGutter, WindowGutter: gutter,
 		}}, commitFrame(1))
-	rendered := strings.Join(model.renderWindowRows(model.windows[windowID]), "\n")
+	rendered := strings.Join(model.renderWindowRows(model.frames.Windows[windowID]), "\n")
 	if !strings.Contains(xansi.Strip(rendered), "fold header  Probe: on fold header") {
 		t.Fatalf("the diagnostic disappeared on the folded source line:\n%s", rendered)
 	}
@@ -425,7 +426,7 @@ func TestCursorDiagnosticStaysOnItsVisibleFoldHeader(t *testing.T) {
 	model = applyTo(t, model, beginFrame(2, 1), protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
 		Opcode: generated.OPGuiGutter, WindowGutter: gutter,
 	}}, commitFrame(2))
-	rendered = strings.Join(model.renderWindowRows(model.windows[windowID]), "\n")
+	rendered = strings.Join(model.renderWindowRows(model.frames.Windows[windowID]), "\n")
 	if strings.Contains(rendered, "Probe:") {
 		t.Fatalf("hidden source line leaked onto the fold header:\n%s", rendered)
 	}
@@ -458,7 +459,7 @@ func TestResidentGutterDrawsAndPinsTwistWithoutMovingCodeOrDiagnostics(t *testin
 	theme.Chrome.Theme.Colors[byte(generated.ColorRoleYou)] = 0x8CAAEE
 	theme.Chrome.Theme.Colors[byte(generated.ColorRoleYouShade)] = 0x454F6D
 	model := applyTo(t, New(26, 6, nil), beginFrame(1, 0), theme, content, gutter, commitFrame(1))
-	render := func() []string { return model.renderWindowRows(model.windows[windowID]) }
+	render := func() []string { return model.renderWindowRows(model.frames.Windows[windowID]) }
 	committed, _ := model.windowGutter(windowID)
 	markCol := gutterRenderWidth(committed) - 1
 	assertMark := func(row, glyph, fg, bg string) {
@@ -489,7 +490,7 @@ func TestResidentGutterDrawsAndPinsTwistWithoutMovingCodeOrDiagnostics(t *testin
 		t.Fatalf("head, body or diagnostic missing: %q", initial)
 	}
 
-	model.previewVerticalScroll(model.windows[windowID], 1)
+	model.previewVerticalScroll(model.frames.Windows[windowID], 1)
 	scrolled := render()
 	assertMark(scrolled[0], "▚", "#ca9ee6", "#454f6d")
 	scrolled = stripRenderedLines(scrolled)
@@ -512,7 +513,7 @@ func TestResidentGutterDrawsAndPinsTwistWithoutMovingCodeOrDiagnostics(t *testin
 		strings.Contains(strings.Join(retained, "\n"), "▚") {
 		t.Fatalf("Keep reused a stale twist or displaced the sign or code: %q", retained)
 	}
-	model.previewVerticalScroll(model.windows[windowID], 3)
+	model.previewVerticalScroll(model.frames.Windows[windowID], 3)
 	lines := render()
 	assertMark(lines[0], "│", "#8caaee", "#1e1f2a")
 	if lines := stripRenderedLines(lines); !strings.Contains(lines[0], "│line") {
@@ -536,8 +537,8 @@ func TestAuthoredGutterPinsAcrossLeadingVirtualRowAndReleasesAtRegionEnd(t *test
 	}
 	model := applyTo(t, New(26, 6, nil), beginFrame(1, 0), testThemeCommand(), window, gutter, commitFrame(1))
 	// Present the gutter against a windowed visual payload containing a virtual row.
-	delete(model.residentRows, windowID)
-	content := model.windows[windowID]
+	delete(model.frames.Rows, windowID)
+	content := model.frames.Windows[windowID]
 	content.Rows = []protocol.WindowRow{{Kind: virtualRowKind, Text: "annotation"}, {Text: "code"}}
 	for _, tc := range []struct {
 		line uint32
@@ -563,7 +564,7 @@ func TestAuthoredGutterPinsAcrossLeadingVirtualRowAndReleasesAtRegionEnd(t *test
 	out := make(chan []byte, 16)
 	model.out = out
 	content.Rows[1].BufferLine = 1
-	model.windows[windowID] = content
+	model.frames.Windows[windowID] = content
 	model = settle(model)
 	view := model.View()
 	x := gutterRenderWidth(authored) - 1
@@ -626,14 +627,14 @@ func TestResidentGutterEpochMismatchRejectsWithoutPublication(t *testing.T) {
 	gutter, _ := model.windowGutter(7)
 	retained, _ := gutter.EntryAt(1)
 	rejected, _ := gutter.EntryAt(2)
-	if retained.SignType != 1 || rejected.SignType != 0 || model.lastCommittedSeq != 1 {
-		t.Fatalf("epoch mismatch partially published: gutter=%+v seq=%d", gutter, model.lastCommittedSeq)
+	if retained.SignType != 1 || rejected.SignType != 0 || model.frames.Sequence() != 1 {
+		t.Fatalf("epoch mismatch partially published: gutter=%+v seq=%d", gutter, model.frames.Sequence())
 	}
 }
 
 func TestResidentGutterTracksLocalPresentationScroll(t *testing.T) {
 	model := New(20, 6, nil)
-	model.gutters[7] = protocol.Gutter{
+	model.frames.Gutters[7] = protocol.Gutter{
 		WindowID:        7,
 		ContentHeight:   2,
 		LineNumberStyle: 3,
@@ -665,13 +666,13 @@ func TestResidentGutterTracksLocalPresentationScroll(t *testing.T) {
 		},
 	})
 
-	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(initial, "zero") || !strings.Contains(initial, "A  one") {
 		t.Fatalf("initial resident gutter rows are misaligned: %q", initial)
 	}
 
-	model.previewVerticalScroll(model.windows[7], 1)
-	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	model.previewVerticalScroll(model.frames.Windows[7], 1)
+	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(scrolled, "A  one") || !strings.Contains(scrolled, "B  two") || strings.Contains(scrolled, "zero") {
 		t.Fatalf("locally scrolled resident gutter rows are misaligned: %q", scrolled)
 	}
@@ -746,12 +747,12 @@ func TestUnwrappedResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *te
 	}
 	scrollTo50 := func(model Model) Model {
 		for range 50 {
-			model.previewVerticalScroll(model.windows[windowID], 1)
+			model.previewVerticalScroll(model.frames.Windows[windowID], 1)
 		}
 		return model
 	}
 	render := func(model Model) string {
-		return strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[windowID])), "\n")
+		return strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[windowID])), "\n")
 	}
 
 	model := scrollTo50(hydrate(baseRows))
@@ -763,7 +764,7 @@ func TestUnwrappedResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *te
 	}
 	insertA2 := residentTestRowsDelta(t, windowID, epoch, 300, 303, 50, 0, inserted)
 	model = applyTo(t, model, beginFrame(2, 1), insertA2, gutterCommand(303), commitFrame(2))
-	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[windowID].mode != residentMode {
+	if model.lastFrameOutcome != renderframe.Applied || model.frames.Rows[windowID].Mode() != renderframe.Resident {
 		t.Fatalf("unwrapped resident A2 insert outcome = %v", model.lastFrameOutcome)
 	}
 
@@ -778,7 +779,7 @@ func TestUnwrappedResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *te
 	if incremental, fresh := render(model), render(freshAfterInsert); incremental != fresh {
 		t.Fatalf("shifted suffix render differs from fresh hydration:\nincremental:\n%s\nfresh:\n%s", incremental, fresh)
 	}
-	shifted, shiftedOK := model.windowRow(model.windows[windowID], 53)
+	shifted, shiftedOK := model.windowRow(model.frames.Windows[windowID], 53)
 	gutter, gutterOK := model.windowGutter(windowID)
 	gutterEntry, gutterEntryOK := gutter.EntryAt(53)
 	if !shiftedOK || shifted.BufferLine != 53 || shifted.Text != "line 050" || !gutterOK || !gutterEntryOK || gutterEntry.BufferLine != 53 {
@@ -787,14 +788,14 @@ func TestUnwrappedResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *te
 
 	deleteA2 := residentTestRowsDelta(t, windowID, epoch, 303, 300, 50, 3, nil)
 	model = applyTo(t, model, beginFrame(3, 2), deleteA2, gutterCommand(300), commitFrame(3))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("unwrapped resident A2 deletion outcome = %v", model.lastFrameOutcome)
 	}
 	freshAfterDelete := scrollTo50(hydrate(baseRows))
 	if incremental, fresh := render(model), render(freshAfterDelete); incremental != fresh {
 		t.Fatalf("post-deletion render differs from fresh hydration:\nincremental:\n%s\nfresh:\n%s", incremental, fresh)
 	}
-	restored, restoredOK := model.windowRow(model.windows[windowID], 50)
+	restored, restoredOK := model.windowRow(model.frames.Windows[windowID], 50)
 	if !restoredOK || restored.BufferLine != 50 || restored.Text != "line 050" {
 		t.Fatalf("deletion did not restore projected suffix: %+v, %v", restored, restoredOK)
 	}
@@ -807,7 +808,7 @@ func TestFullSnapshotPromotesResidentRowsWithinContentEpoch(t *testing.T) {
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), windowed, commitFrame(1))
 	unwrapped := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
 	model = applyTo(t, model, beginFrame(2, 1), unwrapped, commitFrame(2))
-	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[7].mode != residentMode || model.lastCommittedSeq != 2 {
+	if model.lastFrameOutcome != renderframe.Applied || model.frames.Rows[7].Mode() != renderframe.Resident || model.frames.Sequence() != 2 {
 		t.Fatal("same-epoch full snapshot did not promote the row store")
 	}
 }
@@ -818,7 +819,7 @@ func TestResidentGutterRejectsWindowedRows(t *testing.T) {
 	window.Window.ResidentRows = false
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), window,
 		residentGutterCommand(7, 10, 3, false, nil), commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 0 {
+	if model.lastFrameOutcome != renderframe.Rejected || model.frames.Sequence() != 0 {
 		t.Fatal("resident gutter paired with windowed rows was published")
 	}
 }
@@ -829,7 +830,7 @@ func TestResidentRowsRejectIncompleteDocumentWithoutGutter(t *testing.T) {
 	window.Window.Geometry.TotalLines = 300
 	window.Window.Geometry.TotalVisualRows = 300
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), window, commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 0 {
+	if model.lastFrameOutcome != renderframe.Rejected || model.frames.Sequence() != 0 {
 		t.Fatal("incomplete unwrapped resident document without a gutter was published")
 	}
 }

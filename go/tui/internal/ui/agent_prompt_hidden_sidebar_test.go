@@ -37,7 +37,7 @@ func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing
 						commitFrame(2),
 					}})
 					model = updated.(Model)
-					if model.lastCommittedSeq != 2 {
+					if model.frames.Sequence() != 2 {
 						t.Fatal("hidden-sidebar header frame rejected")
 					}
 					updated, _ = model.Update(tea.WindowSizeMsg{Width: int(width), Height: 24})

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -28,8 +29,8 @@ func TestCommitEmitsAppliedOnlyAfterCompletePublication(t *testing.T) {
 func TestRejectedTransactionEmitsOnlyTypedRejectionAndDoesNotPublish(t *testing.T) {
 	out := make(chan []byte, 16)
 	m := New(40, 8, out)
-	beforeWindows := len(m.windows)
-	beforeCommitted := m.lastCommittedSeq
+	beforeWindows := len(m.frames.Windows)
+	beforeCommitted := m.frames.Sequence()
 	m = applyTo(t, m, beginFrame(9, 4), commitFrame(9))
 	packets := drainOutboundPackets(out)
 	if len(packets) != 2 || packets[0][0] != generated.OPFrameRejected || packets[1][0] != generated.OPLogMessage {
@@ -40,7 +41,7 @@ func TestRejectedTransactionEmitsOnlyTypedRejectionAndDoesNotPublish(t *testing.
 			t.Fatalf("automatic rejection must not also request a keyframe: %v", packets)
 		}
 	}
-	if len(m.windows) != beforeWindows || m.lastCommittedSeq != beforeCommitted {
+	if len(m.frames.Windows) != beforeWindows || m.frames.Sequence() != beforeCommitted {
 		t.Fatal("rejected frame partially published semantic state")
 	}
 }
@@ -51,22 +52,28 @@ func TestTerminalResourcePolicyRejectionPreservesLastGoodAndEmitsOnce(t *testing
 	m = applyTo(t, m, beginFrame(1, 0), testThemeCommand(), windowRowsCommand(1, "baseline"), commitFrame(1))
 	drainOutboundPackets(out)
 
-	m = applyTo(t, m, beginFrame(2, 1), windowRowsCommand(1, "must not publish"))
-	m.rejectStagingWithDisposition(nil, protocol.RejectResourcePolicy, protocol.DispositionTerminal, "resource policy")
+	reject := func() {
+		m.frames.Push(beginFrame(2, 1))
+		m.frames.Push(windowRowsCommand(1, "must not publish"))
+		result := m.frames.Push(commitFrame(2))
+		m.reportFrameResult(m.frames.Reject(result.Candidate, renderframe.Rejection{
+			Reason: protocol.RejectResourcePolicy, Description: "resource policy",
+		}))
+	}
+	reject()
 	packets := drainOutboundPackets(out)
 	if len(packets) != 2 || packets[0][0] != generated.OPFrameRejected || packets[0][13] != protocol.RejectResourcePolicy || packets[0][14] != byte(protocol.DispositionTerminal) {
 		t.Fatalf("expected terminal resource rejection plus one diagnostic: %v", packets)
 	}
-	if m.lastCommittedSeq != 1 || m.lastCommittedGeneration != 1 {
-		t.Fatalf("terminal rejection changed last-good frame: generation=%d seq=%d", m.lastCommittedGeneration, m.lastCommittedSeq)
+	if m.frames.Sequence() != 1 || m.frames.Generation() != 1 {
+		t.Fatalf("terminal rejection changed last-good frame: generation=%d seq=%d", m.frames.Generation(), m.frames.Sequence())
 	}
-	if got := m.windows[1].Rows[0].Text; got != "baseline" {
+	if got := m.frames.Windows[1].Rows[0].Text; got != "baseline" {
 		t.Fatalf("terminal rejection partially published %q", got)
 	}
 
 	// Re-processing the same correlated terminal intent must not emit again.
-	m.staging = &frameStaging{generation: 1, seq: 2}
-	m.rejectStagingWithDisposition(nil, protocol.RejectResourcePolicy, protocol.DispositionTerminal, "resource policy")
+	reject()
 	if duplicate := drainOutboundPackets(out); len(duplicate) != 0 {
 		t.Fatalf("duplicate terminal rejection emitted again: %v", duplicate)
 	}
@@ -87,11 +94,11 @@ func TestWrongWindowEpochRejectsTransactionWithoutPartialApply(t *testing.T) {
 	if len(packets) != 2 || packets[0][0] != generated.OPFrameRejected || packets[0][13] != protocol.RejectWindowEpoch {
 		t.Fatalf("expected window-epoch frame rejection plus diagnostic, got %v", packets)
 	}
-	if got := m.windows[1].Rows[0].Text; got != "baseline" {
+	if got := m.frames.Windows[1].Rows[0].Text; got != "baseline" {
 		t.Fatalf("wrong-epoch transaction partially published: %q", got)
 	}
-	if m.lastCommittedSeq != 1 {
-		t.Fatalf("wrong-epoch frame advanced commit sequence to %d", m.lastCommittedSeq)
+	if m.frames.Sequence() != 1 {
+		t.Fatalf("wrong-epoch frame advanced commit sequence to %d", m.frames.Sequence())
 	}
 }
 
@@ -113,13 +120,13 @@ func TestWindowReferenceMissReportsTargetWithoutPublishingSiblingState(t *testin
 	if got := binary.BigEndian.Uint16(packets[0][13:15]); got != 2 {
 		t.Fatalf("window id = %d, want 2", got)
 	}
-	if _, ok := m.windows[2]; ok {
+	if _, ok := m.frames.Windows[2]; ok {
 		t.Fatal("missing-window delta must not publish")
 	}
 	if m.resyncPending {
 		t.Fatal("targeted ref recovery must not enter global base-zero resync")
 	}
-	if got := m.windows[1].Rows[0].Text; got != "baseline" {
+	if got := m.frames.Windows[1].Rows[0].Text; got != "baseline" {
 		t.Fatalf("sibling window changed: %q", got)
 	}
 }

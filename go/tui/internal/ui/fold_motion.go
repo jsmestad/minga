@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -28,7 +29,7 @@ type foldMotion struct {
 	outgoing protocol.WindowRow
 	run      motionRun
 	// painted is the hidden list this frame paints in place of the committed one.
-	painted hiddenRows
+	painted renderframe.HiddenRows
 }
 
 // animates reports whether the reveal is running in a window.
@@ -49,8 +50,8 @@ func (f foldMotion) shown() int {
 }
 
 // paint derives this frame's hidden list from the committed one: the fold hides all of its rows but the shown ones.
-func (f foldMotion) paint(committed hiddenRows) foldMotion {
-	f.painted = committed.withRange(f.start, f.start+f.shown(), f.end)
+func (f foldMotion) paint(committed renderframe.HiddenRows) foldMotion {
+	f.painted = committed.WithRange(f.start, f.start+f.shown(), f.end)
 	return f
 }
 
@@ -142,15 +143,15 @@ func rgbOf(c color.Color) uint32 {
 // foldBasis is what a window held before a frame published over it.
 type foldBasis struct {
 	window      protocol.WindowContent
-	store       residentRows
+	store       renderframe.Rows
 	known       bool
 	localScroll bool
 }
 
-func (m Model) foldBasis(id uint16) foldBasis {
-	store, known := m.residentRows[id]
+func (m Model) foldBasis(previous renderframe.Snapshot, id uint16) foldBasis {
+	store, known := previous.Rows[id]
 	_, localScroll := m.localPresentation.scrolls[id]
-	return foldBasis{window: m.windows[id], store: store, known: known, localScroll: localScroll}
+	return foldBasis{window: previous.Windows[id], store: store, known: known, localScroll: localScroll}
 }
 
 // sameScrollBasis reports whether a frame kept a window's scroll: the same content epoch, layout generation and
@@ -171,46 +172,43 @@ func (m *Model) beginFoldMotion(before foldBasis, window protocol.WindowContent,
 		return
 	}
 	motion.run = m.motion.start(m.currentTime())
-	m.foldMotion = motion.paint(m.residentRows[window.ID].hidden)
+	m.foldMotion = motion.paint(m.frames.Rows[window.ID].Hidden())
 }
 
 // foldChange finds the fold a frame opened or closed, when every condition for animating it holds.
 // A window scrolled sideways shows the frame at once, as macOS does, so a gutter press never needs a column offset.
 func (m Model) foldChange(before foldBasis, window protocol.WindowContent, spliced bool) (foldMotion, bool) {
-	after, ok := m.residentRows[window.ID]
+	after, ok := m.frames.Rows[window.ID]
 	if !m.motion.enabled() || !spliced || !ok || !before.known || before.localScroll ||
-		before.store.mode != residentMode || after.mode != residentMode || before.store.count() != after.count() ||
-		before.store.hidden.digest == after.hidden.digest || !sameScrollBasis(before.window, window) ||
-		before.window.ScrollLeft != 0 || m.windows[window.ID].ScrollLeft != 0 {
+		before.store.Mode() != renderframe.Resident || after.Mode() != renderframe.Resident || before.store.Count() != after.Count() ||
+		before.store.Hidden().Digest() == after.Hidden().Digest() || !sameScrollBasis(before.window, window) ||
+		before.window.ScrollLeft != 0 || m.frames.Windows[window.ID].ScrollLeft != 0 {
 		return foldMotion{}, false
 	}
-	start, end, closing := oneRangeAdded(after.hidden, before.store.hidden)
+	start, end, closing := renderframe.OneRangeAdded(after.Hidden(), before.store.Hidden())
 	opening := false
 	if !closing {
-		if start, end, opening = oneRangeAdded(before.store.hidden, after.hidden); !opening {
+		if start, end, opening = renderframe.OneRangeAdded(before.store.Hidden(), after.Hidden()); !opening {
 			return foldMotion{}, false
 		}
 	}
 	// A range is the same fold in both stores when the same row is the first it hides. The header row is not a
 	// witness: the fold change replaces it.
-	if first, _ := ropeGet(before.store.root, start); first.ID != ropeGetID(after.root, start) {
+	first, _ := before.store.Get(start)
+	next, _ := after.Get(start)
+	if first.ID != next.ID {
 		return foldMotion{}, false
 	}
 	top, height := m.presentationPayloadStart(window), presentationVisibleRows(window)
-	rank := after.hidden.rankAtOrAfter(start - 1)
+	rank := after.Hidden().RankAtOrAfter(start - 1)
 	if rank < top || rank >= top+height {
 		return foldMotion{}, false
 	}
-	outgoing, _ := before.store.get(start - 1)
+	outgoing, _ := before.store.Get(start - 1)
 	return foldMotion{
 		window: window.ID, opening: opening, start: start, end: end,
 		reveal: min(end-start, top+height-1-rank), outgoing: outgoing,
 	}, true
-}
-
-func ropeGetID(root *rowRope, index int) uint64 {
-	row, _ := ropeGet(root, index)
-	return row.ID
 }
 
 // endFoldMotion drops the running reveal, so the next frame paints the committed state.
@@ -241,20 +239,20 @@ func (m *Model) advanceFoldMotion(msg motionTickMsg) {
 	if !m.foldMotion.run.receive(msg, m.currentTime()) {
 		return
 	}
-	store, ok := m.residentRows[m.foldMotion.window]
+	store, ok := m.frames.Rows[m.foldMotion.window]
 	if !ok || !m.foldMotion.run.animating() {
 		m.endFoldMotion()
 		return
 	}
-	m.foldMotion = m.foldMotion.paint(store.hidden)
+	m.foldMotion = m.foldMotion.paint(store.Hidden())
 }
 
 // paintedStore returns a window's store as this frame paints it: the committed store, with the running reveal's
 // hidden list in place of the committed one.
-func (m Model) paintedStore(id uint16) (residentRows, bool) {
-	store, ok := m.residentRows[id]
+func (m Model) paintedStore(id uint16) (renderframe.Rows, bool) {
+	store, ok := m.frames.Rows[id]
 	if ok && m.foldMotion.animates(id) {
-		store.hidden = m.foldMotion.painted
+		store = store.WithHidden(m.foldMotion.painted)
 	}
 	return store, ok
 }
@@ -275,7 +273,7 @@ func (m Model) revealGutterTextX(screenX, screenY int) (int, bool) {
 	if !ok || !m.foldMotion.animates(id) {
 		return 0, false
 	}
-	placement, ok := m.semanticWindowPlacement(m.windows[id])
+	placement, ok := m.semanticWindowPlacement(m.frames.Windows[id])
 	gutter, hasGutter := m.windowGutter(id)
 	if !ok || !hasGutter {
 		return 0, false
@@ -295,7 +293,7 @@ func (m Model) lineStartPressPlacesCursor(target editorTextTarget) bool {
 	if !ok {
 		return false
 	}
-	row, ok := store.get(int(target.rowIndex))
+	row, ok := store.Get(int(target.rowIndex))
 	switch {
 	case !ok:
 		return false
@@ -326,7 +324,7 @@ func (m Model) committedContentRow(window uint16, index, paintedRow, top int) in
 	if !m.foldMotion.animates(window) {
 		return paintedRow
 	}
-	rank, shown := m.residentRows[window].hidden.rankOf(index)
+	rank, shown := m.frames.Rows[window].Hidden().RankOf(index)
 	if !shown {
 		return -1
 	}

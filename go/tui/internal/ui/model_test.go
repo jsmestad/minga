@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/port"
 	"github.com/getminga/minga/go/tui/internal/protocol"
@@ -105,7 +106,7 @@ func testThemeCommand() protocol.Command {
 		themeSelectionBG:      0x2F4463,
 	}
 
-	for _, slot := range requiredThemeSlots {
+	for slot := range renderframe.RequiredThemeSlots() {
 		if _, ok := colors[slot]; !ok {
 			colors[slot] = uint32(slot)<<16 | uint32(slot)<<8 | uint32(slot)
 		}
@@ -121,7 +122,7 @@ func testThemeCommand() protocol.Command {
 func frame(commands ...protocol.Command) []protocol.Command {
 	out := make([]protocol.Command, 0, len(commands)+3)
 	out = append(out, protocol.Command{Kind: protocol.CommandBeginFrame, FrameSeq: 1, BaseFrameSeq: 0})
-	if found, _ := stagingThemeValidation(commands); !found {
+	if found, _ := renderframe.ValidateTheme(commands); !found {
 		out = append(out, testThemeCommand())
 	}
 	out = append(out, commands...)
@@ -1112,7 +1113,7 @@ func TestApplyWindowDeltaResolvesRefsAndReplacesRowSnapshot(t *testing.T) {
 		},
 	})
 
-	rows := model.windows[7].Rows
+	rows := model.frames.Windows[7].Rows
 	if len(rows) != 2 {
 		t.Fatalf("row count = %d, want 2: %+v", len(rows), rows)
 	}
@@ -1143,9 +1144,9 @@ func TestInvalidFullReplaceWithDecreasingBufferLinesPreservesCommittedState(t *t
 		{Kind: protocol.CommandCommitFrame, FrameSeq: 2},
 	})
 
-	rows := model.residentRows[7].materialize()
-	if !reflect.DeepEqual(rows, model.windows[7].Rows) || rows[0].Text != "committed one" || rows[1].Text != "committed two" {
-		t.Fatalf("invalid full replace changed committed rows: resident=%+v window=%+v", rows, model.windows[7].Rows)
+	rows := model.frames.Rows[7].Materialize()
+	if !reflect.DeepEqual(rows, model.frames.Windows[7].Rows) || rows[0].Text != "committed one" || rows[1].Text != "committed two" {
+		t.Fatalf("invalid full replace changed committed rows: resident=%+v window=%+v", rows, model.frames.Windows[7].Rows)
 	}
 }
 
@@ -1156,8 +1157,8 @@ func TestApplyWindowDeltaInvalidatesMissingRetainedRowRef(t *testing.T) {
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 2, Rows: []protocol.WindowRow{{Ref: true, ID: 99, ContentHash: 99}}})
 
-	if _, ok := model.windows[7]; ok {
-		t.Fatalf("window with missing retained row ref should be invalidated: %+v", model.windows[7])
+	if _, ok := model.frames.Windows[7]; ok {
+		t.Fatalf("window with missing retained row ref should be invalidated: %+v", model.frames.Windows[7])
 	}
 	if len(model.windowOrder) != 1 || model.windowOrder[0] != 8 {
 		t.Fatalf("window order should drop invalidated window: %+v", model.windowOrder)
@@ -1171,8 +1172,8 @@ func TestApplyWindowDeltaInvalidatesHashMismatchedRetainedRowRef(t *testing.T) {
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 2, Rows: []protocol.WindowRow{{Ref: true, ID: 1, ContentHash: 99}}})
 
-	if _, ok := model.windows[7]; ok {
-		t.Fatalf("window with hash-mismatched retained row ref should be invalidated: %+v", model.windows[7])
+	if _, ok := model.frames.Windows[7]; ok {
+		t.Fatalf("window with hash-mismatched retained row ref should be invalidated: %+v", model.frames.Windows[7])
 	}
 	if len(model.windowOrder) != 1 || model.windowOrder[0] != 8 {
 		t.Fatalf("window order should drop invalidated window: %+v", model.windowOrder)
@@ -1206,7 +1207,7 @@ func TestApplyWindowDeltaPreservesOverlayScrollPresentation(t *testing.T) {
 		Cursorline:    protocol.Cursorline{Visible: true, Row: 3, BG: 0x112233},
 	})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if !window.ScrollSet {
 		t.Fatal("overlay delta should preserve existing scroll presentation metadata")
 	}
@@ -1222,7 +1223,7 @@ func TestApplyWindowDeltaClearsStaleScrollPresentationFromSectionedDelta(t *test
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 9, Rows: []protocol.WindowRow{}})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if len(window.Rows) != 0 {
 		t.Fatalf("empty sectioned delta should clear existing rows, got %+v", window.Rows)
 	}
@@ -1239,7 +1240,7 @@ func TestApplyWindowDeltaClearsStaleScrollPresentationFromSectionedDelta(t *test
 		Scroll:       protocol.ScrollPresentation{WindowID: 99, ContentEpoch: 9},
 	})
 
-	window = model.windows[7]
+	window = model.frames.Windows[7]
 	if window.ScrollSet || window.Scroll != (protocol.ScrollPresentation{}) {
 		t.Fatalf("sectioned delta with mismatched scroll metadata should clear stale presentation metadata: %+v", window.Scroll)
 	}
@@ -1266,7 +1267,7 @@ func TestApplyWindowDeltaAppliesMatchingScrollPresentation(t *testing.T) {
 	next := protocol.ScrollPresentation{WindowID: 7, AnchorTop: 12, AnchorLeft: 3, VisibleStartLine: 12, VisibleEndLine: 22, ContentEpoch: 9, LayoutGeneration: 12}
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 9, Rows: []protocol.WindowRow{{Text: "new"}}, ScrollSet: true, Scroll: next})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if !window.ScrollSet || window.Scroll != next {
 		t.Fatalf("sectioned delta should replace scroll presentation metadata: %+v", window.Scroll)
 	}
@@ -1481,7 +1482,7 @@ func TestSemanticWindowUsesKindSpecificDocumentHighlightTheme(t *testing.T) {
 
 func TestSemanticWindowRendersGutterCursorlineTildesAndModeline(t *testing.T) {
 	model := New(30, 6, nil)
-	model.gutters = map[uint16]protocol.Gutter{
+	model.frames.Gutters = map[uint16]protocol.Gutter{
 		7: {
 			WindowID:        7,
 			ContentHeight:   3,
@@ -2143,7 +2144,7 @@ func TestApplyWindowDeltaAppliesScrollLeftSetAndCropsRendering(t *testing.T) {
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 9, ScrollLeftSet: true, ScrollLeft: 2})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if window.ScrollLeft != 2 {
 		t.Fatalf("scroll left should update from matching-epoch delta, got %d", window.ScrollLeft)
 	}
@@ -2182,13 +2183,13 @@ func TestPresentationScrollUsesOverscanRowsImmediately(t *testing.T) {
 		},
 	})
 
-	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(initial, "top") || !strings.Contains(initial, "bottom") || strings.Contains(initial, "below") {
 		t.Fatalf("initial render should use committed visible rows, got %q", initial)
 	}
 
-	model.previewVerticalScroll(model.windows[7], 1)
-	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	model.previewVerticalScroll(model.frames.Windows[7], 1)
+	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(scrolled, "bottom") || !strings.Contains(scrolled, "below") || strings.Contains(scrolled, "top") {
 		t.Fatalf("local presentation scroll should shift into overscan rows immediately, got %q", scrolled)
 	}
@@ -2212,13 +2213,13 @@ func TestPresentationScrollConsumesProducerResetAtCommit(t *testing.T) {
 
 	model := New(80, 24, nil)
 	model.putWindow(window)
-	model.previewVerticalScroll(model.windows[window.ID], 1)
+	model.previewVerticalScroll(model.frames.Windows[window.ID], 1)
 
 	scroll, ok := model.localPresentation.scrolls[window.ID]
 	if !ok || scroll.rowOffset != 1 {
 		t.Fatalf("local scroll after producer reset frame = %+v, present=%v", scroll, ok)
 	}
-	rendered := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[window.ID])), "|")
+	rendered := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[window.ID])), "|")
 	if strings.Contains(rendered, "row 001") || !strings.Contains(rendered, "row 013") {
 		t.Fatalf("producer reset remained a permanent input gate: %q", rendered)
 	}
@@ -2257,14 +2258,14 @@ func TestPresentationScrollResidentReachesDocumentBottom(t *testing.T) {
 		},
 	})
 
-	if !model.windowCoversDocument(model.windows[7]) {
+	if !model.windowCoversDocument(model.frames.Windows[7]) {
 		t.Fatal("a full-document resident payload should be detected as covering the document")
 	}
 
 	// A fling far larger than the payload window: it must accumulate to the
 	// document bottom, not clamp at a small overscan runway.
 	for i := 0; i < 500; i++ {
-		model.previewVerticalScroll(model.windows[7], 1)
+		model.previewVerticalScroll(model.frames.Windows[7], 1)
 	}
 
 	scroll := model.localPresentation.scrolls[7]
@@ -2308,12 +2309,12 @@ func TestPresentationScrollWindowedClampsAtOverscanEdge(t *testing.T) {
 		},
 	})
 
-	if model.windowCoversDocument(model.windows[7]) {
+	if model.windowCoversDocument(model.frames.Windows[7]) {
 		t.Fatal("a windowed overscan payload must not be detected as covering the document")
 	}
 
 	for i := 0; i < 500; i++ {
-		model.previewVerticalScroll(model.windows[7], 1)
+		model.previewVerticalScroll(model.frames.Windows[7], 1)
 	}
 
 	// Overscan payload bound: len(rows)=4, visible=2, before=(10-9)=1 -> after=1.
@@ -2357,7 +2358,7 @@ func TestPresentationScrollResidentReachesDocumentTop(t *testing.T) {
 	})
 
 	for i := 0; i < 500; i++ {
-		model.previewVerticalScroll(model.windows[7], -1)
+		model.previewVerticalScroll(model.frames.Windows[7], -1)
 	}
 	scroll := model.localPresentation.scrolls[7]
 	if want := -anchorTop; scroll.rowOffset != want {
@@ -2365,7 +2366,7 @@ func TestPresentationScrollResidentReachesDocumentTop(t *testing.T) {
 	}
 
 	for i := 0; i < 500; i++ {
-		model.previewVerticalScroll(model.windows[7], 1)
+		model.previewVerticalScroll(model.frames.Windows[7], 1)
 	}
 	scroll = model.localPresentation.scrolls[7]
 	// Scroll-past-end: max forward offset is docRows - 1 - anchorTop.
@@ -2423,7 +2424,7 @@ func TestWindowCoversDocumentBoundaries(t *testing.T) {
 
 func TestPresentationScrollUsesMatchingOverscanGutterRows(t *testing.T) {
 	model := New(20, 6, nil)
-	model.gutters = map[uint16]protocol.Gutter{
+	model.frames.Gutters = map[uint16]protocol.Gutter{
 		7: {
 			WindowID:        7,
 			ContentHeight:   2,
@@ -2456,13 +2457,13 @@ func TestPresentationScrollUsesMatchingOverscanGutterRows(t *testing.T) {
 		},
 	})
 
-	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(initial, "B  top") || strings.Contains(initial, "A  top") {
 		t.Fatalf("visible content should use the matching presentation gutter row, got %q", initial)
 	}
 
-	model.previewVerticalScroll(model.windows[7], 1)
-	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	model.previewVerticalScroll(model.frames.Windows[7], 1)
+	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(scrolled, "C  bottom") || !strings.Contains(scrolled, "D  below") {
 		t.Fatalf("locally shifted content should keep matching gutter rows, got %q", scrolled)
 	}
@@ -2493,13 +2494,13 @@ func TestPresentationScrollUsesPayloadLocalRowsForWrappedContent(t *testing.T) {
 		},
 	})
 
-	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(initial, "above") || !strings.Contains(initial, "top") || strings.Contains(initial, "middle") {
 		t.Fatalf("wrapped payload should not skip its first row just because document visual offset is non-zero, got %q", initial)
 	}
 
 	for range 3 {
-		model.previewVerticalScroll(model.windows[7], 1)
+		model.previewVerticalScroll(model.frames.Windows[7], 1)
 	}
 
 	scroll := model.localPresentation.scrolls[7]
@@ -2507,7 +2508,7 @@ func TestPresentationScrollUsesPayloadLocalRowsForWrappedContent(t *testing.T) {
 		t.Fatalf("wrapped presentation scroll should allow payload-local appended rows before clamping, got %d", scroll.rowOffset)
 	}
 
-	rendered := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	rendered := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(rendered, "bottom") || !strings.Contains(rendered, "below") || strings.Contains(rendered, "top") {
 		t.Fatalf("wrapped presentation scroll should render the actual payload rows, got %q", rendered)
 	}
@@ -2525,13 +2526,13 @@ func TestPresentationScrollHorizontalOffsetInvalidatesCachedRows(t *testing.T) {
 		Scroll:       protocol.ScrollPresentation{WindowID: 7, ContentEpoch: 9, AnchorTop: 10, AnchorLeft: 2, LayoutGeneration: 5},
 	})
 
-	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	initial := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(initial, "abcdef") {
 		t.Fatalf("initial render should show the unshifted cached row, got %q", initial)
 	}
 
 	model.localPresentation.scrolls[7] = presentationScroll{anchorTop: 10, anchorLeft: 2, contentEpoch: 9, layoutGeneration: 5, colOffset: 2}
-	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.windows[7])), "|")
+	scrolled := strings.Join(stripRenderedLines(model.renderWindowRows(model.frames.Windows[7])), "|")
 	if !strings.Contains(scrolled, "cdef") || strings.Contains(scrolled, "abcdef") {
 		t.Fatalf("horizontal presentation scroll should invalidate cached rows and shift content, got %q", scrolled)
 	}
@@ -2680,7 +2681,7 @@ func TestApplyCommandsStoresSemanticGuttersByWindow(t *testing.T) {
 
 func TestSemanticWindowsUsePerWindowHeights(t *testing.T) {
 	model := New(40, 8, nil)
-	model.gutters = map[uint16]protocol.Gutter{
+	model.frames.Gutters = map[uint16]protocol.Gutter{
 		1: {WindowID: 1, ContentHeight: 1, LineNumberWidth: 3, Entries: []protocol.GutterEntry{{BufferLine: 0}}},
 		2: {WindowID: 2, ContentHeight: 1, LineNumberWidth: 3, Entries: []protocol.GutterEntry{{BufferLine: 10}}},
 	}
@@ -2770,7 +2771,7 @@ func TestOverlayDeltaPreservesExistingScrollLeft(t *testing.T) {
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 9, CursorRow: 1, CursorCol: 2, CursorShape: 1, Cursorline: protocol.Cursorline{Visible: true, Row: 0, BG: 0x123456}})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if window.ScrollLeft != 4 {
 		t.Fatalf("overlay delta should preserve scroll left, got %d", window.ScrollLeft)
 	}
@@ -2780,8 +2781,8 @@ func TestDeltaForMissingWindowIsIgnored(t *testing.T) {
 	model := New(20, 6, nil)
 	model.applyWindowDelta(protocol.WindowContent{ID: 99, ContentEpoch: 1, CursorRow: 1, CursorCol: 2, CursorShape: 1})
 
-	if len(model.windows) != 0 {
-		t.Fatalf("missing window delta should be ignored, got %+v", model.windows)
+	if len(model.frames.Windows) != 0 {
+		t.Fatalf("missing window delta should be ignored, got %+v", model.frames.Windows)
 	}
 }
 
@@ -2791,7 +2792,7 @@ func TestStaleContentEpochDeltaIsIgnored(t *testing.T) {
 
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 8, CursorRow: 1, CursorCol: 2, CursorShape: 2, ScrollLeft: 0, Rows: []protocol.WindowRow{{Text: "changed"}}})
 
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if window.ContentEpoch != 9 || window.CursorRow != 3 || window.CursorCol != 4 || window.CursorShape != 1 || window.ScrollLeft != 4 || window.Rows[0].Text != "hello" {
 		t.Fatalf("stale delta should be ignored, got %+v", window)
 	}
@@ -2815,9 +2816,9 @@ func TestSemanticDeltaClearsStaleOverlaysAndCursorline(t *testing.T) {
 		Rows:           []protocol.WindowRow{{Text: "hello"}},
 	})
 
-	before := model.applyWindowOverlays(lipgloss.NewStyle(), model.windows[7], 0, 0)
+	before := model.applyWindowOverlays(lipgloss.NewStyle(), model.frames.Windows[7], 0, 0)
 	model.applyWindowDelta(protocol.WindowContent{ID: 7, ContentEpoch: 4, Cursorline: protocol.Cursorline{}, SelectionSet: true, Selection: protocol.Selection{}, SearchSet: true, SearchMatches: []protocol.SearchMatch{}, DiagnosticsSet: true, Diagnostics: []protocol.DiagnosticRange{}, HighlightsSet: true, Highlights: []protocol.DocumentHighlight{}, AnnotationsSet: true, Annotations: []protocol.LineAnnotation{}})
-	window := model.windows[7]
+	window := model.frames.Windows[7]
 	if window.Cursorline.Visible || window.Selection.Type != 0 || len(window.SearchMatches) != 0 || len(window.Diagnostics) != 0 || len(window.Highlights) != 0 || len(window.Annotations) != 0 {
 		t.Fatalf("stale overlay state should be cleared by empty deltas: %+v", window)
 	}

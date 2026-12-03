@@ -62,7 +62,7 @@ func TestComposerSGRClickTargetsRenderedControlAfterResize(t *testing.T) {
 					commitFrame(2),
 				}})
 				model = updated.(Model)
-				if model.lastCommittedSeq != 2 {
+				if model.frames.Sequence() != 2 {
 					t.Fatal("two-header transcript frame rejected")
 				}
 				updated, _ = model.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
@@ -141,7 +141,7 @@ func TestWorkingModelineLeavesRenderedStopReachable(t *testing.T) {
 					commitFrame(2),
 				}})
 				model = updated.(Model)
-				if model.lastCommittedSeq != 2 {
+				if model.frames.Sequence() != 2 {
 					t.Fatal("working modeline frame rejected")
 				}
 				if _, y := renderedComposerControl(t, model, "Minga working"); y != model.layout.footer.Y {

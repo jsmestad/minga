@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -77,15 +78,15 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 	lease := protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 70}}
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, semantic, gutter, lease, commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("wrapped hydration rejected: %v", model.lastFrameOutcome)
 	}
-	root := model.residentRows[7].root
+	root := model.frames.Rows[7]
 	drainOutboundPackets(out)
 
 	assertTop := func(want int) {
 		t.Helper()
-		if got := model.presentationSourceStart(model.windows[7], 4); got != want {
+		if got := model.presentationSourceStart(model.frames.Windows[7], 4); got != want {
 			t.Fatalf("displayed visual top = %d, want %d", got, want)
 		}
 	}
@@ -110,14 +111,14 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 			GeometrySet: true, Geometry: geometry,
 		}}
 		model = applyTo(t, model, beginFrame(frame, frame-1), delta, lease, commitFrame(frame))
-		if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[7].root != root {
+		if model.lastFrameOutcome != renderframe.Applied || !model.frames.Rows[7].SameRows(root) {
 			t.Fatalf("scroll-only echo changed row storage or failed commit: %v", model.lastFrameOutcome)
 		}
 		drainOutboundPackets(out)
 	}
 
 	assertTop(0)
-	initial := stripRenderedLines(model.renderWindowRows(model.windows[7]))
+	initial := stripRenderedLines(model.renderWindowRows(model.frames.Windows[7]))
 	if !strings.Contains(initial[0], "!") || strings.Contains(initial[1], "!") {
 		t.Fatalf("only the source start should render its gutter sign: %q", initial)
 	}
@@ -125,18 +126,18 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 	assertTop(1)
 	wheel(tea.MouseWheelDown, 1, 0)
 	assertTop(2)
-	visible := stripRenderedLines(model.renderWindowRows(model.windows[7]))
+	visible := stripRenderedLines(model.renderWindowRows(model.frames.Windows[7]))
 	if len(visible) != 4 || !strings.HasPrefix(visible[0], "     a界") || !strings.Contains(visible[3], "fragment 5") {
 		t.Fatalf("the last full page should begin on a blank-gutter continuation: %q", visible)
 	}
-	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active {
+	if sb := model.computeScrollbar(model.frames.Windows[7], 4, 2); !sb.active {
 		t.Fatalf("scrollbar should show on the last full page: %+v", sb)
 	}
 	assertTextTarget(t, model, model.layout.body.X+6, model.layout.body.Y, 7, 70, 2, 3, 1)
 	if cursor := model.residentCursor(); cursor == nil || cursor.Y != model.layout.grid.Y+1 || cursor.X != 8 {
 		t.Fatalf("resident cursor did not retain its visual rank: %+v", cursor)
 	}
-	windowAtEOF := model.windows[7]
+	windowAtEOF := model.frames.Windows[7]
 	if lit, bg := model.cursorlineForRow(windowAtEOF, 2, 2); !lit || bg != 0x223344 {
 		t.Fatal("resident cursorline did not follow its continuation")
 	}
@@ -179,7 +180,7 @@ func TestWrappedResidentWheelStopsOnTheLastLineOfText(t *testing.T) {
 	window.Rows[5].Text = ""
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("wrapped hydration rejected: %v", model.lastFrameOutcome)
 	}
 	drainOutboundPackets(out)
@@ -188,10 +189,10 @@ func TestWrappedResidentWheelStopsOnTheLastLineOfText(t *testing.T) {
 		model = updated.(Model)
 	}
 	drainOutboundPackets(out)
-	if got := model.presentationSourceStart(model.windows[7], 4); got != 3 {
+	if got := model.presentationSourceStart(model.frames.Windows[7], 4); got != 3 {
 		t.Fatalf("the wheel stopped at visual row %d, want 3, the first row of the last line of text", got)
 	}
-	if got := model.wrappedResidentMaxTop(model.windows[7]); got != 3 {
+	if got := model.wrappedResidentMaxTop(model.frames.Windows[7]); got != 3 {
 		t.Fatalf("the last top is %d, want 3", got)
 	}
 
@@ -199,7 +200,7 @@ func TestWrappedResidentWheelStopsOnTheLastLineOfText(t *testing.T) {
 	window.Rows[5].Text = "fragment 5"
 	model = applyTo(t, model, beginFrame(2, 1),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), commitFrame(2))
-	if got := model.wrappedResidentMaxTop(model.windows[7]); got != 5 {
+	if got := model.wrappedResidentMaxTop(model.frames.Windows[7]); got != 5 {
 		t.Fatalf("the last top is %d, want 5, the last line", got)
 	}
 }
@@ -214,7 +215,7 @@ func TestWrappedWindowedWheelWaitsForCommittedTrimmedPayload(t *testing.T) {
 	window.Rows = window.Rows[1:] // Overscan starts inside the logical line.
 	content := protocol.Command{Kind: protocol.CommandWindowContent, Window: window}
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), content, commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("windowed first paint rejected: %v", model.lastFrameOutcome)
 	}
 	drainOutboundPackets(out)
@@ -224,13 +225,13 @@ func TestWrappedWindowedWheelWaitsForCommittedTrimmedPayload(t *testing.T) {
 	if len(packets) != 1 || !bytes.Equal(packets[0], protocol.EncodeScrollBatch(7, 1, 0)) {
 		t.Fatalf("windowed wheel did not forward visual motion: %v", packets)
 	}
-	if got := model.presentationSourceStart(model.windows[7], 4); got != 0 {
+	if got := model.presentationSourceStart(model.frames.Windows[7], 4); got != 0 {
 		t.Fatalf("windowed wheel predicted a local visual offset: %d", got)
 	}
 	content.Window.Scroll.AnchorVisualRowOffset = 1
 	content.Window.Geometry.VisualRowOffset++
 	model = applyTo(t, model, beginFrame(2, 1), content, commitFrame(2))
-	visible := stripRenderedLines(model.renderWindowRows(model.windows[7]))
+	visible := stripRenderedLines(model.renderWindowRows(model.frames.Windows[7]))
 	if !strings.Contains(visible[0], "fragment 2") || !strings.Contains(visible[3], "fragment 5") {
 		t.Fatalf("committed payload-relative continuation did not reach EOF: %q", visible)
 	}
@@ -242,7 +243,7 @@ func TestWrappedWindowedWheelWaitsForCommittedTrimmedPayload(t *testing.T) {
 	resident.Geometry.VisualRowOffset = 2
 	model = applyTo(t, model, beginFrame(3, 2),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: resident}, wrappedTestSemantics(resident), commitFrame(3))
-	if model.lastFrameOutcome != frameOutcomeApplied || model.presentationSourceStart(model.windows[7], 4) != 2 {
+	if model.lastFrameOutcome != renderframe.Applied || model.presentationSourceStart(model.frames.Windows[7], 4) != 2 {
 		t.Fatalf("same-epoch wrapped promotion did not install the full group: %v", model.lastFrameOutcome)
 	}
 }
@@ -260,9 +261,9 @@ func TestWrappedResidentA2A9ResizeGroupAndShiftSparseGutter(t *testing.T) {
 	lease := protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 70}}
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, semantic, gutter, lease, commitFrame(1))
-	old := model.residentRows[7]
-	oldSuffix, _ := old.get(2)
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	old := model.frames.Rows[7]
+	oldSuffix, _ := old.Get(2)
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("wrapped fixture failed to hydrate: %v", model.lastFrameOutcome)
 	}
 
@@ -291,19 +292,19 @@ func TestWrappedResidentA2A9ResizeGroupAndShiftSparseGutter(t *testing.T) {
 		2: {BufferLine: 2, SignType: 8, SignText: "!"},
 	})
 	model = applyTo(t, model, beginFrame(2, 1), delta, semantic, gutter, lease, commitFrame(2))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("matching visual A2/A9 rejected: %v", model.lastFrameOutcome)
 	}
-	store := model.residentRows[7]
-	shifted, _ := store.get(4)
-	unchanged, _ := old.get(2)
+	store := model.frames.Rows[7]
+	shifted, _ := store.Get(4)
+	unchanged, _ := old.Get(2)
 	if shifted.ID != oldSuffix.ID || shifted.BufferLine != 2 || unchanged.BufferLine != 1 {
 		t.Fatalf("stale line numbers or mutated retained snapshot: shifted=%+v old=%+v", shifted, unchanged)
 	}
 	if model.renderWork.rowUpdates != 1 || model.renderWork.rowsFetched != 6 {
 		t.Fatalf("frame replayed the splice work: %+v", model.renderWork)
 	}
-	visible := stripRenderedLines(model.renderWindowRows(model.windows[7]))
+	visible := stripRenderedLines(model.renderWindowRows(model.frames.Windows[7]))
 	if !strings.Contains(visible[0], "!") || !strings.Contains(visible[0], "fragment 2") || strings.Contains(visible[1], "!") {
 		t.Fatalf("sparse gutter did not align with shifted source start: %q", visible)
 	}
@@ -316,7 +317,7 @@ func TestWrappedResidentA2A9ResizeGroupAndShiftSparseGutter(t *testing.T) {
 	badA9.ResidentSemantics.BaseRevision, badA9.ResidentSemantics.Revision, badA9.ResidentSemantics.TargetRowRevision = 2, 3, 3
 	badA9.ResidentSemantics.RowSplices = []protocol.ResidentRowSplice{{Start: 2, DeleteCount: 1, InsertCount: 1}}
 	model = applyTo(t, model, beginFrame(3, 2), badDelta, badA9, commitFrame(3))
-	if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 2 || model.residentRows[7].root != store.root {
+	if model.lastFrameOutcome != renderframe.Rejected || model.frames.Sequence() != 2 || !model.frames.Rows[7].SameRows(store) {
 		t.Fatal("mismatched visual A2/A9 splice was not rejected atomically")
 	}
 }
@@ -340,7 +341,7 @@ func TestWrappedResidentRejectsMalformedGeometryAndGroups(t *testing.T) {
 			mutate(&window)
 			model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 				protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, semantic, commitFrame(1))
-			if model.lastFrameOutcome != frameOutcomeRejected || len(model.windows) != 0 {
+			if model.lastFrameOutcome != renderframe.Rejected || len(model.frames.Windows) != 0 {
 				t.Fatal("malformed wrapped window published")
 			}
 		})
@@ -367,12 +368,12 @@ func TestWrappedResidentRejectsInconsistentCommittedAnchor(t *testing.T) {
 			window.Geometry.ViewportTop, window.Geometry.VisualRowOffset = 1, 2
 			model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 				protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), commitFrame(1))
-			if model.lastFrameOutcome != frameOutcomeApplied {
+			if model.lastFrameOutcome != renderframe.Applied {
 				t.Fatalf("valid wrapped anchor rejected: %v", model.lastFrameOutcome)
 			}
 			drainOutboundPackets(out)
-			committed := model.windows[7]
-			root, semantics := model.residentRows[7].root, model.residentSemantics[7]
+			committed := model.frames.Windows[7]
+			root, semantics := model.frames.Rows[7], model.frames.Semantics[7]
 
 			delta := protocol.WindowContent{
 				ID: window.ID, ContentEpoch: window.ContentEpoch,
@@ -381,14 +382,14 @@ func TestWrappedResidentRejectsInconsistentCommittedAnchor(t *testing.T) {
 			mutate(&delta)
 			model = applyTo(t, model, beginFrame(2, 1),
 				protocol.Command{Kind: protocol.CommandWindowDelta, Window: delta}, commitFrame(2))
-			if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 1 {
-				t.Fatalf("bad anchor outcome=%v, committed sequence=%d", model.lastFrameOutcome, model.lastCommittedSeq)
+			if model.lastFrameOutcome != renderframe.Rejected || model.frames.Sequence() != 1 {
+				t.Fatalf("bad anchor outcome=%v, committed sequence=%d", model.lastFrameOutcome, model.frames.Sequence())
 			}
-			if !reflect.DeepEqual(model.windows[7], committed) || model.residentRows[7].root != root ||
-				model.residentSemantics[7] != semantics {
+			if !reflect.DeepEqual(model.frames.Windows[7], committed) || !model.frames.Rows[7].SameRows(root) ||
+				model.frames.Semantics[7] != semantics {
 				t.Fatal("rejected anchor changed the last committed window, row store, or semantics")
 			}
-			if got := model.presentationSourceStart(model.windows[7], 3); got != 5 {
+			if got := model.presentationSourceStart(model.frames.Windows[7], 3); got != 5 {
 				t.Fatalf("rejected anchor changed the presented origin to %d, want 5", got)
 			}
 			want := protocol.EncodeFrameRejected(1, 2, 1, protocol.RejectInvalidRetainedRows, protocol.DispositionRetryable)
@@ -417,7 +418,7 @@ func TestWrappedEOFFillDoesNotStartTextDrag(t *testing.T) {
 	lease := protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 70}}
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, wrappedTestSemantics(window), lease, commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("wrapped document shorter than its viewport rejected: %v", model.lastFrameOutcome)
 	}
 	x, y := model.layout.body.X+5, model.layout.body.Y+3

@@ -49,9 +49,9 @@ func decodedApprovalControlTranscript(t *testing.T, target protocol.AgentApprova
 
 func commitAgentControlTranscript(t *testing.T, model Model, command protocol.Command) Model {
 	t.Helper()
-	seq := model.lastCommittedSeq + 1
+	seq := model.frames.Sequence() + 1
 	updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
-		beginFrame(seq, model.lastCommittedSeq),
+		beginFrame(seq, model.frames.Sequence()),
 		{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files"}, {ID: 2, Label: "Agent", Active: true}}}}},
 		command,
 		focusOwnerCommand(0, 2),
@@ -59,7 +59,7 @@ func commitAgentControlTranscript(t *testing.T, model Model, command protocol.Co
 		commitFrame(seq),
 	}})
 	model = updated.(Model)
-	if model.lastCommittedSeq != seq {
+	if model.frames.Sequence() != seq {
 		t.Fatalf("agent controls frame %d rejected", seq)
 	}
 	return model

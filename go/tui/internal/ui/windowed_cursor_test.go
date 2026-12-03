@@ -25,7 +25,7 @@ func windowedCursorFixture(visible bool) Model {
 
 func TestWindowedWindowDrawsTheCursorItsHeaderCarries(t *testing.T) {
 	model := windowedCursorFixture(true)
-	if model.residentSemanticsFor(model.windows[2]) != nil {
+	if model.residentSemanticsFor(model.frames.Windows[2]) != nil {
 		t.Fatal("the fixture must have no resident semantics")
 	}
 	cursor := model.View().Cursor

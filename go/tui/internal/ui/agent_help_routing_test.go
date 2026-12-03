@@ -39,12 +39,12 @@ func commitAgentHelpRoutingFrame(t *testing.T, model Model, helpVisible bool, co
 		placement.SurfaceID, placement.Z, placement.HitKind = surfaceIDAgentHelp, 300, 8
 		layout.Chrome.Placements = append(layout.Chrome.Placements, placement)
 	}
-	seq := model.lastCommittedSeq + 1
-	frame := append([]protocol.Command{beginFrame(seq, model.lastCommittedSeq)}, commands...)
+	seq := model.frames.Sequence() + 1
+	frame := append([]protocol.Command{beginFrame(seq, model.frames.Sequence())}, commands...)
 	frame = append(frame, agentHelpCommand(t, helpVisible, 64), layout, commitFrame(seq))
 	updated, _ := model.Update(port.PacketMsg{Commands: frame})
 	model = updated.(Model)
-	if model.lastCommittedSeq != seq {
+	if model.frames.Sequence() != seq {
 		t.Fatalf("conversation Help frame %d rejected", seq)
 	}
 	return model

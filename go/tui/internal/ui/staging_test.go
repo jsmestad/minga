@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/port"
 	"github.com/getminga/minga/go/tui/internal/protocol"
@@ -96,44 +97,57 @@ func applyTo(t *testing.T, model Model, commands ...protocol.Command) Model {
 }
 
 func (m *Model) putWindow(window protocol.WindowContent) {
-	store, err := buildWindowRowStore(window)
+	store, err := renderframe.BuildWindowRowStore(window)
 	if err != nil {
 		m.removeWindow(window.ID)
 		return
 	}
-	window.Rows = compatibilityRows(store)
+	window.Rows = renderframe.CompatibilityRows(store)
 	m.publishWindow(window, store)
 	m.refreshCursorFromWindows()
 }
 
 func (m *Model) applyWindowDelta(delta protocol.WindowContent) {
-	window, ok := m.windows[delta.ID]
+	window, ok := m.frames.Windows[delta.ID]
 	if !ok || window.ContentEpoch != delta.ContentEpoch {
 		return
 	}
-	next := m.residentRows[delta.ID]
+	next := m.frames.Rows[delta.ID]
 	var err error
 	if delta.RowSplicesSet {
-		next, _, err = next.splice(delta, m.renderWork)
+		next, _, err = next.Splice(delta, nil)
 	} else if delta.Rows != nil {
-		next, _, err = next.resolveRows(delta.Rows)
+		next, _, err = next.ResolveRows(delta.Rows)
 	}
 	if err == nil && (delta.Rows != nil || delta.RowSplicesSet) {
-		next, err = next.withHiddenRows(delta)
+		next, err = next.WithWireHiddenRows(delta)
 	}
 	if err != nil {
 		m.removeWindow(delta.ID)
 		return
 	}
 	if delta.Rows != nil || delta.RowSplicesSet {
-		window.Rows = compatibilityRows(next)
+		window.Rows = renderframe.CompatibilityRows(next)
 	}
-	m.publishWindow(mergeWindowDelta(window, delta), next)
+	m.publishWindow(renderframe.MergeWindowDelta(window, delta), next)
 	m.refreshCursorFromWindows()
 }
 
+func (m *Model) publishWindow(window protocol.WindowContent, store renderframe.Rows) {
+	before := m.foldBasis(m.frames.Current(), window.ID)
+	m.frames.Rows[window.ID] = store
+	m.projectWindow(before, window, store)
+	window.Scroll.ResetRequired = false
+	window.HiddenRows, window.HiddenRowsSet = nil, false
+	m.frames.Windows[window.ID] = window
+}
+
 func (m *Model) removeWindow(id uint16) {
-	m.discardWindowState(id)
+	delete(m.frames.Windows, id)
+	delete(m.frames.Rows, id)
+	delete(m.frames.Gutters, id)
+	delete(m.frames.Semantics, id)
+	m.discardWindowProjection(id)
 	m.lineCache.dropWindow(id)
 	for index, windowID := range m.windowOrder {
 		if windowID == id {
@@ -227,8 +241,8 @@ func TestStaleRecoveryGenerationIsConsumedWithoutPublication(t *testing.T) {
 	if got := renderedBody(model); got != before {
 		t.Fatalf("stale recovery generation published content: %q", got)
 	}
-	if model.lastCommittedSeq != 1 || model.lastCommittedGeneration != 11 {
-		t.Fatalf("stale generation advanced committed lineage: seq=%d generation=%d", model.lastCommittedSeq, model.lastCommittedGeneration)
+	if model.frames.Sequence() != 1 || model.frames.Generation() != 11 {
+		t.Fatalf("stale generation advanced committed lineage: seq=%d generation=%d", model.frames.Sequence(), model.frames.Generation())
 	}
 }
 
@@ -280,7 +294,7 @@ func TestStagingAppliesAtomicallyOnCommit(t *testing.T) {
 	if strings.Contains(got, "first frame") {
 		t.Fatalf("committed frame should replace the prior content: %q", got)
 	}
-	if got := model.lastCommittedSeq; got != 2 {
+	if got := model.frames.Sequence(); got != 2 {
 		t.Fatalf("lastCommittedSeq = %d, want 2", got)
 	}
 }
@@ -332,10 +346,10 @@ func TestInvalidTranscriptRejectsCompleteFrameAndRecoveryKeyframeRestoresUpdates
 	if rejections != 1 || applied != 0 {
 		t.Fatalf("invalid transcript emitted rejections=%d applied=%d packets=%v", rejections, applied, packets)
 	}
-	if model.lastCommittedSeq != 1 {
-		t.Fatalf("invalid transcript advanced commit sequence to %d", model.lastCommittedSeq)
+	if model.frames.Sequence() != 1 {
+		t.Fatalf("invalid transcript advanced commit sequence to %d", model.frames.Sequence())
 	}
-	if got := model.windows[1].Rows[0].Text; got != "baseline" {
+	if got := model.frames.Windows[1].Rows[0].Text; got != "baseline" {
 		t.Fatalf("invalid transcript published sibling window %q", got)
 	}
 	if got := model.chrome[generated.OPGuiTheme].Theme.Colors[themeEditorBG]; got != beforeTheme {
@@ -355,8 +369,8 @@ func TestInvalidTranscriptRejectsCompleteFrameAndRecoveryKeyframeRestoresUpdates
 	if model.resyncPending {
 		t.Fatal("recovery keyframe did not clear pending resync")
 	}
-	if model.lastCommittedSeq != 3 || model.windows[1].Rows[0].Text != "recovered" || model.transcript.epoch != 2 || model.transcript.entry(0).message.ID != 9 || !model.transcript.pinned || model.transcript.anchor != (transcriptAnchor{}) {
-		t.Fatalf("recovery keyframe did not publish complete state: seq=%d window=%q transcript=%+v", model.lastCommittedSeq, model.windows[1].Rows[0].Text, model.transcript)
+	if model.frames.Sequence() != 3 || model.frames.Windows[1].Rows[0].Text != "recovered" || model.transcript.epoch != 2 || model.transcript.entry(0).message.ID != 9 || !model.transcript.pinned || model.transcript.anchor != (transcriptAnchor{}) {
+		t.Fatalf("recovery keyframe did not publish complete state: seq=%d window=%q transcript=%+v", model.frames.Sequence(), model.frames.Windows[1].Rows[0].Text, model.transcript)
 	}
 }
 
@@ -402,8 +416,8 @@ func TestTranscriptPreparationRejectsEveryInvalidTransition(t *testing.T) {
 			before := testTranscriptSnapshot(model.transcript)
 			model.applyCommands([]protocol.Command{beginFrame(2, 1), transcriptCommand(tt.bad), commitFrame(2)})
 
-			if model.lastCommittedSeq != 1 || !reflect.DeepEqual(model.transcript, before) {
-				t.Fatalf("invalid transition changed committed state: seq=%d before=%+v after=%+v", model.lastCommittedSeq, before, model.transcript)
+			if model.frames.Sequence() != 1 || !reflect.DeepEqual(model.transcript, before) {
+				t.Fatalf("invalid transition changed committed state: seq=%d before=%+v after=%+v", model.frames.Sequence(), before, model.transcript)
 			}
 			packets := drainOutboundPackets(out)
 			rejections := 0
@@ -535,8 +549,8 @@ func TestCommitSeqMismatchRejects(t *testing.T) {
 	if reqs := drainKeyframeRequests(t, out); len(reqs) != 0 {
 		t.Fatalf("seq mismatch must not automatically request a keyframe, got %v", reqs)
 	}
-	if model.lastCommittedSeq != 10 {
-		t.Fatalf("lastCommittedSeq should stay at 10 after a rejected commit, got %d", model.lastCommittedSeq)
+	if model.frames.Sequence() != 10 {
+		t.Fatalf("lastCommittedSeq should stay at 10 after a rejected commit, got %d", model.frames.Sequence())
 	}
 }
 

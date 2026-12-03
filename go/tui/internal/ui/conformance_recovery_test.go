@@ -124,35 +124,35 @@ func applyRecoveryFrame(t *testing.T, model *Model, out chan []byte, i int, step
 		t.Fatalf("step %d: transaction_result = %+v, want %+v", i, got, want)
 	}
 	if last := step.Expect.LastCommitted; last != nil {
-		if model.lastCommittedGeneration != last.Generation || model.lastCommittedSeq != last.FrameSeq {
-			t.Fatalf("step %d: committed = {%d,%d}, want %+v", i, model.lastCommittedGeneration, model.lastCommittedSeq, last)
+		if model.frames.Generation() != last.Generation || model.frames.Sequence() != last.FrameSeq {
+			t.Fatalf("step %d: committed = {%d,%d}, want %+v", i, model.frames.Generation(), model.frames.Sequence(), last)
 		}
 	}
 	if want := step.Expect.ResidentRows; want != nil {
-		count := len(model.windows[1].Rows)
-		if store, ok := model.residentRows[1]; ok {
-			count = store.count()
+		count := len(model.frames.Windows[1].Rows)
+		if store, ok := model.frames.Rows[1]; ok {
+			count = store.Count()
 		}
 		if count != *want {
 			t.Fatalf("step %d: resident_rows = %d, want %d", i, count, *want)
 		}
 	}
 	for _, want := range step.Expect.PaneRects {
-		geometry := model.windows[want.WindowID].Geometry
+		geometry := model.frames.Windows[want.WindowID].Geometry
 		got := conformancePane{WindowID: geometry.WindowID, Total: corpusRect(geometry.TotalRect), Content: corpusRect(geometry.ContentRect), Text: corpusRect(geometry.TextRect), Gutter: corpusRect(geometry.GutterRect)}
 		if got != want {
 			t.Fatalf("step %d: pane_rects = %+v, want %+v", i, got, want)
 		}
 	}
-	if step.Expect.WindowRows != nil && len(model.windows) != len(step.Expect.WindowRows) {
-		t.Fatalf("step %d: committed %d panes, want %d", i, len(model.windows), len(step.Expect.WindowRows))
+	if step.Expect.WindowRows != nil && len(model.frames.Windows) != len(step.Expect.WindowRows) {
+		t.Fatalf("step %d: committed %d panes, want %d", i, len(model.frames.Windows), len(step.Expect.WindowRows))
 	}
 	for key, want := range step.Expect.WindowRows {
 		id, err := strconv.ParseUint(key, 10, 16)
 		if err != nil {
 			t.Fatal(err)
 		}
-		window, ok := model.windows[uint16(id)]
+		window, ok := model.frames.Windows[uint16(id)]
 		if !ok {
 			t.Fatalf("step %d: missing window %d", i, id)
 		}
@@ -163,7 +163,7 @@ func applyRecoveryFrame(t *testing.T, model *Model, out chan []byte, i int, step
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := model.windows[uint16(id)].ContentEpoch; got != epoch {
+		if got := model.frames.Windows[uint16(id)].ContentEpoch; got != epoch {
 			t.Fatalf("step %d: pane %d content epoch = %d, want %d", i, id, got, epoch)
 		}
 	}
@@ -224,7 +224,7 @@ func assertRecoveryStatus(t *testing.T, i int, step conformanceStep, actual []by
 
 func applyRecoveryWheel(t *testing.T, model *Model, i int, step conformanceStep) {
 	t.Helper()
-	window, ok := model.windows[step.WindowID]
+	window, ok := model.frames.Windows[step.WindowID]
 	if !ok {
 		t.Fatalf("step %d: wheel target absent", i)
 	}

@@ -125,10 +125,12 @@ func runSession(program *tea.Program, reader io.ReadCloser, writer io.Writer, ou
 		ended <- workerResult{name: "ui", err: err}
 	}()
 
-	readerDone := port.StartReader(program, reader)
 	readerJoined := make(chan error, 1)
 	go func() {
-		err := <-readerDone
+		err := port.ReadPackets(reader,
+			func(packet port.PacketMsg) { program.Send(packet) },
+			func(log port.LogMsg) { program.Send(log) },
+		)
 		readerJoined <- err
 		ended <- workerResult{name: "input", err: err}
 	}()

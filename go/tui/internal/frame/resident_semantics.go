@@ -1,4 +1,4 @@
-package ui
+package frame
 
 import (
 	"fmt"
@@ -9,23 +9,25 @@ import (
 
 const maxResidentSemanticRows = 65_536
 
-type residentSemanticStore struct {
+type ResidentSemantics struct {
 	contentEpoch   uint32
-	revision       uint32
-	rowRevision    uint32
+	Revision       uint32
+	RowRevision    uint32
 	rowCount       uint32
 	firstRowID     uint64
 	lastRowID      uint64
-	cursor         protocol.ResidentCursor
-	cursorline     protocol.ResidentCursorline
-	selection      protocol.ResidentSelection
-	tabWidth       byte
-	activeGuideCol uint16
-	guideCols      []uint16
+	Cursor         protocol.ResidentCursor
+	Cursorline     protocol.ResidentCursorline
+	Selection      protocol.ResidentSelection
+	TabWidth       byte
+	ActiveGuideCol uint16
+	GuideCols      []uint16
 	guides         *residentGuideNode
 	diagnostics    *residentDiagnosticNode
 	annotations    *residentAnnotationNode
 }
+
+func (s *ResidentSemantics) ContentEpoch() uint32 { return s.contentEpoch }
 
 type residentGuideNode struct {
 	start    uint32
@@ -59,14 +61,14 @@ type residentDiagnosticNode struct {
 	maxEnd   uint32
 }
 
-func applyResidentSemantics(base *residentSemanticStore, wire protocol.ResidentSemantics, window protocol.WindowContent, rows residentRows) (*residentSemanticStore, error) {
+func ApplyResidentSemantics(base *ResidentSemantics, wire protocol.ResidentSemantics, window protocol.WindowContent, rows Rows) (*ResidentSemantics, error) {
 	if wire.Version != 1 || (wire.Mode != 0 && wire.Mode != 1) {
 		return nil, fmt.Errorf("unsupported resident semantics version or mode")
 	}
-	if !rows.complete() {
+	if !rows.Complete() {
 		return nil, fmt.Errorf("resident semantics require a complete row store")
 	}
-	if wire.RowCount > maxResidentSemanticRows || int(wire.RowCount) != rows.count() {
+	if wire.RowCount > maxResidentSemanticRows || int(wire.RowCount) != rows.Count() {
 		return nil, fmt.Errorf("resident semantic row count mismatch")
 	}
 	if window.ContentEpoch != wire.ContentEpoch {
@@ -78,17 +80,17 @@ func applyResidentSemantics(base *residentSemanticStore, wire protocol.ResidentS
 	if wire.Revision == 0 {
 		return nil, fmt.Errorf("zero resident semantic revision")
 	}
-	var next residentSemanticStore
+	var next ResidentSemantics
 	if wire.Mode == 0 {
 		if wire.BaseRevision != 0 || wire.TargetRowRevision == 0 || len(wire.RowSplices) != 0 {
 			return nil, fmt.Errorf("invalid resident semantic keyframe")
 		}
-		next = residentSemanticStore{contentEpoch: wire.ContentEpoch, rowCount: wire.RowCount}
+		next = ResidentSemantics{contentEpoch: wire.ContentEpoch, rowCount: wire.RowCount}
 	} else {
-		if base == nil || base.contentEpoch != wire.ContentEpoch || base.revision != wire.BaseRevision || wire.Revision <= wire.BaseRevision {
+		if base == nil || base.contentEpoch != wire.ContentEpoch || base.Revision != wire.BaseRevision || wire.Revision <= wire.BaseRevision {
 			return nil, fmt.Errorf("resident semantic base mismatch")
 		}
-		expectedRowRevision := base.rowRevision
+		expectedRowRevision := base.RowRevision
 		if len(wire.RowSplices) > 0 {
 			if expectedRowRevision == ^uint32(0) {
 				return nil, fmt.Errorf("resident row revision overflow")
@@ -149,35 +151,35 @@ func applyResidentSemantics(base *residentSemanticStore, wire protocol.ResidentS
 	}
 	cols := append([]uint16(nil), wire.GuideCols...)
 	next.contentEpoch = wire.ContentEpoch
-	next.revision = wire.Revision
-	next.rowRevision = wire.TargetRowRevision
+	next.Revision = wire.Revision
+	next.RowRevision = wire.TargetRowRevision
 	next.rowCount = wire.RowCount
 	next.firstRowID = wire.FirstRowID
 	next.lastRowID = wire.LastRowID
-	next.cursor = wire.Cursor
-	next.cursorline = wire.Cursorline
-	next.selection = wire.Selection
-	next.tabWidth = wire.TabWidth
-	next.activeGuideCol = wire.ActiveGuideCol
-	next.guideCols = cols
+	next.Cursor = wire.Cursor
+	next.Cursorline = wire.Cursorline
+	next.Selection = wire.Selection
+	next.TabWidth = wire.TabWidth
+	next.ActiveGuideCol = wire.ActiveGuideCol
+	next.GuideCols = cols
 	next.guides = guides
 	next.diagnostics = diagnostics
 	next.annotations = annotations
 	return &next, nil
 }
 
-func validateResidentBoundaryIDs(wire protocol.ResidentSemantics, rows residentRows) error {
+func validateResidentBoundaryIDs(wire protocol.ResidentSemantics, rows Rows) error {
 	if wire.RowCount == 0 {
 		if wire.FirstRowID != 0 || wire.LastRowID != 0 {
 			return fmt.Errorf("nonzero empty resident boundary ids")
 		}
 		return nil
 	}
-	first, ok := rows.get(0)
+	first, ok := rows.Get(0)
 	if !ok || first.ID == 0 || first.ID != wire.FirstRowID {
 		return fmt.Errorf("resident first row id mismatch")
 	}
-	last, ok := rows.get(rows.count() - 1)
+	last, ok := rows.Get(rows.Count() - 1)
 	if !ok || last.ID == 0 || last.ID != wire.LastRowID {
 		return fmt.Errorf("resident last row id mismatch")
 	}
@@ -264,14 +266,14 @@ func applyGuideReplacements(root *residentGuideNode, replacements []protocol.Res
 			return nil, fmt.Errorf("invalid resident guide replacement")
 		}
 		previousEnd = replacement.End
-		cursor := replacement.Start
+		Cursor := replacement.Start
 		for _, run := range replacement.Runs {
-			if run.Start != cursor || run.End <= run.Start || run.End > replacement.End {
+			if run.Start != Cursor || run.End <= run.Start || run.End > replacement.End {
 				return nil, fmt.Errorf("incomplete resident guide run coverage")
 			}
-			cursor = run.End
+			Cursor = run.End
 		}
-		if cursor != replacement.End {
+		if Cursor != replacement.End {
 			return nil, fmt.Errorf("incomplete resident guide run coverage")
 		}
 		left, tail := guideSplit(root, replacement.Start)
@@ -728,19 +730,19 @@ func diagnosticsAt(n *residentDiagnosticNode, row uint32, out *[]protocol.Reside
 	}
 }
 
-func (s *residentSemanticStore) guideLevel(row uint32) (uint16, bool) {
+func (s *ResidentSemantics) GuideLevel(row uint32) (uint16, bool) {
 	if s == nil {
 		return 0, false
 	}
 	return guideLevelAt(s.guides, row, 0)
 }
-func (s *residentSemanticStore) rowAnnotations(row uint32) []protocol.ResidentAnnotation {
+func (s *ResidentSemantics) RowAnnotations(row uint32) []protocol.ResidentAnnotation {
 	if s == nil {
 		return nil
 	}
 	return annotationsAt(s.annotations, row, 0)
 }
-func (s *residentSemanticStore) rowDiagnostics(row uint32) []protocol.ResidentDiagnostic {
+func (s *ResidentSemantics) RowDiagnostics(row uint32) []protocol.ResidentDiagnostic {
 	if s == nil {
 		return nil
 	}

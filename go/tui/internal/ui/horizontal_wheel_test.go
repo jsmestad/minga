@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -16,7 +17,7 @@ import (
 func TestHorizontalWheelPacketsMatchPaintedSteps(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := New(16, 7, out)
-	model.gutters[7] = protocol.Gutter{SignColWidth: 2}
+	model.frames.Gutters[7] = protocol.Gutter{SignColWidth: 2}
 	model.putWindow(protocol.WindowContent{
 		ID: 7, ContentEpoch: 9, GeometrySet: true, ScrollSet: true,
 		CursorVisible: true, CursorCol: 2,
@@ -65,7 +66,7 @@ func TestHorizontalWheelPacketsMatchPaintedSteps(t *testing.T) {
 		if (step.want == nil && len(packets) != 0) || (step.want != nil && (len(packets) != 1 || !bytes.Equal(packets[0], step.want))) {
 			t.Fatalf("%s: packets = %v, want %v", step.name, packets, step.want)
 		}
-		windows := model.windows[7]
+		windows := model.frames.Windows[7]
 		if painted := xansi.Strip(model.renderWindowRows(windows)[0]); painted != step.row {
 			t.Fatalf("%s: first row = %q, want %q", step.name, painted, step.row)
 		}
@@ -114,7 +115,7 @@ func TestHorizontalWheelIgnoresLongRowsOutsideCommittedViewport(t *testing.T) {
 	if packets := drainPackets(out); len(packets) != 0 {
 		t.Fatalf("horizontal wheel sent pan past the zero limit: %v", packets)
 	}
-	rows := model.renderWindowRows(model.windows[7])
+	rows := model.renderWindowRows(model.frames.Windows[7])
 	for index, want := range []string{"abc", "xy"} {
 		if got := strings.TrimRight(xansi.Strip(rows[index]), " ▐"); got != want {
 			t.Fatalf("visible row %d after wheel = %q, want %q", index, got, want)
@@ -164,7 +165,7 @@ func TestHorizontalWheelReversesFromPastCommittedExtent(t *testing.T) {
 		if (step.want == nil && len(packets) != 0) || (step.want != nil && (len(packets) != 1 || !bytes.Equal(packets[0], step.want))) {
 			t.Fatalf("wheel %v to column %d: packets = %v, want %v", step.button, step.left, packets, step.want)
 		}
-		if got := model.presentationScrollEffectiveLeft(model.windows[7]); got != step.left {
+		if got := model.presentationScrollEffectiveLeft(model.frames.Windows[7]); got != step.left {
 			t.Fatalf("wheel %v: presented left = %d, want %d", step.button, got, step.left)
 		}
 	}
@@ -214,14 +215,14 @@ func TestHorizontalWheelEchoRebasesThenYieldsToAuthority(t *testing.T) {
 			delta.Geometry.ViewportLeft = left
 		}
 		model = applyTo(t, model, beginFrame(frameID, frameID-1), protocol.Command{Kind: protocol.CommandWindowDelta, Window: delta}, commitFrame(frameID))
-		if model.lastFrameOutcome != frameOutcomeApplied || model.windows[7].ScrollLeft != left {
+		if model.lastFrameOutcome != renderframe.Applied || model.frames.Windows[7].ScrollLeft != left {
 			t.Fatalf("frame %d did not commit left %d", frameID, left)
 		}
 		drainPackets(out)
 	}
 	assertPaint := func(want string) {
 		t.Helper()
-		if got := strings.TrimRight(xansi.Strip(model.renderWindowRows(model.windows[7])[0]), " ▐"); got != want {
+		if got := strings.TrimRight(xansi.Strip(model.renderWindowRows(model.frames.Windows[7])[0]), " ▐"); got != want {
 			t.Fatalf("frame %d painted %q, want %q", frameID, got, want)
 		}
 	}
@@ -324,7 +325,7 @@ func TestHorizontalWheelDragDefersPaintAndHitUntilCommit(t *testing.T) {
 	}
 	assertPaint := func(want string) {
 		t.Helper()
-		if got := xansi.Strip(model.renderWindowRows(model.windows[7])[0]); got != want {
+		if got := xansi.Strip(model.renderWindowRows(model.frames.Windows[7])[0]); got != want {
 			t.Fatalf("painted %q, want %q", got, want)
 		}
 	}
@@ -335,7 +336,7 @@ func TestHorizontalWheelDragDefersPaintAndHitUntilCommit(t *testing.T) {
 		scroll.AnchorLeft, scroll.HorizontalPanAck = left, ack
 		delta := protocol.WindowContent{ID: 7, ContentEpoch: 9, ScrollLeftSet: true, ScrollLeft: left, ScrollSet: true, Scroll: scroll}
 		model = applyTo(t, model, beginFrame(frameID, frameID-1), protocol.Command{Kind: protocol.CommandWindowDelta, Window: delta}, presentation(presentationID), commitFrame(frameID))
-		if model.lastFrameOutcome != frameOutcomeApplied || model.windows[7].ScrollLeft != left {
+		if model.lastFrameOutcome != renderframe.Applied || model.frames.Windows[7].ScrollLeft != left {
 			t.Fatalf("frame %d did not commit left %d", frameID, left)
 		}
 		drainPackets(out)
@@ -391,7 +392,7 @@ func TestHorizontalWheelRequiresEligibleUnwrappedPane(t *testing.T) {
 				}
 			}
 			model.putWindow(window)
-			initial := strings.Join(model.renderWindowRows(model.windows[7]), "\n")
+			initial := strings.Join(model.renderWindowRows(model.frames.Windows[7]), "\n")
 			for _, wheel := range []tea.Mouse{
 				{Button: tea.MouseWheelDown, Mod: tea.ModShift},
 				{Button: tea.MouseWheelUp, Mod: tea.ModShift},
@@ -405,7 +406,7 @@ func TestHorizontalWheelRequiresEligibleUnwrappedPane(t *testing.T) {
 			if packets := drainPackets(out); len(packets) != 0 {
 				t.Fatalf("horizontal wheel escaped pane eligibility: %v", packets)
 			}
-			if painted := strings.Join(model.renderWindowRows(model.windows[7]), "\n"); painted != initial {
+			if painted := strings.Join(model.renderWindowRows(model.frames.Windows[7]), "\n"); painted != initial {
 				t.Fatal("horizontal wheel changed ineligible pane paint")
 			}
 		})

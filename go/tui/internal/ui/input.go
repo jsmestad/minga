@@ -243,7 +243,7 @@ func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
 	if !ok {
 		return row, col
 	}
-	window := m.windows[windowID]
+	window := m.frames.Windows[windowID]
 	placement, ok := m.semanticWindowPlacement(window)
 	if !ok {
 		return row, col

@@ -59,8 +59,8 @@ func applyOutputDrawerFrame(t *testing.T, m Model, seq, base uint32, fields gene
 
 func assertOutputFrameCommitted(t *testing.T, m Model, seq uint32) {
 	t.Helper()
-	if m.lastCommittedSeq != seq || m.protocolError != "" {
-		t.Fatalf("output frame %d did not commit: last committed %d, protocol error %q", seq, m.lastCommittedSeq, m.protocolError)
+	if m.frames.Sequence() != seq || m.protocolError != "" {
+		t.Fatalf("output frame %d did not commit: last committed %d, protocol error %q", seq, m.frames.Sequence(), m.protocolError)
 	}
 }
 

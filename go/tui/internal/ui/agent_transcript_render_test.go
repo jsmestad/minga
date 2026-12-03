@@ -535,8 +535,8 @@ func TestReplacementPinIntentReportingThroughUpdate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			out := make(chan []byte, 16)
 			model := residentModel(t, 100)
+			model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), commitFrame(1))
 			model.out = out
-			model.lastCommittedSeq = 1
 			test.prepare(&model)
 			anchor := model.transcript.anchor
 			frame := test.frame(model)

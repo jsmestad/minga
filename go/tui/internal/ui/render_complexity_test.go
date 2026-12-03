@@ -35,7 +35,7 @@ func productionComplexityModel(t *testing.T, count int) Model {
 func applyProductionOrdinaryEdit(t *testing.T, model Model, count int) Model {
 	t.Helper()
 	middle := count / 2
-	previous, ok := model.residentRows[1].get(middle)
+	previous, ok := model.frames.Rows[1].Get(middle)
 	if !ok {
 		t.Fatalf("missing resident row %d", middle)
 	}
@@ -60,7 +60,7 @@ func TestOrdinaryEditComposeWorkIsIndependentOfResidentDocumentSize(t *testing.T
 			if failures := renderComplexityFailures(measurement); len(failures) != 0 {
 				t.Fatalf("resident rows %d: %v (measurement=%+v)", count, failures, measurement)
 			}
-			row, ok := model.residentRows[1].get(count / 2)
+			row, ok := model.frames.Rows[1].Get(count / 2)
 			if !ok {
 				t.Fatalf("missing edited resident row")
 			}
@@ -89,7 +89,7 @@ func TestVisibleMiddleStructuralSpliceHasBoundedProductionWork(t *testing.T) {
 			if failures := renderComplexityFailures(measurement); len(failures) != 0 {
 				t.Fatalf("resident rows %d: %v (%+v)", count, failures, measurement)
 			}
-			row, ok := model.residentRows[1].get(middle)
+			row, ok := model.frames.Rows[1].Get(middle)
 			if !ok || row.ID != inserted.ID {
 				t.Fatal("structural splice did not publish")
 			}

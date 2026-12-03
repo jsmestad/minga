@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	renderframe "github.com/getminga/minga/go/tui/internal/frame"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -92,7 +93,7 @@ func TestTerminalFittedGridShowsLastWindowedWrappedRowAboveStatus(t *testing.T) 
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, commitFrame(1))
 	lines := strings.Split(renderedBody(model), "\n")
-	if model.lastFrameOutcome != frameOutcomeApplied || len(lines) != height ||
+	if model.lastFrameOutcome != renderframe.Applied || len(lines) != height ||
 		!strings.Contains(lines[height-2], "last wrapped row") || !strings.Contains(lines[height-1], "row 1 col 1") {
 		t.Fatalf("fitted grid (%d pane rows) did not display the final wrapped row and status: %q", paneRows, lines)
 	}
