@@ -4372,11 +4372,9 @@ defmodule Minga.Buffer.Process do
 
   # "Cannot reject <task> in <path>: <later task> rewrote its text at line <n>. Reject <later task> first."
   @spec log_reject_overlap(state(), review_target_input(), UndoHistory.minga_group()) :: :ok
-  defp log_reject_overlap(state, {:rejected, _id}, key), do: log_reject_overlap(state, nil, key)
-
   defp log_reject_overlap(state, target, key) do
     rejected =
-      case target && UndoHistory.review_target_tasks(target) do
+      case UndoHistory.review_target_tasks(target) do
         [task] -> task_label(task)
         _several -> "the selected Minga tasks"
       end

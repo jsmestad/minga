@@ -1331,8 +1331,10 @@ defmodule Minga.Buffer.UndoHistory do
       else: :empty
   end
 
-  @doc "The tasks whose changes a prepared review target covers, each once."
-  @spec review_target_tasks(review_target()) :: [task()]
+  @doc "The tasks whose changes a prepared review target covers, each once. None for a reject's own unit."
+  @spec review_target_tasks(review_target() | rejected_unit()) :: [task()]
+  def review_target_tasks({:rejected, _id}), do: []
+
   def review_target_tasks({_revision, units}) when is_list(units),
     do: units |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
