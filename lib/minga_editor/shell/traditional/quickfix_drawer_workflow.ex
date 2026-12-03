@@ -18,14 +18,19 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow do
   @typedoc "A frontend click: close the drawer, or visit the row at an index of the list it was shown."
   @type action :: :close | {:visit, non_neg_integer()}
 
-  @doc "Installs `list` as the shared quickfix list and shows it in the drawer with the keyboard."
+  @doc """
+  Installs `list` as the shared quickfix list and shows it in the drawer with the keyboard.
+
+  An empty list closes the drawer if it is showing and says the list is empty, so the drawer never shows a list with no rows.
+  """
   @spec show(EditorState.t(), Quickfix.t()) :: EditorState.t()
   def show(%EditorState{} = state, %Quickfix{} = list) do
     state = EditorState.put_quickfix(state, list)
 
-    if Quickfix.size(list) == 0,
-      do: NoticeWorkflow.publish(state, "The quickfix list is empty"),
-      else: update(state, &TraditionalState.open_quickfix_drawer/1)
+    case Quickfix.size(list) do
+      0 -> state |> close() |> NoticeWorkflow.publish("The quickfix list is empty")
+      _rows -> update(state, &TraditionalState.open_quickfix_drawer/1)
+    end
   end
 
   @doc "Whether the quickfix drawer is on screen and has the keyboard."
@@ -64,10 +69,17 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow do
     end
   end
 
-  @doc "`]q` / `[q` from the drawer: steps the list like the editor does and hands the keyboard to the file."
+  @doc """
+  `]q` / `[q` from the drawer: steps the list like the editor does and hands the keyboard to the file.
+
+  When the list is empty or the location is unavailable the keyboard stays in the drawer, beside the notice that says why.
+  """
   @spec step(EditorState.t(), :next | :previous) :: EditorState.t()
   def step(%EditorState{} = state, direction) do
-    state |> QuickfixWorkflow.step(direction) |> update(&TraditionalState.blur_drawer/1)
+    case QuickfixWorkflow.step_result(state, direction) do
+      {:ok, visited} -> update(visited, &TraditionalState.blur_drawer/1)
+      {:error, unvisited} -> unvisited
+    end
   end
 
   @doc "Applies a click only to the list the frontend showed, while the drawer is on screen."
@@ -100,6 +112,7 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow do
   defp visit(state, id, index) do
     case QuickfixWorkflow.jump(state, id, index) do
       {:ok, visited} -> update(visited, &TraditionalState.blur_drawer/1)
+      {:error, unvisited} -> unvisited
       :stale -> state
     end
   end

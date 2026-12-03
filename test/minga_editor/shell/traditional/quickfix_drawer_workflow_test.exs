@@ -115,6 +115,44 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert FrameIntent.from_editor_state(closed).quickfix_drawer.offer == 0
   end
 
+  test "after Enter, C-w j returns the keyboard to the drawer, so q closes it", ctx do
+    {:handled, jumped} = DrawerInput.handle_key(ctx.shown, 13, 0)
+    refute QuickfixDrawerWorkflow.focused?(jumped)
+
+    back = MingaEditor.Commands.Movement.execute(jumped, :window_down)
+    assert QuickfixDrawerWorkflow.focused?(back)
+    assert FocusOwner.derive(back).surface == :quickfix
+
+    {:handled, closed} = DrawerInput.handle_key(back, ?q, 0)
+    assert FrameIntent.from_editor_state(closed).quickfix_drawer.offer == 0
+  end
+
+  test "an empty list closes a drawer that is showing, rather than showing no rows", ctx do
+    empty = Quickfix.replace(:captured, "Nothing", [], nil)
+    state = QuickfixDrawerWorkflow.show(ctx.shown, empty)
+
+    assert FrameIntent.from_editor_state(state).quickfix_drawer.offer == 0
+    refute QuickfixDrawerWorkflow.focused?(state)
+    assert state.interaction.quickfix == empty
+  end
+
+  test "a step or visit that cannot reach its location keeps the keyboard in the drawer", ctx do
+    File.rm!(ctx.second)
+
+    clicked = QuickfixDrawerWorkflow.click(ctx.shown, ctx.list.id, {:visit, 1})
+    assert QuickfixDrawerWorkflow.focused?(clicked)
+
+    at_first =
+      ctx.shown
+      |> QuickfixDrawerWorkflow.click(ctx.list.id, {:visit, 0})
+      |> MingaEditor.Commands.Movement.execute(:window_down)
+
+    {:handled, waiting} = DrawerInput.handle_key(at_first, ?], 0)
+    {:handled, stepped} = DrawerInput.handle_key(waiting, ?q, 0)
+    assert stepped.interaction.quickfix.current == 1
+    assert QuickfixDrawerWorkflow.focused?(stepped)
+  end
+
   test "an empty list does not open the drawer", ctx do
     empty = Quickfix.replace(:captured, "Nothing", [], nil)
     state = QuickfixDrawerWorkflow.close(ctx.shown) |> QuickfixDrawerWorkflow.show(empty)
