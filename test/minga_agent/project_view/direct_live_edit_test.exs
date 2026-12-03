@@ -11,6 +11,7 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
   alias Minga.Buffer.FileMutation
   alias Minga.Buffer.FileMutation.Receipt
   alias MingaAgent.ProjectView
+  alias MingaAgent.Test.RetainedContextFixture
   alias MingaAgent.ToolRouter
 
   @moduletag :tmp_dir
@@ -178,6 +179,41 @@ defmodule MingaAgent.ProjectView.DirectLiveEditTest do
     monitor = Process.monitor(buffer)
     end_holder(task)
     assert_receive {:DOWN, ^monitor, :process, ^buffer, {:shutdown, :lease_ended}}
+  end
+
+  test "the read_file tool reads what the file holds after a command changed it under the task's buffer",
+       ctx do
+    path = write(ctx.root, "lib/read.ex", "one\ntwo\n")
+    task = holder()
+    router = ToolRouter.context(ctx.view, nil, nil)
+
+    assert {:ok, _receipt} =
+             mutate(ctx.view, "lib/read.ex", {:edit, [{"two", "TWO"}]}, lease_holder: task)
+
+    assert {:ok, buffer} = Buffer.pid_for_path(path)
+    retained = RetainedContextFixture.new(ctx.root, "minga-only-read")
+
+    # A formatter rewrites the file while the buffer stays open for the task.
+    File.write!(path, "formatted\nlines\n")
+
+    assert {:ok, whole} =
+             ToolRouter.capture_file(router, path, retained.artifact_store, retained.capture_key)
+
+    assert whole.view =~ "formatted"
+    refute whole.view =~ "TWO"
+
+    File.write!(path, "again\nchanged\n")
+    retained = RetainedContextFixture.new(ctx.root, "minga-only-read-lines")
+
+    assert {:ok, lines} =
+             ToolRouter.capture_file(router, path, retained.artifact_store, retained.capture_key,
+               offset: 2,
+               limit: 1
+             )
+
+    assert lines.view =~ "changed"
+    assert Buffer.text_snapshot(buffer).content == "again\nchanged\n"
+    assert {:ok, ^buffer} = Buffer.pid_for_path(path)
   end
 
   defp mutate(view, relative, operation, opts) do

@@ -652,6 +652,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
         case Buffer.opened_by_you(buffer) do
           :ok -> {:ok, buffer, :existing, editor_placement(tabs)}
           :stopped -> acquire_manual_file(state, tabs, path, size)
+          {:error, _reason} = error -> error
         end
 
       nil ->
@@ -1066,7 +1067,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
       state
     else
-      # A buffer that stopped first reaches the editor as this monitor's DOWN.
+      # A buffer that stopped first reaches the editor as this monitor's DOWN; a busy one still takes the request later.
       _claimed = Buffer.opened_by_you(pid)
       EditorState.record_buffer_monitor(state, pid, Process.monitor(pid))
     end

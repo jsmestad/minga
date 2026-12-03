@@ -146,6 +146,7 @@ defmodule Minga.Buffer do
     else
       :not_found -> acquire_new_file(abs_path, events_registry, opts)
       :stopped -> acquire_unleased(abs_path, events_registry, opts)
+      {:error, _reason} = error -> error
     end
   end
 
@@ -160,6 +161,7 @@ defmodule Minga.Buffer do
     else
       :not_found -> acquire_new_file(abs_path, events_registry, opts)
       :stopped -> acquire_leased(abs_path, events_registry, opts, holder)
+      {:error, _reason} = error -> error
     end
   end
 
@@ -172,11 +174,11 @@ defmodule Minga.Buffer do
     end
   end
 
-  @spec lease_found(pid(), pid()) :: :ok | :stopped
+  @spec lease_found(pid(), pid()) :: :ok | :stopped | {:error, term()}
   defp lease_found(pid, holder) do
     BufferProcess.lease(pid, holder)
   catch
-    :exit, _reason -> :stopped
+    :exit, reason -> stopped_or_error(reason)
   end
 
   @doc "Takes a lease on a buffer for a Minga edit, held by `holder` until that process ends. See `acquire_file/3`."
@@ -186,14 +188,27 @@ defmodule Minga.Buffer do
   @doc """
   Tells a buffer you have it open, so no lease closes it and listeners that skipped its Minga-only open attach.
 
-  Returns `:stopped` when the buffer stopped first, because its last lease ended before it heard from you; open the file again to get a buffer that stays.
+  Returns `:stopped` when the buffer stopped first, because its last lease ended before it heard from you; open the file again to get a buffer that stays. Any other failure, such as a timeout from a busy buffer, is an error, not a stop.
   """
-  @spec opened_by_you(t()) :: :ok | :stopped
+  @spec opened_by_you(t()) :: :ok | :stopped | {:error, term()}
   def opened_by_you(server) do
     BufferProcess.opened_by_you(server)
   catch
-    :exit, _reason -> :stopped
+    :exit, reason -> stopped_or_error(reason)
   end
+
+  # Only a buffer that is gone, or that stopped while the call waited, has stopped; asking it again would find a new
+  # one. A timeout or a crash is an error, so a caller never loops on a buffer that is busy or broken.
+  @spec stopped_or_error(term()) :: :stopped | {:error, term()}
+  defp stopped_or_error(reason), do: if(stopped?(reason), do: :stopped, else: {:error, reason})
+
+  @spec stopped?(term()) :: boolean()
+  defp stopped?({reason, {GenServer, :call, _call}}), do: stopped?(reason)
+  defp stopped?(:noproc), do: true
+  defp stopped?(:normal), do: true
+  defp stopped?(:shutdown), do: true
+  defp stopped?({:shutdown, _reason}), do: true
+  defp stopped?(_reason), do: false
 
   @doc "True while a buffer is open only for Minga's edits: a Minga edit started it and the editor never showed it."
   @spec minga_only?(t()) :: boolean()

@@ -234,6 +234,26 @@ defmodule Minga.Buffer.MingaLeaseTest do
     end
   end
 
+  describe "telling a buffer you have it open" do
+    test "says it stopped only when the buffer is gone", ctx do
+      {:ok, buffer, :started} = acquire(ctx, holder())
+      :ok = GenServer.stop(buffer, {:shutdown, :closed})
+
+      assert Buffer.opened_by_you(buffer) == :stopped
+    end
+
+    test "reports a buffer that fails on the request as an error, not a stop" do
+      failing =
+        spawn(fn ->
+          receive do
+            {:"$gen_call", _from, :opened_by_you} -> exit(:boom)
+          end
+        end)
+
+      assert {:error, {:boom, {GenServer, :call, _call}}} = Buffer.opened_by_you(failing)
+    end
+  end
+
   describe "a buffer you have open" do
     test "is never closed by a lease", ctx do
       {:ok, buffer, :started} =

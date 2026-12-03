@@ -2711,6 +2711,8 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call(:text_snapshot, _from, state) do
+    state = refresh_minga_only(state)
+
     snapshot = %Minga.Buffer.TextSnapshot{
       content: Document.content(state.document),
       version: BufState.version(state),
@@ -2747,6 +2749,7 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call({:content_prefix_with_version, max_bytes}, _from, state) do
+    state = refresh_minga_only(state)
     total = Document.content_byte_size(state.document)
     count = min(total, max_bytes)
     prefix = Document.slice_byte_range(state.document, 0, count)
@@ -3226,6 +3229,8 @@ defmodule Minga.Buffer.Process do
         _from,
         state
       ) do
+    state = refresh_minga_only(state)
+
     {content, selected_count, total, complete?} =
       Lines.bounded_contents(state.document, start_line, line_count, max_bytes)
 
