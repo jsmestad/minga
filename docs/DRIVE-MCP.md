@@ -64,6 +64,7 @@ pi before 0.99 has no MCP support of its own. Install the adapter with `pi insta
 | `act` | Any other `minga-drive` action: `key` (Vim notation, such as `<Space>ff`), `text`, `wheel`, `resize`, `waitFrame`, `targets`, `placement` (see [Out of the way](#out-of-the-way)). A key with Command held goes to the menu bar first, as a keyboard's does, so `<D-q>` asks to quit and `<D-s>` saves. Keys after a Command key go one at a time to whatever is key then, and Quit's prompt only appears once the editor core answers, so send keys for the prompt in a later `act`, after `waitFrame`. |
 | `capture` | The window PNG as an image, and JSON with the anatomy parts, accessibility tree, targets, and each editor pane's buffer, visible rows and scroll position. Files stay in the instance's output folder. |
 | `quit`, `list_instances` | Ends an instance or lists the running ones. Closing the server quits every instance it started. |
+| `activate` | Presses an enabled native file-panel button by its exact name from `list_targets.nativeTargets`. Requires macOS Accessibility permission. Does not send a mouse event. |
 
 Input tools wait for the editor to handle the input and present the frame before they return, so the next `capture` or `list_targets` sees the result. Pass `settle: false` to skip that wait.
 
