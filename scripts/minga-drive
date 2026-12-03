@@ -416,6 +416,7 @@ class Driven:
             if not self.opened.is_file():
                 raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
+        env["MINGA_DRIVER_PROJECT_DIRECTORY"] = str(self.project)
         config_lines = list(launch.get("config", []))
         if "agent" in launch:
             # The script stays outside the project copy, so the agent's own tools never see it.

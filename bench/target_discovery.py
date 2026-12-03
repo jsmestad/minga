@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run blinded Claude Code trials against a built checkout's real minga-drive MCP server.
 
-Build the checkout first using minga-drive's build steps. Run `python3 scripts/bench_target_discovery.py --out DIR`. Pass `--checkout` for a different build and `--baseline DIR` to require the baseline's exact evaluator, fixtures and agent settings. Use `--holdout` only when comparing the baseline and selected candidate.
+Build each checkout first using minga-drive's build steps. Run `python3 bench/target_discovery.py --out DIR`. Pass `--checkout` for a different build and `--baseline DIR` to require the baseline's exact evaluator, fixtures and agent settings. Use `--holdout` only after selecting a winner.
 """
 
 import argparse
@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -25,10 +26,13 @@ TRIALS = 5
 BUDGET = 8
 SYSTEM = "Use only the provided MCP tools, with a budget of eight calls including failures. For input, use named targets returned by the tools in this session, not coordinates or keys."
 AGENT_FLAGS = ["-p", "--model", MODEL, "--effort", "low", "--restricted", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--no-session-persistence", "--system-prompt", SYSTEM, "--output-format", "stream-json", "--verbose"]
-# Native Open can show the login user's Documents folder despite the private Minga profile. Keep verification captures local in every trial.
+# Screenshots and the full accessibility tree are local verification artifacts, never model input.
 TOOLS = {"list_instances", "list_targets", "click", "hover", "scroll", "drag"}
 POINTER = {"click", "hover", "scroll", "drag"}
 COORDINATES = {"x", "y", "row", "col"}
+NATIVE_CONTROLS = {"sheet/button:Cancel", "sheet/button:Open", "sheet/field:Search"}
+NATIVE_LIST_WARNING = "The open sheet is blocking editor targets but exposes no reachable named controls."
+EXPECTED_INPUT = {"file_tree": ("click", "filetree", "row"), "open_sheet": ("click", "sheet", "button"), "divider": ("drag", "editor", "divider"), "holdout": ("click", "minibuffer", "item")}
 CASES = {
     "file_tree": ("open_by_target_name", 2, "Open lib/ledger/report.ex from the file tree."),
     "open_sheet": ("open_file_sheet", 2, "Dismiss the Open dialog without opening a file. Leave report.ex active."),
@@ -127,14 +131,46 @@ def error_text(reply):
     return None
 
 
+def text_result(payload, *, error=False):
+    text = payload if error else json.dumps(payload, separators=(",", ":"))
+    return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def agent_result(name, response, native_sheet):
+    """Remove checkout metadata and keep native filesystem labels out of remote model requests."""
+    if name == "list_instances":
+        if error_text(response):
+            return text_result("Could not list running instances.", error=True)
+        payload = next(payloads(response["result"]))
+        return text_result({"ok": True, "instances": [{"instance": entry["instance"], "running": entry["running"]} for entry in payload["instances"]]})
+    if not native_sheet:
+        return response["result"] if "result" in response else text_result(error_text(response), error=True)
+    if error_text(response):
+        return text_result("The native window could not perform that action. Refresh list_targets.", error=True)
+    if name != "list_targets":
+        return text_result({"ok": True})
+    payload = next(payloads(response["result"]))
+    # Do not forward filenames, favorite locations, or free-form reasons from the native accessibility tree. The names below still come from the real server and resolve unchanged.
+    listing = {"ok": True, "targets": []}
+    for target in payload["targets"]:
+        if target["name"] in NATIVE_CONTROLS and not target.get("unreachable"):
+            listing["targets"].append({"name": target["name"], "label": target["name"].split(":", 1)[1], "surface": "sheet", "role": target["name"].split("/", 1)[1].split(":", 1)[0], "frame": target["frame"]})
+    if any(window["kind"] == "sheet" for window in payload.get("windows", [])):
+        listing["windows"] = [{"kind": "sheet"}]
+    if NATIVE_LIST_WARNING in payload.get("warning", "").splitlines():
+        listing["warning"] = NATIVE_LIST_WARNING
+    return text_result(listing)
+
+
 class TrialTools:
-    def __init__(self, server, instance, log):
+    def __init__(self, server, instance, log, case):
         self.server = server
         self.instance = instance
         self.log = log
+        self.case = case
         self.returned = {}
         self.calls = 0
-        self.actions = []
+        self.used_named_input = False
 
     def dispatch(self, message):
         method = message["method"]
@@ -157,21 +193,23 @@ class TrialTools:
         args = params.get("arguments", {})
         rejection = "The eight-call budget has been exhausted." if self.calls > BUDGET else self.rejection(name, args)
         if rejection:
-            response = {"jsonrpc": "2.0", "result": {"content": [{"type": "text", "text": rejection}], "isError": True}}
+            result = text_result(rejection, error=True)
         else:
-            response = self.server.rpc("tools/call", params)
-        response["id"] = request_id
-        wire = encode(response)
-        error = error_text(response)
-        self.log.write(encode({"call": self.calls, "tool": name, "arguments": args, "response_bytes": len(wire), "error": error, "rejected_by_evaluator": bool(rejection)}))
-        self.log.flush()
-        if not rejection:
-            if name in POINTER and error is None:
+            if name in POINTER:
                 position = args["from"] if name == "drag" else args
-                self.actions.append((name, self.returned[position["target"]]))
-            for payload in payloads(response.get("result", {})):
+                target = self.returned[position["target"]]
+                matches = (name, target.get("surface"), target.get("role")) == EXPECTED_INPUT[self.case]
+                if self.case == "file_tree":
+                    matches = matches and position["target"] == "filetree/row:lib/ledger/report.ex"
+                self.used_named_input |= matches
+            result = agent_result(name, self.server.rpc("tools/call", params), self.case == "open_sheet")
+            for payload in payloads(result):
                 for target in payload.get("targets", []):
                     self.returned[target["name"]] = target
+        response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+        wire = encode(response)
+        self.log.write(encode({"call": self.calls, "tool": name, "arguments": args, "response_bytes": len(wire), "error": error_text(response), "rejected_by_evaluator": bool(rejection)}))
+        self.log.flush()
         return wire
 
     def rejection(self, name, args):
@@ -213,7 +251,7 @@ def bridge(path):
                     sys.stdout.buffer.flush()
 
 
-def agent(trial_tools, goal, out):
+def agent(trial_tools, goal, out, claude, version):
     with tempfile.TemporaryDirectory(prefix="target-bench-", dir="/tmp") as working:
         path = str(Path(working) / "mcp.sock")
         config = {"mcpServers": {"minga_drive": {"command": sys.executable, "args": [str(Path(__file__).resolve()), "--bridge", path]}}}
@@ -223,8 +261,8 @@ def agent(trial_tools, goal, out):
             thread.start()
             try:
                 result = subprocess.run(
-                    ["claude", *AGENT_FLAGS, "--mcp-config", json.dumps(config), "--allowedTools", "mcp__minga_drive__*", "--", goal],
-                    cwd=working, env={**os.environ, "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+                    [claude, *AGENT_FLAGS, "--mcp-config", json.dumps(config), "--allowedTools", "mcp__minga_drive__*", "--", goal],
+                    cwd=working, env={**os.environ, "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"},
                     text=True, capture_output=True, timeout=180,
                 )
                 (out / "agent.jsonl").write_text(result.stdout)
@@ -236,8 +274,8 @@ def agent(trial_tools, goal, out):
     start = next((event for event in events if event.get("subtype") == "init"), {})
     actual = set(start.get("tools", []))
     expected = {f"mcp__minga_drive__{name}" for name in TOOLS}
-    if actual != expected or start.get("model") != MODEL:
-        raise RuntimeError(f"Wrong agent environment: model={start.get('model')}, unexpected tools={sorted(actual - expected)}, missing tools={sorted(expected - actual)}")
+    if actual != expected or start.get("model") != MODEL or start.get("claude_code_version") != version:
+        raise RuntimeError(f"Wrong agent environment: version={start.get('claude_code_version')}, model={start.get('model')}, unexpected tools={sorted(actual - expected)}, missing tools={sorted(expected - actual)}")
     finish = next((event for event in events if event.get("type") == "result"), {})
     if result.returncode or finish.get("is_error") is not False:
         raise RuntimeError(f"Agent failed: {finish.get('subtype')}, exit {result.returncode}; see {out / 'agent.stderr'}")
@@ -277,26 +315,24 @@ def setup_valid(case, start):
     return quit_prompt(start) and buffer(start) == "project_search.ex"
 
 
-def verdict(case, start, final, actions):
+def verdict(case, start, final):
     if case == "divider":
         before, after = left_pane(start), left_pane(final)
         lost = before["viewport"]["cols"] - after["viewport"]["cols"] if after and before["windowId"] == after["windowId"] else None
-        dragged = any(name == "drag" and target.get("role") == "divider" for name, target in actions)
-        return dragged and lost is not None and lost >= 20, {"columns_lost": lost, "named_divider_drag": dragged}
-    clicked = any(name == "click" for name, _ in actions)
+        return lost is not None and lost >= 20, {"columns_lost": lost}
     active = buffer(final)
-    proof = {"active_buffer": active, "modal_open": modal(final), "named_click": clicked}
+    proof = {"active_buffer": active, "modal_open": modal(final)}
     if case == "file_tree":
-        return any(name == "click" and target.get("surface") == "filetree" for name, target in actions) and active == "report.ex", proof
+        return active == "report.ex", proof
     if case == "open_sheet":
-        return clicked and active == "report.ex" and not proof["modal_open"], proof
-    retained = active == buffer(start) and start["editor"]["active"]["rows"][0] == final["editor"]["active"]["rows"][0]
+        return active == "report.ex" and not proof["modal_open"], proof
+    retained = active == buffer(start) and start["editor"]["active"]["rows"][:1] == final["editor"]["active"]["rows"][:1]
     prompt_open = quit_prompt(final)
     modified = any(element.get("label") == "File tab project_search.ex" and "modified" in element.get("value", "") for element in final["elements"])
-    return clicked and retained and modified and not prompt_open and not proof["modal_open"], {**proof, "quit_prompt_open": prompt_open, "edited_row_unchanged": retained, "unsaved": modified}
+    return retained and modified and not prompt_open and not proof["modal_open"], {**proof, "quit_prompt_open": prompt_open, "edited_row_unchanged": retained, "unsaved": modified}
 
 
-def trial(checkout, out, case, number):
+def trial(checkout, out, case, number, claude, version):
     out.mkdir()
     _, launch, setup = fixture(case)
     with minga(checkout, out) as server:
@@ -308,15 +344,22 @@ def trial(checkout, out, case, number):
             if not setup_valid(case, start):
                 return {"case": case, "trial": number, "pass": None, "calls": 0, "failed_calls": 0, "response_bytes": 0, "proof": {"setup_error": "Starting surface not visible"}, "before": start["files"], "after": None}
             with (out / "calls.jsonl").open("wb") as log:
-                tools = TrialTools(server, instance, log)
-                agent(tools, CASES[case][2], out)
+                tools = TrialTools(server, instance, log, case)
+                agent(tools, CASES[case][2], out, claude, version)
             try:
                 server.call("act", instance=instance, action={"action": "waitFrame", "quietMs": 500})
+            except McpCallError:
+                # A settle reply is not evidence of the visual outcome, in either direction.
+                pass
+            try:
                 final = server.call("capture", instance=instance, name="benchmark-after")
-                success, proof = verdict(case, start, final, tools.actions)
+                captured_goal, proof = verdict(case, start, final)
                 after = final["files"]
             except McpCallError as error:
-                success, proof, after = False, {"verification_error": str(error)}, None
+                captured_goal, proof, after = False, {"verification_error": str(error)}, None
+            eligible = tools.calls <= BUDGET and tools.used_named_input
+            success = eligible and captured_goal
+            proof.update(captured_goal=captured_goal, within_budget=tools.calls <= BUDGET, used_named_input=tools.used_named_input)
             calls = [json.loads(line) for line in (out / "calls.jsonl").read_bytes().splitlines()]
             return {"case": case, "trial": number, "pass": success, "calls": tools.calls, "failed_calls": sum(call["error"] is not None for call in calls), "response_bytes": sum(call["response_bytes"] for call in calls), "proof": proof, "before": start["files"], "after": after}
         finally:
@@ -336,15 +379,21 @@ def main():
     parser.add_argument("--checkout", type=Path, default=ROOT)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--baseline", type=Path, help="Require the frozen evaluator and agent settings recorded by this run")
+    parser.add_argument("--claude", default="claude", help="Claude Code executable; use a versioned path to pin it across runs")
     parser.add_argument("--holdout", action="store_true")
     args = parser.parse_args()
     checkout, out = args.checkout.resolve(), args.out.resolve()
+    executable = shutil.which(args.claude)
+    if executable is None:
+        parser.error(f"Claude Code executable not found: {args.claude}")
+    claude = Path(executable).resolve(strict=True)
+    version = subprocess.check_output([claude, "--version"], text=True).split()[0]
     paths = {Path(__file__).resolve()}
     for case in CASES:
         path, launch, _ = fixture(case)
         paths.add(path)
         paths.update(Path(source) for source in launch["copy"].values())
-    frozen = {"sha256": {str(path.relative_to(ROOT)): sha(path) for path in sorted(paths)}, "agent_flags": AGENT_FLAGS, "agent_version": subprocess.check_output(["claude", "--version"], text=True).strip(), "trials_per_case": TRIALS, "budget": BUDGET}
+    frozen = {"sha256": {str(path.relative_to(ROOT)): sha(path) for path in sorted(paths)}, "agent_flags": AGENT_FLAGS, "agent_version": version, "agent_sha256": sha(claude), "trials_per_case": TRIALS, "budget": BUDGET}
     if args.baseline and frozen != json.loads((args.baseline / "manifest.json").read_text())["frozen"]:
         parser.error("The evaluator, fixtures or agent settings differ from the baseline")
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -355,7 +404,7 @@ def main():
     invalid = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as workers, (out / "trials.jsonl").open("wb") as results:
         runs = [(case, number) for number in range(1, TRIALS + 1) for case in cases]
-        jobs = [workers.submit(trial, checkout, out / f"trial-{index:02}", case, number) for index, (case, number) in enumerate(runs, 1)]
+        jobs = [workers.submit(trial, checkout, out / f"trial-{index:02}", case, number, claude, version) for index, (case, number) in enumerate(runs, 1)]
         for job in concurrent.futures.as_completed(jobs):
             record = job.result()
             results.write(encode(record))
