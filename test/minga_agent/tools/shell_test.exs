@@ -181,7 +181,7 @@ defmodule MingaAgent.Tools.ShellTest do
   end
 
   defp child_exited?(pid, deadline) do
-    case System.cmd("ps", ["-p", pid, "-o", "stat="]) do
+    case System.cmd("ps", ["-p", pid, "-o", "stat="], stderr_to_stdout: true) do
       {"", 1} ->
         true
 
@@ -197,6 +197,9 @@ defmodule MingaAgent.Tools.ShellTest do
             Process.sleep(25)
             child_exited?(pid, deadline)
         end
+
+      {output, exit_status} ->
+        flunk("could not check shell child #{pid}: ps exited #{exit_status}: #{output}")
     end
   end
 
