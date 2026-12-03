@@ -137,10 +137,11 @@ final class DriverSession {
                 try await confirmNativeDirectory(directory, window: try requireWindow())
             }
             return ["target": target]
-        case .selectNativeFile(let target):
-            let control = try listedControl(target)
-            try await Task.detached { try DriverNativePanel.select(control) }.value
-            return ["target": target]
+        case .selectNativeFiles(let targets):
+            let controls = try targets.map(listedControl)
+            try await Task.detached { try DriverNativePanel.select(controls) }.value
+            if targets.count == 1 { return ["target": targets[0]] }
+            return ["targets": targets]
         case .setNativeFilename(let target, let filename):
             let control = try listedControl(target)
             try await Task.detached { try DriverNativePanel.setFilename(control, filename: filename) }.value

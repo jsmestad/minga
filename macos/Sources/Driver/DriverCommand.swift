@@ -24,7 +24,7 @@ enum DriverCommand: Equatable, Sendable {
     /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
     case targets(all: Bool)
     case activate(target: String)
-    case selectNativeFile(target: String)
+    case selectNativeFiles(targets: [String])
     case setNativeFilename(target: String, filename: String)
     /// Sets the window's content size in points.
     case resize(width: Double, height: Double)
@@ -313,7 +313,16 @@ extension DriverCommand {
             }
             return .activate(target: target)
         case "select":
-            return .selectNativeFile(target: try fields.string("target"))
+            let target = try fields.optionalString("target")
+            let targets = try fields.optionalStrings("targets")
+            guard (target == nil) != (targets == nil) else {
+                throw DriverParseError.invalid("select: give target or targets, not both")
+            }
+            let names = targets ?? target.map { [$0] } ?? []
+            guard (1...128).contains(names.count), names.allSatisfy({ !$0.isEmpty }), Set(names).count == names.count else {
+                throw DriverParseError.invalid("select: give 1 to 128 distinct file target names from list_targets")
+            }
+            return .selectNativeFiles(targets: names)
         case "set_filename":
             let target = try fields.string("target")
             let filename = try fields.string("filename")
