@@ -17,6 +17,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
   alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.TabBar
   alias MingaEditor.Input.AgentPanel
+  alias MingaEditor.Input.Router
   alias MingaEditor.Input.Scoped
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
 
@@ -502,6 +503,19 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       {:handled, with_char} = Scoped.handle_key(state, ?a, 0)
       assert {:handled, _} = Scoped.handle_key(with_char, 127, 0)
       assert {:handled, _} = Scoped.handle_key(state, ?c, 0x02)
+    end
+
+    test "Ctrl-U clears only the current line, and Ctrl-W clears the preceding word", %{
+      state: state
+    } do
+      state = %{state | frontend: MingaEditor.State.Frontend.new(rendering: :disabled)}
+      state = Enum.reduce(~c"keep\rwords to remove", state, &Router.dispatch(&2, &1, 0))
+      cleared = Router.dispatch(state, ?u, 0x02)
+      assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
+
+      state = Enum.reduce(~c"again", cleared, &Router.dispatch(&2, &1, 0))
+      cleared = Router.dispatch(state, ?w, 0x02)
+      assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
     end
 
     test "SPC types a space when input is focused (not leader key)", %{state: state} do

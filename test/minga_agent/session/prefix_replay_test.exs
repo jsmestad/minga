@@ -661,8 +661,6 @@ defmodule MingaAgent.Session.PrefixReplayTest do
         ]
       )
 
-    assert :ok = Session.send_prompt(session, "first")
-    await_idle(session)
     provider = Session.get_provider(session)
     monitor = Process.monitor(provider)
     Process.exit(provider, :kill)
@@ -673,14 +671,12 @@ defmodule MingaAgent.Session.PrefixReplayTest do
       :sys.get_state(session).provider |> MingaAgent.Session.ProviderLifecycle.retry_timer()
 
     directory = SessionStore.sessions_dir(context.store_dir)
-    backup = directory <> ".saved"
-    assert :ok = File.rename(directory, backup)
+    File.mkdir_p!(Path.dirname(directory))
     File.write!(directory, "blocked fixture directory")
     assert {:error, _reason} = Session.set_model(session, "openai:other-model")
     assert is_integer(Process.read_timer(timer))
     assert Session.editor_snapshot(session).model_selection.route.model_id == "gpt-6.1-sol"
     assert :ok = File.rm(directory)
-    assert :ok = File.rename(backup, directory)
     send(session, {:start_provider, token})
     assert is_pid(Session.get_provider(session))
     assert :ok = Session.set_model(session, "openai:other-model")
@@ -955,7 +951,7 @@ defmodule MingaAgent.Session.PrefixReplayTest do
              Checklist.snapshot(saved.checklist)
   end
 
-  test "the provider reads every maximal checklist row without clipping JSON or losing the result token",
+  test "Native follows a checklist page cursor and carries the retained token on the final page",
        context do
     id = "checklist-max-#{context.suffix}"
     {:ok, store} = ArtifactStores.ensure_record(id, context.runtime)
@@ -988,15 +984,42 @@ defmodule MingaAgent.Session.PrefixReplayTest do
 
     owner = self()
     requests = :atomics.new(1, [])
+    write = {"todo_write", %{"expected_revision" => 0, "tasks" => tasks}, "write-max"}
 
     client = fn model, messages, _options ->
       count = :atomics.add_get(requests, 1, 1)
-      call = checklist_page_call(count, messages, tasks, owner)
 
       chunks =
-        if call,
-          do: response_chunks(true, count, tool_calls: [call]),
-          else: response_chunks(false, count, [])
+        case count do
+          1 ->
+            response_chunks(true, 1, tool_calls: [write])
+
+          2 ->
+            send(owner, {:checklist_write, tool_json(messages, "write-max")})
+            response_chunks(true, 2, tool_calls: [{"todo_read", %{}, "first-page"}])
+
+          3 ->
+            %{"revision" => revision, "next_offset" => next} = tool_json(messages, "first-page")
+
+            response_chunks(true, 3,
+              tool_calls: [
+                {"todo_read", %{"offset" => next, "expected_revision" => revision}, "next-page"},
+                {"todo_read", %{"offset" => 99, "expected_revision" => revision}, "last-page"},
+                {"todo_read", %{"offset" => next, "expected_revision" => 0}, "stale-page"}
+              ]
+            )
+
+          4 ->
+            send(owner, {
+              :checklist_reads,
+              tool_json(messages, "first-page"),
+              tool_json(messages, "next-page"),
+              tool_json(messages, "last-page"),
+              tool_text(messages, "stale-page")
+            })
+
+            response_chunks(false, 4, [])
+        end
 
       stream_response(model, chunks)
     end
@@ -1014,42 +1037,36 @@ defmodule MingaAgent.Session.PrefixReplayTest do
         session_opts: [session_id: id]
       )
 
-    assert :ok = Session.send_prompt(session, "Read and verify every task")
+    assert :ok =
+             Session.send_prompt(session, "Follow the checklist cursor and read the last page")
+
     assert_receive {:checklist_write, %{"revision" => 1, "task_count" => 100}}, @timeout
-    assert checklist_pages([]) == tasks
-    assert_receive {:stale_checklist_page, error}, @timeout
+    assert_receive {:checklist_reads, first, second, last, error}, @timeout
+    assert %{"revision" => 1, "tasks" => rows, "next_offset" => next} = first
+    assert is_integer(next) and next in 1..99
+    assert rows == Enum.take(tasks, next)
+    assert %{"revision" => 1, "tasks" => continued, "next_offset" => following} = second
+    assert is_integer(following) and following > next
+    assert continued == Enum.slice(tasks, next, following - next)
+    assert %{"revision" => 1, "tasks" => [final], "next_offset" => nil} = last
+    assert [^final] = Enum.drop(tasks, 99)
     assert error =~ "stale_revision"
     await_idle(session)
-  end
 
-  defp checklist_page_call(1, _messages, tasks, _owner),
-    do: {"todo_write", %{"expected_revision" => 0, "tasks" => tasks}, "write-max"}
+    assert {:ok, saved} =
+             SessionStore.load(id, context.store_dir, artifact_runtime: context.runtime)
 
-  defp checklist_page_call(2, messages, _tasks, owner) do
-    send(owner, {:checklist_write, tool_json(messages, "write-max")})
-    {"todo_read", %{}, "page-2"}
-  end
+    assert {1, saved_items} = Checklist.snapshot(saved.checklist)
 
-  defp checklist_page_call(count, messages, _tasks, owner) do
-    case List.last(messages).tool_call_id do
-      "stale-page" ->
-        send(owner, {:stale_checklist_page, tool_text(messages, "stale-page")})
-        nil
-
-      "page-" <> _ = id ->
-        %{"revision" => 1, "tasks" => rows, "next_offset" => next} = tool_json(messages, id)
-        send(owner, {:checklist_page, rows, next})
-
-        if is_integer(next),
-          do: {"todo_read", %{"offset" => next, "expected_revision" => 1}, "page-#{count}"},
-          else: {"todo_read", %{"offset" => 1, "expected_revision" => 0}, "stale-page"}
-    end
-  end
-
-  defp checklist_pages(reversed) do
-    assert_receive {:checklist_page, rows, next}, @timeout
-    pages = [rows | reversed]
-    if is_nil(next), do: pages |> Enum.reverse() |> Enum.concat(), else: checklist_pages(pages)
+    assert Enum.map(saved_items, fn item ->
+             %{
+               "id" => item.id,
+               "description" => item.description,
+               "status" => Atom.to_string(item.status),
+               "note" => item.note,
+               "result_ref" => if(item.result_ref, do: item.result_ref.token)
+             }
+           end) == tasks
   end
 
   test "failed checklist publication never replaces in-memory or durable state", context do

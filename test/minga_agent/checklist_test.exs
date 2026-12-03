@@ -2,7 +2,30 @@ defmodule MingaAgent.ChecklistTest do
   use ExUnit.Case, async: true
 
   alias MingaAgent.Checklist
+  alias MingaAgent.Tool.{Context, Invocation, Spec}
   alias MingaAgent.Tool.Output.Reference
+  alias MingaAgent.Tools.Checklist, as: ChecklistTools
+
+  # Supply the already-authorized page response so the real tool can encode it without a provider turn.
+  defmodule PageSource do
+    @moduledoc false
+    use GenServer
+
+    @spec start_link(Checklist.t()) :: GenServer.on_start()
+    def start_link(checklist), do: GenServer.start_link(__MODULE__, checklist)
+
+    @impl GenServer
+    def init(checklist), do: {:ok, checklist}
+
+    @impl GenServer
+    def handle_call(
+          {:checklist_invocation, %Invocation{name: "todo_read", arguments: args}},
+          _from,
+          checklist
+        ) do
+      {:reply, {:page, checklist, true, Map.get(args, "offset", 0)}, checklist}
+    end
+  end
 
   test "replacement preserves task identities and order after encoding and rejects stale updates" do
     {:ok, token} = Reference.token("session-one", String.duplicate("a", 32))
@@ -90,6 +113,74 @@ defmodule MingaAgent.ChecklistTest do
 
       assert {:error, :invalid_checklist} =
                Checklist.decode(%{"version" => 1, "revision" => 0, "items" => items})
+    end
+  end
+
+  test "the checklist read tool encodes every maximal row in order and retains the final result token" do
+    {:ok, token} = Reference.token("checklist", String.duplicate("a", 32))
+
+    {:ok, retained} =
+      Reference.new(
+        token: token,
+        media_type: "text/plain",
+        bytes: 2,
+        sha256: Reference.digest("ok")
+      )
+
+    description = String.duplicate("d", 512)
+    note = String.duplicate("n", 2048)
+
+    tasks =
+      for i <- 1..100 do
+        %{
+          "id" => "task-#{i}",
+          "description" => description,
+          "status" => "blocked",
+          "note" => note,
+          "result_ref" => if(i == 100, do: retained)
+        }
+      end
+
+    assert {:ok, checklist} = Checklist.replace(Checklist.new(), 0, tasks)
+    source = start_supervised!({PageSource, checklist})
+    assert {pages, encoded} = read_pages(ChecklistTools.read_spec(), source, %{}, 0, [])
+    assert pages > 1
+
+    expected = Enum.map(tasks, &Map.update!(&1, "result_ref", fn ref -> if(ref, do: token) end))
+    assert encoded == expected
+  end
+
+  defp read_pages(spec, source, args, pages, reversed) do
+    invocation = %Invocation{
+      name: "todo_read",
+      request_id: "checklist",
+      checkpoint_id: "page-reads",
+      call_id: Integer.to_string(pages),
+      arguments: args
+    }
+
+    context =
+      Context.bind_session_invocation(
+        Context.new(project_root: "/"),
+        source,
+        invocation,
+        "checklist"
+      )
+
+    assert {:ok, args} = Spec.validate_arguments(spec, args)
+    assert {:ok, json} = Spec.build_callback(spec, context).(args)
+
+    assert %{"revision" => 1, "durable" => true, "tasks" => rows, "next_offset" => next} =
+             JSON.decode!(json)
+
+    assert rows != []
+    reversed = Enum.reverse(rows, reversed)
+
+    if is_nil(next) do
+      {pages + 1, Enum.reverse(reversed)}
+    else
+      assert next == Map.get(args, "offset", 0) + length(rows)
+      read_pages(spec, source, %{"offset" => next, "expected_revision" => 1}, pages + 1, reversed)
     end
   end
 end

@@ -6,6 +6,8 @@ defmodule MingaAgent.SessionQueueTest do
   alias Minga.Test.SessionSlowMockProvider
   alias ReqLLM.Message.ContentPart
 
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
   defmodule RejectingFollowUp do
     alias Minga.Test.ProviderRequest
     alias Minga.Test.SessionSlowMockProvider
@@ -168,7 +170,6 @@ defmodule MingaAgent.SessionQueueTest do
       finish_slow_turn(session)
     end
 
-    @tag :tmp_dir
     test "a killed persistent Session restores both acknowledged inputs without running either",
          %{tmp_dir: dir} do
       opts = [provider: SessionSlowMockProvider, persist?: true, session_store_dir: dir]
@@ -195,7 +196,6 @@ defmodule MingaAgent.SessionQueueTest do
              end)
     end
 
-    @tag :tmp_dir
     test "retry after a Session crash returns the original saved queue receipt without touching the newer draft",
          %{tmp_dir: dir} do
       opts = [provider: SessionSlowMockProvider, persist?: true, session_store_dir: dir]
@@ -290,7 +290,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Session.get_queued_messages(recovered) == {["keep once"], []}
     end
 
-    @tag :tmp_dir
     test "a new typed follow-up can queue before its first autosave", %{tmp_dir: dir} do
       opts = [provider: SessionSlowMockProvider, persist?: true, session_store_dir: dir]
       session = start_test_session(opts)
@@ -326,7 +325,6 @@ defmodule MingaAgent.SessionQueueTest do
                SessionStore.load(id, dir)
     end
 
-    @tag :tmp_dir
     test "saved Stop keeps the queue and the current draft", %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -356,7 +354,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert {:ok, 1, ^draft} = SessionStore.read_presentation(id, dir)
     end
 
-    @tag :tmp_dir
     test "a resolved image mention and an ordinary entry both recall after restart", %{
       tmp_dir: dir
     } do
@@ -408,7 +405,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Session.get_queued_messages(recovered) == {[], []}
     end
 
-    @tag :tmp_dir
     test "a reordered queue survives a killed Session in the order its user gave it", %{
       tmp_dir: dir
     } do
@@ -445,7 +441,6 @@ defmodule MingaAgent.SessionQueueTest do
                Session.queued_input_summaries(recovered, id)
     end
 
-    @tag :tmp_dir
     test "a removed message is not sent when the turn ends, and goes back where it is placed", %{
       tmp_dir: dir
     } do
@@ -495,7 +490,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Session.get_queued_messages(session) == {[], ["removed"]}
     end
 
-    @tag :tmp_dir
     test "putting a message back in its empty queue requires the displayed cross-queue anchor", %{
       tmp_dir: dir
     } do
@@ -550,7 +544,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Session.get_queued_messages(session) == {[], ["new arrival"]}
     end
 
-    @tag :tmp_dir
     test "one queued message moves into the composer draft and the others stay queued", %{
       tmp_dir: dir
     } do
@@ -600,7 +593,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Enum.map(pending, & &1.identity) == [{1, 1}, {3, 1}]
     end
 
-    @tag :tmp_dir
     test "the queue's contents list what waits and what was removed, newest removal first", %{
       tmp_dir: dir
     } do
@@ -657,7 +649,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert {:error, :already_consumed} = Session.place_queued_input(session, id, {1, 1}, :end)
     end
 
-    @tag :tmp_dir
     test "a late queue removal cannot change the already admitted request or withdraw a later item",
          %{tmp_dir: dir} do
       session =
@@ -709,7 +700,6 @@ defmodule MingaAgent.SessionQueueTest do
       assert Session.get_queued_messages(session) == {[], ["later"]}
     end
 
-    @tag :tmp_dir
     test "queued follow-up retains the exact image in the admitted provider request", %{
       tmp_dir: dir
     } do

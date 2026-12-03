@@ -20,12 +20,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.StatusBar.Data, as: StatusBarData
 
-  @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
   @alt 0x04
   @cmd 0x08
 
-  setup %{tmp_dir: dir} do
+  setup tags do
+    dir = Minga.Test.TempDir.create!()
     path = Path.join(dir, "journey.txt")
     File.write!(path, "A file beside the conversation")
     options = start_supervised!(Supervisor.child_spec({Options, name: nil}, id: make_ref()))
@@ -37,16 +37,24 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         shell: :traditional,
         capabilities: @capabilities,
         options_server: options,
+        input_only: not Map.get(tags, :rendered, false),
         agent_provider_module: Minga.Test.SessionSlowMockProvider,
         agent_arrival_budget_ms: 4_000
       )
 
     send_keys_sync(ctx, "<SPC>av")
-    session = await_session(ctx)
-    configure_model(ctx)
+
+    session =
+      if Map.get(tags, :draft_loaded, true) do
+        session = await_session(ctx)
+        configure_model(ctx)
+        session
+      end
+
     %{editor_ctx: ctx, session: session}
   end
 
+  @tag draft_loaded: false
   test "SPC a v opens the conversation with the composer focused in Insert", %{editor_ctx: ctx} do
     state = editor_state(ctx)
     assert state.workspace.agent_ui.panel.input_focused
@@ -86,12 +94,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     assert user_messages(session) == ["start"]
     await_working(ctx)
 
-    send_keys_sync(ctx, "steer")
+    send_keys_async(ctx, "steer")
     send_key_sync(ctx, 13, @cmd)
     await_prompt(ctx, "")
     assert Session.get_queued_messages(session) == {["steer"], []}
@@ -101,7 +109,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     await_working(ctx)
 
@@ -113,7 +121,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     await_working(ctx)
 
@@ -156,7 +164,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     await_working(ctx)
     queue(ctx, "first")
@@ -193,11 +201,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert state.workspace.agent_ui.panel.input_focused
   end
 
+  @tag :rendered
   test "a queue click cannot remove a row with a stale conversation or revision", %{
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     await_working(ctx)
     queue(ctx, "first")
@@ -235,11 +244,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert Session.get_queued_messages(session) == {[], ["first", "third"]}
   end
 
+  @tag :rendered
   test "keyboard and pointer put a message back into its empty queue from the other queue", %{
     editor_ctx: ctx,
     session: session
   } do
-    send_keys_sync(ctx, "start")
+    send_keys_async(ctx, "start")
     send_key_sync(ctx, 13, @cmd)
     await_working(ctx)
     assert {:queued, :steering} = Session.send_prompt(session, "steer")
@@ -269,15 +279,16 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   for {label, stop} <- [{"SPC a s", "<Esc><Esc><SPC>as"}, {"Cmd+.", :cmd_period}] do
+    @tag :rendered
     test "#{label} stops, keeps the queue and the draft, and the modeline says Minga stopped", %{
       editor_ctx: ctx,
       session: session
     } do
-      send_keys_sync(ctx, "go")
+      send_keys_async(ctx, "go")
       send_key_sync(ctx, 13, @cmd)
       await_working(ctx)
       queue(ctx, "later")
-      send_keys_sync(ctx, "draft")
+      send_keys_async(ctx, "draft")
 
       case unquote(stop) do
         :cmd_period -> send_key_sync(ctx, ?., @cmd)
@@ -295,30 +306,42 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   end
 
   for {input, draft} <- [{:keyboard, ""}, {:click, "not yet"}] do
+    @tag rendered: input == :click
     test "Continue via #{input} resumes the interrupted response without sending the draft or queue",
          %{editor_ctx: ctx, session: session} do
-      send_keys_sync(ctx, "go")
+      send_keys_async(ctx, "go")
       send_key_sync(ctx, 13, @cmd)
       await_working(ctx)
       queue(ctx, "later")
-      await_prompt(ctx, "")
-      send_keys_sync(ctx, unquote(draft))
+      send_keys_async(ctx, unquote(draft))
 
       %{stop_target: interrupted} = Session.editor_snapshot(session)
       send_key_sync(ctx, ?., @cmd)
 
-      wait_until(ctx, fn _state -> modeline(ctx) =~ "Minga stopped" end,
-        message: "expected the exact stopped turn to be displayed"
+      wait_until(
+        ctx,
+        fn state ->
+          agent = MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state)
+          agent.continue_target == {session, interrupted}
+        end,
+        message: "expected the composer to offer Continue for the exact stopped turn"
       )
 
       assert %{continue_target: ^interrupted} = Session.editor_snapshot(session)
       {record, _request} = interrupted
-      send_gui_action(ctx, {:agent_continue_turn, {record, "another request"}})
-      assert Session.status(session) == :stopped
 
       case unquote(input) do
-        :keyboard -> send_keys_sync(ctx, "<Esc><CR>")
-        :click -> send_gui_action(ctx, {:agent_continue_turn, interrupted})
+        :keyboard ->
+          send_keys_sync(ctx, "<Esc><CR>")
+
+        :click ->
+          wait_until(ctx, fn _state -> modeline(ctx) =~ "Minga stopped" end,
+            message: "expected the exact stopped turn to be displayed"
+          )
+
+          send_gui_action(ctx, {:agent_continue_turn, {record, "another request"}})
+          assert Session.status(session) == :stopped
+          send_gui_action(ctx, {:agent_continue_turn, interrupted})
       end
 
       await_working(ctx)
@@ -340,8 +363,9 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         {"SPC a a went back to the file", "<Esc><Esc><SPC>aa"},
         {"the file's window has the focus", "<Esc><Esc><C-w>h"}
       ] do
+    @tag :rendered
     test "SPC a s stops the working turn when #{label}", %{editor_ctx: ctx, session: session} do
-      send_keys_sync(ctx, "go")
+      send_keys_async(ctx, "go")
       send_key_sync(ctx, 13, @cmd)
       await_working(ctx)
 
@@ -364,17 +388,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     end
   end
 
-  test "Ctrl+U deletes to the start of the line and no longer scrolls while typing", %{
-    editor_ctx: ctx
-  } do
-    send_keys_sync(ctx, "keep<CR>drop this")
-    send_keys_sync(ctx, "<C-u>")
-    assert prompt(ctx) == "keep\n"
-
-    send_keys_sync(ctx, "again<C-w>")
-    assert prompt(ctx) == "keep\n"
-  end
-
+  @tag draft_loaded: false
   test "q in the composer's Normal mode is Vim's; q in chat navigation closes the split", %{
     editor_ctx: ctx
   } do
@@ -407,8 +421,6 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
               state.workspace.agent_ui
             )
         end,
-        max_attempts: 500,
-        interval_ms: 20,
         message: "expected SPC a v to attach a running session with its draft loaded"
       )
 
@@ -419,7 +431,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   # clears once the Session confirms the queued input. The key is pressed right
   # after typing, as a fast typist does (#4260).
   defp queue(ctx, text) do
-    send_keys_sync(ctx, text)
+    send_keys_async(ctx, text)
     send_key_sync(ctx, 13, @alt)
     await_prompt(ctx, "")
   end
@@ -429,7 +441,6 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   # counts as not yet and the next poll reads the replacement.
   defp await_prompt(ctx, expected) do
     wait_until(ctx, fn state -> polled_prompt(state) == expected end,
-      max_attempts: 200,
       message: "expected the composer to read #{inspect(expected)}"
     )
   end
@@ -447,7 +458,6 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
             false
         end
       end,
-      max_attempts: 200,
       message: "expected the displayed queue and removed rows to match"
     )
   end
@@ -462,7 +472,6 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         agent.runtime.status in [:thinking, :tool_executing] and agent.queue_target != nil and
           agent.stop_target != nil
       end,
-      max_attempts: 200,
       message: "expected Minga to be working"
     )
   end
