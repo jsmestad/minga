@@ -416,7 +416,12 @@ func decodeWindowContent(payload []byte) (Command, error) {
 		case 0x07:
 			decodeLineAnnotations(section, &window)
 		case 0x08:
-			decodePaneGeometry(section, &window)
+			if window.GeometrySet {
+				return Command{}, fmt.Errorf("duplicate semantic window geometry")
+			}
+			if err := decodePaneGeometry(section, &window); err != nil {
+				return Command{}, fmt.Errorf("malformed semantic window geometry: %w", err)
+			}
 		case 0x09:
 			decodeCursorline(section, &window)
 		case 0x0A:

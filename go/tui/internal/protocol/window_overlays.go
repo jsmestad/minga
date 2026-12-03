@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"fmt"
+
 	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
@@ -194,10 +196,13 @@ func decodeScrollPresentation(section []byte, window *WindowContent) {
 	window.ScrollSet = true
 }
 
-func decodePaneGeometry(section []byte, window *WindowContent) {
-	gen, _, err := generated.DecodeGuiWindowContentGeometry(section, 0, len(section))
+func decodePaneGeometry(section []byte, window *WindowContent) error {
+	gen, used, err := generated.DecodeGuiWindowContentGeometry(section, 0, len(section))
 	if err != nil {
-		return
+		return err
+	}
+	if used != len(section) {
+		return fmt.Errorf("trailing pane geometry bytes")
 	}
 	window.Geometry = PaneGeometry{
 		WindowID:        gen.WindowID,
@@ -218,4 +223,5 @@ func decodePaneGeometry(section []byte, window *WindowContent) {
 		HitRegions:      gen.HitRegions,
 	}
 	window.GeometrySet = true
+	return nil
 }

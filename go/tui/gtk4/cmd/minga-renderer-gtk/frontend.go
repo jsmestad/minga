@@ -204,6 +204,9 @@ func (f *frontend) sideChannel(command protocol.Command) {
 }
 
 func (f *frontend) prepareScene(candidate *frame.Candidate) (scene, error) {
+	if err := validatePaneGeometry(candidate.Snapshot.Windows); err != nil {
+		return scene{}, err
+	}
 	next := f.scene
 	next.Snapshot = candidate.Snapshot
 	if candidate.Keyframe {

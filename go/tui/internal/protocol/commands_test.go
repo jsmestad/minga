@@ -1351,23 +1351,46 @@ func TestDecodeWindowOverlaySections(t *testing.T) {
 	}
 }
 
-func TestDecodeWindowOverlayGeometryFailureLeavesGeometryUnset(t *testing.T) {
-	header := section32(0x01, []byte{0, 7, 3, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 9})
-	rows := section32(0x02, []byte{0, 0, 0, 0})
-	geometryPayload := make([]byte, 69)
-	geometryPayload[1] = 7
-	geometryPayload[65] = 3
-	geometryPayload[67] = 2
-	geometryPayload[68] = 1
-	geometry := section32(0x08, geometryPayload)
-	packet := windowContentPacket(header, rows, geometry)
+func TestDecodeWindowGeometryRejectsMalformedSections(t *testing.T) {
+	fullHeader := section32(0x01, []byte{0, 7, 3, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 9})
+	deltaHeader := section32(0x01, []byte{0, 7, 0, 0, 0, 9, 1, 0, 1, 0, 2, 0, 0, 0})
+	rows := section32(0x02, make([]byte, 4))
+	splices := section32(0x0B, make([]byte, 12))
+	geometry := make([]byte, 69)
+	geometry[1] = 7
+	missingRegion := bytes.Clone(geometry)
+	missingRegion[68] = 1
 
-	command, err := DecodeCommand(packet)
-	if err != nil {
-		t.Fatalf("DecodeCommand returned error: %v", err)
+	packetWithGeometry := func(opcode byte, sections ...[]byte) []byte {
+		switch opcode {
+		case generated.OPGuiWindowContent:
+			return windowContentPacket(append([][]byte{fullHeader, rows}, sections...)...)
+		case generated.OPGuiWindowRowsDelta:
+			return bytes.Join(append([][]byte{{opcode, byte(2 + len(sections))}, deltaHeader, splices}, sections...), nil)
+		default:
+			return bytes.Join(append([][]byte{{opcode, byte(2 + len(sections))}, deltaHeader, rows}, sections...), nil)
+		}
 	}
-	if command.Window.GeometrySet {
-		t.Fatalf("malformed geometry should leave GeometrySet unset: %+v", command.Window)
+	valid := section32(0x08, geometry)
+	for _, opcode := range []byte{generated.OPGuiWindowContent, generated.OPGuiWindowViewportDelta, generated.OPGuiWindowRowsDelta} {
+		decoded, err := DecodeCommand(packetWithGeometry(opcode, valid))
+		if err != nil || !decoded.Window.GeometrySet || decoded.Window.Geometry.WindowID != 7 {
+			t.Fatalf("opcode %02x rejected valid pane geometry: %+v, %v", opcode, decoded.Window.Geometry, err)
+		}
+		for _, tt := range []struct {
+			name     string
+			sections [][]byte
+		}{
+			{"truncated hit region", [][]byte{section32(0x08, missingRegion)}},
+			{"trailing bytes", [][]byte{section32(0x08, append(geometry, 0))}},
+			{"duplicate", [][]byte{valid, valid}},
+		} {
+			t.Run(fmt.Sprintf("%02x/%s", opcode, tt.name), func(t *testing.T) {
+				if _, err := DecodeCommand(packetWithGeometry(opcode, tt.sections...)); err == nil {
+					t.Fatal("malformed geometry did not fail the semantic window decode")
+				}
+			})
+		}
 	}
 }
 
