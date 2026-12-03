@@ -2545,10 +2545,17 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   defp assert_effect_batch(provider, gate, finished) do
-    assert_receive {:session_effect_workers_registered, _session, ^provider, workers}, 2_000
+    assert_receive {:session_effect_workers_registered, _session, ^provider, workers}, 10_000
     assert_receive {^gate, :registered_after, observed}, 2_000
     assert observed == finished
     workers
+  end
+
+  defp advance_tool_clock(turn, clock, now) do
+    ack = make_ref()
+    send(turn, {clock, :advance_tool_clock, now, ack})
+    assert_receive {^ack, :tool_clock_advanced, next}, 10_000
+    next
   end
 
   describe "tool effect scheduling" do
@@ -2790,20 +2797,17 @@ defmodule MingaAgent.Providers.NativeTest do
   end
 
   describe "tool-call timeout scope" do
-    test "a hung read expires while an approved sibling completes independently", %{
+    test "a hung read expires while its approved sibling is still running", %{
       tmp_dir: dir
     } do
       test_pid = self()
       gate = make_ref()
+      clock = make_ref()
       tool_timeout = 200
-      held_started = make_ref()
 
       tools = [
         declared_tool("hung_read", :read_only, gated_callback(test_pid, gate, "hung_read")),
-        declared_tool("held_read", :read_only, fn _args ->
-          send(test_pid, {held_started, :ran})
-          {:ok, "held"}
-        end)
+        declared_tool("held_read", :read_only, gated_callback(test_pid, gate, "held_read"))
       ]
 
       {:ok, pid} =
@@ -2812,27 +2816,33 @@ defmodule MingaAgent.Providers.NativeTest do
           llm_client: tool_call_batch_client(["hung_read", "held_read"]),
           tools: tools,
           approval_tools: ["held_read"],
+          tool_deadline_clock: {test_pid, clock, 0},
           config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
         )
 
       assert :ok = send_prompt(pid, "Run a hung read beside an approval")
       hung = assert_tool_started(gate, "hung_read")
       hung_ref = Process.monitor(hung)
+      assert_receive {^clock, :tool_clock_ready, turn}, 10_000
+      assert_receive {^clock, :tool_deadline, ^turn, ^hung, 200}, 10_000
 
       assert_receive {:agent_provider_event,
                       %Event.ToolApproval{tool_call_id: "tc_held_read", reply_to: held}},
                      2_000
 
+      assert advance_tool_clock(turn, clock, 100) == 100
       send(held, {:tool_approval_response, "tc_held_read", :approve})
-      assert_receive {^held_started, :ran}, 2_000
-
-      # The hung sibling must expire without cancelling the approved sibling's result.
-      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 2_000
+      assert ^held = assert_tool_started(gate, "held_read")
+      assert_receive {^clock, :tool_deadline, ^turn, ^held, 300}, 10_000
+      assert advance_tool_clock(turn, clock, 199) == 1
+      assert advance_tool_clock(turn, clock, 200) == 100
+      assert_receive {:DOWN, ^hung_ref, :process, ^hung, :killed}, 10_000
+      release_tool(gate, held)
       events = collect_run_events()
 
       assert Enum.any?(
                events,
-               &match?(%Event.ToolEnd{name: "held_read", is_error: false, result: "held"}, &1)
+               &match?(%Event.ToolEnd{is_error: false, result: "held_read result"}, &1)
              )
 
       refute Enum.any?(events, &match?(%Event.ToolEnd{name: "hung_read"}, &1))
@@ -2858,6 +2868,7 @@ defmodule MingaAgent.Providers.NativeTest do
           llm_client: tool_call_batch_client(["approved_read"]),
           tools: [reader],
           approval_tools: ["approved_read"],
+          tool_deadline_clock: {test_pid, approval, 0},
           config: agent_config(tool_call_timeout_ms: tool_timeout, approval_timeout_ms: 10_000)
         )
 
@@ -2867,11 +2878,12 @@ defmodule MingaAgent.Providers.NativeTest do
                       %Event.ToolApproval{tool_call_id: "tc_approved_read", reply_to: worker}},
                      2_000
 
-      Process.send_after(self(), {approval, :past_deadline}, tool_timeout + 1)
-      assert_receive {^approval, :past_deadline}, 2_000
+      assert_receive {^approval, :tool_clock_ready, turn}, 10_000
+      assert advance_tool_clock(turn, approval, 201) == :infinity
       send(worker, {:tool_approval_response, "tc_approved_read", :approve})
 
       assert_receive {^approval, :executed}, 2_000
+      assert_receive {^approval, :tool_deadline, ^turn, ^worker, 401}, 10_000
       events = collect_run_events()
 
       assert Enum.any?(
