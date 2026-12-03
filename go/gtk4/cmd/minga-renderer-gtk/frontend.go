@@ -36,7 +36,6 @@ type scene struct {
 	chrome        map[byte]protocol.ChromePayload
 	presentations map[uint16]uint64
 	output        outputState
-	outputVersion uint64
 	background    uint32
 	title         string
 }
@@ -255,14 +254,12 @@ func (f *frontend) prepareScene(candidate *frame.Candidate) (scene, error) {
 				if err != nil {
 					return scene{}, err
 				}
-				next.outputVersion++
 				outputOffered = true
 			}
 		}
 	}
 	if candidate.Keyframe && !outputOffered && next.output.Offer != 0 {
 		next.output = outputState{}
-		next.outputVersion++
 	}
 	for id := range next.presentations {
 		if _, ok := next.Windows[id]; !ok {
@@ -358,8 +355,11 @@ func (f *frontend) applyFocus() {
 			return
 		}
 		target = f.chromeView.pickerQuery
-	} else if owner.Surface == 18 && f.chromeView.outputFocus != nil {
-		target = f.chromeView.outputFocus
+	} else if output := f.chromeView.output; owner.Surface == 18 && output != nil {
+		if focused := f.window.Focus(); focused != nil && gtk.BaseWidget(focused).IsAncestor(output.panel) {
+			return
+		}
+		target = output.title
 	} else if pane := f.panes[uint16(owner.WindowID)]; pane != nil {
 		target = pane.view
 	}

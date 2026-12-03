@@ -33,8 +33,7 @@ type chromeView struct {
 	pickerPanel, pickerRows            *gtk.Box
 	pickerHeading, pickerQuery         *gtk.Label
 	pickerDetail                       *gtk.Label
-	outputFocus                        *gtk.Label
-	lastOutput                         uint64
+	output                             *outputView
 	preedit                            *gtk.Label
 	fit                                protocol.PickerFit
 	previous                           map[byte]protocol.ChromePayload
@@ -52,18 +51,17 @@ func (f *frontend) nativeFooterHeight() int {
 }
 func (f *frontend) publishChrome() {
 	ui := &f.chromeView
-	if ui.lastWidth == f.width && ui.lastHeight == f.height && ui.lastOutput == f.scene.outputVersion && reflect.DeepEqual(ui.previous, f.scene.chrome) {
+	if ui.lastWidth == f.width && ui.lastHeight == f.height && reflect.DeepEqual(ui.previous, f.scene.chrome) {
+		f.showOutput()
 		return
 	}
 	ui.lastWidth, ui.lastHeight = f.width, f.height
-	ui.lastOutput = f.scene.outputVersion
 	ui.previous = f.scene.chrome
 	for _, widget := range ui.widgets {
 		f.overlays.Remove(widget)
 	}
 	ui.widgets = ui.widgets[:0]
 	ui.preedit = nil
-	ui.outputFocus = nil
 	f.applyChromeTheme()
 	if home := f.scene.chrome[generated.OPGuiEmptyState].EmptyState; home.Visible {
 		f.showHome(home)
@@ -108,7 +106,9 @@ func (f *frontend) applyChromeTheme() {
 .minga-popover .heading { font-weight: bold; }
 .minga-popover .muted { opacity: 0.72; }
 .minga-output button { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
-.minga-output-list row { padding: 0; }`, bg, fg, popBG, popFG))
+.minga-output-list { background: transparent; color: inherit; }
+.minga-output-list row { padding: 0; }
+.minga-output-list row.selected { color: inherit; }`, bg, fg, popBG, popFG))
 }
 
 type sizedWidget interface {

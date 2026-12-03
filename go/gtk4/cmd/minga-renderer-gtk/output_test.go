@@ -63,3 +63,43 @@ func TestOutputHoldDoesNotAdvanceOnFailedSendOrChangedOffer(t *testing.T) {
 		t.Fatal("old offer acted on its replacement")
 	}
 }
+
+func TestOutputFilterKeepsTheRetainedVisibleAnchor(t *testing.T) {
+	const fit = 2
+	update := generated.GuiOutputDrawerFields{Offer: 1, StreamInstance: 2, ReplaceRows: 1, AnchorID: 100, Rows: []generated.OutputDrawerRow{{ID: 80}, {ID: 90}}}
+	drawer, err := (outputState{}).prepare(update, fit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := drawer.visible(fit)[0].ID; got != 90 {
+		t.Fatalf("filtered top row = %d, want 90", got)
+	}
+	update.ReplaceRows, update.FirstRetainedID = 0, 80
+	update.Rows = []generated.OutputDrawerRow{{ID: 101}}
+	drawer, err = drawer.prepare(update, fit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := drawer.visible(fit)[0].ID; got != 90 {
+		t.Fatalf("append moved held row to %d, want 90", got)
+	}
+}
+
+func TestOutputHoldWithoutSpaceCanBeDisplayedAfterResize(t *testing.T) {
+	update := generated.GuiOutputDrawerFields{Offer: 10, StreamInstance: 3, ReplaceRows: 1, Follow: 1, Rows: []generated.OutputDrawerRow{{ID: 1}, {ID: 2}}}
+	drawer, err := (outputState{}).prepare(update, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update.Follow, update.AnchorID = 0, 1
+	drawer, err = drawer.prepare(update, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(drawer.visible(0)) != 0 {
+		t.Fatal("zero-height drawer displayed a row")
+	}
+	if got := drawer.visible(1)[0].ID; got != 1 {
+		t.Fatalf("resized held row = %d, want 1", got)
+	}
+}

@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
+	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
@@ -62,7 +64,7 @@ func (d outputState) prepare(update generated.GuiOutputDrawerFields, height int)
 		}
 	}
 	if d.anchor == 0 && update.Follow == 0 {
-		if same && previous.Follow != 0 && len(previous.Rows) > 0 {
+		if same && previous.Follow != 0 && height > 0 && len(previous.Rows) > 0 {
 			d.anchor = previous.Rows[d.start(height)].ID
 		} else {
 			d.anchor = update.AnchorID
@@ -125,7 +127,6 @@ func (f *frontend) outputAction(target outputTarget, action protocol.OutputDrawe
 		if f.send(protocol.EncodeOutputViewport(target.offer, target.stream, action, value, stamp)) {
 			d.follow, d.anchor, d.reveal = proposal, value, false
 			d.reportedAnchor, d.reportedResume = value, d.ResumeGeneration
-			f.scene.outputVersion++
 			f.publishChrome()
 		}
 		return
@@ -143,117 +144,202 @@ func (f *frontend) observeOutput(target outputTarget, anchor, resume uint32) {
 	}
 }
 
+type outputView struct {
+	target                      outputTarget
+	panel                       *gtk.Box
+	title, status, query, empty *gtk.Label
+	hold, latest                *gtk.Button
+	list                        *gtk.ListBox
+	rows                        []*gtk.ListBoxRow
+	visible                     []generated.OutputDrawerRow
+	selected                    int
+	resume                      uint32
+	observing                   bool
+}
+
+func (d *outputState) visible(fit int) []generated.OutputDrawerRow {
+	if fit == 0 {
+		return nil
+	}
+	if len(d.Rows) == 0 {
+		d.anchor, d.reveal = 0, false
+		return nil
+	}
+	first := d.start(fit)
+	if d.reveal && d.hasRow(d.SelectedID) {
+		selected := d.index(d.SelectedID)
+		first = min(max(first, selected-fit+1), selected)
+	}
+	if d.anchor != 0 || d.Follow == 0 {
+		d.anchor = d.Rows[first].ID
+	}
+	d.reveal = false
+	return d.Rows[first:min(first+fit, len(d.Rows))]
+}
+
 func (f *frontend) showOutput() {
 	d := &f.scene.output
 	fit := f.outputFit()
+	ui := f.chromeView.output
+	if ui != nil && (ui.target != d.target() || fit == 0) {
+		f.overlays.Remove(ui.panel)
+		f.chromeView.output, ui = nil, nil
+	}
 	if d.Offer == 0 || fit == 0 {
 		return
 	}
-	version := f.scene.outputVersion
-	start := d.start(fit)
-	if d.reveal && d.hasRow(d.SelectedID) {
-		selected := d.index(d.SelectedID)
-		start = min(max(start, selected-fit+1), selected)
-		d.anchor = d.Rows[start].ID
-		d.reveal = false
+	y := max(0, f.height-f.nativeFooterHeight())
+	if ui == nil {
+		ui = f.newOutputView(d.target())
+		f.chromeView.output = ui
+		f.overlays.Put(ui.panel, 0, float64(y))
+	} else {
+		f.overlays.Move(ui.panel, 0, float64(y))
 	}
-	end := min(start+fit, len(d.Rows))
-	target := d.target()
-	panel := gtk.NewBox(gtk.OrientationVertical, 0)
-	panel.AddCSSClass("minga-popover")
-	panel.AddCSSClass("minga-output")
+	ui.panel.SetSizeRequest(f.width, f.outputHeight())
+	ui.title.SetText(d.Title)
+	ui.query.SetText(d.Query)
+	visible := d.visible(fit)
+	following := d.anchor == 0 && d.Follow != 0
+	if following {
+		ui.status.SetText("Following")
+	} else {
+		ui.status.SetText("On hold")
+	}
+	ui.hold.SetVisible(following && len(visible) > 0)
+	ui.latest.SetVisible(!following)
+	ui.empty.SetVisible(len(visible) == 0)
+	ui.updateRows(visible, d.SelectedID, f)
+	ui.resume = d.ResumeGeneration
+	if len(ui.visible) > 0 && !ui.observing && (d.reportedAnchor != ui.visible[0].ID || d.reportedResume != ui.resume) {
+		ui.observing = true
+		glib.IdleAdd(func() {
+			ui.observing = false
+			if f.chromeView.output == ui && ui.panel.Mapped() && len(ui.visible) > 0 {
+				f.observeOutput(ui.target, ui.visible[0].ID, ui.resume)
+			}
+		})
+	}
+}
+
+func (f *frontend) newOutputView(target outputTarget) *outputView {
+	ui := &outputView{
+		target: target,
+		panel:  gtk.NewBox(gtk.OrientationVertical, 0),
+		title:  label(""), status: label(""), query: label(""), empty: label("No matching output"),
+		list: gtk.NewListBox(), selected: -1,
+	}
+	ui.panel.SetOverflow(gtk.OverflowHidden)
+	ui.panel.AddCSSClass("minga-popover")
+	ui.panel.AddCSSClass("minga-output")
 	header := gtk.NewBox(gtk.OrientationHorizontal, chromeGap)
 	header.SetSizeRequest(-1, listingRowHeight)
 	inset(header)
-	title := label(d.Title)
-	title.AddCSSClass("heading")
-	title.SetHExpand(true)
-	title.SetFocusable(true)
-	f.chromeView.outputFocus = title
-	header.Append(title)
-	if d.anchor == 0 && d.Follow != 0 {
-		header.Append(label("Following"))
-		if start < end {
-			row := d.Rows[start].ID
-			header.Append(actionButton("Hold", "H", func() { f.outputAction(target, protocol.OutputScrolledAway, row) }))
+	ui.title.AddCSSClass("heading")
+	ui.title.SetHExpand(true)
+	ui.title.SetFocusable(true)
+	ui.hold = actionButton("Hold", "H", func() {
+		if len(ui.visible) != 0 {
+			f.outputAction(target, protocol.OutputScrolledAway, ui.visible[0].ID)
 		}
-	} else {
-		header.Append(label("Held"))
-		header.Append(actionButton("Latest", "L", func() { f.outputAction(target, protocol.OutputLatest, 0) }))
-	}
+	})
+	ui.latest = actionButton("Latest", "G", func() { f.outputAction(target, protocol.OutputLatest, 0) })
+	header.Append(ui.title)
+	header.Append(ui.status)
+	header.Append(ui.hold)
+	header.Append(ui.latest)
 	header.Append(actionButton("Close", "q", func() { f.outputAction(target, protocol.OutputClose, 0) }))
-	panel.Append(header)
+	ui.panel.Append(header)
 	filters := gtk.NewBox(gtk.OrientationHorizontal, chromeGap)
 	filters.SetSizeRequest(-1, listingRowHeight)
 	inset(filters)
-	search := "Search"
-	if d.Query != "" {
-		search += ": " + d.Query
-	}
-	filters.Append(actionButton(search, "/", func() { f.outputAction(target, protocol.OutputOpenQuery, 0) }))
-	filters.Append(actionButton("Levels", "", func() { f.outputAction(target, protocol.OutputOpenLevels, 0) }))
-	filters.Append(actionButton("Subsystems", "", func() { f.outputAction(target, protocol.OutputOpenSubsystems, 0) }))
-	filters.Append(actionButton("Reset filters", "", func() { f.outputAction(target, protocol.OutputResetFilters, 0) }))
-	panel.Append(filters)
-	levels := [...]string{"Debug", "Info", "Warn", "Error"}
-	subsystems := [...]string{"Editor", "LSP", "Parser", "Git", "Render", "Agent", "Zig", "GUI"}
-	list := gtk.NewListBox()
-	list.SetSelectionMode(gtk.SelectionSingle)
-	list.AddCSSClass("minga-output-list")
-	var selected *gtk.ListBoxRow
-	for _, row := range d.Rows[start:end] {
-		item := gtk.NewBox(gtk.OrientationHorizontal, chromeGap)
-		item.SetSizeRequest(-1, listingRowHeight)
-		inset(item)
-		title := controlText(levels[row.Level], subsystems[row.Subsystem], row.Text)
-		pick := actionButton(title, time.Unix(int64(row.TsSecs), 0).Local().Format(time.TimeOnly), func() { f.outputAction(target, protocol.OutputSelect, row.ID) })
-		pick.SetHExpand(true)
-		if l, ok := pick.Child().(*gtk.Label); ok {
-			l.SetXAlign(0)
-			l.SetSingleLineMode(true)
-			l.SetEllipsize(pango.EllipsizeEnd)
-		}
-		item.Append(pick)
-		if row.HasSource != 0 {
-			item.Append(actionButton("Visit", "Enter", func() { f.outputAction(target, protocol.OutputVisit, row.ID) }))
-		}
-		entry := gtk.NewListBoxRow()
-		entry.SetActivatable(false)
-		entry.SetChild(item)
-		list.Append(entry)
-		if row.ID == d.SelectedID {
-			selected = entry
-		}
-	}
-	if selected != nil {
-		list.SelectRow(selected)
-	}
-	panel.Append(list)
-	if start == end {
-		panel.Append(label("No matching output"))
-	}
+	filters.Append(actionButton("Search", "/", func() { f.outputAction(target, protocol.OutputOpenQuery, 0) }))
+	filters.Append(actionButton("Levels", "l", func() { f.outputAction(target, protocol.OutputOpenLevels, 0) }))
+	filters.Append(actionButton("Subsystems", "s", func() { f.outputAction(target, protocol.OutputOpenSubsystems, 0) }))
+	filters.Append(actionButton("Reset filters", "r", func() { f.outputAction(target, protocol.OutputResetFilters, 0) }))
+	filters.Append(ui.query)
+	ui.panel.Append(filters)
+	ui.list.SetSelectionMode(gtk.SelectionNone)
+	ui.list.AddCSSClass("minga-output-list")
+	ui.panel.Append(ui.list)
+	ui.panel.Append(ui.empty)
 	wheel := gtk.NewEventControllerScroll(gtk.EventControllerScrollVertical | gtk.EventControllerScrollDiscrete)
+	wheel.SetPropagationPhase(gtk.PhaseCapture)
 	wheel.ConnectScroll(func(_ float64, dy float64) bool {
-		if !panel.Mapped() || version != f.scene.outputVersion || start >= end || dy == 0 {
+		if f.chromeView.output != ui || len(ui.visible) == 0 || dy == 0 {
 			return true
 		}
-		next := clamp(start+int(dy)*3, 0, max(0, len(d.Rows)-fit))
-		if dy > 0 && next == max(0, len(d.Rows)-fit) && (d.anchor != 0 || d.Follow == 0) {
+		d := &f.scene.output
+		start, fit := d.index(ui.visible[0].ID), f.outputFit()
+		tail := max(0, len(d.Rows)-fit)
+		next := clamp(start+int(dy)*3, 0, tail)
+		if dy > 0 && next == tail && (d.anchor != 0 || d.Follow == 0) {
 			f.outputAction(target, protocol.OutputLatest, 0)
 		} else if next != start {
 			f.outputAction(target, protocol.OutputScrolledAway, d.Rows[next].ID)
 		}
 		return true
 	})
-	panel.AddController(wheel)
-	if start < end {
-		resume, anchor := d.ResumeGeneration, d.Rows[start].ID
-		glib.IdleAdd(func() {
-			if panel.Mapped() && version == f.scene.outputVersion {
-				f.observeOutput(target, anchor, resume)
-			}
-		})
+	ui.panel.AddController(wheel)
+	return ui
+}
+
+func (ui *outputView) updateRows(visible []generated.OutputDrawerRow, selectedID uint32, f *frontend) {
+	if !slices.Equal(ui.visible, visible) {
+		for _, row := range ui.rows {
+			ui.list.Remove(row)
+		}
+		ui.rows = ui.rows[:0]
+		ui.visible = append(ui.visible[:0], visible...)
+		ui.selected = -1
+		for _, row := range visible {
+			entry := ui.newRow(row, f)
+			ui.rows = append(ui.rows, entry)
+			ui.list.Append(entry)
+		}
 	}
-	height := f.outputHeight()
-	f.place(panel, 0, max(0, f.height-f.nativeFooterHeight()), f.width, height)
+	selected := slices.IndexFunc(visible, func(row generated.OutputDrawerRow) bool { return row.ID == selectedID })
+	if selected == ui.selected {
+		return
+	}
+	if ui.selected >= 0 {
+		setOutputSelected(ui.rows[ui.selected], false)
+	}
+	if selected >= 0 {
+		setOutputSelected(ui.rows[selected], true)
+	}
+	ui.selected = selected
+}
+
+func (ui *outputView) newRow(row generated.OutputDrawerRow, f *frontend) *gtk.ListBoxRow {
+	levels := [...]string{"Debug", "Info", "Warn", "Error"}
+	subsystems := [...]string{"Editor", "LSP", "Parser", "Git", "Render", "Agent", "Zig", "GUI"}
+	item := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	item.SetSizeRequest(-1, listingRowHeight)
+	text := controlText(time.Unix(int64(row.TsSecs), 0).UTC().Format(time.TimeOnly), levels[row.Level], subsystems[row.Subsystem], row.Text)
+	pick := actionButton(text, "", func() { f.outputAction(ui.target, protocol.OutputSelect, row.ID) })
+	pick.SetHExpand(true)
+	if l, ok := pick.Child().(*gtk.Label); ok {
+		l.SetXAlign(0)
+		l.SetSingleLineMode(true)
+		l.SetEllipsize(pango.EllipsizeEnd)
+	}
+	item.Append(pick)
+	if row.HasSource != 0 {
+		item.Append(actionButton("Visit", "Enter", func() { f.outputAction(ui.target, protocol.OutputVisit, row.ID) }))
+	}
+	entry := gtk.NewListBoxRow()
+	entry.SetActivatable(false)
+	entry.SetFocusable(false)
+	entry.SetChild(item)
+	return entry
+}
+
+func setOutputSelected(row *gtk.ListBoxRow, selected bool) {
+	if selected {
+		row.AddCSSClass("selected")
+	} else {
+		row.RemoveCSSClass("selected")
+	}
+	row.Accessible.UpdateState([]gtk.AccessibleState{gtk.AccessibleStateSelected}, []coreglib.Value{*coreglib.NewValue(selected)})
 }
