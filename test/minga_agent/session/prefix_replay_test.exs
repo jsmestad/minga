@@ -951,7 +951,7 @@ defmodule MingaAgent.Session.PrefixReplayTest do
              Checklist.snapshot(saved.checklist)
   end
 
-  test "Native preserves the first checklist page and the retained token on the final page",
+  test "Native follows a checklist page cursor and carries the retained token on the final page",
        context do
     id = "checklist-max-#{context.suffix}"
     {:ok, store} = ArtifactStores.ensure_record(id, context.runtime)
@@ -986,12 +986,6 @@ defmodule MingaAgent.Session.PrefixReplayTest do
     requests = :atomics.new(1, [])
     write = {"todo_write", %{"expected_revision" => 0, "tasks" => tasks}, "write-max"}
 
-    reads = [
-      {"todo_read", %{}, "first-page"},
-      {"todo_read", %{"offset" => 99, "expected_revision" => 1}, "last-page"},
-      {"todo_read", %{"offset" => 1, "expected_revision" => 0}, "stale-page"}
-    ]
-
     client = fn model, messages, _options ->
       count = :atomics.add_get(requests, 1, 1)
 
@@ -1002,17 +996,29 @@ defmodule MingaAgent.Session.PrefixReplayTest do
 
           2 ->
             send(owner, {:checklist_write, tool_json(messages, "write-max")})
-            response_chunks(true, 2, tool_calls: reads)
+            response_chunks(true, 2, tool_calls: [{"todo_read", %{}, "first-page"}])
 
           3 ->
+            %{"revision" => revision, "next_offset" => next} = tool_json(messages, "first-page")
+
+            response_chunks(true, 3,
+              tool_calls: [
+                {"todo_read", %{"offset" => next, "expected_revision" => revision}, "next-page"},
+                {"todo_read", %{"offset" => 99, "expected_revision" => revision}, "last-page"},
+                {"todo_read", %{"offset" => next, "expected_revision" => 0}, "stale-page"}
+              ]
+            )
+
+          4 ->
             send(owner, {
               :checklist_reads,
               tool_json(messages, "first-page"),
+              tool_json(messages, "next-page"),
               tool_json(messages, "last-page"),
               tool_text(messages, "stale-page")
             })
 
-            response_chunks(false, 3, [])
+            response_chunks(false, 4, [])
         end
 
       stream_response(model, chunks)
@@ -1031,16 +1037,36 @@ defmodule MingaAgent.Session.PrefixReplayTest do
         session_opts: [session_id: id]
       )
 
-    assert :ok = Session.send_prompt(session, "Read the first and last checklist pages")
+    assert :ok =
+             Session.send_prompt(session, "Follow the checklist cursor and read the last page")
+
     assert_receive {:checklist_write, %{"revision" => 1, "task_count" => 100}}, @timeout
-    assert_receive {:checklist_reads, first, last, error}, @timeout
+    assert_receive {:checklist_reads, first, second, last, error}, @timeout
     assert %{"revision" => 1, "tasks" => rows, "next_offset" => next} = first
     assert is_integer(next) and next in 1..99
     assert rows == Enum.take(tasks, next)
+    assert %{"revision" => 1, "tasks" => continued, "next_offset" => following} = second
+    assert is_integer(following) and following > next
+    assert continued == Enum.slice(tasks, next, following - next)
     assert %{"revision" => 1, "tasks" => [final], "next_offset" => nil} = last
     assert [^final] = Enum.drop(tasks, 99)
     assert error =~ "stale_revision"
     await_idle(session)
+
+    assert {:ok, saved} =
+             SessionStore.load(id, context.store_dir, artifact_runtime: context.runtime)
+
+    assert {1, saved_items} = Checklist.snapshot(saved.checklist)
+
+    assert Enum.map(saved_items, fn item ->
+             %{
+               "id" => item.id,
+               "description" => item.description,
+               "status" => Atom.to_string(item.status),
+               "note" => item.note,
+               "result_ref" => if(item.result_ref, do: item.result_ref.token)
+             }
+           end) == tasks
   end
 
   test "failed checklist publication never replaces in-memory or durable state", context do

@@ -15,6 +15,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.FoldMap
   alias MingaEditor.Frontend.Capabilities
+  alias MingaEditor.Quickfix
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.{NoticeWorkflow, TaskReviewWorkflow, Workflow}
   alias MingaEditor.Shell.Runtime
@@ -38,6 +39,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
     change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
     send_keys_sync(ctx, "<SPC>ar")
+    wait_until(ctx, fn _state -> Buffer.content(review) =~ "Change at 3:1" end)
     assert ^review = await_review(ctx, :open)
     assert Buffer.content(review) =~ "Change at 1:1"
     assert Buffer.content(review) =~ "Change at 3:1"
@@ -379,17 +381,23 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert active_window_buffer(ctx) == ctx.buffer
     assert active_tab(editor_state(ctx)).id == manual_tab
 
+    editor = ctx.editor
     :ok = :sys.suspend(other)
 
-    try do
-      send_keys_sync(ctx, "<SPC>ar<SPC>wh")
-      assert active_window_buffer(ctx) == review
-      send_keys_sync(ctx, "q")
-    after
-      :ok = :sys.resume(other)
-    end
+    {request, closed_tree} =
+      try do
+        send_keys_sync(ctx, "<SPC>ar<SPC>wh")
+        assert_receive {:review_started, ^editor, request}
+        assert active_window_buffer(ctx) == review
+        closed = send_keys_sync(ctx, "q")
+        {request, closed.workspace.windows.tree}
+      after
+        :ok = :sys.resume(other)
+      end
 
-    assert await_review(ctx, :open) == ctx.buffer
+    assert_receive {:review_finished, ^editor, ^request, :open}
+    assert editor_state(ctx).workspace.windows.tree == closed_tree
+    assert active_window_buffer(ctx) == ctx.buffer
     send_keys_sync(ctx, "<SPC>ar")
     reopened = await_review(ctx, :open)
     refute reopened == review
@@ -422,6 +430,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert :ok = Buffer.decide_review(ctx.buffer, target, :keep)
 
     assert ^review = await_review(ctx, :refresh)
+    wait_until(ctx, fn _state -> Buffer.content(review) =~ "Kept\n  review.ex · 1 change" end)
     text = Buffer.content(review)
     assert text =~ "Kept\n  review.ex · 1 change"
     assert [_] = :binary.matches(text, "Passt.")
@@ -438,6 +447,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert {:ok, target, _, 1} = Buffer.prepare_review(ctx.buffer, {:task, {:minga, @task}})
     assert :ok = Buffer.decide_review(ctx.buffer, target, :keep)
     assert await_review(ctx, :refresh) == ctx.buffer
+    wait_until(ctx, &(Quickfix.entries(&1.interaction.quickfix) == []))
 
     send_keys_sync(ctx, "]q")
     wait_until_screen(ctx, fn -> screen_contains?(ctx, "The quickfix list is empty") end)
@@ -635,13 +645,25 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     owner = self()
 
     observe = fn
-      _acc,
+      acc,
+      {:in,
+       {:effect_lifecycle,
+        %Outcome{request: %{id: id, effect: %TaskReviewWorkflow{action: :open}}, value: :running}}},
+      _state ->
+        send(owner, {:review_started, editor, id})
+        acc
+
+      acc,
       {:in,
        {:effect_result, _,
-        %Outcome{request: %{effect: %TaskReviewWorkflow{action: action}}, value: {:completed, _}}}},
+        %Outcome{
+          request: %{id: id, effect: %TaskReviewWorkflow{action: action}},
+          value: {:completed, _}
+        }}},
       _state ->
-        send(owner, {:review_completed, editor, action})
-        nil
+        action = if is_tuple(action), do: elem(action, 0), else: action
+        send(owner, {:review_finished, editor, id, action})
+        acc
 
       acc, _event, _state ->
         acc
@@ -653,9 +675,22 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   defp await_review(ctx, expected) do
     editor = ctx.editor
 
-    assert_receive {:review_completed, ^editor, action}
+    assert_receive {:review_finished, ^editor, id, ^expected}
 
-    assert if(is_tuple(action), do: elem(action, 0), else: action) == expected
-    active_window_buffer(ctx)
+    if expected == :open, do: assert_received({:review_started, ^editor, ^id})
+
+    if expected in [:open, :open_with_quickfix] do
+      state =
+        wait_until(ctx, fn state ->
+          TaskReviewWorkflow.focused(state) != nil and
+            (expected == :open or
+               match?({:task_review, _, _, _}, state.interaction.quickfix.source))
+        end)
+
+      {_, {buffer, _, _}} = TaskReviewWorkflow.focused(state)
+      buffer
+    else
+      active_window_buffer(ctx)
+    end
   end
 end

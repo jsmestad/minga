@@ -17,6 +17,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
   alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.TabBar
   alias MingaEditor.Input.AgentPanel
+  alias MingaEditor.Input.Router
   alias MingaEditor.Input.Scoped
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
 
@@ -507,12 +508,13 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
     test "Ctrl-U clears only the current line, and Ctrl-W clears the preceding word", %{
       state: state
     } do
-      state = walk_keys(state, Enum.map(~c"keep\rwords to remove", &{&1, 0}))
-      assert {:handled, cleared} = walk_surface_handlers(state, ?u, 0x02)
+      state = %{state | frontend: MingaEditor.State.Frontend.new(rendering: :disabled)}
+      state = Enum.reduce(~c"keep\rwords to remove", state, &Router.dispatch(&2, &1, 0))
+      cleared = Router.dispatch(state, ?u, 0x02)
       assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
 
-      state = walk_keys(cleared, Enum.map(~c"again", &{&1, 0}))
-      assert {:handled, cleared} = walk_surface_handlers(state, ?w, 0x02)
+      state = Enum.reduce(~c"again", cleared, &Router.dispatch(&2, &1, 0))
+      cleared = Router.dispatch(state, ?w, 0x02)
       assert PromptBuffer.input_text(cleared.workspace.agent_ui) == "keep\n"
     end
 
