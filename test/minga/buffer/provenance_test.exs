@@ -1290,7 +1290,7 @@ defmodule Minga.Buffer.ProvenanceTest do
               assert_matches(next)
               next
             else
-              # The single-edit property already checks these steps against the independent model. Here they build the histories that batch edits operate on.
+              # Build histories for batch edits; single edits are checked above.
               edit_command(state, ca, cb, cc, ins)
             end
           end)
