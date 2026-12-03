@@ -44,21 +44,6 @@ defmodule MingaAgent.SessionPersistenceTest do
   end
 
   describe "session persistence" do
-    test "session has a unique ID" do
-      session = start_subscribed_session()
-      id = Session.session_id(session)
-      assert is_binary(id)
-      assert String.length(id) > 0
-    end
-
-    test "new_session generates a new ID" do
-      session = start_subscribed_session()
-      id1 = Session.session_id(session)
-      :ok = Session.new_session(session)
-      id2 = Session.session_id(session)
-      assert id1 != id2
-    end
-
     test "a delayed composer write cannot follow the live session into a different record", %{
       tmp_dir: dir
     } do
@@ -318,8 +303,10 @@ defmodule MingaAgent.SessionPersistenceTest do
         )
 
       old = Session.session_id(session)
+      assert is_binary(old) and old != ""
       assert :ok = Session.new_session(session)
       current = Session.session_id(session)
+      assert is_binary(current) and current != ""
       refute current == old
 
       assert {:error, :stale_session} = Session.load_session(session, "saved-record", old)
@@ -328,17 +315,6 @@ defmodule MingaAgent.SessionPersistenceTest do
                Session.import_legacy_session(session, "saved-record", old)
 
       assert Session.session_id(session) == current
-    end
-
-    test "load_session returns error for missing session", %{tmp_dir: dir} do
-      session =
-        start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          provider_opts: [],
-          session_store_dir: dir
-        )
-
-      assert {:error, _} = Session.load_session(session, "nonexistent")
     end
 
     test "load_session restores messages, model, provider metadata, and branches", %{tmp_dir: dir} do
@@ -408,6 +384,7 @@ defmodule MingaAgent.SessionPersistenceTest do
       )
 
       assert :ok = Session.load_session(session, "resumable-session")
+      assert {:error, :enoent} = Session.load_session(session, "nonexistent")
       assert Session.session_id(session) == "resumable-session"
       assert Session.messages(session) == [{:user, "Restore me"}, {:assistant, "Restored reply"}]
 
