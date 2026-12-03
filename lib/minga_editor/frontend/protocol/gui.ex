@@ -102,6 +102,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x71       | tasks_drawer_action     |
   | 0x72       | agent_notification_open |
   | 0x76       | agent_queue_action      |
+  | 0x7E       | hover_focus             |
 
   """
 
@@ -174,6 +175,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_git_commit_amend Opcodes.gui_action_git_commit_amend()
   @gui_action_git_pull_and_retry Opcodes.gui_action_git_pull_and_retry()
   @gui_action_hover_open_action Opcodes.gui_action_hover_open_action()
+  @gui_action_hover_focus Opcodes.gui_action_hover_focus()
   @gui_action_file_tree_drop Opcodes.gui_action_file_tree_drop()
   @gui_action_fold_toggle_at_line Opcodes.gui_action_fold_toggle_at_line()
   @gui_action_git_open_diff Opcodes.gui_action_git_open_diff()
@@ -325,6 +327,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              presentation_id :: non_neg_integer(), rank :: non_neg_integer()}
           | {:hover_open_action, offer_id :: pos_integer(),
              :open | :actions | {:link, pos_integer()}}
+          | {:hover_focus, offer_id :: pos_integer()}
           | :system_will_sleep
           | :system_did_wake
           | {:system_will_unmount, volume_path :: String.t()}
@@ -726,6 +729,9 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(@gui_action_hover_open_action, <<offer::64, id::16>>) when offer > 0,
     do: {:ok, {:hover_open_action, offer, {:link, id}}}
+
+  def decode_gui_action(@gui_action_hover_focus, <<offer::64>>) when offer > 0,
+    do: {:ok, {:hover_focus, offer}}
 
   def decode_gui_action(@gui_action_toggle_panel, <<panel::8>>),
     do: {:ok, {:toggle_panel, panel}}

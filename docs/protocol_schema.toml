@@ -117,7 +117,8 @@ version = "2.0.0"
 # protocol_version 73 splits the hover footer's Open action into a verb label and its key: gui_hover_action (0x96) appends open_key(string16) after open_label (#4686).
 # protocol_version 74 (#4700) takes diagnostics out of the gutter: sign types 4 to 7 and 10 are retired, and gui_gutter (0x7B) carries the document's diagnostic overview (sections 0x0A and 0x0B) for the native scrollbar.
 # protocol_version 75 (#4701) adds the quickfix drawer snapshot (0xB5), its action (0x7D) and focus surface 19.
-protocol_version = 75
+# protocol_version 76 adds hover_focus (0x7E) and a Focus capability bit in gui_hover_action (0x96), scoped to the presented compact document.
+protocol_version = 76
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -980,7 +981,7 @@ framing = "len16"
 
 [[opcodes]]
 category = "gui_semantic"
-# Payload: valid(u8); when set, offer_id(u64) + actions(u8) + open_label(string16) + open_key(string16).
+# Payload: valid(u8); when set, offer_id(u64) + flags(u8: Actions=0x01, Focus=0x02) + open_label(string16) + open_key(string16).
 name = "gui_hover_action"
 value = 0x96
 direction = "beam_to_frontend"
@@ -1718,6 +1719,11 @@ value = 0x7C
 [[gui_actions]]
 name = "quickfix_drawer_action"
 value = 0x7D
+
+# Payload: nonzero offer_id(u64) of a compact code hover.
+[[gui_actions]]
+name = "hover_focus"
+value = 0x7E
 
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #

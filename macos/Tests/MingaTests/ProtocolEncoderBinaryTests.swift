@@ -523,16 +523,26 @@ struct EncoderGUIActionTests {
         #expect(readU16(payload, 10) == 1)
     }
 
-    @Test("hover footer decoder preserves offer and keyboard hint independently of a direct action")
+    @Test("hover Focus has its own action and carries the drawn offer")
+    func hoverFocusLayout() {
+        let offer: UInt64 = 0xE102_0304_0506_0708
+        let payload = captureFrame { $0.send(.hoverFocus(offer: offer)) }
+        #expect(payload.count == 10)
+        #expect(payload[0] == OP_GUI_ACTION)
+        #expect(payload[1] == GUI_ACTION_HOVER_FOCUS)
+        #expect(readU64(payload, 2) == offer)
+    }
+
+    @Test("hover footer decoder preserves the independent Actions and Focus bits")
     func hoverOfferLayout() throws {
-        let data = Data([OP_GUI_HOVER_ACTION, 0, 14, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0, 0, 0])
+        let data = Data([OP_GUI_HOVER_ACTION, 0, 14, 1, 0xE1, 2, 3, 4, 5, 6, 7, 8, 0x03, 0, 0, 0, 0])
         let (command, used) = try decodeCommand(data: data, offset: 0)
         #expect(used == data.count)
         guard case .guiHoverAction(let offer) = command else {
             Issue.record("Expected hover offer")
             return
         }
-        #expect(offer == .init(id: 0xE102_0304_0506_0708, showsActions: true, openLabel: ""))
+        #expect(offer == .init(id: 0xE102_0304_0506_0708, showsActions: true, canFocusDocument: true, openLabel: ""))
         #expect(throws: ProtocolDecodeError.self) {
             _ = try decodeCommand(data: Data(data.dropLast()), offset: 0)
         }

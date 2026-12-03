@@ -95,7 +95,7 @@ rows="".join(mrow(n,t,bg="rgba(255,255,255,0.03)" if n==239 else "",numcol="#ece
 compact=pop(psec(diag("Error","elixir",f'{mono("Retry.after_ms/2")} is undefined. Did you mean {mono("after_ms/1")}?'),border=False)
  +psec(mono('@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()','#8fc7ff',11.5))
  +psec('<span style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</span>')
- +afoot(("Actions","g.")),292,66,420)
+ +afoot(("Focus","K"),("Actions","g.")),292,66,420)
 m1=macwin(area(rows,compact)+modeline(file="retry.ex",right="Elixir",pos="239:32"),title="retry.ex",path="lib/minga_agent",w=684,h=360)
 mid=(psec(f'{mono("Retry.after_ms(headers)","#ecebe8")}<div style="margin-top:3px">{mono("@spec after_ms([{String.t(), String.t()}]) :: non_neg_integer()","#8fc7ff",11.5)}</div>')
  +psec('<div style="color:#c9c7c2">Reads the Retry-After header as milliseconds. Falls back to the provider\'s window when the header is missing.</div><div style="margin-top:8px;font-weight:700;color:#ecebe8;font-size:12px">Examples</div><div style="margin-top:4px;padding:6px 8px;background:#1e1f24;border-radius:5px">'+mono('iex&gt; Retry.after_ms([{"retry-after", "40"}])<br>40_000')+'</div><div style="margin-top:8px;font-size:12px"><span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">lib/minga_agent/retry.ex:88</span>  <span style="color:#7a7c85">·</span>  <span style="color:#8fc7ff;text-decoration:underline;text-underline-offset:3px">hexdocs: Retry.after_ms/1</span></div>'))
@@ -104,7 +104,7 @@ full=pop(psec(diag("Error","elixir",f'{mono("Retry.after_ms/2")} is undefined. D
  +pfoot(("j k","scroll"),("↩","follow link"),("y","copy"),("q","close")),232,30,440,focus=True,extra="height:286px;display:flex;flex-direction:column")
 sb='<div style="position:absolute;left:666px;top:54px;width:3px;height:70px;border-radius:2px;background:rgba(255,255,255,0.25)"></div>'
 m2=macwin(area("".join(mrow(n,t,numcol="#7a7c85") for n,t in R_CODE),full)+modeline(file="*hover*  Retry.after_ms/1",right=None,pos="3/9"),title="retry.ex",path="lib/minga_agent",w=684,h=360)
-mac=f'<div style="display:flex;gap:24px">{labeled("K on the error","compact: the problem first, then the signature and one paragraph",m1)}{labeled("K again","focused: full docs scroll in place; q or esc returns to the code",m2)}</div>'
+mac=f'<div style="display:flex;gap:24px">{labeled("K on the error","compact: the problem first, then the signature and one paragraph",m1)}{labeled("K again or click Focus","focused: full docs scroll in place; q or esc returns to the code",m2)}</div>'
 def tcodegrid(w,h,cur=239,dim=False):
     g=G.Grid(w,h)
     for i,(n,t) in enumerate(T_CODE):
@@ -137,8 +137,8 @@ def f2(d):
 tpop(g2,1,6,14,54,[("*hover*",G.SUB),("  Retry.after_ms/1",G.TXT,"b")],[("j k",G.TXT),(" scroll  ",G.DIM),("↩",G.TXT),(" link  ",G.DIM),("y",G.TXT),(" copy  ",G.DIM),("q",G.TXT),(" close",G.DIM)],f2)
 tmode(g2,TH-2,"NORMAL",[(" *hover* ",G.TXT,"#30313a","b"),(" Retry.after_ms/1 ",G.SUB,"#25262c")]," 3/9 ")
 write("Batch7_hover_code.dc.html",board("Batch 7: K on code",("Hover on code","one surface for every hover: the problem first, then what the thing is, then how to act"),mac,"",tterms((g1,"TUI","K: compact Lip Gloss layer"),(g2,"","K again: focused, scrolls")),
- [("compact: K","code.hover.focused"),("compact: g.","minga.act_menu (target: this diagnostic and symbol)"),("compact: any motion or esc","edit.plain (the popover closes; nothing moved)"),("focused: j k, ⌃D ⌃U","code.hover.focused (scrolls)"),("focused: ↩ on a link","edit.plain (jumps to retry.ex:88)"),("focused: y","code.hover.focused (copies the docs)"),("focused: q or esc","edit.plain (cursor where it was)")],
- "Order never changes: diagnostics, then signature, then docs, then where it is defined. The compact view holds at most one doc paragraph; K again focuses the same popover in place instead of opening a buffer, like Neovim's LSP hover. The mouse opens the compact view after a short dwell and never focuses it. Text arrives as BEAM-styled spans; neither frontend parses markdown."))
+ [("compact: K or click Focus (Mac) / the document (TUI)","code.hover.focused"),("compact: g.","minga.act_menu (target: this diagnostic and symbol)"),("compact: any motion or esc","edit.plain (the popover closes; nothing moved)"),("focused: j k, ⌃D ⌃U","code.hover.focused (scrolls)"),("focused: ↩ on a link","edit.plain (jumps to retry.ex:88)"),("focused: y","code.hover.focused (copies the docs)"),("focused: q or esc","edit.plain (cursor where it was)")],
+ "Order never changes: diagnostics, then signature, then docs, then where it is defined. Rest the pointer on the source to open the compact view. Press K again or use the pointer focus action to read the full docs in place. Text arrives as BEAM-styled spans; neither frontend parses markdown."))
 
 # ===== 2. hover on Minga lines and chrome
 M_CODE=[(232,f'{kw("@spec")} workspace_agent_status({mod("Workspace")}.t()) :: {mod("AgentPresence")}.state()',"head"),

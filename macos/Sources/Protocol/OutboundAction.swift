@@ -110,6 +110,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     /// A click on a "needs you" notification: the BEAM opens the tasks drawer on the alert's task.
     case agentNotificationOpen(alert: UUID)
     case hoverOpen(offer: UInt64, action: UInt16)
+    /// Focus the exact code hover the user clicked.
+    case hoverFocus(offer: UInt64)
     case pickerQueryChanged(generation: UInt32, editSequence: UInt32, text: String)
     case pickerItemActivate(generation: UInt32, activationID: UInt32)
     case actMenuAction(offerID: UInt64, actionID: UInt16)

@@ -1440,6 +1440,9 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x3C | git_pull_and_retry | toast_id(8) | Pull, then retry the push for the repository captured by that toast |
 | 0x3F | hover_open_action | offer_id(8) + action_id(2) | Activate an action from the presented hover offer |
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
+| 0x7E | hover_focus | offer_id(8) | Focus the exact compact code hover the frontend presented (protocol version 76) |
+
+`hover_focus` requires a nonzero offer ID and no trailing bytes. The BEAM ignores it if the offer has been replaced or its source is no longer current. `hover_open_action` is unchanged: action `0` opens the target, `1` opens the Act menu, and `2` or higher activates the named documentation link.
 
 `semantic_item_activate` surfaces are `1 = completion`, `2 = picker`, `3 = file_tree`, `4 = command_completion`, `5 = timeline`, and `6 = review`. Completion and command-completion intent `1` accepts the item. Picker intents are `1 = activate item`, `2 = activate action`, and `3 = dismiss`. Dismissal sends the visible picker's activation generation and an empty item ID. A stale dismissal cannot close a replacement picker. File-tree intents are `1 = primary`, `2 = toggle`, `3 = open in split`, `4 = delete`, `5 = rename`, `6 = duplicate`, `7 = new file`, and `8 = new folder`. Creation names the parent entry; an empty ID means the project root, not the cursor entry. Timeline intent `1` navigates to the named entry; intent `2` reviews the exact offered full file path. Review intents are `1 = back to chat` and `2 = review latest`. Review uses the opaque item ID and generation from status section 0x10, bound to the shell registration, workspace/session, tab, pane incarnation and selected source. Refresh is offered only while stale.
 
@@ -1662,10 +1665,12 @@ Fields:
 Optional action metadata for the visible hover. The content stays in `gui_hover_popup` (0x81). This sidecar carries the exact offer identity and tells either frontend what to show in its footer.
 
 ```
-opcode(1) + payload_len(2) + valid(1) + offer_id(8) + actions(1) + open_label(string16) + open_key(string16)
+opcode(1) + payload_len(2) + valid(1) + offer_id(8) + flags(1) + open_label(string16) + open_key(string16)
 ```
 
-When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, `actions` indicates whether the offer has an Actions item, which runs the act menu and shows the key `g.`. `open_label` is the verb for the direct Open action, for example `Open conversation` or `Open location`, and an empty `open_label` means it has no direct Open action. `open_key` is the key that runs that action, for example `↩`, and is empty when no key runs it; it is never sent without a label. Frontends draw each item as its label followed by its key, with the label as the click target in the accent colour and the key in the secondary colour, and render `open_label` and `open_key` exactly as sent. A click sends the drawn offer ID and action ID: `0` for Open, `1` for the Act menu, or the ID carried by a documentation link. The BEAM refuses an activation for a different offer and resolves link IDs to validated URLs. Frontends never receive those URLs.
+When `valid` is `0`, the payload is only `valid(1)` and the frontend clears the footer. When `valid` is `1`, flag `0x01` offers **Actions** (`g.`, opens the act menu), and flag `0x02` offers macOS **Focus** (`K`, reveals the rest of the documentation). The BEAM omits `0x02` if the hover is already focused or has no fuller document. Go ignores `0x02` and retains its existing document click.
+
+`open_label` and `open_key` are the direct Open action's verb and shortcut, sent as empty strings when absent. Frontends display them as sent. Open, Actions, and links send the drawn offer ID and action ID: `0` for Open, `1` for Actions, or the link's ID. **Focus** sends only the drawn offer ID through `hover_focus` (0x7E). The BEAM refuses activations for a different offer, and resolves link IDs to validated URLs without sending the URLs to clients.
 
 Hover segment styles `14` (link) and `15` (selected link) insert `link_action_id(2)` before the segment's text. Link IDs start at `2`.
 

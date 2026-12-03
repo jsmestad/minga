@@ -279,6 +279,8 @@ These work in Normal mode without the leader.
 
 In a focused hover, `j` / `k` and `⌃D` / `⌃U` scroll. `Tab` / `Shift-Tab` select documentation links, `↩` opens the selected link, `y` copies the full hover, and `q` or `esc` returns to the editor. `g.` opens the normal Act menu for the hovered source. On a Minga edit, `↩` without a selected link opens the original conversation.
 
+On macOS, click **Focus** in a compact hover with more documentation instead of pressing `K` again. In the terminal, click the documentation body.
+
 If signature help shows `PgDn details` while you type arguments, press `Page Down` to open the current overload’s documentation. Use the focused hover’s scroll keys, then press `q` or `esc` to resume typing at the same caret.
 
 ### Any time

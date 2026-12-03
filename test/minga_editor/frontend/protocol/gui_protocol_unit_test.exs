@@ -260,6 +260,21 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
       assert :error == ProtocolGUI.decode_gui_action(0x3F, <<>>)
       assert :error == ProtocolGUI.decode_gui_action(0x3F, <<0::64, 0::16>>)
     end
+
+    test "decodes only complete, nonzero hover focus offers on the focus action" do
+      offer = <<42::64>>
+      assert {:ok, {:hover_focus, 42}} == ProtocolGUI.decode_gui_action(0x7E, offer)
+
+      for size <- 0..7 do
+        assert :error == ProtocolGUI.decode_gui_action(0x7E, binary_part(offer, 0, size))
+      end
+
+      assert :error == ProtocolGUI.decode_gui_action(0x7E, <<0::64>>)
+      assert :error == ProtocolGUI.decode_gui_action(0x7E, <<offer::binary, 0>>)
+      assert :error == ProtocolGUI.decode_gui_action(0x7E, <<offer::binary, 0::16>>)
+      assert :error == ProtocolGUI.decode_gui_action(0x3F, offer)
+      assert :error == ProtocolGUI.decode_gui_action(0x3F, <<offer::binary, 0>>)
+    end
   end
 
   describe "decode_gui_action for workspace actions" do

@@ -861,7 +861,7 @@ boards = { macos = "Batch7_hover_code.dc.html", tui = "Batch7_hover_code.dc.html
 transient = true
 exits = [
   { key = "g.", click = "Actions", to = "minga.act_menu" },
-  { key = "K", click = "", to = "code.hover.focused", keyboard_only = "focuses the hover for copying and links" },
+  { key = "K", click = "Focus (macOS) or click the documentation body (TUI)", to = "code.hover.focused" },
   { key = "esc", click = "move the pointer away", to = "edit.plain" },
 ]
 notes = "A pointer hover stays open while the pointer is inside it. The footer leads to the act menu rather than repeating its actions."
@@ -873,14 +873,14 @@ surfaces = ["hover_popup"]
 states = []
 frontends = ["macos", "tui"]
 status = "designed"
-boards = { macos = "V3Diagnostics.dc.html", tui = "Batch8_code_diagnostics_hover.dc.html" }
+boards = { macos = "Batch7_hover_code.dc.html", tui = "Batch8_code_diagnostics_hover.dc.html" }
 transient = true
 exits = [
   { key = "g.", click = "Actions", to = "minga.act_menu" },
-  { key = "K", click = "", to = "code.hover.focused", keyboard_only = "focuses the hover for copying and links" },
+  { key = "K", click = "Focus (macOS) or click the documentation body (TUI)", to = "code.hover.focused" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
-notes = "The boards show older diagnostic action buttons. Use g. to open the shared act menu with diagnostic actions and Ask Minga."
+notes = "The TUI board shows older diagnostic action buttons. Use g. to open the shared act menu with diagnostic actions and Ask Minga."
 
 [[scenario]]
 id = "code.diagnostics.list"

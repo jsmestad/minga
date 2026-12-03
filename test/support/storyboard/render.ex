@@ -299,6 +299,7 @@ defmodule Minga.Test.Storyboard.Render do
   # so the grid shrinks while they are open. The Diagnostics split uses the same initial height as Tasks.
   # Output uses the same native below-editor band as the other drawers.
   # The native project home's grid can differ from an editor window's.
+  # Minibuffer height also depends on the offered choices and whether it shows an overflow count.
   # A target's `chrome_grid` maps the grid-changing chrome open at the reached frame, joined with "+", to the grid the
   # frontend reports then. The capture does what that report does in production: it resizes the editor to that grid.
   @grid_chrome [
@@ -359,7 +360,7 @@ defmodule Minga.Test.Storyboard.Render do
          do: [:result_list | open],
          else: open
 
-    key = Enum.map_join(open, "+", &Atom.to_string/1)
+    key = Enum.map_join(open, "+", &macos_chrome_key(&1, model))
 
     case Map.fetch(chrome_grid, key) do
       {:ok, grid} ->
@@ -375,6 +376,15 @@ defmodule Minga.Test.Storyboard.Render do
         target
     end
   end
+
+  @spec macos_chrome_key(atom(), Model.t()) :: String.t()
+  defp macos_chrome_key(:minibuffer, %Model{ui: %{minibuffer: minibuffer}}) do
+    count = length(minibuffer.candidates)
+    overflow = if minibuffer.total_candidates > count, do: ":overflow", else: ""
+    "minibuffer:#{count}#{overflow}"
+  end
+
+  defp macos_chrome_key(surface, _model), do: Atom.to_string(surface)
 
   # Match Go's leftChromeWidth: the file tree includes its border; other sidebars add a separator.
   @spec tui_left_cols(term(), pos_integer()) :: non_neg_integer()

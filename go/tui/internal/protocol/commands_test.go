@@ -1614,7 +1614,8 @@ func TestDecodeTransientOverlayChrome(t *testing.T) {
 		t.Fatalf("hover link decoded incorrectly: %+v", segment)
 	}
 
-	actionPayload := append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 42, 1}, string16("Open docs")...)
+	// The native Focus bit must not hide the terminal's existing actions.
+	actionPayload := append([]byte{1, 0, 0, 0, 0, 0, 0, 0, 42, 0x03}, string16("Open docs")...)
 	actionPayload = append(actionPayload, string16("↩")...)
 	action := append([]byte{generated.OPGuiHoverAction, 0, byte(len(actionPayload))}, actionPayload...)
 	command, err = DecodeCommand(action)

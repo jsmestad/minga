@@ -2575,12 +2575,12 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             guard payloadLen == 1 else { throw ProtocolDecodeError.malformed }
             return (.guiHoverAction(.hidden), size)
         }
-        // valid(1) + offer_id(8) + actions(1) + open_label(string16) + open_key(string16)
+        // valid(1) + offer_id(8) + flags(1) + open_label(string16) + open_key(string16)
         guard data[payloadStart] == 1, payloadLen >= 14 else { throw ProtocolDecodeError.malformed }
         let offer = try readU64(data, payloadStart + 1)
-        let actions = data[payloadStart + 9]
+        let flags = data[payloadStart + 9]
         let labelLength = Int(try readU16(data, payloadStart + 10))
-        guard offer != 0, actions <= 1, payloadLen >= 14 + labelLength else { throw ProtocolDecodeError.malformed }
+        guard offer != 0, flags <= 0x03, payloadLen >= 14 + labelLength else { throw ProtocolDecodeError.malformed }
         let labelStart = payloadStart + 12
         let label = try decodeUTF8(data[labelStart..<(labelStart + labelLength)]) ?? ""
         let keyLengthStart = labelStart + labelLength
@@ -2588,7 +2588,10 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         guard payloadLen == 14 + labelLength + keyLength else { throw ProtocolDecodeError.malformed }
         let keyStart = keyLengthStart + 2
         let key = try decodeUTF8(data[keyStart..<(keyStart + keyLength)]) ?? ""
-        return (.guiHoverAction(.init(id: offer, showsActions: actions == 1, openLabel: label, openKey: key)), size)
+        return (.guiHoverAction(.init(
+            id: offer, showsActions: flags & 0x01 != 0, canFocusDocument: flags & 0x02 != 0,
+            openLabel: label, openKey: key
+        )), size)
 
     case .guiSignatureHelp:
         // visible(1)

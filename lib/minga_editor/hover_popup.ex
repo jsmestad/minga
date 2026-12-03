@@ -123,6 +123,8 @@ defmodule MingaEditor.HoverPopup do
   @doc "Installs enriched content, renewing the presented action offer without moving focus or the anchor."
   @spec resolve_code(t(), [Markdown.parsed_line()], [Markdown.parsed_line()] | nil) :: t()
   def resolve_code(%__MODULE__{} = popup, lines, compact \\ nil) do
+    compact = if compact == lines or compact == [], do: nil, else: compact
+
     %{
       popup
       | content_lines: lines,
@@ -141,6 +143,11 @@ defmodule MingaEditor.HoverPopup do
   @spec display_lines(t()) :: [Markdown.parsed_line()]
   def display_lines(%__MODULE__{focused: false, compact_code_lines: [_ | _] = lines}), do: lines
   def display_lines(%__MODULE__{content_lines: lines}), do: lines
+
+  @doc "Returns true when focusing this compact offer reveals more documentation."
+  @spec can_focus_document?(t()) :: boolean()
+  def can_focus_document?(%__MODULE__{focused: false, compact_code_lines: [_ | _]}), do: true
+  def can_focus_document?(%__MODULE__{}), do: false
 
   @doc "Returns true when the popup can toggle to an expanded view."
   @spec expandable?(t()) :: boolean()
