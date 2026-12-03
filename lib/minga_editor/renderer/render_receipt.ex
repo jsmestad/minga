@@ -37,7 +37,8 @@ defmodule MingaEditor.Renderer.RenderReceipt do
     :keyframe?,
     :render_sent_at,
     intent_revision: 0,
-    window_observations: %{}
+    window_observations: %{},
+    residence_promotion?: false
   ]
 
   @type t :: %__MODULE__{
@@ -50,7 +51,8 @@ defmodule MingaEditor.Renderer.RenderReceipt do
           keyframe?: boolean(),
           render_sent_at: integer(),
           intent_revision: non_neg_integer(),
-          window_observations: %{optional(MingaEditor.Window.id()) => observation()}
+          window_observations: %{optional(MingaEditor.Window.id()) => observation()},
+          residence_promotion?: boolean()
         }
 
   @doc "Builds a focused receipt from a completed pipeline frame."
@@ -69,7 +71,8 @@ defmodule MingaEditor.Renderer.RenderReceipt do
       keyframe?: output.caches.last_frame_keyframe?,
       render_sent_at: sent_at,
       intent_revision: intent_revision,
-      window_observations: window_observations(output)
+      window_observations: window_observations(output),
+      residence_promotion?: output.residence_promotion?
     }
   end
 

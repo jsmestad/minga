@@ -290,6 +290,21 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       assert Enum.count(scroll.lines) == 500
     end
 
+    test "only the frame that arms residence asks for the promoting frame (#4689)" do
+      state = base_state(rows: 10, cols: 40, content: long_content(500))
+
+      {_scrolls, armed, _layout} = run_through_scroll(state)
+      assert armed.residence_promotion?
+
+      # Each frame builds a fresh input, so the request does not carry over from the arming frame.
+      {scrolls, promoted, _layout} = run_through_scroll(%{armed | residence_promotion?: false})
+      assert [%{full_residence: true}] = Map.values(scrolls)
+      refute promoted.residence_promotion?
+
+      {_scrolls, settled, _layout} = run_through_scroll(promoted)
+      refute settled.residence_promotion?
+    end
+
     test "wheel and paint keep wrapping the current line with a closed fold far offscreen" do
       state =
         gui_state(

@@ -47,8 +47,21 @@ defmodule MingaEditor.Handlers.RenderHandler do
     state = Workflow.ensure_available(state)
     {state, result} = EditorState.integrate_renderer_receipt(state, receipt)
     log_receipt_result(result, state, receipt)
-    state
+    follow_residence_promotion(state, result, receipt)
   end
+
+  # A frame that armed a window for residence is promoted by the next one (#2679, #4689). The follow-up goes through
+  # the debounced scheduler, so it joins a render already pending, and the renderer coalesces it with any newer
+  # intent such as the next step of a resize burst. A stale receipt asks for nothing: the newer frame reports itself.
+  @spec follow_residence_promotion(
+          state(),
+          EditorState.render_receipt_result(),
+          MingaEditor.Renderer.RenderReceipt.t()
+        ) :: state()
+  defp follow_residence_promotion(state, :applied, %{residence_promotion?: true}),
+    do: MingaEditor.schedule_render(state, 16)
+
+  defp follow_residence_promotion(state, _result, _receipt), do: state
 
   @spec log_receipt_result(
           EditorState.render_receipt_result(),
