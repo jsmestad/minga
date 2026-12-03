@@ -517,38 +517,28 @@ private struct FocusedFileTitleView: View {
     let theme: ThemeColors
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            title(directory: identity.displayDirectory)
-                .fixedSize(horizontal: true, vertical: false)
-            if !identity.qualifier.isEmpty, identity.qualifier != identity.displayDirectory {
-                title(directory: identity.qualifier)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            title(directory: identity.qualifier)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(identity.accessibilityName)
-        .accessibilityIdentifier("workspace-focused-file")
-    }
-
-    private func title(directory: String) -> some View {
         HStack(spacing: Spacing.sm) {
             Text(verbatim: identity.basename)
                 .font(Typography.font(.body, weight: .semibold))
                 .foregroundStyle(theme.roleColor(.text))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .layoutPriority(1)
                 .anatomyPart("titleBar.basename", text: identity.basename, font: .body)
+
+            let directory = identity.displayDirectory
             if !directory.isEmpty {
                 Text(verbatim: directory)
                     .font(Typography.font(.body))
                     .foregroundStyle(theme.roleColor(.textMuted))
                     .lineLimit(1)
                     .truncationMode(.head)
-                    .layoutPriority(1)
                     .anatomyPart("titleBar.directory", text: directory, font: .body)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(identity.accessibilityName)
+        .accessibilityIdentifier("workspace-focused-file")
     }
 }
 

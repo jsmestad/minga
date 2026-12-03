@@ -41,7 +41,15 @@ struct TitleBarTests {
     @Test("the mounted wordmark and title align with the traffic lights, or the centre of the full-screen bar")
     func mountedTitleBarGeometry() throws {
         let gui = GUIState()
-        gui.presentFocusedFile(GUIFileIdentity(basename: "retry.ex", directory: "lib/minga_agent", isFocused: true))
+        let file = "integration_decoder.exs"
+        let parent = "components/supervision/services/message_processing/protocols/runtime/ledger"
+        gui.presentFocusedFile(GUIFileIdentity(basename: file, directory: parent, isFocused: true))
+        let basenameWidth = (file as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: Typography.Step.body.rawValue, weight: .semibold)
+        ]).width
+        let directoryFont = NSFont.systemFont(ofSize: Typography.Step.body.rawValue)
+        let pathWidth = (parent as NSString).size(withAttributes: [.font: directoryFont]).width
+        let suffixWidth = ("…ledger" as NSString).size(withAttributes: [.font: directoryFont]).width
 
         let cases: [(Bool, CGFloat, CGFloat, CGFloat, CGFloat)] = [
             (false, 32, 82, 18, 37),
@@ -65,6 +73,10 @@ struct TitleBarTests {
             let wordmark = try #require(recorder.frames.first { $0.name == "titleBar.wordmark" })
             let basename = try #require(recorder.frames.first { $0.name == "titleBar.basename" })
             let directory = try #require(recorder.frames.first { $0.name == "titleBar.directory" })
+            #expect(directory.text == parent)
+            #expect(abs(basename.frame.width - basenameWidth) < 1)
+            #expect(directory.frame.width >= suffixWidth)
+            #expect(directory.frame.width < pathWidth)
             let editor = try #require(recorder.frames.first { $0.name == "test.editor" })
             #expect(abs(wordmark.frame.minX - wordmarkX) < 0.5)
             #expect(abs(basename.frame.union(directory.frame).midX - bounds.midX) < 0.5)
@@ -73,6 +85,22 @@ struct TitleBarTests {
             #expect(abs(directory.frame.midY - centerY) < 0.5)
             #expect(editor.frame.minY == barHeight)
         }
+    }
+
+    @Test("a file at the project root is centered without a directory")
+    func mountedRootFileTitle() throws {
+        let gui = GUIState()
+        gui.presentFocusedFile(GUIFileIdentity(basename: "mix.exs", directory: "", isFocused: true))
+        let recorder = AnatomyPartRecorder()
+        AnatomyPartRecorder.shared = recorder
+        defer { AnatomyPartRecorder.shared = nil }
+        let host = NSHostingView(rootView: contentView(gui, chrome: .preview))
+        host.frame = NSRect(x: 0, y: 0, width: 480, height: 300)
+        host.layoutSubtreeIfNeeded()
+
+        let basename = try #require(recorder.frames.first { $0.name == "titleBar.basename" })
+        #expect(abs(basename.frame.midX - host.bounds.midX) < 0.5)
+        #expect(!recorder.frames.contains { $0.name == "titleBar.directory" })
     }
 
     @Test("the focused title passes hits through to the AppKit window drag region")
