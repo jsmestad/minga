@@ -644,8 +644,16 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       {%Tab{id: id}, buffer} ->
         {:ok, buffer, :existing, {:background, id}}
 
+      # No pane shows it, so it may be open only for Minga's edits and closing as its last lease ends. Claiming it
+      # first means you never get a buffer that is about to go; one that went is replaced by a fresh one.
       nil when buffers != [] ->
-        {:ok, Enum.min(buffers), :existing, editor_placement(tabs)}
+        buffer = Enum.min(buffers)
+
+        case Buffer.opened_by_you(buffer) do
+          :ok -> {:ok, buffer, :existing, editor_placement(tabs)}
+          :stopped -> acquire_manual_file(state, tabs, path, size)
+          {:error, _reason} = error -> error
+        end
 
       nil ->
         with {:ok, buffer, acquisition} <- start_manual_file(state, path, size),
@@ -1059,7 +1067,8 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
       state
     else
-      :ok = Buffer.opened_by_you(pid)
+      # A buffer that stopped first reaches the editor as this monitor's DOWN; a busy one still takes the request later.
+      _claimed = Buffer.opened_by_you(pid)
       EditorState.record_buffer_monitor(state, pid, Process.monitor(pid))
     end
   end
