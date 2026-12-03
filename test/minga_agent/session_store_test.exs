@@ -906,13 +906,23 @@ defmodule MingaAgent.SessionStoreTest do
   end
 
   describe "save and load round-trip" do
-    test "saves and loads a session", %{tmp_dir: dir} do
+    test "round-trips a mixed transcript with its usage, branches, and identity", %{tmp_dir: dir} do
       data = sample_data()
       assert :ok = SessionStore.save(data, dir)
 
       assert {:ok, loaded} = SessionStore.load(data.id, dir)
       assert loaded.id == data.id
       assert loaded.model_name == "claude-sonnet-4"
+      assert loaded.messages == data.messages
+      assert loaded.usage == data.usage
+      assert loaded.title == "Hello, how are you?"
+      assert loaded.provider_name == "native"
+      assert [%Branch{name: "branch-1"} = branch] = loaded.branches
+      assert Branch.messages(branch) == [{:user, "branch prompt"}]
+      assert Branch.entry_ids(branch) == [8]
+      assert loaded.message_ids == [10, 20, 30, 40, 50, 60]
+      assert loaded.pinned_ids == MapSet.new([20, 50])
+      assert loaded.memory =~ "Use concise answers"
     end
 
     test "the folder a conversation works in is written to its record and read back as written",
@@ -1132,15 +1142,6 @@ defmodule MingaAgent.SessionStoreTest do
                |> ContinuationCodec.decode()
     end
 
-    test "preserves user messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      user_msgs = Enum.filter(loaded.messages, &match?({:user, _}, &1))
-      assert [{:user, "Hello, how are you?"}] = user_msgs
-    end
-
     test "preserves user message attachments", %{tmp_dir: dir} do
       data = %{
         sample_data()
@@ -1153,33 +1154,6 @@ defmodule MingaAgent.SessionStoreTest do
 
       {:ok, loaded} = SessionStore.load(data.id, dir)
       assert loaded.messages == [{:user, "see image", [%{filename: "chart.png", size_kb: 42}]}]
-    end
-
-    test "preserves assistant messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      assert {:assistant, "I'm doing great!"} in loaded.messages
-    end
-
-    test "preserves tool call messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      tool_calls = Enum.filter(loaded.messages, &match?({:tool_call, _}, &1))
-      assert [{:tool_call, tc}] = tool_calls
-      assert tc.name == "read_file"
-      assert tc.args == %{"path" => "lib/foo.ex"}
-      assert tc.result == "defmodule Foo do\nend"
-      assert tc.is_error == false
-      assert tc.collapsed == true
-      assert tc.duration_ms == 42
-      assert tc.status == :complete
-      assert tc.auto_approved_scope == :session
-      assert tc.preview == nil
-      assert tc.output == nil
     end
 
     test "old notebook tool results remain readable as conversation history", %{tmp_dir: dir} do
@@ -1407,59 +1381,6 @@ defmodule MingaAgent.SessionStoreTest do
 
       [{:tool_call, tool_call_lines}] = loaded_lines.messages
       assert tool_call_lines.preview == nil
-    end
-
-    test "preserves thinking messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      thinking = Enum.filter(loaded.messages, &match?({:thinking, _, _}, &1))
-      assert [{:thinking, "Let me think about this...", true}] = thinking
-    end
-
-    test "preserves system messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      system = Enum.filter(loaded.messages, &match?({:system, _, _}, &1))
-      assert [{:system, "Session started", :info}] = system
-    end
-
-    test "preserves usage messages", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      usage = Enum.filter(loaded.messages, &match?({:usage, _}, &1))
-      assert [{:usage, u}] = usage
-      assert u.input == 100
-      assert u.cost == 0.003
-    end
-
-    test "preserves total usage", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      assert loaded.usage.input == 100
-      assert loaded.usage.cost == 0.003
-    end
-
-    test "preserves resumable metadata, branches, and memory", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      {:ok, loaded} = SessionStore.load(data.id, dir)
-      assert loaded.title == "Hello, how are you?"
-      assert loaded.provider_name == "native"
-      assert [%Branch{name: "branch-1"} = branch] = loaded.branches
-      assert Branch.messages(branch) == [{:user, "branch prompt"}]
-      assert Branch.entry_ids(branch) == [8]
-      assert loaded.message_ids == [10, 20, 30, 40, 50, 60]
-      assert loaded.pinned_ids == MapSet.new([20, 50])
-      assert loaded.memory =~ "Use concise answers"
     end
 
     test "loads legacy branch snapshots that predate structural message IDs", %{tmp_dir: dir} do
@@ -1858,51 +1779,9 @@ defmodule MingaAgent.SessionStoreTest do
       assert is_list(sessions)
     end
 
-    test "lists saved sessions with metadata", %{tmp_dir: dir} do
-      data1 = sample_data("session-a")
-      data2 = sample_data("session-b")
-      SessionStore.save(data1, dir)
-      SessionStore.save(data2, dir)
-
-      sessions = SessionStore.list(dir)
-      ids = Enum.map(sessions, & &1.id)
-      assert "session-a" in ids
-      assert "session-b" in ids
-    end
-
-    test "metadata includes preview from first user message", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      sessions = SessionStore.list(dir)
-      session = Enum.find(sessions, &(&1.id == data.id))
-      assert session.preview =~ "Hello"
-    end
-
-    test "metadata includes model name", %{tmp_dir: dir} do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      sessions = SessionStore.list(dir)
-      session = Enum.find(sessions, &(&1.id == data.id))
-      assert session.model_name == "claude-sonnet-4"
-    end
-
-    test "metadata includes title, last message timestamp, turn count, and recent text", %{
+    test "lists saved conversations newest first with the metadata shown in the picker", %{
       tmp_dir: dir
     } do
-      data = sample_data()
-      SessionStore.save(data, dir)
-
-      sessions = SessionStore.list(dir)
-      session = Enum.find(sessions, &(&1.id == data.id))
-      assert session.title == "Hello, how are you?"
-      assert session.last_message_at == data.last_message_at
-      assert session.turn_count == 1
-      assert session.recent_messages =~ "doing great"
-    end
-
-    test "sorts sessions by last message timestamp descending", %{tmp_dir: dir} do
       old_data = %{
         sample_data("old")
         | timestamp: "2026-01-01T00:00:00Z",
@@ -1921,11 +1800,17 @@ defmodule MingaAgent.SessionStoreTest do
           last_message_at: "2026-01-02T00:00:00Z"
       }
 
-      SessionStore.save(old_data, dir)
-      SessionStore.save(new_data, dir)
-      SessionStore.save(middle_data, dir)
+      assert :ok = SessionStore.save(old_data, dir)
+      assert :ok = SessionStore.save(new_data, dir)
+      assert :ok = SessionStore.save(middle_data, dir)
 
-      assert SessionStore.list(dir) |> Enum.map(& &1.id) == ["new", "middle", "old"]
+      assert [%{id: "new"} = newest, %{id: "middle"}, %{id: "old"}] = SessionStore.list(dir)
+      assert newest.preview =~ "Hello"
+      assert newest.model_name == "claude-sonnet-4"
+      assert newest.title == "Hello, how are you?"
+      assert newest.last_message_at == new_data.last_message_at
+      assert newest.turn_count == 1
+      assert newest.recent_messages =~ "doing great"
     end
   end
 
