@@ -499,7 +499,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Entry.built("minga.review.in_file",
         start: [
           minga: {:thinking, :in_file},
-          review_edits: review_edits()
+          review_edits: review_edits(),
+          save_review_edits?: true
         ],
         reach: "g g ] h",
         recognize: &in_file_review?/1,
