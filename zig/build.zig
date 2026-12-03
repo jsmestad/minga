@@ -133,7 +133,10 @@ pub fn build(b: *std.Build) void {
     parser_exe.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
     parser_exe.root_module.linkLibrary(ts_lib);
     for (grammar_libs) |gl| parser_exe.root_module.linkLibrary(gl);
-    b.installArtifact(parser_exe);
+    const install_parser = b.addInstallArtifact(parser_exe, .{});
+    b.getInstallStep().dependOn(&install_parser.step);
+    const parser_install_step = b.step("parser-install", "Install the tree-sitter parser");
+    parser_install_step.dependOn(&install_parser.step);
 
     // ── Hook runner executable (one-shot POSIX process-group helper) ─────
     const hook_runner_exe = b.addExecutable(.{

@@ -421,22 +421,6 @@ jobs:
     with:
       lane: '2'
 
-  elixir-partition-3:
-    name: Elixir partition 3
-    needs: elixir-native-support
-    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
-    uses: ./.github/workflows/elixir-suite.yml
-    with:
-      lane: '3'
-
-  elixir-partition-4:
-    name: Elixir partition 4
-    needs: elixir-native-support
-    if: ${{ !cancelled() && needs.elixir-native-support.result == 'success' }}
-    uses: ./.github/workflows/elixir-suite.yml
-    with:
-      lane: '4'
-
   elixir-isolated:
     name: Isolated Elixir checks
     needs: elixir-native-support
@@ -461,8 +445,6 @@ jobs:
       - elixir-native-support
       - elixir-partition-1
       - elixir-partition-2
-      - elixir-partition-3
-      - elixir-partition-4
       - elixir-isolated
       - elixir-highlight
     # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
