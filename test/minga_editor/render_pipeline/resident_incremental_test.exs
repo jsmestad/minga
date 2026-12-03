@@ -3921,20 +3921,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     # The spans a parse of `text` returns: a line of a letter and digits takes that letter's capture.
     defp scroll_spans(text) do
-      {spans, _offset} =
-        text
-        |> String.split("\n")
-        |> Enum.flat_map_reduce(0, fn line, offset ->
-          spans =
-            case scroll_capture(line) do
-              nil -> []
-              capture -> [HighlightSpan.new(offset, offset + byte_size(line), capture)]
-            end
-
-          {spans, offset + byte_size(line) + 1}
-        end)
-
-      spans
+      for [{offset, size}] <- Regex.scan(~r/^[abc][0-9]+$/m, text, return: :index) do
+        HighlightSpan.new(offset, offset + size, :binary.at(text, offset) - ?a)
+      end
     end
 
     defp scroll_capture(text) do
@@ -3948,7 +3937,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp scroll_state(opts \\ []) do
       count = Keyword.get(opts, :lines, 400)
       wrap? = Keyword.get(opts, :wrap, false)
-      content = Enum.map_join(0..(count - 1), "\n", &scroll_line/1)
+      numbered_lines = min(count, 400)
+      numbered = Enum.map_join(0..(numbered_lines - 1), "\n", &scroll_line/1)
+
+      # The test scrolls among the numbered lines. A plain tail can cross the
+      # residence ceiling without synthesizing highlights for unvisited rows.
+      content = numbered <> :binary.copy("\n", count - numbered_lines)
       editor = gui_state(content: content, rows: 12, cols: 60, filetype: :text)
       buffer = editor.workspace.buffers.active
       assert {:ok, ^wrap?} = BufferProcess.set_option(buffer, :wrap, wrap?)
@@ -4064,18 +4058,30 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     # Fails unless every normal row the frontend holds shows its own line's text, naming the first rows that do not.
     defp assert_no_blank_rows(state) do
-      lines =
-        state.editor.workspace.buffers.active |> BufferProcess.content() |> String.split("\n")
+      rows = held_lines(held(state), state.frontend.mode)
+      buffer = state.editor.workspace.buffers.active
 
-      lines = List.to_tuple(lines)
+      line_count =
+        Enum.reduce(rows, 0, fn
+          {line, %{row_type: :normal}}, count -> max(count, line + 1)
+          _row, count -> count
+        end)
+
+      # Keep the oracle independent of the renderer's cached line offsets.
+      lines =
+        buffer
+        |> BufferProcess.content()
+        |> String.splitter("\n")
+        |> Enum.take(line_count)
+        |> List.to_tuple()
 
       wrong =
-        for {{line, %{row_type: :normal} = row}, rank} <-
-              Enum.with_index(held_lines(held(state), state.frontend.mode)),
-            row.text != elem(lines, line),
+        for {{line, %{row_type: :normal} = row}, rank} <- Enum.with_index(rows),
+            text = elem(lines, line),
+            row.text != text,
             do:
               "row #{rank} (line #{line}) shows #{inspect(row.text)} with spans #{inspect(row.spans)}, " <>
-                "but the buffer has #{inspect(elem(lines, line))}"
+                "but the buffer has #{inspect(text)}"
 
       assert wrong == [], "blank or misplaced rows:\n" <> Enum.join(Enum.take(wrong, 5), "\n")
     end
@@ -4386,7 +4392,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     @windowed_scroll_windows [
-      {"a buffer too large for residence", [lines: 65_600]},
+      {"a buffer too large for residence", [lines: 65_537]},
       {"a folded wrapped window", [wrap: true, fold: {8, 10}]}
     ]
 

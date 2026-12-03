@@ -33,13 +33,16 @@ defmodule Minga.Frontend.NativeIPCTest do
       end)
 
     owner = self()
+    opens = :atomics.new(2, [])
 
     open_wait = fn path, editor_mode?, request_id, waiter, _editor, wait_tracker ->
+      :atomics.add(opens, 2, 1)
       send(owner, {:opened, path, editor_mode?, request_id})
       WaitRequests.register(buffer, path, request_id, waiter, wait_tracker)
     end
 
     open_request = fn path, editor_mode?, _editor ->
+      :atomics.add(opens, 1, 1)
       send(owner, {:open_request, path, editor_mode?})
       :ok
     end
@@ -122,6 +125,7 @@ defmodule Minga.Frontend.NativeIPCTest do
       app_pid: app_pid,
       buffer: buffer,
       descriptor: descriptor,
+      opens: opens,
       runtime_dir: runtime_dir,
       runtime_parent: runtime_parent,
       supervisor: supervisor,
@@ -635,7 +639,7 @@ defmodule Minga.Frontend.NativeIPCTest do
              } = recv_json(socket)
 
       assert message =~ "unsupported_native_ipc_target"
-      refute_receive {:open_request, ^target, _editor_mode?}
+      assert :atomics.get(ctx.opens, 1) == 4
       :gen_tcp.close(socket)
     end
 
@@ -652,7 +656,7 @@ defmodule Minga.Frontend.NativeIPCTest do
              } = recv_json(wait_socket)
 
       assert wait_message =~ "unsupported_native_ipc_target"
-      refute_receive {:opened, ^target, _editor_mode?, _request_id}
+      assert :atomics.get(ctx.opens, 2) == 0
 
       send_json(wait_socket, %{
         "version" => 1,

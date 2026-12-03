@@ -1328,7 +1328,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       for offset <- [0, 1, 7, 13, 40] do
         idle = state |> point_at(0, offset) |> CodeHoverWorkflow.open_pointer()
-        refute_receive {:lsp_request, "textDocument/hover", _, _, _}
         assert Runtime.state(idle.shell_runtime).hover_popup == nil
         assert Runtime.state(idle.shell_runtime).pending_hover == nil
       end
@@ -1337,6 +1336,9 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert_receive {:lsp_request, "textDocument/hover",
                       %{"position" => %{"line" => 0, "character" => 8}}, _, _ref}
+
+      # The same client reports the valid request after any earlier requests.
+      refute_received {:lsp_request, "textDocument/hover", _, _, _}
     end
 
     test "pointer shows a diagnostic only inside its range; K shows the line's diagnostic" do

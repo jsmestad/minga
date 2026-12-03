@@ -25,6 +25,22 @@ defmodule MingaAgent.SessionPersistenceTest do
     result
   end
 
+  defp start_artifact_runtime(dir) do
+    suffix = System.unique_integer([:positive])
+
+    opts = [
+      name: nil,
+      root: Path.join(dir, "private-artifacts"),
+      quota: Module.concat(__MODULE__, "PrivateArtifactQuota#{suffix}"),
+      registry: Module.concat(__MODULE__, "PrivateArtifactRegistry#{suffix}"),
+      store_supervisor: Module.concat(__MODULE__, "PrivateArtifactStores#{suffix}")
+    ]
+
+    start_supervised!({MingaAgent.ArtifactSupervisor, opts})
+    {:ok, runtime} = MingaAgent.ArtifactSupervisor.runtime(opts)
+    runtime
+  end
+
   describe "session persistence" do
     test "session has a unique ID" do
       session = start_subscribed_session()
@@ -759,22 +775,9 @@ defmodule MingaAgent.SessionPersistenceTest do
     assert Session.status(session) == :thinking
   end
 
-  @tag :tmp_dir
-  test "delivery-in-progress recovery preserves the durable checkpoint and current session", %{
-    tmp_dir: dir
-  } do
-    suffix = System.unique_integer([:positive])
-
-    artifact_opts = [
-      name: Module.concat(__MODULE__, "RecoveryArtifactSupervisor#{suffix}"),
-      root: Path.join(dir, "private-artifacts"),
-      quota: Module.concat(__MODULE__, "RecoveryArtifactQuota#{suffix}"),
-      registry: Module.concat(__MODULE__, "RecoveryArtifactRegistry#{suffix}"),
-      store_supervisor: Module.concat(__MODULE__, "RecoveryArtifactStores#{suffix}")
-    ]
-
-    start_supervised!({MingaAgent.ArtifactSupervisor, artifact_opts})
-    {:ok, runtime} = MingaAgent.ArtifactSupervisor.runtime(artifact_opts)
+  test "delivery-in-progress recovery preserves the durable checkpoint and current session" do
+    dir = Minga.Test.TempDir.create!()
+    runtime = start_artifact_runtime(dir)
     record = "delivery-in-progress-checkpoint"
     call_id = "in-progress-call"
     arguments = %{"path" => "README.md"}
@@ -1613,10 +1616,9 @@ defmodule MingaAgent.SessionPersistenceTest do
     refute_received {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{}}}
   end
 
-  @tag :tmp_dir
-  test "restart installs each saved outcome before ToolEnd without reviving approvals", %{
-    tmp_dir: dir
-  } do
+  test "restart installs each saved outcome before ToolEnd without reviving approvals" do
+    dir = Minga.Test.TempDir.create!()
+
     {:ok, request, continuation} =
       Continuation.begin_request(
         Continuation.new(),
@@ -1626,30 +1628,86 @@ defmodule MingaAgent.SessionPersistenceTest do
       )
 
     arguments = %{"path" => "a.txt", "content" => "saved"}
+    encoded_arguments = JSON.encode!(arguments)
 
-    assistant = %ReqLLM.Message{
-      role: :assistant,
-      tool_calls: [
-        ReqLLM.ToolCall.new("call-display", "write_file", ~s({"path":"a.txt","content":"saved"}))
-      ]
-    }
+    cases = [
+      {"complete", :complete, nil},
+      {"denied", :denied, nil},
+      {"cancelled", :cancelled, nil},
+      {"error", :error, nil},
+      {"approval-timeout", :error, :approval_timeout}
+    ]
+
+    calls =
+      for {id, _, _} <- cases, do: %{tool_call_id: id, name: "write_file", arguments: arguments}
+
+    assistant =
+      ReqLLM.Context.assistant("",
+        tool_calls:
+          Enum.map(calls, &ReqLLM.ToolCall.new(&1.tool_call_id, &1.name, encoded_arguments))
+      )
 
     assert {:ok, checkpoint_id, checkpoint} =
              Continuation.checkpoint_tool_group(
                continuation,
                request.request_id,
                Enum.concat(request.messages, [assistant]),
-               [%{tool_call_id: "call-display", name: "write_file", arguments: arguments}]
+               calls
              )
 
-    assert {:ok, admitted} =
-             Continuation.admit_tool_effect(
-               checkpoint,
-               request.request_id,
-               checkpoint_id,
-               "call-display",
-               "write_file",
-               arguments
+    completed =
+      Enum.reduce(cases, checkpoint, fn {id, outcome, reason}, candidate ->
+        candidate =
+          if outcome == :denied or reason == :approval_timeout do
+            candidate
+          else
+            assert {:ok, admitted} =
+                     Continuation.admit_tool_effect(
+                       candidate,
+                       request.request_id,
+                       checkpoint_id,
+                       id,
+                       "write_file",
+                       arguments
+                     )
+
+            admitted
+          end
+
+        metadata = %{is_error: outcome != :complete, tool_outcome: outcome}
+        metadata = if reason, do: Map.put(metadata, :tool_outcome_reason, reason), else: metadata
+        result = ReqLLM.Context.tool_result_message("write_file", id, "saved #{id}", metadata)
+
+        assert {:ok, updated} =
+                 Continuation.complete_tool_effect(
+                   candidate,
+                   request.request_id,
+                   checkpoint_id,
+                   id,
+                   result
+                 )
+
+        updated
+      end)
+
+    record_id = "saved-before-display"
+
+    messages =
+      for %{tool_call_id: id} <- calls,
+          do: {:tool_call, ToolCall.new(id, "write_file", arguments)}
+
+    assert :ok =
+             SessionStore.save(
+               %{
+                 id: record_id,
+                 timestamp: "2026-01-01T00:00:00Z",
+                 model_name: "test-model",
+                 provider_name: "test",
+                 messages: messages,
+                 continuation: completed,
+                 usage: %MingaAgent.TurnUsage{}
+               },
+               dir
              )
 
     session =
@@ -1660,83 +1718,25 @@ defmodule MingaAgent.SessionPersistenceTest do
         persist?: true
       )
 
-    for {outcome, reason} <- [
-          {:complete, nil},
-          {:denied, nil},
-          {:cancelled, nil},
-          {:error, nil},
-          {:error, :approval_timeout}
-        ] do
-      metadata = %{is_error: outcome != :complete, tool_outcome: outcome}
-      metadata = if reason, do: Map.put(metadata, :tool_outcome_reason, reason), else: metadata
+    # The saved record has no delivered ToolEnd messages. Restoring it installs
+    # the whole checkpoint's outcomes on their original calls.
+    restore = :gen_server.send_request(session, {:load_session, record_id, nil})
+    assert {:reply, :ok} = :gen_server.receive_response(restore, :infinity)
 
-      result =
-        ReqLLM.Context.tool_result_message(
-          "write_file",
-          "call-display",
-          "retained explanation",
-          metadata
-        )
+    restored = Map.new(for {:tool_call, call} <- Session.messages(session), do: {call.id, call})
 
-      source =
-        if outcome == :denied or reason == :approval_timeout, do: checkpoint, else: admitted
-
-      assert {:ok, completed} =
-               Continuation.complete_tool_effect(
-                 source,
-                 request.request_id,
-                 checkpoint_id,
-                 "call-display",
-                 result
-               )
-
-      record_id = "saved-before-display-#{outcome}-#{reason}"
-
-      assert :ok =
-               SessionStore.save(
-                 %{
-                   id: record_id,
-                   timestamp: "2026-01-01T00:00:00Z",
-                   model_name: "test-model",
-                   provider_name: "test",
-                   messages: [{:tool_call, ToolCall.new("call-display", "write_file", arguments)}],
-                   continuation: completed,
-                   usage: %MingaAgent.TurnUsage{}
-                 },
-                 dir
-               )
-
-      # This checks the installed outcome, not storage speed. ExUnit still bounds the test.
-      restore = :gen_server.send_request(session, {:load_session, record_id, nil})
-      assert {:reply, :ok} = :gen_server.receive_response(restore, :infinity)
-
-      assert {:tool_call,
-              %ToolCall{
-                status: ^outcome,
-                terminal_reason: ^reason,
-                result: "retained explanation"
-              }} =
-               Enum.find(Session.messages(session), &match?({:tool_call, _}, &1))
-
-      assert Session.editor_snapshot(session).pending_approval == nil
-      assert Session.editor_snapshot(session).display_status == :idle
+    for {id, outcome, reason} <- cases do
+      result = "saved #{id}"
+      assert %ToolCall{status: ^outcome, terminal_reason: ^reason, result: ^result} = restored[id]
     end
+
+    assert Session.editor_snapshot(session).pending_approval == nil
+    assert Session.editor_snapshot(session).display_status == :idle
   end
 
   test "loading a retained tool result uses the session's configured artifact runtime after restart" do
     dir = Minga.Test.TempDir.create!()
-    suffix = System.unique_integer([:positive])
-
-    artifact_opts = [
-      name: Module.concat(__MODULE__, "ArtifactSupervisor#{suffix}"),
-      root: Path.join(dir, "private-artifacts"),
-      quota: Module.concat(__MODULE__, "ArtifactQuota#{suffix}"),
-      registry: Module.concat(__MODULE__, "ArtifactRegistry#{suffix}"),
-      store_supervisor: Module.concat(__MODULE__, "ArtifactStores#{suffix}")
-    ]
-
-    start_supervised!({MingaAgent.ArtifactSupervisor, artifact_opts})
-    {:ok, runtime} = MingaAgent.ArtifactSupervisor.runtime(artifact_opts)
+    runtime = start_artifact_runtime(dir)
     record = "private-runtime-load"
     key = {:delivery, "private-runtime-checkpoint", "read"}
     {:ok, store} = ArtifactStores.ensure_record(record, runtime)
@@ -1759,7 +1759,7 @@ defmodule MingaAgent.SessionPersistenceTest do
              )
 
     assert :ok = ArtifactStore.release(store, key)
-    assert :ok = DynamicSupervisor.terminate_child(artifact_opts[:store_supervisor], store)
+    assert :ok = DynamicSupervisor.terminate_child(runtime.store_supervisor, store)
 
     session =
       start_test_session(
@@ -1780,9 +1780,10 @@ defmodule MingaAgent.SessionPersistenceTest do
              ArtifactStore.fetch(reopened, restored.reference, restored.selection)
   end
 
-  @tag :tmp_dir
-  test "live Stop and provider death reconcile retained output without replacing a saved winner",
-       %{tmp_dir: dir} do
+  test "live Stop and provider death reconcile retained output without replacing a saved winner" do
+    dir = Minga.Test.TempDir.create!()
+    runtime = start_artifact_runtime(dir)
+
     # :stop is the old abort; :user_stop is Stop (⌘. or SPC a s), which ends the turn stopped.
     for interruption <- [:stop, :user_stop, :provider_death] do
       session =
@@ -1792,13 +1793,13 @@ defmodule MingaAgent.SessionPersistenceTest do
           provider: Minga.Test.SessionContinuationProvider,
           provider_opts: [test_pid: self()],
           session_store_dir: dir,
-          persist?: true
+          persist?: true,
+          artifact_runtime: runtime
         )
 
       assert :ok = Session.subscribe(session)
 
       record_id = Session.session_id(session)
-      on_exit(fn -> ArtifactStores.delete_record(record_id) end)
       assert :ok = Session.send_prompt(session, "inspect")
       assert_receive {:continuation_request, request}, @event_timeout
       args = %{"command" => "pwd"}
@@ -1944,7 +1945,7 @@ defmodule MingaAgent.SessionPersistenceTest do
 
       assert Session.editor_snapshot(session).pending_approval == nil
       stopped = Map.new(for {:tool_call, call} <- Session.messages(session), do: {call.id, call})
-      assert {:ok, saved} = SessionStore.load(record_id, dir)
+      assert {:ok, saved} = SessionStore.load(record_id, dir, artifact_runtime: runtime)
       assert saved.continuation.tool_checkpoint == nil
 
       results =

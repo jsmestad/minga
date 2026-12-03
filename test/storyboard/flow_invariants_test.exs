@@ -183,13 +183,13 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
         Enum.split_with(Registry.built(), &match?({:pending, _}, &1.click_reach))
 
       for entry <- clickable do
-        session =
-          Enum.reduce(entry.click_reach, Session.start(entry.start), &Session.click(&2, &1))
+        Explorer.with_session(fn -> Session.start(entry.start) end, fn session ->
+          model =
+            entry.click_reach |> Enum.reduce(session, &Session.click(&2, &1)) |> Session.model()
 
-        model = Session.model(session)
-
-        assert Registry.classify(model) == entry.id,
-               "#{entry.id} by clicks: #{Model.signature(model)}"
+          assert Registry.classify(model) == entry.id,
+                 "#{entry.id} by clicks: #{Model.signature(model)}"
+        end)
       end
 
       for %Entry{click_reach: {:pending, issue}} <- pending, do: assert(issue > 0)

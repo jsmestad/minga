@@ -146,7 +146,7 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     @tag :tmp_dir
     test "a change too large to describe is an unknown change", %{tmp_dir: dir} do
       path = Path.join(dir, "a.txt")
-      large = String.duplicate("x", 300_000)
+      large = String.duplicate("😀", 65_537)
 
       for {name, replace} <- replacements(path, Path.join(dir, "b.txt")), name != :open do
         buf = start_edited(path, name)

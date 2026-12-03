@@ -508,11 +508,8 @@ defmodule Minga.Extension.LifecycleContractTest do
     assert :ok = stop_extension(ctx, module_name, ctx.opts)
 
     path_name = unique_name(:path_source)
-    path_dir = Path.join(System.tmp_dir!(), Atom.to_string(path_name))
+    path_dir = Minga.Test.TempDir.create!()
     path_module = Module.concat(Minga.TestExtensions, Macro.camelize(Atom.to_string(path_name)))
-    File.mkdir_p!(path_dir)
-
-    on_exit(fn -> File.rm_rf!(path_dir) end)
 
     File.write!(Path.join(path_dir, "extension.ex"), """
     defmodule #{inspect(path_module)} do
@@ -568,8 +565,7 @@ defmodule Minga.Extension.LifecycleContractTest do
 
   test "JSON and resolved Git declarations use the same Instance lifecycle", ctx do
     json_name = unique_name(:json_source)
-    json_dir = Path.join(System.tmp_dir!(), Atom.to_string(json_name))
-    File.mkdir_p!(json_dir)
+    json_dir = Minga.Test.TempDir.create!()
 
     File.write!(Path.join(json_dir, "plugin.json"), """
     {"name":"#{json_name}","version":"1.0.0","description":"JSON lifecycle"}
@@ -586,9 +582,8 @@ defmodule Minga.Extension.LifecycleContractTest do
     refute Process.alive?(json_pid)
 
     git_name = unique_name(:resolved_git_source)
-    git_dir = Path.join(System.tmp_dir!(), Atom.to_string(git_name))
+    git_dir = Minga.Test.TempDir.create!()
     git_module = Module.concat(Minga.TestExtensions, Macro.camelize(Atom.to_string(git_name)))
-    File.mkdir_p!(git_dir)
 
     File.write!(Path.join(git_dir, "extension.ex"), """
     defmodule #{inspect(git_module)} do
@@ -621,9 +616,6 @@ defmodule Minga.Extension.LifecycleContractTest do
     assert git_projection.manifest.source == :git
     assert :ok = stop_extension(ctx, git_name, ctx.opts)
     refute Process.alive?(git_pid)
-
-    File.rm_rf!(json_dir)
-    File.rm_rf!(git_dir)
   end
 
   test "first concurrent callers synchronize through root and Instance registration", ctx do

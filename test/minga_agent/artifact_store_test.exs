@@ -3,6 +3,7 @@ defmodule MingaAgent.ArtifactStoreTest do
 
   alias MingaAgent.ArtifactQuota
   alias MingaAgent.ArtifactStore
+  alias MingaAgent.ArtifactStore.Capture
   alias MingaAgent.ArtifactStorage.SQLite
   alias MingaAgent.ArtifactStore.Limits
   alias MingaAgent.ArtifactStore.Paths
@@ -11,9 +12,9 @@ defmodule MingaAgent.ArtifactStoreTest do
   alias MingaAgent.Tool.Output.Range
   alias MingaAgent.Tool.Output.Reference
 
-  # Bound for the stalled-call tests. Only the deliberately stalled call may exceed it.
-  # Unstalled calls in those tests skip fsync and get room for a loaded CI runner.
-  @stall_bound 500
+  # DraftAttachment uses the bound both for capture and for cleanup. Allow
+  # unstalled calls there room for a loaded runner.
+  @draft_stall_bound 500
 
   setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
 
@@ -917,27 +918,19 @@ defmodule MingaAgent.ArtifactStoreTest do
         _point -> :ok
       end
 
-      quota =
-        start_quota(root, {:quota, make_ref()},
-          fault_injector: quota_injector,
-          synchronous: :off
-        )
-
-      store =
-        start_store(root, quota, "stalled-quota", {:store, make_ref()},
-          call_timeout: @stall_bound,
-          synchronous: :off
-        )
+      quota = start_quota(root, {:quota, make_ref()}, fault_injector: quota_injector)
+      store = start_store(root, quota, "stalled-quota", {:store, make_ref()})
 
       baseline = ArtifactQuota.usage(quota)
       capture = begin_capture(store, "stalled-append", :bytes, "text/plain")
       :atomics.put(stall, 1, 1)
 
-      assert {:error, :storage_timeout} = ArtifactStore.append(store, capture, "late bytes")
+      assert {:error, :storage_timeout} =
+               ArtifactStore.append(store, short_call(capture), "late bytes")
 
-      assert_receive {:stalled, quota_pid}
+      assert_receive {:stalled, ^quota}, 5_000
       :atomics.put(stall, 1, 0)
-      send(quota_pid, :release)
+      send(quota, :release)
 
       # The store finishes the stalled append, then runs the queued abandon.
       :sys.get_state(store)
@@ -959,20 +952,17 @@ defmodule MingaAgent.ArtifactStoreTest do
       injector = %{before_blob_rename: fn -> hold_while_armed(stall, test_pid) end}
 
       {quota, store} =
-        start_pair_with_store_opts(root, "stalled-finish",
-          fault_injector: injector,
-          call_timeout: @stall_bound,
-          synchronous: :off
-        )
+        start_pair_with_store_opts(root, "stalled-finish", fault_injector: injector)
 
       capture = begin_capture(store, "stalled-finish", :bytes, "text/plain")
       assert {:ok, _progress} = ArtifactStore.append(store, capture, "kept")
 
-      assert {:error, :storage_timeout} = ArtifactStore.finish(store, capture, :complete)
+      assert {:error, :storage_timeout} =
+               ArtifactStore.finish(store, short_call(capture), :complete)
 
-      assert_receive {:stalled, store_pid}
+      assert_receive {:stalled, ^store}, 5_000
       :atomics.put(stall, 1, 0)
-      send(store_pid, :release)
+      send(store, :release)
       :sys.get_state(store)
 
       assert {:ok, %{capture: :complete, reference: %{bytes: 4}}} =
@@ -995,7 +985,7 @@ defmodule MingaAgent.ArtifactStoreTest do
     {quota, store} =
       start_pair_with_store_opts(root, "stalled-draft",
         fault_injector: injector,
-        call_timeout: @stall_bound,
+        call_timeout: @draft_stall_bound,
         synchronous: :off
       )
 
@@ -1039,6 +1029,10 @@ defmodule MingaAgent.ArtifactStoreTest do
     :ok = SQLite.close(durable)
     :ok = SQLite.close(relaxed)
   end
+
+  # Only the deliberately stalled call has a short deadline. The other calls
+  # keep the store's normal bound and perform real durable writes.
+  defp short_call(%Capture{id: id, namespace: namespace}), do: Capture.new(id, namespace, 25)
 
   # Blocks the calling artifact process while armed, standing in for a stalled fsync.
   defp hold_while_armed(stall, test_pid) do

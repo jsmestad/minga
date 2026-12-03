@@ -120,10 +120,14 @@ defmodule Minga.Test.Storyboard.Render do
     drive_target(id_or_entry, target, keys, name, record_packets: true)
   end
 
-  @doc "Drives a TUI text-grid check without retaining a transcript of intermediate frames."
+  @doc "Drives a TUI text-grid check without retaining intermediate frames or typing the fixture draft."
   @spec drive_grid(String.t(), target(), (Session.t(), String.t() -> Session.t())) :: Session.t()
   def drive_grid(id, target, press_reach) do
-    drive_target(id, target, [], nil, record_packets: false, press_reach: press_reach)
+    drive_target(id, target, [], nil,
+      record_packets: false,
+      paste_draft?: true,
+      press_reach: press_reach
+    )
   end
 
   @spec drive_target(String.t() | Entry.t(), target(), [String.t()], String.t() | nil, keyword()) ::

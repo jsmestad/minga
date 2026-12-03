@@ -3,12 +3,12 @@ defmodule MingaAgent.Credentials.SymlinkStoreTest do
 
   alias MingaAgent.Credentials
 
-  @moduletag :tmp_dir
-
-  setup %{tmp_dir: directory} do
+  setup do
+    directory = Minga.Test.TempDir.create!()
     env = Map.new(Credentials.known_providers(), &{Credentials.env_var_for(&1), nil})
 
     %{
+      tmp_dir: directory,
       opts: [config_dir: directory, env: env],
       path: Path.join([directory, "minga", "credentials.json"])
     }

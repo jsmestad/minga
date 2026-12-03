@@ -12,9 +12,8 @@ defmodule MingaAgent.StagedDraftKeeperTest do
   alias MingaAgent.StagedDraftKeeper
   alias MingaAgent.StagedDraftKeeper.Recovery
 
-  @moduletag :tmp_dir
-
-  setup %{tmp_dir: dir} do
+  setup do
+    dir = Minga.Test.TempDir.create!()
     root = Path.join(dir, "project")
     File.mkdir_p!(Path.join(root, "lib"))
     File.write!(Path.join(root, "lib/a.ex"), "one\ntwo\nthree\n")
@@ -604,9 +603,10 @@ defmodule MingaAgent.StagedDraftKeeperTest do
     test "is not offered at the next start, which finishes the cleanup",
          %{root: root, store: store, keeper: keeper} do
       {:ok, view} = ProjectView.overlay(root)
-      StagedDraftKeeper.persist(keeper, view, 1)
       stage(view)
-      eventually(keeper, fn -> map_size(stored(root, store)) == 3 end)
+      StagedDraftKeeper.persist(keeper, view, 1)
+      drained(keeper)
+      assert map_size(stored(root, store)) == 3
       dir = block_cleanup(root, view, store)
 
       publish_and_wait_for_retirement(keeper, root, store, view)

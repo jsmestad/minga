@@ -9,7 +9,8 @@ defmodule MingaAgent.EventLog.SessionIntegrationTest do
   alias MingaAgent.Session
   alias MingaAgent.TodoItem
 
-  @moduletag :tmp_dir
+  setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
   @event_timeout 2_000
 
   # The replay fixture commits several durable checkpoints before reporting completion.
@@ -275,11 +276,10 @@ defmodule MingaAgent.EventLog.SessionIntegrationTest do
     :sys.get_state(session)
     assert :ok = Session.send_prompt(session, "hello")
     assert_receive {:replay_provider_finished, "hello"}, @durable_workflow_timeout
-    :sys.get_state(session)
-    :sys.get_state(log_pid)
 
+    # The provider has drained the Session's events; now wait for their commits.
     db = open_read_connection!(tmp_dir, log_pid)
-    events = wait_for_event(db, "stable-session", :waiting_for_input, session, log_pid)
+    assert {:ok, events} = EventLog.events_after(db, "stable-session", 0, 50)
     event_types = Enum.map(events, & &1.event_type)
 
     assert :session_started in event_types

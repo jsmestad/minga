@@ -119,8 +119,8 @@ defmodule Minga.Test.Storyboard.Registry do
 
     Minga.Test.EditorCase.wait_until(
       ctx,
-      fn _state ->
-        model = Session.model(session)
+      fn state ->
+        model = Session.model(session, state)
         entry.recognize.(model) and seeded_turn_ready?(model, turn)
       end,
       max_attempts: 250,

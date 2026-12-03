@@ -10,7 +10,7 @@ defmodule MingaAgent.Test.JobSessionStub do
   alias MingaAgent.Session.JobLedger
   alias MingaAgent.Tools.JobOwner
 
-  @doc "Starts the stub and its JobOwner."
+  @doc "Starts the stub and its JobOwner. An optional observer receives `{:job_settled, stub, id}` when a job is recorded."
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts)
 
@@ -20,9 +20,9 @@ defmodule MingaAgent.Test.JobSessionStub do
     do: Map.merge(extra, %{parent_session: stub, session_jobs?: true})
 
   @impl GenServer
-  def init(_opts) do
+  def init(opts) do
     {:ok, owner} = JobOwner.start_link(session: self(), epoch: 1)
-    {:ok, %{owner: owner, ledger: JobLedger.new()}}
+    {:ok, %{owner: owner, ledger: JobLedger.new(), observer: Keyword.get(opts, :observer)}}
   end
 
   @impl GenServer
@@ -54,6 +54,9 @@ defmodule MingaAgent.Test.JobSessionStub do
   def handle_info({:job_settled, job_id, epoch, outcome, exit_code, output}, state) do
     now = DateTime.utc_now()
     ledger = JobLedger.settle(state.ledger, job_id, epoch, outcome, exit_code, output, now)
+
+    if state.observer, do: send(state.observer, {:job_settled, self(), job_id})
+
     {:noreply, %{state | ledger: ledger}}
   end
 end

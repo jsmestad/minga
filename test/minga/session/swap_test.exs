@@ -244,9 +244,10 @@ defmodule Minga.Session.SwapTest do
       assert Swap.review_text("text", false) == nil
       limit = Swap.max_text_bytes()
       assert limit == 64 * 1024 * 1024
-      at_limit = :binary.copy("a", limit)
+      over_limit = :binary.copy("a", limit + 1)
+      at_limit = binary_part(over_limit, 0, limit)
       assert Swap.review_text(at_limit, true) == at_limit
-      assert Swap.review_text(at_limit <> "a", true) == nil
+      assert Swap.review_text(over_limit, true) == nil
     end
 
     test "atomic write leaves no .tmp file", %{tmp_dir: tmp_dir} do
