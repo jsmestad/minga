@@ -35,6 +35,33 @@ defmodule MingaAgent.EventLog.StoreTest do
     assert {:ok, []} = Store.events_after(db, "session-a", second_id, 10)
   end
 
+  test "catch-up skips superseded checklists without skipping intervening events or mixing sessions",
+       %{db: db} do
+    assert {:ok, _old} = Store.insert(db, EventRecord.new("a", :todo_plan_updated, %{}))
+    assert {:ok, text} = Store.insert(db, EventRecord.new("a", :assistant_delta, %{}))
+    assert {:ok, current} = Store.insert(db, EventRecord.new("a", :todo_plan_updated, %{}))
+    assert {:ok, _other} = Store.insert(db, EventRecord.new("b", :todo_plan_updated, %{}))
+    assert {:ok, tail} = Store.insert(db, EventRecord.new("a", :status_changed, %{}))
+
+    assert {:ok, [%{id: ^text}]} = Store.catchup_events_after(db, "a", 0, 1)
+    assert {:ok, [%{id: ^current}, %{id: ^tail}]} = Store.catchup_events_after(db, "a", text, 2)
+    assert {:ok, [%{id: ^tail}]} = Store.catchup_events_after(db, "a", current, 2)
+  end
+
+  test "interruption recovery and turn history each read only their own event families", %{db: db} do
+    assert {:ok, prompt} = Store.insert(db, EventRecord.new("a", :user_message, %{}))
+    assert {:ok, start} = Store.insert(db, EventRecord.new("a", :tool_call_started, %{}))
+    assert {:ok, _checklist} = Store.insert(db, EventRecord.new("a", :todo_plan_updated, %{}))
+    assert {:ok, approval} = Store.insert(db, EventRecord.new("a", :approval_requested, %{}))
+    assert {:ok, reply} = Store.insert(db, EventRecord.new("a", :assistant_delta, %{}))
+    assert {:ok, _next_prompt} = Store.insert(db, EventRecord.new("a", :user_message, %{}))
+
+    assert {:ok, [%{id: ^start}]} = Store.interruption_events_after(db, "a", 0, 1)
+    assert {:ok, [%{id: ^approval}]} = Store.interruption_events_after(db, "a", start, 10)
+    assert {:ok, [%{id: ^prompt}, %{id: ^reply}]} = Store.turn_text_events(db, "a", 0, reply)
+    assert {:ok, [%{id: ^reply}]} = Store.turn_text_events(db, "a", prompt, reply)
+  end
+
   test "loading touched files matches recording the same durable edits live", %{db: db} do
     first = file_edit("", "created", 20)
     second = file_edit("created", "", 10)

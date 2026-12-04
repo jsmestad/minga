@@ -60,7 +60,9 @@ defmodule MingaAgent.RemoteAPI do
     |> Enum.flat_map(&session_info_if_live/1)
   end
 
-  @doc "Attaches a client. A capable driver receives its private question receipt directly on the subscriber PID."
+  @doc """
+  Attaches a client. Catch-up includes only the newest complete checklist snapshot instead of every superseded snapshot. A capable driver receives its private question receipt directly on the subscriber PID.
+  """
   @spec attach(String.t(), String.t(), pid(), keyword()) ::
           {:ok, attach_result()} | {:error, term()}
   def attach(session_id, token, subscriber_pid, opts \\ [])
@@ -393,7 +395,8 @@ defmodule MingaAgent.RemoteAPI do
     case EventLog.open_read_connection() do
       {:ok, db} ->
         result =
-          with {:ok, events} <- EventLog.events_after(db, session_id, last_seen_event_id, 10_000),
+          with {:ok, events} <-
+                 EventLog.Store.catchup_events_after(db, session_id, last_seen_event_id, 10_000),
                {:ok, latest_event_id} <- EventLog.latest_id(db, session_id) do
             {:ok, events, safe_latest_event_id(events, latest_event_id)}
           end

@@ -35,6 +35,10 @@ defmodule MingaAgent.Checklist do
     for %TodoItem{result_ref: %Reference{} = reference} <- items, do: reference
   end
 
+  @doc "Builds the journal payload for a checklist snapshot, keeping retained addresses typed until redaction."
+  @spec event_payload([TodoItem.t()]) :: %{todos: [map()]}
+  def event_payload(items), do: %{todos: Enum.map(items, &Map.from_struct/1)}
+
   @doc "Replaces the ordered list only at the expected revision."
   @spec replace(t(), non_neg_integer(), term()) :: {:ok, t()} | {:error, rejection()}
   def replace(%__MODULE__{revision: @max_revision}, @max_revision, _items),

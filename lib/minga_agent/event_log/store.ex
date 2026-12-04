@@ -78,6 +78,57 @@ defmodule MingaAgent.EventLog.Store do
     query_events(db, sql, [session_id, last_id, limit])
   end
 
+  @doc "Returns catch-up events in id order, retaining only the newest complete checklist snapshot."
+  @spec catchup_events_after(db(), String.t(), non_neg_integer(), pos_integer()) ::
+          {:ok, [EventRecord.t()]} | {:error, term()}
+  def catchup_events_after(db, session_id, last_id, limit) do
+    sql = """
+    SELECT id, event_key, session_id, event_type, payload, wall_clock, monotonic_ts
+    FROM events
+    WHERE session_id = ?1 AND id > ?2
+      AND (event_type != 'todo_plan_updated' OR id = (
+        SELECT max(id) FROM events WHERE session_id = ?1 AND event_type = 'todo_plan_updated' AND id > ?2
+      ))
+    ORDER BY id ASC
+    LIMIT ?3
+    """
+
+    query_events(db, sql, [session_id, last_id, limit])
+  end
+
+  @doc "Returns only events needed to identify interrupted tools and approvals."
+  @spec interruption_events_after(db(), String.t(), non_neg_integer(), pos_integer()) ::
+          {:ok, [EventRecord.t()]} | {:error, term()}
+  def interruption_events_after(db, session_id, last_id, limit) do
+    sql = """
+    SELECT id, event_key, session_id, event_type, payload, wall_clock, monotonic_ts
+    FROM events
+    WHERE session_id = ?1 AND id > ?2 AND event_type IN (
+      'tool_call_started', 'tool_call_finished', 'tool_call_interrupted',
+      'approval_requested', 'approval_resolved', 'approval_interrupted'
+    )
+    ORDER BY id ASC
+    LIMIT ?3
+    """
+
+    query_events(db, sql, [session_id, last_id, limit])
+  end
+
+  @doc "Returns the user and model text needed to reconstruct a turn up to the given inclusive id."
+  @spec turn_text_events(db(), String.t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, [EventRecord.t()]} | {:error, term()}
+  def turn_text_events(db, session_id, after_id, through_id) do
+    sql = """
+    SELECT id, event_key, session_id, event_type, payload, wall_clock, monotonic_ts
+    FROM events
+    WHERE session_id = ?1 AND id > ?2 AND id <= ?3
+      AND event_type IN ('user_message', 'thinking_delta', 'assistant_delta')
+    ORDER BY id ASC
+    """
+
+    query_events(db, sql, [session_id, after_id, through_id])
+  end
+
   @doc "Loads a complete touched-file projection from persisted edits in durable order."
   @impl MingaAgent.EventLog.StoreBackend
   @spec load_touched_files(db()) :: StoreBackend.load_touched_files_result()

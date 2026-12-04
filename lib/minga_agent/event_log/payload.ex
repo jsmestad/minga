@@ -5,7 +5,13 @@ defmodule MingaAgent.EventLog.Payload do
   External-term sizing protects admission before a payload enters the EventLog mailbox. Preparation sanitizes the payload and measures the JSON bytes charged to bounded outstanding work.
   """
 
+  alias MingaAgent.EventLog.EventRecord
+  alias MingaAgent.Tool.Output.Codec
+  alias MingaAgent.Tool.Output.Reference
+
   @max_event_bytes 256 * 1024
+  # Budget for 100 fully populated rows, including retained references and up to 6× JSON text expansion.
+  @max_checklist_event_bytes 2 * 1024 * 1024
   @max_depth 64
   @secret_keys MapSet.new(
                  ~w(api_key apikey token access_token refresh_token secret password credential credentials authorization remote_token)
@@ -14,10 +20,11 @@ defmodule MingaAgent.EventLog.Payload do
   @type error :: :payload_too_large | :invalid_payload
 
   @doc "Returns the bounded external-term size used for pre-mailbox admission."
-  @spec external_size(map()) :: {:ok, non_neg_integer()} | {:error, error()}
-  def external_size(payload) when is_map(payload) do
+  @spec external_size(EventRecord.event_type(), map()) ::
+          {:ok, non_neg_integer()} | {:error, error()}
+  def external_size(event_type, payload) when is_map(payload) do
     with {:ok, bytes} <- measure_external(payload),
-         :ok <- enforce_size(bytes) do
+         :ok <- enforce_size(event_type, bytes) do
       {:ok, bytes}
     else
       {:error, :payload_too_large} = error -> error
@@ -26,11 +33,12 @@ defmodule MingaAgent.EventLog.Payload do
   end
 
   @doc "Sanitizes a payload and returns the exact JSON byte size charged to admission."
-  @spec prepare(map()) :: {:ok, map(), non_neg_integer()} | {:error, error()}
-  def prepare(payload) when is_map(payload) do
+  @spec prepare(EventRecord.event_type(), map()) ::
+          {:ok, map(), non_neg_integer()} | {:error, error()}
+  def prepare(event_type, payload) when is_map(payload) do
     with {:ok, sanitized} <- sanitize(payload, 0),
          {:ok, bytes} <- measure_encoded(sanitized),
-         :ok <- enforce_size(bytes) do
+         :ok <- enforce_size(event_type, bytes) do
       {:ok, sanitized, bytes}
     else
       {:error, :payload_too_large} = error -> error
@@ -52,9 +60,14 @@ defmodule MingaAgent.EventLog.Payload do
     _exception -> {:error, :not_json_encodable}
   end
 
-  @spec enforce_size(non_neg_integer()) :: :ok | {:error, :payload_too_large}
-  defp enforce_size(bytes) when bytes <= @max_event_bytes, do: :ok
-  defp enforce_size(_bytes), do: {:error, :payload_too_large}
+  @spec enforce_size(EventRecord.event_type(), non_neg_integer()) ::
+          :ok | {:error, :payload_too_large}
+  defp enforce_size(event_type, bytes) do
+    limit =
+      if event_type == :todo_plan_updated, do: @max_checklist_event_bytes, else: @max_event_bytes
+
+    if bytes <= limit, do: :ok, else: {:error, :payload_too_large}
+  end
 
   @spec sanitize(term(), non_neg_integer()) :: {:ok, term()} | {:error, term()}
   defp sanitize(_payload, depth) when depth > @max_depth, do: {:error, :payload_too_deep}
@@ -107,6 +120,14 @@ defmodule MingaAgent.EventLog.Payload do
   defp sanitize_key(_key), do: {:error, :unsupported_map_key}
 
   @spec sanitize_value(String.t(), term(), non_neg_integer()) :: {:ok, term()} | {:error, term()}
+  # Typed artifact addresses are not credentials. Untyped token fields still go through redaction.
+  defp sanitize_value("result_ref", %Reference{token: token} = reference, depth) do
+    with {:ok, _, _} <- Reference.parse(token),
+         {:ok, fields} <- sanitize(Codec.encode_reference(reference), depth + 1) do
+      {:ok, Map.put(fields, "token", token)}
+    end
+  end
+
   defp sanitize_value(key, value, depth) do
     if secret_key?(key), do: {:ok, "[REDACTED]"}, else: sanitize(value, depth + 1)
   end
