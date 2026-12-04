@@ -59,15 +59,15 @@ defmodule MingaEditor.State.LaunchpadTest do
       for {id, expected} <- [
             {"recent-+01", {:edit, "/work/minga/lib/a.ex"}},
             {"project-1", {:open_project, "/other"}},
-            {"task-0", {:workspace, 0}},
-            {"task-37", {:workspace, 37}},
+            {"task-session-0", {:conversation, "session-0"}},
+            {"task-session-37", {:conversation, "session-37"}},
             {"action-project_find_file", {:command, :project_find_file}},
             {"action-find_file", nil},
             {"recent-0", nil},
             {"recent--1", nil},
             {"recent-9", nil},
             {"project-1x", nil},
-            {"task-1x", nil},
+            {"task-", nil},
             {"unknown", nil}
           ] do
         assert Launchpad.activation(lp, id) == expected
@@ -112,58 +112,47 @@ defmodule MingaEditor.State.LaunchpadTest do
 
   describe "tasks/3" do
     alias MingaEditor.Agent.Tasks
-    alias MingaEditor.State.TabBar
-    alias MingaEditor.State.Workspace
+    alias MingaEditor.Agent.UIState
+    alias MingaEditor.State.Conversation
 
-    # One followed task per {workspace id, project root}, each shown by its own Agent workspace.
     defp followed(specs) do
-      pids = Enum.map(specs, fn _spec -> spawn(fn -> :ok end) end)
-
-      workspaces =
-        specs
-        |> Enum.zip(pids)
-        |> Enum.map(fn {{id, root}, pid} -> Workspace.new_agent(id, "Task #{id}", pid, root) end)
-
-      tasks =
-        pids
-        |> Enum.with_index()
-        |> Enum.reduce(Tasks.new(), fn {pid, i}, acc ->
-          Tasks.follow(acc, pid, i, title: "Goal #{i}")
-        end)
-
-      {tasks, TabBar.restore_workspaces(TabBar.new_empty(nil), workspaces, nil)}
+      Enum.reduce(specs, {Tasks.new(), %{}}, fn {id, root}, {tasks, conversations} ->
+        pid = start_supervised!({Minga.Test.StubServer, []}, id: id)
+        conversation = Conversation.new(id, UIState.new(), root) |> Conversation.attach(pid)
+        tasks = Tasks.follow(tasks, pid, 0, session_id: id, title: "Goal #{id}")
+        {tasks, Map.put(conversations, id, conversation)}
+      end)
     end
 
-    defp listed(tasks, tab_bar, home),
-      do: tasks |> Launchpad.tasks(tab_bar, home) |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+    defp listed(tasks, conversations, home),
+      do: tasks |> Launchpad.tasks(conversations, home) |> Enum.map(&elem(&1, 0)) |> Enum.sort()
 
     test "a project's home lists that project's tasks and tasks tied to no project" do
-      {tasks, tab_bar} = followed([{1, "/work/minga"}, {2, "/work/other"}, {3, nil}])
+      {tasks, conversations} = followed([{"a", "/work/minga"}, {"b", "/work/other"}, {"c", nil}])
 
-      assert listed(tasks, tab_bar, home([])) == [1, 3]
+      assert listed(tasks, conversations, home([])) == ["a", "c"]
     end
 
     test "outside a project every task is listed" do
-      {tasks, tab_bar} = followed([{1, "/work/minga"}, {2, "/work/other"}])
+      {tasks, conversations} = followed([{"a", "/work/minga"}, {"b", "/work/other"}])
 
-      assert listed(tasks, tab_bar, home(project_root: nil, place: :outside)) == [1, 2]
+      assert listed(tasks, conversations, home(project_root: nil, place: :outside)) == ["a", "b"]
     end
 
     test "a conversation that was opened and never prompted is not listed" do
-      pid = spawn(fn -> :ok end)
-      workspace = Workspace.new_agent(1, "Agent", pid, "/work/minga")
-      tab_bar = TabBar.restore_workspaces(TabBar.new_empty(nil), [workspace], nil)
+      pid = start_supervised!({Minga.Test.StubServer, []})
+      conversation = Conversation.new("unprompted", UIState.new(), "/work/minga")
+      conversations = %{"unprompted" => Conversation.attach(conversation, pid)}
 
-      # Following a session with no title, turn, work or request leaves no goal to show.
-      tasks = Tasks.follow(Tasks.new(), pid, 0, [])
+      tasks = Tasks.follow(Tasks.new(), pid, 0, session_id: "unprompted")
 
-      assert listed(tasks, tab_bar, home([])) == []
+      assert listed(tasks, conversations, home([])) == []
     end
 
-    test "a task no workspace shows is not listed" do
-      {tasks, _tab_bar} = followed([{1, "/work/minga"}])
+    test "a task with no matching conversation is not listed" do
+      {tasks, _conversations} = followed([{"a", "/work/minga"}])
 
-      assert listed(tasks, TabBar.new_empty(nil), home([])) == []
+      assert listed(tasks, %{}, home([])) == []
     end
   end
 

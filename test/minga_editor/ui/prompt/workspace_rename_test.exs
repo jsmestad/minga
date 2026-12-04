@@ -18,10 +18,9 @@ defmodule MingaEditor.UI.Prompt.WorkspaceRenameTest do
   describe "on_submit/2" do
     test "renames the active workspace" do
       tb = TabBar.new(Tab.new_file(1, "a.ex"))
-      {tb, _} = TabBar.add(tb, :agent, "Agent")
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-      tb = TabBar.switch_to_workspace(tb, group.id)
+      {tb, file} = TabBar.add(tb, :file, "research.ex")
+      {tb, group} = TabBar.add_workspace(tb, "Research")
+      tb = TabBar.move_tab_to_workspace(tb, file.id, group.id)
       state = state_with_tab_bar(tb)
 
       new_state = WorkspaceRename.on_submit("Research Bot", state)
@@ -37,10 +36,9 @@ defmodule MingaEditor.UI.Prompt.WorkspaceRenameTest do
 
     test "trims whitespace from name" do
       tb = TabBar.new(Tab.new_file(1, "a.ex"))
-      {tb, _} = TabBar.add(tb, :agent, "Agent")
-      {tb, group} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-      tb = TabBar.switch_to_workspace(tb, group.id)
+      {tb, file} = TabBar.add(tb, :file, "research.ex")
+      {tb, group} = TabBar.add_workspace(tb, "Research")
+      tb = TabBar.move_tab_to_workspace(tb, file.id, group.id)
       state = state_with_tab_bar(tb)
 
       new_state = WorkspaceRename.on_submit("  My Space  ", state)

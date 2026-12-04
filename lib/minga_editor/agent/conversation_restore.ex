@@ -250,7 +250,9 @@ defmodule MingaEditor.Agent.ConversationRestore do
 
   def acquire(context, {id, nil}, _last_seen) do
     with {:ok, session} <- local_session(context, id),
+         # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
          :ok <- Session.subscribe(session, context.subscriber, questions?: true) do
+      # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
       {:ok, {entry(id, session), {:local, Session.metadata(session).title}}}
     end
   catch
@@ -325,7 +327,6 @@ defmodule MingaEditor.Agent.ConversationRestore do
     case SessionManager.get_session(context.manager, id) do
       {:ok, session} -> {:ok, session}
       {:error, :not_found} -> load_local_session(context, id)
-      {:error, _reason} = error -> error
     end
   end
 
@@ -335,6 +336,7 @@ defmodule MingaEditor.Agent.ConversationRestore do
          {:ok, :ready} <- load_catalog(context.opts),
          {:ok, ^id, session} <-
            SessionManager.start_or_get_session(context.manager, id, context.opts),
+         # minga:allow-blocking — local hydration runs in the conversation or startup recovery effect worker
          :ok <- Session.load_session(session, id, id) do
       {:ok, session}
     end
@@ -355,51 +357,59 @@ defmodule MingaEditor.Agent.ConversationRestore do
     {SessionClient.finish_attachment(updated, result), result}
   end
 
+  @spec apply_result(State.t(), Outcome.t()) :: {State.t(), Outcome.t()}
   defp apply_result(
          state,
          %Outcome{request: %{effect: %__MODULE__{origin: nil, key: {id, server}}}} = outcome
        ) do
     with {:ok, %Conversation{remote_session: %RemoteSession{server_name: ^server}}} <-
            Conversations.fetch(state, id),
-         :connected <- MingaEditor.State.Remote.server_status(state.remote, server),
-         {:completed, attachment} <- outcome.value,
-         true <- current_attachment?(state, outcome.request, attachment) do
-      state = register(state, attachment)
-
-      state =
-        if Conversations.focused_id(state) == id, do: present(state, attachment), else: state
-
-      {state, outcome}
+         :connected <- Remote.server_status(state.remote, server),
+         {:completed, attachment} <- outcome.value do
+      if current_attachment?(state, outcome.request, attachment) do
+        {state |> register(attachment) |> present(attachment), outcome}
+      else
+        {retire_unused(state, outcome.value), outcome}
+      end
     else
       _stale_or_unavailable -> {retire_unused(state, outcome.value), outcome}
     end
   end
 
   defp apply_result(state, %Outcome{request: %{effect: %__MODULE__{} = effect}} = outcome) do
-    intent =
-      case effect.key do
-        {_id, nil} ->
-          effect
-
-        {_id, _server} ->
-          Remote.requested_open(state.remote, {outcome.request.resource, outcome.request.id})
-      end
+    intent = open_intent(state, outcome.request, effect)
 
     cond do
       intent && intent.origin == origin(state) && not failed_remote?(effect.key, outcome) ->
         apply_open_result(state, outcome, intent)
 
       is_binary(elem(effect.key, 1)) && Outcome.terminal?(outcome) ->
-        remote = if intent, do: Remote.withdraw_open(state.remote), else: state.remote
-        {state, result} = settle_withdrawal(%{state | remote: remote}, effect.key, outcome)
-
-        if intent && intent.origin == origin(state) && match?({:failed, _}, outcome.value),
-          do: {report_open_failure(state, outcome.value), result},
-          else: {state, result}
+        settle_inactive_open(state, effect.key, outcome, intent)
 
       true ->
         {state, outcome}
     end
+  end
+
+  @spec open_intent(State.t(), Request.t(), t()) :: t() | Remote.open_intent() | nil
+  defp open_intent(_state, _request, %__MODULE__{key: {_id, nil}} = effect), do: effect
+
+  defp open_intent(state, request, %__MODULE__{}),
+    do: Remote.requested_open(state.remote, {request.resource, request.id})
+
+  @spec settle_inactive_open(
+          State.t(),
+          Remote.attachment_key(),
+          Outcome.t(),
+          Remote.open_intent() | nil
+        ) :: {State.t(), Outcome.t()}
+  defp settle_inactive_open(state, key, outcome, intent) do
+    remote = if intent, do: Remote.withdraw_open(state.remote), else: state.remote
+    {state, result} = settle_withdrawal(%{state | remote: remote}, key, outcome)
+
+    if intent && intent.origin == origin(state) && match?({:failed, _}, outcome.value),
+      do: {report_open_failure(state, outcome.value), result},
+      else: {state, result}
   end
 
   @spec failed_remote?(reference_key(), Outcome.t()) :: boolean()
@@ -432,18 +442,13 @@ defmodule MingaEditor.Agent.ConversationRestore do
     req = {request.resource, request.id}
     %{pid: endpoint, session: session} = driver
 
-    case Remote.staged?(state.remote, req, {server, id, session, driver}) do
-      true ->
-        completion = Process.monitor(endpoint)
-
-        remote =
-          Remote.settling_open(state.remote, key, request.id, completion)
-
-        Attachment.release(driver, server, completion)
-        %{state | remote: remote}
-
-      false ->
-        %{state | remote: Remote.withdrawal_result(state.remote, key, request.id, :detached)}
+    if Remote.staged?(state.remote, req, {server, id, session, driver}) do
+      completion = Process.monitor(endpoint)
+      remote = Remote.settling_open(state.remote, key, request.id, completion)
+      Attachment.release(driver, server, completion)
+      %{state | remote: remote}
+    else
+      %{state | remote: Remote.withdrawal_result(state.remote, key, request.id, :detached)}
     end
   end
 
@@ -471,8 +476,7 @@ defmodule MingaEditor.Agent.ConversationRestore do
         state
         |> register(attach)
         |> ConversationWorkflow.open(id, arrival(attach))
-        |> present(attach)
-        |> MingaEditor.Commands.Agent.arm_provenance_jump(intent.tool_call, intent.source)
+        |> present_opened(attach, intent)
 
       {state, outcome}
     else
@@ -484,6 +488,17 @@ defmodule MingaEditor.Agent.ConversationRestore do
     do: {ConversationWorkflow.unavailable(state), outcome}
 
   defp apply_open_result(state, outcome, _intent), do: {state, outcome}
+
+  @spec present_opened(State.t(), attachment(), t() | Remote.open_intent()) :: State.t()
+  defp present_opened(state, {%Conversation{id: id}, _snapshot} = attachment, intent) do
+    if Conversations.focused_id(state) == id do
+      state
+      |> present(attachment)
+      |> MingaEditor.Commands.Agent.arm_provenance_jump(intent.tool_call, intent.source)
+    else
+      state
+    end
+  end
 
   @spec report_open_failure(State.t(), Outcome.value()) :: State.t()
   defp report_open_failure(state, {:failed, :legacy_retirement}),
@@ -633,20 +648,28 @@ defmodule MingaEditor.Agent.ConversationRestore do
   @spec present(State.t(), attachment()) :: State.t()
   def present(state, {_entry, {:local, _title}}), do: state
 
-  def present(
-        state,
-        {%Conversation{id: id, session: session},
-         %{messages: messages, snapshot: snapshot, latest_event_id: latest}}
-      ) do
-    with {:ok, %Conversation{session: ^session, pending_catchup_events: events}} <-
-           Conversations.fetch(state, id) do
-      state
-      |> AgentLifecycle.cache_messages(messages)
-      |> EventReplay.replay_active(session, events)
-      |> AgentLifecycle.apply_session_snapshot(session, snapshot)
-      |> Conversations.update(id, &mark_replay_applied(&1, latest))
-    else
-      _stale -> state
+  def present(state, {%Conversation{id: id}, _snapshot} = attachment) do
+    if state.last_conversation == id and Conversations.focused_id(state) == id,
+      do: present_attached(state, attachment),
+      else: state
+  end
+
+  @spec present_attached(State.t(), attachment()) :: State.t()
+  defp present_attached(
+         state,
+         {%Conversation{id: id, session: session},
+          %{messages: messages, snapshot: snapshot, latest_event_id: latest}}
+       ) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{session: ^session, pending_catchup_events: events}} ->
+        state
+        |> AgentLifecycle.cache_messages(messages)
+        |> EventReplay.replay_active(session, events)
+        |> AgentLifecycle.apply_session_snapshot(session, snapshot)
+        |> Conversations.update(id, &mark_replay_applied(&1, latest))
+
+      _stale ->
+        state
     end
   end
 

@@ -38,7 +38,7 @@ defmodule MingaEditor.Agent.UIState do
           activity: Activity.t(),
           compaction: Compaction.t(),
           toast: toast() | nil,
-          toast_queue: :queue.queue(toast()),
+          toast_queue: :queue.queue(toast()) | nil,
           draft_save: MingaEditor.Agent.DraftSave.t() | nil,
           queue: QueueSurface.t(),
           connection: ConnectionSnapshot.t() | nil,
@@ -51,7 +51,7 @@ defmodule MingaEditor.Agent.UIState do
             activity: Activity.new(),
             compaction: Compaction.new(),
             toast: nil,
-            toast_queue: :queue.new(),
+            toast_queue: nil,
             draft_save: nil,
             queue: %QueueSurface{},
             connection: nil,
@@ -678,12 +678,13 @@ defmodule MingaEditor.Agent.UIState do
 
   def push_toast(%__MODULE__{} = view, message, level) do
     toast = make_toast(message, level)
-    %{view | toast_queue: :queue.in(toast, view.toast_queue)}
+    %{view | toast_queue: :queue.in(toast, view.toast_queue || :queue.new())}
   end
 
   @doc "Dismisses the current toast. Shows the next one in the queue if any."
   @spec dismiss_toast(t()) :: t()
   def dismiss_toast(%__MODULE__{toast: nil} = view), do: view
+  def dismiss_toast(%__MODULE__{toast_queue: nil} = view), do: %{view | toast: nil}
 
   def dismiss_toast(%__MODULE__{} = view) do
     case :queue.out(view.toast_queue) do
@@ -691,7 +692,7 @@ defmodule MingaEditor.Agent.UIState do
         %{view | toast: next, toast_queue: rest}
 
       {:empty, _} ->
-        %{view | toast: nil}
+        %{view | toast: nil, toast_queue: nil}
     end
   end
 
@@ -703,7 +704,7 @@ defmodule MingaEditor.Agent.UIState do
   @doc "Clears all toasts."
   @spec clear_toasts(t()) :: t()
   def clear_toasts(%__MODULE__{} = view) do
-    %{view | toast: nil, toast_queue: :queue.new()}
+    %{view | toast: nil, toast_queue: nil}
   end
 
   @spec make_toast(String.t(), :info | :warning | :error) :: toast()

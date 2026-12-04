@@ -34,11 +34,8 @@ defmodule MingaEditor.Agent.QueueSurface do
   def bind(%__MODULE__{}, origin), do: %__MODULE__{origin: origin}
 
   @doc "Projects the exact conversation onto the existing queue control fields."
-  @spec control_origin(PromptInput.submission_owner()) :: {non_neg_integer(), String.t()}
-  def control_origin({record, _session, record}) when is_binary(record), do: {0, record}
-
-  def control_origin({workspace, _session, record}) when is_integer(workspace),
-    do: {workspace, record}
+  @spec control_origin(PromptInput.submission_owner()) :: {0, String.t()}
+  def control_origin({record, _session, record}), do: {0, record}
 
   @doc "Installs a read for the exact conversation, keeping the cursor on the same input when it still exists."
   @spec refresh(t(), PromptInput.submission_owner(), Session.queue_contents()) :: t()

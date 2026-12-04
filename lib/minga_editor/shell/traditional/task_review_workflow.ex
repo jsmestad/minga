@@ -235,22 +235,32 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     case connection_target(state) do
       %ConnectionTarget{session_id: task} = target
       when is_binary(task) and (is_nil(focused) or focused == task) ->
-        case review_source(state, focused) do
-          %Window{content: {:buffer, _}} = parent ->
-            origin = if focused, do: :conversation, else: :manual
-            effect = capture(state, parent, current_or_new(state, task))
-            origin = retain_review_origin(state, target, origin)
-            schedule(state, %{effect | action: intent, origin: origin})
-
-          _unavailable ->
-            NoticeWorkflow.publish(
-              state,
-              "Open a file in this task's workspace to review its changes"
-            )
-        end
+        open_for_target(state, focused, target, intent)
 
       _unconnected ->
         NoticeWorkflow.publish(state, "Open a task and a file to review its changes")
+    end
+  end
+
+  @spec open_for_target(
+          State.t(),
+          String.t() | nil,
+          ConnectionTarget.t(),
+          :open | :open_with_quickfix | {:open_file, String.t()}
+        ) :: State.t()
+  defp open_for_target(state, focused, target, intent) do
+    case review_source(state, focused) do
+      %Window{content: {:buffer, _}} = parent ->
+        origin = if focused, do: :conversation, else: :manual
+        effect = capture(state, parent, current_or_new(state, target.session_id))
+        origin = retain_review_origin(state, target, origin)
+        schedule(state, %{effect | action: intent, origin: origin})
+
+      _unavailable ->
+        NoticeWorkflow.publish(
+          state,
+          "Open a file in this task's workspace to review its changes"
+        )
     end
   end
 

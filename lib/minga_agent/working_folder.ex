@@ -7,6 +7,7 @@ defmodule MingaAgent.WorkingFolder do
   The caller that starts a session decides this value once and passes it down. Nothing below reads the process working directory: an application started from a desktop launcher has `/` there, which is not a folder the user chose.
   """
 
+  alias Minga.Core.FileIdentity
   alias Minga.Project
   alias Minga.Project.Detector
   alias Minga.Project.Root
@@ -38,6 +39,11 @@ defmodule MingaAgent.WorkingFolder do
 
   @typedoc "A detected project, a plain folder, or no folder with the reason."
   @type t :: {:project, String.t()} | {:folder, String.t()} | {:unavailable, reason()}
+
+  @typedoc "The folder and directory identity selected for a launch that may wait."
+  @type launch_selection ::
+          {{:project | :folder, String.t()}, {:ok, String.t(), FileIdentity.t()} | :error}
+          | {{:unavailable, reason()}, nil}
 
   @typedoc "Tells what marks a root as a project: version control, another project marker, or nothing."
   @type evidence :: (String.t() -> :version_control | :marker | :none)
@@ -343,6 +349,41 @@ defmodule MingaAgent.WorkingFolder do
   @spec available?(t()) :: boolean()
   def available?({kind, _root}) when kind in [:project, :folder], do: true
   def available?({:unavailable, _reason}), do: false
+
+  @doc "Captures the physical directory selected for a pending launch."
+  @spec pin_launch(t()) :: launch_selection()
+  def pin_launch({:unavailable, _reason} = unavailable), do: {unavailable, nil}
+
+  def pin_launch({kind, root} = folder) when kind in [:project, :folder],
+    do: {folder, directory_identity(root)}
+
+  @doc "Rechecks the original directory and its policy before admitting the launch."
+  @spec validate_launch(launch_selection()) :: {:ok, t()} | :folder_changed
+  def validate_launch({{:unavailable, _reason} = unavailable, nil}), do: {:ok, unavailable}
+
+  def validate_launch({{kind, root} = selected, {:ok, _path, _identity} = original}) do
+    allowed = if kind == :project, do: at(root), else: folder(root)
+
+    case allowed do
+      {^kind, _root} ->
+        if directory_identity(root) == original, do: {:ok, selected}, else: :folder_changed
+
+      _changed_policy ->
+        :folder_changed
+    end
+  end
+
+  def validate_launch({_selected, :error}), do: :folder_changed
+
+  @spec directory_identity(String.t()) :: {:ok, String.t(), FileIdentity.t()} | :error
+  defp directory_identity(root) do
+    with {:ok, path} <- Root.canonical_path(root),
+         {:ok, %File.Stat{type: :directory} = stat} <- File.stat(path) do
+      {:ok, path, FileIdentity.from_stat(stat)}
+    else
+      _unavailable -> :error
+    end
+  end
 
   @doc """
   Tells whether a tool may run in a session that has no folder.

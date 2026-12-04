@@ -7,9 +7,12 @@ defmodule MingaEditor.StatusBar.DataTest do
   alias Minga.Config.ModelineSegments
   alias Minga.Config.Options
   alias Minga.Mode.VisualState
-  alias MingaAgent.Subagent.Handle
+  alias MingaAgent.ToolApproval.{Preview, Public, Target}
   alias MingaEditor.Agent.Activity
+  alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.UIState
+  alias MingaEditor.LayoutPreset
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.Shell.Traditional.WhichKeyWorkflow
   alias MingaEditor.StatusBar.Data
   alias Minga.RenderModel.UI.StatusBar.Cursor, as: StatusCursor
@@ -21,16 +24,20 @@ defmodule MingaEditor.StatusBar.DataTest do
   alias MingaEditor.Shell.Registry
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Feedback
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
   alias MingaEditor.Session.State, as: SessionState
+
+  @conversation_id "status-bar-fixture"
 
   # Stands in for a session that is busy for the whole render: it reports every
   # call to the test process and never replies.
@@ -202,8 +209,11 @@ defmodule MingaEditor.StatusBar.DataTest do
   end
 
   test "with_modeline_segments preserves agent status command output" do
-    state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex")))
-    state = MingaEditor.Shell.Traditional.Workflow.install_agent_status(state, :thinking)
+    state =
+      TabBar.new(Tab.new_file(1, "main.ex"))
+      |> state_with_tab_bar()
+      |> with_conversation(self(), :thinking)
+
     %Data{common: %Common{} = common, content: %StatusBuffer{}} = data = Data.from_state(state)
     data = %{data | common: %{common | agent_status_command: "sonnet | thinking"}}
 
@@ -293,60 +303,43 @@ defmodule MingaEditor.StatusBar.DataTest do
     refute String.contains?(modeline_text(segments), "[2/2]")
   end
 
-  test "projects running background subagent count and active label" do
-    handle1 = handle("session-2", "tests")
-    handle2 = handle("session-3", "docs")
+  test "projects running background tasks without counting their parent or an idle sibling" do
+    parent = self()
+    working = start_supervised!({SilentSession, self()}, id: :working_child)
+    idle = start_supervised!({SilentSession, self()}, id: :idle_child)
+    state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex")))
 
-    tb = TabBar.new(Tab.new_file(1, "main.ex"))
-    {tb, tab1} = TabBar.add(tb, :agent, "subagent tests")
+    connection =
+      state.agent_connection
+      |> AgentConnection.follow_task(parent, 0, title: "parent")
+      |> AgentConnection.follow_task(working, 0, parent: parent, title: "write tests")
+      |> AgentConnection.follow_task(idle, 0, parent: parent, title: "write docs")
+      |> AgentConnection.observe_task_event(parent, {:status_changed, :thinking}, 1)
+      |> AgentConnection.observe_task_event(working, {:status_changed, :thinking}, 1)
 
-    tab1 =
-      tab1
-      |> Tab.project_agent_lifecycle(
-        Workspace.new_agent(tab1.id, tab1.label, handle1.pid)
-        |> Workspace.set_agent_status(:thinking)
-      )
-      |> Tab.mark_background_subagent(handle1)
-
-    tb = TabBar.accept_tab(tb, tab1)
-    {tb, tab2} = TabBar.add(tb, :agent, "subagent docs")
-
-    tab2 =
-      tab2
-      |> Tab.project_agent_lifecycle(
-        Workspace.new_agent(tab2.id, tab2.label, handle2.pid)
-        |> Workspace.set_agent_status(:idle)
-      )
-      |> Tab.mark_background_subagent(handle2)
-
-    tb = TabBar.accept_tab(tb, tab2)
-
-    state = state_with_tab_bar(TabBar.switch_to(tb, tab1.id))
-    data = Data.from_state(state) |> Data.to_modeline_data()
+    data = Data.from_state(%{state | agent_connection: connection}) |> Data.to_modeline_data()
 
     assert data.background_subagent_count == 1
-    assert data.active_background_subagent_label == "session-2: tests"
+    assert data.active_background_subagent_label == "write tests"
   end
 
   describe "agent session metadata" do
     # The common data (status command context) and the agent content both
     # used to ask the session for :metadata on every frame.
     test "a busy session never blocks the render and the last known turn count shows" do
-      {:ok, session} = SilentSession.start_link(self())
+      session = start_supervised!({SilentSession, self()})
+      {state, _buf} = state_with_buffer("source", nil, :text)
 
-      # Project the transcript the way a session event would, then point the
-      # active workspace at the silent session for the render.
-      projected =
-        TabBar.new(Tab.new_file(1, "main.ex"))
-        |> state_with_agent_window()
+      state =
+        state
+        |> with_conversation(session)
+        |> focus_conversation()
         |> MingaEditor.AgentLifecycle.cache_messages([
           {:user, "first"},
           {:assistant, "answer"},
           {:user, "second", []},
           {:assistant, "more"}
         ])
-
-      state = %{state_with_agent_window(agent_tab_bar(session)) | workspace: projected.workspace}
 
       assert %Data{content: %StatusAgent{} = agent} = Data.from_state(state)
       assert agent.message_count == 2
@@ -356,26 +349,25 @@ defmodule MingaEditor.StatusBar.DataTest do
     end
   end
 
-  test "agent status data reuses the same background buffer semantics as buffer status data" do
-    {state, _buf} = state_with_buffer("héllo\nworld", nil, :elixir)
-
-    state =
-      state
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_status(:thinking)
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_tool("read_file")
+  test "the modeline follows source and conversation focus without losing the attached turn status" do
+    {state, buf} = state_with_buffer("héllo\nworld", nil, :elixir)
+    source_id = state.workspace.windows.active
+    state = with_conversation(state, self(), :thinking)
 
     assert %Data{common: buffer_common, content: %StatusBuffer{}} = Data.from_state(state)
+    state = focus_conversation(state)
 
     assert %Data{common: agent_common, content: %StatusAgent{} = agent_data} =
-             Data.from_state(with_agent_chat_window(state))
+             Data.from_state(state)
 
-    assert agent_common == %{
-             buffer_common
-             | agent_theme_colors: MingaEditor.UI.Theme.agent_theme(state.appearance.theme)
-           }
+    assert agent_common.status.file.name == "[no file]"
+    assert agent_data.session_status == :thinking
 
-    assert {agent_data.model_name, agent_data.session_status, agent_data.message_count} ==
-             {"unknown", :thinking, 0}
+    workspace = SessionState.focus_window(state.workspace, source_id, nil)
+    assert workspace.buffers.active == buf
+
+    assert %Data{common: ^buffer_common, content: %StatusBuffer{}} =
+             Data.from_state(%{state | workspace: workspace})
   end
 
   test "a failed start reads as needs you, never as an Agent error" do
@@ -384,13 +376,13 @@ defmodule MingaEditor.StatusBar.DataTest do
 
     state =
       state
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_error("provider exploded")
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-        MingaEditor.Agent.UIState.fail_start(state.workspace.agent_ui, failure)
-      )
+      |> with_conversation(nil)
+      |> focus_conversation()
+      |> Workflow.install_agent_error("provider exploded")
+      |> Workflow.install_agent_ui(UIState.fail_start(state.workspace.agent_ui, failure))
 
     assert %Data{common: common, content: %StatusAgent{session_status: :needs_you}} =
-             Data.from_state(with_agent_chat_window(state))
+             Data.from_state(state)
 
     assert common.status.agent.agent_status == :needs_you
   end
@@ -429,15 +421,18 @@ defmodule MingaEditor.StatusBar.DataTest do
 
     state =
       state
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_status(:tool_executing)
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_tool("read_file")
+      |> with_conversation(self())
+      |> focus_conversation()
+      |> Workflow.install_agent_state(%AgentState{session: self()})
+      |> Workflow.install_agent_status(:tool_executing)
+      |> Workflow.install_agent_tool("read_file")
 
     data = Data.from_state(state) |> Data.to_modeline_data()
 
     assert data.agent_status == :tool_executing
     assert data.active_tool_name == "read_file"
 
-    state = MingaEditor.Shell.Traditional.Workflow.install_agent_status(state, :idle)
+    state = Workflow.install_agent_status(state, :idle)
     idle_data = Data.from_state(state) |> Data.to_modeline_data()
 
     assert idle_data.agent_status == :idle
@@ -561,17 +556,36 @@ defmodule MingaEditor.StatusBar.DataTest do
   end
 
   describe "modeline facts" do
-    test "needs-you counts the active Agent workspace's status, and the Minga state follows the same value" do
-      session = spawn(fn -> Process.sleep(:infinity) end)
-      on_exit(fn -> Process.exit(session, :kill) end)
+    test "pending task requests count together while the Minga segment describes the focused conversation" do
+      session = self()
+      background = start_supervised!({SilentSession, self()})
+      target = Target.new(@conversation_id, "turn-id", "tool-id")
+      approval = Public.new(target, "shell", %{}, Preview.new(:command, "Review", ["pwd"]))
+      {state, _buf} = state_with_buffer("source", nil, :text)
+
+      connection =
+        state.agent_connection
+        |> AgentConnection.follow_task(session, 0, title: "inspect source")
+        |> AgentConnection.observe_task_event(session, {:approval_pending, approval}, 1)
+        |> AgentConnection.follow_task(background, 0, title: "update notes")
+        |> AgentConnection.observe_task_event(background, {:status_changed, :tool_executing}, 1)
+        |> AgentConnection.observe_task_event(
+          background,
+          {:tool_waiting_for_save, "edit-notes", "notes.txt"},
+          2
+        )
 
       state =
-        state_with_tab_bar(agent_tab_bar(session))
-        |> MingaEditor.Shell.Traditional.Workflow.install_agent_status(:needs_you)
+        %{state | agent_connection: connection}
+        |> with_conversation(session)
+        |> focus_conversation()
+        |> Workflow.install_agent_state(%AgentState{session: session})
+        |> Workflow.install_agent_status(:tool_executing)
+        |> Workflow.install_agent_approval(PendingApproval.new(session, approval))
 
       %Data{common: %Common{} = common} = data = Data.from_state(state)
-      assert common.needs_you_count == 1
-      assert common.status.agent.agent_status == :needs_you
+      assert common.needs_you_count == 2
+      assert common.status.agent.agent_status == :approval_waiting
 
       # A private segment table: another async module registers custom segments in the default one.
       table = :"status_bar_data_needs_you_#{System.unique_integer([:positive])}"
@@ -584,12 +598,15 @@ defmodule MingaEditor.StatusBar.DataTest do
       assert :needs_you in ids
       assert Enum.find(segments.left, &(&1.id == :minga)).state == :needs_you
 
-      idle =
-        state
-        |> MingaEditor.Shell.Traditional.Workflow.install_agent_status(:idle)
+      connection = AgentConnection.resolve_task_approval(connection, session, target)
+
+      cleared =
+        %{state | agent_connection: connection}
+        |> Workflow.resolve_agent_approval(target, session)
         |> Data.from_state()
 
-      assert idle.common.needs_you_count == 0
+      assert cleared.common.needs_you_count == 1
+      assert cleared.common.status.agent.agent_status == :tool_executing
     end
 
     @tag :tmp_dir
@@ -772,28 +789,6 @@ defmodule MingaEditor.StatusBar.DataTest do
     }
   end
 
-  defp state_with_agent_window(tab_bar) do
-    %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      workspace: %SessionState{
-        buffers: %Buffers{list: [], active_index: 0, active: nil},
-        windows: %Windows{
-          tree: WindowTree.new(1),
-          map: %{
-            1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
-          },
-          active: 1,
-          next_id: 2
-        }
-      },
-      shell_runtime:
-        Runtime.new(
-          Registry.get(:traditional),
-          %MingaEditor.Shell.Traditional.State{tab_bar: tab_bar}
-        )
-    }
-  end
-
   defp state_with_buffer(content, options_server, filetype) do
     options_server = options_server || start_supervised!({Options, name: nil})
     buf = start_buffer(content, filetype)
@@ -823,15 +818,23 @@ defmodule MingaEditor.StatusBar.DataTest do
     }
   end
 
-  defp agent_tab_bar(session) do
-    tb = TabBar.new(Tab.new_file(1, "main.ex"))
-    {tb, workspace} = TabBar.add_workspace(tb, "Agent", session)
-    {tb, agent_tab} = TabBar.add(tb, :agent, "Agent")
+  defp with_conversation(state, session, status \\ :idle) do
+    conversation =
+      @conversation_id
+      |> Conversation.new(state.workspace.agent_ui)
+      |> Conversation.set_status(status)
 
-    tb
-    |> TabBar.accept_tab(Tab.set_group(agent_tab, workspace.id))
-    |> TabBar.switch_to(agent_tab.id)
-    |> TabBar.set_workspace_session(workspace.id, session)
+    conversation = if session, do: Conversation.attach(conversation, session), else: conversation
+
+    state
+    |> Conversations.open(conversation)
+    |> Conversations.remember(@conversation_id)
+  end
+
+  defp focus_conversation(state) do
+    state = LayoutPreset.apply(state, :agent_right, @conversation_id)
+    {id, _window} = Windows.find_conversation(state.workspace.windows, @conversation_id)
+    %{state | workspace: SessionState.focus_window(state.workspace, id, nil)}
   end
 
   defp with_agent_chat_window(state) do
@@ -867,9 +870,5 @@ defmodule MingaEditor.StatusBar.DataTest do
 
   defp modeline_text(%{left: left, right: right}) do
     Enum.map_join(left ++ right, " ", & &1.text)
-  end
-
-  defp handle(session_id, task) do
-    Handle.new(session_id: session_id, pid: self(), task: task, started_at: DateTime.utc_now())
   end
 end

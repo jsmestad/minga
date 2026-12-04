@@ -29,6 +29,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Renderer
   alias MingaEditor.SemanticTokenSync
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.{Conversation, Conversations}
@@ -464,31 +465,37 @@ defmodule MingaEditor.Handlers.EventDispatcher do
       {:ok, %Conversation{session: ^pid, ui: ui, remote_driver: driver}} ->
         if driver, do: MingaEditor.Remote.SessionClient.Attachment.retire(driver)
 
-        {status, lifecycle} =
-          case reason do
-            reason when reason in [:normal, :shutdown] -> {:idle, :unavailable}
-            {:shutdown, _} -> {:idle, :unavailable}
-            _ -> {:error, {:failed, MingaEditor.Agent.StartFailure.session_crashed(pid)}}
-          end
-
-        ui = UIState.restore_chat(ui, lifecycle)
-        state = Conversations.ended(state, id, status)
-
-        if state.last_conversation == id do
-          state
-          |> MingaEditor.Shell.Traditional.Workflow.install_agent_spinner_stop()
-          |> MingaEditor.Shell.Traditional.Workflow.install_agent_cache_reset()
-          |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
-          |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
-        else
-          Conversations.put_ui(state, id, ui)
-        end
+        finish_conversation(state, id, pid, ui, reason)
 
       :error ->
         MingaEditor.Commands.BufferManagement.handle_agent_session_down(state, pid, reason)
 
       _detached ->
         state
+    end
+  end
+
+  @spec finish_conversation(EditorState.t(), String.t(), pid(), UIState.t(), term()) ::
+          EditorState.t()
+  defp finish_conversation(state, id, pid, ui, reason) do
+    {status, lifecycle} =
+      case reason do
+        reason when reason in [:normal, :shutdown] -> {:idle, :unavailable}
+        {:shutdown, _} -> {:idle, :unavailable}
+        _ -> {:error, {:failed, MingaEditor.Agent.StartFailure.session_crashed(pid)}}
+      end
+
+    ui = UIState.restore_chat(ui, lifecycle)
+    state = Conversations.ended(state, id, status)
+
+    if state.last_conversation == id do
+      state
+      |> Workflow.install_agent_spinner_stop()
+      |> Workflow.install_agent_cache_reset()
+      |> Workflow.install_agent_ui(ui)
+      |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
+    else
+      Conversations.put_ui(state, id, ui)
     end
   end
 
@@ -513,12 +520,16 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   @spec restart_extension_session(EditorState.t(), SessionManager.SessionRestartedEvent.t()) ::
           {:ok, EditorState.t()} | {:stale, EditorState.t()}
   defp restart_extension_session(state, event) do
-    with {:owned, state} <-
-           MingaEditor.Commands.BufferManagement.prepare_agent_session_restart(
-             state,
-             event.old_pid
-           ),
-         {:ok, pid} when pid == event.new_pid <-
+    case MingaEditor.Commands.BufferManagement.prepare_agent_session_restart(state, event.old_pid) do
+      {:owned, normalized} -> subscribe_extension_restart(normalized, event)
+      {:stale, normalized} -> {:stale, normalized}
+    end
+  end
+
+  @spec subscribe_extension_restart(EditorState.t(), SessionManager.SessionRestartedEvent.t()) ::
+          {:ok, EditorState.t()} | {:stale, EditorState.t()}
+  defp subscribe_extension_restart(state, %{new_pid: new_pid} = event) do
+    with {:ok, ^new_pid} <-
            safe_session_lookup(state.agent_connection.session_manager, event.session_id),
          :ok <- subscribe_to_restarted_session(state, event) do
       {:ok,
@@ -526,11 +537,10 @@ defmodule MingaEditor.Handlers.EventDispatcher do
          state,
          event.session_id,
          event.old_pid,
-         event.new_pid,
+         new_pid,
          event.reason
        )}
     else
-      {:stale, state} -> {:stale, state}
       _unavailable -> {:stale, state}
     end
   end

@@ -204,7 +204,7 @@ defmodule MingaEditor.Remote.SessionClient do
       Remote.staged?(state.remote, {request.resource, request.id}, {server, id, session, driver})
   end
 
-  @doc false
+  @doc "Fetches a replay snapshot only if the remote reply names the expected session."
   @spec attach_snapshot(
           pid(),
           String.t(),
@@ -238,7 +238,7 @@ defmodule MingaEditor.Remote.SessionClient do
     end
   end
 
-  @doc false
+  @doc "Releases the broker authority of the exact remote driver."
   @spec release(pid(), String.t(), token(), {pid(), binary()}, pos_integer()) ::
           :ok | {:error, term()}
   def release(session, id, token, authority, timeout) do

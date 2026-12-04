@@ -13,6 +13,7 @@ defmodule MingaEditor.Commands.AgentSession do
   alias MingaAgent.WorkingFolder
   alias Minga.Buffer
   alias MingaEditor.Agent.CatalogStartup
+  alias MingaEditor.Agent.ConversationWorkflow
   alias MingaEditor.Agent.SessionStart
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.StartRequest
@@ -41,15 +42,12 @@ defmodule MingaEditor.Commands.AgentSession do
         Keyword.get(opts, :follow_up)
       )
 
+    entry =
+      Conversation.new(id, UIState.toggle(UIState.new()), state.workspace.file_tree.project_root)
+
     state =
       state
-      |> Conversations.open(
-        Conversation.new(
-          id,
-          UIState.toggle(UIState.new()),
-          state.workspace.file_tree.project_root
-        )
-      )
+      |> Conversations.open(entry)
       |> start_on_model(id, Keyword.get(opts, :model))
 
     state =
@@ -57,7 +55,11 @@ defmodule MingaEditor.Commands.AgentSession do
         do: state,
         else: Conversations.open_in_split(state, id)
 
-    begin_start(state, id, request)
+    selection = state |> launch_working_folder() |> WorkingFolder.pin_launch()
+
+    state
+    |> Conversations.update(id, &Conversation.pin_launch_folder(&1, selection))
+    |> begin_start(id, request)
   end
 
   @doc """
@@ -206,27 +208,23 @@ defmodule MingaEditor.Commands.AgentSession do
   # connection reports the model the session resolved.
   @spec do_start_agent_session(state(), String.t(), StartRequest.t()) :: state()
   defp do_start_agent_session(state, id, %StartRequest{} = request) when is_binary(id) do
-    case Conversations.fetch(state, id) do
-      {:ok, %Conversation{session: nil, remote_session: nil, ui: ui}} ->
-        panel = Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
-        state = update_workspace_ui(state, id, &UIState.replace_panel(&1, panel))
+    with {:ok, %Conversation{session: nil, remote_session: nil, ui: ui, launch_folder: selection}} <-
+           Conversations.fetch(state, id),
+         {:ok, folder} <- WorkingFolder.validate_launch(selection) do
+      panel = Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
+      state = update_workspace_ui(state, id, &UIState.replace_panel(&1, panel))
+      {view, _created?} = project = project_view_from_root(WorkingFolder.root(folder))
 
-        folder =
-          WorkingFolder.first_available([
-            WorkingFolder.at(state.workspace.file_tree.project_root),
-            WorkingFolder.folder(state.workspace.file_tree.original_root),
-            WorkingFolder.for_file(conversation_source_path(state, id))
-          ])
+      opts =
+        state
+        |> session_start_opts(panel, view, folder, request.hooks?, request.recover?)
+        |> Keyword.put(:session_id, id)
+        |> put_conversation_title(request.follow_up)
 
-        {view, _created?} = project = project_view_from_root(WorkingFolder.root(folder))
-
-        opts =
-          state
-          |> session_start_opts(panel, view, folder, request.hooks?, request.recover?)
-          |> Keyword.put(:session_id, id)
-          |> put_conversation_title(request.follow_up)
-
-        SessionStart.request(state, id, opts, project, request)
+      SessionStart.request(state, id, opts, project, request)
+    else
+      :folder_changed ->
+        workspace_start_failed(state, id, StartFailure.launch_folder_changed(request))
 
       _gone_or_attached ->
         state
@@ -239,15 +237,31 @@ defmodule MingaEditor.Commands.AgentSession do
 
   defp put_conversation_title(opts, _follow_up), do: opts
 
-  @spec conversation_source_path(state(), String.t()) :: String.t() | nil
-  defp conversation_source_path(state, id) do
-    windows = state.workspace.windows
+  @spec launch_working_folder(state()) :: WorkingFolder.t()
+  defp launch_working_folder(state) do
+    tree = state.workspace.file_tree
 
-    with {_, %Window{launched_from: source}} <- Windows.find_conversation(windows, id),
-         {:ok, %Window{content: {:buffer, buffer}}} <- Windows.fetch(windows, source) do
-      buffer_file_path(buffer)
-    else
-      _not_a_file -> nil
+    WorkingFolder.first_available([
+      WorkingFolder.at(tree.project_root),
+      WorkingFolder.folder(tree.original_root),
+      WorkingFolder.for_file(source_path(state.workspace.windows))
+    ])
+  end
+
+  @spec source_path(Windows.t()) :: String.t() | nil
+  defp source_path(windows) do
+    case Windows.active_struct(windows) do
+      %Window{content: {:buffer, buffer}} ->
+        buffer_file_path(buffer)
+
+      %Window{content: {:agent_chat, _id}, launched_from: source} ->
+        case Windows.fetch(windows, ConversationWorkflow.return_window(windows, source)) do
+          {:ok, %Window{content: {:buffer, buffer}}} -> buffer_file_path(buffer)
+          _not_a_file -> nil
+        end
+
+      _not_a_file ->
+        nil
     end
   end
 

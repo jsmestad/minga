@@ -61,14 +61,8 @@ defmodule MingaEditor.Handlers.SessionRestore do
       opts = SessionHandler.project_session_opts(state)
 
       case Session.load(opts) do
-        {:ok, %Snapshot{layout: layout} = session} when layout != nil ->
-          if state.effect_scheduler != nil and
-               Enum.any?(Layout.panes(layout), &is_binary(&1.session_id)),
-             do: MingaEditor.Session.Recovery.schedule(state, [], opts, false, true),
-             else: apply_session_snapshot(state, session)
-
-        {:ok, session} ->
-          apply_session_snapshot(state, session)
+        {:ok, %Snapshot{} = session} ->
+          restore_saved_snapshot(state, session, opts)
 
         {:error, _reason} ->
           state
@@ -76,6 +70,14 @@ defmodule MingaEditor.Handlers.SessionRestore do
     else
       state
     end
+  end
+
+  @spec restore_saved_snapshot(state(), Snapshot.t(), keyword()) :: state()
+  defp restore_saved_snapshot(state, %Snapshot{layout: layout} = session, opts) do
+    if layout != nil and state.effect_scheduler != nil and
+         Enum.any?(Layout.panes(layout), &is_binary(&1.session_id)),
+       do: MingaEditor.Session.Recovery.schedule(state, [], opts, false, true),
+       else: apply_session_snapshot(state, session)
   end
 
   @doc """

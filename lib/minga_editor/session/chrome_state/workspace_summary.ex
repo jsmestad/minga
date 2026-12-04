@@ -5,11 +5,11 @@ defmodule MingaEditor.Session.ChromeState.WorkspaceSummary do
   This is presentation data derived from editor state. It is not a source of truth for workspace membership or session lifecycle.
   """
 
-  alias MingaEditor.State.Workspace
+  alias MingaEditor.State.Agent
 
   @type kind :: :manual | :agent
   @typedoc "The workspace's agent status, or `:needs_you` while its start has failed."
-  @type status :: Workspace.agent_status() | :needs_you
+  @type status :: Agent.display_status() | :needs_you
 
   @type t :: %__MODULE__{
           id: non_neg_integer(),

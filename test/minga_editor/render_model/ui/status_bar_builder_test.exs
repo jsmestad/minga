@@ -138,19 +138,19 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       assert agent_data.agent.message_count == 3
     end
 
-    test "projects workspace attention without fetching per-tab buffer paths" do
+    test "projects conversation attention without fetching per-tab buffer paths" do
       {:ok, buffer} = Minga.Buffer.start_link(content: "file", buffer_name: "work.txt")
 
       file_tab =
         Tab.new_file(1, "work.txt")
         |> Tab.set_context(%{buffers: %Buffers{active: buffer, list: [buffer]}})
 
-      {tabs, agent} = TabBar.insert(TabBar.new(file_tab), :agent, "Agent")
-      ctx = Map.put(minimal_ctx(), :tab_bar, TabBar.set_tab_attention(tabs, agent.id, true))
+      ctx = Map.put(minimal_ctx(), :tab_bar, TabBar.new(file_tab))
+      data = put_common(minimal_buffer_data(), &%{&1 | needs_you_count: 1})
 
-      assert {0, %StatusBar{workspace: %Workspace{attention_count: 1, attention?: true}}} =
+      assert {0, %StatusBar{data: %SemanticStatusData{needs_you_count: 1}}} =
                CallCounter.count({Minga.Buffer, :file_path, 1}, fn ->
-                 StatusBarBuilder.build(minimal_buffer_data(), minimal_theme(), ctx)
+                 StatusBarBuilder.build(data, minimal_theme(), ctx)
                end)
     end
 

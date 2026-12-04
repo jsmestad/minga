@@ -179,6 +179,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :act_menu,
                :backend,
                :capabilities,
+               :conversation_title,
                :cursor_animate,
                :diagnostics_drawer,
                :diff_views,
@@ -253,7 +254,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
       ~w(accessibility_generation authoritative_scroll_seq content cursor fold_map fold_ranges horizontal_pan_ack popup_meta scroll_detach_cursor scroll_echo_anchor scroll_velocity viewport)a
 
     render_window_fields =
-      [:id, :render_cache, :review_frame_rendered? | window_intent_fields] |> Enum.sort()
+      [:id, :render_cache | window_intent_fields] |> Enum.sort()
 
     assert Enum.all?(bounded.windows, fn {id, carrier} ->
              render_window = RenderWindow.materialize(id, carrier, WindowCache.reset())

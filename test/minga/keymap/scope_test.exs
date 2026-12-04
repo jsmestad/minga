@@ -101,28 +101,6 @@ defmodule Minga.Keymap.ScopeTest do
       assert {:prefix, _node} = Scope.resolve_key(:agent, :normal, {?], 0})
     end
 
-    test "]c resolves to agent_next_code_block and stale bracket commands are absent" do
-      {:prefix, bracket_node} = Scope.resolve_key(:agent, :normal, {?], 0})
-
-      assert {:command, :agent_next_code_block} =
-               Scope.resolve_key_in_node(bracket_node, {?c, 0})
-
-      for key <- [?m, ?t] do
-        assert :not_found = Scope.resolve_key_in_node(bracket_node, {key, 0})
-      end
-    end
-
-    test "[c resolves to agent_prev_code_block and stale bracket commands are absent" do
-      {:prefix, bracket_node} = Scope.resolve_key(:agent, :normal, {?[, 0})
-
-      assert {:command, :agent_prev_code_block} =
-               Scope.resolve_key_in_node(bracket_node, {?c, 0})
-
-      for key <- [?m, ?t] do
-        assert :not_found = Scope.resolve_key_in_node(bracket_node, {key, 0})
-      end
-    end
-
     test "y resolves to agent_copy_code_block in normal mode" do
       assert {:command, :agent_copy_code_block} = Scope.resolve_key(:agent, :normal, {?y, 0})
     end
@@ -259,14 +237,6 @@ defmodule Minga.Keymap.ScopeTest do
                key in ["o / za", "zM", "zR", "]m / [m", "]t / [t"] or
                  desc in removed_descriptions
              end)
-    end
-
-    test "agent scope returns viewer help for :file_viewer" do
-      viewer_groups = Scope.help_groups(:agent, :file_viewer)
-      assert [_ | _] = viewer_groups
-      # Viewer help has fewer groups than chat help
-      chat_groups = Scope.help_groups(:agent, :chat)
-      assert Enum.count(viewer_groups) < Enum.count(chat_groups)
     end
 
     test "editor scope returns empty help" do

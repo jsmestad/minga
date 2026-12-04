@@ -10,7 +10,7 @@ defmodule Minga.Credo.EditorStateOwnership.Ownership do
   defstruct [:struct, :owners, :paths, :pure?, :generic_api?, :boundary, :workflow]
 
   @type t :: %__MODULE__{
-          struct: String.t(),
+          struct: String.t() | nil,
           owners: [String.t(), ...],
           paths: [[atom()]],
           pure?: boolean(),
@@ -18,4 +18,9 @@ defmodule Minga.Credo.EditorStateOwnership.Ownership do
           boundary: String.t(),
           workflow: String.t()
         }
+
+  @doc "Names the struct, or the owner of a protected field without a struct."
+  @spec subject(t()) :: String.t()
+  def subject(%__MODULE__{struct: nil, owners: owners}), do: Enum.join(owners, " or ")
+  def subject(%__MODULE__{struct: struct}), do: struct
 end

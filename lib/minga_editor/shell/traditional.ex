@@ -278,10 +278,6 @@ defmodule MingaEditor.Shell.Traditional do
 
         {ShellState.install_tab_bar(shell_state, tb), workspace}
 
-      %Tab{} ->
-        tb = TabBar.update_context(tb, tb.active_id, SessionState.to_tab_context(workspace))
-        {ShellState.install_tab_bar(shell_state, tb), workspace}
-
       nil ->
         {shell_state, workspace}
     end

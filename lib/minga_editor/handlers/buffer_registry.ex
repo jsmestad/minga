@@ -727,17 +727,20 @@ defmodule MingaEditor.Handlers.BufferRegistry do
              do: {:ok, monitor_buffer(focused, buffer)}
 
       nil ->
-        source = MingaEditor.Agent.ConversationWorkflow.focus_source(state)
+        state |> MingaEditor.Agent.ConversationWorkflow.focus_source() |> show_source_file(buffer)
+    end
+  end
 
-        case Windows.active_struct(source.workspace.windows) do
-          %Window{} = window ->
-            if Windows.ordinary?(window),
-              do: {:ok, source |> show_buffer_in_active_window(buffer) |> monitor_buffer(buffer)},
-              else: {:error, :source_pane_unavailable}
+  @spec show_source_file(state(), pid()) :: {:ok, state()} | {:error, :source_pane_unavailable}
+  defp show_source_file(state, buffer) do
+    case Windows.active_struct(state.workspace.windows) do
+      %Window{} = window ->
+        if Windows.ordinary?(window),
+          do: {:ok, state |> show_buffer_in_active_window(buffer) |> monitor_buffer(buffer)},
+          else: {:error, :source_pane_unavailable}
 
-          nil ->
-            {:error, :source_pane_unavailable}
-        end
+      nil ->
+        {:error, :source_pane_unavailable}
     end
   end
 
@@ -828,12 +831,13 @@ defmodule MingaEditor.Handlers.BufferRegistry do
          buffer_pid: buffer
        })
        when is_binary(path) do
-    with true <- conversation_in_front?(state),
-         true <- local_file_buffer?(buffer),
-         {:ok, opened} <- focus_conversation_file(state, buffer) do
-      {:ok, opened}
+    if conversation_in_front?(state) and local_file_buffer?(buffer) do
+      case focus_conversation_file(state, buffer) do
+        {:ok, _opened} = result -> result
+        {:error, _reason} -> :not_from_conversation
+      end
     else
-      _not_a_source -> :not_from_conversation
+      :not_from_conversation
     end
   end
 

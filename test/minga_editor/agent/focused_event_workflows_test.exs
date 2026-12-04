@@ -501,7 +501,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     state = StatusEventWorkflow.context_usage(state, 85, 100)
 
     assert state.workspace.agent_ui.compaction.threshold == :warned
-    assert state.workspace.agent_ui.toast_queue == :queue.new()
+    refute state.workspace.agent_ui |> UIState.dismiss_toast() |> UIState.toast_visible?()
     refute EffectScheduler.active?(effect_scheduler, Compaction)
   end
 

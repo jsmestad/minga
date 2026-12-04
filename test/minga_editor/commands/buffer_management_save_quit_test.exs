@@ -12,6 +12,8 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
   alias Minga.Session.ControllableSwapBackend
   alias Minga.Session.Swap
   alias MingaAgent.ProjectView
+  alias MingaEditor.Agent.TaskWorkflow
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.Frontend.Protocol
   alias MingaEditor.State, as: EditorState
@@ -19,6 +21,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
   alias MingaEditor.State.QuitPrompt
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
 
@@ -70,16 +73,10 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     refute_received {:shutdown, 0}
   end
 
-  test "last Agent tab quit waits for a running file tree operation" do
+  test ":qa from a conversation waits for a running file tree operation" do
     ctx = start_editor("")
-    file_tab = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    state = put_inactive_agent_tab(ctx, "Agent")
-    agent_tab = state.shell_runtime.state.tab_bar.active_id
-
-    :sys.replace_state(ctx.editor, fn state ->
-      {:ok, tabs} = TabBar.remove(state.shell_runtime.state.tab_bar, file_tab)
-      install_tab_bar(state, tabs)
-    end)
+    open_conversation(ctx, "task-a")
+    chat = active_window_id(ctx)
 
     effect = %Minga.Test.EffectProbe{
       test_pid: self(),
@@ -91,11 +88,11 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert {:ok, _, :running} = MingaEditor.FileTree.Mutation.schedule(editor_state(ctx), effect)
     assert_receive {:effect_started, :file_tree_busy, worker, []}
 
-    quit = fn state -> BufferManagement.execute(state, :quit) end
+    quit = fn state -> BufferManagement.execute(state, :quit_all) end
 
     :sys.replace_state(ctx.editor, quit)
     assert notice_message(ctx) =~ "File tree operation in progress"
-    assert editor_state(ctx).shell_runtime.state.tab_bar.active_id == agent_tab
+    assert active_window_id(ctx) == chat
     refute_received {:shutdown, 0}
 
     send(worker, {:release_effect, :file_tree_busy})
@@ -315,23 +312,24 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     assert {:ok, _previous} = BufferProcess.set_option(first_buffer, :format_on_save, true)
     :ok = Buffer.insert_text(first_buffer, " edited")
-    first_tab_id = editor_state(ctx).shell_runtime.state.tab_bar.active_id
-    state = put_inactive_agent_tab(ctx, "Agent B")
-    agent_tab_id = state.shell_runtime.state.tab_bar.active_id
-    :sys.replace_state(ctx.editor, &MingaEditor.TabWorkflow.switch(&1, first_tab_id))
-    assert active_buffer(ctx) == first_buffer
+    source = active_window_id(ctx)
 
     send_ex_sync(ctx, "wq")
 
     assert_receive {:format_request, ref, _caller}
-    :sys.replace_state(ctx.editor, &MingaEditor.TabWorkflow.switch(&1, agent_tab_id))
+    open_conversation(ctx, "task-b")
+    chat = active_window_id(ctx)
     send(ctx.editor, {:lsp_format_timeout, ref})
     :sys.get_state(ctx.editor)
 
-    tb = editor_state(ctx).shell_runtime.state.tab_bar
     assert File.read!(first_path) == " editedfirst"
-    assert TabBar.has_tab?(tb, first_tab_id)
-    assert tb.active_id == agent_tab_id
+    state = editor_state(ctx)
+    assert state.workspace.windows.active == chat
+    assert Conversations.focused_id(state) == "task-b"
+
+    assert {:ok, %{content: {:buffer, ^first_buffer}}} =
+             Windows.fetch(state.workspace.windows, source)
+
     refute_received {:shutdown, 0}
   end
 
@@ -1162,12 +1160,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     test "Minga working asks even with nothing unsaved, and names the task" do
       ctx = start_editor("clean")
 
-      :sys.replace_state(ctx.editor, fn state ->
-        {tb, workspace} =
-          TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Fix the parser")
-
-        install_tab_bar(state, TabBar.set_workspace_agent_status(tb, workspace.id, :thinking))
-      end)
+      track_working_task(ctx)
 
       state = BufferManagement.execute(editor_state(ctx), :quit_all)
 
@@ -1190,12 +1183,7 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     test ":q! while Minga is working says its written changes stay for review" do
       ctx = start_editor("clean")
 
-      :sys.replace_state(ctx.editor, fn state ->
-        {tb, workspace} =
-          TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Fix the parser")
-
-        install_tab_bar(state, TabBar.set_workspace_agent_status(tb, workspace.id, :thinking))
-      end)
+      track_working_task(ctx)
 
       state = BufferManagement.execute(editor_state(ctx), :force_quit)
 
@@ -1224,14 +1212,15 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
       path = Path.join(root, "notes.md")
       File.write!(path, "one\ntwo\n")
       ctx = start_editor("one\ntwo\n", file_path: path)
-      state = open_agent_tab(ctx)
-      assert state.workspace.keymap_scope == :agent
+      source = active_buffer(ctx)
+      state = open_conversation(ctx, "task-a")
+      assert Conversations.focused_id(state) == "task-a"
       refute state.workspace.agent_ui.panel.input_focused
 
       send_keys_sync(ctx, ":qa<CR>")
 
       assert_received {:shutdown, 0}
-      assert buffer_content(ctx) == "one\ntwo\n"
+      assert Buffer.content(source) == "one\ntwo\n"
       assert File.read!(path) == "one\ntwo\n"
     end
   end
@@ -1292,37 +1281,20 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     end)
   end
 
-  defp put_inactive_agent_tab(ctx, label) do
+  defp track_working_task(ctx) do
+    session = start_supervised!({Minga.Test.StubServer, []})
+
     :sys.replace_state(ctx.editor, fn state ->
-      tb = state.shell_runtime.state.tab_bar
-      {tb, tab} = TabBar.insert(tb, :agent, label)
-
-      context =
-        TabContext.new_agent(
-          state.frontend.terminal_viewport,
-          state.workspace.file_tree.project_root
-        )
-
-      tb = tb |> TabBar.update_context(tab.id, context) |> TabBar.switch_to(tab.id)
-      install_tab_bar(state, tb)
+      state
+      |> TaskWorkflow.follow(session, session_id: "parser-task", title: "Fix the parser")
+      |> TaskWorkflow.observe(session, {:status_changed, :thinking})
     end)
   end
 
-  # Inserts an agent tab behind the active file tab, then switches to it
-  # through the tab workflow so its context is restored like a user switch.
-  defp open_agent_tab(ctx) do
+  defp open_conversation(ctx, id) do
     :sys.replace_state(ctx.editor, fn state ->
-      {tb, tab} = TabBar.insert(state.shell_runtime.state.tab_bar, :agent, "Agent")
-
-      context =
-        TabContext.new_agent(
-          state.frontend.terminal_viewport,
-          state.workspace.file_tree.project_root
-        )
-
-      state
-      |> install_tab_bar(TabBar.update_context(tb, tab.id, context))
-      |> MingaEditor.TabWorkflow.switch(tab.id)
+      entry = Conversation.new(id, UIState.new(), state.workspace.file_tree.project_root)
+      state |> Conversations.open(entry) |> Conversations.open_in_split(id)
     end)
   end
 

@@ -63,10 +63,7 @@ defmodule MingaEditor.OpenInFocusedWindowTest do
     {shown, Path.basename(Minga.Buffer.file_path(editor_state(editor).workspace.buffers.active))}
   end
 
-  defp file_tabs(editor) do
-    tab_bar = editor_state(editor).shell_runtime.state.tab_bar
-    TabBar.filter_by_kind(tab_bar, :file)
-  end
+  defp tab_count(editor), do: TabBar.count(editor_state(editor).shell_runtime.state.tab_bar)
 
   defp pick(editor, name) do
     index =
@@ -85,7 +82,7 @@ defmodule MingaEditor.OpenInFocusedWindowTest do
 
     send_keys_sync(editor, ":e #{path(ctx, "c")}<CR>")
     assert layout(editor) == {["c.ex", "a.ex"], "c.ex"}
-    assert [_editor] = file_tabs(editor)
+    assert tab_count(editor) == 1
   end
 
   test ":e of a file already open but not shown brings it into the focused window", ctx do
@@ -110,7 +107,7 @@ defmodule MingaEditor.OpenInFocusedWindowTest do
     pick(editor, "c.ex")
 
     assert layout(editor) == {["c.ex", "a.ex"], "c.ex"}
-    assert [_editor] = file_tabs(editor)
+    assert tab_count(editor) == 1
   end
 
   test "a pin opens in the focused window and keeps the split", ctx do
@@ -149,7 +146,7 @@ defmodule MingaEditor.OpenInFocusedWindowTest do
     end)
 
     assert layout(editor) == {["c.ex", "a.ex"], "c.ex"}
-    assert [_editor] = file_tabs(editor)
+    assert tab_count(editor) == 1
   end
 
   test "an LSP jump to another file opens it in the focused window and keeps the split", ctx do

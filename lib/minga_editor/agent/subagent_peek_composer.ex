@@ -28,21 +28,22 @@ defmodule MingaEditor.Agent.SubagentPeekComposer do
 
   @doc "Returns the currently focused child identity only while the matching pane stays active."
   @spec focused(State.t()) :: target() | nil
-  def focused(state) do
-    case state.agent_connection.peek_composer.focused do
-      {window_id, identity} = target ->
-        case Windows.active_struct(state.workspace.windows) do
-          %Window{id: ^window_id, content: {:subagent_peek, {parent, ^identity}}} ->
-            if parent_conversation?(state.workspace.windows, parent, identity), do: target
+  def focused(
+        %State{agent_connection: %{peek_composer: %{focused: {window_id, identity} = target}}} =
+          state
+      ) do
+    windows = state.workspace.windows
 
-          _other ->
-            nil
-        end
+    case Windows.active_struct(windows) do
+      %Window{id: ^window_id, content: {:subagent_peek, {parent, ^identity}}} ->
+        if parent_conversation?(windows, parent, identity), do: target
 
-      nil ->
+      _other ->
         nil
     end
   end
+
+  def focused(%State{}), do: nil
 
   @doc "Focuses the composer for the exact displayed child."
   @spec focus(State.t(), target()) :: State.t()

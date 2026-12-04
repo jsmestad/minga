@@ -506,12 +506,15 @@ defmodule MingaAgent.Session do
   @typedoc "Deprecated: use `MingaAgent.SessionMetadata.t()` directly."
   @type metadata :: SessionMetadata.t()
 
+  @typedoc "The exact active turn identified by its saved conversation and request."
+  @type stop_target :: {record_id :: String.t(), request_id :: String.t()}
+
   @typedoc "Snapshot of session state needed by the editor for rendering."
   @type editor_snapshot :: %{
           optional(:conversation_title) => String.t() | nil,
           status: status(),
           display_status: TurnExecution.display_status(),
-          stop_target: {String.t(), String.t()} | nil,
+          stop_target: stop_target() | nil,
           continue_target: {String.t(), String.t()} | nil,
           pending_approval: PublicApproval.t() | nil,
           pending_question: {QuestionTarget.t(), Question.t()} | nil,
@@ -4861,7 +4864,7 @@ defmodule MingaAgent.Session do
 
   defp finish_continue(state, _proposed_execution, _result), do: state
 
-  @spec active_turn_target(state()) :: {String.t(), String.t()} | nil
+  @spec active_turn_target(state()) :: stop_target() | nil
   defp active_turn_target(%{provider: provider}) when ProviderLifecycle.is_detached(provider),
     do: nil
 
@@ -7663,22 +7666,29 @@ defmodule MingaAgent.Session do
       {:ok, lifecycle, monitor} ->
         state = %{state | subscriber_lifecycle: lifecycle}
 
-        if SubscriberLifecycle.driver(lifecycle) == nil do
-          case SubscriberLifecycle.prepare_subscribe(lifecycle, endpoint, :driver) do
-            {:monitor, preparation} ->
-              install_subscriber(state, endpoint, preparation, :remote, monitor)
-
-            {:already_attached, _lifecycle} ->
-              Process.demonitor(monitor, [:flush])
-              {:reply, {:error, :stale_attachment}, state}
-          end
-        else
-          Process.demonitor(monitor, [:flush])
-          {:reply, {:error, :not_driver}, state}
-        end
+        commit_reserved_subscriber(state, endpoint, monitor)
 
       _retired_or_wrong ->
         {:reply, {:error, :stale_attachment}, state}
+    end
+  end
+
+  @spec commit_reserved_subscriber(state(), pid(), reference()) ::
+          {:reply, {:ok, broker_attachment()} | {:error, :not_driver | :stale_attachment},
+           state()}
+  defp commit_reserved_subscriber(state, endpoint, monitor) do
+    if SubscriberLifecycle.driver(state.subscriber_lifecycle) == nil do
+      case SubscriberLifecycle.prepare_subscribe(state.subscriber_lifecycle, endpoint, :driver) do
+        {:monitor, preparation} ->
+          install_subscriber(state, endpoint, preparation, :remote, monitor)
+
+        {:already_attached, _lifecycle} ->
+          Process.demonitor(monitor, [:flush])
+          {:reply, {:error, :stale_attachment}, state}
+      end
+    else
+      Process.demonitor(monitor, [:flush])
+      {:reply, {:error, :not_driver}, state}
     end
   end
 

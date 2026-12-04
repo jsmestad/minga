@@ -9,6 +9,7 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
   alias Minga.Project.FileTree
   alias Minga.Session.BufferEntry
   alias Minga.Session.Snapshot
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.SessionRestore
@@ -18,11 +19,11 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.ExtensionSurfaces
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.StatusBar.Data
-  alias MingaEditor.TabWorkflow
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
@@ -278,7 +279,7 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
            }
   end
 
-  test "closing a file retains identities owned only by a surviving Agent snapshot",
+  test "closing an unrelated file leaves source names disambiguated after jumping from a conversation",
        %{tmp_dir: root} do
     api_path = write_file(root, "apps/api/config/config.exs")
     web_path = write_file(root, "apps/web/config/config.exs")
@@ -287,31 +288,21 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
     api = start_buffer(state, file_path: api_path)
     web = start_buffer(state, file_path: web_path)
     other = start_buffer(state, file_path: other_path)
-    state = BufferRegistry.add_buffer(state, api)
-    editor_tab = Runtime.active_tab(state.shell_runtime)
-
-    {tabs, agent_tab} =
-      TabWorkflow.insert_agent(
-        Runtime.traditional_tab_bar(state.shell_runtime),
-        "Agent",
-        state.frontend.terminal_viewport,
-        root
-      )
+    id = "file-identity-conversation"
 
     state =
       state
-      |> MingaEditor.WorkspaceWorkflow.install_tab_bar(tabs)
-      |> TabWorkflow.switch(agent_tab.id)
-      |> BufferRegistry.register_buffer_background(web, web_path)
-      |> TabWorkflow.switch(editor_tab.id)
-      |> BufferRegistry.add_buffer(other)
       |> BufferRegistry.add_buffer(api)
+      |> BufferRegistry.retain_open_file(web)
+      |> BufferRegistry.retain_open_file(other)
+      |> Conversations.open(Conversation.new(id, UIState.new(), root))
+      |> Conversations.open_in_split(id)
 
-    refute web in BufferRegistry.buffer_inventory(state)
+    assert Conversations.focused_id(state) == id
 
     assert {:ok, closed} = BufferRegistry.close_if_clean(state, other)
     refute other in BufferRegistry.buffer_inventory(closed)
-    refute web in BufferRegistry.buffer_inventory(closed)
+    assert {:ok, closed} = BufferRegistry.open_from_conversation(closed, api)
 
     intent = Intent.from_editor_state(closed)
 
@@ -320,8 +311,9 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
            }
 
     assert file_segment(intent, closed).text == "config.exs  api/config"
-    restored = TabWorkflow.switch(closed, agent_tab.id)
-    assert web in restored.workspace.buffers.list
+
+    assert {_, %Window{content: {:agent_chat, ^id}}} =
+             Windows.find_conversation(closed.workspace.windows, id)
   end
 
   test "save-as and rename update basename membership, including after a monitored peer dies",

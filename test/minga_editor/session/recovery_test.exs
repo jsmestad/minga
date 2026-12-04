@@ -3,7 +3,6 @@ defmodule MingaEditor.Session.RecoveryTest do
 
   use ExUnit.Case, async: true
 
-  alias MingaEditor.Session.State, as: SessionState
   alias Minga.Session
   alias Minga.Session.ReviewIndex
   alias Minga.Session.Snapshot
@@ -48,6 +47,7 @@ defmodule MingaEditor.Session.RecoveryTest do
                 {:resume,
                  %{
                    snapshot: saved,
+                   conversations: %{},
                    recovered: [],
                    held_back: [],
                    waiting_elsewhere: 0,
@@ -71,6 +71,7 @@ defmodule MingaEditor.Session.RecoveryTest do
 
     resume = %{
       snapshot: snapshot(false),
+      conversations: %{},
       recovered: [],
       held_back: [],
       waiting_elsewhere: 0,
@@ -117,6 +118,7 @@ defmodule MingaEditor.Session.RecoveryTest do
 
     resume = %{
       snapshot: nil,
+      conversations: %{},
       recovered: [],
       held_back: [],
       waiting_elsewhere: 0,

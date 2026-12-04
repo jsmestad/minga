@@ -1,5 +1,5 @@
 defmodule MingaEditor.Agent.DraftWorkflow do
-  @moduledoc "Saves and restores draft presentation against its original workspace and record."
+  @moduledoc "Saves and restores draft presentation against its original conversation."
 
   alias Minga.Buffer
   alias MingaAgent.DraftAttachment
@@ -53,7 +53,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
         } = state
       )
       when is_pid(session) and is_pid(buffer) do
-    with owner when not is_nil(owner) <- front_owner(state),
+    with owner when is_binary(owner) <- front_owner(state),
          ^session <- Conversations.session(state),
          true <- node(session) == node() or Map.get(connection, :remote_composer_drafts?, false) do
       ref = make_ref()
@@ -93,7 +93,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   def driver_reattached(%State{} = state, _session), do: bind(state)
 
-  @spec resume_remote_draft(UIState.t(), State.t(), String.t() | non_neg_integer(), pid()) ::
+  @spec resume_remote_draft(UIState.t(), State.t(), Conversation.id(), pid()) ::
           {term(), UIState.t()}
   defp resume_remote_draft(
          %UIState{
@@ -168,7 +168,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   defp resume_remote_draft(ui, _state, _owner, _session), do: {:unchanged, ui}
 
-  @spec arm_remote_writer(UIState.t(), non_neg_integer(), pid()) :: UIState.t()
+  @spec arm_remote_writer(UIState.t(), Conversation.id(), pid()) :: UIState.t()
   defp arm_remote_writer(%UIState{draft_save: %DraftSave{} = save} = ui, owner, replacement) do
     ui |> UIState.project_draft_save(DraftSave.rebind_writer(save, replacement)) |> arm(owner)
   end
@@ -176,7 +176,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec load_remote_draft(
           UIState.t(),
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           pid(),
           DraftSave.marker()
@@ -204,7 +204,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec request(
           State.t(),
           DraftSave.target(),
-          {non_neg_integer(), reference()},
+          {Conversation.id(), reference()},
           Session.remote_composer_operation()
         ) ::
           :ok | {:error, term()}
@@ -358,7 +358,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
       )
       when node(previous) == node(session) do
     with ^session <- MingaEditor.State.Conversations.session(state),
-         owner when not is_nil(owner) <- front_owner(state),
+         owner when is_binary(owner) <- front_owner(state),
          target = {session, incoming},
          ref = make_ref(),
          :ok <- request(state, target, {owner, ref}, {:reconcile_submission, revision, id}) do
@@ -404,7 +404,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   end
 
   @doc "Reloads a recalled draft only in the selected original session."
-  @spec recover_recall_conflict(State.t(), pid() | nil, String.t() | integer()) :: State.t()
+  @spec recover_recall_conflict(State.t(), pid() | nil, Conversation.id()) :: State.t()
   def recover_recall_conflict(
         %State{
           workspace: %{
@@ -420,7 +420,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
         id
       ) do
     with true <- PromptBuffer.input_empty?(ui),
-         owner when not is_nil(owner) <- front_owner(state),
+         owner when is_binary(owner) <- front_owner(state),
          ^session <- MingaEditor.State.Conversations.session(state) do
       ref = make_ref()
       pending = DraftSave.reload_recall(save, ref, Buffer.inspection_marker(buffer))
@@ -443,7 +443,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
         buffer
       ) do
     case front_owner(state) do
-      owner when not is_nil(owner) ->
+      owner when is_binary(owner) ->
         Workflow.install_agent_ui(state, arm(ui, owner))
 
       nil ->
@@ -464,7 +464,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @doc "Commits a captured snapshot only to the explicitly chosen, still-bound composer."
   @spec attach_text(
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           DraftAttachment.text_snapshot()
         ) ::
@@ -476,7 +476,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @doc "Removes only the identified captured revision from the still-bound composer."
   @spec remove_attachment(
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           DraftAttachment.identity()
         ) ::
@@ -488,7 +488,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec commit_attachment_removal(
           State.t(),
           UIState.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           DraftAttachment.identity()
         ) ::
@@ -525,7 +525,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec capture_text(
           State.t(),
           UIState.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           DraftAttachment.text_snapshot()
         ) ::
@@ -596,7 +596,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
          true <- expected in [:current, target],
          true <- supports_saved_queue?(state.workspace.agent_ui, session),
          ^session <- MingaEditor.State.Conversations.session(state),
-         owner when not is_nil(owner) <- front_owner(state) do
+         owner when is_binary(owner) <- front_owner(state) do
       destination = {session, record}
       update = &capture_pressed_queue(&1, state, owner, destination, target, kind, content, press)
       {:saved, update_origin(state, owner, update)}
@@ -608,7 +608,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec capture_pressed_queue(
           UIState.t(),
           State.t(),
-          String.t() | non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           Session.queue_target(),
           TurnExecution.prompt_kind(),
@@ -639,11 +639,11 @@ defmodule MingaEditor.Agent.DraftWorkflow do
       do: save |> DraftSave.not_in_flight(PromptBuffer.input_text(ui)) |> String.starts_with?(raw)
 
   @doc "Returns the retained conversation owning the currently projected composer."
-  @spec front_owner(State.t()) :: String.t() | nil
+  @spec front_owner(State.t()) :: Conversation.id() | nil
   def front_owner(%State{last_conversation: id}), do: id
 
   @doc "Runs the next waiting press after a released send was delivered."
-  @spec release_next(State.t(), non_neg_integer()) :: State.t()
+  @spec release_next(State.t(), Conversation.id()) :: State.t()
   def release_next(state, owner) do
     update_origin(state, owner, fn
       %UIState{draft_save: %DraftSave{target: target}} = ui ->
@@ -655,7 +655,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   end
 
   @doc "Drops the presses waiting behind a send that did not go; their text stays in the composer."
-  @spec drop_held(State.t(), non_neg_integer()) :: State.t()
+  @spec drop_held(State.t(), Conversation.id()) :: State.t()
   def drop_held(state, owner) do
     update_origin(state, owner, fn
       %UIState{draft_save: %DraftSave{} = save} = ui ->
@@ -714,7 +714,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   A send that went removes only the text it took: what was typed after the press stays, and if the user edited the pressed text itself the whole composer stays and one line says so. The next press waiting behind it then runs. A send that did not go keeps the composer as it is, and the presses behind it stop waiting; the caller says why.
   """
-  @spec send_answered(State.t(), non_neg_integer(), reference(), String.t(), send_answer()) ::
+  @spec send_answered(State.t(), Conversation.id(), reference(), String.t(), send_answer()) ::
           State.t()
   def send_answered(state, owner, ref, raw, answer) do
     update_origin(state, owner, fn ui ->
@@ -734,7 +734,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   defp end_send(%UIState{draft_save: nil} = ui, _ref), do: {:ok, ui}
 
-  @spec apply_send_answer(UIState.t(), State.t(), non_neg_integer(), String.t(), send_answer()) ::
+  @spec apply_send_answer(UIState.t(), State.t(), Conversation.id(), String.t(), send_answer()) ::
           {term(), UIState.t()}
   defp apply_send_answer(
          %UIState{draft_save: %DraftSave{} = save} = ui,
@@ -795,7 +795,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   defp toast_sent(ui, nil), do: ui
   defp toast_sent(ui, toast), do: UIState.push_toast(ui, toast, :info)
 
-  @spec release_after_send(UIState.t(), term(), State.t(), non_neg_integer()) ::
+  @spec release_after_send(UIState.t(), term(), State.t(), Conversation.id()) ::
           {term(), UIState.t()}
   defp release_after_send(
          %UIState{draft_save: %DraftSave{target: target}} = ui,
@@ -931,7 +931,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   @unread_mentions "Could not read the files the message names."
 
-  @spec read_mentions(State.t(), non_neg_integer(), reference(), String.t(), UIState.t()) :: :ok
+  @spec read_mentions(State.t(), Conversation.id(), reference(), String.t(), UIState.t()) :: :ok
   defp read_mentions(state, owner, ref, text, ui),
     do: read_mentions_off_editor(state, text, ui, &{:composer_mentions_resolved, owner, ref, &1})
 
@@ -988,7 +988,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   """
   @spec mentions_resolved(
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           reference(),
           {:ok, TurnExecution.content()} | {:error, String.t()}
         ) :: State.t()
@@ -999,7 +999,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec install_mentions(
           UIState.t(),
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           reference(),
           {:ok, TurnExecution.content()} | {:error, String.t()}
         ) :: {term(), UIState.t()}
@@ -1055,7 +1055,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec capture_queue(
           UIState.t(),
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           Session.queue_target(),
           TurnExecution.prompt_kind(),
@@ -1096,7 +1096,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec capture_queue(
           UIState.t(),
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           Session.queue_target(),
           TurnExecution.prompt_kind(),
@@ -1159,7 +1159,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec release_held_press(
           {term(), UIState.t()},
           State.t(),
-          non_neg_integer(),
+          Conversation.id(),
           DraftSave.target()
         ) :: {term(), UIState.t()}
   defp release_held_press(
@@ -1262,7 +1262,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec request_queue_receipt(
           UIState.t(),
           State.t(),
-          String.t() | non_neg_integer(),
+          Conversation.id(),
           DraftSave.target(),
           pid()
         ) ::
@@ -1381,7 +1381,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   @typep recall_scope :: :all | {:one, Session.QueuedInputSummary.identity()}
 
-  @spec capture_recall(UIState.t(), non_neg_integer(), reference(), recall_scope()) ::
+  @spec capture_recall(UIState.t(), Conversation.id(), reference(), recall_scope()) ::
           {term(), UIState.t()}
   defp capture_recall(
          %UIState{
@@ -1441,13 +1441,13 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   defp recall_not_ready(ui, {:one, _identity}),
     do: {{:queue_recall_refused, :recall_not_ready}, ui}
 
-  @doc "Commits the newest prompt snapshot for the workspace that armed the timer."
-  @spec due(State.t(), non_neg_integer(), reference()) :: State.t()
+  @doc "Commits the newest prompt snapshot for the conversation that armed the timer."
+  @spec due(State.t(), Conversation.id(), reference()) :: State.t()
   def due(state, owner, token),
     do: update_origin(state, owner, &save_due(state, &1, owner, token))
 
-  @doc "Installs only a result for the original workspace, record and outstanding request."
-  @spec handle_result(State.t(), pid(), String.t(), non_neg_integer(), reference(), result()) ::
+  @doc "Installs only a result for the original conversation, attached record and request."
+  @spec handle_result(State.t(), pid(), String.t(), Conversation.id(), reference(), result()) ::
           State.t()
   def handle_result(state, session, id, owner, ref, :ok) do
     update_origin(state, owner, fn
@@ -1500,7 +1500,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
           UIState.t(),
           State.t(),
           DraftSave.target(),
-          non_neg_integer(),
+          Conversation.id(),
           term(),
           result()
         ) :: UIState.t()
@@ -1526,7 +1526,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   defp acknowledge_accepted_queue(ui, _state, _target, _owner, _outcome, _result), do: ui
 
-  @spec retry_retirement(UIState.t(), State.t(), non_neg_integer()) :: UIState.t()
+  @spec retry_retirement(UIState.t(), State.t(), Conversation.id()) :: UIState.t()
   defp retry_retirement(
          %UIState{
            draft_save: %DraftSave{target: {previous, record}, retirement: {_, receipt}} = save,
@@ -1546,7 +1546,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   defp retry_retirement(ui, _state, _owner), do: ui
 
-  @spec arm(UIState.t(), non_neg_integer()) :: UIState.t()
+  @spec arm(UIState.t(), Conversation.id()) :: UIState.t()
   defp arm(%UIState{draft_save: %DraftSave{} = save} = ui, owner) do
     token = make_ref()
 
@@ -1560,7 +1560,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
     end
   end
 
-  @spec save_due(State.t(), UIState.t(), non_neg_integer(), reference()) :: {term(), UIState.t()}
+  @spec save_due(State.t(), UIState.t(), Conversation.id(), reference()) :: {term(), UIState.t()}
   defp save_due(
          state,
          %UIState{draft_save: %DraftSave{buffer: buffer} = save, panel: %{prompt_buffer: buffer}} =
@@ -1576,7 +1576,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   defp save_due(_state, ui, _owner, _token), do: {:unchanged, ui}
 
-  @spec persist(State.t(), UIState.t(), DraftSave.t(), non_neg_integer()) :: {term(), UIState.t()}
+  @spec persist(State.t(), UIState.t(), DraftSave.t(), Conversation.id()) :: {term(), UIState.t()}
   defp persist(state, ui, %DraftSave{target: target, buffer: buffer} = save, owner) do
     ref = make_ref()
     marker = Buffer.inspection_marker(buffer)
@@ -1682,7 +1682,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
         content
       )
       when node(session) != node() do
-    with owner when not is_nil(owner) <- front_owner(state),
+    with owner when is_binary(owner) <- front_owner(state),
          ^session <- MingaEditor.State.Conversations.session(state),
          ref = make_ref(),
          id = Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false),
@@ -1699,7 +1699,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
 
   def submit_remote(state, _target, _shown, _content), do: report(state, :submission_refused)
 
-  @spec apply_result(UIState.t(), DraftSave.t(), non_neg_integer(), reference(), result()) ::
+  @spec apply_result(UIState.t(), DraftSave.t(), Conversation.id(), reference(), result()) ::
           {term(), UIState.t()}
   defp apply_result(
          ui,
@@ -2006,7 +2006,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
   @spec settle_submission(
           UIState.t(),
           DraftSave.t(),
-          non_neg_integer(),
+          Conversation.id(),
           reference(),
           DraftSave.revision(),
           non_neg_integer(),
@@ -2126,7 +2126,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
           DraftSave.t(),
           DraftSave.t(),
           TurnExecution.prompt_kind(),
-          non_neg_integer()
+          Conversation.id()
         ) :: {term(), UIState.t()}
   defp keep_typed_after_press(ui, %DraftSave{queued_raw: raw}, updated, kind, owner)
        when is_binary(raw) do
@@ -2148,8 +2148,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
     end
   end
 
-  @spec update_origin(State.t(), String.t() | non_neg_integer(), (UIState.t() ->
-                                                                    {term(), UIState.t()})) ::
+  @spec update_origin(State.t(), Conversation.id(), (UIState.t() -> {term(), UIState.t()})) ::
           State.t()
   defp update_origin(state, owner, update) when is_binary(owner) do
     case Conversations.fetch(state, owner) do

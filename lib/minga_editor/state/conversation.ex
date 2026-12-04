@@ -2,6 +2,7 @@ defmodule MingaEditor.State.Conversation do
   @moduledoc "Editor presentation and attachment for one SessionManager identity."
 
   alias MingaAgent.EventLog.EventRecord
+  alias MingaAgent.WorkingFolder
   alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Conversation.RemoteSession
 
@@ -14,6 +15,7 @@ defmodule MingaEditor.State.Conversation do
           remote_driver: MingaEditor.Remote.SessionClient.Attachment.t() | nil,
           ui: UIState.t(),
           project_root: String.t() | nil,
+          launch_folder: WorkingFolder.launch_selection(),
           pending_catchup_events: [EventRecord.t()]
         }
 
@@ -26,12 +28,18 @@ defmodule MingaEditor.State.Conversation do
     :remote_driver,
     :project_root,
     status: :idle,
+    launch_folder: {{:unavailable, :not_recorded}, nil},
     pending_catchup_events: []
   ]
 
   @spec new(id(), UIState.t(), String.t() | nil) :: t()
   def new(id, %UIState{} = ui, project_root \\ nil) when is_binary(id),
     do: %__MODULE__{id: id, ui: ui, project_root: project_root}
+
+  @doc "Retains the folder selection for a local launch, including a retry."
+  @spec pin_launch_folder(t(), WorkingFolder.launch_selection()) :: t()
+  def pin_launch_folder(%__MODULE__{} = conversation, selection),
+    do: %{conversation | launch_folder: selection}
 
   @spec in_project(t(), String.t() | nil) :: t()
   def in_project(%__MODULE__{} = conversation, root), do: %{conversation | project_root: root}

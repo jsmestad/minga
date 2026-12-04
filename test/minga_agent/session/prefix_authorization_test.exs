@@ -2350,6 +2350,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       workspace: %MingaEditor.Session.State{windows: windows, agent_ui: ui}
     }
     |> Conversations.open(Conversation.new(id, ui) |> Conversation.attach(session))
+    |> Conversations.open_in_split(id)
   end
 
   defp record_path(context, record),

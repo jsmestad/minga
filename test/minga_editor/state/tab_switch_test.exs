@@ -110,79 +110,6 @@ defmodule MingaEditor.State.TabSwitchTest do
     {state, buf1, buf2}
   end
 
-  # Builds a state with a file tab and an agent tab.
-  # File tab (tab 1) is active.
-  @spec state_with_file_and_agent_tabs() ::
-          {EditorState.t(), Tab.id(), Tab.id(), pid()}
-  defp state_with_file_and_agent_tabs do
-    {:ok, file_buf} = BufferProcess.start_link(content: "file content")
-
-    win_id = 1
-    file_window = Window.new(win_id, file_buf, 24, 80)
-
-    state = %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      workspace: %SessionState{
-        editing: VimState.new(),
-        keymap_scope: :editor,
-        buffers: %Buffers{active: file_buf, list: [file_buf], active_index: 0},
-        windows: %Windows{
-          tree: WindowTree.new(win_id),
-          map: %{win_id => file_window},
-          active: win_id,
-          next_id: win_id + 1
-        }
-      }
-    }
-
-    # Set up tab bar: file tab 1 active, agent tab 2
-    file_tab = Tab.new_file(1, "app.ex")
-    tb = TabBar.new(file_tab)
-    file_context = Context.snapshot(state.workspace)
-    tb = TabBar.update_context(tb, 1, file_context)
-
-    {tb, agent_tab} = TabBar.add(tb, :agent, "Agent")
-
-    # Build agent tab context with :agent keymap_scope and agent_chat window
-    agent_window =
-      Window.new_agent_chat(win_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
-
-    agent_ws = %SessionState{
-      editing: VimState.new(),
-      keymap_scope: :agent,
-      buffers: %Buffers{active: nil, list: [], active_index: 0},
-      windows: %Windows{
-        tree: WindowTree.new(win_id),
-        map: %{win_id => agent_window},
-        active: win_id,
-        next_id: win_id + 1
-      }
-    }
-
-    agent_context = Map.from_struct(agent_ws)
-    tb = TabBar.update_context(tb, agent_tab.id, agent_context)
-
-    # Switch back to tab 1 (file tab active)
-    tb = TabBar.switch_to(tb, 1)
-
-    state =
-      then(state, fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tb
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
-
-    {state, file_tab.id, agent_tab.id, file_buf}
-  end
-
   @spec track_tab_operations(EditorState.t(), Tab.id()) ::
           {EditorState.t(), Operation.t(), Operation.t()}
   defp track_tab_operations(state, tab_id) do
@@ -284,22 +211,22 @@ defmodule MingaEditor.State.TabSwitchTest do
     test "switching from nil-active inserted tab activates through root transition" do
       state = base_state()
 
-      agent_window =
-        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      {:ok, opened} = BufferProcess.start_link(content: "first file")
+      window = Window.new(1, opened, 24, 80)
 
-      agent_context = %{
-        keymap_scope: :agent,
-        buffers: %Buffers{},
+      context = %{
+        keymap_scope: :editor,
+        buffers: %Buffers{active: opened, list: [opened], active_index: 0},
         windows: %Windows{
           tree: WindowTree.new(1),
-          map: %{1 => agent_window},
+          map: %{1 => window},
           active: 1,
           next_id: 2
         }
       }
 
-      {tab_bar, tab} = TabBar.new_empty() |> TabBar.insert(:agent, "Agent")
-      tab_bar = TabBar.update_context(tab_bar, tab.id, agent_context)
+      {tab_bar, tab} = TabBar.new_empty() |> TabBar.insert(:file, "first.txt")
+      tab_bar = TabBar.update_context(tab_bar, tab.id, context)
 
       state =
         then(state, fn root ->
@@ -321,15 +248,12 @@ defmodule MingaEditor.State.TabSwitchTest do
 
       {switched, result} = EditorState.switch_tab(state, tab.id)
 
-      assert {:switched, %Tab{id: id}} = result
+      assert {:switched, %Tab{id: id, kind: :file}} = result
       assert id == tab.id
       assert switched.shell_runtime.state.tab_bar.active_id == tab.id
-      assert switched.workspace.keymap_scope == :agent
-      assert switched.workspace.buffers.active == nil
-
-      assert MingaEditor.Window.Content.agent_chat?(
-               switched.workspace.windows.map[switched.workspace.windows.active].content
-             )
+      assert switched.workspace.keymap_scope == :editor
+      assert switched.workspace.buffers.active == opened
+      assert Windows.active_struct(switched.workspace.windows).content == {:buffer, opened}
     end
 
     test "nil outgoing tab does not retire nil-scoped operations" do
@@ -352,10 +276,7 @@ defmodule MingaEditor.State.TabSwitchTest do
           lsp: LSPState.track_operation_request(state.lsp, ref, :references, operation.id, nil)
       }
 
-      {tab_bar, tab} = TabBar.new_empty() |> TabBar.insert(:agent, "Agent")
-
-      tab_bar =
-        TabBar.update_context(tab_bar, tab.id, %{keymap_scope: :agent, buffers: %Buffers{}})
+      {tab_bar, tab} = TabBar.insert(TabBar.new_empty(), :file, "first.txt")
 
       state =
         then(state, fn root ->
@@ -477,50 +398,6 @@ defmodule MingaEditor.State.TabSwitchTest do
       end
     end
 
-    test "file-to-agent sets keymap_scope to :agent" do
-      {state, file_tab_id, agent_tab_id, _file_buf} =
-        state_with_file_and_agent_tabs()
-
-      # Confirm starting state: file tab active with :editor scope
-      assert state.workspace.keymap_scope == :editor
-
-      # Switch to agent tab
-      {new_state, _effects} = EditorState.switch_tab(state, agent_tab_id)
-
-      # The restored workspace should have :agent scope (from the agent tab's context)
-      assert new_state.workspace.keymap_scope == :agent
-
-      # The tab bar should show the agent tab as active
-      tb = new_state.shell_runtime.state.tab_bar
-      assert tb.active_id == agent_tab_id
-      active_tab = TabBar.active(tb)
-      assert active_tab.kind == :agent
-
-      # The file tab's context should be snapshotted
-      file_tab = TabBar.get(tb, file_tab_id)
-      assert file_tab.context.keymap_scope == :editor
-    end
-
-    test "agent-to-file sets keymap_scope to :editor" do
-      {state, file_tab_id, agent_tab_id, _file_buf} =
-        state_with_file_and_agent_tabs()
-
-      # First switch to agent tab to set up the agent-active state
-      {state, _effects} = EditorState.switch_tab(state, agent_tab_id)
-      assert state.workspace.keymap_scope == :agent
-
-      # Now switch back to file tab
-      {new_state, _effects} = EditorState.switch_tab(state, file_tab_id)
-
-      # Should restore :editor scope
-      assert new_state.workspace.keymap_scope == :editor
-
-      # The agent tab's context should be preserved
-      tb = new_state.shell_runtime.state.tab_bar
-      agent_tab = TabBar.get(tb, agent_tab_id)
-      assert agent_tab.context.keymap_scope == :agent
-    end
-
     test "round-trip invariant: switch away and back restores equivalent state" do
       {state, _buf1, buf2} = state_with_two_file_tabs()
       tb = state.shell_runtime.state.tab_bar
@@ -547,15 +424,6 @@ defmodule MingaEditor.State.TabSwitchTest do
 
       assert state_after_roundtrip.workspace.keymap_scope == original_scope
       assert state_after_roundtrip.workspace.editing.mode == original_editing.mode
-    end
-
-    test "returns the selected tab as a focused result" do
-      {state, _file_tab_id, agent_tab_id, _file_buf} =
-        state_with_file_and_agent_tabs()
-
-      {_new_state, result} = EditorState.switch_tab(state, agent_tab_id)
-
-      assert {:switched, %Tab{id: ^agent_tab_id, kind: :agent}} = result
     end
 
     test "invalidates layout after switch" do

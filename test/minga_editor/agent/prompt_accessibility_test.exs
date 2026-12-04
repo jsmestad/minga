@@ -9,19 +9,18 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Agent.View.PromptRenderWindow
   alias MingaEditor.Agent.ViewContext
+  alias MingaEditor.Commands.Agent
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Input.AgentPanel
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Renderer.TextPresentations
-  alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.State.Buffers
+  alias MingaEditor.Shell.Traditional.Workflow
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Render
-  alias MingaEditor.State.Windows
   alias MingaEditor.UI.Theme
   alias MingaEditor.VimState
-  alias MingaEditor.Window
 
   test "the real encoded two-row natural draft names an enabled source-backed Agent prompt" do
     text = String.duplicate("ordinary text ", 16) <> "x"
@@ -29,13 +28,13 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
     ui = prompt(text)
     Buffer.move_to(ui.panel.prompt_buffer, {0, byte_size(text)})
     {model, lease} = present(ui, 120, 1_001)
-    assert length(model.rows) == 2
+    assert [_, last_row] = model.rows
     metadata = encoded_accessibility(model)
     assert metadata.label == "Agent prompt"
     assert metadata.generation == lease.presentation_id
     assert metadata.generation == model.text_presentation_id
     assert metadata.generation > 0
-    assert metadata.cursor == {1, String.length(Enum.at(model.rows, 1).text)}
+    assert metadata.cursor == {1, String.length(last_row.text)}
     {:windowed, entries} = lease.rows
     {row, utf16} = metadata.cursor
     assert VisualRow.source_position(elem(entries, row), utf16) == {:ok, {0, byte_size(text)}}
@@ -134,21 +133,16 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
     state = TestHelpers.base_state(content: "ordinary editor buffer")
     editor = state.workspace.buffers.active
     ui = prompt("draft")
+    conversation_id = "prompt-accessibility"
 
-    windows =
-      Windows.set_map(state.workspace.windows, %{
-        1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
-      })
+    state =
+      state
+      |> Conversations.open(Conversation.new(conversation_id, ui))
+      |> Conversations.open_in_split(conversation_id)
+      |> Agent.scope_focus_input()
 
-    workspace =
-      state.workspace
-      |> SessionState.set_windows(windows)
-      |> SessionState.set_buffers(Buffers.set_active_override(state.workspace.buffers, nil))
-      |> SessionState.set_agent_ui(ui)
-      |> SessionState.set_keymap_scope(:agent)
-      |> SessionState.transition_mode(:insert)
-
-    state = %{state | workspace: workspace}
+    assert Conversations.focused_id(state) == conversation_id
+    chat_id = state.workspace.windows.active
     {model, lease} = present(ui, 40, 1_008)
     generation = encoded_accessibility(model).generation
     registry = TextPresentations.acknowledge(TextPresentations.new(), [lease])
@@ -158,11 +152,7 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
       | render: Render.connect_renderer(state.render, self(), TextPresentations.reader(registry))
     }
 
-    blurred = %{
-      state
-      | workspace:
-          SessionState.set_agent_ui(state.workspace, PromptBuffer.set_input_focused(ui, false))
-    }
+    blurred = Workflow.install_agent_ui(state, PromptBuffer.set_input_focused(ui, false))
 
     refute Map.has_key?(blurred.workspace.windows.map, 65_534)
     assert GuiActionHandler.dispatch(blurred, {:focus_window, 65_534, generation}) == blurred
@@ -171,14 +161,14 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
     focused = GuiActionHandler.dispatch(blurred, {:focus_window, 65_534, generation})
     assert focused.workspace.agent_ui.panel.input_focused
     assert focused.workspace.agent_ui.panel.prompt_buffer == lease.buffer
-    assert focused.workspace.windows.active == 1
+    assert focused.workspace.windows.active == chat_id
     assert focused.workspace.buffers.active == nil
     assert {:handled, typed} = AgentPanel.handle_key(focused, ?X, 0)
     assert String.contains?(PromptBuffer.input_text(typed.workspace.agent_ui), "X")
     assert Buffer.content(editor) == "ordinary editor buffer"
 
     replacement = prompt("replacement") |> PromptBuffer.set_input_focused(false)
-    replaced = %{focused | workspace: SessionState.set_agent_ui(focused.workspace, replacement)}
+    replaced = Workflow.install_agent_ui(focused, replacement)
     assert GuiActionHandler.dispatch(replaced, {:focus_window, 65_534, generation}) == replaced
     _registry = TextPresentations.discard(registry, 65_534, generation)
     assert GuiActionHandler.dispatch(blurred, {:focus_window, 65_534, generation}) == blurred

@@ -51,7 +51,7 @@ defmodule MingaEditor.Session.StateTest do
       win_id = ws.windows.active
 
       window = Map.get(ws.windows.map, win_id)
-      agent_window = %{window | content: Content.agent_chat()}
+      agent_window = %{window | content: Content.agent_chat("fixture-agent")}
       ws = %{ws | windows: %{ws.windows | map: Map.put(ws.windows.map, win_id, agent_window)}}
 
       # Change the active buffer to something different
@@ -62,7 +62,7 @@ defmodule MingaEditor.Session.StateTest do
       ws = SessionState.activate_buffer(ws, ws.buffers)
 
       result_window = Map.get(ws.windows.map, win_id)
-      assert result_window.content == {:agent_chat, :semantic}
+      assert result_window.content == {:agent_chat, "fixture-agent"}
       assert Content.buffer_pid(result_window.content) == nil
     end
 

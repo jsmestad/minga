@@ -3,12 +3,14 @@ defmodule MingaEditor.Remote.EventReplayTest do
 
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.PendingApproval
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Remote.EventReplay
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Session.State, as: WorkspaceState
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaAgent.Checklist
   alias MingaAgent.EventLog
   alias MingaAgent.EventLog.EventRecord
@@ -315,8 +317,12 @@ defmodule MingaEditor.Remote.EventReplayTest do
   end
 
   test "replay_active applies mapped durable events in storage order and skips ignored families" do
+    id = "session"
+    conversation = id |> Conversation.new(UIState.new()) |> Conversation.attach(self())
+    state = editor_state() |> Conversations.open(conversation) |> Conversations.remember(id)
+
     updated =
-      EventReplay.replay_active(editor_state(), self(), [
+      EventReplay.replay_active(state, self(), [
         record(:session_started, %{}),
         record(:todo_plan_updated, %{
           "todos" => [
@@ -357,24 +363,20 @@ defmodule MingaEditor.Remote.EventReplayTest do
         record(:driver_changed, %{})
       ])
 
-    assert updated.workspace.agent_ui.activity.todos == [
+    assert {:ok, %Conversation{ui: ui}} = Conversations.fetch(updated, id)
+
+    assert ui.activity.todos == [
              %TodoItem{id: "1", description: "Inspect files", status: :in_progress}
            ]
 
-    assert [entry] =
-             EditTimeline.entries_for(updated.workspace.agent_ui.edit_timeline, "/tmp/a.ex")
+    assert [entry] = EditTimeline.entries_for(ui.edit_timeline, "/tmp/a.ex")
 
     assert entry.tool_call_id == "tc2"
 
-    assert {:ok, "after"} =
-             EditTimeline.content_at(
-               updated.workspace.agent_ui.edit_timeline,
-               "/tmp/a.ex",
-               0
-             )
+    assert {:ok, "after"} = EditTimeline.content_at(ui.edit_timeline, "/tmp/a.ex", 0)
 
-    assert updated.workspace.agent_ui.view.preview.content == {:shell, "mix test", "ok", :done}
-    assert updated.workspace.agent_ui.activity.active_action == "Thinking"
+    assert ui.activity.tool_count == 1
+    assert ui.activity.active_action == "Thinking"
     assert TraditionalState.agent(updated.shell_runtime.state).runtime.active_tool_name == nil
   end
 

@@ -96,7 +96,7 @@ defmodule MingaEditor.Agent.PromptInput do
          %MingaEditor.Window{content: {:agent_chat, _conversation_id}} <-
            Windows.active_struct(state.workspace.windows),
          reader when reader != nil <- state.render.text_interaction_reader,
-         {:ok, {^buffer, _version, owner}} when owner != nil <-
+         {:ok, {^buffer, _version, owner}} <-
            Reader.prompt_source(reader, 65_534, generation),
          ^owner <- current_owner(state) do
       Workflow.install_agent_ui(state, PromptBuffer.insert_char(ui, text))
@@ -109,7 +109,7 @@ defmodule MingaEditor.Agent.PromptInput do
           state()
   defp with_displayed_draft(state, generation, offer, dispatch) do
     with reader when reader != nil <- state.render.text_interaction_reader,
-         {:ok, {buffer, version, owner}} when owner != nil <-
+         {:ok, {buffer, version, owner}} <-
            Reader.prompt_source(reader, 65_534, generation),
          ^buffer <- state.workspace.agent_ui.panel.prompt_buffer,
          ^owner <- current_owner(state),

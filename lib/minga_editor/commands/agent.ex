@@ -9,7 +9,7 @@ defmodule MingaEditor.Commands.Agent do
 
   @behaviour Minga.Command.Provider
 
-  alias MingaEditor.Agent.ConversationWorkflow
+  alias MingaEditor.Agent.{ConversationRestore, ConversationWorkflow}
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaAgent.Config, as: AgentConfig
   alias MingaAgent.FileMention
@@ -99,33 +99,20 @@ defmodule MingaEditor.Commands.Agent do
     case Conversations.fetch(state, session_id) do
       {:ok, %{remote_session: %{server_name: server, connection_status: status}}}
       when status != :connected ->
-        MingaEditor.Agent.ConversationRestore.schedule(
-          state,
-          {session_id, server},
-          tool_call_id,
-          origin
-        )
+        ConversationRestore.schedule(state, {session_id, server}, tool_call_id, origin)
 
       {:ok, %{session: nil, ui: %{chat_lifecycle: :unavailable}}} ->
-        MingaEditor.Agent.ConversationRestore.schedule(
-          state,
-          {session_id, nil},
-          tool_call_id,
-          origin
-        )
+        ConversationRestore.schedule(state, {session_id, nil}, tool_call_id, origin)
 
       {:ok, _entry} ->
-        state
-        |> Conversations.open_in_split(session_id)
-        |> arm_provenance_jump(tool_call_id, origin)
+        opened = Conversations.open_in_split(state, session_id)
+
+        if Conversations.focused_id(opened) == session_id,
+          do: arm_provenance_jump(opened, tool_call_id, origin),
+          else: opened
 
       :error ->
-        MingaEditor.Agent.ConversationRestore.schedule(
-          state,
-          {session_id, nil},
-          tool_call_id,
-          origin
-        )
+        ConversationRestore.schedule(state, {session_id, nil}, tool_call_id, origin)
     end
   end
 
@@ -421,7 +408,7 @@ defmodule MingaEditor.Commands.Agent do
   @typedoc "A press from a composer without a saved draft, whose mentioned files a worker is reading."
   @type read_press :: %{
           kind: :steering | :follow_up,
-          owner: non_neg_integer() | nil,
+          owner: Conversation.id() | nil,
           session: pid() | nil,
           raw: String.t()
         }
@@ -1169,17 +1156,19 @@ defmodule MingaEditor.Commands.Agent do
       id ->
         case Conversations.fetch(state, id) do
           {:ok, %Conversation{session: session}} when is_pid(session) ->
-            List.keyfind(stoppable, session, 0) ||
-              case agent.stop_target do
-                {^session, _request} = exact -> exact
-                _stale -> nil
-              end
+            List.keyfind(stoppable, session, 0) || displayed_stop_target(agent, session)
 
           _unattached ->
             nil
         end
     end
   end
+
+  @spec displayed_stop_target(AgentState.t(), pid()) :: {pid(), Session.stop_target()} | nil
+  defp displayed_stop_target(%AgentState{stop_target: {session, _request} = target}, session),
+    do: target
+
+  defp displayed_stop_target(%AgentState{}, _session), do: nil
 
   # `shown_last` is the conversation the modeline of a file speaks for (`MingaEditor.Agent.WorkspaceStatus`).
   @spec background_turn_to_stop([{pid(), {String.t(), String.t()}}], pid() | nil) ::
@@ -2116,25 +2105,16 @@ defmodule MingaEditor.Commands.Agent do
 
   @spec copy_to_clipboard(state(), String.t(), String.t()) :: state()
   defp copy_to_clipboard(state, text, label) do
+    session = Conversations.session(state)
+
     case Clipboard.write(text) do
       :ok ->
-        if MingaEditor.State.Conversations.session(state) do
-          Session.add_system_message(
-            MingaEditor.State.Conversations.session(state),
-            "Copied #{label} to clipboard"
-          )
-        end
+        if session, do: Session.add_system_message(session, "Copied #{label} to clipboard")
 
         update_agent_ui(state, &UIState.push_toast(&1, "Copied #{label}", :info))
 
       _error ->
-        if MingaEditor.State.Conversations.session(state) do
-          Session.add_system_message(
-            MingaEditor.State.Conversations.session(state),
-            "Clipboard write failed",
-            :error
-          )
-        end
+        if session, do: Session.add_system_message(session, "Clipboard write failed", :error)
 
         update_agent_ui(state, &UIState.push_toast(&1, "Clipboard write failed", :error))
     end

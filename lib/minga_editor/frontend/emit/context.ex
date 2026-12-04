@@ -13,6 +13,7 @@ defmodule MingaEditor.Frontend.Emit.Context do
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.Shell.Traditional.GitToast
   alias MingaEditor.State
+  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.FontRegistry
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState

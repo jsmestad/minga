@@ -27,6 +27,7 @@ defmodule MingaEditor.Agent.SlashCommand do
   alias Minga.Log
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
+  alias MingaEditor.State.Conversations
 
   @typedoc "Editor state (same as EditorState.t())."
   @type state :: map()
@@ -532,30 +533,27 @@ defmodule MingaEditor.Agent.SlashCommand do
   defp do_thinking(state, level) do
     level = String.trim(level)
 
-    if MingaEditor.State.Conversations.session(state) do
-      case Session.set_thinking_level(
-             MingaEditor.State.Conversations.session(state),
-             level
-           ) do
-        :ok ->
-          state =
-            TraditionalWorkflow.install_agent_ui(
-              state,
-              (&UIState.set_thinking_level(&1, level)).(state.workspace.agent_ui)
-            )
+    case Conversations.session(state) do
+      nil -> NoticeWorkflow.publish(state, "No agent session")
+      session -> set_thinking_level(state, session, level)
+    end
+  end
 
-          Session.add_system_message(
-            MingaEditor.State.Conversations.session(state),
-            "Thinking: #{level}"
+  @spec set_thinking_level(state(), pid(), String.t()) :: state()
+  defp set_thinking_level(state, session, level) do
+    case Session.set_thinking_level(session, level) do
+      :ok ->
+        state =
+          TraditionalWorkflow.install_agent_ui(
+            state,
+            UIState.set_thinking_level(state.workspace.agent_ui, level)
           )
 
-          NoticeWorkflow.publish(state, "Thinking: #{level}")
+        Session.add_system_message(session, "Thinking: #{level}")
+        NoticeWorkflow.publish(state, "Thinking: #{level}")
 
-        {:error, reason} ->
-          NoticeWorkflow.publish(state, "Error: #{inspect(reason)}")
-      end
-    else
-      NoticeWorkflow.publish(state, "No agent session")
+      {:error, reason} ->
+        NoticeWorkflow.publish(state, "Error: #{inspect(reason)}")
     end
   end
 

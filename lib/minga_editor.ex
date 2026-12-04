@@ -471,13 +471,14 @@ defmodule MingaEditor do
         state
       )
       when node(worker) == node() and node(endpoint) == node() do
-    with status when status != :disconnected <- Map.get(state.remote.server_status, server),
-         true <- MingaEditor.Agent.ConversationRestore.accepts_identity?(state, {id, server}),
-         {:ok, remote} <-
-           MingaEditor.State.Remote.stage_attach(state.remote, request, handle, fenced) do
-      {:reply, :ok, %{state | remote: remote}}
+    if Map.get(state.remote.server_status, server) != :disconnected and
+         MingaEditor.Agent.ConversationRestore.accepts_identity?(state, {id, server}) do
+      case MingaEditor.State.Remote.stage_attach(state.remote, request, handle, fenced) do
+        {:ok, remote} -> {:reply, :ok, %{state | remote: remote}}
+        :stale -> {:reply, {:error, :stale_attachment}, state}
+      end
     else
-      _stale -> {:reply, {:error, :stale_attachment}, state}
+      {:reply, {:error, :stale_attachment}, state}
     end
   end
 
@@ -1593,8 +1594,14 @@ defmodule MingaEditor do
 
   def handle_info({:remote_agent_released, key, endpoint, completion, result}, state)
       when result in [:detached, :uncertain] do
-    remote = MingaEditor.State.Remote.released(state.remote, key, endpoint, completion, result)
-    {:noreply, %{state | remote: remote}}
+    case MingaEditor.State.Remote.released(state.remote, key, endpoint, completion, result) do
+      {:ok, remote} ->
+        Process.demonitor(completion, [:flush])
+        {:noreply, %{state | remote: remote}}
+
+      :stale ->
+        {:noreply, state}
+    end
   end
 
   def handle_info({:remote_agent_down, endpoint, session, reason}, state) do

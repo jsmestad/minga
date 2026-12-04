@@ -9,54 +9,55 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
   alias Minga.Protocol.Opcodes
   alias MingaAgent.Event.ToolStart
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaEditor.Agent.ConversationWorkflow
   alias MingaEditor.Agent.TaskWorkflow
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Frontend.Protocol.GUI
   alias MingaEditor.RenderModel.UI.TasksDrawerBuilder
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias Minga.Test.ScopedInputHelpers
 
-  # A file workspace in front and an agent workspace whose session has a task in `events`' state.
   defp state_with_task(events) do
     {state, session, _file} = ScopedInputHelpers.activated_agent_state()
-    agent_id = TabBar.active_workspace(state.shell_runtime.state.tab_bar).id
-    state = MingaEditor.Commands.Workspace.workspace_goto_by_id(state, 0)
+    id = Conversations.focused_id(state)
+    state = ConversationWorkflow.close_visible(state)
 
     state =
       Enum.reduce(
         [{:title_changed, "Add tests"} | events],
-        TaskWorkflow.follow(state, session),
+        TaskWorkflow.follow(state, session, session_id: id),
         &TaskWorkflow.observe(&2, session, &1)
       )
 
-    {TasksDrawerWorkflow.open(state), agent_id}
+    {TasksDrawerWorkflow.open(state), id}
   end
-
-  defp active_workspace_id(state),
-    do: TabBar.active_workspace(state.shell_runtime.state.tab_bar).id
 
   defp drawers(state), do: TraditionalState.drawers(state.shell_runtime.state)
 
   test "↩ on a working task brings its conversation to the front and closes the drawer" do
-    {state, agent_id} = state_with_task([{:status_changed, :thinking}])
-    refute active_workspace_id(state) == agent_id
+    {state, id} = state_with_task([{:status_changed, :thinking}])
+    source = Windows.active_struct(state.workspace.windows)
+    refute Windows.find_conversation(state.workspace.windows, id)
 
     state = TasksDrawerWorkflow.run(state, :tasks_open)
 
-    assert active_workspace_id(state) == agent_id
+    assert Conversations.focused_id(state) == id
+    assert {:ok, %{content: content}} = Windows.fetch(state.workspace.windows, source.id)
+    assert content == source.content
     refute Drawers.showing?(drawers(state), :tasks)
     refute TasksDrawerWorkflow.focused?(state)
   end
 
   test "i inspects a task by opening its conversation" do
-    {state, agent_id} = state_with_task([{:status_changed, :thinking}])
+    {state, id} = state_with_task([{:status_changed, :thinking}])
 
     state = TasksDrawerWorkflow.run(state, :tasks_inspect)
 
-    assert active_workspace_id(state) == agent_id
+    assert Conversations.focused_id(state) == id
     refute Drawers.showing?(drawers(state), :tasks)
   end
 
@@ -66,7 +67,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
     next = TasksDrawerWorkflow.click(state, row, "i")
 
     assert TasksDrawerWorkflow.focused?(next)
-    assert active_workspace_id(next) == active_workspace_id(state)
+    assert next.workspace.windows == state.workspace.windows
     assert NoticeWorkflow.message(next) =~ "parent conversation in this window"
   end
 
@@ -167,33 +168,36 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
   end
 
   test "↩ on a done task with no live connection does not review another task" do
-    {state, agent_id} = state_with_task([{:status_changed, :thinking}, {:status_changed, :idle}])
+    {state, id} = state_with_task([{:status_changed, :thinking}, {:status_changed, :idle}])
 
     state = TasksDrawerWorkflow.run(state, :tasks_open)
 
-    assert active_workspace_id(state) == agent_id
+    assert Conversations.focused_id(state) == id
 
     assert NoticeWorkflow.message(state) == "That task's review is not connected"
   end
 
   test "stale Review activation leaves the drawer open after its session loads another conversation" do
-    {state, agent_id} = state_with_task([{:status_changed, :thinking}, {:status_changed, :idle}])
-    [row] = TasksDrawerBuilder.row_ids(state.agent_connection.tasks)
-    %{pid: session} = TasksDrawerBuilder.entry_for(state.agent_connection.tasks, row)
-    before = connect(state, "first-record", session)
-    [displayed] = TasksDrawerBuilder.row_ids(before.agent_connection.tasks)
+    {state, old_id} = state_with_task([{:status_changed, :thinking}, {:status_changed, :idle}])
+    [displayed] = TasksDrawerBuilder.row_ids(state.agent_connection.tasks)
+    %{pid: session} = TasksDrawerBuilder.entry_for(state.agent_connection.tasks, displayed)
+    new_id = "second-record"
+    replacement = Conversation.new(new_id, UIState.new()) |> Conversation.attach(session)
 
     after_rebind =
-      before
+      state
       |> TasksDrawerWorkflow.select(displayed)
-      |> connect("second-record", session)
+      |> Conversations.close(old_id)
+      |> Conversations.open(replacement)
+      |> connect(new_id, session)
 
     for ignored <- [
           TasksDrawerWorkflow.click(after_rebind, displayed, "↩"),
           TasksDrawerWorkflow.run(after_rebind, :tasks_open)
         ] do
       assert TasksDrawerWorkflow.focused?(ignored)
-      refute active_workspace_id(ignored) == agent_id
+      assert ignored.workspace.windows.active == state.workspace.windows.active
+      refute Windows.find_conversation(ignored.workspace.windows, new_id)
     end
 
     [current] = TasksDrawerBuilder.row_ids(after_rebind.agent_connection.tasks)
@@ -203,7 +207,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
       |> TasksDrawerWorkflow.select(current)
       |> TasksDrawerWorkflow.run(:tasks_open)
 
-    assert active_workspace_id(opened) == agent_id
+    assert Conversations.focused_id(opened) == new_id
     refute TasksDrawerWorkflow.focused?(opened)
   end
 end

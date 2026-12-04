@@ -105,8 +105,8 @@ defmodule MingaEditor.State.Remote do
   @spec recovery_fence(withdrawals(), attachment_key(), pid() | nil) ::
           MingaEditor.Remote.SessionClient.Attachment.t() | nil
   def recovery_fence(withdrawing, key, session) do
-    case Map.get(withdrawing, key) do
-      {_ref, %{session: ^session} = driver, :uncertain} -> driver
+    case withdrawing do
+      %{^key => {_ref, %{session: ^session} = driver, :uncertain}} -> driver
       _other -> nil
     end
   end
@@ -139,15 +139,15 @@ defmodule MingaEditor.State.Remote do
     end
   end
 
-  @spec released(t(), attachment_key(), pid(), reference(), :detached | :uncertain) :: t()
+  @spec released(t(), attachment_key(), pid(), reference(), :detached | :uncertain) ::
+          {:ok, t()} | :stale
   def released(%__MODULE__{} = remote, key, endpoint, monitor, result) do
     case Map.fetch(remote.withdrawing, key) do
       {:ok, {ref, %{pid: ^endpoint}, ^monitor}} ->
-        Process.demonitor(monitor, [:flush])
-        withdrawal_result(remote, key, ref, result)
+        {:ok, withdrawal_result(remote, key, ref, result)}
 
       _stale ->
-        remote
+        :stale
     end
   end
 
@@ -221,10 +221,7 @@ defmodule MingaEditor.State.Remote do
       {:ok, {^request, endpoints}} ->
         remote = confirm_fence(remote, {id, server}, session, fenced)
 
-        if blocked?(remote, {id, server}, session) or
-             Enum.any?(remote.pending_attachments, fn {_lane, {_request, staged}} ->
-               Enum.any?(staged, &match?({^server, ^id, _, _}, &1))
-             end) do
+        if blocked?(remote, {id, server}, session) or staged_elsewhere?(remote, server, id) do
           :stale
         else
           {:ok,
@@ -238,6 +235,13 @@ defmodule MingaEditor.State.Remote do
       _stale ->
         :stale
     end
+  end
+
+  @spec staged_elsewhere?(t(), String.t(), String.t()) :: boolean()
+  defp staged_elsewhere?(remote, server, id) do
+    Enum.any?(remote.pending_attachments, fn {_lane, {_request, staged}} ->
+      Enum.any?(staged, &match?({^server, ^id, _, _}, &1))
+    end)
   end
 
   @spec confirm_fence(

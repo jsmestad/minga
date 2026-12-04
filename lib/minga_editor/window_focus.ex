@@ -28,20 +28,19 @@ defmodule MingaEditor.WindowFocus do
   end
 
   @doc "Focuses a window and reports why an ownership-safe transition was rejected."
-  @spec focus_result(state(), Window.id()) :: focus_result()
-  def focus_result(%EditorState{} = state, target_id), do: focus_result(state, target_id, :fetch)
-
   @spec focus_result(state(), Window.id(), MingaEditor.Agent.ConversationWorkflow.arrival()) ::
           focus_result()
-  defp focus_result(
-         %EditorState{workspace: %{windows: %{active: active}}} = state,
-         target_id,
-         _arrival
-       )
-       when target_id == active,
-       do: {:ok, blur_drawer(state)}
+  def focus_result(state, target_id, arrival \\ :fetch)
 
-  defp focus_result(%EditorState{} = state, target_id, arrival) do
+  def focus_result(
+        %EditorState{workspace: %{windows: %{active: active}}} = state,
+        target_id,
+        _arrival
+      )
+      when target_id == active,
+      do: {:ok, blur_drawer(state)}
+
+  def focus_result(%EditorState{} = state, target_id, arrival) do
     windows = state.workspace.windows
     old_buffer = state.workspace.buffers.active
 
@@ -71,7 +70,7 @@ defmodule MingaEditor.WindowFocus do
     # remembered. Reacquire from its applied cursor when it actually takes focus.
     case {arrival, state.last_conversation, MingaEditor.State.Conversations.fetch(state, id)} do
       {:fetch, ^id, {:ok, %{remote_session: remote, pending_catchup_events: [_ | _]}}}
-      when not is_nil(remote) ->
+      when remote != nil ->
         MingaEditor.Agent.ConversationRestore.refresh(state, remote)
 
       _not_pending ->

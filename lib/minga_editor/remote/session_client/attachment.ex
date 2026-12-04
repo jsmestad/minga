@@ -1,12 +1,11 @@
 defmodule MingaEditor.Remote.SessionClient.Attachment do
   @moduledoc false
-  require Logger
 
   alias MingaEditor.Remote.SessionClient
 
   @derive {Inspect, except: [:capability, :reservation]}
   @enforce_keys [:pid, :id, :session, :capability]
-  defstruct @enforce_keys ++ [:reservation]
+  defstruct [:reservation | @enforce_keys]
 
   @type t :: %__MODULE__{
           pid: pid(),
@@ -139,7 +138,7 @@ defmodule MingaEditor.Remote.SessionClient.Attachment do
     # A failed broker call may raise with the last arguments in its reason or
     # stack. Retire the endpoint without publishing any of those diagnostics.
     _kind, _reason ->
-      Logger.error("Remote attachment stopped after an internal failure")
+      Minga.Log.error(:distribution, "Remote attachment stopped after an internal failure")
       notify_retirement(state, :attachment_failed)
       :stop
   end

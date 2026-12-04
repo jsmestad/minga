@@ -34,6 +34,11 @@ defmodule MingaEditor.Agent.StartFailure do
   def timed_out(%StartRequest{} = request),
     do: retry("The Agent took too long to start.", request)
 
+  @doc "The originally selected working directory cannot be used by this start."
+  @spec launch_folder_changed(StartRequest.t()) :: t()
+  def launch_folder_changed(%StartRequest{} = request),
+    do: retry("The working folder changed before Minga could start.", request)
+
   @doc "The session manager refused or failed the start. The raw `reason` is for the log only."
   @spec session_error(term(), StartRequest.t()) :: t()
   def session_error({:noproc, _detail}, %StartRequest{} = request), do: service_down(request)

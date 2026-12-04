@@ -6,7 +6,6 @@ macos/Sources/MingaApp.swift	Color(red: 0.12, green: 0.12, blue: 0.14)
 macos/Sources/MingaApp.swift	let bgColor = NSColor(red: r, green: g, blue: b, alpha: 1)
 macos/Sources/Renderer/CoreTextMetalRenderer.swift	private let ctBgClearColorDefault = MTLClearColor(red: 0.01298, green: 0.01298, blue: 0.01681, alpha: 1.0)
 macos/Sources/Renderer/CoreTextMetalRenderer.swift	clearColor = MTLClearColor(red: srgbToLinear(r), green: srgbToLinear(g), blue: srgbToLinear(b), alpha: 1.0)
-macos/Sources/Renderer/CoreTextMetalRenderer.swift	? MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
 macos/Sources/Renderer/FrameState.swift	var fg: UInt32 = 0x555555
 macos/Sources/Renderer/FrameState.swift	var currentFg: UInt32 = 0xBBC2CF
 macos/Sources/Renderer/FrameState.swift	var errorFg: UInt32 = 0xFF6C6B

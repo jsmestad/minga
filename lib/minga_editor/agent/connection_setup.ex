@@ -167,12 +167,16 @@ defmodule MingaEditor.Agent.ConnectionSetup do
           EditorState.t()
   def offer(state, %ConnectionTarget{} = target, ref, method)
       when method in [:oauth_browser, :oauth_manual] do
-    with true <- local_attachment?(state, target),
-         {:ok, %{connection: %{operation: {:connecting, ^ref}}}} <-
-           ConnectionAction.owner(state, target) do
-      begin_oauth_acquisition(state, target, ref, method)
+    if local_attachment?(state, target) do
+      case ConnectionAction.owner(state, target) do
+        {:ok, %{connection: %{operation: {:connecting, ^ref}}}} ->
+          begin_oauth_acquisition(state, target, ref, method)
+
+        _unavailable ->
+          state
+      end
     else
-      _unavailable -> state
+      state
     end
   end
 
@@ -471,15 +475,15 @@ defmodule MingaEditor.Agent.ConnectionSetup do
 
   @spec current_input?(EditorState.t(), ConnectionPrompt.t()) :: boolean()
   defp current_input?(state, %ConnectionPrompt{target: target, kind: kind} = prompt) do
-    with true <- local_attachment?(state, target),
-         true <- ConnectionInput.local?(target, kind),
-         true <- ConnectionAction.offered?(state, target),
-         {:ok, %{connection: connection, connection_prompt: ^prompt}} <-
-           ConnectionAction.owner(state, target) do
-      ConnectionPrompt.current?(prompt, connection)
-    else
-      _stale -> false
-    end
+    local_attachment?(state, target) and ConnectionInput.local?(target, kind) and
+      ConnectionAction.offered?(state, target) and
+      case ConnectionAction.owner(state, target) do
+        {:ok, %{connection: connection, connection_prompt: ^prompt}} ->
+          ConnectionPrompt.current?(prompt, connection)
+
+        _stale ->
+          false
+      end
   end
 
   @spec schedule_submission(EditorState.t(), ConnectionPrompt.t(), Secret.t()) :: EditorState.t()

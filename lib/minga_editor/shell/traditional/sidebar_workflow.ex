@@ -53,7 +53,7 @@ defmodule MingaEditor.Shell.Traditional.SidebarWorkflow do
 
   def prepare_git_commit(%EditorState{} = state), do: git_status_unavailable(state)
 
-  @doc false
+  @doc "Toggles or activates the offered Git status panel if its extension is available."
   @spec handle_git_status_action(state(), String.t(), Sidebar.source()) :: state()
   def handle_git_status_action(
         %EditorState{shell_runtime: %Runtime{state: %TraditionalState{}}} = state,
@@ -70,7 +70,7 @@ defmodule MingaEditor.Shell.Traditional.SidebarWorkflow do
 
   def handle_git_status_action(%EditorState{} = state, _action, _source), do: state
 
-  @doc false
+  @doc "Selects the offered Git status panel when its extension is available."
   @spec select_git_status(state(), Sidebar.source(), boolean()) :: {:ok, state()} | :unavailable
   def select_git_status(
         %EditorState{shell_runtime: %Runtime{state: %TraditionalState{}}} = state,

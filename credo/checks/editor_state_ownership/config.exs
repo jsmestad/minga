@@ -79,8 +79,11 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       workflow: "MingaEditor.State.Conversations and MingaEditor.Agent.ConversationWorkflow"
     ],
     [
+      struct: nil,
       owners: ["MingaEditor.State.Conversations"],
       paths: [[:conversations], [:last_conversation]],
+      # update/3 selects a conversation via its ID, not a field of EditorState.
+      generic_api: false,
       boundary: "MingaEditor.State.Conversations transition API",
       workflow: "MingaEditor.Agent.ConversationWorkflow"
     ],

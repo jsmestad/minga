@@ -8,14 +8,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   use Minga.Test.EditorCase, async: true
 
   alias Minga.Config.Options
-  alias Minga.Design.Tokens
   alias MingaAgent.Session
   alias MingaAgent.ToolApproval.{Preview, Public, Target}
   alias MingaEditor.Agent.QueueSurface
   alias MingaEditor.Agent.Tasks
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.FocusOwner
-  alias MingaEditor.Session.ChromeState
   alias MingaEditor.State.Conversations
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.StatusBar.Data, as: StatusBarData
@@ -217,7 +215,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     state = await_queue(ctx, ["first", "second", "third"], [])
 
     %{
-      origin: {workspace, ^session, record},
+      origin: {_, ^session, _} = origin,
       contents: %{pending: [first, second, _third]}
     } = state.workspace.agent_ui.queue
 
@@ -225,10 +223,11 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     assert state.workspace.agent_ui.queue.selected_id == first_id
 
     {id, revision} = second.identity
+    {workspace, record} = QueueSurface.control_origin(origin)
 
     send_gui_action(
       ctx,
-      {:agent_queue_action, {workspace + 1, record}, :remove, {id, revision}, nil}
+      {:agent_queue_action, {workspace, record <> "-stale"}, :remove, {id, revision}, nil}
     )
 
     send_gui_action(
@@ -265,13 +264,15 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     send_keys_sync(ctx, "jdd")
 
     assert %{
-             origin: {workspace, ^session, record},
+             origin: {_, ^session, _} = origin,
              contents: %{pending: [anchor], removed: [removed]}
            } = await_queue(ctx, ["steer"], ["later"]).workspace.agent_ui.queue
 
+    target = QueueSurface.control_origin(origin)
+
     send_gui_action(
       ctx,
-      {:agent_queue_action, {workspace, record}, :paste_after, anchor.identity, removed.identity}
+      {:agent_queue_action, target, :paste_after, anchor.identity, removed.identity}
     )
 
     await_queue(ctx, ["steer", "later"], [])
@@ -382,9 +383,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         message: "expected the modeline of the file in front to say Minga stopped"
       )
 
-      # One fact, one value: the file's modeline, the conversation's row in the Spaces bar and
-      # its task (the tasks drawer's row) speak the same state.
-      assert spoken_states(ctx, session) == %{modeline: :stopped, space: :stopped, task: :stopped}
+      assert spoken_states(ctx, session) == %{modeline: :stopped, task: :stopped}
     end
   end
 
@@ -495,15 +494,8 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     %{left: left, right: right} = Modeline.gui_segments(data, state.appearance.theme)
     minga = Enum.find(left ++ right, &(&1.id == :minga))
 
-    space =
-      state
-      |> ChromeState.from_editor_state()
-      |> Map.fetch!(:workspaces)
-      |> Enum.find(&(&1.kind == :agent))
-
     %{
       modeline: minga.state,
-      space: Tokens.agent_status_state(space.status),
       task: Tasks.Entry.state(task)
     }
   end

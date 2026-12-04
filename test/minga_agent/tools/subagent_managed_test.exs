@@ -743,9 +743,12 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
 
   defp child_root(child), do: Session.subagent_context(child.pid).project_root
 
-  defp composer_for(manager, identity) do
-    peek = Window.new_subagent_peek(2, {1, identity}, Viewport.new(24, 80))
-    windows = Windows.new(WindowTree.new(2), 2, 3, %{2 => peek})
+  defp composer_for(manager, {parent_id, _invocation} = identity) do
+    viewport = Viewport.new(24, 80)
+    parent = Window.new_agent_chat(1, parent_id, viewport, nil)
+    peek = Window.new_subagent_peek(2, {parent.id, identity}, viewport)
+    {:ok, tree} = WindowTree.split(WindowTree.new(parent.id), parent.id, :vertical, peek.id)
+    windows = Windows.new(tree, peek.id, 3, %{parent.id => parent, peek.id => peek})
     target = {peek.id, identity}
 
     state = %EditorState{

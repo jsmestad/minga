@@ -16,10 +16,9 @@ defmodule MingaEditor.Agent.ConversationWorkflow do
   @spec open(EditorState.t(), Conversation.id(), arrival()) :: EditorState.t()
   def open(%EditorState{} = state, id, arrival \\ :fetch) do
     with {:ok, _conversation} <- Conversations.fetch(state, id),
-         {state, {window, _}} <- find_or_split(state, id) do
-      state
-      |> WindowFocus.focus(window, arrival)
-      |> activate(id, arrival)
+         {mounted, {window, _}} <- find_or_split(state, id),
+         {:ok, focused} <- WindowFocus.focus_result(mounted, window, arrival) do
+      activate(focused, id, arrival)
     else
       _unavailable -> unavailable(state)
     end
@@ -140,8 +139,9 @@ defmodule MingaEditor.Agent.ConversationWorkflow do
 
   def focus_source(%EditorState{} = state), do: state
 
+  @doc "Chooses the recorded launcher if it is ordinary, or the first ordinary pane."
   @spec return_window(Windows.t(), Window.id() | nil) :: Window.id() | nil
-  defp return_window(windows, launching_id) do
+  def return_window(windows, launching_id) do
     case Windows.fetch(windows, launching_id) do
       {:ok, window} ->
         if Windows.ordinary?(window), do: launching_id, else: Windows.first_ordinary(windows)

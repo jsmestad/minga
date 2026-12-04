@@ -8,13 +8,12 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
   alias Minga.Config.Options
   alias MingaEditor.FocusOwner
   alias MingaEditor.Layout
+  alias MingaEditor.State.Windows
 
   @moduletag :tmp_dir
 
-  # Each row focuses the tree while the composer holds focus in Insert. The
-  # first command opens an unloaded tree, the second reveals a hidden loaded
-  # tree, and window-left focuses a visible tree. Rows that need a loaded
-  # tree re-enter the composer with a prompt click after loading it.
+  # Open and reveal the tree directly from Insert, or walk left through
+  # the source pane to a tree that is already visible.
   @entry_points [
     command_open: :unloaded,
     command_reveal: :hidden,
@@ -26,9 +25,8 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
       tmp_dir: dir
     } do
       ctx = open_editor(dir)
-      send_keys_sync(ctx, "<SPC>aSn")
       composer_in_insert(ctx, unquote(tree))
-      draft = agent_chat(ctx).prompt
+      assert %{prompt: "unsent words"} = agent_chat(ctx)
 
       focus_tree(ctx, unquote(entry))
 
@@ -38,7 +36,7 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
       send_keys_sync(ctx, "<SPC>ff")
 
       assert picker_open?(ctx)
-      assert %{input_focused?: false, prompt: ^draft} = agent_chat(ctx)
+      assert %{input_focused?: false, prompt: "unsent words"} = agent_chat(ctx)
     end
   end
 
@@ -46,7 +44,6 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
     tmp_dir: dir
   } do
     ctx = open_editor(dir)
-    send_keys_sync(ctx, "<SPC>aSn")
     focus_tree(ctx, :command_open)
 
     click_prompt(ctx)
@@ -57,11 +54,9 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
     assert %{visible?: true, focused?: false} = file_tree(ctx)
   end
 
-  test "SPC w l from the focused tree focuses the composer and SPC w h returns to the tree", %{
-    tmp_dir: dir
-  } do
+  test "SPC w l returns from the tree to the chat, then SPC w h walks through source to the tree",
+       %{tmp_dir: dir} do
     ctx = open_editor(dir)
-    send_keys_sync(ctx, "<SPC>aSn")
     focus_tree(ctx, :command_open)
     wait_until_screen(ctx, fn -> match?(%{rows: [_ | _]}, file_tree(ctx)) end)
     assert %{focused?: true} = file_tree(ctx)
@@ -71,6 +66,11 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
     assert %{surface: :agent} = FocusOwner.derive(editor_state(ctx))
     assert %{input_focused?: true} = agent_chat(ctx)
     assert %{visible?: true, focused?: false} = file_tree(ctx)
+
+    send_keys_sync(ctx, "<SPC>wh")
+
+    assert %{surface: :editor} = FocusOwner.derive(editor_state(ctx))
+    assert %{input_focused?: false} = agent_chat(ctx)
 
     send_keys_sync(ctx, "<SPC>wh")
 
@@ -84,32 +84,42 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
     File.write!(path, "focus")
     options = start_supervised!(Supervisor.child_spec({Options, name: nil}, id: make_ref()))
 
-    start_editor("focus",
-      file_path: path,
-      project_root: dir,
-      shell: :traditional,
-      options_server: options,
-      agent_provider_module: Minga.Test.StubProvider
-    )
+    ctx =
+      start_editor("focus",
+        file_path: path,
+        project_root: dir,
+        shell: :traditional,
+        options_server: options,
+        agent_provider_module: Minga.Test.StubProvider
+      )
+
+    send_keys_sync(ctx, "<SPC>av")
+
+    wait_until(ctx, fn state ->
+      match?(%{request: {:ready, _, _}}, state.workspace.agent_ui.draft_save)
+    end)
+
+    ctx
   end
 
-  defp composer_in_insert(ctx, :unloaded), do: assert_composer_insert(ctx)
+  defp composer_in_insert(ctx, :unloaded), do: enter_draft(ctx)
 
   defp composer_in_insert(ctx, :hidden) do
-    composer_in_insert(ctx, :visible)
     send_gui_action(ctx, {:execute_command, "toggle_file_tree"})
-    assert_composer_insert(ctx)
+    send_gui_action(ctx, {:execute_command, "toggle_file_tree"})
+    click_prompt(ctx)
+    enter_draft(ctx)
   end
 
   defp composer_in_insert(ctx, :visible) do
     send_gui_action(ctx, {:execute_command, "toggle_file_tree"})
     click_prompt(ctx)
-
-    unless editor_mode(ctx) == :insert, do: send_keys_sync(ctx, "i")
-    assert_composer_insert(ctx)
+    enter_draft(ctx)
   end
 
-  defp assert_composer_insert(ctx) do
+  defp enter_draft(ctx) do
+    unless editor_mode(ctx) == :insert, do: send_keys_sync(ctx, "i")
+    send_keys_sync(ctx, "unsent words")
     assert editor_mode(ctx) == :insert
     assert %{input_focused?: true} = agent_chat(ctx)
   end
@@ -117,13 +127,18 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
   defp focus_tree(ctx, command) when command in [:command_open, :command_reveal],
     do: send_gui_action(ctx, {:execute_command, "toggle_file_tree"})
 
-  defp focus_tree(ctx, :window_left),
-    do: send_gui_action(ctx, {:execute_command, "window_left"})
+  defp focus_tree(ctx, :window_left) do
+    send_gui_action(ctx, {:execute_command, "window_left"})
+    assert %{surface: :editor} = FocusOwner.derive(editor_state(ctx))
+    send_gui_action(ctx, {:execute_command, "window_left"})
+  end
 
   # Clicks the last row of the Agent chat window, which is the composer.
   defp click_prompt(ctx) do
-    {row, col, width, height} =
-      ctx |> editor_state() |> Layout.get() |> active_window_rect()
+    state = editor_state(ctx)
+    id = state.last_conversation
+    {window_id, _window} = Windows.find_conversation(state.workspace.windows, id)
+    %{total: {row, col, width, height}} = Map.fetch!(Layout.get(state).window_layouts, window_id)
 
     send_mouse(
       ctx,
@@ -131,10 +146,5 @@ defmodule MingaEditor.Input.FileTreeFocusTest do
       col + div(width, 2),
       :left
     )
-  end
-
-  defp active_window_rect(%Layout{window_layouts: layouts}) do
-    [%{total: rect}] = Map.values(layouts)
-    rect
   end
 end
