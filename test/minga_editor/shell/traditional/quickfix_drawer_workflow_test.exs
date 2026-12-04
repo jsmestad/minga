@@ -130,6 +130,29 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert Buffer.file_path(reopened.workspace.buffers.active) == ctx.first
   end
 
+  test "editor quickfix steps clear a stale manual drawer highlight", ctx do
+    {:handled, moved_once} = DrawerInput.handle_key(ctx.shown, ?j, 0)
+    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
+    {:handled, entered} = DrawerInput.handle_key(manually_selected, 13, 0)
+    assert Buffer.cursor(entered.workspace.buffers.active) == {2, 0}
+
+    stepped = QuickfixWorkflow.step(entered, :previous)
+    assert Buffer.file_path(stepped.workspace.buffers.active) == ctx.second
+    assert Buffer.cursor(stepped.workspace.buffers.active) == {1, 0}
+
+    stepped = QuickfixWorkflow.step(stepped, :previous)
+    assert Buffer.file_path(stepped.workspace.buffers.active) == ctx.first
+    assert Buffer.cursor(stepped.workspace.buffers.active) == {1, 1}
+
+    drawer = FrameIntent.from_editor_state(stepped).quickfix_drawer
+    assert drawer.current == 1
+    assert drawer.selected == 1
+
+    refocused = MingaEditor.Commands.Movement.execute(stepped, :window_down)
+    {:handled, reopened} = DrawerInput.handle_key(refocused, 13, 0)
+    assert Buffer.cursor(reopened.workspace.buffers.active) == {1, 1}
+  end
+
   test "q closes the drawer and the list stays for ]q", ctx do
     {:handled, closed} = DrawerInput.handle_key(ctx.shown, ?q, 0)
 

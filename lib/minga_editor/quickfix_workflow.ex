@@ -30,7 +30,11 @@ defmodule MingaEditor.QuickfixWorkflow do
         {:error, NoticeWorkflow.publish(state, "The quickfix list is empty")}
 
       {entry, list} ->
-        state |> State.put_quickfix(list) |> visit(entry) |> announced()
+        state
+        |> State.put_quickfix(list)
+        |> visit(entry)
+        |> clear_quickfix_selection()
+        |> announced()
     end
   end
 
@@ -46,6 +50,13 @@ defmodule MingaEditor.QuickfixWorkflow do
       {entry, list} -> state |> State.put_quickfix(list) |> visit(entry) |> announced()
     end
   end
+
+  @spec clear_quickfix_selection({:ok | :error, State.t()}) ::
+          {:ok | :error, State.t()}
+  defp clear_quickfix_selection({:ok, state}),
+    do: {:ok, State.clear_quickfix_selection(state)}
+
+  defp clear_quickfix_selection(visited), do: visited
 
   @spec announced({:ok | :error, State.t()}) :: {:ok | :error, State.t()}
   defp announced({result, _state} = visited), do: {result, announce_visit(visited)}

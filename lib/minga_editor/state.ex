@@ -138,6 +138,15 @@ defmodule MingaEditor.State do
   def put_quickfix(%__MODULE__{} = state, list),
     do: %{state | interaction: Interaction.put_quickfix(state.interaction, list)}
 
+  @doc "Drops a manual quickfix drawer highlight after a successful shared-list move."
+  @spec clear_quickfix_selection(t()) :: t()
+  def clear_quickfix_selection(
+        %__MODULE__{shell_runtime: %ShellRuntime{state: %ShellState{} = shell} = runtime} = state
+      ),
+      do: %{state | shell_runtime: %{runtime | state: ShellState.clear_quickfix_selection(shell)}}
+
+  def clear_quickfix_selection(%__MODULE__{} = state), do: state
+
   @doc "Drops one feature source across the live workspace, tab snapshots, and shell stash."
   @spec drop_feature_state_source(t(), [Entry.t()], FeatureState.source()) :: t()
   def drop_feature_state_source(%__MODULE__{} = state, entries, source) when is_list(entries) do
