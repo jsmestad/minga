@@ -515,7 +515,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: getminga/minga-git-extended
-          ref: e944138f537ec1bd41aa3d979223694903635031
+          ref: 72c5a996c03259c7a1367214c51ba4f807329145
           path: git-extended-checkout
           persist-credentials: false
 

@@ -115,6 +115,7 @@ defmodule Minga.Keymap.DefaultsTest do
     ~k(b P),
     ~k(b <),
     ~k(b >),
+    ~k(TAB),
     ~k(TAB n),
     ~k(TAB p),
     ~k(TAB a),
@@ -135,8 +136,7 @@ defmodule Minga.Keymap.DefaultsTest do
     {~k(w), "Windows"},
     {~k(q), "Quit"},
     {~k(h), "Help"},
-    {~k(m), "Filetype"},
-    {~k(TAB), "Workspace"}
+    {~k(m), "Filetype"}
   ]
 
   describe "leader_trie/0" do
@@ -153,7 +153,7 @@ defmodule Minga.Keymap.DefaultsTest do
       trie = Defaults.leader_trie()
 
       for keys <- @retired do
-        refute match?({:command, _, _}, Bindings.lookup_sequence(trie, keys)),
+        assert Bindings.lookup_sequence(trie, keys) == :not_found,
                "SPC #{Bindings.format_sequence(keys)} is retired"
       end
     end

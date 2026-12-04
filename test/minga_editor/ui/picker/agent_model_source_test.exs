@@ -1441,7 +1441,6 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
       editing: VimState.new(),
       search: %Search{},
       viewport: Viewport.new(80, 24),
-      tab_bar: %{},
       agent_session: session,
       picker_ui: %{
         context: %{

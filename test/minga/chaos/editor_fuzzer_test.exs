@@ -159,8 +159,6 @@ defmodule Minga.Chaos.EditorFuzzerTest do
   def buffer_next, do: EditorActions.buffer_next(get_ctx())
   def buffer_prev, do: EditorActions.buffer_prev(get_ctx())
   def toggle_agent_view, do: EditorActions.toggle_agent_view(get_ctx())
-  def tab_next, do: EditorActions.tab_next(get_ctx())
-  def tab_prev, do: EditorActions.tab_prev(get_ctx())
 
   # ── ModelDSL callbacks ─────────────────────────────────────────────────
 

@@ -20,7 +20,6 @@ defmodule MingaEditor.UI.Picker.ProjectSearchSourceTest do
       editing: nil,
       search: %Search{project_query: query},
       viewport: nil,
-      tab_bar: nil,
       picker_ui: %{},
       capabilities: %{},
       theme: nil

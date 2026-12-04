@@ -331,14 +331,11 @@ defmodule MingaEditor.LspActionsTest do
   end
 
   defp picker_context(actions) do
-    tab = MingaEditor.State.Tab.new_file(1, "test")
-
     %PickerContext{
       buffers: %Buffers{},
       editing: VimState.new(),
       search: %MingaEditor.State.Search{},
       viewport: Viewport.new(24, 80),
-      tab_bar: MingaEditor.State.TabBar.new(tab),
       picker_ui: %{context: %{actions: actions}},
       capabilities: %{},
       theme: MingaEditor.UI.Theme.get!(:doom_one)

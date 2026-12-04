@@ -663,7 +663,6 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
         )
 
       assert :ok = Buffer.insert_char(remote, "?")
-      {:ok, old_ref} = FileRef.from_path(dir, file)
       {:ok, new_ref} = FileRef.from_path(dir, renamed)
 
       :ok = Buffer.insert_char(buffer, "!")

@@ -30,7 +30,6 @@ defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
       editing: nil,
       search: nil,
       viewport: nil,
-      tab_bar: nil,
       picker_ui: %{context: nil},
       capabilities: %{},
       theme: nil,

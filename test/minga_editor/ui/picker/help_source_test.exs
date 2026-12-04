@@ -29,7 +29,6 @@ defmodule MingaEditor.UI.Picker.HelpSourceTest do
           editing: nil,
           search: nil,
           viewport: nil,
-          tab_bar: nil,
           picker_ui: %{},
           capabilities: %{},
           theme: nil

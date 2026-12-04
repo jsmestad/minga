@@ -12,7 +12,6 @@ defmodule MingaEditor.State.TabSwitchTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
-  alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.Handlers.LspEventHandler
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers

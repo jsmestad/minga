@@ -19,7 +19,7 @@ defmodule MingaEditor.FocusOwnerTest do
   alias MingaEditor.State.ModalOverlay
   alias MingaEditor.State.Search
   alias MingaEditor.UI.Picker.CommandSource
-  alias MingaEditor.UI.Prompt.WorkspaceRename
+  alias MingaEditor.UI.Prompt.ProjectAdd
 
   @modal_rows %{
     none: {:editor_view, :scope},
@@ -107,7 +107,7 @@ defmodule MingaEditor.FocusOwnerTest do
       File.write!(path, "original\nsecond")
       ctx = start_editor("original\nsecond", file_path: path, project_root: root)
       state = activate_inline(ctx, variant)
-      state = PromptUI.open(state, WorkspaceRename)
+      state = PromptUI.open(state, ProjectAdd)
       state = activate_scope(state, scope, root)
       responder = inline_responder(variant)
       assert_owner_agrees(state, responder, variant, 27, {variant, scope})
@@ -144,7 +144,7 @@ defmodule MingaEditor.FocusOwnerTest do
       assert %{responder: :search_query, surface: :search, generation: 0} =
                FocusOwner.derive(state)
 
-      state = PromptUI.open(state, WorkspaceRename)
+      state = PromptUI.open(state, ProjectAdd)
       assert_owner_agrees(state, :editor_view, :prompt, 27, {:prompt_before_search, scope})
     end
   end
@@ -336,7 +336,7 @@ defmodule MingaEditor.FocusOwnerTest do
   end
 
   defp activate_modal(ctx, :none, _path), do: editor_state(ctx)
-  defp activate_modal(ctx, :prompt, _path), do: PromptUI.open(editor_state(ctx), WorkspaceRename)
+  defp activate_modal(ctx, :prompt, _path), do: PromptUI.open(editor_state(ctx), ProjectAdd)
   defp activate_modal(ctx, :picker, _path), do: PickerUI.open(editor_state(ctx), CommandSource)
 
   defp activate_modal(ctx, :conflict, path) do
