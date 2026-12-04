@@ -184,6 +184,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {all_visual_entries, resident_result, mixed_builds, font_registry} =
       build_window_entries(materialize?, scroll, ctx, retain_ctx, opts, font_registry)
 
+    include_forward? = not wrap_on and is_nil(visible_line_map)
+
     {scroll, viewport, visible_row_start_index} = presentation_anchor(scroll, resident_result)
     payload_overscan_before = max(scroll.visible_row_start_index - viewport.visual_row_offset, 0)
 
@@ -197,6 +199,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     resident_entries =
       retained_presentation_entries(
         resident_result,
+        all_visual_entries,
+        local_visible_start,
+        visible_row_count,
+        payload_overscan_before,
+        include_forward?
+      )
+
+    authorship_entries =
+      authorship_presentation_entries(
+        include_forward?,
+        resident_result,
+        resident_entries,
         all_visual_entries,
         local_visible_start,
         visible_row_count,
@@ -476,7 +490,15 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       document_highlights: doc_highlights,
       annotations: annotations,
       gutter:
-        build_gutter(scroll, ctx, content_kind, resident_entries, row_store_mode, state.frame_seq),
+        build_gutter(
+          scroll,
+          ctx,
+          content_kind,
+          resident_entries,
+          row_store_mode,
+          state.frame_seq,
+          authorship_entries
+        ),
       cursorline:
         build_cursorline(content_row, display_cursor_row, is_active, cursor_on_screen?, ctx),
       indent_guides: build_indent_guides(scroll, ctx, content_kind, visual_entries),
@@ -609,11 +631,63 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   defp retained_window_wrap_lines(%WindowScroll{}, _entries), do: %{}
 
-  defp retained_presentation_entries(nil, entries, first, count, overscan),
-    do: presentation_visual_entries(entries, first, count, overscan)
+  defp retained_presentation_entries(
+         nil,
+         entries,
+         first,
+         count,
+         overscan,
+         include_forward?
+       ),
+       do: presentation_visual_entries(entries, first, count, overscan, include_forward?)
 
-  defp retained_presentation_entries(result, _entries, _first, _count, _overscan),
-    do: result.payloads
+  defp retained_presentation_entries(
+         result,
+         _entries,
+         _first,
+         _count,
+         _overscan,
+         _include_forward?
+       ),
+       do: result.payloads
+
+  @spec authorship_presentation_entries(
+          boolean(),
+          map() | nil,
+          [visual_row_entry()],
+          [visual_row_entry()],
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: [visual_row_entry()]
+  defp authorship_presentation_entries(
+         true,
+         nil,
+         _resident_entries,
+         all_entries,
+         visible_start,
+         visible_count,
+         overscan_before
+       ),
+       do:
+         presentation_visual_entries(
+           all_entries,
+           visible_start,
+           visible_count,
+           overscan_before,
+           false
+         )
+
+  defp authorship_presentation_entries(
+         _include_forward?,
+         _resident_result,
+         resident_entries,
+         _all_entries,
+         _visible_start,
+         _visible_count,
+         _overscan_before
+       ),
+       do: resident_entries
 
   defp wrapped_coordinates?(%WindowScroll{wrap_on: true, visible_line_map: nil}), do: true
 
@@ -1829,12 +1903,23 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           [visual_row_entry()],
           non_neg_integer(),
           non_neg_integer(),
-          non_neg_integer()
+          non_neg_integer(),
+          boolean()
         ) :: [visual_row_entry()]
-  defp presentation_visual_entries(entries, visible_start, visible_count, overscan_before) do
+  defp presentation_visual_entries(
+         entries,
+         visible_start,
+         visible_count,
+         overscan_before,
+         include_forward?
+       ) do
     before_count = min(visible_start, overscan_before)
     start = visible_start - before_count
-    count = visible_count + before_count + 1
+
+    count =
+      if include_forward?,
+        do: max(length(entries) - start, 1),
+        else: visible_count + before_count + 1
 
     trim_visual_entries(entries, start, count)
   end
@@ -3642,7 +3727,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           RenderWindow.content_kind(),
           [visual_row_entry()],
           :windowed | {:resident, non_neg_integer()},
-          non_neg_integer() | nil
+          non_neg_integer() | nil,
+          [visual_row_entry()]
         ) :: Gutter.t() | nil
   defp build_gutter(
          %WindowScroll{} = scroll,
@@ -3650,7 +3736,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          content_kind,
          visual_entries,
          row_store_mode,
-         frame_seq
+         frame_seq,
+         authorship_entries
        )
        when content_kind in [:buffer, :agent_chat] do
     %WindowScroll{
@@ -3688,11 +3775,20 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       sign_col_width: sign_col_width,
       entries: build_gutter_entries(scroll, ctx, line_count, visual_entries, row_store_mode),
       authorship:
-        gutter_authorship(scroll, content_kind, visual_entries, row_store_mode, frame_seq)
+        gutter_authorship(scroll, content_kind, authorship_entries, row_store_mode, frame_seq)
     }
   end
 
-  defp build_gutter(_scroll, _ctx, _content_kind, _visual_entries, _mode, _frame_seq), do: nil
+  defp build_gutter(
+         _scroll,
+         _ctx,
+         _content_kind,
+         _visual_entries,
+         _mode,
+         _frame_seq,
+         _authorship_entries
+       ),
+       do: nil
 
   # Diagnostics stay out of the gutter's columns (docs/design/marks.md); the gutter
   # carries the whole document's marks only for the frontend's scrollbar overview.
