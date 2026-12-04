@@ -17,6 +17,10 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Parser.StructuralNavResult
 
   alias MingaEditor.Agent.SubagentPeekWorkflow
+  alias MingaEditor.BufferDecorations
+  alias MingaEditor.Renderer.MixedLayout
+  alias MingaEditor.Renderer.SearchHighlight
+
   alias MingaEditor.DisplayMap
   alias MingaEditor.Renderer.Gutter
   alias MingaEditor.Commands.Agent, as: AgentCommands
@@ -422,7 +426,8 @@ defmodule MingaEditor.Commands.Movement do
         %{workspace: %{buffers: %{active: buf}}} = state,
         {:move_to_screen, position}
       ) do
-    if effective_wrap_enabled?(state, buf) do
+    if wrap_enabled?(buf) and
+         (mixed_layout_required?(state, buf) or wrapped_viewport?(state, buf)) do
       wrapped_screen_motion(state, buf, position)
     else
       # Reads the active window's own viewport (#2661), not the stale
@@ -616,15 +621,101 @@ defmodule MingaEditor.Commands.Movement do
     visible_rows = Viewport.content_rows(vp)
     margin = min(scroll_margin(buf), div(visible_rows - 1, 2))
     row = wrapped_motion_row(position, visible_rows, margin)
-    content_w = content_width(state)
-    opts = wrap_opts(buf, width_oracle(state))
 
-    Buffer.apply_motion(buf, fn doc, _cursor ->
-      wrapped_position_at_row(doc, vp, row, content_w, opts)
-    end)
+    if mixed_layout_required?(state, buf) do
+      case mixed_wrapped_position_at_row(state, buf, vp, row) do
+        nil -> :ok
+        target -> Buffer.move_to(buf, target)
+      end
+    else
+      content_w = content_width(state)
+      opts = wrap_opts(buf, width_oracle(state))
+
+      Buffer.apply_motion(buf, fn doc, _cursor ->
+        wrapped_position_at_row(doc, vp, row, content_w, opts)
+      end)
+    end
 
     reset_desired_col(state)
   end
+
+  @spec mixed_layout_required?(state(), pid()) :: boolean()
+  defp mixed_layout_required?(state, buf) do
+    case MingaEditor.Session.State.active_window_struct(state.workspace) do
+      %Window{fold_map: fold_map} ->
+        try do
+          snapshot = Buffer.render_snapshot(buf, 0, 0)
+          decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+          DisplayMap.required?(fold_map, decorations)
+        catch
+          :exit, _ -> false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  @spec wrapped_viewport?(state(), pid()) :: boolean()
+  defp wrapped_viewport?(state, buf) do
+    viewport = active_viewport(state)
+    opts = wrap_opts(buf, width_oracle(state))
+
+    viewport.visual_row_offset > 0 or
+      Buffer.render_snapshot(buf, viewport.top, Viewport.content_rows(viewport) + 1).lines
+      |> Enum.any?(fn line -> WrapMap.count_rows(line, content_width(state), opts) > 1 end)
+  catch
+    :exit, _ -> false
+  end
+
+  @spec mixed_wrapped_position_at_row(state(), pid(), Viewport.t(), non_neg_integer()) ::
+          Buffer.position() | nil
+  defp mixed_wrapped_position_at_row(state, buf, viewport, target_row) do
+    case MingaEditor.Session.State.active_window_struct(state.workspace) do
+      %Window{fold_map: fold_map} = window ->
+        snapshot = Buffer.render_snapshot(buf, 0, 0)
+        decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+        cursor = Buffer.cursor(buf)
+        active? = window.id == state.workspace.windows.active
+        preview = if active? and SearchHighlight.substitute_preview?(state), do: state
+        geometry = {content_width(state), width_oracle(state), cursor}
+
+        case MixedLayout.page(
+               buf,
+               snapshot,
+               {fold_map, decorations},
+               viewport,
+               geometry,
+               0,
+               preview
+             ) do
+          {:ok, display_map, _viewport, _bottom?, _matches} ->
+            entry = Enum.at(display_map.entries, target_row) || List.last(display_map.entries)
+            mixed_entry_position(display_map, entry)
+
+          :stale ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  catch
+    :exit, _ -> nil
+  end
+
+  @spec mixed_entry_position(DisplayMap.t(), DisplayMap.entry() | nil) :: Buffer.position() | nil
+  defp mixed_entry_position(_display_map, nil), do: nil
+
+  defp mixed_entry_position(display_map, {line, {:wrapped, segment}}) do
+    display_map
+    |> DisplayMap.source(line)
+    |> then(&DisplayMap.segments(&1, segment, 1))
+    |> hd()
+    |> then(&{line, &1.byte_offset})
+  end
+
+  defp mixed_entry_position(_display_map, {line, _type}), do: {line, 0}
 
   @spec wrapped_motion_row(
           :top | :middle | :bottom,
@@ -651,8 +742,18 @@ defmodule MingaEditor.Commands.Movement do
 
     case wrapped_position_at_row(doc, top, skip, target_row, content_w, opts, line_count) do
       {:ok, position} -> position
-      :eof -> {max(line_count - 1, 0), 0}
+      :eof -> wrapped_last_position(doc, content_w, opts, line_count)
     end
+  end
+
+  @spec wrapped_last_position(Document.t(), pos_integer(), keyword(), pos_integer()) ::
+          Buffer.position()
+  defp wrapped_last_position(_doc, _content_w, _opts, 0), do: {0, 0}
+
+  defp wrapped_last_position(doc, content_w, opts, line_count) do
+    line = line_count - 1
+    [entry] = WrapMap.compute([Document.line_at(doc, line)], content_w, opts)
+    {line, List.last(entry).byte_offset}
   end
 
   @spec wrapped_position_at_row(
