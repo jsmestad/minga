@@ -200,7 +200,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         all_visual_entries,
         local_visible_start,
         visible_row_count,
-        payload_overscan_before
+        payload_overscan_before,
+        not wrap_on and is_nil(visible_line_map)
       )
 
     {new_retained, rasterized, content_digest, resident_build_state, resident_rows_spliced} =
@@ -609,11 +610,25 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   defp retained_window_wrap_lines(%WindowScroll{}, _entries), do: %{}
 
-  defp retained_presentation_entries(nil, entries, first, count, overscan),
-    do: presentation_visual_entries(entries, first, count, overscan)
+  defp retained_presentation_entries(
+         nil,
+         entries,
+         first,
+         count,
+         overscan,
+         include_forward?
+       ),
+       do: presentation_visual_entries(entries, first, count, overscan, include_forward?)
 
-  defp retained_presentation_entries(result, _entries, _first, _count, _overscan),
-    do: result.payloads
+  defp retained_presentation_entries(
+         result,
+         _entries,
+         _first,
+         _count,
+         _overscan,
+         _include_forward?
+       ),
+       do: result.payloads
 
   defp wrapped_coordinates?(%WindowScroll{wrap_on: true, visible_line_map: nil}), do: true
 
@@ -1829,12 +1844,23 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           [visual_row_entry()],
           non_neg_integer(),
           non_neg_integer(),
-          non_neg_integer()
+          non_neg_integer(),
+          boolean()
         ) :: [visual_row_entry()]
-  defp presentation_visual_entries(entries, visible_start, visible_count, overscan_before) do
+  defp presentation_visual_entries(
+         entries,
+         visible_start,
+         visible_count,
+         overscan_before,
+         include_forward?
+       ) do
     before_count = min(visible_start, overscan_before)
     start = visible_start - before_count
-    count = visible_count + before_count + 1
+
+    count =
+      if include_forward?,
+        do: max(length(entries) - start, 1),
+        else: visible_count + before_count + 1
 
     trim_visual_entries(entries, start, count)
   end
