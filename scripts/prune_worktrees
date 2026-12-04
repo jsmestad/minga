@@ -3,33 +3,39 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/prune_worktrees [--dry-run | --yes] [--quiet]
+Usage: scripts/prune_worktrees [--dry-run | --yes] [--stale-days N] [--quiet]
 
-Removes Minga git worktrees whose work is finished. Without --yes the script is a dry run: it prints what it would remove and changes nothing.
+Removes finished worktrees. Without --yes it prints a dry run and changes nothing.
 
-A worktree is removed only when all of these are true:
-  - its branch has a pull request, and no pull request for that branch is open (every one is MERGED or CLOSED);
-  - `git status` shows no modified, staged or untracked files (gitignored build output does not count);
-  - its HEAD equals the head commit of one of those pull requests, or every commit on HEAD is already on origin/main or origin/<branch>.
+Clean worktrees are removed only when every pull request for their branch is merged or closed, and their HEAD matches a PR head or has no commits beyond origin/main and origin/<branch>. Dirty worktrees qualify only when a merged PR head matches the worktree, every dirty file is at least one hour older than that PR's merge time, and the latest dirty-file change is at least N days old (3 days by default).
 
-The primary checkout, the worktree containing the current directory, locked worktrees and detached worktrees are always kept. Every kept worktree is printed with the reason. If the GitHub CLI (gh) is missing or not authenticated, nothing is removed.
+Dirty-worktree removal is opt-in: pass --stale-days (default 3) together with --yes. Automatic pruning never removes dirty worktrees.
 
-Removal uses `git worktree remove` without --force, so git refuses anything with uncommitted changes. Local branches are kept.
+The primary checkout, current worktree, locked and detached worktrees are always kept. Missing or unauthenticated gh prevents removal. Local branches are kept.
 
 Options:
-  --dry-run  Report only (the default).
-  --yes      Remove the worktrees that pass every check, then run `git worktree prune`.
-  --quiet    Print only removals, failures and the space freed.
+  --dry-run       Report only (the default).
+  --yes           Remove eligible clean worktrees and stale candidates when --stale-days is supplied.
+  --stale-days N  Include dirty worktrees untouched since one hour after merge and stale for at least N days (default 3).
+  --quiet         Print only removals, failures and the space freed.
 USAGE
 }
 
 dry_run=1
 quiet=0
+stale_days=3
+stale_enabled=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --dry-run) dry_run=1 ;;
     --yes) dry_run=0 ;;
     --quiet) quiet=1 ;;
+    --stale-days)
+      [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || { echo "--stale-days requires a non-negative integer" >&2; exit 64; }
+      stale_days=$2
+      stale_enabled=1
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -83,17 +89,17 @@ git -C "$repo_root" worktree list --porcelain | awk '
 
 primary=$(head -n 1 "$worktrees_file" | cut -f 1)
 
-# Recent pull requests in one call; branches not found here fall back to a per-branch query.
+# Include merge time so dirty changes can be compared to the PR's merge window.
 if ! gh pr list --state all --limit 600 \
-  --json number,state,headRefName,headRefOid \
-  --jq '.[] | [.headRefName, .state, .headRefOid, (.number | tostring)] | @tsv' >"$prs_file"; then
+  --json number,state,headRefName,headRefOid,mergedAt \
+  --jq '.[] | [.headRefName, .state, .headRefOid, (.number | tostring), (.mergedAt // "")] | @tsv' >"$prs_file"; then
   echo "prune_worktrees: gh pr list failed; removing nothing." >&2
   exit 1
 fi
 
 prs_for_branch() {
   local branch=$1
-  awk -F '\t' -v b="$branch" '$1 == b { print $2 "\t" $3 "\t" $4 }' "$prs_file"
+  awk -F '\t' -v b="$branch" '$1 == b { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$prs_file"
 }
 
 lookup_prs() {
@@ -102,14 +108,34 @@ lookup_prs() {
   found=$(prs_for_branch "$branch")
   if [[ -z "$found" ]]; then
     found=$(gh pr list --head "$branch" --state all --limit 50 \
-      --json number,state,headRefOid \
-      --jq '.[] | [.state, .headRefOid, (.number | tostring)] | @tsv') || return 1
+      --json number,state,headRefOid,mergedAt \
+      --jq '.[] | [.state, .headRefOid, (.number | tostring), (.mergedAt // "")] | @tsv') || return 1
   fi
   printf '%s' "$found"
 }
 
 free_kb() {
   df -Pk "$1" | awk 'NR == 2 { print $4 }'
+}
+
+# Return "age_days<TAB>latest_mtime<TAB>latest_path" only when every dirty
+# path exists and none changed after merge + the one-hour settling window.
+dirty_age_since_merge() {
+  local path=$1 status=$2 merged_at=$3 now latest=0 latest_path=
+  local merge_epoch
+  merge_epoch=$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$merged_at" '+%s' 2>/dev/null) || return 1
+  now=$(date +%s)
+  while IFS= read -r line; do
+    local file=${line:3}
+    [[ "$file" == *" -> "* ]] && file=${file##* -> }
+    [[ -e "$path/$file" ]] || return 1
+    local modified
+    modified=$(stat -f %m "$path/$file" 2>/dev/null) || return 1
+    (( modified <= merge_epoch + 3600 )) || return 1
+    if (( modified > latest )); then latest=$modified; latest_path=$file; fi
+  done <<<"$status"
+  (( latest > 0 )) || return 1
+  printf '%s\t%s\t%s\n' "$(((now - latest) / 86400))" "$latest" "$latest_path"
 }
 
 df_target=$(dirname "$primary")
@@ -124,76 +150,65 @@ removable=0
 removed=0
 kept=0
 failed=0
+stale_candidates=0
 
 while IFS=$'\t' read -r path branch head locked; do
   [[ "$path" == "$primary" ]] && continue
   name=$(basename "$path")
 
   case "$current_dir/" in
-    "$path"/*)
-      keep "contains the current directory"
-      continue
-      ;;
+    "$path"/*) keep "contains the current directory"; continue ;;
   esac
-
-  if [[ "$locked" == 1 ]]; then
-    keep "worktree is locked"
-    continue
-  fi
-
-  if [[ -z "$branch" ]]; then
-    keep "detached HEAD, no branch to match a pull request"
-    continue
-  fi
-
-  if [[ ! -d "$path" ]]; then
-    keep "directory is missing (git worktree prune clears it)"
-    continue
-  fi
+  if [[ "$locked" == 1 ]]; then keep "worktree is locked"; continue; fi
+  if [[ -z "$branch" ]]; then keep "detached HEAD, no branch to match a pull request"; continue; fi
+  if [[ ! -d "$path" ]]; then keep "directory is missing (git worktree prune clears it)"; continue; fi
 
   if ! status=$(git -C "$path" status --porcelain --untracked-files=all 2>&1); then
     keep "git status failed: ${status%%$'\n'*}"
     continue
   fi
-  if [[ -n "$status" ]]; then
+  stale=0
+  if [[ -n "$status" ]] && [[ "$stale_enabled" -eq 0 ]]; then
     keep "$(printf '%s\n' "$status" | wc -l | tr -d ' ') uncommitted or untracked files"
     continue
   fi
 
-  if ! prs=$(lookup_prs "$branch"); then
-    keep "gh pr list failed for branch $branch"
-    continue
-  fi
-  if [[ -z "$prs" ]]; then
-    keep "no pull request for branch $branch"
-    continue
-  fi
-
+  if ! prs=$(lookup_prs "$branch"); then keep "gh pr list failed for branch $branch"; continue; fi
+  if [[ -z "$prs" ]]; then keep "no pull request for branch $branch"; continue; fi
   open_pr=$(awk -F '\t' '$1 == "OPEN" { print $3; exit }' <<<"$prs")
-  if [[ -n "$open_pr" ]]; then
-    keep "PR #$open_pr is open"
-    continue
-  fi
+  if [[ -n "$open_pr" ]]; then keep "PR #$open_pr is open"; continue; fi
 
-  # Every PR for this branch is MERGED or CLOSED from here on.
   matched_pr=$(awk -F '\t' -v h="$head" '$2 == h { print $3; exit }' <<<"$prs")
   latest=$(head -n 1 <<<"$prs")
   latest_state=$(cut -f 1 <<<"$latest")
   latest_number=$(cut -f 3 <<<"$latest")
-
   if [[ -n "$matched_pr" ]]; then
-    reason="PR #$matched_pr $(awk -F '\t' -v n="$matched_pr" '$3 == n { print $1; exit }' <<<"$prs"), HEAD equals PR head"
+    matched_line=$(awk -F '\t' -v h="$head" '$2 == h { print; exit }' <<<"$prs")
+    matched_state=$(cut -f 1 <<<"$matched_line")
+    merged_at=$(cut -f 4 <<<"$matched_line")
+    if [[ -n "$status" ]]; then
+      [[ "$matched_state" == MERGED && -n "$merged_at" ]] || { keep "dirty worktree has no matching merged PR timestamp"; continue; }
+      if ! dirty_info=$(dirty_age_since_merge "$path" "$status" "$merged_at"); then
+        keep "$(printf '%s\n' "$status" | wc -l | tr -d ' ') dirty files changed after merge window or lack reliable timestamps"
+        continue
+      fi
+      age=$(cut -f 1 <<<"$dirty_info")
+      latest_mtime=$(cut -f 2 <<<"$dirty_info")
+      latest_path=$(cut -f 3 <<<"$dirty_info")
+      (( age >= stale_days )) || { keep "dirty changes last stopped $(date -r "$latest_mtime" '+%Y-%m-%d %H:%M'), less than $stale_days days ago"; continue; }
+      stale=1
+      stale_candidates=$((stale_candidates + 1))
+      reason="PR #$matched_pr merged $merged_at; latest dirty change $latest_path at $(date -r "$latest_mtime" '+%Y-%m-%d %H:%M'), stale $age days"
+    else
+      reason="PR #$matched_pr $matched_state, HEAD equals PR head"
+    fi
   else
+    [[ -z "$status" ]] || { keep "dirty worktree HEAD does not match a merged PR head"; continue; }
     bases=()
     for ref in "refs/remotes/origin/main" "refs/remotes/origin/$branch"; do
-      if git -C "$path" rev-parse -q --verify "$ref" >/dev/null; then
-        bases+=("$ref")
-      fi
+      if git -C "$path" rev-parse -q --verify "$ref" >/dev/null; then bases+=("$ref"); fi
     done
-    if [[ ${#bases[@]} -eq 0 ]]; then
-      keep "HEAD ${head:0:9} differs from PR #$latest_number head and origin/main is unavailable"
-      continue
-    fi
+    if [[ ${#bases[@]} -eq 0 ]]; then keep "HEAD ${head:0:9} differs from PR #$latest_number head and origin/main is unavailable"; continue; fi
     unique=$(git -C "$path" rev-list --count HEAD --not "${bases[@]}")
     if [[ "$unique" -ne 0 ]]; then
       latest_head=$(cut -f 2 <<<"$latest")
@@ -205,7 +220,7 @@ while IFS=$'\t' read -r path branch head locked; do
 
   removable=$((removable + 1))
   if [[ $dry_run -eq 1 ]]; then
-    say "remove  $name: $reason (dry run)"
+    [[ $stale -eq 1 ]] && say "candidate $name: $reason (dry run)" || say "remove  $name: $reason (dry run)"
   elif git -C "$repo_root" worktree remove "$path" >"$work_dir/remove.log" 2>&1; then
     removed=$((removed + 1))
     printf 'removed %s: %s\n' "$name" "$reason"
@@ -217,19 +232,14 @@ done <"$worktrees_file"
 
 if [[ $dry_run -eq 1 ]]; then
   git -C "$repo_root" worktree prune --dry-run --verbose | sed 's/^/prune   /' | while IFS= read -r line; do say "$line"; done
-  say "Dry run: $removable removable, $kept kept. Run with --yes to remove."
+  say "Dry run: $removable removable, $stale_candidates stale candidates, $kept kept. Run with --yes to remove."
   exit 0
 fi
 
 git -C "$repo_root" worktree prune
-
 free_after=$(free_kb "$df_target")
 freed_mb=$(((free_after - free_before) / 1024))
 if [[ $removed -gt 0 || $quiet -eq 0 ]]; then
-  printf 'Removed %d worktrees, kept %d, %d failed. Free space on %s changed by %d MB.\n' \
-    "$removed" "$kept" "$failed" "$df_target" "$freed_mb"
+  printf 'Removed %d worktrees, kept %d, %d failed. Free space on %s changed by %d MB.\n' "$removed" "$kept" "$failed" "$df_target" "$freed_mb"
 fi
-
-if [[ $failed -gt 0 ]]; then
-  exit 1
-fi
+if [[ $failed -gt 0 ]]; then exit 1; fi
