@@ -278,8 +278,17 @@ defmodule MingaAgent.Providers.Native do
   # ── GenServer callbacks ─────────────────────────────────────────────────────
 
   @impl GenServer
-  @spec init(keyword()) :: {:ok, state()}
+  @spec init(keyword()) :: {:ok, state()} | {:stop, :launch_folder_changed}
   def init(opts) do
+    requested_view = Keyword.get(opts, :project_view)
+
+    if launch_scope_changed?(requested_view),
+      do: {:stop, :launch_folder_changed},
+      else: initialize(opts, requested_view)
+  end
+
+  @spec initialize(keyword(), ProjectView.t() | nil) :: {:ok, state()}
+  defp initialize(opts, requested_view) do
     Process.flag(:trap_exit, true)
     linked_parent = linked_parent_pid()
     config = Keyword.get(opts, :config) || AgentConfig.resolve()
@@ -288,7 +297,6 @@ defmodule MingaAgent.Providers.Native do
     model = Keyword.get(opts, :model, config.model)
     requested_thinking = Keyword.get(opts, :thinking_level)
     selection = initial_selection!(opts, config, model, requested_thinking)
-    requested_view = Keyword.get(opts, :project_view)
     working_folder = session_working_folder(requested_view, opts)
 
     # A session without a folder uses no caller-supplied view: a view left from another start has a folder.
@@ -418,6 +426,12 @@ defmodule MingaAgent.Providers.Native do
 
     {:ok, state}
   end
+
+  @spec launch_scope_changed?(ProjectView.t() | nil) :: boolean()
+  defp launch_scope_changed?(%ProjectView{launch_folder: launch} = view) when not is_nil(launch),
+    do: not ProjectView.active?(view)
+
+  defp launch_scope_changed?(_ordinary_view), do: false
 
   @spec native_tool_context(
           String.t(),
@@ -783,6 +797,9 @@ defmodule MingaAgent.Providers.Native do
         })
 
         {:reply, {:error, :cost_limit_reached}, state}
+
+      launch_scope_changed?(state.project_view) ->
+        {:reply, {:error, :project_mismatch}, state}
 
       true ->
         case validate_request_capabilities(state, request) do

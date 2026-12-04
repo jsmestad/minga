@@ -12,7 +12,8 @@ defmodule MingaEditor.Supervisor do
       ├── MingaEditor.GenerationSupervisor (one_for_all)
       │   ├── MingaEditor.EffectTaskSupervisor
       │   ├── MingaEditor.EffectScheduler
-      │   └── MingaEditor                 Editor orchestration GenServer
+      │   ├── MingaEditor                 Editor orchestration GenServer
+      │   └── MingaEditor.TaskMCP              optional source-launch task socket
       └── MingaEditor.NativeIPC.Supervisor bundled macOS control socket (GUI only)
 
   A parser program that dies or stalls is restarted inside its worker. If a
@@ -32,7 +33,9 @@ defmodule MingaEditor.Supervisor do
 
   @typedoc "Options for starting the editor supervisor."
   @type start_opt ::
-          {:name, GenServer.name()} | {:backend, MingaEditor.Frontend.Manager.backend()}
+          {:name, GenServer.name()}
+          | {:backend, MingaEditor.Frontend.Manager.backend()}
+          | {:task_mcp, MingaEditor.TaskMCP.launch() | nil}
 
   @spec start_link([start_opt()]) :: Supervisor.on_start()
   def start_link(opts \\ []) do
@@ -57,7 +60,7 @@ defmodule MingaEditor.Supervisor do
          [backend: backend, renderer_path: renderer_path, tty_path: tty_path]}
       ]
       |> Enum.concat(renderer_children())
-      |> Enum.concat(generation_children(backend))
+      |> Enum.concat(generation_children(backend, Keyword.get(opts, :task_mcp)))
       |> Enum.concat(native_ipc_children(backend))
 
     Supervisor.init(children, strategy: :rest_for_one)
@@ -66,11 +69,16 @@ defmodule MingaEditor.Supervisor do
   @spec renderer_children() :: [module()]
   defp renderer_children, do: [MingaEditor.Renderer.Server]
 
-  @spec generation_children(MingaEditor.Frontend.Manager.backend()) :: [{module(), keyword()}]
-  defp generation_children(backend) do
+  @spec generation_children(
+          MingaEditor.Frontend.Manager.backend(),
+          MingaEditor.TaskMCP.launch() | nil
+        ) ::
+          [{module(), keyword()}]
+  defp generation_children(backend, task_mcp) do
     [
       {MingaEditor.GenerationSupervisor,
        [
+         task_mcp: task_mcp,
          editor:
            {MingaEditor,
             [

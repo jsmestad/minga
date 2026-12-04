@@ -19,4 +19,31 @@ defmodule MingaEditor.NativeIPC.RuntimeEntry do
         {:error, {:runtime_entry, path, reason}}
     end
   end
+
+  @doc "Listens on a Unix socket using bounded four-byte message framing."
+  @spec listen(String.t(), pos_integer(), pos_integer()) :: {:ok, port()} | {:error, term()}
+  def listen(socket_path, max_frame, backlog) do
+    :gen_tcp.listen(0, [
+      :binary,
+      {:ifaddr, {:local, socket_path}},
+      {:active, false},
+      {:packet, 4},
+      {:packet_size, max_frame},
+      {:backlog, backlog},
+      {:reuseaddr, true}
+    ])
+  end
+
+  @doc "Stages a private JSON descriptor inside its already-private directory."
+  @spec stage_descriptor(String.t(), map(), non_neg_integer()) :: :ok | {:error, term()}
+  def stage_descriptor(temp, contents, euid) do
+    with :ok <- File.write(temp, JSON.encode!(contents) <> "\n", [:exclusive]),
+         :ok <- File.chmod(temp, 0o600) do
+      validate_private(temp, :regular, euid, 0o600)
+    end
+  end
+
+  @spec random_secret(pos_integer()) :: String.t()
+  def random_secret(bytes),
+    do: bytes |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 end

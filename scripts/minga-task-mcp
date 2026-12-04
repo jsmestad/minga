@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Hand a goal to one opted-in running Minga over stdio MCP."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import struct
+import sys
+
+MAX_FRAME = 131_072
+MAX_DESCRIPTOR = 8192
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+TOOLS = [
+    {
+        "name": "submit_task",
+        "description": "Start a task in the selected Minga. Any approval stays in Minga.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "A nonblank goal, up to 16 KiB of UTF-8."},
+                "submission_id": {"type": "string", "format": "uuid"},
+            },
+            "required": ["goal", "submission_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_task",
+        "description": "Read the state or exact submitted-turn result for a task handle.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"handle": {"type": "string"}},
+            "required": ["handle"],
+            "additionalProperties": False,
+        },
+    },
+]
+ARGUMENTS = {tool["name"]: set(tool["inputSchema"]["required"]) for tool in TOOLS}
+
+
+class Refusal(Exception):
+    """A public error code, without credentials or untrusted request data."""
+
+
+def private(entry, kind, mode):
+    return kind(entry.st_mode) and stat.S_IMODE(entry.st_mode) == mode and entry.st_uid == os.geteuid()
+
+
+def read_exact(connection, size):
+    result = bytearray()
+    while len(result) < size:
+        chunk = connection.recv(size - len(result))
+        if not chunk:
+            raise EOFError
+        result.extend(chunk)
+    return result
+
+
+class Launch:
+    def __init__(self, checkout, descriptor):
+        if not checkout.is_absolute() or not descriptor.is_absolute():
+            raise Refusal("absolute_paths_required")
+        try:
+            checkout = checkout.resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            raise Refusal("invalid_checkout") from None
+        try:
+            if not checkout.is_dir():
+                raise Refusal("invalid_checkout")
+            parent = descriptor.parent
+            if parent.resolve(strict=True) != parent or not private(parent.lstat(), stat.S_ISDIR, 0o700):
+                raise Refusal("invalid_descriptor")
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(descriptor, flags), "rb") as stream:
+                if not private(os.fstat(stream.fileno()), stat.S_ISREG, 0o600):
+                    raise Refusal("invalid_descriptor")
+                raw = stream.read(MAX_DESCRIPTOR + 1)
+            if len(raw) > MAX_DESCRIPTOR:
+                raise Refusal("invalid_descriptor")
+            info = json.loads(raw)
+        except (OSError, ValueError, RuntimeError):
+            raise Refusal("invalid_descriptor") from None
+
+        if (not isinstance(info, dict) or set(info) != {"checkout", "generation", "token", "socket", "version"}
+                or type(info["version"]) is not int or info["version"] != 1
+                or not isinstance(info["generation"], str) or not re.fullmatch(r"[\w-]{22}", info["generation"], re.ASCII)
+                or not isinstance(info["token"], str) or not re.fullmatch(r"[\w-]{43}", info["token"], re.ASCII)):
+            raise Refusal("invalid_descriptor")
+        if info["checkout"] != str(checkout):
+            raise Refusal("checkout_mismatch")
+        generation = info["generation"]
+        self.path = parent / (generation + ".sock")
+        if descriptor.name != generation + ".json" or info["socket"] != str(self.path):
+            raise Refusal("invalid_descriptor")
+        self.inode = self.socket_identity()
+        self.auth = {key: info[key] for key in ("checkout", "generation", "token")}
+
+    def socket_identity(self):
+        try:
+            entry = self.path.lstat()
+        except OSError:
+            raise Refusal("editor_unavailable") from None
+        if not private(entry, stat.S_ISSOCK, 0o600):
+            raise Refusal("invalid_descriptor")
+        return entry.st_dev, entry.st_ino
+
+    def call(self, operation, arguments):
+        if self.socket_identity() != self.inode:
+            raise Refusal("generation_mismatch")
+        payload = json.dumps({**self.auth, "op": operation, **arguments}, ensure_ascii=False)
+        try:
+            frame = payload.encode("utf-8")
+        except UnicodeError:
+            raise Refusal("invalid_arguments") from None
+        if len(frame) > MAX_FRAME:
+            raise Refusal("invalid_arguments")
+        sent = False
+        invalid_reply = "submission_unknown" if operation == "submit_task" else "invalid_reply"
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(8)
+                connection.connect(str(self.path))
+                sent = True  # Even a sendall error can leave a complete request with the Editor.
+                connection.sendall(struct.pack("!I", len(frame)) + frame)
+                size, = struct.unpack("!I", read_exact(connection, 4))
+                if not 0 < size <= MAX_FRAME:
+                    raise Refusal(invalid_reply)
+                reply = json.loads(read_exact(connection, size))
+        except (OSError, EOFError):
+            code = "submission_unknown" if sent and operation == "submit_task" else "editor_unavailable"
+            raise Refusal(code) from None
+        except (ValueError, RecursionError):
+            raise Refusal(invalid_reply) from None
+        if isinstance(reply, dict) and set(reply) == {"result"} and isinstance(reply["result"], dict):
+            return reply["result"]
+        if isinstance(reply, dict) and set(reply) == {"error"} and reply["error"] in (
+            "checkout_mismatch", "editor_unavailable", "generation_mismatch", "invalid_arguments",
+            "invalid_goal", "invalid_request", "invalid_submission_id", "invalid_token",
+            "live_capacity", "pending_capacity", "project_mismatch", "submission_conflict",
+            "unknown_or_expired",
+            "submission_expired", "submission_unknown", "unsupported_operation",
+        ):
+            raise Refusal(reply["error"])
+        raise Refusal(invalid_reply)
+
+
+def write_reply(message_id, **body):
+    print(json.dumps({"jsonrpc": "2.0", "id": message_id, **body}), flush=True)
+
+
+def dispatch(launch, method, params):
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        return {
+            "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "minga-task-mcp", "version": "1"},
+        }
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    name = params.get("name")
+    arguments = params.get("arguments", {})
+    try:
+        if not isinstance(name, str) or name not in ARGUMENTS:
+            raise Refusal("unsupported_operation")
+        if (not isinstance(arguments, dict) or set(arguments) != ARGUMENTS[name]
+                or any(not isinstance(value, str) for value in arguments.values())):
+            raise Refusal("invalid_arguments")
+        result = launch.call(name, arguments)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "structuredContent": result}
+    except Refusal as error:
+        content = [{"type": "text", "text": str(error)}]
+        if str(error) == "submission_unknown":
+            content.append({"type": "text", "text": (
+                "The Editor may have admitted the task. To reconcile, explicitly submit the same "
+                "UUID and goal to this launch while the receipt is retained. Do not use a new UUID."
+            )})
+        return {"isError": True, "content": content}
+
+
+def serve(launch):
+    # The transport is one JSON-RPC message per line. Refuse rather than accumulate an oversized line.
+    while line := sys.stdin.buffer.readline(MAX_FRAME + 2):
+        if len(line) > MAX_FRAME + 1:
+            write_reply(None, error={"code": -32700, "message": "message_too_large"})
+            while line and not line.endswith(b"\n"):
+                line = sys.stdin.buffer.readline(MAX_FRAME + 2)
+            continue
+        try:
+            request = json.loads(line)
+        except (ValueError, RecursionError):
+            write_reply(None, error={"code": -32700, "message": "parse_error"})
+            continue
+        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+            write_reply(None, error={"code": -32600, "message": "invalid_request"})
+            continue
+        if "id" not in request:
+            continue
+        message_id = request["id"]
+        method = request["method"]
+        params = request.get("params", {})
+        if not isinstance(params, dict):
+            write_reply(message_id, error={"code": -32602, "message": "invalid_params"})
+        elif method not in ("initialize", "ping", "tools/list", "tools/call"):
+            write_reply(message_id, error={"code": -32601, "message": "method_not_found"})
+        else:
+            write_reply(message_id, result=dispatch(launch, method, params))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Launch Minga with MINGA_TASK_MCP=1 and use the descriptor path shown in Minga. This grants task admission and result reading only.")
+    parser.add_argument("--checkout", required=True, type=Path, help="absolute root of the launch checkout")
+    parser.add_argument("--descriptor", required=True, type=Path, help="absolute descriptor path shown by this launch")
+    options = parser.parse_args()
+    try:
+        serve(Launch(options.checkout, options.descriptor))
+    except Refusal as error:
+        sys.exit(f"minga-task-mcp: {error}")
+
+
+if __name__ == "__main__":
+    main()

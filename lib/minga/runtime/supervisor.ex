@@ -20,7 +20,9 @@ defmodule Minga.Runtime.Supervisor do
 
   @typedoc "Options for starting the runtime supervisor."
   @type start_opt ::
-          {:name, GenServer.name()} | {:backend, MingaEditor.Frontend.Manager.backend()}
+          {:name, GenServer.name()}
+          | {:backend, MingaEditor.Frontend.Manager.backend()}
+          | {:task_mcp, MingaEditor.TaskMCP.launch() | nil}
 
   @spec start_link([start_opt()]) :: Supervisor.on_start()
   def start_link(opts \\ []) do
@@ -47,7 +49,7 @@ defmodule Minga.Runtime.Supervisor do
       Minga.Frontend.WaitRequests,
       # Editor.Supervisor groups the tightly-coupled render path with rest_for_one:
       # Parser crash → Port + Renderer restart, Port crash → Renderer + Editor restart.
-      {MingaEditor.Supervisor, [backend: backend]}
+      {MingaEditor.Supervisor, [backend: backend, task_mcp: Keyword.get(opts, :task_mcp)]}
     ]
 
     Supervisor.init(children, strategy: :one_for_one)

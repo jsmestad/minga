@@ -103,6 +103,33 @@ class DevProfileTest(unittest.TestCase):
         self.assertEqual(roots, {"HOME": str(self.home), "MINGA_DEV_REAL_HOME": "1"})
         self.assertEqual(self.sentinel.read_text(), "installed state")
 
+    def test_task_handoff_is_off_by_default_and_gets_a_private_launch_directory_on_both_clients(self):
+        tree = self.worktree("task")
+        probe = (
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, stat\n"
+            "path = os.environ.get('MINGA_TASK_MCP_RUNTIME')\n"
+            "entry = pathlib.Path(path).stat() if path else None\n"
+            "print(json.dumps([path, stat.S_IMODE(entry.st_mode) if entry else None,\n"
+            "                  entry.st_uid if entry else None]))\n"
+        )
+        for name in ("minga", "minga-mac"):
+            launcher = tree / "bin" / "lib" / name
+            launcher.write_text(probe)
+            launcher.chmod(0o700)
+            command = [sys.executable, str(tree / "scripts" / "dev_profile.py"), "fresh", name]
+            env = {**self.env, "MINGA_TASK_MCP_RUNTIME": "/must/not/use/this"}
+            env.pop("MINGA_TASK_MCP", None)
+            result = subprocess.check_output(command, env=env, text=True, timeout=10)
+            self.assertEqual(json.loads(result), [None, None, None])
+
+            result = subprocess.check_output(command, env={**env, "MINGA_TASK_MCP": "1"},
+                                             text=True, timeout=10)
+            path, mode, owner = json.loads(result)
+            self.assertEqual(Path(path).parent, Path("/tmp").resolve())
+            self.assertEqual((mode, owner), (0o700, os.geteuid()))
+            self.assertFalse(Path(path).exists())
+
     def test_clean_refuses_a_running_launcher_and_a_symlink(self):
         tree = self.worktree("source")
         with subprocess.Popen(self.cmd("launch", "minga", "live", "wait"), cwd=tree, env=self.env,

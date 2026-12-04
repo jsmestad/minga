@@ -23,7 +23,7 @@ defmodule MingaEditor.NativeIPC.Endpoint do
     base = Keyword.fetch!(opts, :identity_base)
     socket_path = random_socket_path(runtime_dir)
 
-    with {:ok, listener} <- listen(socket_path) do
+    with {:ok, listener} <- RuntimeEntry.listen(socket_path, @max_frame, @listen_backlog) do
       endpoint = %__MODULE__{
         listener: listener,
         identity: build_identity(base, socket_path),
@@ -63,31 +63,16 @@ defmodule MingaEditor.NativeIPC.Endpoint do
     )
   end
 
-  @spec listen(String.t()) :: {:ok, port()} | {:error, term()}
-  defp listen(socket_path) do
-    :gen_tcp.listen(0, [
-      :binary,
-      {:ifaddr, {:local, socket_path}},
-      {:active, false},
-      {:packet, 4},
-      {:packet_size, @max_frame},
-      {:backlog, @listen_backlog},
-      {:reuseaddr, true}
-    ])
-  end
-
   @spec publish_descriptor(String.t(), Identity.t(), non_neg_integer()) :: :ok | {:error, term()}
   defp publish_descriptor(path, identity, euid) do
-    temp = path <> ".tmp-#{random_secret(8)}"
+    temp = path <> ".tmp-#{RuntimeEntry.random_secret(8)}"
 
     with :ok <-
-           File.write(
+           RuntimeEntry.stage_descriptor(
              temp,
-             JSON.encode!(Identity.descriptor(identity, @descriptor_version)) <> "\n",
-             [:exclusive]
-           ),
-         :ok <- File.chmod(temp, 0o600),
-         :ok <- RuntimeEntry.validate_private(temp, :regular, euid, 0o600) do
+             Identity.descriptor(identity, @descriptor_version),
+             euid
+           ) do
       publish_current_descriptor(path, temp, identity, euid)
     else
       {:error, _reason} = error -> remove_temp_descriptor(temp, error)
@@ -134,9 +119,5 @@ defmodule MingaEditor.NativeIPC.Endpoint do
 
   @spec random_socket_path(String.t()) :: String.t()
   defp random_socket_path(runtime_dir),
-    do: Path.join(runtime_dir, "control-#{random_secret(12)}.sock")
-
-  @spec random_secret(pos_integer()) :: String.t()
-  defp random_secret(bytes),
-    do: bytes |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    do: Path.join(runtime_dir, "control-#{RuntimeEntry.random_secret(12)}.sock")
 end

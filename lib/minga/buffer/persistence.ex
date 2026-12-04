@@ -63,51 +63,57 @@ defmodule Minga.Buffer.Persistence do
     :error, {:erpc, _reason} = reason -> remote_unavailable(reason)
   end
 
-  @doc "Writes file content through the buffer's storage backend."
-  @spec write_content(BufState.t(), String.t(), String.t(), write_policy()) ::
+  @doc "Writes file content, optionally rechecking its authority immediately before commit."
+  @spec write_content(BufState.t(), String.t(), String.t(), write_policy(), keyword()) ::
           :ok | {:error, term()}
-  def write_content(state, file_path, content, policy \\ :replace)
+  def write_content(state, file_path, content, policy \\ :replace, opts \\ [])
 
   def write_content(
         %BufState{storage: :local, local_persistence: %LocalPersistence{} = config},
         file_path,
         content,
-        policy
+        policy,
+        opts
       ) do
-    write_local(config, file_path, content, policy)
+    write_local(config, file_path, content, policy, opts)
   end
 
   def write_content(
         %BufState{storage: {:remote, node, _base_path}},
         file_path,
         content,
-        policy
+        policy,
+        opts
       ) do
-    :erpc.call(node, File, :write, [file_path, content, write_modes(policy)], 10_000)
+    with :ok <- LocalWriter.check_commit(opts) do
+      :erpc.call(node, File, :write, [file_path, content, write_modes(policy)], 10_000)
+    end
   catch
     :exit, reason -> remote_unavailable(reason)
     :error, {:erpc, _reason} = reason -> remote_unavailable(reason)
   end
 
-  @spec write_local(LocalPersistence.t(), String.t(), String.t(), write_policy()) ::
+  @spec write_local(LocalPersistence.t(), String.t(), String.t(), write_policy(), keyword()) ::
           :ok | {:error, term()}
   defp write_local(
          %LocalPersistence{file_system: nil},
          file_path,
          content,
-         policy
+         policy,
+         opts
        ) do
-    LocalWriter.write(file_path, content, policy)
+    LocalWriter.write(file_path, content, policy, SystemFileSystem, opts)
   end
 
   defp write_local(
-         %LocalPersistence{file_system: file_system, file_system_options: opts},
+         %LocalPersistence{file_system: file_system, file_system_options: fs_opts},
          file_path,
          content,
-         policy
+         policy,
+         opts
        )
        when is_atom(file_system) and not is_nil(file_system) do
-    LocalWriter.write(file_path, content, policy, file_system, opts)
+    LocalWriter.write(file_path, content, policy, file_system, Keyword.merge(fs_opts, opts))
   end
 
   @spec write_modes(write_policy()) :: [File.mode()]

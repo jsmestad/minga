@@ -174,11 +174,14 @@ defmodule Minga.Application do
       if start_editor?() do
         backend = Application.get_env(:minga, :backend, :tui)
 
+        task_mcp =
+          if backend in [:gui, :tui] and not minimal?, do: MingaEditor.TaskMCP.source_launch()
+
         [
           # Runtime.Supervisor wraps Watchdog, FileWatcher, and Editor.Supervisor
           # under one_for_one so leaf processes restart independently. A FileWatcher
           # crash restarts only FileWatcher, not the renderer.
-          {Minga.Runtime.Supervisor, [backend: backend]}
+          {Minga.Runtime.Supervisor, [backend: backend, task_mcp: task_mcp]}
         ]
       else
         []

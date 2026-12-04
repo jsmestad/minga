@@ -9,6 +9,11 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
   alias Minga.RenderModel.UI.TasksDrawer
   alias Minga.Test.FakeTaskSession
   alias Minga.Test.Storyboard.Session, as: StoryboardSession
+  alias Minga.Test.ScriptedProvider
+  alias MingaAgent.{Event, Session, SessionManager, WorkingFolder}
+  alias MingaEditor.Agent.{ConversationWorkflow, PromptBuffer, TaskReceipts, UIState}
+  alias MingaEditor.Commands.AgentSession
+  alias MingaEditor.State.Conversations
 
   defp drawer(ctx) do
     StoryboardSession.model(session(ctx)).ui.tasks_drawer
@@ -49,6 +54,262 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     send_keys_sync(ctx, "<Space>aa")
     refute drawer(ctx).visible?
   end
+
+  for selection <- [:implicit, :remembered] do
+    @tag :tmp_dir
+    test "a background task that sorts first preserves the #{selection} row", %{tmp_dir: dir} do
+      %{ctx: ctx, launch: launch, manager: manager} = task_editor(dir)
+      FakeTaskSession.start(ctx.editor, "First finished task", :done)
+      FakeTaskSession.start(ctx.editor, "Second finished task", :done)
+      send_keys_sync(ctx, "<Space>aa")
+      if unquote(selection) == :remembered, do: send_keys_sync(ctx, "j")
+
+      goal = "Work on note.txt in the background"
+      selected = TasksDrawer.selected(drawer(ctx)).id
+      windows = editor_state(ctx).workspace.windows
+
+      with_manager_paused(manager, fn ->
+        assert {:ok, %{state: :starting}} = submit(ctx, launch, goal, 1)
+        model = drawer(ctx)
+        assert model.focused?
+        assert [%{title: ^goal, state: :working} | _] = model.rows
+        assert TasksDrawer.selected(model).id == selected
+        assert editor_state(ctx).workspace.windows == windows
+      end)
+
+      assert_receive {:scripted_provider_prompt, provider, ^goal}, 5_000
+      ScriptedProvider.continue(provider)
+    end
+  end
+
+  @tag :tmp_dir
+  test "a queued submit past its deadline creates no row or provider request", %{tmp_dir: dir} do
+    %{ctx: ctx, launch: launch} = task_editor(dir)
+    :ok = :sys.suspend(ctx.editor)
+
+    request =
+      try do
+        deadline = System.monotonic_time(:millisecond) - 1
+
+        :gen_server.send_request(
+          ctx.editor,
+          {:task_mcp_submit, launch, "Expired note.txt", submission_id(1), deadline}
+        )
+      after
+        :ok = :sys.resume(ctx.editor)
+      end
+
+    assert {:reply, {:error, :submission_expired}} = :gen_server.receive_response(request, 5_000)
+    send_keys_sync(ctx, "<Space>aa")
+    assert drawer(ctx).rows == []
+
+    assert {:ok, %{state: :starting}} = submit(ctx, launch, "Fresh note.txt", 1)
+    assert_receive {:scripted_provider_prompt, provider, "Fresh note.txt"}, 5_000
+    ScriptedProvider.continue(provider)
+  end
+
+  @tag :tmp_dir
+  test "settling does not release capacity, but removing the live conversation does",
+       %{tmp_dir: dir} do
+    %{ctx: ctx, launch: launch, manager: manager} = task_editor(dir)
+    fill_task_slots(ctx.editor)
+    assert {:ok, %{handle: handle}} = submit(ctx, launch, "External note.txt", 1)
+    assert_receive {:scripted_provider_prompt, provider, "External note.txt"}, 5_000
+
+    state = editor_state(ctx)
+
+    {session_id, _token} =
+      Enum.find(state.agent_connection.task_receipts.live, fn {id, _} ->
+        String.starts_with?(id, "session-")
+      end)
+
+    assert {:ok, %{session: session}} = Conversations.fetch(state, session_id)
+    view = :sys.get_state(session).provider.opts[:project_view]
+    :ok = Session.subscribe(session)
+    ScriptedProvider.continue(provider)
+    assert_receive {:agent_event, ^session, {:status_changed, :idle}}, 5_000
+
+    assert {:ok, %{state: :done, handle: ^handle}} = submit(ctx, launch, "External note.txt", 1)
+    assert {:error, :live_capacity} = submit(ctx, launch, "Second note.txt", 2)
+
+    send_keys_sync(ctx, "<Space>aacordinary<CR>")
+    assert_receive {:scripted_provider_prompt, ordinary, "ordinary"}, 5_000
+    ScriptedProvider.continue(ordinary)
+
+    view_down = Process.monitor(view.ref)
+    assert :ok = SessionManager.stop_session_by_pid(manager, session)
+    assert_receive {:DOWN, ^view_down, :process, _, :normal}, 5_000
+    :sys.get_state(manager)
+    assert {:ok, %{state: :starting}} = submit(ctx, launch, "Second note.txt", 2)
+    assert_receive {:scripted_provider_prompt, after_release, "Second note.txt"}, 5_000
+    ScriptedProvider.continue(after_release)
+  end
+
+  @tag :tmp_dir
+  @tag capture_log: true
+  test "repeated real startup refusals retire untouched conversations before reusing capacity",
+       %{tmp_dir: dir} do
+    %{ctx: ctx, launch: launch, manager: manager, children: children} = task_editor(dir, 1)
+    {:ok, blocker} = DynamicSupervisor.start_child(children, {Agent, fn -> nil end})
+    fill_task_slots(ctx.editor)
+    original = editor_state(ctx).conversations
+
+    for n <- 1..3 do
+      {handle, down} =
+        with_manager_paused(manager, fn ->
+          assert {:ok, %{handle: handle, state: :starting}} =
+                   submit(ctx, launch, "Read note.txt", n)
+
+          start = pending_start(ctx)
+          {handle, Process.monitor(start.project_view.ref)}
+        end)
+
+      assert_receive {:DOWN, ^down, :process, _, :normal}, 5_000
+      assert {:ok, %{state: :failed}} = GenServer.call(ctx.editor, {:task_mcp_read, handle})
+      assert editor_state(ctx).conversations == original
+    end
+
+    :ok = DynamicSupervisor.terminate_child(children, blocker)
+    assert {:ok, %{state: :starting}} = submit(ctx, launch, "Read note.txt", 4)
+    assert_receive {:scripted_provider_prompt, provider, "Read note.txt"}, 5_000
+    ScriptedProvider.continue(provider)
+  end
+
+  @tag :tmp_dir
+  @tag capture_log: true
+  test "a real startup refusal keeps the user's draft charged and its retry available",
+       %{tmp_dir: dir} do
+    %{ctx: ctx, launch: launch, manager: manager, children: children} = task_editor(dir, 1)
+    {:ok, _blocker} = DynamicSupervisor.start_child(children, {Agent, fn -> nil end})
+    fill_task_slots(ctx.editor)
+
+    {handle, id, down} =
+      with_manager_paused(manager, fn ->
+        assert {:ok, %{handle: handle, state: :starting}} =
+                 submit(ctx, launch, "Read note.txt", 1)
+
+        start = pending_start(ctx)
+        id = start.workspace
+        :sys.replace_state(ctx.editor, &ConversationWorkflow.open(&1, id))
+        prompt = editor_state(ctx).workspace.agent_ui.panel.prompt_buffer
+        :ok = Minga.Buffer.replace_content(prompt, "My unsent note.txt draft", :user)
+        :sys.replace_state(ctx.editor, &ConversationWorkflow.close_visible/1)
+        {handle, id, Process.monitor(start.project_view.ref)}
+      end)
+
+    assert_receive {:DOWN, ^down, :process, _, :normal}, 5_000
+    assert {:ok, %{state: :failed}} = GenServer.call(ctx.editor, {:task_mcp_read, handle})
+    assert {:error, :live_capacity} = submit(ctx, launch, "Another note.txt task", 2)
+    assert {:ok, %{ui: ui}} = Conversations.fetch(editor_state(ctx), id)
+    assert PromptBuffer.prompt_text(ui) == "My unsent note.txt draft"
+    assert UIState.start_remedy(ui) == :retry
+
+    retry_down =
+      with_manager_paused(manager, fn ->
+        :sys.replace_state(ctx.editor, fn state ->
+          state |> ConversationWorkflow.open(id) |> AgentSession.retry_start()
+        end)
+
+        retry = pending_start(ctx)
+        assert retry.workspace == id
+        Process.monitor(retry.project_view.ref)
+      end)
+
+    assert_receive {:DOWN, ^retry_down, :process, _, :normal}, 5_000
+
+    assert PromptBuffer.prompt_text(editor_state(ctx).workspace.agent_ui) ==
+             "My unsent note.txt draft"
+
+    assert {:error, :live_capacity} = submit(ctx, launch, "Another note.txt task", 2)
+  end
+
+  @tag :tmp_dir
+  @tag capture_log: true
+  test "an untouched timed-out start only reuses capacity after its late session is removed",
+       %{tmp_dir: dir} do
+    %{ctx: ctx, launch: launch, manager: manager} = task_editor(dir)
+    fill_task_slots(ctx.editor)
+
+    {id, down} =
+      with_manager_paused(manager, fn ->
+        assert {:ok, %{handle: handle}} = submit(ctx, launch, "Late note.txt", 1)
+        start = pending_start(ctx)
+        send(ctx.editor, {:agent_session_start_timeout, start.token})
+        assert {:ok, %{state: :failed}} = GenServer.call(ctx.editor, {:task_mcp_read, handle})
+        assert {:error, :live_capacity} = submit(ctx, launch, "Fresh note.txt", 2)
+        {start.workspace, Process.monitor(start.project_view.ref)}
+      end)
+
+    assert_receive {:DOWN, ^down, :process, _, :normal}, 5_000
+    :sys.get_state(manager)
+    assert :error = Conversations.fetch(editor_state(ctx), id)
+    assert {:ok, %{state: :starting}} = submit(ctx, launch, "Fresh note.txt", 2)
+    assert_receive {:scripted_provider_prompt, provider, "Fresh note.txt"}, 5_000
+    ScriptedProvider.continue(provider)
+  end
+
+  defp with_manager_paused(manager, operation) do
+    :ok = :sys.suspend(manager)
+
+    try do
+      operation.()
+    after
+      :ok = :sys.resume(manager)
+    end
+  end
+
+  defp pending_start(ctx) do
+    [start] = Map.values(editor_state(ctx).agent_connection.session_starts)
+    start
+  end
+
+  defp fill_task_slots(editor) do
+    :sys.replace_state(editor, fn state ->
+      receipts =
+        Enum.reduce(1..159, state.agent_connection.task_receipts, fn n, receipts ->
+          {:ok, receipts} = TaskReceipts.reserve_live(receipts, "held-#{n}")
+          receipts
+        end)
+
+      MingaEditor.State.put_task_receipts(state, receipts)
+    end)
+  end
+
+  defp task_editor(dir, max_children \\ :infinity) do
+    children =
+      start_supervised!({DynamicSupervisor, strategy: :one_for_one, max_children: max_children})
+
+    manager = start_supervised!({SessionManager, name: nil, session_supervisor: children})
+    {:ok, root} = Minga.Project.Root.canonical_path(dir)
+    File.write!(Path.join(root, "mix.exs"), "")
+    path = Path.join(root, "note.txt")
+    File.write!(path, "a disposable note\n")
+    launch = root |> WorkingFolder.at() |> WorkingFolder.pin_launch()
+    script = [{:event, %Event.AgentStart{}}, :wait_for_continue, {:event, %Event.AgentEnd{}}]
+
+    ctx =
+      start_editor("a disposable note\n",
+        file_path: path,
+        project_root: root,
+        session_dir: Path.join(root, "records"),
+        agent_session_manager: manager,
+        agent_provider_module: ScriptedProvider,
+        agent_provider_opts: ScriptedProvider.script(script)
+      )
+
+    %{ctx: ctx, launch: launch, manager: manager, children: children}
+  end
+
+  defp submit(ctx, launch, goal, id) do
+    GenServer.call(
+      ctx.editor,
+      {:task_mcp_submit, launch, goal, submission_id(id),
+       System.monotonic_time(:millisecond) + 5_000}
+    )
+  end
+
+  defp submission_id(n),
+    do: "aabbccdd-0000-4000-8000-" <> String.pad_leading(Integer.to_string(n), 12, "0")
 
   test "y answers the selected task's approval through its session; keys never reach the file", %{
     ctx: ctx

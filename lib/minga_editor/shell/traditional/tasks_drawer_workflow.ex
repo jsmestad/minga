@@ -127,6 +127,30 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     end)
   end
 
+  @doc "Keeps the row already shown when a background admission changes the task order."
+  @spec keep_presented_selection(EditorState.t(), EditorState.t()) :: EditorState.t()
+  def keep_presented_selection(
+        %EditorState{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = next,
+        previous
+      ) do
+    drawer = drawers(previous)
+
+    if Drawers.showing?(drawer, :tasks) do
+      case selected(previous) do
+        row when is_binary(row) and row != drawer.selected ->
+          shell = TraditionalState.select_task_row(shell, row)
+          %{next | shell_runtime: Runtime.install_traditional_state(next.shell_runtime, shell)}
+
+        _remembered_or_empty ->
+          next
+      end
+    else
+      next
+    end
+  end
+
+  def keep_presented_selection(next, _previous), do: next
+
   @doc """
   Opens the drawer on the task `session`, for a notification. Single-letter actions are ignored for the first 300 ms.
   """
@@ -181,15 +205,6 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   @spec select_row(EditorState.t(), String.t()) :: EditorState.t()
   def select_row(%EditorState{} = state, row_id) when is_binary(row_id),
     do: update(state, &TraditionalState.select_task_row(&1, row_id))
-
-  @doc "Selects the task of `session`, for a task the drawer just started."
-  @spec select_session(EditorState.t(), pid()) :: EditorState.t()
-  def select_session(%EditorState{} = state, session) when is_pid(session) do
-    case row_for(state.agent_connection.tasks, session) do
-      nil -> state
-      row -> update(state, &TraditionalState.select_task_row(&1, row))
-    end
-  end
 
   @doc """
   Runs one drawer command from a key, on the selected row.
@@ -837,9 +852,10 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   @spec selected(EditorState.t()) :: String.t() | nil
   defp selected(state) do
-    ids = TasksDrawerBuilder.row_ids(state.agent_connection.tasks)
-    remembered = drawers(state).selected
-    if remembered in ids, do: remembered, else: List.first(ids)
+    TasksDrawerBuilder.selected_id(
+      Tasks.tree(state.agent_connection.tasks),
+      drawers(state).selected
+    )
   end
 
   @spec arming?(EditorState.t()) :: boolean()

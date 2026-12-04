@@ -6,7 +6,9 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   """
 
   alias MingaAgent.Session
+  alias MingaAgent.WorkingFolder
   alias MingaEditor.Agent.SessionStart
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Commands.InlineAsk
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
@@ -19,6 +21,7 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   @type work ::
           {:seed, [{:user | :assistant, String.t()}]}
           | {:prompt, String.t(), reference()}
+          | {:task_prompt, String.t(), reference(), String.t(), WorkingFolder.launch_selection()}
 
   @typedoc "An explicit copy of a legacy saved record, leaving the current conversation intact."
   @type import_request :: {:import, String.t()}
@@ -67,9 +70,24 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   def run(state, workspace_id, session, {:prompt, goal, id} = work)
       when is_pid(session) and node(session) == node() do
     state
-    |> MingaEditor.Agent.TaskWorkflow.bound(id, session)
-    |> MingaEditor.Shell.Traditional.TasksDrawerWorkflow.select_session(session)
+    |> TaskWorkflow.bound(id, session)
     |> track(workspace_id, session, work, Session.request_send_prompt(session, goal))
+  end
+
+  def run(state, conversation, session, {:task_prompt, goal, id, handle, launch} = work)
+      when is_pid(session) and node(session) == node() do
+    if TaskWorkflow.in_launch_scope?(state, launch) do
+      case TaskWorkflow.watch_receipt(state, handle, session) do
+        {:ok, state} ->
+          request = Session.request_task_prompt(session, goal, handle, launch)
+          state |> TaskWorkflow.bound(id, session) |> track(conversation, session, work, request)
+
+        :stale ->
+          state
+      end
+    else
+      TaskWorkflow.start_failed(state, work, "The editor no longer has the launch checkout open.")
+    end
   end
 
   def run(state, id, session, {:import, source_id} = work)
@@ -77,6 +95,9 @@ defmodule MingaEditor.Agent.SessionFollowUp do
     request = Session.request_copy_legacy_session(session, source_id, id)
     track(state, id, session, work, request)
   end
+
+  def run(state, _, session, {:task_prompt, _, _, _, _} = work) when is_pid(session),
+    do: TaskWorkflow.start_failed(state, work, "A task starts only in a local Agent session.")
 
   def run(state, _workspace_id, session, work) when is_pid(session),
     do: NoticeWorkflow.publish(state, remote_message(work))
@@ -147,6 +168,15 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   defp exited(state, %__MODULE__{work: {:import, _source_id}}),
     do: AgentSessionSource.imported(state, {:error, :stale_session})
 
+  defp exited(state, %__MODULE__{work: {:task_prompt, _goal, _id, handle, _launch}}),
+    do:
+      TaskWorkflow.refuse_receipt(
+        state,
+        handle,
+        :failed,
+        "The session exited before accepting the task."
+      )
+
   defp exited(state, %__MODULE__{work: work}),
     do: NoticeWorkflow.publish(state, exited_message(work))
 
@@ -163,6 +193,34 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   defp answered(state, %__MODULE__{work: {:prompt, _goal, _id}}, :ok), do: state
 
   defp answered(state, %__MODULE__{work: {:prompt, _goal, _id}}, {:queued, _kind}), do: state
+  defp answered(state, %__MODULE__{work: {:task_prompt, _, _, _, _}}, :ok), do: state
+
+  defp answered(state, %__MODULE__{work: {:task_prompt, _, _, _, _}}, {:sent, _target}), do: state
+
+  defp answered(
+         state,
+         %__MODULE__{work: {:task_prompt, _, _, handle, _}},
+         {:error, :task_stopped}
+       ),
+       do:
+         TaskWorkflow.refuse_receipt(
+           state,
+           handle,
+           :stopped,
+           "The task was stopped before it started."
+         )
+
+  defp answered(
+         state,
+         %__MODULE__{work: {:task_prompt, _, _, handle, _}, session: session},
+         {:error, reason}
+       ) do
+    message = "did not start: #{prompt_error(reason)}"
+
+    state
+    |> TaskWorkflow.refuse_receipt(handle, :failed, message)
+    |> TaskWorkflow.observe(session, {:error, message})
+  end
 
   # The task's row says why it did not start, so the drawer never shows a task that is quietly doing nothing.
   defp answered(state, %__MODULE__{work: {:prompt, _goal, _id}} = follow_up, {:error, reason}) do
@@ -200,6 +258,11 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   defp overdue_message({:seed, _messages}),
     do: "Inline Ask history has not been added to the agent session after 15 seconds."
 
+  defp overdue_message({:prompt, _, _}), do: "The session has not yet answered the new task."
+
+  defp overdue_message({:task_prompt, _, _, _, _}),
+    do: "The session has not yet answered the new task."
+
   @spec remote_message(work() | import_request()) :: String.t()
   defp remote_message({:prompt, _goal, _id}),
     do: "A task starts only in a local Agent session."
@@ -223,6 +286,9 @@ defmodule MingaEditor.Agent.SessionFollowUp do
   defp prompt_error(:credentials_not_configured), do: "no model is set up (SPC a S m picks one)"
   defp prompt_error(:credentials_pending), do: "sign-in has not finished"
   defp prompt_error(:provider_not_ready), do: "the model was still starting"
+  defp prompt_error(:project_mismatch), do: "the working folder did not match the launch checkout"
+  defp prompt_error(:task_session_busy), do: "the conversation already had an active turn"
+  defp prompt_error({:hook_veto, message}), do: message
 
   defp prompt_error(reason) do
     Minga.Log.warning(:agent, "[Agent] new task prompt refused: #{inspect(reason)}")

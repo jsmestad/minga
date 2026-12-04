@@ -284,6 +284,9 @@ jobs:
       - name: Check development profile isolation
         run: python3 -m unittest discover -s test/scripts -p dev_profile_test.py
 
+      - name: Check Task MCP stdio reconciliation
+        run: python3 -m unittest discover -s test/scripts -p minga_task_mcp_test.py
+
       - name: Check the drive server's checkout resolution
         run: python3 -m unittest discover -s test/scripts -p minga_drive_test.py
 

@@ -76,6 +76,7 @@ defmodule MingaAgent.Session do
   alias MingaAgent.Session.Persistence
   alias MingaAgent.Session.SubscriberAttachment
   alias MingaAgent.Session.SubscriberLifecycle
+  alias MingaAgent.Session.TaskTurn
   alias MingaAgent.Session.Transcript
   alias MingaAgent.Session.QueuedInputSummary
   alias MingaAgent.Session.TurnExecution
@@ -157,6 +158,7 @@ defmodule MingaAgent.Session do
           turn_execution: TurnExecution.t(),
           stopped_request_id: String.t() | nil,
           admission: admission() | nil,
+          task_turn: TaskTurn.t() | nil,
           subagent_handback:
             {pid(), reference(), String.t() | nil}
             | {pid(), reference(), String.t() | :dispatching | nil, [binary()]}
@@ -409,6 +411,17 @@ defmodule MingaAgent.Session do
   @spec request_send_prompt(pid(), String.t()) :: :gen_server.request_id()
   def request_send_prompt(session, content) when is_pid(session) and is_binary(content),
     do: :gen_server.send_request(session, {:send_prompt, content})
+
+  @doc "Starts a local task's first turn without waiting for the provider."
+  @spec request_task_prompt(
+          pid(),
+          String.t(),
+          String.t(),
+          MingaAgent.WorkingFolder.launch_selection()
+        ) ::
+          :gen_server.request_id()
+  def request_task_prompt(session, goal, handle, launch) when node(session) == node(),
+    do: :gen_server.send_request(session, {:task_prompt, goal, handle, launch})
 
   @doc "Returns the current session status."
   @spec status(GenServer.server()) :: status()
@@ -1423,7 +1436,8 @@ defmodule MingaAgent.Session do
           from: GenServer.from(),
           request_id: String.t(),
           content: TurnExecution.content(),
-          draft_revision: draft_admission()
+          draft_revision: draft_admission(),
+          task_target: TaskTurn.target() | nil
         }
 
   @typedoc "Which composer send `request_composer_send/3` starts."
@@ -1762,6 +1776,7 @@ defmodule MingaAgent.Session do
       turn_execution: TurnExecution.new(),
       stopped_request_id: nil,
       admission: nil,
+      task_turn: nil,
       subagent_handback: Keyword.get(opts, :subagent_handback),
       foreground_subagent?: Keyword.get(opts, :foreground_subagent?, false),
       transcript:
@@ -1891,6 +1906,11 @@ defmodule MingaAgent.Session do
 
   def handle_call({:send_prompt, content}, _from, state) do
     handle_prompt(content, :steering, state)
+  end
+
+  def handle_call({:task_prompt, goal, handle, launch}, {editor, _} = from, state)
+      when node(editor) == node() do
+    handle_prompt(goal, :steering, state, :preserve, {from, {editor, handle, launch}})
   end
 
   def handle_call(
@@ -4297,6 +4317,7 @@ defmodule MingaAgent.Session do
     state =
       state
       |> cancel_admission({:error, admission_replaced_message()})
+      |> settle_active_task_turn(:stopped, "The conversation was replaced.")
       |> interrupt_question()
 
     source_execution = state.turn_execution
@@ -4937,11 +4958,10 @@ defmodule MingaAgent.Session do
     state =
       state
       |> interrupt_live_effects(cause)
+      |> settle_active_task_turn(:stopped, "The task was #{cause}.")
       |> fail_subagent_handback("Subagent's initial request was #{cause}.")
       |> remember_stopped_request(cause)
-      |> cancel_admission(
-        {:error, "Stopped before the message was sent. Your draft is preserved."}
-      )
+      |> cancel_admission(interrupted_admission(state.admission, cause))
       |> cancel_waiting_tool(source_execution)
       |> stop_save_waits()
       |> interrupt_execution_approval(source_execution)
@@ -4956,6 +4976,13 @@ defmodule MingaAgent.Session do
 
     %{state | turn_execution: execution}
   end
+
+  @spec interrupted_admission(admission() | nil, interruption()) :: {:error, term()}
+  defp interrupted_admission(%{task_target: {_, _, _}}, :stopped),
+    do: {:error, :task_stopped}
+
+  defp interrupted_admission(_admission, _cause),
+    do: {:error, "Stopped before the message was sent. Your draft is preserved."}
 
   # A turn stopped before request admission has no model response to continue.
   @spec remember_stopped_request(state(), interruption()) :: state()
@@ -5062,30 +5089,51 @@ defmodule MingaAgent.Session do
             lift_usage_limit(state)
 
             state
+            |> settle_task_turn(source_request, :done, nil)
             |> settle_subagent_handback(source_request)
             |> finish_provider_turn(completing)
 
           {:accepted, {:error, _reason}} ->
-            fail_completed_turn(
-              state,
-              completing,
+            message =
               "The turn finished in memory but could not be saved. Its result is not yet durable."
-            )
+
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> fail_completed_turn(completing, message)
 
           {{:reported, message}, _boundary_result} ->
-            settle_reported_failure(state, completing, message)
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> settle_reported_failure(completing, message)
 
-          {{:interrupted, message}, _boundary_result} ->
-            fail_completed_turn(state, completing, message)
-
-          {{:rejected, message}, _boundary_result} ->
-            fail_completed_turn(state, completing, message)
+          {{kind, message}, _boundary_result} when kind in [:interrupted, :rejected] ->
+            state
+            |> settle_task_turn(source_request, :failed, message)
+            |> fail_completed_turn(completing, message)
         end
 
       {:error, :invalid_phase} ->
         state
     end
   end
+
+  @spec settle_active_task_turn(state(), :failed | :stopped, String.t()) :: state()
+  defp settle_active_task_turn(state, status, message),
+    do: settle_task_turn(state, state.continuation.active_request, status, message)
+
+  @spec settle_task_turn(state(), Request.t() | nil, :done | :failed | :stopped, String.t() | nil) ::
+          state()
+  defp settle_task_turn(
+         %{task_turn: %TaskTurn{request_id: id} = task} = state,
+         %Request{request_id: id},
+         status,
+         message
+       ) do
+    TaskTurn.settle(task, status, message)
+    %{state | task_turn: nil}
+  end
+
+  defp settle_task_turn(state, _request, _status, _message), do: state
 
   @spec settle_subagent_handback(state(), Request.t() | nil) :: state()
   defp settle_subagent_handback(
@@ -5612,6 +5660,7 @@ defmodule MingaAgent.Session do
 
     state =
       state
+      |> settle_active_task_turn(:failed, message)
       |> fail_subagent_handback(message)
       |> interrupt_execution_approval(source_execution)
       |> interrupt_question()
@@ -5630,6 +5679,7 @@ defmodule MingaAgent.Session do
     state =
       if TurnExecution.active?(source_execution) do
         state
+        |> settle_active_task_turn(:stopped, "The conversation was replaced.")
         |> interrupt_execution_approval(source_execution)
         |> interrupt_question()
         |> abort_provider()
@@ -6111,9 +6161,11 @@ defmodule MingaAgent.Session do
           TurnExecution.prompt_kind(),
           state(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
   defp handle_prompt(content, kind, state, draft_revision \\ :preserve, reply_to \\ nil)
+
+  @typep prompt_reply :: GenServer.from() | {GenServer.from(), TaskTurn.target()} | nil
 
   defp handle_prompt(_content, _kind, %{subagent_handback: {_, _, nil, _}} = state, _draft, _to) do
     {:reply, {:error, :subagent_initial_request_active}, state}
@@ -6151,10 +6203,15 @@ defmodule MingaAgent.Session do
   end
 
   defp handle_prompt(content, kind, state, draft_revision, reply_to) do
-    if MingaAgent.WorkingFolder.read_only?(state.working_folder) do
-      refuse_read_only(state)
-    else
-      admit_prompt(content, kind, state, draft_revision, reply_to)
+    cond do
+      not task_turn_scope?(state, task_target(reply_to)) ->
+        {:reply, {:error, :project_mismatch}, state}
+
+      MingaAgent.WorkingFolder.read_only?(state.working_folder) ->
+        refuse_read_only(state)
+
+      true ->
+        admit_prompt(content, kind, state, draft_revision, reply_to)
     end
   end
 
@@ -6215,10 +6272,13 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec admit_prompt(term(), atom(), state(), term(), GenServer.from() | nil) ::
+  @spec admit_prompt(term(), atom(), state(), term(), prompt_reply()) ::
           {:reply, term(), state()} | {:noreply, state()}
   defp admit_prompt(content, kind, state, draft_revision, reply_to) do
     case TurnExecution.admit_prompt(state.turn_execution, kind, content) do
+      {:queued, _execution} when is_tuple(reply_to) and is_tuple(elem(reply_to, 0)) ->
+        {:reply, {:error, :task_session_busy}, state}
+
       {:queued, _execution} when draft_revision != :preserve ->
         {:reply, {:error, :attachment_send_busy}, state}
 
@@ -6551,7 +6611,7 @@ defmodule MingaAgent.Session do
           state(),
           TurnExecution.t(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
   defp send_new_turn(content, state, execution, draft_revision, reply_to) do
     case dispatch_user_prompt_submit(state, content) do
@@ -6567,14 +6627,14 @@ defmodule MingaAgent.Session do
           state(),
           TurnExecution.t(),
           draft_admission(),
-          GenServer.from() | nil
+          prompt_reply()
         ) :: {:reply, term(), state()} | {:noreply, state()}
   defp begin_new_turn(content, state, execution, draft_revision, reply_to) do
     wait = if reply_to, do: :defer, else: :wait
 
     case prepare_provider_request(state, wait) do
       {:ok, prepared} ->
-        admit_new_turn(content, prepared, execution, draft_revision)
+        admit_new_turn(content, prepared, execution, draft_revision, {nil, task_target(reply_to)})
 
       {:pending, token} ->
         {:noreply, begin_admission(state, token, reply_to, content, draft_revision)}
@@ -6587,24 +6647,33 @@ defmodule MingaAgent.Session do
   @spec begin_admission(
           state(),
           reference(),
-          GenServer.from(),
+          prompt_reply(),
           TurnExecution.content(),
           draft_admission()
         ) :: state()
-  defp begin_admission(state, token, from, content, draft_revision) do
+  defp begin_admission(state, token, reply_to, content, draft_revision) do
     {:ok, admitting} = TurnExecution.begin_admission(state.turn_execution)
 
     admission = %{
       token: token,
-      from: from,
+      from: reply_to_caller(reply_to),
       request_id: new_request_id(),
       content: content,
-      draft_revision: draft_revision
+      draft_revision: draft_revision,
+      task_target: task_target(reply_to)
     }
 
     state = announce_turn_status(%{state | admission: admission}, admitting)
     %{state | turn_execution: admitting}
   end
+
+  @spec reply_to_caller(prompt_reply()) :: GenServer.from() | nil
+  defp reply_to_caller({{_pid, _tag} = from, _target}), do: from
+  defp reply_to_caller(from), do: from
+
+  @spec task_target(prompt_reply()) :: TaskTurn.target() | nil
+  defp task_target({{_pid, _tag}, target}), do: target
+  defp task_target(_from), do: nil
 
   # The provider reported the prefix an admission waited for. The execution leaves `:admitting`
   # first, so the turn then starts, or its refusal is reported, exactly as for a send whose
@@ -6638,7 +6707,7 @@ defmodule MingaAgent.Session do
         prepared,
         started,
         admission.draft_revision,
-        admission.request_id
+        {admission.request_id, admission.task_target}
       )
     else
       {:error, reason} -> reply_to_prompt_admission_failure(state, reason)
@@ -6709,9 +6778,42 @@ defmodule MingaAgent.Session do
           state(),
           TurnExecution.t(),
           draft_admission(),
-          String.t() | nil
+          {String.t() | nil, TaskTurn.target() | nil}
         ) :: {:reply, term(), state()}
-  defp admit_new_turn(content, state, execution, draft_revision, request_id \\ nil) do
+  defp admit_new_turn(content, state, execution, draft_revision, {request_id, target}) do
+    with true <- task_turn_scope?(state, target) do
+      admit_scoped_turn(content, state, execution, draft_revision, request_id, target)
+    else
+      false -> {:reply, {:error, :project_mismatch}, state}
+    end
+  end
+
+  @spec task_turn_scope?(state(), TaskTurn.target() | nil) :: boolean()
+  defp task_turn_scope?(_state, nil), do: true
+
+  defp task_turn_scope?(state, {_recipient, _handle, launch}) do
+    alias MingaAgent.{ProjectView, WorkingFolder}
+
+    with {:ok, {:project, root} = folder} <- WorkingFolder.validate_launch(launch),
+         ^folder <- state.working_folder,
+         %ProjectView{project_root: ^root, launch_folder: ^launch} = view <-
+           Keyword.get(state.provider.opts, :project_view) do
+      ProjectView.active?(view)
+    else
+      _changed -> false
+    end
+  end
+
+  @spec admit_scoped_turn(
+          term(),
+          state(),
+          TurnExecution.t(),
+          draft_admission(),
+          String.t() | nil,
+          TaskTurn.target() | nil
+        ) ::
+          {:reply, term(), state()}
+  defp admit_scoped_turn(content, state, execution, draft_revision, request_id, target) do
     {user_message, send_content} = build_user_message(content)
     first_goal = first_goal(state, user_message)
     candidate = append_msg(state, user_message)
@@ -6724,14 +6826,32 @@ defmodule MingaAgent.Session do
           |> announce_first_goal(first_goal)
           |> notify_messages_changed()
           |> bind_subagent_handback(request)
+          |> bind_task_turn(request, target)
 
-        dispatch_new_turn_request(admitted, request, execution)
+        dispatch_new_turn_request(admitted, request, execution, target)
+        |> settle_task_dispatch_failure(request)
         |> acknowledge_consumed_draft(draft_revision)
 
       {:error, reason, failed_state} ->
         reply_to_prompt_admission_failure(failed_state, reason)
     end
   end
+
+  @spec bind_task_turn(state(), Request.t(), TaskTurn.target() | nil) :: state()
+  defp bind_task_turn(state, _request, nil), do: state
+
+  defp bind_task_turn(state, request, target),
+    do: %{state | task_turn: TaskTurn.accepted(target, request.request_id)}
+
+  @spec settle_task_dispatch_failure({:reply, term(), state()}, Request.t()) ::
+          {:reply, term(), state()}
+  defp settle_task_dispatch_failure(
+         {:reply, {:error, reason} = reply, %{task_turn: %TaskTurn{}} = state},
+         request
+       ),
+       do: {:reply, reply, settle_task_turn(state, request, :failed, format_error(reason))}
+
+  defp settle_task_dispatch_failure(reply, _request), do: reply
 
   @spec bind_subagent_handback(state(), Request.t()) :: state()
   defp bind_subagent_handback(
@@ -6777,10 +6897,20 @@ defmodule MingaAgent.Session do
   defp acknowledge_consumed_draft({:reply, {:error, reason}, state}, revision),
     do: {:reply, {:accepted, revision + 1, reason}, state}
 
-  @spec dispatch_new_turn_request(state(), Request.t(), TurnExecution.t()) ::
+  @spec dispatch_new_turn_request(
+          state(),
+          Request.t(),
+          TurnExecution.t(),
+          TaskTurn.target() | nil
+        ) ::
           {:reply, :ok | {:error, term()}, state()}
-  defp dispatch_new_turn_request(state, request, execution) do
-    case send_admitted_prompt(state, request, execution) do
+  defp dispatch_new_turn_request(state, request, execution, target) do
+    result =
+      if task_turn_scope?(state, target),
+        do: send_admitted_prompt(state, request, execution),
+        else: persist_provider_dispatch_failure(state, :project_mismatch)
+
+    case result do
       {:ok, started} -> {:reply, :ok, started}
       {:error, reason, failed_state} -> reply_to_prompt_admission_failure(failed_state, reason)
     end
@@ -6852,6 +6982,18 @@ defmodule MingaAgent.Session do
 
   defp retain_subagent_delta(state, _delta), do: state
 
+  @spec retain_task_delta(state(), binary()) :: state()
+  defp retain_task_delta(%{task_turn: %TaskTurn{} = task} = state, delta),
+    do: %{state | task_turn: TaskTurn.append(task, delta)}
+
+  defp retain_task_delta(state, _delta), do: state
+  @spec retain_task_tool_result(state(), Event.ToolEnd.t()) :: state()
+  defp retain_task_tool_result(%{task_turn: %TaskTurn{} = task} = state, event) do
+    %{state | task_turn: TaskTurn.observe_tool(task, event)}
+  end
+
+  defp retain_task_tool_result(state, _event), do: state
+
   @spec handle_provider_event(Event.t(), state()) :: state()
   defp handle_provider_event(%Event.AgentStart{}, state) do
     case TurnExecution.provider_started(state.turn_execution) do
@@ -6870,6 +7012,7 @@ defmodule MingaAgent.Session do
   defp handle_provider_event(%Event.TextDelta{delta: delta}, state) do
     state
     |> retain_subagent_delta(delta)
+    |> retain_task_delta(delta)
     |> Map.update!(:transcript, &Transcript.append_stream_tail(&1, :assistant, [delta]))
     |> broadcast({:text_delta, delta})
   end
@@ -7013,7 +7156,7 @@ defmodule MingaAgent.Session do
        ) do
     case TurnExecution.tool_completed(state.turn_execution, event) do
       {:ok, execution} ->
-        state = finish_tool(state, event, tool)
+        state = state |> retain_task_tool_result(event) |> finish_tool(event, tool)
         state = announce_display_status(state, execution)
         %{state | turn_execution: execution}
 

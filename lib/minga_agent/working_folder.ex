@@ -366,7 +366,9 @@ defmodule MingaAgent.WorkingFolder do
 
     case allowed do
       {^kind, _root} ->
-        if directory_identity(root) == original, do: {:ok, selected}, else: :folder_changed
+        if launch_directory?({selected, original}, root),
+          do: {:ok, selected},
+          else: :folder_changed
 
       _changed_policy ->
         :folder_changed
@@ -374,6 +376,13 @@ defmodule MingaAgent.WorkingFolder do
   end
 
   def validate_launch({_selected, :error}), do: :folder_changed
+
+  @doc "Checks only physical identity at an access boundary, without repeating project discovery."
+  @spec launch_directory?(launch_selection(), String.t()) :: boolean()
+  def launch_directory?({{_kind, root}, {:ok, _, _} = original}, root),
+    do: directory_identity(root) == original
+
+  def launch_directory?(_selection, _root), do: false
 
   @spec directory_identity(String.t()) :: {:ok, String.t(), FileIdentity.t()} | :error
   defp directory_identity(root) do

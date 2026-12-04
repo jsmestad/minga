@@ -14,12 +14,19 @@ defmodule MingaAgent.SessionManager do
   use GenServer
 
   alias MingaAgent.ArtifactStores.Runtime, as: ArtifactRuntime
+  alias MingaAgent.ProjectView
   alias MingaAgent.Session
   alias MingaAgent.SessionListing
   alias MingaAgent.SessionStore
   alias MingaAgent.Subagent.Handle
   alias MingaAgent.Subagent.Worktree
   alias MingaAgent.Tool.Invocation
+
+  @task_conversation_limit 160
+
+  @doc false
+  @spec task_conversation_limit() :: pos_integer()
+  def task_conversation_limit, do: @task_conversation_limit
 
   # ── Types ──────────────────────────────────────────────────────────────────
 
@@ -1674,7 +1681,8 @@ defmodule MingaAgent.SessionManager do
       |> Keyword.put(:session_manager, self())
       |> Keyword.put_new(:artifact_runtime, state.artifact_runtime)
 
-    with :ok <- require_available_checkout(state, session_opts),
+    with :ok <- check_task_conversation_capacity(state, session_opts),
+         :ok <- require_available_checkout(state, session_opts),
          {:ok, token} <-
            session_token_for_start(session_id, supplied_token, session_opts),
          {:ok, pid} <-
@@ -1706,6 +1714,18 @@ defmodule MingaAgent.SessionManager do
       )
 
       {:ok, session_id, pid, new_state}
+    end
+  end
+
+  @spec check_task_conversation_capacity(state(), keyword()) :: :ok | {:error, :live_capacity}
+  defp check_task_conversation_capacity(state, opts) do
+    if Keyword.has_key?(opts, :managed_task_view) and
+         Enum.count(state.sessions, fn {_id, entry} ->
+           Keyword.has_key?(entry.restart_opts, :managed_task_view)
+         end) >= @task_conversation_limit do
+      {:error, :live_capacity}
+    else
+      :ok
     end
   end
 
@@ -2240,6 +2260,8 @@ defmodule MingaAgent.SessionManager do
           Process.demonitor(ref, [:flush])
         end)
 
+        release_task_view(entry.restart_opts)
+
       :error ->
         :ok
     end
@@ -2247,6 +2269,20 @@ defmodule MingaAgent.SessionManager do
     sessions = Map.delete(state.sessions, session_id)
     background_subagents = Map.delete(state.background_subagents, session_id)
     %{state | sessions: sessions, background_subagents: background_subagents}
+  end
+
+  @spec release_task_view(keyword()) :: :ok
+  defp release_task_view(opts) do
+    case Keyword.get(opts, :managed_task_view) do
+      {%ProjectView{} = view, owner, id, token} ->
+        ProjectView.close(view)
+        send(owner, {:task_conversation_released, id, token})
+
+      nil ->
+        :ok
+    end
+
+    :ok
   end
 
   @spec next_restart_attempt(session_entry(), pid(), term()) ::
