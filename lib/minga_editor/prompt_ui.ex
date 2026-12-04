@@ -66,7 +66,7 @@ defmodule MingaEditor.PromptUI do
   - `:default` — pre-filled text (default: `""`)
   - `:context` — arbitrary map passed through to the handler (default: `nil`)
   - `:label` — prompt label override (default: `handler_module.label()`)
-  - `:kind` — `:text` (default) or `:confirm` for a yes/no prompt
+  - `:kind` — `:text` (default), `:confirm` for a yes/no prompt, or `:review_value` to show a navigable value and require activation of its exact presented Confirm action
   - `:sensitive` — mask presentation and exclude input from key history (default: `false`)
   """
   @spec open(state(), module(), keyword()) :: state()
@@ -190,6 +190,8 @@ defmodule MingaEditor.PromptUI do
     context = [keymap_server: state.interaction.keymap_server, prompt_list: false]
 
     case Keymap.resolve_scoped_key(:prompt, :insert, {key, mods}, context) do
+      {:command, :prompt_submit} when prompt.kind == :review_value -> state
+      {:command, :prompt_complete} when prompt.kind == :review_value -> state
       {:command, :prompt_submit} -> do_submit(state, payload)
       {:command, :prompt_cancel} -> do_cancel(state, payload)
       {:command, :prompt_complete} -> do_tab(state, payload)

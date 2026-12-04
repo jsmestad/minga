@@ -1313,6 +1313,7 @@ status = "designed"
 boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
 exits = [
   { key = "↩ (Normal) or ⌘↩", click = "Send", to = "minga.conversation" },
+  { key = "↩ after asking to list files (no working folder)", click = "Send (no working folder)", to = "minga.conversation.folder_recovery" },
   { key = "esc esc SPC a q q", click = "Queue", to = "minga.queue" },
   { key = "⌘. or SPC a s", click = "Stop", to = "minga.conversation.stopped" },
   { key = "esc esc SPC a r", click = "2 files changed · review", to = "minga.review.buffer" },
@@ -1569,6 +1570,20 @@ exits = [
   { key = "q (Normal mode, outside the composer)", click = "", to = "edit.plain" },
 ]
 notes = "Says what was interrupted and what was already changed. The modeline reads \"Minga stopped\"; the queue is kept; Continue resumes the same task."
+
+[[scenario]]
+id = "minga.conversation.folder_recovery"
+journey = "minga"
+title = "Conversation tool step stopped without a working folder"
+surfaces = ["split:conversation", "composer"]
+states = ["stopped"]
+frontends = ["macos", "tui"]
+status = "designed"
+boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
+exits = [
+  { key = "esc esc SPC a v", click = "close split", to = "edit.plain" },
+]
+notes = "The collapsed row names the missing folder and offers New conversation in folder… without a warning banner. The keyboard path is SPC a S f in Normal mode."
 
 [[scenario]]
 id = "minga.queue.empty"

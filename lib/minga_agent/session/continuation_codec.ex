@@ -64,6 +64,7 @@ defmodule MingaAgent.Session.ContinuationCodec do
                     :cancelled,
                     :error,
                     :approval_timeout,
+                    :no_working_folder,
                     :codex_responses_exact_prefix_v1,
                     :minga_origin,
                     :job_notice,

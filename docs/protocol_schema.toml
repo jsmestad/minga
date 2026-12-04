@@ -120,7 +120,8 @@ version = "2.0.0"
 # protocol_version 76 adds hover_focus (0x7E) and a Focus capability bit in gui_hover_action (0x96), scoped to the presented compact document.
 # protocol_version 77 (#4739) carries the exact conversation's title in gui_agent_chat section 0x12.
 # protocol_version 78 (#4675) retires named workspaces: gui_workspaces (0x98), gui_status_bar section 0x0D and actions 0x1F–0x21.
-protocol_version = 78
+# protocol_version 79 (#4863) adds a tool transcript row with a folder recovery offer (message kind 0x0D), echoed by the agent_folder_recovery action (0x7F).
+protocol_version = 79
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1700,6 +1701,11 @@ value = 0x7D
 [[gui_actions]]
 name = "hover_focus"
 value = 0x7E
+
+# Stable tool message ID (u32) + opaque 16-byte folder recovery offer.
+[[gui_actions]]
+name = "agent_folder_recovery"
+value = 0x7F
 
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #

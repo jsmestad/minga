@@ -9,13 +9,18 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Test.AgentSessionStart
+  alias MingaAgent.SessionManager
+  alias MingaAgent.WorkingFolder
+  alias MingaEditor.Agent.PromptBuffer
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Commands.Agent, as: AgentCommands
+  alias MingaEditor.Commands.AgentSession
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Buffers
 
-  @no_folder "Minga has no folder to work in. Open a file or a folder."
+  @no_folder "This conversation has no working folder."
 
   setup do
     outside =
@@ -66,6 +71,56 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
 
     assert opts |> Keyword.fetch!(:provider_opts) |> Keyword.fetch!(:working_folder) ==
              {:folder, Path.join(outside, "second")}
+  end
+
+  test "a folder replaced after the editor requests the start cannot start a session",
+       %{outside: outside} do
+    supervisor = start_supervised!({DynamicSupervisor, strategy: :one_for_one})
+    manager = start_supervised!({SessionManager, name: nil, session_supervisor: supervisor})
+    test = self()
+
+    # Hold the editor's asynchronous request until the selected directory is replaced.
+    gate =
+      spawn_link(fn ->
+        receive do
+          {:"$gen_call", from, {:start_session, opts}} ->
+            send(test, :start_requested)
+
+            receive do
+              :start_session ->
+                opts =
+                  Keyword.merge(opts,
+                    persist?: false,
+                    credentials_snapshot_fn: fn ->
+                      flunk("rejected start configured a provider")
+                    end
+                  )
+
+                GenServer.reply(from, SessionManager.start_session(manager, opts))
+            end
+        end
+      end)
+
+    folder = Path.join(outside, "lib")
+    selection = WorkingFolder.pin_launch(WorkingFolder.folder(folder))
+    opened = gate |> state() |> AgentSession.start_in_folder(selection, "Keep this draft")
+    assert_receive :start_requested
+
+    File.rename!(folder, Path.join(outside, "original"))
+    File.mkdir!(folder)
+    send(gate, :start_session)
+
+    failed = AgentSessionStart.settle(opened)
+    ui = failed.workspace.agent_ui
+
+    assert %{message: "The working folder changed before Minga could start.", remedy: {:retry, _}} =
+             UIState.start_failure(ui)
+
+    assert PromptBuffer.prompt_text(ui) == "Keep this draft"
+    assert DynamicSupervisor.which_children(supervisor) == []
+
+    assert {:stop, :launch_folder_changed} =
+             MingaAgent.Providers.Native.init(launch_folder: selection)
   end
 
   test "the conversation says once which folder Minga works in", %{outside: outside} do

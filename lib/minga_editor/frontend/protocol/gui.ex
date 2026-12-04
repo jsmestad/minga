@@ -124,6 +124,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_file_tree_refresh Opcodes.gui_action_file_tree_refresh()
   @gui_action_agent_tool_toggle Opcodes.gui_action_agent_tool_toggle()
   @gui_action_agent_read_retained_output Opcodes.gui_action_agent_read_retained_output()
+  @gui_action_agent_folder_recovery Opcodes.gui_action_agent_folder_recovery()
   @gui_action_agent_composer_submit Opcodes.gui_action_agent_composer_submit()
   @gui_action_agent_composer_queue Opcodes.gui_action_agent_composer_queue()
   @gui_action_agent_start_remedy Opcodes.gui_action_agent_start_remedy()
@@ -262,6 +263,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | :file_tree_refresh
           | {:agent_tool_toggle, message_id :: non_neg_integer()}
           | {:agent_read_retained_output, MingaEditor.Agent.RetainedOutputTarget.t()}
+          | {:agent_folder_recovery, MingaEditor.Agent.FolderRecovery.t()}
           | {:agent_composer_submit, generation :: pos_integer(), offer :: pos_integer() | nil}
           | {:agent_composer_queue, pos_integer(), pos_integer() | nil, :steering | :follow_up,
              MingaAgent.Session.queue_target()}
@@ -905,6 +907,13 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
         {:ok,
          {:agent_read_retained_output,
           MingaEditor.Agent.RetainedOutputTarget.new(offer, message_id)}}
+
+  def decode_gui_action(
+        @gui_action_agent_folder_recovery,
+        <<message_id::32, offer::binary-size(16)>>
+      )
+      when message_id > 0 and offer != <<0::128>>,
+      do: {:ok, {:agent_folder_recovery, MingaEditor.Agent.FolderRecovery.new(offer, message_id)}}
 
   def decode_gui_action(
         @gui_action_execute_command,

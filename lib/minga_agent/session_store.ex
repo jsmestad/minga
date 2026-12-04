@@ -1662,6 +1662,7 @@ defmodule MingaAgent.SessionStore do
   defp valid_snapshot_message?(%{"type" => "tool_call"} = message, version) do
     non_empty_string?(message["id"]) and non_empty_string?(message["name"]) and
       is_map(message["args"]) and valid_tool_terminal?(message, version) and
+      valid_recovery_text?(message) and
       (is_nil(message["result"]) or is_binary(message["result"])) and
       is_boolean(message["is_error"]) and is_boolean(message["collapsed"]) and
       valid_persisted_output?(message, version)
@@ -1689,7 +1690,16 @@ defmodule MingaAgent.SessionStore do
     do:
       message["status"] in ["running", "complete", "error"] and is_nil(message["terminal_reason"])
 
+  defp valid_recovery_text?(
+         %{"status" => "denied", "terminal_reason" => "no_working_folder"} =
+           message
+       ),
+       do: is_nil(message["recovery_text"]) or is_binary(message["recovery_text"])
+
+  defp valid_recovery_text?(message), do: is_nil(message["recovery_text"])
+
   defp valid_tool_reason?("error", {:ok, "approval_timeout"}), do: true
+  defp valid_tool_reason?("denied", {:ok, "no_working_folder"}), do: true
 
   defp valid_tool_reason?(status, {:ok, nil})
        when status in ["running", "complete", "denied", "cancelled", "error"], do: true
@@ -1703,8 +1713,7 @@ defmodule MingaAgent.SessionStore do
 
   defp valid_tool_error_flag?(_status, _flag), do: false
 
-  defp valid_tool_duration?("denied", nil, nil), do: true
-  defp valid_tool_duration?("denied", nil, _duration), do: false
+  defp valid_tool_duration?("denied", _reason, duration), do: is_nil(duration)
   defp valid_tool_duration?("error", "approval_timeout", nil), do: true
   defp valid_tool_duration?("error", "approval_timeout", _duration), do: false
   defp valid_tool_duration?(_status, _reason, nil), do: true
@@ -2197,6 +2206,7 @@ defmodule MingaAgent.SessionStore do
       "duration_ms" => tc.duration_ms,
       "preview" => serialize_tool_preview(tc.preview)
     }
+    |> put_recovery_text(MingaAgent.ToolCall.recovery_text(tc))
   end
 
   defp serialize_message({:system, text, level}) do
@@ -2206,8 +2216,12 @@ defmodule MingaAgent.SessionStore do
   defp serialize_message({:usage, %MingaAgent.TurnUsage{} = usage}),
     do: %{"type" => "usage", "data" => serialize_usage(usage)}
 
+  defp put_recovery_text(message, nil), do: message
+  defp put_recovery_text(message, text), do: Map.put(message, "recovery_text", text)
+
   defp serialize_terminal_reason(nil), do: nil
   defp serialize_terminal_reason(:approval_timeout), do: "approval_timeout"
+  defp serialize_terminal_reason(:no_working_folder), do: "no_working_folder"
 
   @spec serialize_output(Output.t() | nil) :: map() | nil
   defp serialize_output(nil), do: nil
@@ -2432,6 +2446,7 @@ defmodule MingaAgent.SessionStore do
         args: raw["args"] || %{},
         status: deserialize_tool_status(raw["status"]),
         terminal_reason: deserialize_terminal_reason(raw["terminal_reason"]),
+        recovery_text: raw["recovery_text"],
         result: raw["result"] || "",
         output: deserialize_output(raw["output"]),
         is_error: Map.get(raw, "is_error", false),
@@ -2536,6 +2551,7 @@ defmodule MingaAgent.SessionStore do
 
   defp deserialize_terminal_reason(nil), do: nil
   defp deserialize_terminal_reason("approval_timeout"), do: :approval_timeout
+  defp deserialize_terminal_reason("no_working_folder"), do: :no_working_folder
 
   @spec deserialize_system_level(String.t() | nil) :: MingaAgent.Message.system_level()
   defp deserialize_system_level("error"), do: :error

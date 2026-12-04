@@ -2027,14 +2027,31 @@ public enum Wire {
         }
     }
 
-    /// A tool call's one line in the conversation: the sentence the BEAM writes and the shared state byte it is drawn in (`SpineState(wire:)`). Frontends render both as sent and never map a tool status to words.
+    /// The action and opaque identity offered by the BEAM for a tool stopped without a working folder.
+    public struct FolderRecoveryOffer: Equatable, Sendable {
+        public let high: UInt64
+        public let low: UInt64
+        public let label: String
+        public let keyHint: String
+
+        public init(high: UInt64, low: UInt64, label: String, keyHint: String) {
+            self.high = high
+            self.low = low
+            self.label = label
+            self.keyHint = keyHint
+        }
+    }
+
+    /// A tool call's sentence, shared state byte and optional recovery action; frontends render them as sent.
     public struct ToolStep: Equatable, Sendable {
         public let text: String
         public let state: UInt8
+        public let folderRecovery: FolderRecoveryOffer?
 
-        public init(text: String = "", state: UInt8 = 0) {
+        public init(text: String = "", state: UInt8 = 0, folderRecovery: FolderRecoveryOffer? = nil) {
             self.text = text
             self.state = state
+            self.folderRecovery = folderRecovery
         }
     }
 

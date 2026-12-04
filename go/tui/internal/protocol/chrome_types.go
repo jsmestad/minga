@@ -540,6 +540,14 @@ type AgentChatMessage struct {
 	State byte
 
 	RetainedOutputOffer [16]byte
+	FolderRecovery      *AgentFolderRecovery
+}
+
+// AgentFolderRecovery is the BEAM-authored action on a folder-blocked tool.
+type AgentFolderRecovery struct {
+	Offer   [16]byte
+	Label   string
+	KeyHint string
 }
 
 // AgentMarkdownBlock is a BEAM-authored semantic markdown block. Renderers must not infer block/card structure from styled-run flags.

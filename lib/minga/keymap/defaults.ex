@@ -169,6 +169,7 @@ defmodule Minga.Keymap.Defaults do
 
     # SPC a S: Session
     {~k(a S n), :agent_new_session, "New session"},
+    {~k(a S f), :agent_folder_recovery, "New conversation in folder…"},
     {~k(a S h), :agent_session_history, "Resume a session"},
     {~k(a S R), :agent_session_rename, "Rename session"},
     {~k(a S m), :agent_pick_model, "Pick model"},

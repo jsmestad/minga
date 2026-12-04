@@ -63,7 +63,7 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
 
   def encode_message_body({:tool_call, %ToolCallView{} = tc}) do
     Writer.new(@command)
-    |> tool_message_header(0x04, 0x0B, tc.retained_output_offer)
+    |> plain_tool_header(tc)
     |> Writer.uint8(:status, tool_call_status_byte(tc.status))
     |> Writer.uint8(:is_error, bool_byte(tc.is_error))
     |> Writer.uint8(:collapsed, bool_byte(tc.collapsed))
@@ -148,6 +148,18 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
     |> Writer.uint8(:message_kind, offered)
     |> Writer.append(offer)
   end
+
+  @spec plain_tool_header(Writer.t(), ToolCallView.t()) :: Writer.t()
+  defp plain_tool_header(writer, %ToolCallView{folder_recovery: {<<_::128>> = offer, label, hint}}) do
+    writer
+    |> Writer.uint8(:message_kind, 0x0D)
+    |> Writer.append(offer)
+    |> Writer.string16(:folder_recovery_label, label)
+    |> Writer.string16(:folder_recovery_key_hint, hint)
+  end
+
+  defp plain_tool_header(writer, %ToolCallView{retained_output_offer: offer}),
+    do: tool_message_header(writer, 0x04, 0x0B, offer)
 
   @spec encode_text_message(non_neg_integer(), String.t()) :: binary()
   defp encode_text_message(kind, text) do

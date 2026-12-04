@@ -577,6 +577,8 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			agent = m.presentedComposerHandler()
 		}
 	}
+	recovery, recoveryStamp := m.presentedAgentFolderRecoveryHandler(layers)
+	promptReview, promptReviewStamp := m.presentedPromptReviewHandler()
 	queue := m.presentedAgentQueueHandler(layers)
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
@@ -588,12 +590,19 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
 	uncoveredSidebar := sidebarBox.Width > 0 && !m.pickerVisible() && !m.whichKeyVisible()
 	return func(msg tea.MouseMsg) tea.Cmd {
+		if promptReview != nil {
+			if packet, exact := promptReview(msg); exact {
+				claim.claimed = true
+				claim.packet = packet
+				return nil
+			}
+		}
 		if uncoveredSidebar && sidebarBox.Contains(msg.Mouse().X, msg.Mouse().Y) {
 			switch msg.(type) {
 			case tea.MouseClickMsg, tea.MouseReleaseMsg:
@@ -651,6 +660,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && peek != nil {
 				peek(click)
 			}
+			if !claim.claimed && recovery != nil {
+				recovery(click)
+			}
 			if !claim.claimed && agent != nil {
 				agent(click)
 			}
@@ -659,7 +671,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ output.stamp()
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ output.stamp()
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {

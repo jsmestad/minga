@@ -5,7 +5,7 @@ defmodule MingaAgent.WorkingFolderTest do
 
   @moduletag :tmp_dir
 
-  @no_folder "Minga has no folder to work in. Open a file or a folder."
+  @no_folder "This conversation has no working folder."
 
   # What marks a root as a project, decided by the test instead of by a real directory.
   defp version_control, do: fn _root -> :version_control end

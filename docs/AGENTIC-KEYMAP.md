@@ -144,6 +144,7 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | `SPC a i` | Inspect the latest batch of subagents beside its parent conversation |
 | `SPC a n` | New task: type its goal and it starts beside what you are doing |
 | `SPC a S n` | New, empty agent session in the conversation |
+| `SPC a S f` | Choose a folder-blocked tool step and open a new conversation with the original request as an unsent draft |
 | `SPC a s` | Stop the agent's current turn; queued messages stay queued. It works from any buffer: with a file in front it stops the conversation shown last (the one the modeline speaks for), or the only one working. With several working and none shown last it stops nothing and says so. On macOS, `⌘.` does the same from a file too |
 | `SPC a ?` | Ask about the current line or the selection, inline |
 | `SPC a e` | Rewrite the selection, inline |

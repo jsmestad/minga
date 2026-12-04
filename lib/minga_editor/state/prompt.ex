@@ -5,7 +5,7 @@ defmodule MingaEditor.State.Prompt do
   `MingaEditor.PromptUI` handles the modal lifecycle and invokes callbacks.
   """
 
-  @type kind :: :text | :confirm
+  @type kind :: :text | :confirm | :review_value
 
   @type t :: %__MODULE__{
           handler: module() | nil,
@@ -56,7 +56,9 @@ defmodule MingaEditor.State.Prompt do
 
   @doc "Inserts text at the cursor, advancing it by the inserted text's own grapheme count."
   @spec insert_text(t(), String.t()) :: t()
-  def insert_text(%__MODULE__{kind: :confirm} = prompt, _inserted), do: prompt
+  def insert_text(%__MODULE__{kind: kind} = prompt, _inserted)
+      when kind in [:confirm, :review_value],
+      do: prompt
 
   def insert_text(%__MODULE__{} = prompt, ""), do: prompt
 
@@ -79,6 +81,7 @@ defmodule MingaEditor.State.Prompt do
 
   @doc "Deletes the grapheme before the cursor and moves one position left."
   @spec backspace(t()) :: t()
+  def backspace(%__MODULE__{kind: :review_value} = prompt), do: prompt
   def backspace(%__MODULE__{cursor: 0} = prompt), do: prompt
 
   def backspace(%__MODULE__{text: text, cursor: cursor} = prompt) do
@@ -101,6 +104,8 @@ defmodule MingaEditor.State.Prompt do
 
   @doc "Deletes the grapheme at the cursor without moving it."
   @spec delete_forward(t()) :: t()
+  def delete_forward(%__MODULE__{kind: :review_value} = prompt), do: prompt
+
   def delete_forward(%__MODULE__{text: text, cursor: cursor} = prompt) do
     {before, remaining} = String.split_at(text, cursor)
 
@@ -113,6 +118,13 @@ defmodule MingaEditor.State.Prompt do
   @doc "Applies a readline edit (`⌃A`, `⌃E`, `⌃H`, `⌃W`, `⌃U`, `⌃K`) to the text and cursor."
   @spec line_edit(t(), Minga.Editing.LineEdit.edit()) :: t()
   def line_edit(%__MODULE__{kind: :confirm} = prompt, _edit), do: prompt
+
+  def line_edit(%__MODULE__{kind: :review_value, text: text, cursor: cursor} = prompt, edit) do
+    case Minga.Editing.LineEdit.apply(edit, text, cursor) do
+      {^text, next} -> %{prompt | cursor: next}
+      {_changed, _next} -> prompt
+    end
+  end
 
   def line_edit(%__MODULE__{text: text, cursor: cursor} = prompt, edit) do
     {text, cursor} = Minga.Editing.LineEdit.apply(edit, text, cursor)
@@ -158,6 +170,13 @@ defmodule MingaEditor.State.Prompt do
 
   def resolve_activation(%__MODULE__{kind: :text}, _generation, "Submit"), do: {:ok, :submit}
   def resolve_activation(%__MODULE__{kind: :text}, _generation, "Cancel"), do: {:ok, :cancel}
+
+  def resolve_activation(%__MODULE__{kind: :review_value}, _generation, "Confirm"),
+    do: {:ok, :submit}
+
+  def resolve_activation(%__MODULE__{kind: :review_value}, _generation, "Cancel"),
+    do: {:ok, :cancel}
+
   def resolve_activation(%__MODULE__{kind: :confirm}, _generation, "Yes"), do: {:ok, :submit}
   def resolve_activation(%__MODULE__{kind: :confirm}, _generation, "No"), do: {:ok, :cancel}
   def resolve_activation(%__MODULE__{}, _generation, _item_id), do: {:error, :not_found}

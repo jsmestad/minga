@@ -5,6 +5,7 @@ defmodule MingaAgent.Session.TurnExecutionTest do
   alias MingaAgent.Question
   alias MingaAgent.Question.Pending, as: PendingQuestion
   alias MingaAgent.Question.Target, as: QuestionTarget
+  alias MingaAgent.Session.ContinuationCodec
   alias MingaAgent.Session.TurnExecution
   alias MingaAgent.ToolApproval
 
@@ -430,6 +431,7 @@ defmodule MingaAgent.Session.TurnExecutionTest do
              )
 
     assert {:ok, ^request} = TurnExecution.queued_editable_text(queued, 1, 1)
+    assert TurnExecution.queued_authored_text(queued, :next_turn) == request
 
     assert {:ok, edited} =
              TurnExecution.change_queued_input(
@@ -442,9 +444,28 @@ defmodule MingaAgent.Session.TurnExecutionTest do
     assert TurnExecution.queues(edited) == {[], [[ContentPart.text("New prompt"), captured]]}
     assert {:error, :stale_queue_revision} = TurnExecution.queued_editable_text(edited, 1, 1)
     assert {:ok, "New prompt"} = TurnExecution.queued_editable_text(edited, 1, 2)
+    assert TurnExecution.queued_authored_text(edited, :next_turn) == "New prompt"
     assert {:ok, recalled, _} = TurnExecution.recall_draft(edited, nil)
     assert recalled.text == "New prompt"
     assert recalled.attachments == attachments
+  end
+
+  test "only a single proven authored queued input can supply recovery text after reload" do
+    source = state(:exec, :thinking)
+    text = "Make the change\n  exactly"
+    assert {:queued, known} = TurnExecution.admit_prompt(source, :steering, text, text)
+    assert {:queued, unknown} = TurnExecution.admit_prompt(source, :steering, text)
+    assert {:queued, multiple} = TurnExecution.admit_prompt(known, :follow_up, text, text)
+
+    for {execution, expected} <- [{known, text}, {unknown, nil}, {multiple, nil}] do
+      encoded =
+        execution |> TurnExecution.pending_inputs() |> ContinuationCodec.encode_pending_inputs()
+
+      assert {:ok, pending} = ContinuationCodec.decode_pending_inputs(encoded)
+      restored = TurnExecution.restore_pending_inputs(pending)
+
+      assert TurnExecution.queued_authored_text(restored, :next_turn) == expected
+    end
   end
 
   test "a restored receipt admits identical text only under a new submission identity" do

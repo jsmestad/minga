@@ -411,6 +411,31 @@ struct KeyboardInputTests {
         #expect(view.hasMarkedText() == false)
     }
 
+    @Test("composer Escape and ordinary typing reach the BEAM in key order, even before a new frame")
+    @MainActor func parentComposerKeysFollowModalDispatch() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        gui.agentChatState.update(
+            visible: true, status: .idle, model: "", thinkingLevel: "", prompt: "draft",
+            promptLineCount: 1, promptCursorLine: 0, promptCursorCol: 5, promptMode: .insert,
+            promptVisibleRows: 1, promptCompletion: nil, promptPresentation: 201, promptFocused: true
+        )
+        view.inputMethodEventHandlerForTesting = { [weak view] event in
+            view?.insertText(event.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        let escape = try #require(keyEvent(keyCode: 53))
+        let i = try #require(keyEvent(keyCode: 34, characters: "i", charactersIgnoringModifiers: "i"))
+
+        view.keyDown(with: escape)
+        view.keyDown(with: i)
+        view.keyDown(with: i)
+
+        #expect(spy.keyPressCalls.map(\.codepoint) == [27, 105, 105])
+        #expect(!spy.actions.contains { if case .subagentPeek = $0 { true } else { false } })
+    }
+
     @Test("parent composition commits with its displayed draft presentation rather than generic keys")
     @MainActor func parentCompositionCommitsToExactDraft() throws {
         let spy = SpyEncoder()

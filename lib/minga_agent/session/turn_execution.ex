@@ -32,7 +32,11 @@ defmodule MingaAgent.Session.TurnExecution do
 
   @type queued_input ::
           {id :: pos_integer(), revision :: pos_integer(), content(),
-           [DraftSnapshot.attachment()], String.t() | nil}
+           [DraftSnapshot.attachment()], queued_source()}
+
+  # `true` proves the content binary itself was authored; `nil` leaves its
+  # provenance unknown. A separate string is needed only when content differs.
+  @type queued_source :: String.t() | true | nil
   @type queue_receipt ::
           {id :: pos_integer(), submission_id :: String.t(), prompt_kind(),
            committed_revision :: pos_integer()}
@@ -439,16 +443,20 @@ defmodule MingaAgent.Session.TurnExecution do
 
   @doc "Admits a prompt by starting an inactive turn or queueing behind an active turn."
   @spec admit_prompt(t(), prompt_kind(), content()) :: prompt_admission()
+  @spec admit_prompt(t(), prompt_kind(), content(), String.t() | nil) :: prompt_admission()
+  def admit_prompt(execution, kind, content, authored_text \\ nil)
+
   def admit_prompt(
         %__MODULE__{phase: {:active, _activity, _approval, _error}} = execution,
         kind,
-        content
+        content,
+        authored_text
       )
       when kind in [:steering, :follow_up] do
-    queue_prompt(execution, kind, content)
+    queue_prompt(execution, kind, content, [], authored_text)
   end
 
-  def admit_prompt(%__MODULE__{} = execution, kind, _content)
+  def admit_prompt(%__MODULE__{} = execution, kind, _content, _authored_text)
       when kind in [:steering, :follow_up] do
     {:ok, next} = begin_turn(execution)
     {:send_now, next}
@@ -803,8 +811,9 @@ defmodule MingaAgent.Session.TurnExecution do
          {:replace_text, text}
        ) do
     if byte_size(text) <= @max_pending_bytes and String.valid?(text) do
-      editable = if is_binary(source), do: text, else: nil
-      entry = {id, revision + 1, replace_queued_text(content, text), refs, editable}
+      replacement = replace_queued_text(content, text)
+      editable = if is_nil(source), do: nil, else: queue_source(replacement, text)
+      entry = {id, revision + 1, replacement, refs, editable}
       {:ok, List.keyreplace(queue, id, 0, entry)}
     else
       {:error, :invalid_queue_text}
@@ -821,7 +830,7 @@ defmodule MingaAgent.Session.TurnExecution do
            (byte_size(text) <= @max_pending_bytes and String.valid?(text)) ||
              {:error, :invalid_queue_text},
          {:ok, replacement} <- replace_prompt_content(content, refs, resolved) do
-      entry = {id, revision + 1, replacement, refs, text}
+      entry = {id, revision + 1, replacement, refs, queue_source(replacement, text)}
       {:ok, List.keyreplace(queue, id, 0, entry)}
     end
   end
@@ -887,10 +896,12 @@ defmodule MingaAgent.Session.TurnExecution do
     end
   end
 
-  @spec recall_editable_text(String.t() | nil, content(), [DraftSnapshot.attachment()]) ::
+  @spec recall_editable_text(queued_source(), content(), [DraftSnapshot.attachment()]) ::
           {:ok, iodata()} | {:error, :queue_content_not_recallable}
   defp recall_editable_text(source, _content, _attachments) when is_binary(source),
     do: {:ok, source}
+
+  defp recall_editable_text(true, text, []), do: {:ok, text}
 
   defp recall_editable_text(nil, content, attachments),
     do: recall_editable_text(content, attachments)
@@ -938,6 +949,30 @@ defmodule MingaAgent.Session.TurnExecution do
   @spec queues(t()) :: {[content()], [content()]}
   def queues(%__MODULE__{} = execution),
     do: {prompt_contents(execution.steering_queue), prompt_contents(execution.follow_up_queue)}
+
+  @doc "Returns proven authored text only when a dispatch consumes exactly one queued prompt."
+  @spec queued_authored_text(t(), :steering | :next_turn) :: String.t() | nil
+  def queued_authored_text(%__MODULE__{steering_queue: steering}, :steering),
+    do: single_queued_source(steering)
+
+  def queued_authored_text(
+        %__MODULE__{steering_queue: [], follow_up_queue: follow_up},
+        :next_turn
+      ),
+      do: single_queued_source(follow_up)
+
+  def queued_authored_text(
+        %__MODULE__{steering_queue: steering, follow_up_queue: []},
+        :next_turn
+      ),
+      do: single_queued_source(steering)
+
+  def queued_authored_text(%__MODULE__{}, :next_turn), do: nil
+
+  @spec single_queued_source([queued_input()]) :: String.t() | nil
+  defp single_queued_source([{_, _, content, _, true}]), do: content
+  defp single_queued_source([{_, _, _, _, source}]) when is_binary(source), do: source
+  defp single_queued_source(_entries), do: nil
 
   @doc "Captures the durable input queues without session trust or runtime phase."
   @spec pending_inputs(t()) :: pending_inputs()
@@ -1003,7 +1038,7 @@ defmodule MingaAgent.Session.TurnExecution do
        when is_integer(id) and id > 0 and id < next and is_integer(revision) and
               revision > 0 and is_list(attachments) do
     if valid_queue_content?(content) and valid_queue_attachments?(attachments) and
-         (is_nil(source) or (is_binary(source) and String.valid?(source))) and
+         valid_queue_source?(source, content, attachments) and
          not is_map_key(seen, id) do
       validate_entries(rest, next, Map.put(seen, id, true))
     else
@@ -1012,6 +1047,15 @@ defmodule MingaAgent.Session.TurnExecution do
   end
 
   defp validate_entries(_invalid, _next, _seen), do: :invalid
+
+  @spec valid_queue_source?(term(), content(), [DraftSnapshot.attachment()]) :: boolean()
+  defp valid_queue_source?(nil, _content, _attachments), do: true
+  defp valid_queue_source?(true, content, []), do: is_binary(content)
+
+  defp valid_queue_source?(source, _content, _attachments) when is_binary(source),
+    do: String.valid?(source)
+
+  defp valid_queue_source?(_source, _content, _attachments), do: false
 
   @spec valid_queue_attachments?([term()]) :: boolean()
   defp valid_queue_attachments?(attachments) do
@@ -1274,9 +1318,8 @@ defmodule MingaAgent.Session.TurnExecution do
           String.t() | nil
         ) ::
           prompt_admission()
-  defp queue_prompt(%__MODULE__{} = execution, kind, content, attachments \\ [], source \\ nil) do
-    source = if source == content, do: nil, else: source
-    entry = {execution.next_prompt_id, 1, content, attachments, source}
+  defp queue_prompt(%__MODULE__{} = execution, kind, content, attachments, source) do
+    entry = {execution.next_prompt_id, 1, content, attachments, queue_source(content, source)}
     candidate = put_queued_input(execution, kind, entry)
 
     if pending_size_allowed?(candidate) do
@@ -1285,6 +1328,10 @@ defmodule MingaAgent.Session.TurnExecution do
       {:error, :prompt_queue_full}
     end
   end
+
+  @spec queue_source(content(), String.t() | nil) :: queued_source()
+  defp queue_source(content, source) when source == content, do: true
+  defp queue_source(_content, source), do: source
 
   @spec pending_size_allowed?(t()) :: boolean()
   defp pending_size_allowed?(%__MODULE__{steering_queue: steering, follow_up_queue: follow_up}),

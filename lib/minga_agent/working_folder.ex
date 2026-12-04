@@ -416,7 +416,7 @@ defmodule MingaAgent.WorkingFolder do
   # A surface that cuts a long line then cuts the end of the path.
   @spec refusal(t()) :: String.t() | nil
   def refusal({:unavailable, :none}),
-    do: "Minga has no folder to work in. Open a file or a folder."
+    do: "This conversation has no working folder."
 
   def refusal({:unavailable, {:too_broad, path}}) do
     "Minga has no folder to work in: #{Project.collapse_home(path)} is too broad. " <>

@@ -937,6 +937,32 @@ struct EncoderGUIActionTests {
         #expect(payload == Data(expected))
     }
 
+    @Test("Folder recovery sends only the displayed message ID and opaque offer")
+    func agentFolderRecoveryLayout() {
+        let offer = Wire.FolderRecoveryOffer(
+            high: 0x05060708090A0B0C, low: 0x0D0E0F1011121314,
+            label: "New conversation in folder…", keyHint: "SPC a f"
+        )
+        let payload = captureFrame {
+            #expect($0.send(.agentFolderRecovery(messageID: 0x01020304, offer: offer)).wasAccepted)
+        }
+        let expected: [UInt8] = [OP_GUI_ACTION, 0x7F] + Array(1...20)
+        #expect(payload == Data(expected))
+    }
+
+    @Test("Folder recovery rejects a missing message ID or missing offer")
+    func agentFolderRecoveryRejection() {
+        let zeroOffer = Wire.FolderRecoveryOffer(high: 0, low: 0, label: "New conversation in folder…", keyHint: "")
+        let offer = Wire.FolderRecoveryOffer(high: 0, low: 1, label: zeroOffer.label, keyHint: "")
+        let actions: [OutboundAction] = [.agentFolderRecovery(messageID: 1, offer: zeroOffer), .agentFolderRecovery(messageID: 0, offer: offer)]
+        for action in actions {
+            let wire = captureWire { #expect(!$0.send(action).wasAccepted) }
+            let payloadSize = wire.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            #expect(wire.count == 4 + payloadSize)
+            #expect(wire.dropFirst(4).first == OP_LOG_MESSAGE)
+        }
+    }
+
     @Test("execute_command encodes command name with length prefix")
     func executeCommandLayout() {
         let payload = captureFrame { $0.send(.executeCommand(name: "buffer_prev")) }

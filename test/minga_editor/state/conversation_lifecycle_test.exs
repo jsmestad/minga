@@ -8,6 +8,7 @@ defmodule MingaEditor.State.ConversationLifecycleTest do
   alias MingaAgent.Tool.Output.{Range, Reference}
   alias MingaAgent.ToolCall
   alias MingaEditor.Agent.DraftWorkflow
+  alias MingaEditor.Agent.FolderRecovery
   alias MingaEditor.Agent.RetainedOutputTarget
   alias MingaEditor.Agent.SessionEventWorkflow
   alias MingaEditor.Agent.UIState
@@ -261,6 +262,129 @@ defmodule MingaEditor.State.ConversationLifecycleTest do
 
     assert {:picker, %{picker_ui: %{context: %{message_id: 1, reference: ^reference}}}} =
              opened.shell_runtime.state.modal
+  end
+
+  test "folder recovery confirms the pinned directory and copies only the chosen request" do
+    {:ok, id, session} =
+      SessionManager.start_session(persist?: false, working_folder: {:unavailable, :none})
+
+    on_exit(fn -> stop_session(session) end)
+    %{connection: connection} = Session.editor_snapshot(session)
+    state = state_with_named_connection(connection)
+    dir = Path.join(System.tmp_dir!(), "minga-recovery-#{System.unique_integer([:positive])}")
+    File.mkdir!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    {:ok, root} = Minga.Project.Root.canonical_path(dir)
+    loose = Path.join(root, "loose")
+    File.mkdir!(loose)
+
+    call =
+      ToolCall.new("duplicate-provider-id", "list_directory", %{"path" => "."})
+      |> ToolCall.refuse_without_folder(
+        "This conversation has no working folder.",
+        nil,
+        "First request\nwith a second line"
+      )
+
+    later_call =
+      ToolCall.new("duplicate-provider-id", "list_directory", %{"path" => "."})
+      |> ToolCall.refuse_without_folder(
+        "This conversation has no working folder.",
+        nil,
+        "A later request"
+      )
+
+    old_messages = [
+      {:user, "First request\nwith a second line\n\nCaptured attachment must not carry over"},
+      {:tool_call, call},
+      {:user, "A later request"},
+      {:tool_call, later_call}
+    ]
+
+    old = Minga.Test.TranscriptFixture.projection(old_messages)
+    displayed = Minga.Test.TranscriptFixture.projection(old_messages)
+    panel = Panel.install_transcript(state.workspace.agent_ui.panel, displayed, :keep)
+    state = Traditional.Workflow.install_agent_panel(state, panel)
+    previous_offer = FolderRecovery.offer({id, connection.target.epoch, old.generation}, 2, call)
+    offer = FolderRecovery.offer({id, connection.target.epoch, displayed.generation}, 2, call)
+    stale = FolderRecovery.new(previous_offer, 2)
+    target = FolderRecovery.new(offer, 2)
+
+    assert GuiActionHandler.dispatch(state, {:agent_folder_recovery, stale}).shell_runtime.state.modal ==
+             :none
+
+    picking = FolderRecovery.choose_step(state)
+
+    assert {:picker,
+            %{picker_ui: %{context: %{items: [%{id: ^target}, %{label: "A later request"}]}}}} =
+             picking.shell_runtime.state.modal
+
+    opened = GuiActionHandler.dispatch(state, {:agent_folder_recovery, target})
+
+    assert {:prompt, %{prompt_ui: %{context: %{target: ^target}}}} =
+             opened.shell_runtime.state.modal
+
+    {canceled, nil} = MingaEditor.PromptUI.handle_key(opened, 27, 0)
+    assert canceled.shell_runtime.state.modal == :none
+    assert Conversations.focused_id(canceled) == id
+
+    assert {:prompt, %{prompt_ui: %{kind: :text}}} =
+             FolderRecovery.choose_folder(canceled, target, "not an absolute folder").shell_runtime.state.modal
+
+    project = Path.join(root, "project")
+    nested = Path.join(project, "src")
+    File.mkdir_p!(nested)
+    File.touch!(Path.join(project, ".minga"))
+    project_confirmation = FolderRecovery.choose_folder(canceled, target, nested)
+
+    assert {:prompt,
+            %{prompt_ui: %{text: shown_path, context: %{selection: {{:folder, ^nested}, _}}}}} =
+             project_confirmation.shell_runtime.state.modal
+
+    assert shown_path == inspect(nested)
+
+    confirmation = FolderRecovery.choose_folder(canceled, target, loose)
+
+    assert {:prompt,
+            %{
+              prompt_ui: %{
+                kind: :review_value,
+                text: confirm_path,
+                generation: generation,
+                context: %{selection: selection}
+              }
+            }} =
+             confirmation.shell_runtime.state.modal
+
+    assert confirm_path == inspect(loose)
+    assert {^confirmation, nil} = MingaEditor.PromptUI.handle_key(confirmation, 13, 0)
+    assert ^confirmation = MingaEditor.PromptUI.activate(confirmation, generation + 1, "Confirm")
+
+    File.rename!(loose, Path.join(root, "removed"))
+    File.mkdir!(loose)
+    replaced = MingaEditor.PromptUI.activate(confirmation, generation, "Confirm")
+
+    assert replaced.shell_runtime.state.notice.message ==
+             "The working folder changed. Choose it again."
+
+    assert Conversations.focused_id(replaced) == id
+
+    assert :folder_changed = MingaAgent.WorkingFolder.validate_launch(selection)
+    {closed, nil} = MingaEditor.PromptUI.handle_key(replaced, 27, 0)
+    confirmation = FolderRecovery.choose_folder(closed, target, loose)
+    {:prompt, %{prompt_ui: %{generation: fresh}}} = confirmation.shell_runtime.state.modal
+    new = MingaEditor.PromptUI.activate(confirmation, fresh, "Confirm")
+    new_id = Conversations.focused_id(new)
+
+    assert is_binary(new_id) and new_id != id
+
+    assert {:ok, %{launch_folder: {{:folder, ^loose}, _}, ui: new_ui}} =
+             Conversations.fetch(new, new_id)
+
+    assert prompt_text(new_ui) == "First request\nwith a second line"
+    assert {:ok, %{ui: original, session: ^session}} = Conversations.fetch(new, id)
+    assert prompt_text(original) == "restart draft"
+    assert original.panel.transcript == displayed
   end
 
   defp state_with_named_connection(%{target: %{session: session, session_id: id}} = connection) do

@@ -47,10 +47,11 @@ defmodule MingaEditor.Remote.EventReplayTest do
              )
   end
 
-  test "replay preserves explicit terminal outcomes and approval expiry without text inference" do
+  test "replay preserves explicit terminal outcomes and their reasons without text inference" do
     for {encoded, outcome, encoded_reason, reason} <- [
           {"complete", :complete, nil, nil},
           {"denied", :denied, nil, nil},
+          {"denied", :denied, "no_working_folder", :no_working_folder},
           {"cancelled", :cancelled, nil, nil},
           {"error", :error, nil, nil},
           {"error", :error, "approval_timeout", :approval_timeout}

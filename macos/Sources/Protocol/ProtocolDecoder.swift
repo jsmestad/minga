@@ -4543,15 +4543,31 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
     let msgType: UInt8
     let pos: Int
     let retainedOffer: Wire.RetainedOutputOffer?
-    if encodedKind == 0x0B || encodedKind == 0x0C {
+    let folderRecovery: Wire.FolderRecoveryOffer?
+    switch encodedKind {
+    case 0x0B, 0x0C:
         guard beamId != 0, end >= bodyStart + 17 else { throw ProtocolDecodeError.malformed }
         msgType = encodedKind == 0x0B ? 0x04 : 0x08
         pos = bodyStart + 16
         retainedOffer = Wire.RetainedOutputOffer(high: try readU64(data, bodyStart + 1), low: try readU64(data, bodyStart + 9))
-    } else {
+        folderRecovery = nil
+    case 0x0D: // plain tool with a working-folder recovery offer
+        guard beamId != 0, end >= bodyStart + 17 else { throw ProtocolDecodeError.malformed }
+        let high = try readU64(data, bodyStart + 1)
+        let low = try readU64(data, bodyStart + 9)
+        guard high != 0 || low != 0 else { throw ProtocolDecodeError.malformed }
+        var payloadStart = bodyStart + 17
+        let label = try readRequiredString16(data: data, pos: &payloadStart, end: end)
+        let keyHint = try readRequiredString16(data: data, pos: &payloadStart, end: end)
+        folderRecovery = Wire.FolderRecoveryOffer(high: high, low: low, label: label, keyHint: keyHint)
+        retainedOffer = nil
+        msgType = 0x04
+        pos = payloadStart - 1 // The plain tool decoder reads status at pos + 1.
+    default:
         msgType = encodedKind
         pos = bodyStart
         retainedOffer = nil
+        folderRecovery = nil
     }
 
     switch msgType {
@@ -4589,7 +4605,7 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
         guard end >= toolPos + 1 else { throw ProtocolDecodeError.malformed }
         let stepState = data[toolPos]
         toolPos += 1
-        let step = Wire.ToolStep(text: try readRequiredString16(data: data, pos: &toolPos, end: end), state: stepState)
+        let step = Wire.ToolStep(text: try readRequiredString16(data: data, pos: &toolPos, end: end), state: stepState, folderRecovery: folderRecovery)
         guard end >= toolPos + 4 else { throw ProtocolDecodeError.malformed }
         let resultLen = Int(try readU32(data, toolPos))
         let resultStart = toolPos + 4

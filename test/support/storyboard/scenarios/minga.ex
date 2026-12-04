@@ -577,6 +577,35 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
             {"esc", "normal"}
           ])
       ),
+      Entry.built("minga.conversation.folder_recovery",
+        start: [
+          conversation: [
+            messages: [
+              {:user, "List the files here"},
+              {:tool_call,
+               MingaAgent.ToolCall.new("folder-blocked", "list_directory", %{"path" => "."})
+               |> MingaAgent.ToolCall.refuse_without_folder(
+                 "This conversation has no working folder."
+               )}
+            ]
+          ]
+        ],
+        reach: "SPC a v esc",
+        recognize: fn model ->
+          match?(%Model{conversation: %{blocks: blocks}} when is_list(blocks), model) and
+            {:folder_recovery, "File listing stopped. This conversation has no working folder.",
+             "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
+        end,
+        checks: [
+          Check.new("a collapsed tool lists the cause and next action together", fn model ->
+            assert {:folder_recovery,
+                    "File listing stopped. This conversation has no working folder.",
+                    "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
+
+            assert_mode(model, :normal)
+          end)
+        ]
+      ),
       Entry.built(
         "minga.queue",
         queue_scene(@queue_rows, [

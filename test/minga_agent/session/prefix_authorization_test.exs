@@ -7,6 +7,8 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
   alias Minga.Buffer.Process, as: BufferProcess
   alias MingaAgent.ProjectView
   alias MingaAgent.Credentials
+  alias MingaAgent.DraftAttachment
+  alias MingaAgent.DraftSnapshot
   alias MingaAgent.Event
   alias MingaAgent.Session
   alias MingaAgent.Session.Continuation
@@ -16,6 +18,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
   alias MingaAgent.Test.ModelSelectionFixture
   alias MingaAgent.Tool.Registry, as: ToolRegistry
   alias MingaAgent.Tool.Spec
+  alias MingaAgent.ToolCall
   alias MingaAgent.ToolApproval.Public
   alias MingaAgent.ToolApproval.Target
   alias ReqLLM.StreamChunk
@@ -539,18 +542,85 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
         provider_opts: [project_root: nil]
       )
 
-    assert :ok = Session.send_prompt(session, "run it")
+    id = Session.session_id(session)
+    opts = [artifact_runtime: context.runtime]
+    authored = "run it\nwith trailing spaces  "
+    draft = %DraftSnapshot{text: authored, cursor: {0, 0}, paste_blocks: [], attachments: []}
+    captured = "Captured terminal output, not something the user wrote.\n"
+
+    assert {:ok, 1, attachment} =
+             SessionStore.attach_text(
+               id,
+               0,
+               draft,
+               {:file, "output.txt", "output.txt", captured},
+               context.store_dir,
+               opts
+             )
+
+    assert {:ok, 2} =
+             Session.send_attached_prompt(
+               session,
+               id,
+               [DraftAttachment.identity(attachment)],
+               authored
+             )
+
+    assert_receive {:transport_request, 1, messages, _}, @timeout
+    appended = "\n\nFile snapshot: output.txt\n" <> captured
+
+    assert Enum.any?(messages, fn
+             %{role: :user, content: [%{text: ^authored}, %{text: ^appended}]} -> true
+             _message -> false
+           end)
+
     await_done(session, "shell")
     refute_received {:agent_event, ^session, {:approval_pending, _approval}}
 
     result = saved_tool_result(context, session)
-    # Minga declined the call. It is recorded as declined, not as an error.
+    line = "This conversation has no working folder."
     assert result.metadata.tool_outcome == :denied
+    assert result.metadata.tool_outcome_reason == :no_working_folder
+    assert Enum.map_join(result.content, "", & &1.text) == line
 
-    assert Enum.map_join(result.content, "", & &1.text) ==
-             "Minga has no folder to work in. Open a file or a folder."
+    assert {:tool_call, live_tool} =
+             Enum.find(Session.messages(session), &match?({:tool_call, _}, &1))
+
+    assert ToolCall.recovery_text(live_tool) == authored
+
+    assert {:ok, saved} = SessionStore.load(id, context.store_dir, opts)
+
+    assert {:tool_call,
+            %ToolCall{status: :denied, terminal_reason: :no_working_folder, result: ^line} = tool} =
+             Enum.find(saved.messages, &match?({:tool_call, _}, &1))
+
+    assert ToolCall.recovery_text(tool) == authored
 
     refute File.exists?(proof)
+  end
+
+  test "an unknown tool in a session without a folder is refused without recovery or approval",
+       context do
+    assert {:ok, _} = Options.set(context.options_name, :agent_tool_approval, :all)
+    name = "not_a_registered_tool"
+
+    session =
+      start_session(context,
+        tool_calls: [{name, %{}, "prefix-call"}],
+        provider_opts: [project_root: nil, working_folder: {:unavailable, :none}]
+      )
+
+    assert :ok = Session.send_prompt(session, "Try the tool")
+    await_done(session, name)
+    refute_received {:agent_event, ^session, {:approval_pending, _approval}}
+
+    assert %{metadata: %{tool_outcome: :denied} = metadata} = saved_tool_result(context, session)
+    refute Map.has_key?(metadata, :tool_outcome_reason)
+
+    assert {:tool_call, %ToolCall{status: :denied, terminal_reason: nil} = tool} =
+             Enum.find(Session.messages(session), &match?({:tool_call, _}, &1))
+
+    assert ToolCall.recovery_text(tool) == nil
   end
 
   test "a view left from an earlier start does not give a session without a folder its files",
@@ -569,14 +639,22 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
         ]
       )
 
-    assert :ok = Session.send_prompt(session, "read it")
+    request = Session.request_composer_send(session, :prompt, "Prepared prompt of unknown origin")
+    assert {:reply, {:sent, _queue_target}} = :gen_server.wait_response(request, @timeout)
+
     await_done(session, "read_file")
 
     result = saved_tool_result(context, session)
     assert result.metadata.tool_outcome == :denied
     text = Enum.map_join(result.content, "", & &1.text)
-    assert text == "Minga has no folder to work in. Open a file or a folder."
+
+    assert text ==
+             "This conversation has no working folder."
+
     refute text =~ "must stay out of reach"
+
+    assert {:tool_call, tool} = Enum.find(Session.messages(session), &match?({:tool_call, _}, &1))
+    assert ToolCall.recovery_text(tool) == nil
   end
 
   # Every folder under the checkout has a project above it, so the plain folder lives outside it.

@@ -189,6 +189,8 @@ Files never need closing; only unsaved or unreviewed work is called out. Back an
 - **`minga` with no arguments** behaves like `minga .` inside a project. Outside any project, the home lists recent projects, numbered.
 - **macOS routes** (dragging a folder onto the Dock icon, File › Open Folder) take the same path. The TUI and macOS draw the same picture.
 
+A conversation can start without a working folder. If a tool needs files, its stopped step explains why and offers **New conversation in folder…** in that row. There is no warning banner. Folder choice confirms the effective root and opens a separate conversation with only the original request as an unsent draft. The first conversation keeps its history and its original access.
+
 ## Empty states and notices with actions
 
 Every empty state, and every notice that offers actions, has the same anatomy so a call to action never reads like a description:

@@ -1,11 +1,12 @@
 import SwiftUI
 import MingaProtocol
 
-/// One tool call in the conversation: the state's mark and the sentence the BEAM wrote ("Read native.ex", "Stopped while editing chrome_state.ex"), on one line with no card. Clicking the line shows or hides the call's output, and a retained output offers its reader below the line (docs/design/surfaces.md, Conversation and composer).
+/// One tool call in the conversation: the BEAM's state mark and sentence. Clicking the step toggles its output, and an offered recovery or retained-output reader stays below the step.
 public struct AgentToolCallCard: View {
     public enum Action: Equatable, Sendable {
         case toggle(messageID: UInt32)
         case readRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+        case folderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
     }
 
     public init(messageID: Int, name: String, summary: String, step: Wire.ToolStep, collapsed: Bool, autoApprovedScope: UInt8, result: String? = nil, resultLines: [[Wire.StyledTextRun]]? = nil, previewLines: [String], retainedOutputOffer: Wire.RetainedOutputOffer? = nil, sendAction: ViewActionHandler<Action>?) {
@@ -57,8 +58,9 @@ public struct AgentToolCallCard: View {
                 Text(sentence)
                     .font(Typography.font(.body))
                     .foregroundStyle(theme.agentTextFg)
-                    .lineLimit(1)
+                    .lineLimit(step.folderRecovery == nil ? 1 : nil)
                     .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: step.folderRecovery != nil)
                     .layoutPriority(1)
 
                 if hasResult && sendAction != nil {
@@ -82,6 +84,31 @@ public struct AgentToolCallCard: View {
                 Button("Read retained output") { sendAction(.readRetainedOutput(messageID: id, offer: offer)) }
                     .buttonStyle(.borderless)
                     .font(Typography.font(.small, weight: .medium))
+            }
+
+            if let offer = step.folderRecovery, let sendAction, let id = UInt32(exactly: messageID), id != 0 {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                    Button {
+                        sendAction(.folderRecovery(messageID: id, offer: offer))
+                    } label: {
+                        Text(offer.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(theme.accent)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(Typography.font(.small, weight: .medium))
+                    .accessibilityIdentifier("agent-folder-recovery-\(id)")
+                    .accessibilityHint(Text(offer.keyHint))
+                    .layoutPriority(1)
+
+                    if !offer.keyHint.isEmpty {
+                        Text(offer.keyHint)
+                            .font(Typography.monospacedSmall)
+                            .foregroundStyle(theme.agentMutedFg)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.leading, Self.markSize + Spacing.sm)
             }
 
             if !collapsed {

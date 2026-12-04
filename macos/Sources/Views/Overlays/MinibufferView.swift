@@ -93,8 +93,9 @@ public struct MinibufferView: View {
                 .foregroundStyle(state.mode == .textPrompt ? theme.popupFg : theme.accent)
                 .padding(.leading, Spacing.lg)
 
-            if state.isInputMode {
-                // Input text with cursor
+            if state.mode == .textPrompt && state.showCursor {
+                scrollingPromptInput
+            } else if state.isInputMode {
                 inputTextWithCursor
             }
 
@@ -120,6 +121,18 @@ public struct MinibufferView: View {
         .accessibilityAddTraits(state.isInputMode ? .isSearchField : .isStaticText)
     }
 
+    private var scrollingPromptInput: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                inputTextWithCursor
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .onChange(of: state.inputVersion, initial: true) { _, _ in
+                proxy.scrollTo("promptCursor")
+            }
+        }
+    }
+
     // MARK: - Input text with blinking cursor
 
     @ViewBuilder
@@ -136,9 +149,14 @@ public struct MinibufferView: View {
             }
 
             // Blinking cursor (resets on every input change via inputVersion)
-            if state.showCursor {
-                BlinkingCursor(color: theme.accent, resetToken: state.inputVersion)
+            Group {
+                if state.showCursor {
+                    BlinkingCursor(color: theme.accent, resetToken: state.inputVersion)
+                } else {
+                    Color.clear.frame(width: 1)
+                }
             }
+            .id("promptCursor")
 
             // Text after cursor
             if cursorIdx < chars.count {
@@ -271,6 +289,9 @@ public struct MinibufferView: View {
             hoveredIndex = hovering ? candidate.id : nil
         }
         .id(candidate.id)
+        .onChange(of: offeredGeneration, initial: true) { _, generation in
+            if candidate.itemID == "Confirm" { state.presentReview(generation) }
+        }
         .transition(.opacity)
         .animation(
             SystemBlinkTiming.blinkingDisabled

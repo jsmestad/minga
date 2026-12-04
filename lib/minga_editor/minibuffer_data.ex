@@ -349,6 +349,13 @@ defmodule MingaEditor.MinibufferData do
              choice("Cancel", "Cancel prompt", "Escape")
            ]}
 
+        :review_value ->
+          {cursor,
+           [
+             choice("Confirm", "Confirm the displayed value", "Enter"),
+             choice("Cancel", "Cancel confirmation", "Escape")
+           ]}
+
         :confirm ->
           {0xFFFF,
            [

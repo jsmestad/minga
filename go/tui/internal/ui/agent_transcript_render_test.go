@@ -599,6 +599,147 @@ func TestAgentRetainedOutputShortcutSkipsRunningTool(t *testing.T) {
 	}
 }
 
+func TestAgentFolderRecoveryDrawsClickableActionAtConversationWidths(t *testing.T) {
+	for _, tc := range []struct {
+		width      int
+		actionRows []string
+		wantHint   bool
+	}{
+		{80, []string{"New conversation in folder…"}, true},
+		{36, []string{"New conversation in folder…"}, false},
+		{22, []string{"New conversation", "folder…"}, false},
+	} {
+		t.Run(fmt.Sprint(tc.width), func(t *testing.T) {
+			message := folderRecoveryMessageForTest()
+			out := make(chan []byte, 32)
+			model := folderRecoveryModelForTest(t, tc.width, out, message)
+			shown := model.View()
+			screen := ansi.Strip(shown.Content)
+			flat := strings.Join(strings.Fields(screen), " ")
+			if !strings.Contains(flat, message.Step) || !strings.Contains(flat, message.FolderRecovery.Label) ||
+				!strings.Contains(flat, "Next tool") || strings.Contains(flat, message.Result) {
+				t.Fatalf("collapsed recovery lost its reason, label, neighbor, or collapse at width %d:\n%s", tc.width, screen)
+			}
+			if got := strings.Contains(screen, message.FolderRecovery.KeyHint); got != tc.wantHint {
+				t.Fatalf("key hint visible = %v, want %v:\n%s", got, tc.wantHint, screen)
+			}
+			if tc.width != 80 && strings.Contains(screen, message.Step) {
+				t.Fatalf("fixture did not exercise the wrapped reason:\n%s", screen)
+			}
+			if shown.OnMouse == nil {
+				t.Fatal("no pointer handler for the displayed action")
+			}
+
+			want := append([]byte{generated.OPGuiAction, 0x7F, 0xFE, 0x10, 0, 0x29}, message.FolderRecovery.Offer[:]...)
+			for _, fragment := range tc.actionRows {
+				click := folderRecoveryClickForTest(t, screen, fragment)
+				click.X += displayWidth(fragment) - 1
+				drainOutboundPackets(out)
+				shown.OnMouse(click)
+				updated, _ := model.Update(click)
+				model = updated.(Model)
+				assertPacketCount(t, drainOutboundPackets(out), want, 1)
+			}
+			for _, nonAction := range []string{"No working", "Next tool"} {
+				shown.OnMouse(folderRecoveryClickForTest(t, screen, nonAction))
+				if hit := model.presentedClick.take(); hit.claimed {
+					t.Fatalf("non-action text %q claimed a click as %x", nonAction, hit.packet)
+				}
+			}
+			label := folderRecoveryClickForTest(t, screen, tc.actionRows[0])
+			label.X-- // The action's indent is outside its hit extent.
+			shown.OnMouse(label)
+			if hit := model.presentedClick.take(); hit.claimed {
+				t.Fatalf("indent claimed a click as %x", hit.packet)
+			}
+			if tc.wantHint {
+				shown.OnMouse(folderRecoveryClickForTest(t, screen, message.FolderRecovery.KeyHint))
+				if hit := model.presentedClick.take(); hit.claimed {
+					t.Fatalf("key hint claimed a click as %x", hit.packet)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentFolderRecoveryFlushedViewKeepsDisplayedOffer(t *testing.T) {
+	message := folderRecoveryMessageForTest()
+	out := make(chan []byte, 32)
+	model := folderRecoveryModelForTest(t, 80, out, message)
+	old := model.View()
+	click := folderRecoveryClickForTest(t, ansi.Strip(old.Content), message.FolderRecovery.Label)
+	oldOffer := message.FolderRecovery.Offer
+	newRecovery := *message.FolderRecovery
+	newRecovery.Offer[15] ^= 0xFF
+	message.FolderRecovery = &newRecovery
+	updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
+		beginFrame(2, 1), transcriptCommand(appendFrame(1, 0, 2, message)), commitFrame(2),
+	}})
+	model = updated.(Model)
+	current := model.View()
+	if ansi.Strip(old.Content) != ansi.Strip(current.Content) || old.Content == current.Content {
+		t.Fatal("an offer-only change should publish a new pointer snapshot without changing the visible cells")
+	}
+	for _, frame := range []struct {
+		view  tea.View
+		offer [16]byte
+	}{{old, oldOffer}, {current, newRecovery.Offer}} {
+		drainOutboundPackets(out)
+		frame.view.OnMouse(click)
+		updated, _ := model.Update(click)
+		model = updated.(Model)
+		want := append([]byte{generated.OPGuiAction, 0x7F, 0xFE, 0x10, 0, 0x29}, frame.offer[:]...)
+		assertPacketCount(t, drainOutboundPackets(out), want, 1)
+		if work := model.transcriptRenderer.work; work.CacheMisses != 0 {
+			t.Fatalf("unchanged recovery row was restyled after clicking it: %+v", work)
+		}
+		// Scan the cached row again; the action's marker must remain usable.
+		current = model.View()
+	}
+	current.OnMouse(click)
+	if hit := model.presentedClick.take(); !bytes.Equal(hit.packet, protocol.EncodeGUIAgentFolderRecovery(message.ID, newRecovery.Offer)) {
+		t.Fatalf("cached recovery label lost its current hit: %x", hit.packet)
+	}
+}
+
+func folderRecoveryMessageForTest() protocol.AgentChatMessage {
+	return protocol.AgentChatMessage{
+		ID: 0xFE100029, Kind: agentKindTool, Name: "read_file", Status: 4, State: 4, Collapsed: true,
+		Step: "No working folder is available for this conversation.", Result: "Hidden details",
+		FolderRecovery: &protocol.AgentFolderRecovery{
+			Offer:   [16]byte{0xA9, 0, 0x97, 0x88, 0xF1, 0, 0x11, 0x5C, 0, 8, 0, 2, 0x7F, 0x80, 0, 0xF2},
+			Label:   "New conversation in folder…",
+			KeyHint: "SPC a S f",
+		},
+	}
+}
+
+func folderRecoveryModelForTest(t *testing.T, width int, out chan []byte, message protocol.AgentChatMessage) Model {
+	t.Helper()
+	model := New(uint16(width), 30, out)
+	chat := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode: generated.OPGuiAgentChat, AgentChat: visibleAgentChat(),
+	}}
+	neighbor := protocol.AgentChatMessage{ID: 7, Kind: agentKindTool, Status: 1, Collapsed: true, Step: "Next tool"}
+	updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
+		beginFrame(1, 0), testThemeCommand(), chat,
+		conversationPlacementCommand(model, model.layout.body),
+		transcriptCommand(replaceFrame(1, message, neighbor)), commitFrame(1),
+	}})
+	return updated.(Model)
+}
+
+func folderRecoveryClickForTest(t *testing.T, screen, target string) tea.MouseClickMsg {
+	t.Helper()
+	for y, line := range strings.Split(screen, "\n") {
+		if offset := strings.Index(line, target); offset >= 0 {
+			return tea.MouseClickMsg{X: displayWidth(line[:offset]), Y: y, Button: tea.MouseLeft}
+		}
+	}
+	t.Fatalf("missing pointer target %q:\n%s", target, screen)
+	return tea.MouseClickMsg{}
+}
+
 func TestAgentMessageRowCountAndRangeMatchCurrentRenderer(t *testing.T) {
 	model := residentModel(t, 0)
 	fixtures := []protocol.AgentChatMessage{
