@@ -184,6 +184,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {all_visual_entries, resident_result, mixed_builds, font_registry} =
       build_window_entries(materialize?, scroll, ctx, retain_ctx, opts, font_registry)
 
+    include_forward? = not wrap_on and is_nil(visible_line_map)
+
     {scroll, viewport, visible_row_start_index} = presentation_anchor(scroll, resident_result)
     payload_overscan_before = max(scroll.visible_row_start_index - viewport.visual_row_offset, 0)
 
@@ -201,8 +203,20 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         local_visible_start,
         visible_row_count,
         payload_overscan_before,
-        not wrap_on and is_nil(visible_line_map)
+        include_forward?
       )
+
+    gutter_entries =
+      if include_forward? and is_nil(resident_result),
+        do:
+          presentation_visual_entries(
+            all_visual_entries,
+            local_visible_start,
+            visible_row_count,
+            payload_overscan_before,
+            false
+          ),
+        else: resident_entries
 
     {new_retained, rasterized, content_digest, resident_build_state, resident_rows_spliced} =
       resolve_retained_and_digest(resident_result, resident_entries, retain_ctx)
@@ -477,7 +491,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       document_highlights: doc_highlights,
       annotations: annotations,
       gutter:
-        build_gutter(scroll, ctx, content_kind, resident_entries, row_store_mode, state.frame_seq),
+        build_gutter(scroll, ctx, content_kind, gutter_entries, row_store_mode, state.frame_seq),
       cursorline:
         build_cursorline(content_row, display_cursor_row, is_active, cursor_on_screen?, ctx),
       indent_guides: build_indent_guides(scroll, ctx, content_kind, visual_entries),
