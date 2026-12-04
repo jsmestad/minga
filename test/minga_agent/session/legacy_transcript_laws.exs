@@ -30,29 +30,41 @@ defmodule MingaAgent.LegacyTranscriptLaws do
   end
 
   defp legacy_fork_ids_are_distinct do
-    prefix = {:user, "shared"}
+    prompt = {:user, "shared"}
+    expanded = {:thinking, "consider options", false}
+    collapsed = {:thinking, "consider options", true}
+    shared_answer = {:assistant, "common answer"}
     ending = {:user, "same words after a fork"}
+    old_archive_id = 4_294_967_295
 
-    {_, [a, b, _archived], _, next_id} =
+    {active, [a, b, archive], pins, next_id} =
       Legacy.identify(
-        [prefix],
-        [7],
+        [prompt, expanded, shared_answer],
+        [7, 8, 9],
         [
-          {"a", [prefix, {:assistant, "answer A"}, ending], [], @time},
-          {"b", [prefix, {:assistant, "answer B"}, ending], [], @time},
-          {"archived", [{:user, "unrelated"}], [40], @time}
+          {"a", [prompt, collapsed, shared_answer, {:assistant, "answer A"}, ending], [], @time},
+          {"b", [prompt, expanded, shared_answer, {:assistant, "answer B"}, ending], [], @time},
+          {"archive", [{:user, "unrelated"}], [old_archive_id], @time}
         ],
-        MapSet.new(),
+        MapSet.new([old_archive_id]),
         1
       )
 
-    [%{id: 7}, %{id: answer_a}, %{id: ending_a}] = a.entries
-    [%{id: 7}, %{id: answer_b}, %{id: ending_b}] = b.entries
+    [%{id: prompt_id}, %{id: thinking_id}, %{id: shared_id}] = active
+
+    [%{id: ^prompt_id}, %{id: ^thinking_id}, %{id: ^shared_id}, %{id: answer_a}, %{id: ending_a}] =
+      a.entries
+
+    [%{id: ^prompt_id}, %{id: ^thinking_id}, %{id: ^shared_id}, %{id: answer_b}, %{id: ending_b}] =
+      b.entries
+
+    [%{id: archive_id}] = archive.entries
 
     fresh_ids = [answer_a, ending_a, answer_b, ending_b]
 
     answer_a != ending_a and answer_a != answer_b and answer_a != ending_b and
       ending_a != answer_b and ending_a != ending_b and answer_b != ending_b and
-      Enum.all?(fresh_ids, &(&1 > 40 and &1 < next_id))
+      Enum.all?(fresh_ids, &(&1 > archive_id and &1 < next_id)) and
+      MapSet.member?(pins, archive_id) and next_id < old_archive_id
   end
 end

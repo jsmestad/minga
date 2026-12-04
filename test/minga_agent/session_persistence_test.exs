@@ -1,5 +1,7 @@
 defmodule MingaAgent.SessionPersistenceTest do
   use Minga.Test.SessionCase, async: true
+  alias Minga.Frontend.Adapter.GUI.AgentTranscriptEncoder
+  alias Minga.Frontend.Adapter.GUI.AgentTranscriptSentState
   alias MingaAgent.Branch
   alias MingaAgent.ArtifactStore
   alias MingaAgent.ArtifactStore.CaptureSpec
@@ -27,6 +29,23 @@ defmodule MingaAgent.SessionPersistenceTest do
       {{0, _ordinal}, {id, message, _style}} -> [{id, message}]
       _entry -> []
     end)
+  end
+
+  defp open_legacy_picker_copy(session, source_id) do
+    origin_id = Session.session_id(session)
+    request = Session.request_copy_legacy_session(session, source_id, origin_id)
+    assert {:reply, {:ok, copied_id}} = :gen_server.wait_response(request, @event_timeout)
+    assert :ok = Session.load_session(session, copied_id, origin_id)
+  end
+
+  defp wire_transcript_rows(session) do
+    {<<1, 0, _epoch::32, 0, _count::32, entries::binary>>, _sent} =
+      AgentTranscriptEncoder.encode_payload(
+        {0, Session.messages_with_ids(session), false},
+        %AgentTranscriptSentState{}
+      )
+
+    for <<id::32, size::32, body::binary-size(size) <- entries>>, do: {id, body}
   end
 
   # The session answers a read or a save inside the cast, after its store work on disk.
@@ -581,7 +600,7 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert MingaAgent.Memory.read(dir) =~ "keep this memory"
     end
 
-    test "picker imports keep shared pins but not pins on a different branch's message",
+    test "picker imports keep shared pins after collapse changes but not across divergent replies",
          %{tmp_dir: dir} do
       session =
         start_test_session(
@@ -591,23 +610,48 @@ defmodule MingaAgent.SessionPersistenceTest do
 
       time = "2026-01-01T00:00:00Z"
 
-      shared = [
-        %{"type" => "user", "text" => "Start here"},
-        %{"type" => "assistant", "text" => "Shared reply"}
+      reasoning = %{
+        "type" => "thinking",
+        "text" => "Consider both approaches",
+        "collapsed" => false
+      }
+
+      tool = %{
+        "type" => "tool_call",
+        "id" => "legacy-tool",
+        "name" => "read",
+        "status" => "complete",
+        "result" => "Context",
+        "collapsed" => false
+      }
+
+      prompt = %{"type" => "user", "text" => "Start here"}
+      answer = %{"type" => "assistant", "text" => "Shared reply"}
+      shared = [prompt, reasoning, tool, answer]
+
+      collapsed = [
+        prompt,
+        %{reasoning | "collapsed" => true},
+        %{tool | "collapsed" => true},
+        answer
       ]
 
       branches =
         Enum.map(["A", "B"], fn label ->
-          %{
+          snapshot = %{
             "name" => "branch-#{label}",
             "created_at" => time,
             "messages" =>
-              shared ++
+              collapsed ++
                 [
                   %{"type" => "user", "text" => "Explore #{label}"},
                   %{"type" => "assistant", "text" => "Answer #{label}"}
                 ]
           }
+
+          if label == "A",
+            do: Map.put(snapshot, "message_ids", [7, 8, 9, 10, 17, 18]),
+            else: snapshot
         end)
 
       sessions_dir = SessionStore.sessions_dir(dir)
@@ -620,43 +664,60 @@ defmodule MingaAgent.SessionPersistenceTest do
           "timestamp" => time,
           "model_name" => "test-model",
           "messages" => shared,
-          "message_ids" => [1, 2],
-          "pinned_ids" => [1],
+          "message_ids" => [7, 8, 9, 10],
+          "pinned_ids" => [10],
           "branches" => branches
         })
       )
 
-      origin_id = Session.session_id(session)
-      request = Session.request_copy_legacy_session(session, "legacy-branches", origin_id)
-      assert {:reply, {:ok, copied_id}} = :gen_server.wait_response(request, @event_timeout)
-      assert :ok = Session.load_session(session, copied_id, origin_id)
+      open_legacy_picker_copy(session, "legacy-branches")
 
-      assert [_, _, {notice_id, {:system, "Imported legacy display history." <> _, :info}}] =
-               Session.messages_with_ids(session)
+      assert [
+               _,
+               {thinking_id, {:thinking, _, false}},
+               {tool_id, {:tool_call, %{collapsed: false}}},
+               {shared_id, {:assistant, "Shared reply"}},
+               {notice_id, {:system, "Imported legacy display history." <> _, :info}}
+             ] = Session.messages_with_ids(session)
+
+      shared_pin = {shared_id, {:assistant, "Shared reply"}}
 
       assert :ok = Session.toggle_pin(session, notice_id)
 
-      assert [{1, {:user, "Start here"}}, {^notice_id, {:system, _, :info}}] =
-               pinned_rows(session)
+      assert [^shared_pin, {^notice_id, {:system, _, :info}}] = pinned_rows(session)
 
       assert :ok = Session.switch_branch(session, 1)
-      assert pinned_rows(session) == [{1, {:user, "Start here"}}]
+      assert pinned_rows(session) == [shared_pin]
 
-      assert [_, _, {prompt_a, {:user, "Explore A"}}, {answer_a, {:assistant, "Answer A"}}, _] =
-               Session.messages_with_ids(session)
+      assert [
+               _,
+               {^thinking_id, {:thinking, _, true}},
+               {^tool_id, {:tool_call, %{collapsed: true}}},
+               ^shared_pin,
+               {prompt_a, {:user, "Explore A"}},
+               {answer_a, {:assistant, "Answer A"}},
+               _
+             ] = Session.messages_with_ids(session)
 
       assert :ok = Session.toggle_pin(session, answer_a)
 
       assert pinned_rows(session) == [
-               {1, {:user, "Start here"}},
+               shared_pin,
                {answer_a, {:assistant, "Answer A"}}
              ]
 
       assert :ok = Session.switch_branch(session, 2)
-      assert pinned_rows(session) == [{1, {:user, "Start here"}}]
+      assert pinned_rows(session) == [shared_pin]
 
-      assert [_, _, {prompt_b, {:user, "Explore B"}}, {answer_b, {:assistant, "Answer B"}}, _] =
-               Session.messages_with_ids(session)
+      assert [
+               _,
+               {^thinking_id, {:thinking, _, true}},
+               {^tool_id, {:tool_call, %{collapsed: true}}},
+               ^shared_pin,
+               {prompt_b, {:user, "Explore B"}},
+               {answer_b, {:assistant, "Answer B"}},
+               _
+             ] = Session.messages_with_ids(session)
 
       assert prompt_a != prompt_b
       assert answer_a != answer_b
@@ -666,7 +727,7 @@ defmodule MingaAgent.SessionPersistenceTest do
       assert :ok = Session.switch_branch(session, 1)
 
       assert pinned_rows(session) == [
-               {1, {:user, "Start here"}},
+               shared_pin,
                {answer_a, {:assistant, "Answer A"}}
              ]
 
@@ -676,6 +737,68 @@ defmodule MingaAgent.SessionPersistenceTest do
                List.last(Session.messages_with_ids(session))
 
       assert new_id > notice_id
+    end
+
+    test "a legacy archive at the wire ID limit leaves room for the import notice and appends",
+         %{tmp_dir: dir} do
+      session =
+        start_test_session(
+          provider: Minga.Test.SessionMockProvider,
+          session_store_dir: dir
+        )
+
+      sessions_dir = SessionStore.sessions_dir(dir)
+      File.mkdir_p!(sessions_dir)
+      time = "2026-01-01T00:00:00Z"
+      prompt = %{"type" => "user", "text" => "Shared prompt"}
+      archived = %{"type" => "assistant", "text" => "Archived answer"}
+      old_id = 4_294_967_295
+
+      File.write!(
+        Path.join(sessions_dir, "legacy-wire-limit.json"),
+        JSON.encode!(%{
+          "id" => "legacy-wire-limit",
+          "timestamp" => time,
+          "model_name" => "test-model",
+          "messages" => [prompt],
+          "message_ids" => [7],
+          "pinned_ids" => [old_id],
+          "branches" => [
+            %{
+              "name" => "archived",
+              "created_at" => time,
+              "messages" => [prompt, archived],
+              "message_ids" => [7, old_id]
+            }
+          ]
+        })
+      )
+
+      open_legacy_picker_copy(session, "legacy-wire-limit")
+
+      assert [
+               {prompt_id, <<0x01, _::32, "Shared prompt">>},
+               {notice_id, <<0x05, 0, _::32, "Imported legacy display history.", _::binary>>}
+             ] = wire_transcript_rows(session)
+
+      assert pinned_rows(session) == []
+      assert :ok = Session.switch_branch(session, 1)
+
+      assert [
+               {^prompt_id, _prompt_body},
+               {archived_id, <<0x02, _::32, "Archived answer">>},
+               _switch_notice
+             ] = wire_transcript_rows(session)
+
+      assert pinned_rows(session) == [{archived_id, {:assistant, "Archived answer"}}]
+      assert archived_id < notice_id
+
+      assert :ok = Session.add_system_message(session, "New after import")
+
+      assert {appended_id, <<0x05, 0, _::32, "New after import">>} =
+               List.last(wire_transcript_rows(session))
+
+      assert appended_id > notice_id
     end
 
     test "load_session saves the current dirty session before replacement", %{tmp_dir: dir} do

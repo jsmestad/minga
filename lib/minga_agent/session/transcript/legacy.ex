@@ -4,11 +4,13 @@ defmodule MingaAgent.Session.Transcript.Legacy do
   alias MingaAgent.Branch
   alias MingaAgent.Message
   alias MingaAgent.Session.Transcript
+  alias MingaAgent.ToolCall
   alias MingaAgent.TranscriptEntry
 
   @typep prefix :: {pos_integer() | :root, Message.t()}
   @typep claims :: %{
-           optional(pos_integer()) => {prefix(), %{optional(prefix()) => pos_integer()}}
+           optional(pos_integer()) =>
+             {prefix(), pos_integer(), %{optional(prefix()) => pos_integer()}}
          }
   @typep index :: %{
            next_id: pos_integer(),
@@ -26,20 +28,10 @@ defmodule MingaAgent.Session.Transcript.Legacy do
           pos_integer()
         ) :: {[TranscriptEntry.t()], [Branch.t()], MapSet.t(pos_integer()), pos_integer()}
   def identify(messages, message_ids, branches, pins, minimum_next_id) do
-    ids = active_ids(messages, message_ids)
-    highest = :lists.foldl(&higher_id/2, 0, ids)
-
-    highest =
-      :lists.foldl(
-        fn {_name, _messages, candidates, _created_at}, highest ->
-          :lists.foldl(&higher_id/2, highest, candidates)
-        end,
-        highest,
-        branches
-      )
-
-    index = %{next_id: max(minimum_next_id, highest + 1), prefixes: %{}, claims: %{}}
-    {active, index} = identify_path(messages, ids, index)
+    # Source IDs are evidence, not an allocation floor. This is a new record:
+    # allocate densely instead of exhausting the wire ID range on sparse IDs.
+    index = %{next_id: minimum_next_id, prefixes: %{}, claims: %{}}
+    {active, index} = identify_path(messages, active_ids(messages, message_ids), index)
 
     # Read all explicit evidence before inferring identities for ID-less branches.
     # Each pass preserves snapshot order; explicit branches need no second walk.
@@ -54,10 +46,6 @@ defmodule MingaAgent.Session.Transcript.Legacy do
 
   # Old active-only records used these structural IDs. Do not infer them for archives.
   defp active_ids(messages, _ids), do: Enum.with_index(messages, fn _message, i -> i + 1 end)
-
-  @spec higher_id(term(), non_neg_integer()) :: non_neg_integer()
-  defp higher_id(id, highest) when is_integer(id) and id > highest, do: id
-  defp higher_id(_id, highest), do: highest
 
   @spec identify_explicit_branch(Transcript.restore_branch(), index()) ::
           {Transcript.restore_branch() | Branch.t(), index()}
@@ -94,11 +82,20 @@ defmodule MingaAgent.Session.Transcript.Legacy do
     do: {:lists.reverse(entries), index}
 
   defp identify_entries([message | rest], candidates, parent, index, entries) do
-    prefix = {parent, message}
+    prefix = {parent, substantive_message(message)}
     {id, remaining, index} = identify_entry(candidates, prefix, index)
     index = remember_prefix(index, prefix, id)
     identify_entries(rest, remaining, id, index, [TranscriptEntry.new(id, message) | entries])
   end
+
+  # Branch snapshots keep their own display state. It isn't identity evidence.
+  @spec substantive_message(Message.t()) :: Message.t()
+  defp substantive_message({:thinking, text, _collapsed}), do: {:thinking, text, false}
+
+  defp substantive_message({:tool_call, tool}),
+    do: {:tool_call, ToolCall.set_collapsed(tool, false)}
+
+  defp substantive_message(message), do: message
 
   @spec identify_entry(candidates(), prefix(), index()) :: {pos_integer(), candidates(), index()}
   defp identify_entry(:infer, prefix, %{prefixes: prefixes} = index) do
@@ -130,23 +127,23 @@ defmodule MingaAgent.Session.Transcript.Legacy do
   @spec claim(index(), pos_integer(), prefix()) :: {pos_integer(), index()}
   defp claim(%{claims: claims} = index, candidate, prefix) do
     case claims do
-      %{^candidate => {^prefix, _repairs}} ->
-        {candidate, index}
+      %{^candidate => {^prefix, id, _repairs}} ->
+        {id, index}
 
-      %{^candidate => {first, repairs}} ->
+      %{^candidate => {first, first_id, repairs}} ->
         case repairs do
           %{^prefix => id} ->
             {id, index}
 
           %{} ->
             {id, index} = allocate(index)
-
-            {id,
-             %{index | claims: Map.put(claims, candidate, {first, Map.put(repairs, prefix, id)})}}
+            repairs = Map.put(repairs, prefix, id)
+            {id, %{index | claims: Map.put(claims, candidate, {first, first_id, repairs})}}
         end
 
       %{} ->
-        {candidate, %{index | claims: Map.put(claims, candidate, {prefix, %{}})}}
+        {id, index} = allocate(index)
+        {id, %{index | claims: Map.put(claims, candidate, {prefix, id, %{}})}}
     end
   end
 
@@ -169,8 +166,11 @@ defmodule MingaAgent.Session.Transcript.Legacy do
     :lists.foldl(
       fn id, kept ->
         case claims do
-          %{^id => {_prefix, repairs}} when map_size(repairs) == 0 -> MapSet.put(kept, id)
-          %{} -> kept
+          %{^id => {_prefix, mapped_id, repairs}} when map_size(repairs) == 0 ->
+            MapSet.put(kept, mapped_id)
+
+          %{} ->
+            kept
         end
       end,
       MapSet.new(),

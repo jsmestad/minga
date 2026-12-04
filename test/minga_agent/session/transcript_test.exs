@@ -268,8 +268,10 @@ defmodule MingaAgent.Session.TranscriptTest do
         @now
       )
 
-    assert entry_ids(transcript) == [1, 2]
-    assert Transcript.pinned_ids(transcript) == MapSet.new([2])
+    assert [{_first, {:user, "one"}}, {answer_id, {:assistant, "two"}}] =
+             Transcript.messages_with_ids(transcript)
+
+    assert Transcript.pinned_ids(transcript) == MapSet.new([answer_id])
   end
 
   test "restore keeps branch identities in the allocation high-water mark" do
@@ -350,11 +352,16 @@ defmodule MingaAgent.Session.TranscriptTest do
         @now
       )
 
-    assert entry_ids(transcript) == [1, 2]
+    assert [shared_user, shared_answer] = entry_ids(transcript)
     assert [legacy, empty] = Transcript.branches(transcript)
-    assert Branch.entry_ids(legacy) == [1, 2]
+    assert Branch.entry_ids(legacy) == [shared_user, shared_answer]
     assert Branch.entry_ids(empty) == []
-    assert transcript |> Transcript.append({:assistant, "new"}) |> entry_ids() == [1, 2, 20]
+
+    assert [^shared_user, ^shared_answer, appended] =
+             transcript |> Transcript.append({:assistant, "new"}) |> entry_ids()
+
+    assert shared_user > 19
+    assert appended > shared_answer
   end
 
   test "legacy repair separates reused IDs and keeps only unambiguous historical pins" do
@@ -370,18 +377,21 @@ defmodule MingaAgent.Session.TranscriptTest do
         [7, 8, 9],
         [{"explicit", fork, [7, 8, 9], @later}, {"id-less", fork, [], @later}],
         TurnUsage.new(),
-        MapSet.new([7, 8, 9, 10]),
+        MapSet.new([7, 8, 9, 4]),
         @later
       )
 
-    assert entry_ids(transcript) == [7, 8, 9]
+    assert [shared_id, active_reply, active_repeated] = entry_ids(transcript)
     assert [explicit, id_less] = Transcript.branches(transcript)
-    assert [7, reply_id, repeated_id] = Branch.entry_ids(explicit)
-    assert reply_id > 9
-    assert repeated_id > 9
-    assert reply_id != repeated_id
-    assert Branch.entry_ids(id_less) == [7, reply_id, repeated_id]
-    assert Transcript.pinned_ids(transcript) == MapSet.new([7])
+    assert [^shared_id, reply_id, repeated_id] = Branch.entry_ids(explicit)
+
+    assert MapSet.size(
+             MapSet.new([shared_id, active_reply, active_repeated, reply_id, repeated_id])
+           ) ==
+             5
+
+    assert Branch.entry_ids(id_less) == [shared_id, reply_id, repeated_id]
+    assert Transcript.pinned_ids(transcript) == MapSet.new([shared_id])
   end
 
   test "an ID-less branch cannot select between different explicit IDs for the same prefix" do
@@ -398,11 +408,12 @@ defmodule MingaAgent.Session.TranscriptTest do
         @later
       )
 
+    assert [active_id] = entry_ids(transcript)
     assert [unknown, identified] = Transcript.branches(transcript)
     assert [inferred_id] = Branch.entry_ids(unknown)
-    assert inferred_id > 20
-    assert Branch.entry_ids(identified) == [20]
-    assert Transcript.pinned_ids(transcript) == MapSet.new([7, 20])
+    assert [identified_id] = Branch.entry_ids(identified)
+    assert MapSet.size(MapSet.new([active_id, inferred_id, identified_id])) == 3
+    assert Transcript.pinned_ids(transcript) == MapSet.new([active_id, identified_id])
   end
 
   test "native restore preserves explicit identity when a shared message's presentation differs" do
