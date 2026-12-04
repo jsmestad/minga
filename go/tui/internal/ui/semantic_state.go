@@ -245,6 +245,35 @@ func (m Model) effectiveFileTreeIndex(tree protocol.FileTree) int {
 	return fileTreeSelectedIndex(tree)
 }
 
+func inputSeqCovers(committed, pending uint32) bool {
+	return pending != 0 && committed != 0 && int32(committed-pending) >= 0
+}
+
+func (m Model) completionInputPending() bool {
+	return m.completionPendingInputSeq != 0 || m.completionAwaitingPaste
+}
+
+func (m *Model) fenceCompletionPaste() {
+	// Paste carries no input sequence. Only a subsequent sequenced key can acknowledge it.
+	m.completionAwaitingPaste = true
+	m.localPresentation.discardIdentity(presentationCompletion)
+}
+
+func (m *Model) previewCompletionKey(msg tea.KeyPressMsg, packet []byte, seq uint32) {
+	if packet[0] == generated.OPPasteEvent {
+		m.fenceCompletionPaste()
+		return
+	}
+	if !m.completionInputPending() && m.previewCompletionNavigation(msg) {
+		return
+	}
+	// This key may change or dismiss completion, or depend on an earlier key that
+	// did. Keep later navigation and Enter with the BEAM until it commits this input.
+	m.completionAwaitingPaste = false
+	m.completionPendingInputSeq = seq
+	m.localPresentation.discardIdentity(presentationCompletion)
+}
+
 func (m *Model) previewCompletionNavigation(msg tea.KeyPressMsg) bool {
 	key := msg.Key()
 
@@ -312,7 +341,7 @@ func (m *Model) localPreviewActivationPacket(msg tea.KeyPressMsg, component stri
 	if key.Mod.Contains(tea.ModCtrl) || key.Mod.Contains(tea.ModShift) || key.Mod.Contains(tea.ModAlt) || key.Mod.Contains(tea.ModSuper) {
 		return nil, false
 	}
-	if preview, ok := m.localPresentation.identityPreview(presentationCompletion); component == "completion" && ok {
+	if preview, ok := m.localPresentation.identityPreview(presentationCompletion); component == "completion" && ok && !m.completionInputPending() {
 		if completion, present := m.completion(); present && completion.Visible && preview.generation == completion.Generation && completionItemIndex(completion, preview.itemID) >= 0 {
 			return protocol.EncodeGUISemanticItemActivate(byte(presentationCompletion), 1, preview.generation, []byte(preview.itemID)), true
 		}

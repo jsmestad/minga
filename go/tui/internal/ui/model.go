@@ -171,9 +171,11 @@ type Model struct {
 	// motion starts animations and schedules their frames; it holds the reduced-motion choice.
 	motion motionClock
 	// foldMotion is the running fold reveal, if any: a discardable presentation over the committed store.
-	foldMotion            foldMotion
-	pickerPendingInputSeq uint32
-	pickerAwaitingPaste   bool // Paste has no sequence; fence the next accepted key instead.
+	foldMotion                foldMotion
+	completionPendingInputSeq uint32
+	completionAwaitingPaste   bool
+	pickerPendingInputSeq     uint32
+	pickerAwaitingPaste       bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
 	lastPickerFit protocol.PickerFit
 	// transcript is the resident agent-chat transcript store (#2654). It folds
@@ -513,7 +515,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		sent := encoded && m.send(packet)
 		switch component {
 		case "completion":
-			m.previewCompletionNavigation(msg)
+			if sent {
+				m.previewCompletionKey(msg, packet, seq)
+			}
 		case "picker":
 			if sent {
 				m.previewPickerNavigation(packet, seq)
@@ -525,7 +529,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		if m.send(pastePacket(msg)) {
-			if component, _ := m.focusedComponent(); component == "picker" {
+			switch component, _ := m.focusedComponent(); component {
+			case "completion":
+				m.fenceCompletionPaste()
+			case "picker":
 				m.pickerAwaitingPaste = true
 				m.localPresentation.discardIdentity(presentationPicker)
 			}
@@ -1334,7 +1341,10 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	if resetOutput {
 		m.output = outputDrawerState{}
 	}
-	if pending := m.pickerPendingInputSeq; pending != 0 && command.InputSeq != 0 && int32(command.InputSeq-pending) >= 0 {
+	if inputSeqCovers(command.InputSeq, m.completionPendingInputSeq) {
+		m.completionPendingInputSeq = 0
+	}
+	if inputSeqCovers(command.InputSeq, m.pickerPendingInputSeq) {
 		m.pickerPendingInputSeq = 0
 		m.localPresentation.discardIdentity(presentationPicker)
 	}
