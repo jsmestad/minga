@@ -28,6 +28,7 @@ jobs:
       native_detection: ${{ steps.classify.outcome }}
       full_suite: ${{ steps.classify.outputs.full_suite }}
       swift: ${{ steps.classify.outputs.swift }}
+      gtk: ${{ steps.classify.outputs.gtk }}
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
@@ -51,6 +52,12 @@ jobs:
 
           # fnmatch's "*" also matches "/", so "dir/**" covers every file below dir.
           ALWAYS = [".github/workflows/ci.yml", ".github/workflows/elixir-suite.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
+
+          GTK = ALWAYS + [
+              "go/gtk4/**", "go/internal/**", "go/go.*", "bin/**", "Makefile", "zig/**",
+              "lib/**", "mix/**", "generated/**", "config/**", "sdk/lib/declarations/**",
+              "scripts/dev_profile.py", "scripts/smoke-gtk4-source",
+          ]
 
           # Swift correctness and protocol integration: native sources plus every BEAM input they build or replay (protocol codegen, GUI encoders, render model, native IPC, renderer recovery, conformance corpus).
           SWIFT = ALWAYS + [
@@ -230,6 +237,7 @@ jobs:
           decisions = {
               "full_suite": changed is None,
               "swift": recovery or required(SWIFT),
+              "gtk": required(GTK),
               "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
@@ -677,6 +685,41 @@ jobs:
       - name: Boot Go frontend and verify ready protocol packet
         run: python3 scripts/go_tui_boot_smoke.py
 
+  test-gtk4:
+    name: GTK4 editor smoke
+    needs: changes
+    if: needs.changes.outputs.gtk == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MIX_ENV: dev
+      MINGA_SKIP_GO_TUI_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/gtk4/go.sum
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: elixir-native-support
+      - name: Install GTK and X11 smoke tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libgirepository1.0-dev xvfb xauth xdotool fonts-dejavu-core
+      - run: mix deps.get
+      - run: mix native.build.support
+      - run: make native.gtk
+        env:
+          CGO_CFLAGS: -O0 -g0
+      - run: mix compile --warnings-as-errors
+      - run: bash scripts/smoke-gtk4-source
+
   swift-tests:
     name: Swift (macOS worker)
     needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
@@ -1013,6 +1056,7 @@ jobs:
       - conformance
       - test-zig
       - test-go-tui
+      - test-gtk4
       - swift-tests
       - swift-performance
       - dialyzer
@@ -1044,6 +1088,7 @@ jobs:
           linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
               "swift-tests": no_swift,
+              "test-gtk4": native_valid and decisions.get("gtk") == "false",
               "swift-performance": no_swift_performance,
               **dict.fromkeys(linux_release_jobs, no_release),
               "release-prerequisites-macos": no_release,
