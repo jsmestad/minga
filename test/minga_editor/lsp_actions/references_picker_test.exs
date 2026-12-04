@@ -115,6 +115,7 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     :sys.replace_state(ctx.editor, &LspActions.find_references/1)
     assert_receive {:references_request, _params, ref}
     send(client, {:set_encoding, :utf8})
+    assert_receive {:encoding_changed, :utf8}
 
     send(
       ctx.editor,
@@ -128,6 +129,38 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     active = confirmed.workspace.buffers.active
     assert Minga.Buffer.file_path(active) == target_path
     assert Minga.Buffer.cursor(active) == {4, 13}
+  end
+
+  test "correlated UTF-8 request stays byte-based after client switches to UTF-16", %{
+    tmp_dir: tmp_dir
+  } do
+    source_path = Path.join(tmp_dir, "utf8-main.go")
+    target_path = Path.join(tmp_dir, "utf8-target.go")
+    File.write!(source_path, @content)
+    File.write!(target_path, @content)
+    ctx = start_editor(@content, file_path: source_path)
+    parent = self()
+    client = spawn_link(fn -> reference_client(parent, :utf8) end)
+    SyncServer.put_clients(ctx.buffer, [client])
+    Minga.Buffer.move_to(ctx.buffer, {4, 13})
+
+    :sys.replace_state(ctx.editor, &LspActions.find_references/1)
+    assert_receive {:references_request, _params, ref}
+    send(client, {:set_encoding, :utf16})
+    assert_receive {:encoding_changed, :utf16}
+
+    send(
+      ctx.editor,
+      {:lsp_response, ref,
+       {:ok, [location(source_path, 4, 11, 17), location(target_path, 4, 11, 17)]}}
+    )
+
+    selected = picker(send_keys_sync(ctx, "utf8-target.go:5"))
+    assert {^target_path, 4, 11} = Picker.selected_item(selected.picker).id
+    confirmed = send_keys_sync(ctx, "<CR>")
+    active = confirmed.workspace.buffers.active
+    assert Minga.Buffer.file_path(active) == target_path
+    assert Minga.Buffer.cursor(active) == {4, 11}
   end
 
   test "ASCII reference remains a byte-aligned UTF-16 control", %{tmp_dir: tmp_dir} do
@@ -225,6 +258,7 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
         reference_client(parent, encoding)
 
       {:set_encoding, next_encoding} ->
+        send(parent, {:encoding_changed, next_encoding})
         reference_client(parent, next_encoding)
 
       {:"$gen_cast", {:async_request, "textDocument/references", params, _caller, ref}} ->
