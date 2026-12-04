@@ -2,7 +2,7 @@ defmodule MingaEditor.Input.WhichKey do
   @moduledoc """
   Gives an active which-key sequence first ownership of Escape, and walks a leader sequence that which-key holds itself.
 
-  Escape closes which-key and cancels the pending leader sequence in the editing model, so the next `SPC` opens which-key again instead of continuing the old sequence (#4078).
+  Escape closes which-key and cancels its pending sequence without reviving an unfinished Agent chord.
 
   Vim's `SPC` walks its leader sequence in the Normal mode state, so this handler passes those keys through. The CUA space leader and the mode pill keep none in the mode: the macOS chord and retract (`CUA.SpaceLeader`), the terminal retract window (`CUA.TUISpaceLeader`) and the pill (`open/1`) start the sequence with `{:leader_start, node, prefix}`, so the which-key state is its only record. This handler resolves the next key inside that node before any surface sees it: a command runs, a prefix advances, Backspace goes back up one group (and closes which-key at the top, without reaching the surface), and any other key closes which-key and passes through to the focused surface.
   """
@@ -36,12 +36,8 @@ defmodule MingaEditor.Input.WhichKey do
         @key_escape,
         _modifiers
       )
-      when node != nil do
-    {:handled,
-     state
-     |> WhichKeyWorkflow.dismiss()
-     |> MingaEditor.Editing.update_mode_state(&Minga.Mode.cancel_leader/1)}
-  end
+      when node != nil,
+      do: {:handled, WhichKeyWorkflow.abandon_sequence(state)}
 
   # A prompt or picker's own keys, opened by the mode pill, give every other key back to that prompt or picker
   # and close.

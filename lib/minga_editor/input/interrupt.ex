@@ -13,7 +13,6 @@ defmodule MingaEditor.Input.Interrupt do
 
   alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.QueueWorkflow
-  alias MingaEditor.Agent.UIState
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Input.CUA.TUISpaceLeader
   alias MingaEditor.Session.State, as: SessionState
@@ -183,18 +182,9 @@ defmodule MingaEditor.Input.Interrupt do
   end
 
   defp maybe_clear_agent_prefix({state, resets} = reset) do
-    case UIState.pending_prefix(state.workspace.agent_ui) do
-      nil ->
-        reset
-
-      _prefix ->
-        new_state =
-          MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-            state,
-            UIState.clear_prefix(state.workspace.agent_ui)
-          )
-
-        {new_state, ["agent prefix cleared" | resets]}
+    case Workflow.clear_agent_prefix(state) do
+      ^state -> reset
+      next -> {next, ["agent prefix cleared" | resets]}
     end
   end
 
