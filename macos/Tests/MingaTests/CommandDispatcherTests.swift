@@ -4895,10 +4895,11 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
 
         #expect(dispatcher.lastPublicationOperationCounts == PreparedFrameOperationCounts(
-            theme: 0, windows: 0, chrome: 1, overlays: 0,
-            resources: 0, focus: 0, metadata: 0
+            theme: 0, windows: 0, chrome: 0, overlays: 0,
+            resources: 1, focus: 0, metadata: 0
         ))
         #expect(dispatcher.publicationCount == 2)
+        #expect(gui.menuBarState.shellWitnessLabels == ["99.ex"])
     }
 
     // MARK: - Negative-guard dispatch (#2634)
