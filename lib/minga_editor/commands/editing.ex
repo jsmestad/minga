@@ -380,30 +380,24 @@ defmodule MingaEditor.Commands.Editing do
 
   # ── Paste ─────────────────────────────────────────────────────────────────
 
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :paste_before) do
-    {text, reg_type, state} = Helpers.get_register(state)
+  def execute(state, :paste_before), do: execute(state, {:paste_before, 1})
 
-    case text do
-      nil ->
-        state
-
-      t ->
-        paste_content(buf, t, reg_type, :before)
-        state
-    end
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {:paste_before, count}
+      )
+      when is_integer(count) and count > 0 do
+    paste_from_register(state, buf, :before, count)
   end
 
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, :paste_after) do
-    {text, reg_type, state} = Helpers.get_register(state)
+  def execute(state, :paste_after), do: execute(state, {:paste_after, 1})
 
-    case text do
-      nil ->
-        state
-
-      t ->
-        paste_content(buf, t, reg_type, :after)
-        state
-    end
+  def execute(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        {:paste_after, count}
+      )
+      when is_integer(count) and count > 0 do
+    paste_from_register(state, buf, :after, count)
   end
 
   # ── Indent / dedent (single line) ────────────────────────────────────────
@@ -1088,6 +1082,20 @@ defmodule MingaEditor.Commands.Editing do
     Buffer.get_option(buf, :tab_width)
   catch
     :exit, _ -> 2
+  end
+
+  @spec paste_from_register(state(), pid(), :before | :after, pos_integer()) :: state()
+  defp paste_from_register(state, buf, direction, count) do
+    {text, reg_type, state} = Helpers.get_register(state)
+
+    case text do
+      nil ->
+        state
+
+      text ->
+        Enum.each(1..count, fn _ -> paste_content(buf, text, reg_type, direction) end)
+        state
+    end
   end
 
   # ── Paste helpers ──────────────────────────────────────────────────────────

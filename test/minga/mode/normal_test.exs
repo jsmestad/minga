@@ -127,6 +127,13 @@ defmodule Minga.Mode.NormalTest do
       {:execute, {:dot_repeat, 15}, %{count: nil}} = handle({?., 0}, handle_count(15))
     end
 
+    test "counted paste commands keep the count in one command" do
+      state = handle_count(2)
+
+      assert {:execute, {:paste_after, 2}, %{count: nil}} = handle({?p, 0}, state)
+      assert {:execute, {:paste_before, 2}, %{count: nil}} = handle({?P, 0}, state)
+    end
+
     test "operator entry records operator and default count" do
       for {key, operator} <- [
             {?d, :delete},

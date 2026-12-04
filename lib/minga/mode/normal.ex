@@ -257,6 +257,16 @@ defmodule Minga.Mode.Normal do
 
   # Complete register selection: " + valid register char
   # Valid: a-z, A-Z, 0, +, _, " (unnamed)
+  def handle_key(
+        {char, 0},
+        %ModeState{pending: :register, count: count} = state
+      )
+      when is_integer(count) and
+             (char in ?a..?z or char in ?A..?Z or char == ?0 or
+                char == ?+ or char == ?_ or char == ?") do
+    {:execute, {:select_register, <<char::utf8>>}, %{state | pending: nil}, :preserve_count}
+  end
+
   def handle_key({char, 0}, %ModeState{pending: :register} = state)
       when char in ?a..?z or char in ?A..?Z or char == ?0 or
              char == ?+ or char == ?_ or char == ?" do
@@ -621,8 +631,16 @@ defmodule Minga.Mode.Normal do
 
   # ── Paste ─────────────────────────────────────────────────────────────────
 
+  def handle_key({?p, 0}, %ModeState{count: count} = state) when is_integer(count) do
+    {:execute, {:paste_after, count}, %{state | count: nil}}
+  end
+
   def handle_key({?p, 0}, state) do
     {:execute, :paste_after, state}
+  end
+
+  def handle_key({?P, 0}, %ModeState{count: count} = state) when is_integer(count) do
+    {:execute, {:paste_before, count}, %{state | count: nil}}
   end
 
   def handle_key({?P, 0}, state) do

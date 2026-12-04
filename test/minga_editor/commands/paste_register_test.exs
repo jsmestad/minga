@@ -1,0 +1,48 @@
+defmodule MingaEditor.Commands.PasteRegisterTest do
+  @moduledoc """
+  Regression coverage for counted register puts through the real editor key path.
+  """
+
+  use Minga.Test.EditorCase, async: false, rendering: :disabled
+
+  test "counted named paste after uses the selected register for every copy" do
+    ctx = start_editor("ALPHA\nBETA\nTARGET\n")
+
+    send_keys_sync(ctx, ~S["ayyjyyj"a2p])
+
+    assert buffer_content(ctx) == "ALPHA\nBETA\nTARGET\nALPHA\nALPHA\n"
+  end
+
+  test "counted named paste before uses the selected register for every copy" do
+    ctx = start_editor("ALPHA\nBETA\nTARGET\n")
+
+    send_keys_sync(ctx, ~S["ayyjyyj"a2P])
+
+    assert buffer_content(ctx) == "ALPHA\nBETA\nALPHA\nALPHA\nTARGET\n"
+  end
+
+  test "count before register selection survives until paste" do
+    ctx = start_editor("ALPHA\nBETA\nTARGET\n")
+
+    send_keys_sync(ctx, ~S["ayyjyyj2"ap])
+
+    assert buffer_content(ctx) == "ALPHA\nBETA\nTARGET\nALPHA\nALPHA\n"
+  end
+
+  test "counted unnamed paste still repeats the unnamed register" do
+    ctx = start_editor("ALPHA\nBETA\nTARGET\n")
+
+    send_keys_sync(ctx, ~S[yyjyyj2p])
+
+    assert buffer_content(ctx) == "ALPHA\nBETA\nTARGET\nBETA\nBETA\n"
+  end
+
+  test "a later unrelated command sees the unnamed register after named paste" do
+    ctx = start_editor("ALPHA\nBETA\nTARGET\n")
+
+    send_keys_sync(ctx, ~S["ayyjyyj"a2pgg2p])
+
+    assert buffer_content(ctx) ==
+             "ALPHA\nBETA\nBETA\nBETA\nTARGET\nALPHA\nALPHA\n"
+  end
+end
