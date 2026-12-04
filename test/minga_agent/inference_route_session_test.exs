@@ -7,6 +7,7 @@ defmodule MingaAgent.InferenceRouteSessionTest do
   alias MingaAgent.InferenceRouteRegistry
   alias MingaAgent.ModelSelection
   alias MingaAgent.ModelSelection.Credential.RouteOwned
+  alias MingaAgent.Session.ProviderLifecycle
   alias MingaAgent.Test.FixtureInferenceRoute
 
   @moduletag :tmp_dir
@@ -49,7 +50,7 @@ defmodule MingaAgent.InferenceRouteSessionTest do
     }
   end
 
-  defp start_route_session(ctx) do
+  defp start_route_session(ctx, opts \\ []) do
     echo =
       ReqLLM.Tool.new!(
         name: "fixture_echo",
@@ -60,16 +61,21 @@ defmodule MingaAgent.InferenceRouteSessionTest do
 
     session =
       start_test_session(
-        provider: Native,
-        credentials_snapshot_fn: fn -> Snapshot.new(%{}, nil) end,
-        provider_opts: [
-          model: "#{ctx.route_id}:#{ctx.model_id}",
-          project_root: ctx.dir,
-          tools: [echo],
-          mcp_enabled?: false,
-          model_resolver_opts: [inference_routes: ctx.registry, models: [], providers: []],
-          credential_opts: [credentials_reader: fn _path -> {:ok, %{}} end, env: %{}]
-        ]
+        Keyword.merge(
+          [
+            provider: Native,
+            credentials_snapshot_fn: fn -> Snapshot.new(%{}, nil) end,
+            provider_opts: [
+              model: "#{ctx.route_id}:#{ctx.model_id}",
+              project_root: ctx.dir,
+              tools: [echo],
+              mcp_enabled?: false,
+              model_resolver_opts: [inference_routes: ctx.registry, models: [], providers: []],
+              credential_opts: [credentials_reader: fn _path -> {:ok, %{}} end, env: %{}]
+            ]
+          ],
+          opts
+        )
       )
 
     Session.subscribe(session)
@@ -318,6 +324,37 @@ defmodule MingaAgent.InferenceRouteSessionTest do
     assert message =~ "no extension provides it"
     refute_received {:fixture_route_request, _model, _request}
     assert is_binary(Session.session_id(session))
+  end
+
+  test "a due provider retry reports the removal of its exact inference route", ctx do
+    session =
+      start_route_session(ctx,
+        provider_restart_backoff_base_ms: 30_000,
+        provider_restart_backoff_max_ms: 30_000
+      )
+
+    provider = Session.get_provider(session)
+    selection = Session.model_selection(session)
+    assert is_pid(provider)
+    Process.exit(provider, :kill)
+
+    assert_receive {:agent_event, ^session,
+                    {:error, "Agent provider crashed. Retrying in " <> _}},
+                   @event_timeout
+
+    {_timer_ref, token} = ProviderLifecycle.retry_timer(:sys.get_state(session).provider)
+    :ok = InferenceRouteRegistry.unregister_source(ctx.registry, @source)
+    send(session, {:start_provider, token})
+
+    explanation = InferenceRouteRegistry.unregistered_message(ctx.route_id)
+    assert_receive {:agent_event, ^session, {:error, ^explanation}}, @event_timeout
+
+    snapshot = Session.editor_snapshot(session)
+    assert snapshot.error == explanation
+    assert snapshot.connection.problem == {:resolution, {:route_unavailable, explanation}}
+    assert snapshot.connection.provider_phase == :stopped
+    assert Session.model_selection(session) == selection
+    assert Session.get_provider(session) == nil
   end
 
   test "a ready contributed model can be selected and pins the reported account", ctx do
