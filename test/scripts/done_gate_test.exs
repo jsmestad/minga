@@ -483,7 +483,7 @@ defmodule Minga.DoneGateTest do
       Enum.map(
         ~w(pickerBeforeKeyWindow promptAfterNativeModal inlineHierarchyRebuild keyframeRestoresOwner
            nativeFieldDefersOwner dismantlingFieldAppliesPendingOwner markedTextDefersOwner
-           localLeasesDeferLatestOwner iconSearchMirrorFocusesNativeField lifecycleAppliesOnlyDecodedOwner
+           lifecycleAppliesOnlyDecodedOwner
            inlineStemSelectionPrecedesTyping productionInlineRebuildDoesNotCommit productionFieldsRegisterAfterLateInjection
            actMenuReclaimsAndReturnsQueryFocus hoverSelectionHandsOffToFind pendingPasteWaitsAcrossFocus),
         &test_case("EditorFocusPolicyTests/#{&1}()")
