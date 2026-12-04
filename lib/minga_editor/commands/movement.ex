@@ -676,7 +676,7 @@ defmodule MingaEditor.Commands.Movement do
   end
 
   @spec mixed_wrapped_position_at_row(state(), pid(), Viewport.t(), non_neg_integer()) ::
-          Buffer.position() | nil
+          {non_neg_integer(), Buffer.position()} | nil
   defp mixed_wrapped_position_at_row(state, buf, viewport, target_row) do
     case MingaEditor.Session.State.active_window_struct(state.workspace) do
       %Window{fold_map: fold_map} = window ->
@@ -708,7 +708,7 @@ defmodule MingaEditor.Commands.Movement do
                 elem(cursor, 0)
               )
 
-            if target, do: {snapshot.version, target}
+            versioned_target(snapshot.version, target)
 
           :stale ->
             nil
@@ -721,20 +721,29 @@ defmodule MingaEditor.Commands.Movement do
     :exit, _ -> nil
   end
 
+  @spec versioned_target(non_neg_integer(), Buffer.position() | nil) ::
+          {non_neg_integer(), Buffer.position()} | nil
+  defp versioned_target(_version, nil), do: nil
+  defp versioned_target(version, target), do: {version, target}
+
   @spec target_entry([DisplayMap.entry()], non_neg_integer()) :: DisplayMap.entry() | nil
-  defp target_entry(entries, row) do
-    entries = Enum.with_index(entries)
+  defp target_entry(entries, row), do: target_entry(entries, row, nil)
 
-    case Enum.find(entries, fn {entry, index} -> index >= row and source_entry?(entry) end) do
-      {entry, _index} ->
-        entry
+  defp target_entry([], _row, fallback), do: fallback
 
-      nil ->
-        entries
-        |> Enum.reverse()
-        |> Enum.find_value(fn {entry, _index} -> if source_entry?(entry), do: entry end)
-    end
+  defp target_entry([entry | rest], 0, fallback) do
+    if source_entry?(entry), do: entry, else: first_source_entry(rest) || fallback
   end
+
+  defp target_entry([entry | rest], row, fallback) do
+    fallback = if source_entry?(entry), do: entry, else: fallback
+    target_entry(rest, row - 1, fallback)
+  end
+
+  defp first_source_entry([]), do: nil
+
+  defp first_source_entry([entry | rest]),
+    do: if(source_entry?(entry), do: entry, else: first_source_entry(rest))
 
   defp source_entry?({_line, {:virtual_line, _}}), do: false
   defp source_entry?({_line, {:block, _, _}}), do: false
@@ -804,13 +813,15 @@ defmodule MingaEditor.Commands.Movement do
 
   @spec wrapped_last_position(Document.t(), pos_integer(), keyword(), pos_integer()) ::
           Buffer.position()
-  defp wrapped_last_position(_doc, _content_w, _opts, 0), do: {0, 0}
 
   defp wrapped_last_position(doc, content_w, opts, line_count) do
     line = line_count - 1
     [entry] = WrapMap.compute([Document.line_at(doc, line)], content_w, opts)
-    {line, List.last(entry).byte_offset}
+    {line, last_wrap_offset(entry)}
   end
+
+  defp last_wrap_offset([row]), do: row.byte_offset
+  defp last_wrap_offset([_row | rest]), do: last_wrap_offset(rest)
 
   @spec wrapped_position_at_row(
           Document.t(),
