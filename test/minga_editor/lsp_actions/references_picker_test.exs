@@ -99,6 +99,37 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
   end
 
+  test "correlated request encoding drives a non-ASCII cross-file picker jump", %{
+    tmp_dir: tmp_dir
+  } do
+    source_path = Path.join(tmp_dir, "main.go")
+    target_path = Path.join(tmp_dir, "target.go")
+    File.write!(source_path, @content)
+    File.write!(target_path, @content)
+    ctx = start_editor(@content, file_path: source_path)
+    parent = self()
+    client = spawn_link(fn -> reference_client(parent, :utf16) end)
+    SyncServer.put_clients(ctx.buffer, [client])
+    Minga.Buffer.move_to(ctx.buffer, {4, 13})
+
+    :sys.replace_state(ctx.editor, &LspActions.find_references/1)
+    assert_receive {:references_request, _params, ref}
+    send(client, {:set_encoding, :utf8})
+
+    send(
+      ctx.editor,
+      {:lsp_response, ref,
+       {:ok, [location(source_path, 4, 11, 17), location(target_path, 4, 11, 17)]}}
+    )
+
+    selected = picker(send_keys_sync(ctx, "target.go:5"))
+    assert {^target_path, 4, 11} = Picker.selected_item(selected.picker).id
+    confirmed = send_keys_sync(ctx, "<CR>")
+    active = confirmed.workspace.buffers.active
+    assert Minga.Buffer.file_path(active) == target_path
+    assert Minga.Buffer.cursor(active) == {4, 13}
+  end
+
   test "ASCII reference remains a byte-aligned UTF-16 control", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "main.go")
     File.write!(path, @content)
@@ -150,6 +181,8 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     LocationSource.on_select(utf8_item, editor_state(ctx))
     assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
 
+    Minga.Buffer.move_to(ctx.buffer, {0, 0})
+
     ordinary_item = %MingaEditor.UI.Picker.Item{
       id: {path, 4, 13},
       label: "ordinary"
@@ -183,6 +216,21 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
       state = %{state | feedback: Feedback.accept_operation_feedback(state.feedback, feedback)}
       LspActions.handle_references_response(state, {:ok, refs}, operation.id)
     end)
+  end
+
+  defp reference_client(parent, encoding) do
+    receive do
+      {:"$gen_call", from, :encoding} ->
+        GenServer.reply(from, encoding)
+        reference_client(parent, encoding)
+
+      {:set_encoding, next_encoding} ->
+        reference_client(parent, next_encoding)
+
+      {:"$gen_cast", {:async_request, "textDocument/references", params, _caller, ref}} ->
+        send(parent, {:references_request, params, ref})
+        reference_client(parent, encoding)
+    end
   end
 
   defp utf8_client(parent) do
