@@ -29,6 +29,80 @@ defmodule MingaEditor.FileChangeTest do
     assert notice_message(ctx) =~ "reloaded"
   end
 
+  @tag :tmp_dir
+  test "clean buffer reloads an atomic same-size replacement with unchanged metadata", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "same-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    atomic_replace(path, "bbbb")
+    File.touch!(path, mtime)
+    assert %{mtime: ^mtime, size: 4} = File.stat!(path, time: :posix)
+    notify_file_changed(ctx, path)
+
+    assert buffer_content(ctx) == "bbbb"
+    assert notice_message(ctx) =~ "reloaded"
+  end
+
+  @tag :tmp_dir
+  test "clean buffer acknowledges metadata-only drift when content is unchanged", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "same-content.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    File.touch!(path, mtime + 1)
+    notify_file_changed(ctx, path)
+
+    assert buffer_content(ctx) == "aaaa"
+    assert notice_message(ctx) == nil
+    assert Minga.Buffer.State.mtime(:sys.get_state(ctx.buffer)) == mtime + 1
+  end
+
+  @tag :tmp_dir
+  test "dirty buffer prompts after a metadata-only event when content later changes", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "dirty-after-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+
+    File.touch!(path, mtime + 1)
+    notify_file_changed(ctx, path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    File.write!(path, "bbbb")
+    notify_file_changed(ctx, path)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+  end
+
+  @tag :tmp_dir
+  test "dirty buffer prompts for an atomic same-size replacement with unchanged metadata", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "dirty-same-metadata.txt")
+    File.write!(path, "aaaa")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
+    ctx = start_editor("aaaa", file_path: path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    atomic_replace(path, "bbbb")
+    File.touch!(path, mtime)
+    assert %{mtime: ^mtime, size: 4} = File.stat!(path, time: :posix)
+    notify_file_changed(ctx, path)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+  end
+
   # Regression for #3886: a reload that changed the line count left the
   # renderer without line identity, and every later frame was dropped.
   @tag :tmp_dir
@@ -186,6 +260,12 @@ defmodule MingaEditor.FileChangeTest do
     send(watcher, {:file_event, nil, {project_file, [:created]}})
     :sys.get_state(watcher)
     assert_receive {:file_changed_on_disk, ^project_file}, 500
+  end
+
+  defp atomic_replace(path, content) do
+    replacement = path <> ".replacement"
+    File.write!(replacement, content)
+    File.rename!(replacement, path)
   end
 
   defp notify_file_changed(ctx, path) do

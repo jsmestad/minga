@@ -9,6 +9,7 @@ defmodule MingaEditor.FileWatcherHelpers do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.Persistence
   alias Minga.Buffer.State, as: BufState
   alias Minga.FileWatcher
   alias MingaEditor.BufferFileIdentity
@@ -159,41 +160,30 @@ defmodule MingaEditor.FileWatcherHelpers do
   defp handle_change(state, _buf, _path, _buf_state, nil, _size), do: state
 
   defp handle_change(state, buf, path, buf_state, disk_mtime, disk_size) do
+    disk_changed? = Persistence.changed_since_saved?(buf_state, disk_mtime, disk_size)
+
+    if not disk_changed? and
+         {BufState.mtime(buf_state), BufState.file_size(buf_state)} != {disk_mtime, disk_size} do
+      Buffer.acknowledge_disk_change(buf)
+    end
+
     handle_known_change(
       state,
       buf,
       path,
-      disk_mtime,
-      disk_size,
-      BufState.mtime(buf_state),
-      BufState.file_size(buf_state),
+      disk_changed?,
       BufState.dirty?(buf_state)
     )
   end
 
-  @spec handle_known_change(
-          state(),
-          pid(),
-          String.t(),
-          integer(),
-          non_neg_integer() | nil,
-          integer() | nil,
-          non_neg_integer() | nil,
-          boolean()
-        ) :: state()
-  defp handle_known_change(state, _buf, _path, _disk_mtime, _disk_size, nil, _saved_size, _dirty),
-    do: state
-
-  defp handle_known_change(state, _buf, _path, mtime, size, mtime, size, _dirty), do: state
+  @spec handle_known_change(state(), pid(), String.t(), boolean(), boolean()) :: state()
+  defp handle_known_change(state, _buf, _path, false, _dirty), do: state
 
   defp handle_known_change(
          state,
          buf,
          path,
-         _disk_mtime,
-         _disk_size,
-         _saved_mtime,
-         _saved_size,
+         true,
          false
        ) do
     Buffer.reload(buf)
@@ -209,10 +199,7 @@ defmodule MingaEditor.FileWatcherHelpers do
          state,
          buf,
          path,
-         _disk_mtime,
-         _disk_size,
-         _saved_mtime,
-         _saved_size,
+         true,
          true
        ) do
     name = Path.basename(path)
