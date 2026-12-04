@@ -88,6 +88,20 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert drawer.current == 2
   end
 
+  test "q closes Tasks when a notification interrupts a quickfix chord", ctx do
+    alias MingaEditor.Handlers.GuiActionHandler
+    alias MingaEditor.Input.Router
+
+    waiting = Router.route_key(ctx.shown, ?], 0)
+    tasks = GuiActionHandler.dispatch(waiting, {:agent_notification_open, <<7::128>>})
+    assert FocusOwner.derive(tasks).surface == :tasks
+
+    closed = Router.route_key(tasks, ?q, 0)
+    assert QuickfixDrawerWorkflow.focused?(closed)
+    assert closed.interaction.quickfix == ctx.list
+    assert closed.workspace.buffers.active == ctx.shown.workspace.buffers.active
+  end
+
   test "q closes the drawer and the list stays for ]q", ctx do
     {:handled, closed} = DrawerInput.handle_key(ctx.shown, ?q, 0)
 
