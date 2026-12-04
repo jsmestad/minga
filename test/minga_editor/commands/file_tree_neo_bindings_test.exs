@@ -257,7 +257,7 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       state =
         tmp_dir
         |> build_state(Buffers.add(%Buffers{}, buffer))
-        |> set_buffer_file_tab(old_ref, tmp_dir)
+        |> set_buffer_file_tab(old_ref)
         |> select_entry("alpha.txt")
         |> FileTreeCommands.mark_move()
 
@@ -501,7 +501,7 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
     end
   end
 
-  defp set_buffer_file_tab(%EditorState{} = state, file_ref, root) do
+  defp set_buffer_file_tab(%EditorState{} = state, file_ref) do
     tab =
       Tab.new_file(1, Path.basename(file_ref.display_name))
       |> Tab.set_file_ref(file_ref)
