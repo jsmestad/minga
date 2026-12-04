@@ -274,7 +274,7 @@ defmodule MingaAgent.Tool.ExecutorTest do
         |> Context.new()
         |> Context.put_working_folder({:unavailable, :none})
 
-      line = "Minga has no folder to work in. Open a file or a folder."
+      line = "This conversation has no working folder."
 
       for name <- ["folder_read", "folder_shell", "folder_spawn", "folder_unknown"] do
         assert {:error, {:tool_refused, {:no_working_folder, ^line}}} =

@@ -137,6 +137,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case agentToolApproval(sessionId: String, requestId: String, toolCallId: String, decision: AgentApprovalDecision)
     case agentToolToggle(messageID: UInt32)
     case agentReadRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+    /// Opens the folder chooser for the exact recovery offer the user selected.
+    case agentFolderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
     case agentComposerSubmit(generation: UInt64, offer: UInt64)
     case agentComposerQueue(generation: UInt64, offer: UInt64, followUp: Bool, target: AgentQueueTarget)
     case agentQueueAction(Wire.AgentQueue.Action, origin: Wire.AgentQueue.Origin, row: Wire.AgentQueue.RowIdentity?, removed: Wire.AgentQueue.RowIdentity?)

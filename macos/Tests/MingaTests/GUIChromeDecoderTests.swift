@@ -3506,6 +3506,53 @@ struct AgentTranscriptDecoderTests {
         #expect(messages[2].retainedOutputOffer == nil)
     }
 
+    @Test("Folder recovery preserves the offer, displayed copy and plain tool payload", arguments: ["SPC a f", ""])
+    func folderRecoveryBody(keyHint: String) throws {
+        let label = "New conversation in folder…"
+        let stepText = "Stopped: no working folder."
+        let result = "The shell command did not run."
+        let id: UInt32 = 0xA1020304
+        var body = Data([0x0D])
+        body.append(contentsOf: UInt8(1)...UInt8(16))
+        appendString16(&body, label)
+        appendString16(&body, keyHint)
+        body.append(contentsOf: [4, 1, 1]) // status, error, collapsed
+        appendU32(&body, 42)
+        appendString16(&body, "shell")
+        appendString16(&body, "pwd")
+        body.append(4) // stopped
+        appendString16(&body, stepText)
+        appendU32(&body, UInt32(result.utf8.count))
+        body.append(contentsOf: result.utf8)
+        body.append(contentsOf: [1, 3]) // approval scope, preview kind
+        appendU16(&body, 1)
+        appendString16(&body, "preview")
+
+        let frame = buildFullReplace(epoch: 9, entries: [(id: id, body: body)])
+        let (command, _) = try decodeCommand(data: frame, offset: 0)
+        guard case .guiAgentTranscript(_, _, _, _, _, let messages) = command,
+              let message = messages.first,
+              case .toolCall("shell", "pwd", 4, true, true, 1, 42, let output, 3, let preview, let step) = message.content else {
+            Issue.record("Expected a plain tool with folder recovery")
+            return
+        }
+        #expect(message.beamId == id)
+        #expect(message.retainedOutputOffer == nil)
+        #expect(step == Wire.ToolStep(text: stepText, state: 4, folderRecovery: .init(
+            high: 0x0102030405060708, low: 0x090A0B0C0D0E0F10, label: label, keyHint: keyHint
+        )))
+        #expect(output == result && preview == ["preview"])
+
+        var zeroOffer = body
+        zeroOffer.replaceSubrange(1..<17, with: Data(count: 16))
+        for entry in [(id: UInt32(0), body: body), (id: id, body: zeroOffer)] {
+            let invalid = buildFullReplace(epoch: 9, entries: [entry])
+            #expect(throws: ProtocolDecodeError.self) {
+                try decodeCommand(data: invalid, offset: 0)
+            }
+        }
+    }
+
     @Test("approval rejects every truncated body instead of accepting an ID-less payload")
     func truncatedApprovalBodiesThrow() {
         let body = approvalBody()

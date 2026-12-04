@@ -10,6 +10,7 @@ defmodule MingaEditor.Agent.TurnRequest do
   alias MingaAgent.Session
   alias MingaAgent.Session.TurnExecution
   alias MingaEditor.Agent.DraftWorkflow
+  alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.QuestionResponse
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.EffectScheduler
@@ -181,9 +182,11 @@ defmodule MingaEditor.Agent.TurnRequest do
   end
 
   @spec start(EditorState.t(), reference(), pid(), work()) :: {:ok, transport()} | :error
-  defp start(_state, _token, session, {:send, send, content, _raw})
-       when node(session) == node(),
-       do: {:ok, {:request, Session.request_composer_send(session, send, content)}}
+  defp start(state, _token, session, {:send, send, content, raw})
+       when node(session) == node() do
+    authored = PromptBuffer.expand_text(state.workspace.agent_ui, raw)
+    {:ok, {:request, Session.request_composer_send(session, send, content, authored)}}
+  end
 
   defp start(_state, _token, session, {:stop, target}) when node(session) == node(),
     do: {:ok, {:request, Session.request_stop_turn(session, target)}}

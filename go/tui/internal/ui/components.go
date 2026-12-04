@@ -14,6 +14,7 @@ func (m Model) charmInput(prompt string, value string, cursor uint16) string {
 	styles.Focused.Text = lipgloss.NewStyle().Foreground(theme.PopupText()).Background(theme.PopupSurface())
 	styles.Cursor.Color = theme.Accent()
 	input.SetStyles(styles)
+	input.SetWidth(max(m.width-displayWidth(prompt), 1))
 	input.SetValue(value)
 	input.SetCursor(int(cursor))
 	input.Focus()

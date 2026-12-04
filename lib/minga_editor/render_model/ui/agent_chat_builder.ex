@@ -174,6 +174,14 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   @spec resident_context(TranscriptUpdate.identity(), Intent.t()) :: AgentChatResident.context()
   defp resident_context(identity, %Intent{} = intent) do
     agent_ui = intent.workspace.agent_ui
+
+    recovery_hint =
+      AgentScope.folder_recovery_key_hint(
+        Minga.Keymap.leader_trie(),
+        intent.frame.editing_model,
+        Minga.Config.get(:space_leader)
+      ) || ""
+
     shell_state = intent.frame.shell_state
     session = transcript_session(agent_ui)
     approval = pending_approval(shell_pending_approval(shell_state), session)
@@ -185,7 +193,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
       footer: resident_footer(identity, session),
       max_bytes: Minga.Config.get(:agent_transcript_resident_max_bytes),
       derive: fn item, decoration ->
-        item |> maybe_style_message(decoration) |> to_core_message(scope)
+        item |> maybe_style_message(decoration) |> to_core_message({scope, recovery_hint})
       end,
       measure: &measure_entry/1,
       tool_id: &item_tool_id/1,
@@ -507,10 +515,16 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   # views the encoder serializes. After this pass the GUI encoder never sees a
   # MingaAgent struct.
 
-  @spec to_core_message({pos_integer(), term()}, RetainedOutputTarget.scope() | nil) ::
-          {pos_integer(), term()}
+  @typep action_context :: {RetainedOutputTarget.scope() | nil, String.t()} | nil
+  @spec to_core_message({pos_integer(), term()}, action_context()) :: {pos_integer(), term()}
   defp to_core_message({id, {:tool_call, %ToolCall{} = tc}}, scope),
     do: {id, {:tool_call, tool_call_view(tc, scope, id)}}
+
+  defp to_core_message(
+         {id, {:styled_tool_call, %ToolCall{terminal_reason: :no_working_folder} = tc, _lines}},
+         context
+       ),
+       do: to_core_message({id, {:tool_call, tc}}, context)
 
   defp to_core_message({id, {:styled_tool_call, %ToolCall{} = tc, styled_lines}}, scope),
     do: {id, {:styled_tool_call, tool_call_view(tc, scope, id), styled_lines}}
@@ -527,16 +541,17 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
 
   defp to_core_body(body), do: body
 
-  @spec tool_call_view(ToolCall.t(), RetainedOutputTarget.scope() | nil, pos_integer()) ::
-          ToolCallView.t()
-  defp tool_call_view(%ToolCall{} = tc, scope, id) do
+  @spec tool_call_view(ToolCall.t(), action_context(), pos_integer()) :: ToolCallView.t()
+  defp tool_call_view(%ToolCall{} = tc, context, id) do
+    {scope, hint} = context || {nil, ""}
+    recovery = MingaEditor.Agent.FolderRecovery.offer(scope, id, tc)
     preview = tc.preview || ToolApproval.build_transcript_preview(tc.name, tc.args)
     status = tool_call_status(tc)
 
     %ToolCallView{
       name: tc.name,
       summary: tool_call_summary(tc),
-      step: ToolStep.sentence(tc.name, tc.args, status),
+      step: tool_call_step(tc, status),
       state: ToolStep.state(status),
       result: tc.result,
       status: status,
@@ -546,9 +561,25 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
       auto_approved_scope: tc.auto_approved_scope,
       preview_kind: Map.get(preview, :kind, :args),
       preview_lines: Map.get(preview, :lines, []),
+      folder_recovery:
+        if(recovery, do: {recovery, MingaEditor.Agent.FolderRecovery.label(), hint}),
       retained_output_offer: RetainedOutputTarget.offer(scope, id, tc)
     }
   end
+
+  @spec tool_call_step(ToolCall.t(), ToolCallView.status()) :: String.t()
+  defp tool_call_step(
+         %ToolCall{terminal_reason: :no_working_folder, name: name, result: result},
+         :denied
+       ) do
+    headline =
+      if name == "list_directory", do: "File listing stopped.", else: "File work stopped."
+
+    "#{headline} #{result}"
+  end
+
+  defp tool_call_step(%ToolCall{name: name, args: args}, status),
+    do: ToolStep.sentence(name, args, status)
 
   @spec tool_call_status(ToolCall.t()) :: ToolCallView.status()
   defp tool_call_status(%ToolCall{status: :error, terminal_reason: :approval_timeout}),

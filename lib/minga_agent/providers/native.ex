@@ -280,9 +280,10 @@ defmodule MingaAgent.Providers.Native do
   @impl GenServer
   @spec init(keyword()) :: {:ok, state()} | {:stop, :launch_folder_changed}
   def init(opts) do
+    {selection, opts} = Keyword.pop(opts, :launch_folder)
     requested_view = Keyword.get(opts, :project_view)
 
-    if launch_scope_changed?(requested_view),
+    if launch_selection_changed?(selection) or launch_scope_changed?(requested_view),
       do: {:stop, :launch_folder_changed},
       else: initialize(opts, requested_view)
   end
@@ -426,6 +427,12 @@ defmodule MingaAgent.Providers.Native do
 
     {:ok, state}
   end
+
+  @spec launch_selection_changed?(WorkingFolder.launch_selection() | nil) :: boolean()
+  defp launch_selection_changed?(nil), do: false
+
+  defp launch_selection_changed?(selection),
+    do: WorkingFolder.validate_launch(selection) == :folder_changed
 
   @spec launch_scope_changed?(ProjectView.t() | nil) :: boolean()
   defp launch_scope_changed?(%ProjectView{launch_folder: {_, _}} = view),
@@ -2786,8 +2793,7 @@ defmodule MingaAgent.Providers.Native do
 
   defp tool_result_reason(meta, nil), do: meta
 
-  defp tool_result_reason(meta, :approval_timeout),
-    do: Map.put(meta, :tool_outcome_reason, :approval_timeout)
+  defp tool_result_reason(meta, reason), do: Map.put(meta, :tool_outcome_reason, reason)
 
   @spec execute_with_approval(
           loop_ctx(),
@@ -2798,8 +2804,7 @@ defmodule MingaAgent.Providers.Native do
   defp execute_with_approval(lctx, tool_call, tool_context, signal_execution) do
     case folder_refusal(lctx, tool_call.name) do
       nil -> execute_admitted(lctx, tool_call, tool_context, signal_execution)
-      # Minga declined the call; nothing went wrong, so it is recorded as declined, not as an error.
-      line -> {line, :denied, nil, false, nil}
+      line -> {line, :denied, :no_working_folder, false, nil}
     end
   end
 
@@ -2817,8 +2822,9 @@ defmodule MingaAgent.Providers.Native do
   defp tool_needs_folder?(lctx, tool_name) do
     case resolve_tool_spec(tool_name, lctx) do
       {:ok, %ToolSpec{} = spec} -> not WorkingFolder.runs_without_folder?(spec)
-      # A name with no declaration cannot be shown to stay away from files.
-      :error -> true
+      # No folder classification for an unknown name. Session rejects its missing declaration
+      # before authorization or approval.
+      :error -> false
     end
   end
 
@@ -3071,6 +3077,9 @@ defmodule MingaAgent.Providers.Native do
 
   defp format_executor_result({:ok, result}, bound),
     do: {ToolResultBound.limit(format_tool_result(result), bound), :complete, nil, false, nil}
+
+  defp format_executor_result({:error, {:tool_refused, {:no_working_folder, line}}}, bound),
+    do: {ToolResultBound.limit(line, bound), :denied, :no_working_folder, false, nil}
 
   defp format_executor_result({:error, {kind, _detail} = reason}, bound)
        when kind in [:tool_refused, :tool_denied, :hook_veto],

@@ -32,6 +32,7 @@ public struct AgentChatView: View {
         case executeCommand(name: String)
         case agentToolToggle(messageID: UInt32)
         case agentReadRetainedOutput(messageID: UInt32, offer: Wire.RetainedOutputOffer)
+        case agentFolderRecovery(messageID: UInt32, offer: Wire.FolderRecoveryOffer)
         case composerSubmit(generation: UInt64, offer: UInt64)
         case composerQueue(generation: UInt64, offer: UInt64, followUp: Bool, target: AgentQueueTarget)
         case queue(AgentQueueRequest)
@@ -684,6 +685,7 @@ struct AgentConversationList: View {
             switch action {
             case .toggle(let messageID): .agentToolToggle(messageID: messageID)
             case .readRetainedOutput(let messageID, let offer): .agentReadRetainedOutput(messageID: messageID, offer: offer)
+            case .folderRecovery(let messageID, let offer): .agentFolderRecovery(messageID: messageID, offer: offer)
             }
         }
     }

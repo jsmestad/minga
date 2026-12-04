@@ -58,7 +58,12 @@ defmodule Minga.Test.Storyboard.Model do
   """
   @type conversation :: %{
           blocks: [
-            :you | :minga | {:step, atom(), String.t()} | {:notice, atom(), String.t()} | atom()
+            :you
+            | :minga
+            | {:step, atom(), String.t()}
+            | {:folder_recovery, String.t(), String.t(), String.t()}
+            | {:notice, atom(), String.t()}
+            | atom()
           ],
           hints: [{String.t(), String.t()}],
           status: atom()
@@ -171,13 +176,21 @@ defmodule Minga.Test.Storyboard.Model do
   defp conversation(_chat), do: nil
 
   @spec block(term()) ::
-          :you | :minga | {:step, atom(), String.t()} | {:notice, atom(), String.t()} | atom()
+          :you
+          | :minga
+          | {:step, atom(), String.t()}
+          | {:folder_recovery, String.t(), String.t(), String.t()}
+          | {:notice, atom(), String.t()}
+          | atom()
   defp block({id, body}) when is_integer(id), do: block(body)
   defp block({:user, _text}), do: :you
   defp block({:user, _text, _attachments}), do: :you
 
   defp block({kind, _body}) when kind in [:assistant, :styled_assistant, :assistant_markdown],
     do: :minga
+
+  defp block({:tool_call, %{folder_recovery: {_offer, label, hint}, step: step}}),
+    do: {:folder_recovery, step, label, hint}
 
   defp block({:tool_call, view}), do: {:step, view.state, view.step}
   defp block({:styled_tool_call, view, _lines}), do: {:step, view.state, view.step}

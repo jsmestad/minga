@@ -816,6 +816,7 @@ struct AgentChatTranscriptTests {
             manyPreviewLines.append("+preview \(index) é")
         }
         let offer = Wire.RetainedOutputOffer(high: 7, low: 9)
+        let recovery = Wire.FolderRecoveryOffer(high: 11, low: 13, label: "New conversation in folder…", keyHint: "SPC a f")
         var messages: [Wire.ChatMessage] = []
         messages.append(Wire.ChatMessage(beamId: baseId, content: .user(text: "Why does ß differ? 👋")))
         messages.append(Wire.ChatMessage(beamId: baseId + 1, content: .user(text: "")))
@@ -825,7 +826,8 @@ struct AgentChatTranscriptTests {
         messages.append(Wire.ChatMessage(beamId: baseId + 5, content: .styledAssistant(lines: [])))
         messages.append(Wire.ChatMessage(beamId: baseId + 6, content: .assistantMarkdown(blocks: [paragraph, code, rule])))
         messages.append(Wire.ChatMessage(beamId: baseId + 7, content: .toolCall(name: "shell", summary: "mix test", status: 2, isError: false, collapsed: false, autoApprovedScope: 1, durationMs: 1_200, result: longOutput, previewKind: 1, previewLines: manyPreviewLines), retainedOutputOffer: offer))
-        messages.append(Wire.ChatMessage(beamId: baseId + 8, content: .toolCall(name: "read", summary: "", status: 1, isError: true, collapsed: true, autoApprovedScope: 0, durationMs: 0, result: "", previewKind: 0, previewLines: [])))
+        let stopped = Wire.ToolStep(text: "Stopped: no working folder.", state: 4, folderRecovery: recovery)
+        messages.append(Wire.ChatMessage(beamId: baseId + 8, content: .toolCall(name: "read", summary: "", status: 4, isError: true, collapsed: true, autoApprovedScope: 0, durationMs: 0, result: "", previewKind: 0, previewLines: [], step: stopped)))
         messages.append(Wire.ChatMessage(beamId: baseId + 9, content: .styledToolCall(name: "run", summary: "styled", status: 2, isError: false, collapsed: false, autoApprovedScope: 2, durationMs: 3, resultLines: lines, previewKind: 2, previewLines: ["-old", "+new"]), retainedOutputOffer: offer))
         messages.append(Wire.ChatMessage(beamId: baseId + 10, content: .approvalToolCall(name: "edit", summary: "needs approval", toolCallId: "tc-1", sessionId: "session-ä", requestId: "request-1", previewKind: 2, previewLines: ["mix test", ""])))
         messages.append(Wire.ChatMessage(beamId: baseId + 11, content: .system(text: "Session resumed ⚠️", isError: false)))

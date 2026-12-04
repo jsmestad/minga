@@ -248,8 +248,13 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       {:reply, MingaAgent.Test.ModelSelectionFixture.selection(), state}
     end
 
-    def handle_call({:composer_send, :prompt, content}, _from, {owner, queue_target} = state) do
+    def handle_call(
+          {:composer_send, :prompt, content, authored},
+          _from,
+          {owner, queue_target} = state
+        ) do
       send(owner, {:readiness_session_prompt, content})
+      send(owner, {:readiness_session_authored, authored})
       {:reply, {:sent, queue_target}, state}
     end
   end
@@ -547,17 +552,15 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     test "ready provider clears the prompt without discarding earlier Changes" do
       session = start_supervised!({ReadinessSession, self()})
 
+      paste = Enum.map_join(1..40, "\n", &"Request line #{&1}")
+
       state =
         base_state(session: session)
         |> project_prompt_connection(session, :configured, :running)
         |> then(fn state ->
           MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
             state,
-            (fn ui ->
-               ui = MingaEditor.Agent.PromptBuffer.ensure(ui)
-               BufferProcess.replace_content(ui.panel.prompt_buffer, "ready prompt")
-               ui
-             end).(state.workspace.agent_ui)
+            MingaEditor.Agent.PromptBuffer.insert_paste(state.workspace.agent_ui, paste)
             |> MingaEditor.Agent.UIState.replace_edit_timeline(
               MingaEditor.Agent.EditTimeline.recover_files(
                 MingaEditor.Agent.EditTimeline.new(),
@@ -573,9 +576,11 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
           |> Panel.set_provider_name("anthropic")
         end)
 
+      refute MingaEditor.Agent.PromptBuffer.input_text(state.workspace.agent_ui) == paste
       new_state = state |> AgentCommands.submit_prompt() |> Minga.Test.TurnRequestDriver.settle()
 
-      assert_receive {:readiness_session_prompt, "ready prompt"}
+      assert_receive {:readiness_session_prompt, ^paste}
+      assert_receive {:readiness_session_authored, ^paste}
       assert MingaEditor.Agent.PromptBuffer.prompt_text(new_state.workspace.agent_ui.panel) == ""
 
       assert [%{path: "first-turn.ex"}] =

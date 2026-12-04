@@ -307,6 +307,26 @@ func decodeAgentMessageBody(id uint32, body []byte) (AgentChatMessage, bool) {
 		}
 		msg.MarkdownBlocks = blocks
 		msg.Text = plainMarkdownBlocks(blocks)
+	case 0x0D:
+		var recovery AgentFolderRecovery
+		if id == 0 || len(body) < offset+len(recovery.Offer) {
+			return msg, false
+		}
+		copy(recovery.Offer[:], body[offset:])
+		if recovery.Offer == ([16]byte{}) {
+			return msg, false
+		}
+		label, next, ok := readString16(body, offset+len(recovery.Offer))
+		if !ok || label == "" {
+			return msg, false
+		}
+		hint, next, ok := readString16(body, next)
+		if !ok {
+			return msg, false
+		}
+		recovery.Label, recovery.KeyHint = label, hint
+		msg.Kind, msg.FolderRecovery = 0x04, &recovery
+		return decodeToolCallMessage(msg, body, next, false)
 	}
 	return msg, true
 }

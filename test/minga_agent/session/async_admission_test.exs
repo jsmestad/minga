@@ -83,7 +83,7 @@ defmodule MingaAgent.Session.AsyncAdmissionTest do
   end
 
   defp composer_send(session, send, content),
-    do: :gen_server.send_request(session, {:composer_send, send, content})
+    do: Session.request_composer_send(session, send, content)
 
   # `wait_response/2` leaves an unanswered request open, so it can be asked again.
   defp answer(request), do: :gen_server.wait_response(request, 10_000)

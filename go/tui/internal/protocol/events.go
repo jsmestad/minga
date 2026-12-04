@@ -635,10 +635,19 @@ func EncodeGUIAgentToolToggle(messageID uint32) []byte {
 
 // EncodeGUIAgentReadRetainedOutput echoes the exact immutable offer on the tool card.
 func EncodeGUIAgentReadRetainedOutput(messageID uint32, offer [16]byte) []byte {
+	return encodeGUIAgentToolOffer(generated.GUIActionAgentReadRetainedOutput, messageID, offer)
+}
+
+// EncodeGUIAgentFolderRecovery echoes the exact folder recovery offer on the tool row.
+func EncodeGUIAgentFolderRecovery(messageID uint32, offer [16]byte) []byte {
+	return encodeGUIAgentToolOffer(generated.GUIActionAgentFolderRecovery, messageID, offer)
+}
+
+func encodeGUIAgentToolOffer(action byte, messageID uint32, offer [16]byte) []byte {
 	if messageID == 0 || offer == [16]byte{} {
 		return nil
 	}
-	packet := [22]byte{generated.OPGuiAction, generated.GUIActionAgentReadRetainedOutput,
+	packet := [22]byte{generated.OPGuiAction, action,
 		byte(messageID >> 24), byte(messageID >> 16), byte(messageID >> 8), byte(messageID)}
 	copy(packet[6:], offer[:])
 	return packet[:]

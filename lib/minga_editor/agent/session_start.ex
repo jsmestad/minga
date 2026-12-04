@@ -292,6 +292,15 @@ defmodule MingaEditor.Agent.SessionStart do
 
   # The raw reason is logged here; the tab shows only the failure's plain sentence.
   @spec session_error(EditorState.t(), t(), term()) :: EditorState.t()
+  defp session_error(state, start, :launch_folder_changed) do
+    fail(
+      state,
+      start,
+      StartFailure.launch_folder_changed(start.start_request),
+      :launch_folder_changed
+    )
+  end
+
   defp session_error(state, start, reason),
     do: fail(state, start, StartFailure.session_error(reason, start.start_request), reason)
 

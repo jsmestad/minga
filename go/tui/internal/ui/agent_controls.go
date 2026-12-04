@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/hex"
 	"fmt"
+	"hash/maphash"
 	"image/color"
 	"net/url"
 	"strconv"
@@ -19,6 +20,7 @@ const (
 	zoneIDAgentQueue              = "agent:queue"
 	zonePrefixAgentApproval       = "agent:approval:"
 	zonePrefixAgentRetainedOutput = "agent:retained-output:"
+	zonePrefixAgentFolderRecovery = "agent:folder-recovery:"
 	// The failed-start action zone retains the remedy it displayed, so a click
 	// sends that remedy even if a later frame has changed the notice.
 	zonePrefixAgentStartRemedy = "agent:start-remedy:"
@@ -74,17 +76,64 @@ func agentRetainedOutputZonePacket(id string) []byte {
 	if !ok {
 		return nil
 	}
+	messageID, offer := agentToolOfferZoneTarget(identity)
+	return protocol.EncodeGUIAgentReadRetainedOutput(messageID, offer)
+}
+
+func agentToolOfferZoneTarget(identity string) (uint32, [16]byte) {
 	messageText, offerText, ok := strings.Cut(identity, ":")
 	var offer [16]byte
 	if !ok || len(offerText) != hex.EncodedLen(len(offer)) {
-		return nil
+		return 0, offer
 	}
 	messageID, messageErr := strconv.ParseUint(messageText, 10, 32)
 	_, offerErr := hex.Decode(offer[:], []byte(offerText))
 	if messageErr != nil || offerErr != nil {
-		return nil
+		return 0, offer
 	}
-	return protocol.EncodeGUIAgentReadRetainedOutput(uint32(messageID), offer)
+	return uint32(messageID), offer
+}
+
+var agentFolderRecoveryHitSeed = maphash.MakeSeed()
+
+func (m Model) presentedAgentFolderRecoveryHandler(layers []*lipgloss.Layer) (func(tea.MouseClickMsg), uint64) {
+	if !m.agentChatVisible() || m.pickerVisible() || m.whichKeyVisible() {
+		return nil, 0
+	}
+	var hits []*zoneInfo
+	var stamp uint64
+	for id, zone := range m.zones.zones {
+		if strings.HasPrefix(id, zonePrefixAgentFolderRecovery) {
+			hits = append(hits, zone)
+			stamp ^= maphash.Comparable(agentFolderRecoveryHitSeed, *zone)
+		}
+	}
+	if len(hits) == 0 {
+		return nil, 0
+	}
+	body, claim := m.layout.body, m.presentedClick
+	return func(click tea.MouseClickMsg) {
+		if !body.Contains(click.X, click.Y) {
+			return
+		}
+		for _, layer := range layers {
+			box := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
+			if box.Contains(click.X, click.Y) {
+				return
+			}
+		}
+		for _, hit := range hits {
+			if hit.InBounds(click) {
+				// Each wrapped label line has its own zone; all echo the same offer.
+				_, identity, _ := strings.Cut(hit.id[len(zonePrefixAgentFolderRecovery):], ":")
+				messageID, offer := agentToolOfferZoneTarget(identity)
+				if packet := protocol.EncodeGUIAgentFolderRecovery(messageID, offer); packet != nil {
+					claim.claimed, claim.packet = true, packet
+				}
+				return
+			}
+		}
+	}, stamp
 }
 
 const zoneIDConversationClose = "agent:conversation-close"

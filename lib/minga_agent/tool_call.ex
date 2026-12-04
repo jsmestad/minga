@@ -17,7 +17,12 @@ defmodule MingaAgent.ToolCall do
   @typedoc "Tool call execution status."
   @type status :: :running | :complete | :denied | :cancelled | :error
   @type outcome :: :complete | :denied | :cancelled | :error
-  @type terminal_reason :: :approval_timeout | nil
+  @type terminal_reason :: :approval_timeout | :no_working_folder | nil
+
+  defguardp valid_terminal_outcome?(outcome, reason)
+            when (is_nil(reason) and outcome in [:complete, :denied, :cancelled, :error]) or
+                   (outcome == :error and reason == :approval_timeout) or
+                   (outcome == :denied and reason == :no_working_folder)
 
   @typedoc "Scope that auto-approved this tool call."
   @type auto_approved_scope :: :session | :turn
@@ -30,6 +35,7 @@ defmodule MingaAgent.ToolCall do
           invocation_key: MingaAgent.Tool.Invocation.key() | nil,
           status: status(),
           terminal_reason: terminal_reason(),
+          recovery_text: String.t() | nil,
           result: String.t(),
           output: Output.t() | nil,
           is_error: boolean(),
@@ -47,6 +53,7 @@ defmodule MingaAgent.ToolCall do
             invocation_key: nil,
             status: :running,
             terminal_reason: nil,
+            recovery_text: nil,
             result: "",
             output: nil,
             is_error: false,
@@ -91,6 +98,18 @@ defmodule MingaAgent.ToolCall do
   @doc "Records a known pre-execution refusal."
   @spec deny(t(), String.t(), Output.t() | nil) :: t()
   def deny(tc, result, output \\ nil), do: finish(tc, :denied, nil, result, output)
+
+  @doc "Records that a call could not start because the conversation has no working folder."
+  @spec refuse_without_folder(t(), String.t(), Output.t() | nil, String.t() | nil) :: t()
+  def refuse_without_folder(tc, result, output \\ nil, authored_text \\ nil),
+    do: finish(tc, :denied, :no_working_folder, result, output, authored_text)
+
+  @doc "Returns the exact authored text for this folder-blocked call, if known."
+  @spec recovery_text(t()) :: String.t() | nil
+  def recovery_text(%__MODULE__{status: :denied, terminal_reason: :no_working_folder} = tc),
+    do: tc.recovery_text
+
+  def recovery_text(%__MODULE__{}), do: nil
 
   @doc "Records known cancellation, not an indeterminate admitted effect."
   @spec cancel(t(), String.t(), Output.t() | nil) :: t()
@@ -181,14 +200,23 @@ defmodule MingaAgent.ToolCall do
 
   @doc "Installs explicitly reconciled durable truth, preserving display state."
   @spec reconcile(t(), outcome(), terminal_reason(), String.t(), Output.t() | nil) :: t()
-  def reconcile(%__MODULE__{} = tc, outcome, reason, result, output)
-      when outcome in [:complete, :denied, :cancelled, :error] and
-             (is_nil(reason) or (outcome == :error and reason == :approval_timeout)) and
+  @spec reconcile(
+          t(),
+          outcome(),
+          terminal_reason(),
+          String.t(),
+          Output.t() | nil,
+          String.t() | nil
+        ) ::
+          t()
+  def reconcile(%__MODULE__{} = tc, outcome, reason, result, output, authored_text \\ nil)
+      when valid_terminal_outcome?(outcome, reason) and
              is_binary(result) and (is_struct(output, Output) or is_nil(output)) do
     %{
       tc
       | status: outcome,
         terminal_reason: reason,
+        recovery_text: if(reason == :no_working_folder, do: authored_text || recovery_text(tc)),
         result: result,
         output: output,
         collapsed: terminal_collapsed(tc),
@@ -205,6 +233,7 @@ defmodule MingaAgent.ToolCall do
       tc
       | status: :error,
         terminal_reason: nil,
+        recovery_text: nil,
         result: result,
         output: output,
         is_error: true,
@@ -215,27 +244,22 @@ defmodule MingaAgent.ToolCall do
   @doc "Reads canonical saved outcomes; legacy defaults belong only to the versioned reader."
   @spec saved_outcome(map()) ::
           {:ok, outcome(), terminal_reason()} | {:error, :invalid_tool_outcome}
-  def saved_outcome(%{
-        tool_outcome: :error,
-        tool_outcome_reason: :approval_timeout,
-        is_error: true
-      }),
-      do: {:ok, :error, :approval_timeout}
-
   def saved_outcome(%{tool_outcome: outcome, is_error: is_error} = metadata)
-      when outcome in [:complete, :denied, :cancelled, :error] and
-             is_error == (outcome != :complete) do
-    case Map.get(metadata, :tool_outcome_reason) do
-      nil -> {:ok, outcome, nil}
-      _invalid -> {:error, :invalid_tool_outcome}
-    end
+      when is_error == (outcome != :complete) do
+    reason = Map.get(metadata, :tool_outcome_reason)
+
+    if valid_terminal_outcome?(outcome, reason),
+      do: {:ok, outcome, reason},
+      else: {:error, :invalid_tool_outcome}
   end
 
   def saved_outcome(%{}), do: {:error, :invalid_tool_outcome}
 
-  defp finish(%__MODULE__{status: :running} = tc, outcome, reason, result, output)
+  defp finish(tc, outcome, reason, result, output, authored_text \\ nil)
+
+  defp finish(%__MODULE__{status: :running} = tc, outcome, reason, result, output, authored_text)
        when is_binary(result) and (is_struct(output, Output) or is_nil(output)) do
-    reconcile(tc, outcome, reason, result, output)
+    reconcile(tc, outcome, reason, result, output, authored_text)
   end
 
   # An immediate Deny can acquire its matching durable output exactly once.
@@ -244,11 +268,19 @@ defmodule MingaAgent.ToolCall do
          :denied,
          nil,
          result,
-         %Output{} = output
+         %Output{} = output,
+         nil
        ),
        do: %{tc | output: output}
 
-  defp finish(%__MODULE__{status: status} = tc, _outcome, _reason, _result, _output)
+  defp finish(
+         %__MODULE__{status: status} = tc,
+         _outcome,
+         _reason,
+         _result,
+         _output,
+         _authored_text
+       )
        when status in [:complete, :denied, :cancelled, :error],
        do: tc
 
@@ -257,7 +289,7 @@ defmodule MingaAgent.ToolCall do
   defp terminal_collapsed(%__MODULE__{status: status, collapsed: collapsed})
        when status in [:complete, :denied, :cancelled, :error], do: collapsed
 
-  defp terminal_duration(_tc, :denied, nil), do: nil
+  defp terminal_duration(_tc, :denied, _reason), do: nil
   defp terminal_duration(_tc, :error, :approval_timeout), do: nil
   defp terminal_duration(%__MODULE__{status: :running}, :cancelled, nil), do: nil
   defp terminal_duration(%__MODULE__{status: :running} = tc, _outcome, _reason), do: elapsed(tc)

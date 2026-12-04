@@ -301,6 +301,7 @@ defmodule Minga.RenderModel.UI.AgentChat do
             preview_kind: preview_kind(),
             preview_lines: [String.t()],
             retained_output_offer: <<_::128>> | nil,
+            folder_recovery: {offer :: <<_::128>>, label :: String.t(), hint :: String.t()} | nil,
             step: String.t(),
             state: Minga.RenderModel.UI.AgentChat.ToolStep.state()
           }
@@ -317,6 +318,7 @@ defmodule Minga.RenderModel.UI.AgentChat do
               auto_approved_scope: nil,
               preview_kind: :args,
               preview_lines: [],
+              folder_recovery: nil,
               retained_output_offer: nil
   end
 

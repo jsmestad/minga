@@ -37,10 +37,12 @@ Minga never falls back to the directory the editor process happened to start in.
 
 Two cases leave Minga with no folder at all:
 
-- **Nothing is open.** No project, no folder and no file. The conversation says "Minga has no folder to work in. Open a file or a folder."
+- **Nothing is open.** No project, no folder and no file. The conversation says it has no working folder.
 - **The only candidate is too broad.** A file that sits directly in your home directory, in a folder above it, in `/`, or at the top of a mounted volume would make that whole tree Minga's workspace. Minga declines and says so: "Minga has no folder to work in: ~ is too broad. Open a folder inside it, or move the file into a folder." Another name for the same place does not get around this: the folder is compared by its real path and by the directory itself, so a symlink, a different case, or a second mount of the same volume is just as broad. Minga never substitutes your home directory.
 
-Nothing has failed in either case, and the conversation still works for questions. Every tool that could reach your files answers with that same sentence until there is a folder: reading and editing, search, Git, the language server, shell commands, subagents, MCP servers and extension tools. The declined calls show as "Denied", not as errors. What still works is what cannot touch your files: asking you a question, the checklist, describing Minga, reading memory and fetching a URL. To give Minga one, open a file inside a folder (or open the folder) and start a new conversation; a conversation keeps the folder it started with, and one that started without a folder stays that way, including when Minga restarts its session.
+You can still ask questions. A tool that needs your files stops before asking for approval. Its row explains why and offers **New conversation in folder…**. Click it or press `SPC a S f` and choose the blocked step. Review the folder path, then confirm to start a new conversation with your original request as an unsent draft. A loose folder works too, and Minga never widens the choice to a parent folder. The original conversation does not gain access, and Minga does not copy attachments or repeat any tool calls.
+
+Minga checks that the path still points to the folder you confirmed when the Agent starts. It does not lock the directory in place, so another process can still replace it after that check. Leave the folder where it is while the Agent starts.
 
 If you want a loose folder to behave like a project, drop an empty `.minga` file in it.
 

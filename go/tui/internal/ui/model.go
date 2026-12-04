@@ -538,6 +538,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseMsg:
+		if isPromptReviewReturn(msg) {
+			claim := m.presentedClick.take()
+			if claim.claimed && claim.epoch != nil && !claim.publicationChanged() {
+				m.sendSemanticInput(claim.packet)
+			}
+			break
+		}
 		if _, motion := msg.(tea.MouseMotionMsg); motion && msg.Mouse().Button == tea.MouseNone {
 			m.modelineHoverSegment = m.modelineSegmentUnder(msg)
 		}

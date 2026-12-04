@@ -1219,7 +1219,12 @@ Typed body payloads:
 0x0A (assistant_markdown): type(1) + block_count(2) + blocks...
 0x0B (tool_call_with_retained_output): type(1) + retained_output_offer(16) + fields from `0x04` after its type byte.
 0x0C (styled_tool_call_with_retained_output): type(1) + retained_output_offer(16) + fields from `0x08` after its type byte.
+0x0D (tool_call_with_folder_recovery): type(1) + folder_recovery_offer(16) + action_label(string16) + key_hint(string16) + fields from `0x04` after its type byte.
 ```
+
+For `0x0D`, draw the stopped step and the action even when the card is collapsed. The BEAM supplies the full reason in `step`. Keep the action readable when the pane narrows and omit an empty key hint. Activating the action sends the exact message ID and offer from the displayed row; the frontend does not choose or grant folder access.
+
+Folder review uses the text prompt's scrollable input for the canonical path. Return (without modifiers) and clicking Confirm send the same `semantic_item_activate` action with surface 4, intent 1, the presented minibuffer generation, and item ID `Confirm`. A bare Return cannot submit a value review: it can be in flight from the previous prompt. Ordinary text prompts continue to accept a bare Return.
 
 For `approval_tool_call` (`0x09`), `summary` is the card's headline: the question the BEAM asks in the decision's own words ("Write notes.txt?", "Run `mix test`?"). Frontends draw it as the card's title, add no words of their own, and never show `name`, the tool's raw name.
 
@@ -1409,6 +1414,7 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x3F | hover_open_action | offer_id(8) + action_id(2) | Activate an action from the presented hover offer |
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
 | 0x7E | hover_focus | offer_id(8) | Focus the exact compact code hover the frontend presented (protocol version 76) |
+| 0x7F | agent_folder_recovery | message_id(4) + folder_recovery_offer(16) | Choose a folder from the exact blocked step. Both fields must be nonzero (protocol version 79). |
 
 `hover_focus` requires a nonzero offer ID and no trailing bytes. The BEAM ignores it if the offer has been replaced or its source is no longer current. `hover_open_action` is unchanged: action `0` opens the target, `1` opens the Act menu, and `2` or higher activates the named documentation link.
 

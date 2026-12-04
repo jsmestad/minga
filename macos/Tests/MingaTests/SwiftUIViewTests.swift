@@ -807,6 +807,29 @@ struct AgentChatViewTests {
         #expect(strings.contains("Hello"))
     }
 
+    @Test("A collapsed stopped tool offers to choose a folder for a new conversation")
+    @MainActor func collapsedToolFolderRecovery() throws {
+        let id: UInt32 = 0xA1020304
+        let offer = Wire.FolderRecoveryOffer(high: 27, low: 41, label: "New conversation in folder…", keyHint: "SPC a f")
+        let step = Wire.ToolStep(text: "Stopped: no working folder.", state: 4, folderRecovery: offer)
+        let output = "The shell command did not run."
+        let state = chatState(messages: [.toolCall(id: Int(id), name: "shell", summary: "pwd", status: 4, isError: true, collapsed: true, autoApprovedScope: 0, durationMs: 0, result: output, previewKind: 0, previewLines: [], step: step)])
+        let spy = SpyEncoder()
+        let body = try AgentChatView(state: state, isInsertMode: false, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) })
+            .environment(\.themeColors, ThemeColors())
+            .inspect()
+        let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
+        #expect(strings.contains(step.text))
+        #expect(strings.contains(offer.keyHint))
+        #expect(!strings.contains(output))
+        let buttons = try body.findAll(ViewType.Button.self)
+        let recovery = try #require(buttons.first {
+            (try? $0.labelView().text().string()) == offer.label
+        })
+        try recovery.tap()
+        #expect(spy.actions == [.agentFolderRecovery(messageID: id, offer: offer)])
+    }
+
     @Test("Complete transcript hides the browse earlier messages action")
     @MainActor func nonTruncatedTranscriptIndicatorHidden() throws {
         let state = chatState()

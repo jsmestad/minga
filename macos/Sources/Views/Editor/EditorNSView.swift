@@ -1904,6 +1904,17 @@ final class EditorNSView: MTKView {
             return
         }
 
+        if !imeComposition.hasMarkedText, mods == 0, (event.keyCode == 36 || event.keyCode == 76),
+           let generation = dispatcher.guiState.minibufferState.presentedReview {
+            if !event.isARepeat {
+                encoder.send(.semanticItemActivate(
+                    surface: .commandCompletion, intent: 1, generation: generation,
+                    itemID: Data("Confirm".utf8)
+                ))
+            }
+            return
+        }
+
         if !imeComposition.hasMarkedText,
            focusPolicy.focusOwnerState.decodedOwner?.retainsNativeHoverSelection == true,
            dispatcher.guiState.hoverPopupState.scrollFocusedDocument(event, in: window) {
@@ -3625,8 +3636,8 @@ final class EditorNSView: MTKView {
         }
     }
 
-    /// A peek commit carries the marked text's original destination through the BEAM focus boundary.
-    private func commitIMEText(_ text: String, target: IMECommitTarget?) {
+    /// Composed text keeps its original destination across the BEAM focus boundary.
+    private func commitIMEText(_ text: String, target: IMECommitTarget?, wasComposing: Bool) {
         if target?.actMenuOfferID != nil {
             for scalar in text.unicodeScalars { sendKeyPress(codepoint: scalar.value, modifiers: 0) }
             return
@@ -3635,7 +3646,8 @@ final class EditorNSView: MTKView {
             encoder.send(.subagentPeek(.insertText, windowID: window, displayed: token, target: text, row: 0, column: 0))
             return
         }
-        if let presentation = target?.parentComposerPresentation {
+        // AppKit also calls insertText for ordinary keys. The BEAM must interpret those in key order, not as edits to the last rendered draft.
+        if wasComposing, let presentation = target?.parentComposerPresentation {
             encoder.send(.subagentPeek(.insertText, windowID: 65_534, displayed: String(presentation), target: text, row: 0, column: 0))
             return
         }
@@ -4389,7 +4401,7 @@ extension EditorNSView: @MainActor NSTextInputClient {
 
         // Send committed text to the BEAM.
         guard !textInputCallbacksSuppressed, targetIsCurrent, !text.isEmpty else { return }
-        commitIMEText(text, target: target)
+        commitIMEText(text, target: target, wasComposing: wasComposing)
         needsDisplay = true
     }
 
@@ -4424,7 +4436,7 @@ extension EditorNSView: @MainActor NSTextInputClient {
         if !textInputCallbacksSuppressed, targetIsCurrent,
            let text = imeComposition.unmark()
         {
-            commitIMEText(text, target: imeCommitTarget)
+            commitIMEText(text, target: imeCommitTarget, wasComposing: true)
         } else {
             imeComposition.clear()
             if !targetIsCurrent { textInputCallbacksSuppressed = true }

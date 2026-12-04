@@ -243,6 +243,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return oversizedString(path, limit: Int(UInt16.max))
         case .agentReadRetainedOutput(let messageID, let offer):
             return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Retained output requires a tool message identity and displayed offer") : nil
+        case .agentFolderRecovery(let messageID, let offer):
+            return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Folder recovery requires a tool message identity and displayed offer") : nil
         case .agentComposerSubmit(let generation, _):
             return generation == 0 ? .invalidPayload("Agent submit requires a displayed prompt presentation") : nil
         case .agentComposerQueue(let generation, _, _, let target):
@@ -477,13 +479,9 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             writeFrame(buf)
         case .agentToolToggle(let messageID): encodeAgentToolToggle(messageID: messageID)
         case .agentReadRetainedOutput(let messageID, let offer):
-            var buf = Data(count: 22)
-            buf[0] = OP_GUI_ACTION
-            buf[1] = GUI_ACTION_AGENT_READ_RETAINED_OUTPUT
-            writeU32(&buf, 2, messageID)
-            writeU64(&buf, 6, offer.high)
-            writeU64(&buf, 14, offer.low)
-            writeFrame(buf)
+            encodeAgentToolOffer(action: GUI_ACTION_AGENT_READ_RETAINED_OUTPUT, messageID: messageID, high: offer.high, low: offer.low)
+        case .agentFolderRecovery(let messageID, let offer):
+            encodeAgentToolOffer(action: GUI_ACTION_AGENT_FOLDER_RECOVERY, messageID: messageID, high: offer.high, low: offer.low)
         case .agentComposerSubmit(let generation, let offer):
             var buf = Data(count: 18)
             buf[0] = OP_GUI_ACTION
@@ -1229,6 +1227,16 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[0] = OP_GUI_ACTION
         buf[1] = GUI_ACTION_AGENT_TOOL_TOGGLE
         writeU32(&buf, 2, messageID)
+        writeFrame(buf)
+    }
+
+    private func encodeAgentToolOffer(action: UInt8, messageID: UInt32, high: UInt64, low: UInt64) {
+        var buf = Data(count: 22)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = action
+        writeU32(&buf, 2, messageID)
+        writeU64(&buf, 6, high)
+        writeU64(&buf, 14, low)
         writeFrame(buf)
     }
 

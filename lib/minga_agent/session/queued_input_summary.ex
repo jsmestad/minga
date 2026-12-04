@@ -24,9 +24,9 @@ defmodule MingaAgent.Session.QueuedInputSummary do
     }
   end
 
-  @spec text_preview(String.t() | nil, TurnExecution.content()) :: String.t()
+  @spec text_preview(TurnExecution.queued_source(), TurnExecution.content()) :: String.t()
   defp text_preview(source, _content) when is_binary(source), do: source
-  defp text_preview(nil, text) when is_binary(text), do: text
+  defp text_preview(_source, text) when is_binary(text), do: text
 
   defp text_preview(nil, parts) do
     Enum.find_value(parts, "", fn
