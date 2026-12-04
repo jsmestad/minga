@@ -152,7 +152,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     {contents, _cursor, output} = Content.build_content(input, scrolls)
     renderer = BufferChanges.commit(renderer, output, intent)
     receipt = RenderReceipt.from_output(output, 0, 0, 0)
-    editor = EditorState.integrate_synchronous_renderer_receipt(editor, receipt)
+
+    editor =
+      EditorState.integrate_synchronous_renderer_receipt(
+        editor,
+        receipt,
+        RenderReceipt.read_buffer_revisions(receipt)
+      )
+
     model = contents |> List.first() |> Map.fetch!(:models) |> List.first()
     {model, %{editor: editor, renderer: renderer, output: output}}
   end

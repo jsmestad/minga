@@ -139,28 +139,45 @@ defmodule MingaEditor.Session.State do
     %{workspace | windows: Windows.replace_window(windows, id, window)}
   end
 
-  @doc "Records one source-validated renderer observation through its value owners."
-  @spec observe_window(t(), Window.id(), WindowObservation.t()) :: t()
+  @doc """
+  Records a renderer observation from an already accepted receipt.
+
+  A viewport belongs to the exact document sequence it was rendered against.
+  Frame and shell correlation has already passed; the supplied revision read
+  independently fences edits that have not yet submitted a render intent.
+  """
+  @spec observe_window(t(), Window.id(), WindowObservation.t(), WindowObservation.revision_read()) ::
+          t()
   def observe_window(
         %__MODULE__{windows: windows} = workspace,
         id,
         %WindowObservation{
           buffer: buffer,
           viewport: %Viewport{} = viewport,
-          buffer_version: version
-        }
+          buffer_version: version,
+          buffer_sequence: sequence,
+          revision_handle: handle
+        },
+        {handle, current_sequence}
       )
-      when is_pid(buffer) and is_integer(version) and version >= 0 do
-    case Windows.fetch(windows, id) do
-      {:ok,
-       %Window{content: {:buffer, ^buffer}, render_cache: %{buffer_version: current}} = window}
-      when current <= version ->
-        replace_window(workspace, id, Window.observe_render(window, viewport, version))
-
-      _stale_or_missing ->
-        workspace
+      when is_pid(buffer) and is_integer(version) and version >= 0 and
+             is_integer(sequence) and sequence >= 0 do
+    with :fresh <- observation_sequence_classification(current_sequence, sequence),
+         {:ok, %Window{content: {:buffer, ^buffer}} = window} <- Windows.fetch(windows, id) do
+      replace_window(workspace, id, Window.observe_render(window, viewport, version))
+    else
+      _stale_or_other_buffer -> workspace
     end
   end
+
+  def observe_window(%__MODULE__{} = workspace, _id, %WindowObservation{}, _revision),
+    do: workspace
+
+  @doc "Classifies a renderer observation against the authoritative buffer sequence."
+  @spec observation_sequence_classification(non_neg_integer(), non_neg_integer()) ::
+          :fresh | :stale
+  def observation_sequence_classification(sequence, sequence), do: :fresh
+  def observation_sequence_classification(_current, _observed), do: :stale
 
   @doc "Replaces every window showing a buffer with concrete values."
   @spec replace_buffer_windows(t(), pid(), %{Window.id() => Window.t()}) :: t()

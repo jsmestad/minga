@@ -1,3 +1,7 @@
+lib/minga/buffer/process.ex
+lib/minga/buffer/render_revision.ex
+lib/minga_editor/handlers/render_handler.ex
+lib/minga_editor/state.ex
 lib/minga_editor/mouse.ex
 lib/minga_editor/mouse/buffer_scroll.ex
 lib/minga_editor/window.ex

@@ -237,7 +237,7 @@ defmodule MingaEditor.Window do
     %{window | viewport: viewport}
   end
 
-  @doc "Commits bounded viewport/cursor input metadata from a synchronous render."
+  @doc "Commits bounded viewport/cursor input metadata from an accepted render."
   @spec observe_render(t(), Viewport.t(), non_neg_integer()) :: t()
   def observe_render(%__MODULE__{} = window, %Viewport{} = viewport, buffer_version) do
     {cursor_line, cursor_col} = window.cursor

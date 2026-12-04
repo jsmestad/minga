@@ -5,6 +5,7 @@ defmodule MingaEditor.Handlers.RenderHandler do
   alias Minga.Config
   alias Minga.Telemetry
   alias MingaEditor.Renderer
+  alias MingaEditor.Renderer.RenderReceipt
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.Shell.Traditional.FlashesWorkflow
   alias MingaEditor.State, as: EditorState
@@ -41,11 +42,12 @@ defmodule MingaEditor.Handlers.RenderHandler do
 
   Narrows the merge to renderer-owned fields only.
   """
-  @spec handle_render_done(state(), MingaEditor.Renderer.RenderReceipt.t()) :: state()
+  @spec handle_render_done(state(), RenderReceipt.t()) :: state()
   def handle_render_done(state, receipt) do
     emit_render_done_hop(receipt)
     state = Workflow.ensure_available(state)
-    {state, result} = EditorState.integrate_renderer_receipt(state, receipt)
+    revisions = RenderReceipt.read_buffer_revisions(receipt)
+    {state, result} = EditorState.integrate_renderer_receipt(state, receipt, revisions)
     log_receipt_result(result, state, receipt)
     follow_residence_promotion(state, result, receipt)
   end
