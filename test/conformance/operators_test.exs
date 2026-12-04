@@ -173,6 +173,94 @@ defmodule Minga.Conformance.OperatorsTest do
       }
     },
     %{
+      name: "c2$ changes through the next line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "2c$ changes through the next line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "2c$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes counted lines from column zero",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "y2$ yanks counted lines from column zero",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "y2$",
+      compare: @compare
+    },
+    %{
+      name: "c2$ stops before a blank target line terminator",
+      type: :operator,
+      content: "ab\n\nef",
+      cursor: %{line: 0, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ clamps a partial-line cursor to the surviving line end",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes whole lines from indentation",
+      type: :operator,
+      content: "  ab\ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "d2$ deletes whole lines from the first nonblank",
+      type: :operator,
+      content: "  ab\ncd\nef",
+      cursor: %{line: 0, col: 2},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "c2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "c2$X<Esc>",
+      compare: @compare
+    },
+    %{
+      name: "d2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
+      name: "y2$ on the final line cancels",
+      type: :operator,
+      content: "ab\ncd\nef",
+      cursor: %{line: 2, col: 0},
+      keys: "y2$",
+      compare: @compare
+    },
+    %{
       name: "cc changes current line",
       type: :operator,
       content: "one\ntwo",

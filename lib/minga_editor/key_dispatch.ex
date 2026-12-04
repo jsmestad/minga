@@ -60,6 +60,9 @@ defmodule MingaEditor.KeyDispatch do
     {new_mode, commands, new_vim_state} = VimModel.process_key(vim_state, key)
     {_, new_mode_state} = VimModel.to_editor(new_vim_state)
 
+    {new_mode, commands, new_mode_state, state} =
+      cancel_invalid_counted_line_end(new_mode, commands, new_mode_state, state)
+
     # Record keys for dot repeat, unless we're currently replaying.
     state = ChangeTracking.maybe_record_change(state, old_mode, new_mode, commands, key)
 
@@ -158,6 +161,41 @@ defmodule MingaEditor.KeyDispatch do
       {next, {:replay_macro, register}} -> MacroReplay.replay(next, register)
       next -> next
     end
+  end
+
+  @spec cancel_invalid_counted_line_end(
+          Mode.mode(),
+          [Mode.command()],
+          Mode.state(),
+          EditorState.t()
+        ) :: {Mode.mode(), [Mode.command()], Mode.state(), EditorState.t()}
+  defp cancel_invalid_counted_line_end(new_mode, commands, mode_state, state) do
+    if counted_line_end_command?(commands) and counted_line_end_on_last_line?(state) do
+      {:normal, [], Mode.initial_state(), Editing.reset_active_register(state)}
+    else
+      {new_mode, commands, mode_state, state}
+    end
+  end
+
+  @spec counted_line_end_command?([Mode.command()]) :: boolean()
+  defp counted_line_end_command?([
+         {operator, :line_end, _count}
+       ])
+       when operator in [
+              :change_motion_counted,
+              :delete_motion_counted,
+              :yank_motion_counted
+            ],
+       do: true
+
+  defp counted_line_end_command?(_commands), do: false
+
+  @spec counted_line_end_on_last_line?(EditorState.t()) :: boolean()
+  defp counted_line_end_on_last_line?(%{workspace: %{buffers: %{active: nil}}}), do: false
+
+  defp counted_line_end_on_last_line?(%{workspace: %{buffers: %{active: buf}}}) do
+    {line, _col} = Buffer.cursor(buf)
+    line == Buffer.line_count(buf) - 1
   end
 
   @spec command_name(Mode.command()) :: atom()
