@@ -7,13 +7,13 @@ defmodule MingaEditor.NativeIPC.Server do
   import Bitwise
 
   alias MingaEditor.NativeIPC.Endpoint
+  alias Minga.RuntimeEntry
   alias MingaEditor.NativeIPC.Identity
   alias MingaEditor.NativeIPC.OperationLedger
   alias MingaEditor.NativeIPC.OperationNativeResult
   alias MingaEditor.NativeIPC.OperationReceipt
   alias MingaEditor.NativeIPC.OperationReceipt.Evidence
   alias MingaEditor.NativeIPC.OperationReceipt.Target
-  alias MingaEditor.NativeIPC.RuntimeEntry
   alias MingaEditor.NativeIPC.Server.State
 
   @runtime_directory_name "com.minga.editor"

@@ -23,6 +23,7 @@ defmodule MingaAgent.ProjectView.Direct do
   alias MingaAgent.Changeset.PublicationTarget
   alias MingaAgent.ProjectView
   alias MingaAgent.ProjectView.Source
+  alias MingaAgent.WorkingFolder
 
   require Author
 
@@ -37,12 +38,10 @@ defmodule MingaAgent.ProjectView.Direct do
   def create(project_root, opts \\ []) when is_binary(project_root) do
     root = Path.expand(project_root)
 
-    if File.dir?(root) do
-      with {:ok, ref} <- Agent.start_link(&untouched/0) do
-        {:ok, ProjectView.new(__MODULE__, root, ref, opts)}
-      end
-    else
-      {:error, {:not_a_directory, root}}
+    with :ok <- check_launch(Keyword.get(opts, :launch_folder), root),
+         :ok <- if(File.dir?(root), do: :ok, else: {:error, {:not_a_directory, root}}),
+         {:ok, ref} <- Agent.start_link(&untouched/0) do
+      {:ok, ProjectView.new(__MODULE__, root, ref, opts)}
     end
   end
 
@@ -53,13 +52,16 @@ defmodule MingaAgent.ProjectView.Direct do
   @impl true
   @spec read_file(ProjectView.t(), String.t()) :: {:ok, binary()} | {:error, term()}
   def read_file(%ProjectView{} = view, relative_path) do
-    view |> resolve_source(relative_path) |> read_live()
+    with {:ok, source} <- resolve_source(view, relative_path),
+         :ok <- check_root(view),
+         do: read_live(source)
   end
 
   @impl true
   @spec resolve_source(ProjectView.t(), String.t()) :: {:ok, Source.t()} | {:error, term()}
   def resolve_source(%ProjectView{} = view, relative_path) do
-    with {:ok, real_path} <-
+    with :ok <- check_root(view),
+         {:ok, real_path} <-
            PublicationTarget.read_path(view.project_root, relative_path, @file_system) do
       source_id = source_id(view, relative_path)
 
@@ -83,7 +85,8 @@ defmodule MingaAgent.ProjectView.Direct do
     source_id = source_id(view, relative_path)
     planned = Keyword.get(opts, :planned_target)
 
-    with {:ok, target} <- destination(view, relative_path, operation),
+    with :ok <- check_root(view),
+         {:ok, target} <- destination(view, relative_path, operation),
          :ok <- validate_planned_path(view, target, planned),
          :ok <- validate_planned_stamp(planned, :admit),
          {:ok, buffer} <- acquire_buffer(view, source_id, operation, opts),
@@ -91,7 +94,8 @@ defmodule MingaAgent.ProjectView.Direct do
          checked =
            {target,
             fn path, phase ->
-              with :ok <- validate_edit_owner(source_id, buffer),
+              with :ok <- check_root(view),
+                   :ok <- validate_edit_owner(source_id, buffer),
                    {:ok, current} <-
                      checked_destination(view, relative_path, operation, source_id, path),
                    :ok <- validate_planned_path(view, current, planned),
@@ -114,10 +118,11 @@ defmodule MingaAgent.ProjectView.Direct do
   @impl true
   @spec write_file(ProjectView.t(), String.t(), binary()) :: :ok | {:error, term()}
   def write_file(%ProjectView{} = view, relative_path, content) do
-    with :ok <- ensure_tracking_agent_available(view),
+    with :ok <- check_root(view),
+         :ok <- ensure_tracking_agent_available(view),
          {:ok, target} <-
            PublicationTarget.write_path(view.project_root, relative_path, @file_system),
-         :ok <- LocalWriter.write(target, content, :replace, SystemFileSystem, []),
+         :ok <- LocalWriter.write(target, content, :replace, SystemFileSystem, write_opts(view)),
          :ok <- track_modified(view, relative_path) do
       :ok
     end
@@ -136,9 +141,11 @@ defmodule MingaAgent.ProjectView.Direct do
   @impl true
   @spec delete_file(ProjectView.t(), String.t()) :: :ok | {:error, term()}
   def delete_file(%ProjectView{} = view, relative_path) do
-    with :ok <- ensure_tracking_agent_available(view),
+    with :ok <- check_root(view),
+         :ok <- ensure_tracking_agent_available(view),
          {:ok, entry} <-
            PublicationTarget.remove_path(view.project_root, relative_path, @file_system),
+         :ok <- check_root(view),
          :ok <- File.rm(entry),
          :ok <- track_deleted(view, relative_path) do
       :ok
@@ -149,23 +156,48 @@ defmodule MingaAgent.ProjectView.Direct do
   @spec list_directory(ProjectView.t(), String.t()) ::
           {:ok, [ProjectView.Backend.directory_entry()]} | {:error, term()}
   def list_directory(%ProjectView{} = view, relative_path) do
-    with {:ok, directory} <- directory_path(view, relative_path),
+    with :ok <- check_root(view),
+         {:ok, directory} <- directory_path(view, relative_path),
          {:ok, names} <- File.ls(directory) do
       {:ok, names |> Enum.sort() |> Enum.map(&directory_entry(directory, &1))}
     end
   end
 
   @impl true
-  @spec working_dir(ProjectView.t()) :: String.t()
-  def working_dir(%ProjectView{project_root: project_root}), do: project_root
+  @spec working_dir(ProjectView.t()) :: String.t() | {:error, term()}
+  def working_dir(%ProjectView{project_root: root} = view) do
+    with :ok <- check_root(view), do: root
+  end
 
   @impl true
-  @spec prepare_working_dir(ProjectView.t()) :: {:ok, String.t()}
-  def prepare_working_dir(%ProjectView{project_root: project_root}), do: {:ok, project_root}
+  @spec prepare_working_dir(ProjectView.t()) :: {:ok, String.t()} | {:error, term()}
+  def prepare_working_dir(%ProjectView{project_root: root} = view) do
+    with :ok <- check_root(view), do: {:ok, root}
+  end
 
   @impl true
-  @spec command_env(ProjectView.t()) :: [{String.t(), String.t()}]
-  def command_env(%ProjectView{}), do: []
+  @spec command_env(ProjectView.t()) :: [{String.t(), String.t()}] | {:error, term()}
+  def command_env(%ProjectView{} = view) do
+    with :ok <- check_root(view), do: []
+  end
+
+  @spec check_root(ProjectView.t()) :: :ok | {:error, :launch_folder_changed}
+  defp check_root(%ProjectView{launch_folder: launch, project_root: root}),
+    do: check_launch(launch, root)
+
+  @spec check_launch(WorkingFolder.launch_selection() | nil, String.t()) ::
+          :ok | {:error, :launch_folder_changed}
+  defp check_launch(nil, _root), do: :ok
+
+  defp check_launch(launch, root) do
+    if WorkingFolder.launch_directory?(launch, root),
+      do: :ok,
+      else: {:error, :launch_folder_changed}
+  end
+
+  @spec write_opts(ProjectView.t()) :: keyword()
+  defp write_opts(%ProjectView{launch_folder: nil}), do: []
+  defp write_opts(view), do: [before_commit: fn -> check_root(view) end]
 
   @impl true
   @spec diff(ProjectView.t()) :: {:ok, [map()]} | {:error, term()}
@@ -372,15 +404,14 @@ defmodule MingaAgent.ProjectView.Direct do
   end
 
   # Reads the text you would see: the open buffer's, or the file on disk when no buffer has it.
-  @spec read_live({:ok, Source.t()} | {:error, term()}) :: {:ok, binary()} | {:error, term()}
-  defp read_live({:ok, %Source{owner: {:buffer, buffer}}}) do
+  @spec read_live(Source.t()) :: {:ok, binary()} | {:error, term()}
+  defp read_live(%Source{owner: {:buffer, buffer}}) do
     {:ok, Buffer.content(buffer)}
   catch
     :exit, reason -> {:error, {:buffer_unavailable, reason}}
   end
 
-  defp read_live({:ok, %Source{owner: {:disk, path}}}), do: File.read(path)
-  defp read_live({:error, _reason} = error), do: error
+  defp read_live(%Source{owner: {:disk, path}}), do: File.read(path)
 
   @spec directory_path(ProjectView.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   defp directory_path(%ProjectView{project_root: root}, ""), do: {:ok, root}

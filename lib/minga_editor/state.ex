@@ -264,6 +264,13 @@ defmodule MingaEditor.State do
     %{state | agent_connection: connection}
   end
 
+  @spec put_task_receipts(t(), MingaEditor.Agent.TaskReceipts.t()) :: t()
+  def put_task_receipts(%__MODULE__{} = state, receipts),
+    do: %{
+      state
+      | agent_connection: AgentConnection.put_task_receipts(state.agent_connection, receipts)
+    }
+
   @doc "Applies one session event to the task it belongs to, at wall-clock time `now`."
   @spec observe_agent_task_event(t(), pid(), term(), integer()) :: t()
   def observe_agent_task_event(%__MODULE__{} = state, session, event, now) do

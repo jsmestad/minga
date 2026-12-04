@@ -11,11 +11,11 @@ defmodule MingaEditor.UI.Prompt.NewTask do
 
   @behaviour MingaEditor.UI.Prompt.Handler
 
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Commands.AgentSession
+  alias MingaEditor.Agent.{TaskWorkflow, UIState}
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
   alias MingaEditor.State
+  alias MingaEditor.State.Conversations
 
   @impl true
   @spec label() :: String.t()
@@ -33,17 +33,16 @@ defmodule MingaEditor.UI.Prompt.NewTask do
         NoticeWorkflow.publish(state, "A task needs a goal: type what Minga should do")
 
       goal ->
-        id = make_ref()
-        {state, row} = MingaEditor.Agent.TaskWorkflow.start(state, id, goal)
+        {state, row, conversation} =
+          TaskWorkflow.admit(state, goal,
+            model: UIState.model_selection(state.workspace.agent_ui)
+          )
 
-        state
-        |> TasksDrawerWorkflow.select_row(row)
-        |> TasksDrawerWorkflow.close()
-        |> AgentSession.start_conversation(
-          background: match?(%{background: true}, context),
-          follow_up: {:prompt, goal, id},
-          model: UIState.model_selection(state.workspace.agent_ui)
-        )
+        state = state |> TasksDrawerWorkflow.select_row(row) |> TasksDrawerWorkflow.close()
+
+        if match?(%{background: true}, context),
+          do: state,
+          else: Conversations.open_in_split(state, conversation)
     end
   end
 end

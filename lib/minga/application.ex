@@ -170,19 +170,7 @@ defmodule Minga.Application do
           ]
         end
 
-    editor_children =
-      if start_editor?() do
-        backend = Application.get_env(:minga, :backend, :tui)
-
-        [
-          # Runtime.Supervisor wraps Watchdog, FileWatcher, and Editor.Supervisor
-          # under one_for_one so leaf processes restart independently. A FileWatcher
-          # crash restarts only FileWatcher, not the renderer.
-          {Minga.Runtime.Supervisor, [backend: backend]}
-        ]
-      else
-        []
-      end
+    editor_children = editor_children(minimal?)
 
     artifact_children = if minimal?, do: [], else: [MingaAgent.ArtifactSupervisor]
 
@@ -317,6 +305,17 @@ defmodule Minga.Application do
   @spec start_editor?() :: boolean()
   defp start_editor? do
     Application.get_env(:minga, :start_editor, false)
+  end
+
+  @spec editor_children(boolean()) :: [{module(), keyword()}]
+  defp editor_children(minimal?) do
+    if start_editor?() do
+      backend = Application.get_env(:minga, :backend, :tui)
+      task_mcp = Minga.CLI.task_mcp_launch(backend, minimal?)
+      [{Minga.Runtime.Supervisor, backend: backend, task_mcp: task_mcp}]
+    else
+      []
+    end
   end
 
   @spec startup_workspace_directory() :: String.t() | nil

@@ -17,6 +17,7 @@ defmodule MingaEditor.GenerationSupervisor do
           | {:scheduler_name, GenServer.name()}
           | {:max_admitted, pos_integer()}
           | {:editor, {module(), keyword()}}
+          | {:task_mcp, Minga.CLI.task_mcp_launch() | nil}
           | {:observer, pid()}
 
   @spec start_link([start_opt()]) :: Supervisor.on_start()
@@ -57,10 +58,16 @@ defmodule MingaEditor.GenerationSupervisor do
 
     owner_opts = Keyword.put(editor_opts, :effect_scheduler, scheduler_name)
 
+    task_children =
+      case Keyword.get(opts, :task_mcp) do
+        nil -> []
+        launch -> [{MingaEditor.TaskMCP, {self(), launch}}]
+      end
+
     children = [
       Supervisor.child_spec({Task.Supervisor, name: task_name}, id: :effect_task_supervisor),
       Supervisor.child_spec({MingaEditor.EffectScheduler, scheduler_opts}, id: :effect_scheduler),
-      editor_child_spec(editor_module, owner_opts)
+      editor_child_spec(editor_module, owner_opts) | task_children
     ]
 
     Supervisor.init(children, strategy: :one_for_all)

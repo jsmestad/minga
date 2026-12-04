@@ -14,6 +14,7 @@ defmodule MingaEditor.Agent.SessionStart do
   alias MingaEditor.Agent.SessionFollowUp
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.StartRequest
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow
@@ -28,8 +29,9 @@ defmodule MingaEditor.Agent.SessionStart do
 
   @typedoc """
   `{:awaiting, timer}` until the session binds or fails; `{:bound, pid}` after the attach event bound it ahead of the reply; `:abandoned` after the deadline marked the tab failed.
+  `:retiring` holds the ownership of an abandoned external start until the manager has removed its late session.
   """
-  @type phase :: {:awaiting, reference()} | {:bound, pid()} | :abandoned
+  @type phase :: {:awaiting, reference()} | {:bound, pid()} | :abandoned | :retiring
 
   @type t :: %__MODULE__{
           token: reference(),
@@ -98,8 +100,35 @@ defmodule MingaEditor.Agent.SessionStart do
   @spec pending?(EditorState.t(), String.t() | nil) :: boolean()
   def pending?(%EditorState{agent_connection: %{session_starts: starts}}, workspace_id) do
     Enum.any?(starts, fn {_token, start} ->
-      start.workspace == workspace_id and match?({:awaiting, _timer}, start.phase)
+      start.workspace == workspace_id and
+        (match?({:awaiting, _timer}, start.phase) or
+           (start.phase in [:abandoned, :retiring] and managed_task_view?(start)))
     end)
+  end
+
+  @doc "Finishes a stopped managed conversation, including an external start retired after its deadline."
+  @spec task_view_released(EditorState.t(), String.t(), reference()) :: EditorState.t()
+  def task_view_released(state, id, slot) do
+    if TaskWorkflow.live_token(state, id) == slot do
+      release_task_view(state, id, slot)
+    else
+      state
+    end
+  end
+
+  @spec release_task_view(EditorState.t(), String.t(), reference()) :: EditorState.t()
+  defp release_task_view(state, id, slot) do
+    case Enum.find(state.agent_connection.session_starts, fn {_token, start} ->
+           start.workspace == id and start.phase == :retiring
+         end) do
+      {token, _start} ->
+        state
+        |> EditorState.finish_agent_session_start(token)
+        |> TaskWorkflow.retire_refused_start(id)
+
+      nil ->
+        TaskWorkflow.release_live(state, id, slot)
+    end
   end
 
   @doc "Binds the session named by the first event in its ordered stream."
@@ -150,19 +179,56 @@ defmodule MingaEditor.Agent.SessionStart do
     state = EditorState.finish_agent_session_start(state, start.token)
 
     case reply do
-      {:reply, {:ok, _session_id, session}} -> bind(state, start, session)
-      {:reply, {:error, reason}} -> session_error(state, start, reason)
-      {:error, {reason, _manager}} -> session_error(state, start, reason)
+      {:reply, {:ok, _session_id, session}} ->
+        bind(state, start, session)
+
+      {:reply, {:error, reason}} ->
+        refused_start(state, start, reason)
+
+      {:error, {:noproc, _manager}} ->
+        refused_start(state, start, :noproc)
+
+      {:error, {reason, _manager}} ->
+        session_error(state, start, reason)
     end
   end
 
   defp settle(state, %__MODULE__{phase: :abandoned} = start, {:reply, {:ok, _id, session}}) do
-    stop_orphan(session)
-    EditorState.finish_agent_session_start(state, start.token)
+    stop_orphan(state, session)
+
+    if managed_task_view?(start),
+      do: EditorState.track_agent_session_start(state, %{start | phase: :retiring}),
+      else: EditorState.finish_agent_session_start(state, start.token)
+  end
+
+  defp settle(state, %__MODULE__{phase: :abandoned} = start, {:error, {:noproc, _manager}}),
+    do: settle(state, start, {:reply, {:error, :noproc}})
+
+  defp settle(state, %__MODULE__{phase: :abandoned} = start, {:reply, {:error, _reason}}) do
+    state
+    |> EditorState.finish_agent_session_start(start.token)
+    |> retire_unstarted(start)
   end
 
   defp settle(state, %__MODULE__{} = start, _reply),
     do: EditorState.finish_agent_session_start(state, start.token)
+
+  @spec refused_start(EditorState.t(), t(), term()) :: EditorState.t()
+  defp refused_start(state, start, reason) do
+    state
+    |> session_error(start, reason)
+    |> retire_unstarted(start)
+  end
+
+  @spec retire_unstarted(EditorState.t(), t()) :: EditorState.t()
+  defp retire_unstarted(state, %__MODULE__{workspace: id} = start) do
+    if managed_task_view?(start) do
+      close_project_view(start)
+      TaskWorkflow.retire_refused_start(state, id)
+    else
+      state
+    end
+  end
 
   @spec bind(EditorState.t(), t(), pid()) :: EditorState.t()
   defp bind(state, %__MODULE__{workspace: id} = start, session) do
@@ -177,9 +243,14 @@ defmodule MingaEditor.Agent.SessionStart do
         |> run_follow_up(start, session)
 
       _gone_or_remote ->
-        close_project_view(start)
-        stop_orphan(session)
-        state
+        unless managed_task_view?(start), do: close_project_view(start)
+        stop_orphan(state, session)
+
+        MingaEditor.Agent.TaskWorkflow.start_failed(
+          state,
+          start.start_request.follow_up,
+          "The conversation no longer accepts this task."
+        )
     end
   end
 
@@ -227,7 +298,7 @@ defmodule MingaEditor.Agent.SessionStart do
   @spec fail(EditorState.t(), t(), StartFailure.t(), term()) :: EditorState.t()
   defp fail(state, start, %StartFailure{} = failure, reason) do
     Minga.Log.error(:agent, "[Agent] #{failure.message} (#{inspect(reason)})")
-    close_project_view(start)
+    unless managed_task_view?(start), do: close_project_view(start)
 
     state =
       MingaEditor.Agent.TaskWorkflow.start_failed(
@@ -270,12 +341,16 @@ defmodule MingaEditor.Agent.SessionStart do
 
   defp close_project_view(%__MODULE__{}), do: :ok
 
+  @spec managed_task_view?(t()) :: boolean()
+  defp managed_task_view?(%__MODULE__{start_request: %StartRequest{follow_up: work}}),
+    do: match?({:task_prompt, _, _, _, _}, work)
+
   # A session nobody displays is stopped off the Editor; the manager may be
   # busy starting another session.
-  @spec stop_orphan(pid()) :: :ok
-  defp stop_orphan(session) do
+  @spec stop_orphan(EditorState.t(), pid()) :: :ok
+  defp stop_orphan(%{agent_connection: %{session_manager: manager}}, session) do
     Task.Supervisor.start_child(Minga.Eval.TaskSupervisor, fn ->
-      SessionManager.stop_session_by_pid(session)
+      SessionManager.stop_session_by_pid(manager, session)
     end)
 
     :ok

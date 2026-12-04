@@ -655,6 +655,87 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
     assert Minga.Buffer.content(buffer) == "human draft\n"
   end
 
+  test "an approved noisy check retains the real exit verdict after receipt text is clipped",
+       context do
+    assert {:ok, _} =
+             Options.set(context.options_name, :agent_tool_permissions, %{"shell" => :ask})
+
+    {folder, launch, view} = pinned_task_view(context)
+    command = "awk 'BEGIN { for (i = 0; i < 40000; i++) printf \"x\" }'; exit 42"
+
+    session =
+      start_session(context,
+        provider_opts: [project_view: view, working_folder: folder],
+        tool_calls: [{"shell", %{"command" => command}, "noisy-check"}]
+      )
+
+    request =
+      Session.request_task_prompt(session, "Run the disposable note.txt check", "mcp", launch)
+
+    assert {:reply, :ok} = :gen_server.receive_response(request, @timeout)
+    assert_receive {:task_turn_accepted, ^session, "mcp", id}, @timeout
+
+    assert_receive {:agent_event, ^session, {:approval_pending, %Public{target: target}}},
+                   @timeout
+
+    assert :ok = Session.respond_to_approval(session, target, :approve)
+
+    assert_receive {:task_turn_completed, ^session, "mcp", ^id,
+                    {:done, _model_text, [%{name: "shell", result: preview}],
+                     %{passed: 0, failed: 1, observations: [%{outcome: :failed, exit_code: 42}]},
+                     true}},
+                   @timeout
+
+    refute preview =~ "[exit code: 42]"
+  end
+
+  test "a root replaced after durable admission never reaches inference", context do
+    {folder, launch, view} = pinned_task_view(context)
+
+    session =
+      start_session(context,
+        provider_opts: [project_view: view, working_folder: folder],
+        tool_call?: false
+      )
+
+    # Recording the user message is synchronous and follows the committed request.
+    journal = Process.whereis(context.journal)
+    :ok = :sys.suspend(journal)
+    :erlang.trace(session, true, [:send])
+
+    request =
+      try do
+        request = Session.request_task_prompt(session, "Read only note.txt", "mcp", launch)
+
+        assert_receive {:trace, ^session, :send,
+                        {:"$gen_call", _, {:admit_payload, :critical, _, :user_message, _, _}},
+                        _},
+                       @timeout
+
+        File.rename!(context.project, context.project <> "-original")
+        File.mkdir!(context.project)
+        File.write!(Path.join(context.project, "mix.exs"), "")
+        request
+      after
+        :erlang.trace(session, false, [:send])
+        :ok = :sys.resume(journal)
+      end
+
+    assert {:reply, {:error, :project_mismatch}} = :gen_server.receive_response(request, @timeout)
+    assert_receive {:task_turn_accepted, ^session, "mcp", id}, @timeout
+    assert_receive {:task_turn_completed, ^session, "mcp", ^id, {:failed, _, _}}, @timeout
+    refute_received {:transport_request, _, _, _}
+  end
+
+  defp pinned_task_view(context) do
+    File.write!(Path.join(context.project, "mix.exs"), "")
+    {:ok, root} = Minga.Project.Root.canonical_path(context.project)
+    folder = MingaAgent.WorkingFolder.at(root)
+    launch = MingaAgent.WorkingFolder.pin_launch(folder)
+    {:ok, view} = ProjectView.direct(root, launch_folder: launch)
+    {folder, launch, view}
+  end
+
   describe "a restored conversation and its folder" do
     setup context do
       assert :ok = Minga.Project.close()

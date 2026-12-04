@@ -114,8 +114,9 @@ defmodule MingaEditor.Agent.Tasks do
       {nil, _starting} ->
         follow(tasks, session, now)
 
-      {%Starting{title: title}, starting} ->
-        follow(%{tasks | starting: starting}, session, now, title: title)
+      {%Starting{title: title, seq: seq}, starting} ->
+        {tasks, entry} = ensure(%{tasks | starting: starting}, session, now)
+        put(tasks, entry |> Entry.name(title) |> Entry.renew_row_identity(seq))
     end
   end
 
@@ -320,8 +321,9 @@ defmodule MingaEditor.Agent.Tasks do
   def empty?(%__MODULE__{starting: starting} = tasks),
     do: map_size(shown(tasks)) == 0 and map_size(starting) == 0
 
+  @doc "Whether the task is waiting for an approval, question, or save."
   @spec needs_you?(t(), pid()) :: boolean()
-  defp needs_you?(%__MODULE__{entries: entries}, pid) do
+  def needs_you?(%__MODULE__{entries: entries}, pid) do
     case Map.fetch(entries, pid) do
       {:ok, entry} -> Entry.state(entry) == :needs_you
       :error -> false

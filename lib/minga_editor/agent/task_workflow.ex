@@ -16,13 +16,18 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   alias MingaAgent.Notifier
   alias MingaAgent.ToolApproval.Public, as: PublicApproval
   alias MingaAgent.Subagent.Handle
+  alias MingaAgent.WorkingFolder
+  alias MingaAgent.Session.TaskTurn
   alias MingaEditor.Agent.PendingApproval
+  alias MingaEditor.Agent.TaskReceipts
   alias MingaEditor.Agent.Tasks
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Frontend
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
 
   @typedoc "How an approval is answered: once, for the session, for the turn, or denied."
   @type decision :: MingaAgent.Session.approval_decision()
@@ -56,12 +61,249 @@ defmodule MingaEditor.Agent.TaskWorkflow do
     follow(state, handle.pid, opts)
   end
 
-  @doc "Shows a task started from the drawer at once, before its session binds. Returns the state and the task's row id."
-  @spec start(EditorState.t(), reference(), String.t()) :: {EditorState.t(), String.t()}
-  def start(%EditorState{} = state, id, goal) when is_reference(id) and is_binary(goal) do
+  @doc "Admits a named task and its background conversation without changing presentation."
+  @spec admit(EditorState.t(), String.t(), keyword()) :: {EditorState.t(), String.t(), String.t()}
+  def admit(%EditorState{} = state, goal, opts) when is_binary(goal) do
+    id = make_ref()
     {state, seq} = EditorState.start_agent_task(state, id, goal, task_time(state))
-    {state, "t#{seq}"}
+
+    follow_up =
+      case Keyword.fetch(opts, :receipt) do
+        {:ok, {handle, launch}} -> {:task_prompt, goal, id, handle, launch}
+        :error -> {:prompt, goal, id}
+      end
+
+    {state, conversation} =
+      AgentSession.start_background_conversation(state, Keyword.put(opts, :follow_up, follow_up))
+
+    {state, "t#{seq}", conversation}
   end
+
+  @doc "Checks the launch scope against the editor's current local project, without a fallback root."
+  @spec in_launch_scope?(EditorState.t(), WorkingFolder.launch_selection()) :: boolean()
+  def in_launch_scope?(state, launch) do
+    with {:ok, {:project, checkout}} <- WorkingFolder.validate_launch(launch),
+         root when is_binary(root) <- state.workspace.file_tree.project_root,
+         {:ok, ^checkout} <- Minga.Project.Root.canonical_path(root) do
+      case Conversations.fetch(state, Conversations.focused_id(state)) do
+        {:ok, %Conversation{remote_session: nil}} -> true
+        {:ok, %Conversation{}} -> false
+        :error -> true
+      end
+    else
+      _unavailable -> false
+    end
+  end
+
+  @doc "Admits an external goal once within this generation's pinned project."
+  @spec submit(EditorState.t(), WorkingFolder.launch_selection(), term(), term(), integer()) ::
+          {{:ok, TaskReceipts.reply()} | {:error, atom()}, EditorState.t()}
+  def submit(state, launch, goal, submission_id, deadline) do
+    with :ok <- before_deadline(deadline),
+         :ok <- validate_launch_scope(state, launch) do
+      case TaskReceipts.submit(state.agent_connection.task_receipts, goal, submission_id) do
+        {:new, handle, receipts} ->
+          admit_before_deadline(state, goal, {handle, launch}, receipts, deadline)
+
+        {:existing, handle} ->
+          {read(state, handle), state}
+
+        {:error, _reason} = error ->
+          {error, state}
+      end
+    else
+      {:error, _reason} = error -> {error, state}
+    end
+  end
+
+  @spec validate_launch_scope(EditorState.t(), WorkingFolder.launch_selection()) ::
+          :ok | {:error, :project_mismatch}
+  defp validate_launch_scope(state, launch) do
+    if in_launch_scope?(state, launch), do: :ok, else: {:error, :project_mismatch}
+  end
+
+  @spec admit_before_deadline(
+          EditorState.t(),
+          String.t(),
+          {TaskReceipts.handle(), WorkingFolder.launch_selection()},
+          TaskReceipts.t(),
+          integer()
+        ) :: {{:ok, TaskReceipts.reply()} | {:error, :submission_expired}, EditorState.t()}
+  defp admit_before_deadline(state, goal, {handle, _launch} = receipt, receipts, deadline) do
+    case before_deadline(deadline) do
+      :ok ->
+        {state, _row, _conversation} =
+          state
+          |> install_receipts(receipts)
+          |> admit(goal, receipt: receipt)
+
+        {{:ok, %{handle: handle, state: :starting}}, state}
+
+      {:error, :submission_expired} = error ->
+        {error, state}
+    end
+  end
+
+  @spec before_deadline(integer()) :: :ok | {:error, :submission_expired}
+  defp before_deadline(deadline) do
+    if System.monotonic_time(:millisecond) < deadline,
+      do: :ok,
+      else: {:error, :submission_expired}
+  end
+
+  @spec reserve_live(EditorState.t(), String.t(), term()) ::
+          {:ok, EditorState.t()} | {:error, :live_capacity}
+  def reserve_live(state, id, {:task_prompt, _, _, _, _}) do
+    case TaskReceipts.reserve_live(state.agent_connection.task_receipts, id) do
+      {:ok, receipts} -> {:ok, install_receipts(state, receipts)}
+      :already_reserved -> {:ok, state}
+      {:error, :live_capacity} = error -> error
+    end
+  end
+
+  def reserve_live(state, _id, _ordinary), do: {:ok, state}
+
+  @spec live_token(EditorState.t(), String.t()) :: reference() | nil
+  def live_token(state, id), do: Map.get(state.agent_connection.task_receipts.live, id)
+
+  @spec release_live(EditorState.t(), String.t(), reference() | nil) :: EditorState.t()
+  def release_live(state, _id, nil), do: state
+
+  def release_live(state, id, token) do
+    install_receipts(
+      state,
+      TaskReceipts.release_live(state.agent_connection.task_receipts, id, token)
+    )
+  end
+
+  @doc "Retires a definitely refused external start only if it never acquired a presentation or draft."
+  @spec retire_refused_start(EditorState.t(), String.t()) :: EditorState.t()
+  def retire_refused_start(state, id) do
+    case live_token(state, id) do
+      nil ->
+        state
+
+      token ->
+        if untouched_start?(state, id) do
+          state
+          |> Conversations.close(id)
+          |> release_live(id, token)
+        else
+          state
+        end
+    end
+  end
+
+  @spec untouched_start?(EditorState.t(), String.t()) :: boolean()
+  defp untouched_start?(state, id) do
+    case Conversations.fetch(state, id) do
+      :error ->
+        true
+
+      {:ok,
+       %Conversation{
+         session: nil,
+         remote_session: nil,
+         ui: %UIState{draft_save: nil, panel: %{prompt_buffer: nil, pasted_blocks: []}}
+       }} ->
+        state.last_conversation != id and
+          is_nil(Windows.find_conversation(state.workspace.windows, id))
+
+      {:ok, _retained} ->
+        false
+    end
+  end
+
+  @doc "Returns an exact submitted-turn receipt, consulting Tasks only for live attention."
+  @spec read(EditorState.t(), term()) ::
+          {:ok, TaskReceipts.reply()} | {:error, :unknown_or_expired}
+  def read(state, handle) do
+    with {:ok, record} <- TaskReceipts.fetch(state.agent_connection.task_receipts, handle) do
+      result = receipt_result(record, state.agent_connection.tasks)
+      {:ok, Map.put(result, :handle, handle)}
+    end
+  end
+
+  @spec receipt_result(TaskReceipts.receipt(), Tasks.t()) :: map()
+  defp receipt_result(%{terminal: {:done, text, tools, checks, truncated}}, _tasks) do
+    %{
+      state: :done,
+      result: text,
+      observed_tools: tools,
+      observed_checks: checks,
+      truncated: truncated
+    }
+  end
+
+  defp receipt_result(%{terminal: {status, text, truncated}}, _tasks),
+    do: %{state: status, reason: text, truncated: truncated}
+
+  defp receipt_result(%{request: nil}, _tasks), do: %{state: :starting}
+
+  defp receipt_result(%{session: session}, tasks) do
+    %{state: if(Tasks.needs_you?(tasks, session), do: :needs_you, else: :working)}
+  end
+
+  @spec watch_receipt(EditorState.t(), TaskReceipts.handle(), pid()) ::
+          {:ok, EditorState.t()} | :stale
+  def watch_receipt(state, handle, session) do
+    with {:ok, receipts} <-
+           TaskReceipts.watch(state.agent_connection.task_receipts, handle, session),
+         do: {:ok, install_receipts(state, receipts)}
+  end
+
+  @spec accept_receipt(EditorState.t(), TaskReceipts.handle(), pid(), String.t()) ::
+          EditorState.t()
+  def accept_receipt(state, handle, session, request),
+    do:
+      install_receipts(
+        state,
+        TaskReceipts.accepted(state.agent_connection.task_receipts, handle, session, request)
+      )
+
+  @spec settle_receipt(
+          EditorState.t(),
+          TaskReceipts.handle(),
+          pid(),
+          String.t(),
+          TaskTurn.result()
+        ) ::
+          EditorState.t()
+  def settle_receipt(state, handle, session, request, result),
+    do:
+      install_receipts(
+        state,
+        TaskReceipts.completed(
+          state.agent_connection.task_receipts,
+          handle,
+          session,
+          request,
+          result
+        )
+      )
+
+  @spec refuse_receipt(EditorState.t(), TaskReceipts.handle(), :failed | :stopped, String.t()) ::
+          EditorState.t()
+  def refuse_receipt(state, handle, status, message),
+    do:
+      install_receipts(
+        state,
+        TaskReceipts.refused(state.agent_connection.task_receipts, handle, status, message)
+      )
+
+  @spec receipt_down(EditorState.t(), term()) :: {:handled, EditorState.t()} | :unrelated
+  def receipt_down(state, {:DOWN, ref, :process, session, reason}) do
+    case TaskReceipts.down(state.agent_connection.task_receipts, ref, session, reason) do
+      {:ok, receipts} -> {:handled, install_receipts(state, receipts)}
+      :unrelated -> :unrelated
+    end
+  end
+
+  def receipt_down(_state, _message), do: :unrelated
+
+  @spec install_receipts(EditorState.t(), TaskReceipts.t()) :: EditorState.t()
+  defp install_receipts(state, receipts),
+    do: EditorState.put_task_receipts(state, receipts)
 
   @doc "Turns a starting task into the task of the session that bound for it."
   @spec bound(EditorState.t(), reference(), pid()) :: EditorState.t()
@@ -72,6 +314,12 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   @spec start_failed(EditorState.t(), term(), String.t()) :: EditorState.t()
   def start_failed(%EditorState{} = state, {:prompt, _goal, id}, message) when is_reference(id),
     do: EditorState.fail_agent_task_start(state, id, message)
+
+  def start_failed(%EditorState{} = state, {:task_prompt, _goal, id, handle, _launch}, message) do
+    state
+    |> EditorState.fail_agent_task_start(id, message)
+    |> refuse_receipt(handle, :failed, message)
+  end
 
   def start_failed(%EditorState{} = state, _follow_up, _message), do: state
 

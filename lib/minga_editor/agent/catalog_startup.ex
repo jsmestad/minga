@@ -11,6 +11,7 @@ defmodule MingaEditor.Agent.CatalogStartup do
   alias MingaEditor.Agent.SessionStart
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.StartRequest
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.Effect.{Outcome, Policy, Request}
   alias MingaEditor.EffectScheduler
@@ -99,8 +100,12 @@ defmodule MingaEditor.Agent.CatalogStartup do
 
       # A task the drawer started whose workspace is gone did not start; its row says so.
       :stale ->
+        state = TaskWorkflow.start_failed(state, follow_up, "Agent could not start")
+
         state =
-          MingaEditor.Agent.TaskWorkflow.start_failed(state, follow_up, "Agent could not start")
+          if SessionStart.pending?(state, workspace),
+            do: state,
+            else: TaskWorkflow.retire_refused_start(state, workspace)
 
         {state, Outcome.stale(outcome, :agent_origin_changed)}
     end

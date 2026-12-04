@@ -109,20 +109,31 @@ defmodule MingaAgent.ToolRouter.SourceCapture do
         end
 
       {:stream_disk, open_path, source_kind, source_id, generation} ->
-        capture_disk(
-          store,
-          delivery_key,
-          open_path,
-          source_kind,
-          source_id,
-          generation,
-          image_delivery
-        )
+        with :ok <- check_disk_capture_scope(context) do
+          capture_disk(
+            store,
+            delivery_key,
+            open_path,
+            source_kind,
+            source_id,
+            generation,
+            image_delivery
+          )
+        end
 
       {:error, _reason} = error ->
         error
     end
   end
+
+  @spec check_disk_capture_scope(Context.t()) :: :ok | {:error, :launch_folder_changed}
+  defp check_disk_capture_scope(%Context{
+         project_view: %ProjectView{launch_folder: {_, _}} = view
+       }) do
+    if ProjectView.active?(view), do: :ok, else: {:error, :launch_folder_changed}
+  end
+
+  defp check_disk_capture_scope(_ordinary_view), do: :ok
 
   @spec snapshot(Context.t(), String.t(), capture_opts()) :: snapshot_result()
   defp snapshot(%Context{project_view: %ProjectView{} = view}, path, opts) do

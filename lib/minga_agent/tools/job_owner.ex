@@ -22,6 +22,7 @@ defmodule MingaAgent.Tools.JobOwner do
   @typedoc "Options for running a job."
   @type start_opts :: [
           process_backend: module(),
+          working_directory_check: (-> :ok | {:error, String.t()}),
           on_output: (String.t() -> :ok),
           env: [{String.t(), String.t()}],
           artifact_store: GenServer.server() | nil,
@@ -30,7 +31,7 @@ defmodule MingaAgent.Tools.JobOwner do
         ]
 
   @typedoc "Why the owner refused to run an admitted record."
-  @type start_error :: :stale_epoch | :already_running
+  @type start_error :: :stale_epoch | :already_running | :cancelled | :session_terminated
 
   @typedoc "Message sent to the Session when a job's task is running."
   @type started_message :: {:job_started, Record.id(), Record.epoch()}
@@ -53,10 +54,10 @@ defmodule MingaAgent.Tools.JobOwner do
   @doc """
   Runs an admitted foreground job and blocks until it ends.
 
-  Returns the shell result as `Shell.execute/4` or `Shell.capture/4` would. The Session also receives the job's settled report.
+  Returns the shell result and observed job verdict; the Session also receives the settled report.
   """
   @spec start_foreground(GenServer.server(), Record.t(), start_opts()) ::
-          Shell.result() | {:error, start_error()}
+          {:settled, Shell.result(), Output.job_verdict()} | {:error, start_error()}
   def start_foreground(owner, %Record{background?: false} = record, opts \\ []) do
     timeout_ms = (record.timeout_secs + 5) * 1_000
     GenServer.call(owner, {:start, record, opts}, timeout_ms)
@@ -227,10 +228,7 @@ defmodule MingaAgent.Tools.JobOwner do
             :ok
           end
 
-          result =
-            command
-            |> run_shell(cwd, timeout_secs, Keyword.put(opts, :on_exit_status, report_exit))
-            |> retain_text_result(opts)
+          result = run_checked_shell(command, cwd, timeout_secs, opts, report_exit)
 
           send(owner, {:job_result, job_id, result, received_exit_status()})
         end,
@@ -303,6 +301,23 @@ defmodule MingaAgent.Tools.JobOwner do
     backend.shell(command, cwd, timeout_secs, opts)
   end
 
+  @spec run_checked_shell(String.t(), String.t(), pos_integer(), start_opts(), (integer() -> :ok)) ::
+          Shell.result()
+  defp run_checked_shell(command, cwd, timeout_secs, opts, report_exit) do
+    {check, opts} = Keyword.pop(opts, :working_directory_check)
+
+    with :ok <- check_working_directory(check) do
+      command
+      |> run_shell(cwd, timeout_secs, Keyword.put(opts, :on_exit_status, report_exit))
+      |> retain_text_result(opts)
+    end
+  end
+
+  @spec check_working_directory((-> :ok | {:error, String.t()}) | nil) ::
+          :ok | {:error, String.t()}
+  defp check_working_directory(nil), do: :ok
+  defp check_working_directory(check), do: check.()
+
   @spec classify_result(Shell.result(), integer() | nil) ::
           {Record.outcome(), integer() | nil, Record.output()}
   defp classify_result({:ok, text}, exit_code) when is_binary(text),
@@ -349,7 +364,7 @@ defmodule MingaAgent.Tools.JobOwner do
     %Record{id: id, epoch: epoch} = entry.record
     Process.demonitor(entry.monitor_ref, [:flush])
     send(state.session, {:job_settled, id, epoch, outcome, exit_code, output})
-    if entry.from, do: GenServer.reply(entry.from, result)
+    if entry.from, do: GenServer.reply(entry.from, {:settled, result, {outcome, exit_code}})
     %{state | live: Map.delete(state.live, id)}
   end
 
