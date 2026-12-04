@@ -690,7 +690,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gtk == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Cold GTK bindings and dev dependencies build outside the smoke's own deadline.
+    timeout-minutes: 30
     env:
       MIX_ENV: dev
       MINGA_SKIP_GO_TUI_BUILD: '1'
