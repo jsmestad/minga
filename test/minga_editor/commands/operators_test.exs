@@ -27,6 +27,17 @@ defmodule MingaEditor.Commands.OperatorsTest do
     Registers.get(state.workspace.editing.reg, name)
   end
 
+  test "counted line-end delete is one undo range" do
+    buf = start_buffer("ab\ncd\nef")
+    state = build_state(buf)
+
+    Operators.execute(state, {:delete_motion_counted, :line_end, 2})
+
+    assert BufferProcess.content(buf) == "ef"
+    assert :ok = BufferProcess.undo(buf)
+    assert BufferProcess.content(buf) == "ab\ncd\nef"
+  end
+
   # ── delete_lines_counted ───────────────────────────────────────────────
 
   describe "delete_lines_counted" do

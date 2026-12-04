@@ -53,6 +53,17 @@ defmodule Minga.Mode.OperatorPendingTest do
       assert Enum.count(commands) == 6
       assert Enum.all?(commands, &(&1 == {:delete_motion, :word_forward}))
     end
+
+    test "counted line-end motions emit one counted operator command" do
+      for {operator, command} <- [
+            {:delete, {:delete_motion_counted, :line_end, 2}},
+            {:change, {:change_motion_counted, :line_end, 2}},
+            {:yank, {:yank_motion_counted, :line_end, 2}}
+          ] do
+        assert {:execute_then_transition, [^command], _mode, _state} =
+                 OperatorPending.handle_key({?$, 0}, op_state(operator, 2))
+      end
+    end
   end
 
   describe "linewise operators and cancellation" do

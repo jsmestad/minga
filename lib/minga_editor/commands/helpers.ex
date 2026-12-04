@@ -23,7 +23,7 @@ defmodule MingaEditor.Commands.Helpers do
   @type state :: EditorState.t()
 
   @typedoc "Operator kind for register and range operations."
-  @type operator_action :: :delete | :yank
+  @type operator_action :: :change | :delete | :yank
 
   @typedoc "Text object action kind."
   @type text_object_action :: :delete | :yank | :change
@@ -425,7 +425,7 @@ defmodule MingaEditor.Commands.Helpers do
 
   # ── Operator helpers ────────────────────────────────────────────────────────
 
-  @doc "Applies a delete or yank operator over a motion range."
+  @doc "Applies a delete, change, or yank operator over a motion range."
   @spec apply_operator_motion(pid(), state(), atom(), operator_action()) :: state()
   def apply_operator_motion(buf, state, motion, action) do
     gb = Buffer.snapshot(buf)
@@ -438,19 +438,125 @@ defmodule MingaEditor.Commands.Helpers do
       target ->
         {start_pos, end_pos} = sort_positions(cursor, target)
         end_pos = operator_target(gb, motion, end_pos)
-
-        case action do
-          :delete ->
-            text = Document.content_between_inclusive(gb, start_pos, end_pos)
-            Buffer.delete_range(buf, start_pos, end_pos)
-            put_register(state, text, :delete)
-
-          :yank ->
-            text = Document.content_between_inclusive(gb, start_pos, end_pos)
-            state = put_register(state, text, :yank)
-            maybe_start_yank_flash(state, buf, start_pos, end_pos, :charwise)
-        end
+        apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
     end
+  end
+
+  @doc "Applies a counted line-end operator over one range."
+  @spec apply_operator_motion_counted(
+          pid(),
+          state(),
+          :line_end,
+          pos_integer(),
+          operator_action()
+        ) :: state()
+  def apply_operator_motion_counted(buf, state, :line_end, count, action) when count > 1 do
+    gb = Buffer.snapshot(buf)
+    cursor = Document.cursor(gb)
+    {line, col} = cursor
+    last_line = Document.line_count(gb) - 1
+
+    if line == last_line do
+      state
+    else
+      end_line = min(line + count - 1, last_line)
+      target = CoreEditing.line_end(gb, {end_line, 0})
+      target = counted_line_end_target(gb, target, end_line)
+
+      if action == :delete and linewise_delete_start?(gb, cursor) do
+        apply_counted_linewise(buf, state, line, col, end_line, action)
+      else
+        {start_pos, end_pos} = sort_positions(cursor, target)
+        apply_operator_range(buf, gb, state, start_pos, end_pos, action, action == :delete)
+      end
+    end
+  end
+
+  @spec counted_line_end_target(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          non_neg_integer()
+        ) :: CoreEditing.Motion.position()
+  defp counted_line_end_target(_gb, target, 0), do: target
+
+  defp counted_line_end_target(gb, {end_line, 0}, end_line) do
+    case Document.line_at(gb, end_line) do
+      "" ->
+        previous_line = Document.line_at(gb, end_line - 1) || ""
+        {end_line - 1, byte_size(previous_line)}
+
+      _ ->
+        {end_line, 0}
+    end
+  end
+
+  defp counted_line_end_target(_gb, target, _end_line), do: target
+
+  @spec apply_counted_linewise(
+          pid(),
+          state(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          operator_action()
+        ) :: state()
+  defp apply_counted_linewise(buf, state, start_line, start_col, end_line, action) do
+    text = Buffer.content_on_lines(buf, start_line, end_line) <> "\n"
+
+    case action do
+      :delete ->
+        Buffer.delete_lines(buf, start_line, end_line)
+        normalize_counted_delete_cursor(buf, {start_line, start_col})
+        put_register(state, text, :delete, :linewise)
+
+      :yank ->
+        state = put_register(state, text, :yank, :linewise)
+        maybe_start_yank_flash(state, buf, {start_line, 0}, {end_line, 0}, :linewise)
+    end
+  end
+
+  @spec apply_operator_range(
+          pid(),
+          Buffer.document(),
+          state(),
+          CoreEditing.Motion.position(),
+          CoreEditing.Motion.position(),
+          operator_action(),
+          boolean()
+        ) :: state()
+  defp apply_operator_range(buf, gb, state, start_pos, end_pos, action, normalize_cursor?) do
+    text = Document.content_between_inclusive(gb, start_pos, end_pos)
+
+    case action do
+      action when action in [:change, :delete] ->
+        Buffer.delete_range(buf, start_pos, end_pos)
+        state = put_register(state, text, :delete)
+
+        if normalize_cursor? do
+          normalize_counted_delete_cursor(buf, start_pos)
+        end
+
+        state
+
+      :yank ->
+        state = put_register(state, text, :yank)
+        maybe_start_yank_flash(state, buf, start_pos, end_pos, :charwise)
+    end
+  end
+
+  @spec normalize_counted_delete_cursor(pid(), CoreEditing.Motion.position()) :: :ok
+  defp normalize_counted_delete_cursor(buf, {line, col}) do
+    {_, end_col} = CoreEditing.line_end(Buffer.snapshot(buf), {line, 0})
+    Buffer.move_to(buf, {line, min(col, end_col)})
+  end
+
+  @spec linewise_delete_start?(Buffer.document(), CoreEditing.Motion.position()) :: boolean()
+  defp linewise_delete_start?(gb, {line, col}) do
+    text = Document.line_at(gb, line) || ""
+    prefix = binary_part(text, 0, min(col, byte_size(text)))
+    {_, first_non_blank_col} = CoreEditing.first_non_blank(gb, {line, 0})
+
+    col <= first_non_blank_col or Enum.all?(String.to_charlist(prefix), &(&1 in [?\s, ?\t]))
   end
 
   @spec operator_target(Buffer.document(), atom(), CoreEditing.Motion.position()) ::

@@ -413,11 +413,23 @@ defmodule MingaEditor.Commands do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 
+  def execute(state, {:delete_motion_counted, _, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
   def execute(state, {:change_motion, _} = cmd) do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 
+  def execute(state, {:change_motion_counted, _, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
   def execute(state, {:yank_motion, _} = cmd) do
+    guard_buffer(state, fn -> Operators.execute(state, cmd) end)
+  end
+
+  def execute(state, {:yank_motion_counted, _, _} = cmd) do
     guard_buffer(state, fn -> Operators.execute(state, cmd) end)
   end
 
