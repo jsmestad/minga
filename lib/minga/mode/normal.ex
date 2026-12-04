@@ -384,7 +384,7 @@ defmodule Minga.Mode.Normal do
         dispatch_prefix_command(command, %{state | prefix_node: nil, prefix_keys: []})
 
       :not_found ->
-        {:continue, %{state | prefix_node: nil, prefix_keys: []}}
+        {:continue, Mode.clear_pending(state)}
     end
   end
 
