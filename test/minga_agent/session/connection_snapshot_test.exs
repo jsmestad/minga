@@ -11,13 +11,13 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
     stopped = ConnectionSnapshot.new(target, :configured, nil, provider, :idle, nil)
     assert stopped.provider_phase == :stopped
     assert ConnectionSnapshot.status(stopped) == :connecting
-    {:start, starting, nil} = ProviderLifecycle.start(provider)
+    {:start, starting} = ProviderLifecycle.start(provider)
 
     assert ConnectionSnapshot.status(
              ConnectionSnapshot.new(target, :configured, nil, starting, :idle, nil)
            ) == :connecting
 
-    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref())
+    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref(), 0)
     ready = ConnectionSnapshot.new(target, :configured, nil, running, :idle, nil)
     assert ConnectionSnapshot.status(ready) == :ready
     assert ready.credential_readiness == :configured
@@ -64,7 +64,7 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
 
   test "retrying and terminal phases remain distinct even without display errors" do
     target = ConnectionTarget.new(self(), "session", nil, make_ref())
-    {:start, starting, nil} = ProviderLifecycle.start(provider())
+    {:start, starting} = ProviderLifecycle.start(provider())
     {:failed, failed, _lease} = ProviderLifecycle.failure(starting, :failure)
     {:retry, retrying, _delay} = ProviderLifecycle.retry(failed, :failure, 0)
 
@@ -73,7 +73,7 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
            ) == :connecting
 
     terminal_provider = provider(max_attempts: 0)
-    {:start, starting, nil} = ProviderLifecycle.start(terminal_provider)
+    {:start, starting} = ProviderLifecycle.start(terminal_provider)
     {:failed, failed, _lease} = ProviderLifecycle.failure(starting, :failure)
     assert {:terminal_failure, terminal} = ProviderLifecycle.retry(failed, :failure, 0)
 

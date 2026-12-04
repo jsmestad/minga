@@ -405,6 +405,81 @@ defmodule MingaAgent.SessionRecoveryTest do
     assert Session.status(session) == :idle
   end
 
+  test "composer sends and credential refresh respect backoff and exhaustion, but Retry recovers" do
+    tracker = start_supervised!({Agent, fn -> %{attempts: 0, failures_remaining: :always} end})
+
+    session =
+      start_supervised!(
+        {Session,
+         provider: FlakyStartProvider,
+         provider_opts: [test_pid: self(), tracker: tracker],
+         persist?: false,
+         hooks_enabled?: false,
+         provider_restart_backoff_base_ms: 30_000,
+         provider_restart_backoff_max_ms: 30_000,
+         provider_restart_max_attempts: 1}
+      )
+
+    assert_receive {:flaky_start_attempt, 1}, 1_000
+    waiting = Session.editor_snapshot(session)
+    assert waiting.connection.provider_phase == :retrying
+    assert waiting.error =~ "Retrying in 30.0s"
+    {_timer_ref, token} = ProviderLifecycle.retry_timer(await_provider_startup(session).provider)
+
+    request = Session.request_composer_send(session, :prompt, "ordinary send")
+    assert {:reply, {:error, :provider_not_ready}} = :gen_server.wait_response(request, 1_000)
+    assert :ok = Session.refresh_credentials(session)
+    waiting_after_refresh = Session.editor_snapshot(session)
+    assert waiting_after_refresh.connection.provider_phase == :retrying
+    assert waiting_after_refresh.error == waiting.error
+    refute_received {:flaky_start_attempt, _}
+
+    send(session, {:start_provider, token})
+    assert_receive {:flaky_start_attempt, 2}, 1_000
+    exhausted = Session.editor_snapshot(session)
+    assert exhausted.connection.provider_phase == :terminal_failure
+    assert exhausted.error =~ "Automatic restart stopped"
+
+    Agent.update(tracker, &%{&1 | failures_remaining: 0})
+    send(session, {:start_provider, token})
+    request = Session.request_composer_send(session, :prompt, "ordinary send after exhaustion")
+    assert {:reply, {:error, :provider_not_ready}} = :gen_server.wait_response(request, 1_000)
+    assert :ok = Session.refresh_credentials(session)
+    still_exhausted = Session.editor_snapshot(session)
+    assert still_exhausted.connection.provider_phase == :terminal_failure
+    assert still_exhausted.error == exhausted.error
+    refute_received {:flaky_start_attempt, _}
+
+    assert :ok = Session.retry_connection(session, still_exhausted.connection.target)
+    assert_receive {:flaky_start_attempt, 3}, 1_000
+    assert_receive {:flaky_provider_started, provider}, 1_000
+    assert Session.get_provider(session) == provider
+  end
+
+  test "timer-driven startup failures exhaust the budget even outside the healthy window" do
+    tracker = start_supervised!({Agent, fn -> %{attempts: 0, failures_remaining: :always} end})
+
+    session =
+      start_supervised!(
+        {Session,
+         provider: FlakyStartProvider,
+         provider_opts: [test_pid: self(), tracker: tracker],
+         persist?: false,
+         hooks_enabled?: false,
+         provider_restart_backoff_base_ms: 1,
+         provider_restart_backoff_max_ms: 1,
+         provider_restart_max_attempts: 2,
+         provider_restart_window_ms: 0}
+      )
+
+    assert_receive {:flaky_start_attempt, 1}, 1_000
+    assert_receive {:flaky_start_attempt, 2}, 1_000
+    assert_receive {:flaky_start_attempt, 3}, 1_000
+    exhausted = Session.editor_snapshot(session)
+    assert exhausted.connection.provider_phase == :terminal_failure
+    assert exhausted.error =~ "Automatic restart stopped"
+  end
+
   test "restarting early cancels the installed provider retry timer" do
     {:ok, tracker} = Agent.start_link(fn -> %{attempts: 0, failures_remaining: :always} end)
 
@@ -424,13 +499,16 @@ defmodule MingaAgent.SessionRecoveryTest do
 
     assert_receive {:flaky_start_attempt, 1}, 1_000
     state = await_provider_startup(session)
-    assert {timer_ref, _token} = ProviderLifecycle.retry_timer(state.provider)
+    assert {timer_ref, token} = ProviderLifecycle.retry_timer(state.provider)
     assert is_integer(Process.read_timer(timer_ref))
 
     assert {:error, _reason} = Session.restart_provider(session)
 
     assert_receive {:flaky_start_attempt, 2}, 1_000
     assert Process.read_timer(timer_ref) == false
+    send(session, {:start_provider, token})
+    assert Session.editor_snapshot(session).connection.provider_phase == :retrying
+    refute_received {:flaky_start_attempt, _}
   end
 
   test "repeated provider crashes back off and stop after the configured cap" do
