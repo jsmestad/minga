@@ -790,6 +790,9 @@ defmodule MingaEditor.State do
 
   @spec tab_operation_identity(LSPState.operation_request(), Tab.id()) ::
           {:references | :rename, Operation.id()}
+  defp tab_operation_identity({:operation, kind, operation_id, tab_id, _encoding}, tab_id),
+    do: {kind, operation_id}
+
   defp tab_operation_identity({:operation, kind, operation_id, tab_id}, tab_id),
     do: {kind, operation_id}
 

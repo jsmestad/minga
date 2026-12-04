@@ -35,6 +35,8 @@ defmodule MingaEditor.State.LSP.PendingRequests do
           | {:hover, pid()}
           | {:operation, operation_kind(), MingaEditor.State.Operation.id(),
              MingaEditor.State.Tab.id() | nil}
+          | {:operation, operation_kind(), MingaEditor.State.Operation.id(),
+             MingaEditor.State.Tab.id() | nil, Minga.LSP.PositionEncoding.encoding()}
           | {:workspace_operation, :rename, MingaEditor.State.Operation.id(),
              MingaEditor.State.Tab.id() | nil, Minga.LSP.DocumentContext.t()}
           | {:workspace_response, :code_action, workspace_generation(),
@@ -245,10 +247,27 @@ defmodule MingaEditor.State.LSP.PendingRequests do
           MingaEditor.State.Operation.id(),
           MingaEditor.State.Tab.id() | nil
         ) :: {:ok, t()} | {:error, :duplicate_ref}
-  def track_operation(%__MODULE__{} = pending, ref, kind, operation_id, tab_id)
+  def track_operation(pending, ref, kind, operation_id, tab_id),
+    do: track_operation(pending, ref, kind, operation_id, tab_id, nil)
+
+  @spec track_operation(
+          t(),
+          reference(),
+          operation_kind(),
+          MingaEditor.State.Operation.id(),
+          MingaEditor.State.Tab.id() | nil,
+          Minga.LSP.PositionEncoding.encoding() | nil
+        ) :: {:ok, t()} | {:error, :duplicate_ref}
+  def track_operation(%__MODULE__{} = pending, ref, kind, operation_id, tab_id, encoding)
       when is_reference(ref) and kind in [:references, :rename] and is_integer(operation_id) and
-             operation_id > 0 and (is_nil(tab_id) or (is_integer(tab_id) and tab_id > 0)) do
-    track_request(pending, ref, {:operation, kind, operation_id, tab_id})
+             operation_id > 0 and (is_nil(tab_id) or (is_integer(tab_id) and tab_id > 0)) and
+             (is_nil(encoding) or encoding in [:utf8, :utf16, :utf32]) do
+    request =
+      if encoding,
+        do: {:operation, kind, operation_id, tab_id, encoding},
+        else: {:operation, kind, operation_id, tab_id}
+
+    track_request(pending, ref, request)
   end
 
   @spec track_workspace_operation(
@@ -305,6 +324,10 @@ defmodule MingaEditor.State.LSP.PendingRequests do
     {requests, by_ref} =
       Enum.reduce(pending.by_ref, {[], pending.by_ref}, fn
         {ref, {:operation, _kind, _operation_id, ^tab_id} = request}, {requests, by_ref} ->
+          {[request | requests], Map.delete(by_ref, ref)}
+
+        {ref, {:operation, _kind, _operation_id, ^tab_id, _encoding} = request},
+        {requests, by_ref} ->
           {[request | requests], Map.delete(by_ref, ref)}
 
         {ref, {:workspace_operation, _kind, _operation_id, ^tab_id, _context} = request},

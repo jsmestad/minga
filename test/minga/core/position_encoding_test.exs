@@ -56,6 +56,10 @@ defmodule Minga.Core.PositionEncodingTest do
     end
   end
 
+  test "counts Unicode codepoints rather than grapheme clusters for UTF-32" do
+    assert PositionEncoding.to_lsp({0, 5}, "e\u0301; target()", :utf32) == position(0, 4)
+  end
+
   describe "UTF-32 inverse conversion" do
     test "walks one codepoint per character and clamps at the line end" do
       line = @mixed

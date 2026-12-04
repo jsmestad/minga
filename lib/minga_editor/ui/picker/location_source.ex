@@ -21,6 +21,7 @@ defmodule MingaEditor.UI.Picker.LocationSource do
   @behaviour MingaEditor.UI.Picker.Source
 
   alias Minga.Buffer
+  alias Minga.Core.PositionEncoding
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
@@ -46,8 +47,16 @@ defmodule MingaEditor.UI.Picker.LocationSource do
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
+  def on_select(
+        %Item{id: {path, line, col}, meta: %{lsp_encoding: encoding}},
+        state
+      )
+      when encoding in [:utf8, :utf16, :utf32] do
+    jump_to_location(state, path, line, col, encoding)
+  end
+
   def on_select(%Item{id: {path, line, col}}, state) do
-    jump_to_location(state, path, line, col)
+    jump_to_location(state, path, line, col, nil)
   end
 
   @impl true
@@ -62,7 +71,14 @@ defmodule MingaEditor.UI.Picker.LocationSource do
           {String.t(), non_neg_integer(), non_neg_integer(), String.t()},
           String.t() | nil
         ) :: Item.t()
-  defp format_location({path, line, col, label}, root) do
+  defp format_location({path, line, col, label}, root),
+    do: format_location({path, line, col, label, %{}}, root)
+
+  @spec format_location(
+          {String.t(), non_neg_integer(), non_neg_integer(), String.t(), map()},
+          String.t() | nil
+        ) :: Item.t()
+  defp format_location({path, line, col, label, meta}, root) do
     display_path = shorten_path(path, root)
     line_num = line + 1
     col_num = col + 1
@@ -70,13 +86,19 @@ defmodule MingaEditor.UI.Picker.LocationSource do
     %Item{
       id: {path, line, col},
       label: "#{display_path}:#{line_num}:#{col_num}",
-      description: String.trim(label)
+      description: String.trim(label),
+      meta: meta
     }
   end
 
-  @spec jump_to_location(EditorState.t(), String.t(), non_neg_integer(), non_neg_integer()) ::
-          EditorState.t()
-  defp jump_to_location(state, path, line, col) do
+  @spec jump_to_location(
+          EditorState.t(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding() | nil
+        ) :: EditorState.t()
+  defp jump_to_location(state, path, line, col, encoding) do
     # Set jump mark before navigating
     state = MingaEditor.Editing.record_jump_here(state)
 
@@ -94,11 +116,46 @@ defmodule MingaEditor.UI.Picker.LocationSource do
       end
 
     case state.workspace.buffers.active do
-      nil -> state
-      buf -> Buffer.move_to(buf, {line, col})
-    end
+      nil ->
+        state
 
-    state
+      buf ->
+        case move_to_location(buf, path, line, col, encoding) do
+          :ok ->
+            state
+
+          {:ok, _position} ->
+            state
+
+          {:error, _reason} ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "Reference target changed"
+            )
+        end
+    end
+  end
+
+  @spec move_to_location(
+          pid(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding() | nil
+        ) :: :ok | {:ok, tuple()} | {:error, atom()}
+  defp move_to_location(buffer, _path, line, col, nil) do
+    Buffer.move_to(buffer, {line, col})
+    :ok
+  end
+
+  defp move_to_location(buffer, path, line, col, encoding) do
+    with %{file_path: ^path, lines: [text], version: version} <-
+           Buffer.render_snapshot(buffer, line, 1),
+         {:ok, byte_col} <- PositionEncoding.exact_byte_column(text, col, encoding) do
+      Buffer.move_to_if_version(buffer, version, {line, byte_col})
+    else
+      _ -> {:error, :invalid_location}
+    end
   end
 
   @spec open_or_switch_to_file(EditorState.t(), String.t()) :: EditorState.t()
