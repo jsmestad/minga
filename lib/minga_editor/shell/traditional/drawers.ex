@@ -64,7 +64,8 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
     hidden = top(drawers)
     stack = [kind | List.delete(stack, kind)]
     hidden = if hidden == kind, do: nil, else: hidden
-    {%{drawers | stack: stack, focused?: true}, hidden}
+    prefix = if is_nil(hidden), do: drawers.prefix
+    {%{drawers | stack: stack, focused?: true, prefix: prefix}, hidden}
   end
 
   @doc """
@@ -74,7 +75,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   def close(%__MODULE__{stack: [kind | rest]} = drawers, kind) do
     revealed = List.first(rest)
 
-    drawers = %{drawers | stack: rest, focused?: revealed != nil}
+    drawers = %{drawers | stack: rest, focused?: revealed != nil, prefix: nil}
     {reset_closed_drawer(drawers, kind), revealed}
   end
 
@@ -86,12 +87,11 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
     %{drawers | armed_at: nil, view: :list, offset: 0, pending: nil, empty_selected: 0}
   end
 
-  defp reset_closed_drawer(drawers, :quickfix), do: %{drawers | prefix: nil}
   defp reset_closed_drawer(drawers, _kind), do: drawers
 
   @doc "Gives the keyboard back to the window the drawer was opened from; the drawer stays on screen."
   @spec blur(t()) :: t()
-  def blur(%__MODULE__{} = drawers), do: %{drawers | focused?: false}
+  def blur(%__MODULE__{} = drawers), do: %{drawers | focused?: false, prefix: nil}
 
   @doc "Gives the drawer on screen the keyboard."
   @spec focus(t()) :: t()
