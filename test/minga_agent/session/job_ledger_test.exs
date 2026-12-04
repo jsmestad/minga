@@ -208,6 +208,18 @@ defmodule MingaAgent.Session.JobLedgerTest do
       assert {:ok, %Record{id: "job-3"}, _ledger} = JobLedger.admit(decoded, spec(), 3, @now)
     end
 
+    test "a saved record cannot claim the id of the next job" do
+      {_first, ledger} = admit!(JobLedger.new(), background?: true)
+      encoded = JobLedger.encode(ledger)
+      aliased = update_in(encoded, ["records", Access.at(0), "record", "id"], fn _ -> "job-2" end)
+      assert {:error, :invalid_job_ledger} = JobLedger.decode(aliased)
+
+      assert {:ok, decoded} = JobLedger.decode(encoded)
+      {second, restored} = decoded |> JobLedger.restore(@later) |> admit!()
+      assert second.id == "job-2"
+      assert [%Record{id: "job-1", notice: :pending}] = JobLedger.pending_notices(restored)
+    end
+
     test "reject malformed ledgers" do
       {record, ledger} = admit!(JobLedger.new())
       encoded = JobLedger.encode(ledger)
