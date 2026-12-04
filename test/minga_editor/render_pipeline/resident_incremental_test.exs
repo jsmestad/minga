@@ -867,6 +867,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {scrolled, _} = calls.result
       assert scrolled.row_store_mode == :windowed
       assert scrolled.geometry.viewport.top > marked.geometry.viewport.top
+      assert length(scrolled.gutter.entries) == length(scrolled.rows)
+
+      assert Enum.map(scrolled.gutter.entries, & &1.buf_line) ==
+               Enum.map(scrolled.rows, & &1.buf_line)
+
+      assert Enum.all?(scrolled.gutter.entries, &is_atom(&1.sign_type))
       assert Authorship.regions(scrolled.gutter.authorship) == marks
       refute Enum.any?(calls.messages, &match?({:render_review_regions, _, _}, &1))
     end
