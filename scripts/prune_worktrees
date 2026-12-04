@@ -3,33 +3,50 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/prune_worktrees [--dry-run | --yes] [--quiet]
+Usage: scripts/prune_worktrees [--dry-run | --yes] [--stale-days [N]] [--quiet]
 
-Removes Minga git worktrees whose work is finished. Without --yes the script is a dry run: it prints what it would remove and changes nothing.
+Removes finished worktrees. Without --yes it prints a dry run and changes nothing.
 
-A worktree is removed only when all of these are true:
-  - its branch has a pull request, and no pull request for that branch is open (every one is MERGED or CLOSED);
-  - `git status` shows no modified, staged or untracked files (gitignored build output does not count);
-  - its HEAD equals the head commit of one of those pull requests, or every commit on HEAD is already on origin/main or origin/<branch>.
+Clean worktrees are removed only when every pull request for their branch is merged or closed, and their HEAD matches a PR head or has no commits beyond origin/main and origin/<branch>. Clean removal can delete ignored files.
 
-The primary checkout, the worktree containing the current directory, locked worktrees and detached worktrees are always kept. Every kept worktree is printed with the reason. If the GitHub CLI (gh) is missing or not authenticated, nothing is removed.
+Dirty worktrees qualify only when a merged PR head matches the worktree, no dirty file or containing directory of an untracked file changed later than one hour after the merge, and the latest of those changes is at least N days old (3 days by default). Staged changes and changes that cannot be dated reliably are kept.
 
-Removal uses `git worktree remove` without --force, so git refuses anything with uncommitted changes. Local branches are kept.
+Dirty-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. The checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
+
+The shared ref refs/minga-prune-recovery/<recovery-directory-name> keeps index objects from being pruned; it does not protect history reachable only from the saved reflogs. Keep the saved index.lock and the ref until the checkout and metadata are back in their original locations or you have extracted what you need. After restoring, remove index.lock from the restored metadata and run git worktree unlock. After restoring or extracting, delete the ref with git update-ref -d <ref> from the shared repository.
+
+The primary checkout, current worktree, locked and detached worktrees are always kept. Missing or unauthenticated gh prevents removal. Local branches are kept.
 
 Options:
-  --dry-run  Report only (the default).
-  --yes      Remove the worktrees that pass every check, then run `git worktree prune`.
-  --quiet    Print only removals, failures and the space freed.
+  --dry-run         Report only (the default).
+  --yes             Remove eligible clean worktrees and move stale candidates to recovery when --stale-days is supplied.
+  --stale-days [N]  Include dirty worktrees untouched since one hour after merge and stale for at least N days (default 3).
+  --quiet           Print only removals, failures and the space freed.
 USAGE
 }
 
 dry_run=1
 quiet=0
+stale_days=3
+stale_enabled=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --dry-run) dry_run=1 ;;
     --yes) dry_run=0 ;;
     --quiet) quiet=1 ;;
+    --stale-days)
+      stale_enabled=1
+      if [[ $# -ge 2 && $2 != --* && $2 != -h ]]; then
+        days=${2#"${2%%[!0]*}"}
+        days=${days:-0}
+        if [[ ! $2 =~ ^[0-9]+$ || ${#days} -gt 10 ]] || (( 10#$days > 2147483647 )); then
+          echo "--stale-days expects an integer from 0 to 2147483647" >&2
+          exit 64
+        fi
+        stale_days=$((10#$days))
+        shift
+      fi
+      ;;
     -h | --help)
       usage
       exit 0
@@ -62,11 +79,19 @@ repo_root=$(git rev-parse --show-toplevel)
 current_dir=$(pwd -P)
 # gh resolves the GitHub repository from the working directory.
 cd "$repo_root"
+if [[ $stale_enabled -eq 1 && $dry_run -eq 0 ]]; then
+  common_dir=$(git rev-parse --git-common-dir)
+  common_dir=$(cd -- "$common_dir" && pwd -P)
+fi
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/minga-prune.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT
 worktrees_file="$work_dir/worktrees.tsv"
 prs_file="$work_dir/prs.tsv"
+status_file="$work_dir/status"
+times_file="$work_dir/times"
+recheck_status_file="$work_dir/recheck-status"
+recheck_times_file="$work_dir/recheck-times"
 
 # One line per worktree: path, branch (empty when detached), head, locked flag.
 git -C "$repo_root" worktree list --porcelain | awk '
@@ -83,17 +108,17 @@ git -C "$repo_root" worktree list --porcelain | awk '
 
 primary=$(head -n 1 "$worktrees_file" | cut -f 1)
 
-# Recent pull requests in one call; branches not found here fall back to a per-branch query.
+# Include merge time so dirty changes can be compared to the PR's merge window.
 if ! gh pr list --state all --limit 600 \
-  --json number,state,headRefName,headRefOid \
-  --jq '.[] | [.headRefName, .state, .headRefOid, (.number | tostring)] | @tsv' >"$prs_file"; then
+  --json number,state,headRefName,headRefOid,mergedAt \
+  --jq '.[] | [.headRefName, .state, .headRefOid, (.number | tostring), (.mergedAt // "")] | @tsv' >"$prs_file"; then
   echo "prune_worktrees: gh pr list failed; removing nothing." >&2
   exit 1
 fi
 
 prs_for_branch() {
   local branch=$1
-  awk -F '\t' -v b="$branch" '$1 == b { print $2 "\t" $3 "\t" $4 }' "$prs_file"
+  awk -F '\t' -v b="$branch" '$1 == b { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$prs_file"
 }
 
 lookup_prs() {
@@ -102,14 +127,179 @@ lookup_prs() {
   found=$(prs_for_branch "$branch")
   if [[ -z "$found" ]]; then
     found=$(gh pr list --head "$branch" --state all --limit 50 \
-      --json number,state,headRefOid \
-      --jq '.[] | [.state, .headRefOid, (.number | tostring)] | @tsv') || return 1
+      --json number,state,headRefOid,mergedAt \
+      --jq '.[] | [.state, .headRefOid, (.number | tostring), (.mergedAt // "")] | @tsv') || return 1
   fi
   printf '%s' "$found"
 }
 
 free_kb() {
   df -Pk "$1" | awk 'NR == 2 { print $4 }'
+}
+
+gnu_date=0
+gnu_stat=0
+if [[ $stale_enabled -eq 1 ]]; then
+  if date --version >/dev/null 2>&1; then gnu_date=1; fi
+  if stat --version >/dev/null 2>&1; then gnu_stat=1; fi
+fi
+
+merge_time_seconds() {
+  [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  if [[ $gnu_date -eq 1 ]]; then
+    date -u -d "$1" '+%s'
+  else
+    date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$1" '+%s'
+  fi
+}
+
+format_change_time() {
+  if [[ $gnu_date -eq 1 ]]; then
+    date -d "@$1" '+%Y-%m-%d %H:%M'
+  else
+    date -r "$1" '+%Y-%m-%d %H:%M'
+  fi
+}
+
+snapshot_status() {
+  git -C "$1" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none \
+    >"$2" 2>"$work_dir/status.err"
+}
+
+# Snapshot identity and fractional times as well as the eligibility timestamps.
+# An untracked file can keep its old times when an ancestor directory arrives.
+snapshot_dirty_times() {
+  local path=$1 status=$2 merge_epoch=$3 times=$4
+  local entry file stamp modified changed latest=0 latest_path='' untracked
+  while IFS= read -r -d '' entry; do
+    case ${entry:0:3} in
+      ' M ') untracked=0 ;;
+      '?? ') untracked=1 ;;
+      *) return 1 ;; # Staged changes, deletions and renames cannot be dated this way.
+    esac
+    file=${entry:3}
+    [[ ! -L "$path" && -f "$path/$file" && ! -L "$path/$file" ]] || return 1
+    while :; do
+      if [[ $gnu_stat -eq 1 ]]; then
+        stamp=$(stat -c '%Y %Z %d %i %y %z' -- "$path/$file" 2>/dev/null) || return 1
+      else
+        stamp=$(stat -f '%m %c %d %i %.9Fm %.9Fc' "$path/$file" 2>/dev/null) || return 1
+      fi
+      read -r modified changed _ <<<"$stamp"
+      (( changed > modified )) && modified=$changed
+      # At the cutoff second the fractional timestamp could be post-window.
+      (( modified < merge_epoch + 3600 )) || return 1
+      if (( modified > latest )); then latest=$modified; latest_path=$file; fi
+      printf '%s\n' "$stamp" || return 1
+      [[ $untracked -eq 1 ]] || break
+      case $file in
+        */*) file=${file%/*} ;;
+        .) break ;;
+        *) file=. ;;
+      esac
+      [[ -d "$path/$file" && ! -L "$path/$file" ]] || return 1
+    done
+  done <"$status" >"$times" || return 1
+  (( latest > 0 )) || return 1
+  printf '%s\t%q\n' "$latest" "$latest_path"
+}
+
+quarantine_dirty_worktree() {
+  local path=$1 git_dir recovery
+  git_dir=$(git -C "$path" rev-parse --absolute-git-dir) || return 1
+  # Moving a linked worktree's administrative directory out of worktrees/
+  # unregisters it without deleting the index, HEAD or reflogs.
+  if [[ ${git_dir%/*} != "$common_dir/worktrees" || ! -d "$git_dir" || -L "$git_dir" ]]; then
+    echo "not a linked worktree of this repository" >&2
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 is required for dirty-worktree recovery" >&2
+    return 1
+  fi
+  recovery=$(mktemp -d "$common_dir/minga-prune-recovery.XXXXXX") || return 1
+  if ! python3 - "$path" "$git_dir" "$recovery" <<'PY'
+from contextlib import ExitStack
+import os
+import stat
+import subprocess
+import sys
+
+checkout, git_dir, recovery = sys.argv[1:]
+lock = os.path.join(git_dir, "locked")
+index = os.path.join(git_dir, "index")
+index_lock = index + ".lock"
+recovery_checkout = os.path.join(recovery, "checkout")
+ref = "refs/minga-prune-recovery/" + os.path.basename(recovery)
+
+def git(*args, input=None):
+    return subprocess.run(
+        ("git", "--no-replace-objects", *args),
+        input=input, stdout=subprocess.PIPE, check=True,
+    ).stdout
+
+try:
+    device = os.stat(recovery).st_dev
+    if os.lstat(checkout).st_dev != device or os.stat(git_dir).st_dev != device:
+        sys.exit("checkout and Git metadata must be on the same filesystem for recovery")
+    if "GIT_INDEX_FILE" in os.environ:
+        sys.exit("cannot quarantine a worktree with GIT_INDEX_FILE set")
+
+    with ExitStack() as undo:
+        # The worktree lock prevents pruning between renames; the index lock
+        # separately excludes Git writers, including ones past the status check.
+        marker = open(lock, "x")
+        undo.callback(os.unlink, lock)
+        with marker:
+            marker.write(f"Dirty worktree recovery at {recovery}\n")
+        index_marker = open(index_lock, "x")
+        undo.callback(os.unlink, index_lock)
+        index_marker.close()
+        if not stat.S_ISREG(os.lstat(index).st_mode):
+            raise ValueError("worktree index is not a regular file")
+
+        # Use Git's index reachability walk for cached trees and conflict
+        # stages, and include the index's sparse trees and all resolve-undo
+        # entries explicitly. A normal write-tree omits some of these objects.
+        worktree = ("-C", checkout)
+        objects = set(git(*worktree, "rev-list", "--objects", "--no-object-names",
+                          "--single-worktree", "--indexed-objects").splitlines())
+        for entry in git(*worktree, "ls-files", "--stage", "--resolve-undo", "--sparse", "-z").split(b"\0"):
+            if entry:
+                mode, oid, _ = entry.split(b"\t", 1)[0].split()
+                if mode != b"160000":  # Gitlink commits live in the submodule.
+                    objects.add(oid)
+        modes = {b"blob": b"100644", b"tree": b"040000"}
+        entries = bytearray()
+        for line in git(*worktree, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                        input=b"\n".join(objects)).splitlines():
+            oid, kind = line.split()
+            if kind not in modes:
+                raise ValueError(f"cannot pin index object {line.decode('ascii')}")
+            entries.extend(modes[kind] + b" " + kind + b" " + oid + b"\t" + oid + b"\n")
+        tree = git(*worktree, "mktree", input=entries).strip().decode("ascii")
+        update_ref = ("--git-dir", os.path.dirname(recovery), "update-ref", "--no-deref")
+        git(*update_ref, ref, tree, "")
+        undo.callback(git, *update_ref, "-d", ref, tree)
+
+        # Nothing is copied or deleted. Once the checkout moves, keep the ref
+        # and locks even if moving the administrative directory fails.
+        try:
+            os.rename(checkout, recovery_checkout)
+        finally:
+            if os.path.lexists(recovery_checkout):
+                undo.pop_all()
+    os.rename(git_dir, os.path.join(recovery, "gitdir"))
+except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    sys.exit(str(error))
+PY
+  then
+    if ! rmdir "$recovery" 2>/dev/null; then
+      printf 'Recovery data retained at %q.\n' "$recovery" >&2
+    fi
+    return 1
+  fi
+  printf '%s' "$recovery"
 }
 
 df_target=$(dirname "$primary")
@@ -124,112 +314,126 @@ removable=0
 removed=0
 kept=0
 failed=0
+stale_candidates=0
 
 while IFS=$'\t' read -r path branch head locked; do
   [[ "$path" == "$primary" ]] && continue
   name=$(basename "$path")
 
   case "$current_dir/" in
-    "$path"/*)
-      keep "contains the current directory"
-      continue
-      ;;
+    "$path"/*) keep "contains the current directory"; continue ;;
   esac
+  if [[ "$locked" == 1 ]]; then keep "worktree is locked"; continue; fi
+  if [[ -z "$branch" ]]; then keep "detached HEAD, no branch to match a pull request"; continue; fi
+  if [[ ! -d "$path" ]]; then keep "directory is missing (git worktree prune clears it)"; continue; fi
 
-  if [[ "$locked" == 1 ]]; then
-    keep "worktree is locked"
+  if ! snapshot_status "$path" "$status_file"; then
+    keep "git status failed: $(head -n 1 "$work_dir/status.err")"
     continue
   fi
-
-  if [[ -z "$branch" ]]; then
-    keep "detached HEAD, no branch to match a pull request"
-    continue
-  fi
-
-  if [[ ! -d "$path" ]]; then
-    keep "directory is missing (git worktree prune clears it)"
+  stale=0
+  if [[ -s "$status_file" && $stale_enabled -eq 0 ]]; then
+    keep "has uncommitted or untracked files"
     continue
   fi
 
-  if ! status=$(git -C "$path" status --porcelain --untracked-files=all 2>&1); then
-    keep "git status failed: ${status%%$'\n'*}"
-    continue
-  fi
-  if [[ -n "$status" ]]; then
-    keep "$(printf '%s\n' "$status" | wc -l | tr -d ' ') uncommitted or untracked files"
-    continue
-  fi
-
-  if ! prs=$(lookup_prs "$branch"); then
-    keep "gh pr list failed for branch $branch"
-    continue
-  fi
-  if [[ -z "$prs" ]]; then
-    keep "no pull request for branch $branch"
-    continue
-  fi
-
+  if ! prs=$(lookup_prs "$branch"); then keep "gh pr list failed for branch $branch"; continue; fi
+  if [[ -z "$prs" ]]; then keep "no pull request for branch $branch"; continue; fi
   open_pr=$(awk -F '\t' '$1 == "OPEN" { print $3; exit }' <<<"$prs")
-  if [[ -n "$open_pr" ]]; then
-    keep "PR #$open_pr is open"
-    continue
-  fi
+  if [[ -n "$open_pr" ]]; then keep "PR #$open_pr is open"; continue; fi
 
-  # Every PR for this branch is MERGED or CLOSED from here on.
-  matched_pr=$(awk -F '\t' -v h="$head" '$2 == h { print $3; exit }' <<<"$prs")
-  latest=$(head -n 1 <<<"$prs")
-  latest_state=$(cut -f 1 <<<"$latest")
-  latest_number=$(cut -f 3 <<<"$latest")
-
-  if [[ -n "$matched_pr" ]]; then
-    reason="PR #$matched_pr $(awk -F '\t' -v n="$matched_pr" '$3 == n { print $1; exit }' <<<"$prs"), HEAD equals PR head"
+  if [[ -s "$status_file" ]]; then
+    merged_pr=$(awk -F '\t' -v h="$head" '
+      $1 == "MERGED" && $2 == h && $4 > merged_at { merged_at = $4; number = $3 }
+      END { if (number != "") print number "\t" merged_at }
+    ' <<<"$prs")
+    if [[ -z "$merged_pr" ]]; then keep "dirty worktree has no matching merged PR timestamp"; continue; fi
+    IFS=$'\t' read -r matched_pr merged_at <<<"$merged_pr"
+    if ! merge_epoch=$(merge_time_seconds "$merged_at" 2>/dev/null) ||
+       ! dirty_info=$(snapshot_dirty_times "$path" "$status_file" "$merge_epoch" "$times_file"); then
+      keep "dirty changes are staged, files or directories cannot be dated reliably, or changes are newer than the merge window"
+      continue
+    fi
+    IFS=$'\t' read -r latest_change latest_path <<<"$dirty_info"
+    now=$(date '+%s')
+    (( now >= latest_change )) || { keep "dirty changes have a future timestamp"; continue; }
+    age=$(((now - latest_change) / 86400))
+    changed_at=$(format_change_time "$latest_change")
+    (( age >= stale_days )) || { keep "latest dirty change was at $changed_at, less than $stale_days days ago"; continue; }
+    stale=1
+    stale_candidates=$((stale_candidates + 1))
+    reason="PR #$matched_pr merged $merged_at; latest dirty change $latest_path at $changed_at, stale $age days"
   else
-    bases=()
-    for ref in "refs/remotes/origin/main" "refs/remotes/origin/$branch"; do
-      if git -C "$path" rev-parse -q --verify "$ref" >/dev/null; then
-        bases+=("$ref")
+    matched_pr=$(awk -F '\t' -v h="$head" '$2 == h { print $3 "\t" $1; exit }' <<<"$prs")
+    if [[ -n "$matched_pr" ]]; then
+      IFS=$'\t' read -r matched_number matched_state <<<"$matched_pr"
+      reason="PR #$matched_number $matched_state, HEAD equals PR head"
+    else
+      latest=$(head -n 1 <<<"$prs")
+      latest_state=$(cut -f 1 <<<"$latest")
+      latest_number=$(cut -f 3 <<<"$latest")
+      bases=()
+      for ref in "refs/remotes/origin/main" "refs/remotes/origin/$branch"; do
+        if git -C "$path" rev-parse -q --verify "$ref" >/dev/null; then bases+=("$ref"); fi
+      done
+      if [[ ${#bases[@]} -eq 0 ]]; then keep "HEAD ${head:0:9} differs from PR #$latest_number head and origin/main is unavailable"; continue; fi
+      unique=$(git -C "$path" rev-list --count HEAD --not "${bases[@]}")
+      if [[ "$unique" -ne 0 ]]; then
+        latest_head=$(cut -f 2 <<<"$latest")
+        keep "HEAD ${head:0:9} differs from PR #$latest_number head ${latest_head:0:9} and has $unique commits not on origin/main or origin/$branch"
+        continue
       fi
-    done
-    if [[ ${#bases[@]} -eq 0 ]]; then
-      keep "HEAD ${head:0:9} differs from PR #$latest_number head and origin/main is unavailable"
-      continue
+      reason="PR #$latest_number $latest_state, every commit is on ${bases[*]#refs/remotes/}"
     fi
-    unique=$(git -C "$path" rev-list --count HEAD --not "${bases[@]}")
-    if [[ "$unique" -ne 0 ]]; then
-      latest_head=$(cut -f 2 <<<"$latest")
-      keep "HEAD ${head:0:9} differs from PR #$latest_number head ${latest_head:0:9} and has $unique commits not on origin/main or origin/$branch"
-      continue
-    fi
-    reason="PR #$latest_number $latest_state, every commit is on ${bases[*]#refs/remotes/}"
   fi
-
   removable=$((removable + 1))
   if [[ $dry_run -eq 1 ]]; then
-    say "remove  $name: $reason (dry run)"
-  elif git -C "$repo_root" worktree remove "$path" >"$work_dir/remove.log" 2>&1; then
+    if [[ $stale -eq 1 ]]; then
+      say "candidate $name: $reason (dry run)"
+    else
+      say "remove  $name: $reason (dry run)"
+    fi
+    continue
+  fi
+
+  if [[ $stale -eq 1 ]]; then
+    # Check that this is still the candidate before taking it out of service.
+    if ! snapshot_status "$path" "$recheck_status_file" ||
+       ! cmp -s "$status_file" "$recheck_status_file" ||
+       ! snapshot_dirty_times "$path" "$recheck_status_file" "$merge_epoch" "$recheck_times_file" >/dev/null ||
+       ! cmp -s "$times_file" "$recheck_times_file" ||
+       ! live_ref=$(git -C "$path" symbolic-ref --quiet HEAD) ||
+       [[ "$live_ref" != "refs/heads/$branch" ]] ||
+       ! live_head=$(git -C "$path" rev-parse --verify HEAD) ||
+       [[ "$live_head" != "$head" ]]; then
+      keep "HEAD or dirty changes no longer match the candidate"
+      continue
+    fi
+    if recovery=$(quarantine_dirty_worktree "$path" 2>"$work_dir/remove.log"); then
+      removed=$((removed + 1))
+      printf 'removed %s: %s; recovery at %q\n' "$name" "$reason" "$recovery"
+      continue
+    fi
+  elif git -C "$repo_root" worktree remove -- "$path" >"$work_dir/remove.log" 2>&1; then
     removed=$((removed + 1))
     printf 'removed %s: %s\n' "$name" "$reason"
-  else
-    failed=$((failed + 1))
-    printf 'failed  %s: %s\n' "$name" "$(head -n 1 "$work_dir/remove.log")" >&2
+    continue
   fi
+  failed=$((failed + 1))
+  printf 'failed  %s: %s\n' "$name" "$(head -n 1 "$work_dir/remove.log")" >&2
+  tail -n +2 "$work_dir/remove.log" >&2
 done <"$worktrees_file"
 
 if [[ $dry_run -eq 1 ]]; then
   git -C "$repo_root" worktree prune --dry-run --verbose | sed 's/^/prune   /' | while IFS= read -r line; do say "$line"; done
-  say "Dry run: $removable removable, $kept kept. Run with --yes to remove."
+  say "Dry run: $removable removable, $stale_candidates stale candidates, $kept kept. Run with --yes to remove."
   exit 0
 fi
 
 git -C "$repo_root" worktree prune
-
 free_after=$(free_kb "$df_target")
 freed_mb=$(((free_after - free_before) / 1024))
 if [[ $removed -gt 0 || $quiet -eq 0 ]]; then
-  printf 'Removed %d worktrees, kept %d, %d failed. Free space on %s changed by %d MB.\n' \
-    "$removed" "$kept" "$failed" "$df_target" "$freed_mb"
+  printf 'Removed %d worktrees, kept %d, %d failed. Free space on %s changed by %d MB.\n' "$removed" "$kept" "$failed" "$df_target" "$freed_mb"
 fi
-
-if [[ $failed -gt 0 ]]; then
-  exit 1
-fi
+if [[ $failed -gt 0 ]]; then exit 1; fi
