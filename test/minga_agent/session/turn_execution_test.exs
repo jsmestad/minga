@@ -652,10 +652,16 @@ defmodule MingaAgent.Session.TurnExecutionTest do
     assert TurnExecution.phase(idle) == :idle
   end
 
-  test "completion rejects idle and finish rejects every non-completion phase" do
-    for mode <- @modes do
-      idle = state(mode, :idle)
-      assert {:error, :invalid_phase} = TurnExecution.begin_completion(idle)
+  test "only an admitted turn can enter completion and only completion can finish" do
+    for mode <- @modes, phase <- @phases do
+      source = state(mode, phase)
+
+      if phase in [:admitting | inactive_phases()] do
+        assert {:error, :invalid_phase} = TurnExecution.begin_completion(source)
+      else
+        assert {:ok, completing} = TurnExecution.begin_completion(source)
+        assert TurnExecution.phase(completing) == :completion
+      end
     end
 
     for mode <- @modes, phase <- @phases -- [:completion] do

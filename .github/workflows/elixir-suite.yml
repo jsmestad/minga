@@ -73,6 +73,14 @@ jobs:
       - name: Verify language server cleanup on quit and SIGKILL
         if: inputs.lane == 'isolated'
         run: python3 test/scripts/lsp_process_cleanup_test.py
+      - name: Install Elan for the Lean proofs
+        if: inputs.lane == 'isolated'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends elan
+      - name: Verify Lynx laws against the test build
+        if: inputs.lane == 'isolated'
+        run: elixir scripts/lynx/check.exs
 
       - name: Identify highlight benchmark build inputs
         if: inputs.lane == 'highlight'
