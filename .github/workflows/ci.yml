@@ -176,7 +176,7 @@ jobs:
           ]
 
           # A TLA+ model runs when its own directory, the runner or this workflow changes, or when any source file it describes changes. Each model lists those sources in specs/<protocol>/sources.txt (docs/agents/protocol-models.md).
-          TLA_ALWAYS = [".github/workflows/ci.yml", "scripts/tlc"]
+          TLA_ALWAYS = [".github/workflows/ci.yml", "scripts/tlc", "scripts/tla_results.py", "test/scripts/tla_results_test.py"]
 
           def tla_models():
               models = {}
@@ -896,6 +896,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      # The reuse check reads the run that recorded a result.
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -929,17 +931,62 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Check the affected models and their historical bugs
+      - name: Check result reuse
+        run: python3 -m unittest discover -s test/scripts -p tla_results_test.py
+
+      # A model that main's CI already proved on the same input is not checked again (docs/agents/protocol-models.md).
+      # Only main writes records, and a record is reused only after the GitHub API and git confirm what it claims.
+      # The nightly run ignores recorded results, checks every model, and records fresh ones.
+      - name: Restore recorded model results
+        if: ${{ github.event_name != 'schedule' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/minga/tla-results
+          key: tla-results-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tla-results-main-
+
+      - name: Choose the models to check
+        id: select
         env:
+          GH_TOKEN: ${{ github.token }}
           TLA_MODELS: ${{ needs.changes.outputs.tla_models }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "$TLA_MODELS" = all ]; then
-            scripts/tlc --all
-          else
-            # Word splitting is intended: the list is space-separated model names.
-            # shellcheck disable=SC2086
-            scripts/tlc --models $TLA_MODELS
+          results="$HOME/.cache/minga/tla-results"
+          if [ "$EVENT_NAME" = schedule ]; then
+            results=""
           fi
+          scripts/tla_results.py select --models "$TLA_MODELS" --results "$results" --github-output "$GITHUB_OUTPUT"
+
+      - name: Check the affected models and their historical bugs
+        id: check
+        if: ${{ steps.select.outputs.run != '' }}
+        # bash, not the default `bash -e`, so pipefail gives the loop scripts/tlc's exit status rather than tee's.
+        shell: bash
+        env:
+          TLA_MODELS: ${{ steps.select.outputs.run }}
+        run: |
+          # Each model runs on its own and the loop continues past a failure, so every failure is reported.
+          results="$HOME/.cache/minga/tla-results"
+          logs="$RUNNER_TEMP/tla-logs"
+          mkdir -p "$logs" "$results"
+          failed=0
+          for model in $TLA_MODELS; do
+            if scripts/tlc --models "$model" 2>&1 | tee "$logs/$model.log"; then
+              scripts/tla_results.py record --protocol "$model" --log "$logs/$model.log" --results "$results" || failed=1
+            else
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      # A record only counts once this job has succeeded, so a failed or cancelled run saves nothing.
+      - name: Save recorded model results
+        if: ${{ steps.check.outcome == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/minga/tla-results
+          key: tla-results-main-${{ github.run_id }}-${{ github.run_attempt }}
 
   ci-gate:
     name: CI gate

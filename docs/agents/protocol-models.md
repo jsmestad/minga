@@ -6,7 +6,7 @@ A model checks the design, not the code. That is why each model maps every one o
 
 ## When to update a model
 
-A pull request that changes one of these protocols updates its model in the same pull request. Each model lists the source files it describes in its `sources.txt`, and CI runs the model whenever one of them changes. A pull request that changes a listed file must leave the model true: either the change keeps the protocol as the model describes it, or the pull request updates the model too.
+A pull request that changes one of these protocols updates its model in the same pull request. Each model lists the source files it describes in its `sources.txt`, and CI selects the model whenever one of them changes. A model whose own files have not changed reuses main's existing proof (see below), so CI does not tell you the model is out of date; keeping it true is the author's job. A pull request that changes a listed file must leave the model true: either the change keeps the protocol as the model describes it, or the pull request updates the model too.
 
 | Protocol | Model | Contract |
 | --- | --- | --- |
@@ -33,6 +33,8 @@ scripts/tlc --models frame-protocol   # both, for the named models
 `TLC_WORKERS` sets the worker count (the default is one per core) and `TLC_JAVA_OPTS` passes JVM options.
 
 CI runs the "TLA+ models" job on Linux. It checks a model when anything in its `specs/<protocol>/` directory changes or when a file its `sources.txt` lists changes (`scripts/tlc --models <affected>`), and every model when `scripts/tlc` or the workflow changes and every night (`scripts/tlc --all`). The job also fails if a `sources.txt` pattern no longer matches any tracked file, so a rename cannot quietly stop a model from running. The job needs no macOS runner. Each must-pass config, the main `<Name>.cfg` and every `checks/*.cfg`, must finish in under 5 minutes on a Linux runner. If a change makes one too slow, split it into `checks/` slices that together cover the same runs, or say which part of the protocol drives the size, rather than cutting the bounds until it passes.
+
+A selected model is not checked again when main's CI has already proved it on the same input. TLC's result depends only on the model's tracked files under `specs/<protocol>/`, on `scripts/tlc` (which pins the TLA+ version and the jar's checksum), on `scripts/tla_results.py` and the `tla-models` job that run it, and on the Java major version, so `scripts/tla_results.py` hashes those into a fingerprint. When the job succeeds on `main` (a push or the nightly), it saves a record per model in the Actions cache: the fingerprint, the Java version, the commit, the run that proved it and every PASS line. A record is written only when the log has exactly one PASS line for each of the model's configs. Pull requests never write records. A later run reuses a record only after checking it: the GitHub API must show that the named run is a `ci.yml` push or nightly run of this repository for the named commit, that the commit is on `main`, and that the run's "TLA+ models" job succeeded, and the model's fingerprint at that commit, computed from git, must equal the fingerprint now. So a stale or forged cache entry can only claim something true. The job log names each reused model and links the run that proved it, and anything that fails a check means the model runs. The nightly run ignores recorded results and checks every model.
 
 ## The layout every model follows
 
