@@ -80,10 +80,10 @@ defmodule Minga.Mode.NormalMovementDispatchTest do
       {:normal, [], cancelled} = Mode.process(:normal, {27, 0}, prefixed)
 
       assert cancelled == Mode.initial_state()
+
       assert Mode.process(:normal, {?j, 0}, cancelled) ==
                {:normal, [:move_down], Mode.initial_state()}
     end
-
 
     test "gg consumes a count as a target line instead of repeating the prefix command" do
       {:normal, [], counted} = Mode.process(:normal, {?5, 0}, Mode.initial_state())
