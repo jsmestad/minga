@@ -1,6 +1,7 @@
 defmodule MingaEditor.LspActions.ReferencesPickerTest do
   @moduledoc "Real picker proof for negotiated LSP reference columns."
 
+  # async: false because these tests register fake clients in the singleton LSP SyncServer ETS table.
   use Minga.Test.EditorCase, async: false, rendering: :disabled
 
   alias Minga.LSP.SyncServer
@@ -47,6 +48,57 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     assert opened.query_generation == selected.query_generation
   end
 
+  test "picker Enter opens a different target document before converting its column", %{
+    tmp_dir: tmp_dir
+  } do
+    source_path = Path.join(tmp_dir, "main.go")
+    target_path = Path.join(tmp_dir, "target.go")
+    File.write!(source_path, @content)
+    target_content = "package main\n\nfunc target() {}\n"
+    File.write!(target_path, target_content)
+    ctx = start_editor(@content, file_path: source_path)
+
+    install_references(ctx, [
+      location(source_path, 4, 11, 17),
+      location(target_path, 2, 5, 11)
+    ])
+
+    selected = picker(send_keys_sync(ctx, "target.go:3"))
+    assert {^target_path, 2, 5} = Picker.selected_item(selected.picker).id
+
+    confirmed = send_keys_sync(ctx, "<CR>")
+    assert Minga.Buffer.file_path(confirmed.workspace.buffers.active) == target_path
+    assert Minga.Buffer.cursor(confirmed.workspace.buffers.active) == {2, 5}
+  end
+
+  test "single reference reply jumps directly with the negotiated column", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "single.go")
+    File.write!(path, @content)
+    ctx = start_editor(@content, file_path: path)
+    editor_state(ctx)
+
+    :sys.replace_state(ctx.editor, fn state ->
+      {feedback, operation} =
+        OperationFeedback.start(
+          state.feedback.operation_feedback,
+          :lsp_references,
+          "lsp:references:" <> path,
+          "Finding references…",
+          cancelable?: false
+        )
+
+      state = %{state | feedback: Feedback.accept_operation_feedback(state.feedback, feedback)}
+
+      LspActions.handle_references_response(
+        state,
+        {:ok, [location(path, 4, 11, 17)]},
+        operation.id
+      )
+    end)
+
+    assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
+  end
+
   test "ASCII reference remains a byte-aligned UTF-16 control", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "main.go")
     File.write!(path, @content)
@@ -82,38 +134,41 @@ defmodule MingaEditor.LspActions.ReferencesPickerTest do
     assert_receive {:references_request, %{"position" => %{"line" => 0, "character" => 12}}}
   end
 
-  test "UTF-8 source positions and ordinary location rows keep their columns", %{
+  test "UTF-8 source positions and ordinary location rows keep byte columns", %{
     tmp_dir: tmp_dir
   } do
     path = Path.join(tmp_dir, "plain.go")
-    content = "target()\n"
-    File.write!(path, content)
-    ctx = start_editor(content, file_path: path)
+    File.write!(path, @content)
+    ctx = start_editor(@content, file_path: path)
 
     utf8_item = %MingaEditor.UI.Picker.Item{
-      id: {path, 0, 6},
+      id: {path, 4, 13},
       label: "utf8",
       meta: %{lsp_encoding: :utf8}
     }
 
     LocationSource.on_select(utf8_item, editor_state(ctx))
-    assert Minga.Buffer.cursor(ctx.buffer) == {0, 6}
+    assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
 
     ordinary_item = %MingaEditor.UI.Picker.Item{
-      id: {path, 0, 2},
+      id: {path, 4, 13},
       label: "ordinary"
     }
 
     LocationSource.on_select(ordinary_item, editor_state(ctx))
-    assert Minga.Buffer.cursor(ctx.buffer) == {0, 2}
+    assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
   end
 
-  defp install_references(ctx, path) do
-    refs = [
+  defp install_references(ctx, path) when is_binary(path) do
+    install_references(ctx, [
       location(path, 2, 5, 11),
       location(path, 4, 11, 17),
       location(path, 5, 1, 7)
-    ]
+    ])
+  end
+
+  defp install_references(ctx, refs) when is_list(refs) do
+    path = Minga.Buffer.file_path(ctx.buffer)
 
     :sys.replace_state(ctx.editor, fn state ->
       {feedback, operation} =

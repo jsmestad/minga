@@ -1,8 +1,11 @@
 defmodule MingaEditor.LspActions.ReferencesLaws do
   @moduledoc "Kernel-checked laws for LSP reference location decoding."
 
+  # async: false because Lynx runs Lake in an external process for this law group.
   use ExUnit.Case, async: false
   use Lynx.Case
+
+  @moduletag timeout: 120_000
 
   alias Minga.LSP.Location
 

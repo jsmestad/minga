@@ -2310,7 +2310,12 @@ defmodule MingaEditor.LspActions do
         ) :: {state(), :ok | {:ok, tuple()} | {:error, atom()}}
   defp jump_to_location_result(state, uri, line, col, encoding) do
     target_path = SyncServer.uri_to_path(uri)
-    current_path = Buffer.file_path(state.workspace.buffers.active)
+
+    current_path =
+      case state.workspace.buffers.active do
+        nil -> nil
+        buffer -> Buffer.file_path(buffer)
+      end
 
     # Set jump mark before navigating
     state = MingaEditor.Editing.record_jump_here(state)
@@ -2327,7 +2332,10 @@ defmodule MingaEditor.LspActions do
       end
 
     move_result =
-      move_to_location(state.workspace.buffers.active, target_path, line, col, encoding)
+      case state.workspace.buffers.active do
+        nil -> {:error, :target_unavailable}
+        buffer -> move_to_location(buffer, target_path, line, col, encoding)
+      end
 
     state = %{
       state
