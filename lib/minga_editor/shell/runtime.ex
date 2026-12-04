@@ -154,6 +154,13 @@ defmodule MingaEditor.Shell.Runtime do
 
   def install_traditional_state(%__MODULE__{} = runtime, %TraditionalState{}), do: runtime
 
+  @doc "Drops a manual quickfix highlight when Traditional owns the active shell."
+  @spec clear_quickfix_selection(t()) :: t()
+  def clear_quickfix_selection(%__MODULE__{state: %TraditionalState{} = state} = runtime),
+    do: install_traditional_state(runtime, TraditionalState.clear_quickfix_selection(state))
+
+  def clear_quickfix_selection(%__MODULE__{} = runtime), do: runtime
+
   @doc "Retires a dead buffer from active and exact-identity stashed Traditional values."
   @spec retire_buffer(t(), pid()) :: t()
   def retire_buffer(%__MODULE__{} = runtime, buffer_pid) when is_pid(buffer_pid) do

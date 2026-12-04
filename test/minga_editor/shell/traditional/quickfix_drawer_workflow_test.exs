@@ -8,6 +8,7 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
   alias MingaEditor.QuickfixWorkflow
   alias MingaEditor.RenderPipeline.FrameIntent
   alias MingaEditor.RenderPipeline.TestHelpers
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
 
@@ -131,12 +132,23 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
   end
 
   test "editor quickfix steps clear a stale manual drawer highlight", ctx do
-    {:handled, moved_once} = DrawerInput.handle_key(ctx.shown, ?j, 0)
-    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
-    {:handled, entered} = DrawerInput.handle_key(manually_selected, 13, 0)
-    assert Buffer.cursor(entered.workspace.buffers.active) == {2, 0}
+    {:handled, entered} = DrawerInput.handle_key(ctx.shown, 13, 0)
+    assert Buffer.cursor(entered.workspace.buffers.active) == {1, 1}
 
-    stepped = QuickfixWorkflow.step(entered, :previous)
+    refocused = MingaEditor.Commands.Movement.execute(entered, :window_down)
+    {:handled, moved_once} = DrawerInput.handle_key(refocused, ?j, 0)
+    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
+
+    drawer = FrameIntent.from_editor_state(manually_selected).quickfix_drawer
+    assert drawer.current == 1
+    assert drawer.selected == 3
+
+    blurred = %{
+      manually_selected
+      | shell_runtime: Runtime.blur_drawer(manually_selected.shell_runtime)
+    }
+
+    stepped = QuickfixWorkflow.step(blurred, :next)
     assert Buffer.file_path(stepped.workspace.buffers.active) == ctx.second
     assert Buffer.cursor(stepped.workspace.buffers.active) == {1, 0}
 
@@ -180,6 +192,26 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert FrameIntent.from_editor_state(closed).quickfix_drawer.offer == 0
   end
 
+  test "successful direct visits clear a stale manual highlight", ctx do
+    clicked = QuickfixDrawerWorkflow.click(ctx.shown, ctx.list.id, {:visit, 0})
+    refocused = MingaEditor.Commands.Movement.execute(clicked, :window_down)
+    {:handled, moved_once} = DrawerInput.handle_key(refocused, ?j, 0)
+    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
+
+    clicked = QuickfixDrawerWorkflow.click(manually_selected, ctx.list.id, {:visit, 1})
+    assert Buffer.file_path(clicked.workspace.buffers.active) == ctx.second
+    clicked = QuickfixDrawerWorkflow.click(clicked, ctx.list.id, {:visit, 0})
+    assert Buffer.file_path(clicked.workspace.buffers.active) == ctx.first
+
+    drawer = FrameIntent.from_editor_state(clicked).quickfix_drawer
+    assert drawer.current == 1
+    assert drawer.selected == 1
+
+    refocused = MingaEditor.Commands.Movement.execute(clicked, :window_down)
+    {:handled, reopened} = DrawerInput.handle_key(refocused, 13, 0)
+    assert Buffer.cursor(reopened.workspace.buffers.active) == {1, 1}
+  end
+
   test "after Enter, C-w j returns the keyboard to the drawer, so q closes it", ctx do
     {:handled, jumped} = DrawerInput.handle_key(ctx.shown, 13, 0)
     refute QuickfixDrawerWorkflow.focused?(jumped)
@@ -202,6 +234,16 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
   end
 
   test "a step or visit that cannot reach its location keeps the keyboard in the drawer", ctx do
+    {:handled, moved_once} = DrawerInput.handle_key(ctx.shown, ?j, 0)
+    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
+    drawer = FrameIntent.from_editor_state(manually_selected).quickfix_drawer
+    assert drawer.current == nil
+    assert drawer.selected == 3
+
+    stale = QuickfixDrawerWorkflow.click(manually_selected, ctx.list.id, {:visit, 99})
+    assert stale == manually_selected
+    assert FrameIntent.from_editor_state(stale).quickfix_drawer.selected == 3
+
     File.rm!(ctx.second)
 
     clicked = QuickfixDrawerWorkflow.click(ctx.shown, ctx.list.id, {:visit, 1})
