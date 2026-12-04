@@ -142,8 +142,10 @@ defmodule MingaEditor.State do
   @spec clear_quickfix_selection(t()) :: t()
   def clear_quickfix_selection(
         %__MODULE__{shell_runtime: %ShellRuntime{state: %ShellState{} = shell} = runtime} = state
-      ),
-      do: %{state | shell_runtime: %{runtime | state: ShellState.clear_quickfix_selection(shell)}}
+      ) do
+    runtime = ShellRuntime.install_traditional_state(runtime, ShellState.clear_quickfix_selection(shell))
+    %{state | shell_runtime: runtime}
+  end
 
   def clear_quickfix_selection(%__MODULE__{} = state), do: state
 
