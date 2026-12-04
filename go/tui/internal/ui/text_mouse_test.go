@@ -5,11 +5,49 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/port"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
+
+func TestEditorTextHitAgreesWithZeroWidthPaint(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		want       uint32
+	}{
+		{name: "control", text: "Z界B", want: 2},
+		{name: "zero_width", text: "Z\u200b界B", want: 3},
+	} {
+		for _, left := range []int{0, 2} {
+			model := New(42, 11, nil)
+			window := textMouseWindow(1, 0, tc.text, 101)
+			window.ScrollLeftSet = true
+			window.ScrollLeft = uint16(left)
+			model.putWindow(window)
+			model.textPresentations[1] = 123
+
+			line := model.renderRow(window, window.Rows[0], 0, 8, false, 0)
+			canvas := lipgloss.NewCanvas(8, 1).Compose(lipgloss.NewLayer(line))
+			visibleCol := 3 - left
+			cell := canvas.CellAt(visibleCol, 0)
+			if cell == nil || cell.Content != "B" {
+				t.Fatalf("%s clip=%d col=%d: renderer cell %+v, want B", tc.name, left, visibleCol, cell)
+			}
+
+			_, packet, handled := model.handleEditorTextMouse(tea.MouseClickMsg(tea.Mouse{
+				Button: tea.MouseLeft, X: model.layout.body.X + visibleCol, Y: model.layout.body.Y,
+			}))
+			if !handled {
+				t.Fatal("click was not handled")
+			}
+			if got := binary.BigEndian.Uint32(packet[23:27]); got != tc.want {
+				t.Errorf("%s clip=%d col=%d: hit UTF-16 offset %d, want %d", tc.name, left, visibleCol, got, tc.want)
+			}
+		}
+	}
+}
 
 func TestEditorTextTargetUsesPresentedWrappedRowAndComposedUTF16(t *testing.T) {
 	model := New(30, 8, nil)
