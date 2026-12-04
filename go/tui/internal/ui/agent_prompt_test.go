@@ -654,6 +654,40 @@ func TestChatDoesNotRouteTranscriptWheelThroughHiddenSemanticCanvas(t *testing.T
 	}
 }
 
+func TestConversationSplitKeepsSourcePointerAndCursor(t *testing.T) {
+	model := New(80, 24, nil)
+	chat := protocol.AgentChat{Visible: true, Prompt: "draft", PromptVisibleRows: 1}
+	prompt := decodedPromptCommand(t, promptRows("draft"), 0, 0, 0, 0, protocol.Selection{})
+	model = commitPrompt(t, model, chat, prompt, 818)
+	body := model.layout.body
+	model.surfacePlacements = conversationPlacementCommand(model, uiRect{X: body.X + 40, Y: body.Y, Width: 40, Height: body.Height}).Chrome.Placements
+
+	source := textMouseWindow(7, 0, "source", 700)
+	source.CursorVisible = true
+	model.putWindow(source)
+	model.textPresentations[7] = 123
+	promptWindow := model.windows[protocol.AgentPromptWindowID]
+	promptWindow.CursorVisible = false
+	model.putWindow(promptWindow)
+
+	x, y := model.layout.body.X, model.layout.body.Y
+	if target, ok := model.editorTextTargetAt(x, y, 0); !ok || target.windowID != 7 || target.rowID != 700 {
+		t.Fatalf("source click did not resolve to its resident text: %+v, %t", target, ok)
+	}
+	if cursor := model.View().Cursor; cursor == nil || cursor.X != x || cursor.Y != y {
+		t.Fatalf("source cursor was hidden or misplaced: %+v", cursor)
+	}
+
+	model.queueAgentWheelScroll(tea.MouseWheelMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseWheelUp}), -3)
+	if got := model.transcript.pendingScroll; got != 0 {
+		t.Fatalf("wheel over source queued %d transcript rows", got)
+	}
+	model.queueAgentWheelScroll(tea.MouseWheelMsg(tea.Mouse{X: x + 40, Y: y, Button: tea.MouseWheelUp}), -3)
+	if got := model.transcript.pendingScroll; got != -3 {
+		t.Fatalf("wheel over conversation queued %d transcript rows, want -3", got)
+	}
+}
+
 func TestComposerControlConsumerOnlyActivatesVisibleLabel(t *testing.T) {
 	for _, width := range []uint16{1, 3, 4, 6, 12, 40, 60, 80, 120} {
 		for _, status := range []byte{0, 1, 2, 3, 4, 5} {

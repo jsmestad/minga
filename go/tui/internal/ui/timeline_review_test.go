@@ -218,7 +218,7 @@ func TestTimelineReviewFitsSmallBandsAndOneFile(t *testing.T) {
 
 // Decode the actual timeline and placement packets before sending them through Update's committed-frame path.
 // The placement is independent of file count.
-func timelineChromeCommands(t *testing.T, files []protocol.TimelineFile, rect generated.Rect) []protocol.Command {
+func timelineChromeCommands(t *testing.T, files []protocol.TimelineFile, rect generated.Rect, placements ...generated.SurfacePlacement) []protocol.Command {
 	t.Helper()
 	body := []byte{1, 0xFF, 0xFF, 0, byte(len(files))}
 	for _, file := range files {
@@ -232,11 +232,14 @@ func timelineChromeCommands(t *testing.T, files []protocol.TimelineFile, rect ge
 	body = binary.BigEndian.AppendUint32(body, 37)
 	timeline := binary.BigEndian.AppendUint16([]byte{generated.OPGuiEditTimeline}, uint16(len(body)))
 	timeline = append(timeline, body...)
-	placement := binary.BigEndian.AppendUint16(nil, 1)
-	for _, value := range []uint16{surfaceIDEditTimeline, rect.Row, rect.Col, rect.Width, rect.Height, 170} {
-		placement = binary.BigEndian.AppendUint16(placement, value)
+	placements = append(placements, generated.SurfacePlacement{SurfaceID: surfaceIDEditTimeline, Rect: rect, Z: 170, HitKind: 8})
+	placement := binary.BigEndian.AppendUint16(nil, uint16(len(placements)))
+	for _, p := range placements {
+		for _, value := range []uint16{p.SurfaceID, p.Rect.Row, p.Rect.Col, p.Rect.Width, p.Rect.Height, p.Z} {
+			placement = binary.BigEndian.AppendUint16(placement, value)
+		}
+		placement = append(placement, p.HitKind)
 	}
-	placement = append(placement, 8)
 	layout := binary.BigEndian.AppendUint16([]byte{generated.OPGuiSurfaceLayout, 1, 1}, uint16(len(placement)))
 	layout = append(layout, placement...)
 	commands := make([]protocol.Command, 0, 2)
@@ -268,14 +271,17 @@ func timelineMinibufferCommand(t *testing.T, visible bool) protocol.Command {
 }
 
 func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testing.T) {
-	for _, size := range [][2]uint16{{140, 40}, {60, 24}} {
+	for _, size := range []struct {
+		width, height uint16
+		sendLabel     string
+	}{{140, 40, "Send"}, {60, 24, "↑"}} {
 		for _, state := range []struct {
 			mode string
 			mini bool
 		}{{"chat", false}, {"chat", true}, {"review", false}, {"review", true}} {
 			mode := state.mode
-			t.Run(fmt.Sprintf("%dx%d/%s/minibuffer=%t", size[0], size[1], mode, state.mini), func(t *testing.T) {
-				width, height := size[0], size[1]
+			t.Run(fmt.Sprintf("%dx%d/%s/minibuffer=%t", size.width, size.height, mode, state.mini), func(t *testing.T) {
+				width, height := size.width, size.height
 				out := make(chan []byte, 128)
 				model := New(width, height, out)
 				chat := protocol.AgentChat{Visible: true, Prompt: "METADATA_NOT_DRAFT", PromptVisibleRows: 1, InputFocused: true}
@@ -286,6 +292,18 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 					footerRows++
 				}
 				rect := generated.Rect{Row: uint16(model.layout.grid.Height) - footerRows - 3, Width: width, Height: 3}
+				pane := protocol.Rect{Width: width, Height: rect.Row}
+				paneText := "Review body retained"
+				var placements []generated.SurfacePlacement
+				if mode == "chat" {
+					pane.Width = (width - 1) / 2
+					paneText = "Source stays beside chat"
+					col := pane.Width + 1
+					placements = []generated.SurfacePlacement{{
+						SurfaceID: surfaceIDConversation,
+						Rect:      generated.Rect{Col: col, Width: width - col, Height: rect.Row},
+					}}
+				}
 				mini := timelineMinibufferCommand(t, state.mini)
 				files := make([]protocol.TimelineFile, 100)
 				for index := range files {
@@ -295,26 +313,22 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 				commit := func(offered []protocol.TimelineFile) {
 					t.Helper()
 					seq := model.lastCommittedSeq + 1
-					commands := []protocol.Command{beginFrame(seq, model.lastCommittedSeq)}
-					commands = append(commands, timelineChromeCommands(t, offered, rect)...)
+					commands := append([]protocol.Command{beginFrame(seq, model.lastCommittedSeq)}, timelineChromeCommands(t, offered, rect, placements...)...)
 					commands = append(commands, mini)
 					if mode == "review" {
 						chat.Visible = false
 						commands = append(commands, reviewStatusCommand(t, &review),
 							protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiAgentChat, AgentChat: chat}},
-							protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
-								ID: 7, Rows: []protocol.WindowRow{{ID: 700, Text: "Review body retained"}},
-								GeometrySet: true, Geometry: protocol.PaneGeometry{
-									ContentRect: protocol.Rect{Width: width, Height: rect.Row},
-									TextRect:    protocol.Rect{Width: width, Height: rect.Row},
-								},
-							}},
-							protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 700}},
 						)
 					} else {
-						commands = append(commands, reviewStatusCommand(t, nil))
+						commands = append(commands, reviewStatusCommand(t, nil), focusOwnerCommand(0, 2))
 					}
 					commands = append(commands,
+						protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
+							ID: 7, Rows: []protocol.WindowRow{{ID: 700, Text: paneText}},
+							GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: pane, TextRect: pane},
+						}},
+						protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 700}},
 						protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 800}},
 						protocol.Command{Kind: protocol.CommandCommitFrame, FrameSeq: seq},
 					)
@@ -398,6 +412,9 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 						assertText(0, band.Y+2, "[Review]")
 					}
 					if mode == "chat" {
+						if !strings.Contains(lines[model.layout.body.Y], paneText) {
+							t.Fatal("timeline clipped the source pane beside the composer")
+						}
 						p, ok := model.agentPromptPlacement()
 						if !ok {
 							t.Fatal("committed composer disappeared")
@@ -409,8 +426,8 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 						}
 						x, y := model.layout.body.X+p.col, model.layout.body.Y+p.row
 						assertText(x, y, "draft stays")
-						assertText(x-p.prefix, model.layout.body.Y+p.controlsRow, "Send")
-						assertText(x-p.prefix-1, band.Y-1, "╰")
+						assertText(x-p.prefix, model.layout.body.Y+p.controlsRow, size.sendLabel)
+						assertText(model.layout.grid.X+int(placements[0].Rect.Col)+1, band.Y-1, "╰")
 						if view.Cursor == nil || view.Cursor.X != x+2 || view.Cursor.Y != y {
 							t.Fatalf("prompt caret lost the shared physical transform: %+v", view.Cursor)
 						}
