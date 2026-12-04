@@ -1104,11 +1104,11 @@ defmodule MingaAgent.Session.TurnExecution do
 
   @doc "Moves an admitted turn into completion."
   @spec begin_completion(t()) :: {:ok, t()} | {:error, :invalid_phase}
-  def begin_completion(%__MODULE__{phase: inactive}) when inactive in [:idle, :stopped],
-    do: {:error, :invalid_phase}
+  def begin_completion(%__MODULE__{phase: {:active, activity, _, _}} = execution)
+      when activity != :admitting,
+      do: {:ok, activate(execution, :completion)}
 
-  def begin_completion(%__MODULE__{} = execution),
-    do: {:ok, activate(execution, :completion)}
+  def begin_completion(%__MODULE__{}), do: {:error, :invalid_phase}
 
   @doc "Finishes completion, clearing turn trust before admitting queued work."
   @spec finish_completion(t()) ::
