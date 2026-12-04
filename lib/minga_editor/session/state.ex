@@ -139,7 +139,14 @@ defmodule MingaEditor.Session.State do
     %{workspace | windows: Windows.replace_window(windows, id, window)}
   end
 
-  @doc "Records one source-validated renderer observation through its value owners."
+  @doc """
+  Records a renderer observation from an already accepted receipt.
+
+  Buffer versions can move backward when undo restores earlier content, so
+  receipt ordering—not the buffer version—determines whether this observation
+  is fresh. The monotonic change sequence also fences receipts rendered before
+  an edit that has not submitted a new render intent yet.
+  """
   @spec observe_window(t(), Window.id(), WindowObservation.t()) :: t()
   def observe_window(
         %__MODULE__{windows: windows} = workspace,
@@ -147,20 +154,56 @@ defmodule MingaEditor.Session.State do
         %WindowObservation{
           buffer: buffer,
           viewport: %Viewport{} = viewport,
-          buffer_version: version
+          buffer_version: version,
+          buffer_sequence: sequence
         }
       )
-      when is_pid(buffer) and is_integer(version) and version >= 0 do
+      when is_pid(buffer) and is_integer(version) and version >= 0 and
+             is_integer(sequence) and sequence >= 0 do
     case Windows.fetch(windows, id) do
       {:ok,
-       %Window{content: {:buffer, ^buffer}, render_cache: %{buffer_version: current}} = window}
-      when current <= version ->
-        replace_window(workspace, id, Window.observe_render(window, viewport, version))
+       %Window{
+         content: {:buffer, ^buffer},
+         render_cache: %{buffer_sequence: current_sequence}
+       } = window}
+      when current_sequence <= sequence ->
+        if Process.alive?(buffer) do
+          replace_window(
+            workspace,
+            id,
+            Window.observe_render(window, viewport, version, sequence)
+          )
+        else
+          workspace
+        end
 
-      _stale_or_missing ->
+      _missing_or_stale_or_other_buffer ->
         workspace
     end
   end
+
+  @doc "Advances shown-buffer sequence from the editor's buffer-change event."
+  @spec observe_buffer_change(t(), pid(), non_neg_integer()) :: t()
+  def observe_buffer_change(%__MODULE__{windows: windows} = workspace, buffer, sequence) do
+    windows =
+      Enum.reduce(windows.map, windows, fn {id, window}, acc ->
+        case window.content do
+          {:buffer, ^buffer} ->
+            %{acc | map: Map.update!(acc.map, id, &Window.observe_buffer_change(&1, sequence))}
+
+          _other_content ->
+            acc
+        end
+      end)
+
+    %{workspace | windows: windows}
+  end
+  @doc "Classifies a renderer observation against the authoritative buffer sequence."
+  @spec observation_sequence_classification(non_neg_integer(), non_neg_integer()) ::
+          :fresh | :stale
+  def observation_sequence_classification(current, observed) when observed >= current, do: :fresh
+  def observation_sequence_classification(_current, _observed), do: :stale
+
 
   @doc "Replaces every window showing a buffer with concrete values."
   @spec replace_buffer_windows(t(), pid(), %{Window.id() => Window.t()}) :: t()

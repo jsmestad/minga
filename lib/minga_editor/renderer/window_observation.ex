@@ -1,15 +1,16 @@
 defmodule MingaEditor.Renderer.WindowObservation do
-  @moduledoc "Bounded renderer-to-editor viewport and buffer-version observation."
+  @moduledoc "Bounded renderer-to-editor viewport and buffer revision observation."
 
   alias MingaEditor.Renderer.RenderWindow
   alias MingaEditor.Viewport
 
-  @enforce_keys [:buffer, :buffer_version, :viewport]
+  @enforce_keys [:buffer, :buffer_version, :buffer_sequence, :viewport]
   defstruct @enforce_keys
 
   @type t :: %__MODULE__{
           buffer: pid(),
           buffer_version: non_neg_integer(),
+          buffer_sequence: non_neg_integer(),
           viewport: Viewport.t()
         }
 
@@ -24,6 +25,7 @@ defmodule MingaEditor.Renderer.WindowObservation do
     %__MODULE__{
       buffer: buffer,
       buffer_version: max(cache.last_buf_version, 0),
+      buffer_sequence: max(cache.applied_change_sequence, 0),
       viewport: viewport
     }
   end

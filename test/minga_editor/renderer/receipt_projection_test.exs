@@ -17,12 +17,13 @@ defmodule MingaEditor.Renderer.ReceiptProjectionTest do
   alias MingaEditor.WindowTree
 
   test "projects one accepted receipt across workspace, shell, and render owners" do
+    {:ok, buffer} = Minga.Buffer.Process.start_link(content: "buffer")
     old_viewport = Viewport.new(40, 12)
     observed_viewport = Viewport.new(90, 30)
-    window = Window.new(1, self(), old_viewport.rows, old_viewport.cols)
+    window = Window.new(1, buffer, old_viewport.rows, old_viewport.cols)
 
     workspace = %SessionState{
-      buffers: %Buffers{active: self(), list: [self()]},
+      buffers: %Buffers{active: buffer, list: [buffer]},
       windows: %Windows{
         tree: WindowTree.new(1),
         map: %{1 => window},
@@ -46,8 +47,9 @@ defmodule MingaEditor.Renderer.ReceiptProjectionTest do
       render_sent_at: 0,
       window_observations: %{
         1 => %WindowObservation{
-          buffer: self(),
+          buffer: buffer,
           buffer_version: 11,
+          buffer_sequence: 0,
           viewport: observed_viewport
         }
       }

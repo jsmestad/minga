@@ -8,15 +8,30 @@ defmodule MingaEditor.Window.RenderCache do
   `MingaEditor.Renderer.State` and `MingaEditor.Renderer.WindowCache` instead.
   """
 
-  @enforce_keys [:viewport_top, :viewport_left, :cursor_line, :cursor_col, :buffer_version]
-  defstruct [:viewport_top, :viewport_left, :cursor_line, :cursor_col, :buffer_version]
+  @enforce_keys [
+    :viewport_top,
+    :viewport_left,
+    :cursor_line,
+    :cursor_col,
+    :buffer_version,
+    :buffer_sequence
+  ]
+  defstruct [
+    :viewport_top,
+    :viewport_left,
+    :cursor_line,
+    :cursor_col,
+    :buffer_version,
+    :buffer_sequence
+  ]
 
   @type t :: %__MODULE__{
           viewport_top: non_neg_integer(),
           viewport_left: non_neg_integer(),
           cursor_line: non_neg_integer(),
           cursor_col: non_neg_integer(),
-          buffer_version: non_neg_integer()
+          buffer_version: non_neg_integer(),
+          buffer_sequence: non_neg_integer()
         }
 
   @doc "Captures bounded editor input metadata for a render intent."
@@ -25,15 +40,17 @@ defmodule MingaEditor.Window.RenderCache do
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
+          non_neg_integer(),
           non_neg_integer()
         ) :: t()
-  def new(viewport_top, viewport_left, cursor_line, cursor_col, buffer_version) do
+  def new(viewport_top, viewport_left, cursor_line, cursor_col, buffer_version, buffer_sequence \\ 0) do
     %__MODULE__{
       viewport_top: viewport_top,
       viewport_left: viewport_left,
       cursor_line: cursor_line,
       cursor_col: cursor_col,
-      buffer_version: buffer_version
+      buffer_version: buffer_version,
+      buffer_sequence: buffer_sequence
     }
   end
 end

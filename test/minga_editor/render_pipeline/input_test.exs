@@ -347,6 +347,132 @@ defmodule MingaEditor.RenderPipeline.InputTest do
       assert observed.render_cache.viewport_top == 12
     end
 
+    test "fresh receipt can restore a viewport with an earlier content version", %{
+      state: state
+    } do
+      id = state.workspace.windows.active
+      window = Map.fetch!(state.workspace.windows.map, id)
+      buffer = state.workspace.buffers.active
+      cached_window = MingaEditor.Window.observe_render(window, window.viewport, 1)
+      windows = MingaEditor.State.Windows.set_map(state.workspace.windows, %{id => cached_window})
+      state = %{state | workspace: %{state.workspace | windows: windows}}
+      input = Input.from_editor_state(state)
+      viewport = MingaEditor.Viewport.put_top(window.viewport, 12)
+
+      observation = %MingaEditor.Renderer.WindowObservation{
+        buffer: buffer,
+        buffer_version: 0,
+        buffer_sequence: 0,
+        viewport: viewport
+      }
+
+      fresh = receipt(input, 20, false, window_observations: %{id => observation})
+      result = integrate_receipt(state, fresh)
+      observed = Map.fetch!(result.workspace.windows.map, id)
+
+      assert observed.viewport.top == 12
+      assert observed.render_cache.viewport_top == 12
+      assert observed.render_cache.buffer_version == 0
+
+      obsolete_viewport = MingaEditor.Viewport.put_top(window.viewport, 3)
+      obsolete_observation = %{observation | viewport: obsolete_viewport, buffer_version: 2}
+      obsolete = receipt(input, 19, false, window_observations: %{id => obsolete_observation})
+      result = integrate_receipt(result, obsolete)
+
+      assert Map.fetch!(result.workspace.windows.map, id).viewport.top == 12
+      assert result.render.render_correlation.last_receipt_seq == 20
+    end
+
+    test "receipt from before an external edit cannot regress during pending render", %{
+      state: state
+    } do
+      id = state.workspace.windows.active
+      window = Map.fetch!(state.workspace.windows.map, id)
+      buffer = state.workspace.buffers.active
+      cached_window = MingaEditor.Window.observe_render(window, window.viewport, 0)
+      windows = MingaEditor.State.Windows.set_map(state.workspace.windows, %{id => cached_window})
+      state = %{state | workspace: %{state.workspace | windows: windows}}
+      input = Input.from_editor_state(state)
+
+      :ok = Minga.Buffer.insert_text(buffer, "!")
+      assert Minga.Buffer.version(buffer) == 1
+      state = %{
+        state
+        | workspace:
+            MingaEditor.Session.State.observe_buffer_change(
+              state.workspace,
+              buffer,
+              1
+            )
+      }
+
+      observation = %MingaEditor.Renderer.WindowObservation{
+        buffer: buffer,
+        buffer_version: 0,
+        buffer_sequence: 0,
+        viewport: MingaEditor.Viewport.put_top(window.viewport, 12)
+      }
+
+      old_receipt = receipt(input, 20, false, window_observations: %{id => observation})
+      result = integrate_receipt(state, old_receipt)
+
+      observed = Map.fetch!(result.workspace.windows.map, id)
+      assert observed.viewport.top == window.viewport.top
+      assert observed.render_cache.buffer_version == 0
+      assert observed.render_cache.buffer_sequence == 1
+    end
+
+    test "receipt for a dead buffer is rejected without killing the editor", %{state: state} do
+      Process.flag(:trap_exit, true)
+      buffer = state.workspace.buffers.active
+      id = state.workspace.windows.active
+      window = Map.fetch!(state.workspace.windows.map, id)
+      input = Input.from_editor_state(state)
+
+      Process.exit(buffer, :kill)
+      assert_receive {:EXIT, ^buffer, :killed}
+
+      observation = %MingaEditor.Renderer.WindowObservation{
+        buffer: buffer,
+        buffer_version: 0,
+        buffer_sequence: 0,
+        viewport: MingaEditor.Viewport.put_top(window.viewport, 12)
+      }
+
+      result =
+        integrate_receipt(
+          state,
+          receipt(input, 20, false, window_observations: %{id => observation})
+        )
+
+      observed = Map.fetch!(result.workspace.windows.map, id)
+      assert observed.viewport == window.viewport
+    end
+    test "receipt for a suspended buffer does not block projection", %{state: state} do
+      buffer = state.workspace.buffers.active
+      id = state.workspace.windows.active
+      window = Map.fetch!(state.workspace.windows.map, id)
+      input = Input.from_editor_state(state)
+      :ok = :sys.suspend(buffer)
+
+      observation = %MingaEditor.Renderer.WindowObservation{
+        buffer: buffer,
+        buffer_version: 0,
+        buffer_sequence: 0,
+        viewport: MingaEditor.Viewport.put_top(window.viewport, 12)
+      }
+
+      result =
+        integrate_receipt(
+          state,
+          receipt(input, 20, false, window_observations: %{id => observation})
+        )
+
+      :ok = :sys.resume(buffer)
+      assert Map.fetch!(result.workspace.windows.map, id).viewport.top == 12
+    end
+
+
     test "stale receipt cannot overwrite newer editor-owned transitions", %{state: state} do
       input = Input.from_editor_state(state)
       newer_layout = MingaEditor.Layout.compute(state)
@@ -361,6 +487,49 @@ defmodule MingaEditor.RenderPipeline.InputTest do
 
       assert result.render.layout == newer_layout
       assert result.render.render_correlation.last_receipt_seq == 20
+    end
+
+    test "newer frame sequence cannot resurrect content before an edit intent", %{
+      state: state
+    } do
+      input = Input.from_editor_state(state)
+      id = state.workspace.windows.active
+      window = Map.fetch!(state.workspace.windows.map, id)
+      observation = %MingaEditor.Renderer.WindowObservation{
+        buffer: state.workspace.buffers.active,
+        buffer_version: 0,
+        buffer_sequence: 0,
+        viewport: MingaEditor.Viewport.put_top(window.viewport, 12)
+      }
+
+      {correlation, old_revision} =
+        MingaEditor.State.RenderCorrelation.submit(state.render.render_correlation)
+
+      state = %{
+        state
+        | render: MingaEditor.State.Render.accept_correlation(state.render, correlation)
+      }
+
+      stale =
+        receipt(input, 20, false,
+          intent_revision: old_revision,
+          window_observations: %{id => observation}
+        )
+
+      :ok = Minga.Buffer.insert_text(state.workspace.buffers.active, "!")
+      assert Minga.Buffer.version(state.workspace.buffers.active) == 1
+
+      {correlation, new_revision} =
+        MingaEditor.State.RenderCorrelation.submit(state.render.render_correlation)
+
+      changed = %{
+        state
+        | render: MingaEditor.State.Render.accept_correlation(state.render, correlation)
+      }
+
+      assert new_revision == old_revision + 1
+      assert EditorState.integrate_renderer_receipt(changed, stale) ==
+               {changed, {:stale, :superseded_intent}}
     end
 
     test "pending acknowledgement is stale after a newer resize/focus/shell intent", %{
