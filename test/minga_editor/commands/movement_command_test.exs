@@ -526,6 +526,31 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       decs
     end
 
+    test "wrapped screen motion skips a below-line decoration row and clamps at eof" do
+      buf =
+        ["ABOVE_A", "BELOW_B", "TAIL_C", "FOUR_D", "FIVE_E", "SIX_F", "SEVEN_G"]
+        |> Enum.join("\n")
+        |> start_buffer()
+        |> decorate(&add_virtual_line(&1, 0, :below))
+
+      BufferProcess.set_option(buf, :wrap, true)
+      BufferProcess.set_option(buf, :line_numbers, :none)
+      BufferProcess.set_option(buf, :scroll_margin, 0)
+      state = build_state(buf, rows: 8, cols: 32)
+      window = SessionState.active_window_struct(state.workspace)
+      viewport = Viewport.put_top_mixed(window.viewport, 0, {:below, 0}, 1)
+      windows = Windows.set_viewport(state.workspace.windows, window.id, viewport)
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+      Movement.execute(state, {:move_to_screen, :top})
+      assert BufferProcess.cursor(buf) == {1, 0}
+
+      BufferProcess.replace_content(buf, "ONLY_EOF")
+      BufferProcess.move_to(buf, {0, 0})
+      Movement.execute(state, {:move_to_screen, :top})
+      assert BufferProcess.cursor(buf) == {0, 0}
+    end
+
     test "in a wrapped buffer ⌃d and ⌃u move the view and the cursor there and back" do
       buf = start_buffer(lines(0..99))
       state = buf |> build_state(rows: 10) |> put_top(20)

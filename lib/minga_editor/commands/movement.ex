@@ -16,7 +16,15 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Parser.Manager, as: ParserManager
   alias Minga.Parser.StructuralNavResult
 
+  alias Minga.Core.Decorations
+
   alias MingaEditor.Agent.SubagentPeekWorkflow
+  alias MingaEditor.BufferDecorations
+  alias MingaEditor.Renderer.MixedLayout
+  alias MingaEditor.Renderer.SearchHighlight
+  alias Minga.Core.PositionEncoding
+  alias MingaEditor.RenderModel.Window.SourceOffsetMap
+
   alias MingaEditor.DisplayMap
   alias MingaEditor.Renderer.Gutter
   alias MingaEditor.Commands.Agent, as: AgentCommands
@@ -422,28 +430,33 @@ defmodule MingaEditor.Commands.Movement do
         %{workspace: %{buffers: %{active: buf}}} = state,
         {:move_to_screen, position}
       ) do
-    # Reads the active window's own viewport (#2661), not the stale
-    # session-level fallback: that field only tracks terminal-size changes
-    # (set on :ready/:resize) and never the window's scrolled position, so H/M/L
-    # previously resolved against whatever line was on screen right after the
-    # last resize instead of the screen the user is actually looking at.
-    vp = active_viewport(state)
-    {first_line, _last_line} = Viewport.visible_range(vp)
-    visible_rows = Viewport.content_rows(vp)
-    folds = viewport_folds(state)
-    last = max(FoldMap.visible_line_count(folds, Buffer.line_count(buf)) - 1, 0)
+    if wrap_enabled?(buf) and
+         (mixed_layout_required?(state, buf) or wrapped_viewport?(state, buf)) do
+      wrapped_screen_motion(state, buf, position)
+    else
+      # Reads the active window's own viewport (#2661), not the stale
+      # session-level fallback: that field only tracks terminal-size changes
+      # (set on :ready/:resize) and never the window's scrolled position, so H/M/L
+      # previously resolved against whatever line was on screen right after the
+      # last resize instead of the screen the user is actually looking at.
+      vp = active_viewport(state)
+      {first_line, _last_line} = Viewport.visible_range(vp)
+      visible_rows = Viewport.content_rows(vp)
+      folds = viewport_folds(state)
+      last = max(FoldMap.visible_line_count(folds, Buffer.line_count(buf)) - 1, 0)
 
-    target =
-      case position do
-        :top -> first_line
-        :middle -> min(first_line + div(visible_rows, 2), last)
-        :bottom -> min(first_line + visible_rows - 1, last)
-      end
+      target =
+        case position do
+          :top -> first_line
+          :middle -> min(first_line + div(visible_rows, 2), last)
+          :bottom -> min(first_line + visible_rows - 1, last)
+        end
 
-    target_line = FoldMap.visible_to_buffer(folds, target)
+      target_line = FoldMap.visible_to_buffer(folds, target)
 
-    Buffer.move_to(buf, {target_line, 0})
-    reset_desired_col(state)
+      Buffer.move_to(buf, {target_line, 0})
+      reset_desired_col(state)
+    end
   end
 
   # ── Page scrolling ────────────────────────────────────────────────────────
@@ -605,6 +618,262 @@ defmodule MingaEditor.Commands.Movement do
 
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Press key to describe:")
   end
+
+  @spec wrapped_screen_motion(state(), pid(), :top | :middle | :bottom) :: state()
+  defp wrapped_screen_motion(state, buf, position) do
+    vp = active_viewport(state)
+    visible_rows = Viewport.content_rows(vp)
+    margin = min(scroll_margin(buf), div(visible_rows - 1, 2))
+    row = wrapped_motion_row(position, visible_rows, margin)
+
+    if mixed_layout_required?(state, buf) do
+      case mixed_wrapped_position_at_row(state, buf, vp, row) do
+        nil -> :ok
+        {version, target} -> Buffer.move_to_if_version(buf, version, target)
+      end
+    else
+      content_w = content_width(state)
+      opts = wrap_opts(buf, width_oracle(state))
+
+      Buffer.apply_motion(buf, fn doc, _cursor ->
+        wrapped_position_at_row(doc, vp, row, content_w, opts)
+      end)
+    end
+
+    reset_desired_col(state)
+  end
+
+  @spec mixed_layout_required?(state(), pid()) :: boolean()
+  defp mixed_layout_required?(state, buf) do
+    case MingaEditor.Session.State.active_window_struct(state.workspace) do
+      %Window{fold_map: fold_map} ->
+        try do
+          snapshot = Buffer.render_snapshot(buf, 0, 0)
+          decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+
+          DisplayMap.required?(fold_map, decorations) or
+            Enum.any?(decorations.virtual_texts, &(&1.placement == :inline)) or
+            decorations.conceal_ranges != []
+        catch
+          :exit, _ -> false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  @spec wrapped_viewport?(state(), pid()) :: boolean()
+  defp wrapped_viewport?(state, buf) do
+    viewport = active_viewport(state)
+    opts = wrap_opts(buf, width_oracle(state))
+
+    viewport.visual_row_offset > 0 or
+      Buffer.render_snapshot(buf, viewport.top, Viewport.content_rows(viewport) + 1).lines
+      |> Enum.any?(fn line -> WrapMap.count_rows(line, content_width(state), opts) > 1 end)
+  catch
+    :exit, _ -> false
+  end
+
+  @spec mixed_wrapped_position_at_row(state(), pid(), Viewport.t(), non_neg_integer()) ::
+          {non_neg_integer(), Buffer.position()} | nil
+  defp mixed_wrapped_position_at_row(state, buf, viewport, target_row) do
+    case MingaEditor.Session.State.active_window_struct(state.workspace) do
+      %Window{fold_map: fold_map} = window ->
+        snapshot = Buffer.render_snapshot(buf, 0, 0)
+        decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+        cursor = Buffer.cursor(buf)
+        active? = window.id == state.workspace.windows.active
+        preview = if active? and SearchHighlight.substitute_preview?(state), do: state
+        geometry = {content_width(state), width_oracle(state), cursor}
+
+        case MixedLayout.page(
+               buf,
+               snapshot,
+               {fold_map, decorations},
+               viewport,
+               geometry,
+               0,
+               preview
+             ) do
+          {:ok, display_map, _viewport, _bottom?, _matches} ->
+            entry = target_entry(display_map.entries, target_row)
+
+            target =
+              mixed_entry_position(
+                display_map,
+                entry,
+                decorations,
+                Buffer.get_option(buf, :tab_width),
+                elem(cursor, 0)
+              )
+
+            versioned_target(snapshot.version, target)
+
+          :stale ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  catch
+    :exit, _ -> nil
+  end
+
+  @spec versioned_target(non_neg_integer(), Buffer.position() | nil) ::
+          {non_neg_integer(), Buffer.position()} | nil
+  defp versioned_target(_version, nil), do: nil
+  defp versioned_target(version, target), do: {version, target}
+
+  @spec target_entry([DisplayMap.entry()], non_neg_integer()) :: DisplayMap.entry() | nil
+  defp target_entry(entries, row), do: target_entry(entries, row, nil)
+
+  defp target_entry([], _row, fallback), do: fallback
+
+  defp target_entry([entry | rest], 0, fallback) do
+    if source_entry?(entry), do: entry, else: first_source_entry(rest) || fallback
+  end
+
+  defp target_entry([entry | rest], row, fallback) do
+    fallback = if source_entry?(entry), do: entry, else: fallback
+    target_entry(rest, row - 1, fallback)
+  end
+
+  defp first_source_entry([]), do: nil
+
+  defp first_source_entry([entry | rest]),
+    do: if(source_entry?(entry), do: entry, else: first_source_entry(rest))
+
+  defp source_entry?({_line, {:virtual_line, _}}), do: false
+  defp source_entry?({_line, {:block, _, _}}), do: false
+  defp source_entry?(_entry), do: true
+
+  @spec mixed_entry_position(
+          DisplayMap.t(),
+          DisplayMap.entry() | nil,
+          Minga.Core.Decorations.t(),
+          pos_integer(),
+          non_neg_integer()
+        ) :: Buffer.position() | nil
+  defp mixed_entry_position(_display_map, nil, _decorations, _tab_width, _cursor_line), do: nil
+
+  defp mixed_entry_position(
+         display_map,
+         {line, {:wrapped, segment}},
+         decorations,
+         tab_width,
+         cursor_line
+       ) do
+    {source, _offset, composed, _rows, _count} = DisplayMap.source(display_map, line)
+    [row] = DisplayMap.segments(DisplayMap.source(display_map, line), segment, 1)
+
+    decorations =
+      if line == cursor_line, do: Decorations.without_conceals(decorations), else: decorations
+
+    source_map = SourceOffsetMap.new(source, composed, decorations, line, tab_width: tab_width)
+
+    composed_utf16 =
+      PositionEncoding.to_lsp({line, row.byte_offset}, composed, :utf16)["character"]
+
+    {line, SourceOffsetMap.composed_utf16_to_source_byte(source_map, composed_utf16, :start)}
+  end
+
+  defp mixed_entry_position(_display_map, {line, _type}, _decorations, _tab_width, _cursor_line),
+    do: {line, 0}
+
+  @spec wrapped_motion_row(
+          :top | :middle | :bottom,
+          pos_integer(),
+          non_neg_integer()
+        ) :: non_neg_integer()
+  defp wrapped_motion_row(:top, _visible_rows, margin), do: margin
+  defp wrapped_motion_row(:middle, visible_rows, _margin), do: div(visible_rows, 2)
+
+  defp wrapped_motion_row(:bottom, visible_rows, margin),
+    do: max(visible_rows - margin - 1, 0)
+
+  @spec wrapped_position_at_row(
+          Document.t(),
+          Viewport.t(),
+          non_neg_integer(),
+          pos_integer(),
+          keyword()
+        ) :: Buffer.position()
+  defp wrapped_position_at_row(doc, vp, target_row, content_w, opts) do
+    line_count = Document.line_count(doc)
+    top = min(vp.top, max(line_count - 1, 0))
+    skip = vp.visual_row_offset
+
+    case wrapped_position_at_row(doc, top, skip, target_row, content_w, opts, line_count) do
+      {:ok, position} -> position
+      :eof -> wrapped_last_position(doc, content_w, opts, line_count)
+    end
+  end
+
+  @spec wrapped_last_position(Document.t(), pos_integer(), keyword(), pos_integer()) ::
+          Buffer.position()
+
+  defp wrapped_last_position(doc, content_w, opts, line_count) do
+    line = line_count - 1
+    [entry] = WrapMap.compute([Document.line_at(doc, line)], content_w, opts)
+    {line, last_wrap_offset(entry)}
+  end
+
+  defp last_wrap_offset([row]), do: row.byte_offset
+  defp last_wrap_offset([_row | rest]), do: last_wrap_offset(rest)
+
+  @spec wrapped_position_at_row(
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          pos_integer(),
+          keyword(),
+          pos_integer()
+        ) :: {:ok, Buffer.position()} | :eof
+  defp wrapped_position_at_row(_doc, _line, _skip, target_row, _content_w, _opts, _line_count)
+       when target_row < 0,
+       do: :eof
+
+  defp wrapped_position_at_row(doc, line, skip, target_row, content_w, opts, line_count)
+       when line < line_count do
+    entry = Document.line_at(doc, line) |> then(&WrapMap.compute([&1], content_w, opts)) |> hd()
+    count = length(entry)
+
+    cond do
+      skip >= count ->
+        wrapped_position_at_row(
+          doc,
+          line + 1,
+          skip - count,
+          target_row,
+          content_w,
+          opts,
+          line_count
+        )
+
+      target_row == 0 ->
+        {:ok, {line, Enum.at(entry, skip).byte_offset}}
+
+      target_row < count - skip ->
+        {:ok, {line, Enum.at(entry, skip + target_row).byte_offset}}
+
+      true ->
+        wrapped_position_at_row(
+          doc,
+          line + 1,
+          0,
+          target_row - (count - skip),
+          content_w,
+          opts,
+          line_count
+        )
+    end
+  end
+
+  defp wrapped_position_at_row(_doc, _line, _skip, _target_row, _content_w, _opts, _line_count),
+    do: :eof
 
   @spec split_window(state(), WindowTree.direction()) :: state()
   defp split_window(%{workspace: %{windows: %{tree: nil}}} = state, _direction), do: state
