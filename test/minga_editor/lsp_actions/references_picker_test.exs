@@ -1,0 +1,163 @@
+defmodule MingaEditor.LspActions.ReferencesPickerTest do
+  @moduledoc "Real picker proof for negotiated LSP reference columns."
+
+  use Minga.Test.EditorCase, async: false, rendering: :disabled
+
+  alias Minga.LSP.SyncServer
+  alias MingaEditor.LspActions
+  alias MingaEditor.State.Feedback
+  alias MingaEditor.State.OperationFeedback
+  alias MingaEditor.State.Picker, as: PickerState
+  alias MingaEditor.UI.Picker
+  alias MingaEditor.UI.Picker.LocationSource
+
+  @moduletag :tmp_dir
+
+  @content "package main\n\nfunc target() {}\nfunc main() {\n _ = \"😀\"; target()\n target()\n}\n"
+
+  test "filtered and reordered UTF-16 reference rows land on the target identifier", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "main.go")
+    File.write!(path, @content)
+    ctx = start_editor(@content, file_path: path)
+
+    editor_state(ctx)
+    install_references(ctx, path)
+
+    opened = picker(editor_state(ctx))
+    queried = send_keys_sync(ctx, "main.go")
+    filtered = picker(queried)
+    assert filtered.picker.query == "main.go"
+    assert Picker.count(filtered.picker) == 3
+
+    destination_index =
+      Enum.find_index(filtered.picker.filtered, fn %{id: {_, line, _}} -> line == 4 end)
+
+    assert destination_index == 1
+    moved = send_keys_sync(ctx, "<C-j>")
+    selected = picker(moved)
+    assert selected.picker.selected == destination_index
+    assert {^path, 4, 11} = Picker.selected_item(selected.picker).id
+
+    confirmed = send_keys_sync(ctx, "<CR>")
+    assert confirmed.shell_runtime.state.modal == :none
+    assert Minga.Buffer.cursor(ctx.buffer) == {4, 13}
+    assert line_at(ctx, 4) |> binary_part(13, 6) == "target"
+    assert opened.query_generation == selected.query_generation
+  end
+
+  test "ASCII reference remains a byte-aligned UTF-16 control", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "main.go")
+    File.write!(path, @content)
+    ctx = start_editor(@content, file_path: path)
+    install_references(ctx, path)
+
+    send_keys_sync(ctx, "main.go")
+    selected = picker(send_keys_sync(ctx, "<C-j><C-j>"))
+    assert {^path, 5, 1} = Picker.selected_item(selected.picker).id
+
+    confirmed = send_keys_sync(ctx, "<CR>")
+    assert Minga.Buffer.cursor(confirmed.workspace.buffers.active) == {5, 1}
+    assert line_at(ctx, 5) |> binary_part(1, 6) == "target"
+  end
+
+  test "reference request uses the negotiated UTF-8 byte column", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "utf8.go")
+    content = "_ = \"😀\"; target()\n"
+    File.write!(path, content)
+    ctx = start_editor(content, file_path: path)
+    parent = self()
+    client = spawn_link(fn -> utf8_client(parent) end)
+    Minga.Buffer.move_to(ctx.buffer, {0, 12})
+    SyncServer.put_clients(ctx.buffer, [client])
+
+    on_exit(fn ->
+      SyncServer.remove_buffer(ctx.buffer)
+      Process.exit(client, :normal)
+    end)
+
+    :sys.replace_state(ctx.editor, &LspActions.find_references/1)
+
+    assert_receive {:references_request, %{"position" => %{"line" => 0, "character" => 12}}}
+  end
+
+  test "UTF-8 source positions and ordinary location rows keep their columns", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "plain.go")
+    content = "target()\n"
+    File.write!(path, content)
+    ctx = start_editor(content, file_path: path)
+
+    utf8_item = %MingaEditor.UI.Picker.Item{
+      id: {path, 0, 6},
+      label: "utf8",
+      meta: %{lsp_encoding: :utf8}
+    }
+
+    LocationSource.on_select(utf8_item, editor_state(ctx))
+    assert Minga.Buffer.cursor(ctx.buffer) == {0, 6}
+
+    ordinary_item = %MingaEditor.UI.Picker.Item{
+      id: {path, 0, 2},
+      label: "ordinary"
+    }
+
+    LocationSource.on_select(ordinary_item, editor_state(ctx))
+    assert Minga.Buffer.cursor(ctx.buffer) == {0, 2}
+  end
+
+  defp install_references(ctx, path) do
+    refs = [
+      location(path, 2, 5, 11),
+      location(path, 4, 11, 17),
+      location(path, 5, 1, 7)
+    ]
+
+    :sys.replace_state(ctx.editor, fn state ->
+      {feedback, operation} =
+        OperationFeedback.start(
+          state.feedback.operation_feedback,
+          :lsp_references,
+          "lsp:references:" <> path,
+          "Finding references…",
+          cancelable?: false
+        )
+
+      state = %{state | feedback: Feedback.accept_operation_feedback(state.feedback, feedback)}
+      LspActions.handle_references_response(state, {:ok, refs}, operation.id)
+    end)
+  end
+
+  defp utf8_client(parent) do
+    receive do
+      {:"$gen_call", from, :encoding} ->
+        GenServer.reply(from, :utf8)
+        utf8_client(parent)
+
+      {:"$gen_cast", {:async_request, "textDocument/references", params, _caller, _ref}} ->
+        send(parent, {:references_request, params})
+        utf8_client(parent)
+    end
+  end
+
+  defp location(path, line, character, ending) do
+    %{
+      "uri" => "file://#{path}",
+      "range" => %{
+        "start" => %{"line" => line, "character" => character},
+        "end" => %{"line" => line, "character" => ending}
+      }
+    }
+  end
+
+  defp picker(state) do
+    assert {:picker, %{picker_ui: %PickerState{source: LocationSource} = picker_state}} =
+             state.shell_runtime.state.modal
+
+    picker_state
+  end
+
+  defp line_at(ctx, line), do: ctx.buffer |> Minga.Buffer.lines_at([line]) |> Map.fetch!(line)
+end

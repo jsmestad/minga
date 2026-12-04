@@ -27,6 +27,7 @@ defmodule MingaEditor.LspActions do
   alias Minga.Buffer
   alias Minga.Buffer.TextSnapshot
   alias Minga.Core.Plural
+  alias Minga.Core.PositionEncoding, as: CorePositionEncoding
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Commands
   alias MingaEditor.HoverPopup
@@ -187,7 +188,12 @@ defmodule MingaEditor.LspActions do
 
             params = %{
               "textDocument" => %{"uri" => uri},
-              "position" => %{"line" => line, "character" => col},
+              "position" =>
+                PositionEncoding.to_lsp(
+                  {line, col},
+                  buf |> Buffer.lines_at([line]) |> Map.get(line, ""),
+                  Client.encoding(client)
+                ),
               "context" => %{"includeDeclaration" => true}
             }
 
@@ -1016,7 +1022,14 @@ defmodule MingaEditor.LspActions do
         no_references(state, operation_id)
 
       {uri, line, col} ->
-        state = jump_to_location(state, uri, line, col)
+        state =
+          jump_to_location(
+            state,
+            uri,
+            line,
+            col,
+            reference_encoding(state)
+          )
 
         feedback =
           Feedback.accept_operation_feedback(
@@ -1035,7 +1048,7 @@ defmodule MingaEditor.LspActions do
 
   defp do_handle_references_response(state, {:ok, locations}, operation_id)
        when is_list(locations) do
-    items = locations_to_picker_items(locations)
+    items = locations_to_picker_items(locations, reference_encoding(state))
     finish_references_picker(state, operation_id, items)
   end
 
@@ -2059,6 +2072,17 @@ defmodule MingaEditor.LspActions do
     end
   end
 
+  @spec reference_encoding(state()) :: PositionEncoding.encoding()
+  defp reference_encoding(%{workspace: %{buffers: %{active: buffer}}} = state)
+       when is_pid(buffer) do
+    case lsp_client_for(state, buffer) do
+      nil -> :utf16
+      client -> Client.encoding(client)
+    end
+  end
+
+  defp reference_encoding(_state), do: :utf16
+
   @spec send_lsp_request(
           state(),
           pid(),
@@ -2242,7 +2266,17 @@ defmodule MingaEditor.LspActions do
   end
 
   @spec jump_to_location(state(), String.t(), non_neg_integer(), non_neg_integer()) :: state()
-  defp jump_to_location(state, uri, line, col) do
+  defp jump_to_location(state, uri, line, col),
+    do: jump_to_location(state, uri, line, col, nil)
+
+  @spec jump_to_location(
+          state(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding() | nil
+        ) :: state()
+  defp jump_to_location(state, uri, line, col, encoding) do
     target_path = SyncServer.uri_to_path(uri)
     current_path = Buffer.file_path(state.workspace.buffers.active)
 
@@ -2255,13 +2289,34 @@ defmodule MingaEditor.LspActions do
     # landing on the same committed top still does.
     if target_path == current_path do
       # Same file: just move the cursor
-      Buffer.move_to(state.workspace.buffers.active, {line, col})
+      move_to_location(state.workspace.buffers.active, target_path, line, col, encoding)
       %{state | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)}
     else
       # Different file: open it, then move cursor
       state = open_or_switch_to_file(state, target_path)
-      Buffer.move_to(state.workspace.buffers.active, {line, col})
+      move_to_location(state.workspace.buffers.active, target_path, line, col, encoding)
       %{state | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)}
+    end
+  end
+
+  @spec move_to_location(
+          pid(),
+          String.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          PositionEncoding.encoding() | nil
+        ) :: :ok | :error
+  defp move_to_location(buffer, _path, line, col, nil) do
+    Buffer.move_to(buffer, {line, col})
+  end
+
+  defp move_to_location(buffer, path, line, col, encoding) do
+    with %{file_path: ^path, lines: [text], version: version} <-
+           Buffer.render_snapshot(buffer, line, 1),
+         {:ok, byte_col} <- CorePositionEncoding.exact_byte_column(text, col, encoding) do
+      Buffer.move_to_if_version(buffer, version, {line, byte_col})
+    else
+      _ -> :error
     end
   end
 
@@ -2384,12 +2439,22 @@ defmodule MingaEditor.LspActions do
   @spec locations_to_picker_items([term()]) :: [
           {String.t(), non_neg_integer(), non_neg_integer(), String.t()}
         ]
-  defp locations_to_picker_items(locations) do
+  defp locations_to_picker_items(locations), do: locations_to_picker_items(locations, nil)
+
+  @spec locations_to_picker_items([term()], PositionEncoding.encoding() | nil) :: [
+          {String.t(), non_neg_integer(), non_neg_integer(), String.t()}
+          | {String.t(), non_neg_integer(), non_neg_integer(), String.t(), map()}
+        ]
+  defp locations_to_picker_items(locations, encoding) do
     for location <- locations, decoded = Location.decode(location) do
       {uri, line, col} = decoded
       path = SyncServer.uri_to_path(uri)
       label = read_line_content(path, line)
-      {path, line, col, label}
+      location = {path, line, col, label}
+
+      if encoding,
+        do: Tuple.insert_at(location, tuple_size(location), %{lsp_encoding: encoding}),
+        else: location
     end
   end
 
