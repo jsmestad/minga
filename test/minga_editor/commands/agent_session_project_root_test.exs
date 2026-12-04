@@ -64,7 +64,6 @@ defmodule MingaEditor.Commands.AgentSessionProjectRootTest do
       Tab.new_file(1, FileRef.display_label(source_ref))
       |> Tab.set_file_ref(source_ref)
       |> TabBar.new()
-      |> TabBar.add_workspace_file(0, source_ref)
 
     agent_ui = %UIState{panel: %UIState.Panel{prompt_buffer: prompt}}
 

@@ -852,7 +852,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
     alias Minga.RenderModel.UI.StatusBar.Language
     alias Minga.RenderModel.UI.StatusBar.Operation
     alias Minga.RenderModel.UI.StatusBar.Selection
-    alias Minga.RenderModel.UI.StatusBar.Workspace
 
     data = %Data{
       mode: :normal,
@@ -926,19 +925,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         status: :running,
         message: "Formatting",
         cancelable?: true
-      },
-      workspace: %Workspace{
-        id: 1,
-        kind: :manual,
-        status: :idle,
-        attention?: false,
-        closeable?: true,
-        draft_count: 0,
-        conflict_count: 0,
-        running_background_count: 0,
-        attention_count: 0,
-        label: "default",
-        icon: ""
       }
     }
   end

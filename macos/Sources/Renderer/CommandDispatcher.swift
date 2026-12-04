@@ -1228,10 +1228,6 @@ final class CommandDispatcher {
                 guiState.emptyStateState.hide()
             }
 
-        case .guiWorkspaces(let version, let activeWorkspaceId, let mode, let flags, let workspaces, let visibleTabs):
-            let snapshot = WorkspacePresentationSnapshot(version: version, activeWorkspaceId: activeWorkspaceId, mode: mode, flags: flags, workspaces: workspaces, visibleTabs: visibleTabs)
-            guiState.workspaceState.install(snapshot)
-
         case .guiIndentGuides:
             // Indent guides are owned by the committed snapshot's surfaces; the
             // freeze builds them from staged state and publication never mirrors

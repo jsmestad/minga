@@ -2570,70 +2570,6 @@ func DecodeGuiStatusBarSelection(data []byte, offset int, windowEnd int) (GuiSta
 	}, pos, nil
 }
 
-func DecodeGuiStatusBarWorkspace(data []byte, offset int, windowEnd int) (GuiStatusBarWorkspace, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+2, "workspace_id"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	workspaceID := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+1, "kind"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	kind := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "status"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	status := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+2, "flags"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	flags := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+2, "draft_count"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	draftCount := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+2, "conflict_count"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	conflictCount := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+2, "running_background_count"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	runningBackgroundCount := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+2, "attention_count"); err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	attentionCount := decodeU16(data, pos)
-	pos += 2
-	label, pos, err := decodeString8Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	icon, pos, err := decodeString8Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiStatusBarWorkspace{}, offset, err
-	}
-	return GuiStatusBarWorkspace{
-		WorkspaceID:            workspaceID,
-		Kind:                   kind,
-		Status:                 status,
-		Flags:                  flags,
-		DraftCount:             draftCount,
-		ConflictCount:          conflictCount,
-		RunningBackgroundCount: runningBackgroundCount,
-		AttentionCount:         attentionCount,
-		Label:                  label,
-		Icon:                   icon,
-	}, pos, nil
-}
-
 func DecodeGuiStatusBarPendingKeys(data []byte, offset int, windowEnd int) (GuiStatusBarPendingKeys, int, error) {
 	pos := offset
 	keys, pos, err := decodeString16Window(data, pos, windowEnd)
@@ -4722,44 +4658,6 @@ func DecodeGuiEditTimelineFields(data []byte, offset int, windowEnd int) (GuiEdi
 		ViewingIndex: viewingIndex,
 		Entries:      entries,
 		Files:        files,
-	}, pos, nil
-}
-
-// Command field decoder for gui_workspaces
-
-func DecodeGuiWorkspacesFields(data []byte, offset int, windowEnd int) (GuiWorkspacesFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "visible"); err != nil {
-		return GuiWorkspacesFields{}, offset, err
-	}
-	visible := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+2, "active_workspace_id"); err != nil {
-		return GuiWorkspacesFields{}, offset, err
-	}
-	activeWorkspaceID := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+1, "mode"); err != nil {
-		return GuiWorkspacesFields{}, offset, err
-	}
-	mode := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
-		return GuiWorkspacesFields{}, offset, err
-	}
-	flags := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "workspace_count"); err != nil {
-		return GuiWorkspacesFields{}, offset, err
-	}
-	workspaceCount := data[pos]
-	pos++
-	return GuiWorkspacesFields{
-		Visible:           visible,
-		ActiveWorkspaceID: activeWorkspaceID,
-		Mode:              mode,
-		Flags:             flags,
-		WorkspaceCount:    workspaceCount,
 	}, pos, nil
 }
 

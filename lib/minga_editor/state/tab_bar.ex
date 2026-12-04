@@ -1,10 +1,7 @@
 defmodule MingaEditor.State.TabBar do
   @moduledoc """
-  Ordered list of open tabs with an active tab pointer.
-
-  The tab bar is the primary navigation structure. Each tab (file or agent)
-  carries a context snapshot of per-tab editor state. Buffer processes live
-  in a shared pool, not inside individual tabs.
+  Traditional editor context snapshots, including the context set aside for Home.
+  Buffer processes live in a shared pool.
 
   ## Invariants
 
@@ -15,7 +12,6 @@ defmodule MingaEditor.State.TabBar do
 
   alias Minga.Project.FileRef
   alias MingaEditor.FeatureState
-  alias MingaEditor.State.Workspace
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.File
   alias MingaEditor.State.Tab.Context, as: TabContext
@@ -25,8 +21,6 @@ defmodule MingaEditor.State.TabBar do
           tabs: [Tab.t()],
           active_id: Tab.id() | nil,
           next_id: Tab.id(),
-          workspaces: [Workspace.t()],
-          next_workspace_id: pos_integer(),
           home_from: Tab.id() | nil
         }
 
@@ -34,32 +28,17 @@ defmodule MingaEditor.State.TabBar do
   defstruct tabs: [],
             active_id: nil,
             next_id: 1,
-            workspaces: [],
-            next_workspace_id: 1,
             # The tab that stepped aside for the project home, read only while no tab is active.
             home_from: nil
 
-  @doc "Creates a tab bar with a single initial tab and the manual workspace."
-  @spec new(Tab.t(), String.t() | nil) :: t()
-  def new(%Tab{} = tab, project_root \\ nil) do
-    %__MODULE__{
-      tabs: [tab],
-      active_id: tab.id,
-      next_id: tab.id + 1,
-      workspaces: [Workspace.new_manual(project_root)]
-    }
-  end
+  @doc "Creates the initial editor context."
+  @spec new(Tab.t()) :: t()
+  def new(%Tab{} = tab),
+    do: %__MODULE__{tabs: [tab], active_id: tab.id, next_id: tab.id + 1}
 
-  @doc "Creates a tab bar with no tabs, for a zero-buffers launchpad startup (#2689)."
-  @spec new_empty(String.t() | nil) :: t()
-  def new_empty(project_root \\ nil) do
-    %__MODULE__{
-      tabs: [],
-      active_id: nil,
-      next_id: 1,
-      workspaces: [Workspace.new_manual(project_root)]
-    }
-  end
+  @doc "Creates an empty editor context for startup at Home."
+  @spec new_empty() :: t()
+  def new_empty, do: %__MODULE__{tabs: [], active_id: nil, next_id: 1}
 
   @doc "Returns the active tab."
   @spec active(t()) :: Tab.t() | nil
@@ -215,17 +194,16 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @doc "Rebinds every matching file tab and workspace reference to one logical file identity."
+  @doc "Rebinds each matching tab to the new logical file identity."
   @spec rebind_buffer_file(t(), pid(), FileRef.t()) :: t()
-  def rebind_buffer_file(%__MODULE__{} = tab_bar, buffer_pid, %FileRef{} = file_ref)
+  def rebind_buffer_file(%__MODULE__{tabs: tabs} = tab_bar, buffer_pid, %FileRef{} = file_ref)
       when is_pid(buffer_pid) do
-    matching_tabs = Enum.filter(tab_bar.tabs, &tab_matches_buffer?(&1, buffer_pid))
+    tabs =
+      Enum.map(tabs, fn tab ->
+        if tab_matches_buffer?(tab, buffer_pid), do: Tab.set_file_ref(tab, file_ref), else: tab
+      end)
 
-    Enum.reduce(matching_tabs, tab_bar, fn %Tab{} = tab, acc ->
-      acc
-      |> replace_matching_tab(tab.id, &Tab.set_file_ref(&1, file_ref))
-      |> retarget_matching_workspace(tab, file_ref)
-    end)
+    %{tab_bar | tabs: tabs}
   end
 
   @doc "Returns every live buffer pid represented by tab snapshots."
@@ -263,46 +241,21 @@ defmodule MingaEditor.State.TabBar do
 
   defp tab_matches_buffer?(%Tab{}, _buffer_pid), do: false
 
-  @spec retarget_matching_workspace(t(), Tab.file(), FileRef.t()) :: t()
-  defp retarget_matching_workspace(
-         %__MODULE__{} = tab_bar,
-         %Tab{group_id: workspace_id, payload: %File{file_ref: old_file_ref}},
-         %FileRef{} = file_ref
-       ) do
-    replace_matching_workspace(tab_bar, workspace_id, fn workspace ->
-      Workspace.retarget_file(workspace, old_file_ref, file_ref)
-    end)
-  end
-
   @doc "Accepts a concrete tab only at its existing stable identity."
   @spec accept_tab(t(), Tab.t()) :: t()
   def accept_tab(%__MODULE__{} = tab_bar, %Tab{id: tab_id} = accepted) do
     replace_matching_tab(tab_bar, tab_id, fn _current -> accepted end)
   end
 
-  @doc "Retargets one tab and its workspace to a concrete file identity."
+  @doc "Retargets one tab to a concrete file identity."
   @spec retarget_tab_file(t(), Tab.id(), FileRef.t()) :: t()
-  def retarget_tab_file(%__MODULE__{} = tab_bar, tab_id, %FileRef{} = file_ref) do
-    case get(tab_bar, tab_id) do
-      %Tab{payload: %File{}} = tab ->
-        tab_bar
-        |> replace_matching_tab(tab_id, &Tab.set_file_ref(&1, file_ref))
-        |> retarget_matching_workspace(tab, file_ref)
+  def retarget_tab_file(%__MODULE__{} = tab_bar, tab_id, %FileRef{} = file_ref),
+    do: replace_matching_tab(tab_bar, tab_id, &Tab.set_file_ref(&1, file_ref))
 
-      nil ->
-        tab_bar
-    end
-  end
-
-  @doc "Removes a dead buffer pid from every tab and workspace projection."
+  @doc "Removes a dead buffer pid from every saved context."
   @spec scrub_dead_buffer(t(), pid()) :: t()
-  def scrub_dead_buffer(%__MODULE__{tabs: tabs, workspaces: workspaces} = tb, pid)
-      when is_pid(pid) do
-    %{
-      tb
-      | tabs: Enum.map(tabs, &Tab.scrub_buffer(&1, pid)),
-        workspaces: Enum.map(workspaces, &Workspace.retire_buffer(&1, pid))
-    }
+  def scrub_dead_buffer(%__MODULE__{tabs: tabs} = tb, pid) when is_pid(pid) do
+    %{tb | tabs: Enum.map(tabs, &Tab.scrub_buffer(&1, pid))}
   end
 
   def scrub_dead_buffer(%__MODULE__{} = tb, _pid), do: tb
@@ -319,90 +272,20 @@ defmodule MingaEditor.State.TabBar do
     %{tb | tabs: Enum.map(tabs, &Tab.drop_extension_feature_state_sources/1)}
   end
 
-  @doc "Returns all tabs belonging to the given workspace."
-  @spec tabs_in_workspace(t(), non_neg_integer()) :: [Tab.t()]
-  def tabs_in_workspace(%__MODULE__{tabs: tabs}, workspace_id) do
-    Enum.filter(tabs, &(&1.group_id == workspace_id))
-  end
-
-  @doc "Returns the workspace with the given id, or nil."
-  @spec get_workspace(t(), non_neg_integer()) :: Workspace.t() | nil
-  def get_workspace(%__MODULE__{workspaces: workspaces}, id) do
-    Enum.find(workspaces, &(&1.id == id))
-  end
-
-  @doc """
-  Returns the active workspace.
-
-  Derived from the active tab's group_id, not stored separately.
-  The active workspace is always the workspace of the tab you're looking at.
-  """
-  @spec active_workspace(t()) :: Workspace.t() | nil
-  def active_workspace(%__MODULE__{} = tb) do
-    case active(tb) do
-      %Tab{group_id: gid} -> get_workspace(tb, gid)
-      nil -> get_workspace(tb, 0)
-    end
-  end
-
-  @doc "Returns the active workspace id, derived from the active tab."
-  @spec active_workspace_id(t()) :: non_neg_integer()
-  def active_workspace_id(%__MODULE__{} = tb) do
-    case active(tb) do
-      %Tab{group_id: gid} -> gid
-      nil -> 0
-    end
-  end
-
-  @doc "Returns visible content tabs for the active workspace."
-  @spec visible_workspace_tabs(t()) :: [Tab.t()]
-  def visible_workspace_tabs(%__MODULE__{} = tb) do
-    visible_workspace_tabs(tb, active_workspace_id(tb))
-  end
-
-  @doc "Returns visible file tabs in the given workspace."
-  @spec visible_workspace_tabs(t(), non_neg_integer()) :: [Tab.t()]
-  def visible_workspace_tabs(%__MODULE__{} = tb, workspace_id),
-    do: visible_file_tabs(tb, workspace_id)
-
-  @doc "Returns visible file tabs for the active workspace."
+  @doc "Returns file contexts in picker order."
   @spec visible_file_tabs(t()) :: [Tab.file()]
-  def visible_file_tabs(%__MODULE__{} = tb) do
-    visible_file_tabs(tb, active_workspace_id(tb))
+  def visible_file_tabs(%__MODULE__{tabs: tabs}), do: pinned_first(tabs)
+
+  @doc "Returns the editor context to reopen from Home."
+  @spec editor_tab(t()) :: Tab.file() | nil
+  def editor_tab(%__MODULE__{tabs: tabs, home_from: home_from}) do
+    Enum.find(tabs, &(&1.id == home_from)) || List.first(tabs)
   end
 
-  @doc "Returns visible file tabs for the given workspace id. Agent chat tabs are excluded."
-  @spec visible_file_tabs(t(), non_neg_integer()) :: [Tab.file()]
-  def visible_file_tabs(%__MODULE__{tabs: tabs}, workspace_id)
-      when is_integer(workspace_id) and workspace_id >= 0 do
-    tabs
-    |> Enum.filter(&visible_file_tab?(&1, workspace_id))
-    |> pinned_first()
-  end
-
-  @doc """
-  Returns a workspace's editor: the file tab whose window tree shows its files, or nil before it has one.
-
-  A workspace has at most one file tab. Opening a file shows it in this tab's focused window instead of adding a tab.
-  """
-  @spec editor_tab(t(), non_neg_integer()) :: Tab.file() | nil
-  def editor_tab(%__MODULE__{tabs: tabs}, workspace_id)
-      when is_integer(workspace_id) and workspace_id >= 0 do
-    Enum.find(tabs, &visible_file_tab?(&1, workspace_id))
-  end
-
-  @doc "Finds the file tab in a workspace that represents the given file reference."
-  @spec find_file_tab_in_workspace(t(), non_neg_integer(), FileRef.t()) :: Tab.file() | nil
-  def find_file_tab_in_workspace(%__MODULE__{} = tb, workspace_id, %FileRef{} = file_ref)
-      when is_integer(workspace_id) and workspace_id >= 0 do
-    tb
-    |> visible_file_tabs(workspace_id)
-    |> Enum.find(&tab_matches_file_ref?(&1, file_ref))
-  end
-
-  @spec visible_file_tab?(Tab.t(), non_neg_integer()) :: boolean()
-  defp visible_file_tab?(%Tab{kind: :file, group_id: workspace_id}, workspace_id), do: true
-  defp visible_file_tab?(%Tab{}, _workspace_id), do: false
+  @doc "Finds the saved editor context that represents the given file."
+  @spec find_file_tab(t(), FileRef.t()) :: Tab.file() | nil
+  def find_file_tab(%__MODULE__{tabs: tabs}, %FileRef{} = file_ref),
+    do: Enum.find(tabs, &tab_matches_file_ref?(&1, file_ref))
 
   @spec pinned_first([Tab.t()]) :: [Tab.t()]
   defp pinned_first(tabs) do
@@ -423,236 +306,4 @@ defmodule MingaEditor.State.TabBar do
     do: file_ref
 
   defp tab_file_ref(%Tab{}), do: nil
-
-  @doc "Adds a workspace and returns its metadata with the updated tab bar."
-  @spec add_workspace(t(), String.t()) :: {t(), Workspace.t()}
-  def add_workspace(%__MODULE__{} = tb, label) do
-    ws = Workspace.new_agent(tb.next_workspace_id, label, project_root(tb))
-
-    # credo:disable-for-next-line Credo.Check.Refactor.AppendSingleItem
-    workspaces = tb.workspaces ++ [ws]
-
-    {%{tb | workspaces: workspaces, next_workspace_id: tb.next_workspace_id + 1}, ws}
-  end
-
-  @doc """
-  Removes a workspace and migrates its tabs to the manual workspace (group_id 0).
-
-  Cannot remove the manual workspace.
-  """
-  @spec remove_workspace(t(), non_neg_integer()) :: t()
-  def remove_workspace(%__MODULE__{} = tb, 0), do: tb
-
-  def remove_workspace(%__MODULE__{} = tb, workspace_id) do
-    remove_workspace_in_memory(tb, workspace_id)
-  end
-
-  @spec remove_workspace_in_memory(t(), non_neg_integer()) :: t()
-  defp remove_workspace_in_memory(%__MODULE__{} = tb, workspace_id) do
-    workspaces = Enum.reject(tb.workspaces, &(&1.id == workspace_id))
-
-    tabs =
-      Enum.map(tb.tabs, fn tab ->
-        if tab.group_id == workspace_id do
-          Tab.set_group(tab, 0)
-        else
-          tab
-        end
-      end)
-
-    %{tb | workspaces: workspaces, tabs: tabs}
-  end
-
-  @doc "Moves a tab to a different workspace."
-  @spec move_tab_to_workspace(t(), Tab.id(), non_neg_integer()) :: t()
-  def move_tab_to_workspace(%__MODULE__{} = tb, tab_id, workspace_id) do
-    replace_matching_tab(tb, tab_id, &Tab.set_group(&1, workspace_id))
-  end
-
-  @doc """
-  Switches to the given workspace by activating its first visible tab.
-
-  Returns unchanged if the workspace doesn't exist or has no visible tabs.
-  """
-  @spec switch_to_workspace(t(), non_neg_integer()) :: t()
-  def switch_to_workspace(%__MODULE__{} = tb, workspace_id) do
-    if Enum.any?(tb.workspaces, &(&1.id == workspace_id)) do
-      switch_to_first_visible_tab_in(tb, workspace_id)
-    else
-      tb
-    end
-  end
-
-  @doc "Switches to the next agent workspace, wrapping around. No-op if no agent workspaces exist."
-  @spec next_agent_workspace(t()) :: t()
-  def next_agent_workspace(%__MODULE__{} = tb) do
-    cycle_agent_workspace(tb, :next)
-  end
-
-  @doc "Switches to the previous agent workspace, wrapping around. No-op if no agent workspaces exist."
-  @spec prev_agent_workspace(t()) :: t()
-  def prev_agent_workspace(%__MODULE__{} = tb) do
-    cycle_agent_workspace(tb, :prev)
-  end
-
-  @spec cycle_agent_workspace(t(), :next | :prev) :: t()
-  defp cycle_agent_workspace(%__MODULE__{} = tb, direction) do
-    case agent_workspaces(tb) do
-      [] -> tb
-      workspaces -> switch_to_cycled_agent_workspace(tb, workspaces, direction)
-    end
-  end
-
-  @spec switch_to_cycled_agent_workspace(t(), [Workspace.t()], :next | :prev) :: t()
-  defp switch_to_cycled_agent_workspace(tb, workspaces, :next) do
-    current_id = active_workspace_id(tb)
-    current_idx = Enum.find_index(workspaces, &(&1.id == current_id))
-
-    next =
-      case current_idx do
-        nil -> hd(workspaces)
-        idx -> Enum.at(workspaces, rem(idx + 1, length(workspaces)))
-      end
-
-    switch_to_first_visible_tab_in(tb, next.id)
-  end
-
-  defp switch_to_cycled_agent_workspace(tb, workspaces, :prev) do
-    current_id = active_workspace_id(tb)
-    idx = Enum.find_index(workspaces, &(&1.id == current_id)) || 0
-    len = length(workspaces)
-    prev_idx = if idx == 0, do: len - 1, else: idx - 1
-    prev = Enum.at(workspaces, prev_idx)
-    switch_to_first_visible_tab_in(tb, prev.id)
-  end
-
-  # Switches active_id to the first visible tab in the given workspace.
-  # Returns unchanged if the workspace has no visible tabs.
-  @spec switch_to_first_visible_tab_in(t(), non_neg_integer()) :: t()
-  defp switch_to_first_visible_tab_in(tb, workspace_id) do
-    case visible_workspace_tabs(tb, workspace_id) do
-      [first | _] -> %{tb | active_id: first.id}
-      [] -> tb
-    end
-  end
-
-  @spec replace_matching_workspace(t(), non_neg_integer(), (Workspace.t() -> Workspace.t())) ::
-          t()
-  defp replace_matching_workspace(
-         %__MODULE__{workspaces: workspaces} = tab_bar,
-         workspace_id,
-         transition
-       ) do
-    workspaces =
-      Enum.map(workspaces, fn
-        %Workspace{id: ^workspace_id} = workspace ->
-          transition.(workspace)
-
-        workspace ->
-          workspace
-      end)
-
-    %{tab_bar | workspaces: workspaces}
-  end
-
-  @doc "Accepts a concrete workspace only at its existing stable identity."
-  @spec accept_workspace(t(), Workspace.t()) :: t()
-  def accept_workspace(%__MODULE__{} = tab_bar, %Workspace{id: workspace_id} = accepted) do
-    if get_workspace(tab_bar, workspace_id) do
-      tab_bar
-      |> replace_matching_workspace(workspace_id, fn _current -> accepted end)
-    else
-      tab_bar
-    end
-  end
-
-  @doc "Renames the identified workspace."
-  @spec rename_workspace(t(), non_neg_integer(), String.t()) :: t()
-  def rename_workspace(tab_bar, workspace_id, name) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.rename(&1, name))
-  end
-
-  @doc "Sets the icon of the identified workspace."
-  @spec set_workspace_icon(t(), non_neg_integer(), String.t()) :: t()
-  def set_workspace_icon(tab_bar, workspace_id, icon) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.set_icon(&1, icon))
-  end
-
-  @doc "Adds a file identity to the identified workspace."
-  @spec add_workspace_file(t(), non_neg_integer(), FileRef.t()) :: t()
-  def add_workspace_file(tab_bar, workspace_id, %FileRef{} = file_ref) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.add_file(&1, file_ref))
-  end
-
-  @doc "Removes a file identity from the identified workspace."
-  @spec remove_workspace_file(t(), non_neg_integer(), FileRef.t()) :: t()
-  def remove_workspace_file(tab_bar, workspace_id, %FileRef{} = file_ref) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.remove_file(&1, file_ref))
-  end
-
-  @doc "Retargets one file identity in the identified workspace."
-  @spec retarget_workspace_file(t(), non_neg_integer(), FileRef.t() | nil, FileRef.t()) :: t()
-  def retarget_workspace_file(tab_bar, workspace_id, old_file_ref, %FileRef{} = file_ref) do
-    replace_matching_workspace(tab_bar, workspace_id, fn workspace ->
-      Workspace.retarget_file(workspace, old_file_ref, file_ref)
-    end)
-  end
-
-  @doc "Replaces restored workspaces and recalculates the next workspace id."
-  @spec restore_workspaces(t(), [Workspace.t()], String.t() | nil) :: t()
-  def restore_workspaces(%__MODULE__{} = tb, [], _project_root), do: tb
-
-  def restore_workspaces(%__MODULE__{} = tb, workspaces, project_root) when is_list(workspaces) do
-    workspaces = ensure_manual_workspace(workspaces, project_root)
-    %{tb | workspaces: workspaces, next_workspace_id: next_restored_workspace_id(workspaces)}
-  end
-
-  @doc "Returns true if any agent workspaces exist."
-  @spec has_agent_workspaces?(t()) :: boolean()
-  def has_agent_workspaces?(%__MODULE__{} = tb) do
-    agent_workspaces(tb) != []
-  end
-
-  @doc "Returns the progressive disclosure tier (0-3) based on agent workspace count."
-  @spec disclosure_tier(t()) :: 0 | 1 | 2 | 3
-  def disclosure_tier(%__MODULE__{} = tb) do
-    agent_count = length(agent_workspaces(tb))
-
-    case agent_count do
-      0 -> 0
-      1 -> 1
-      n when n <= 4 -> 2
-      _ -> 3
-    end
-  end
-
-  @spec project_root(t()) :: String.t() | nil
-  defp project_root(%__MODULE__{workspaces: workspaces}) do
-    case Enum.find(workspaces, &(&1.id == 0)) do
-      %Workspace{project_root: root} -> root
-      nil -> nil
-    end
-  end
-
-  @spec ensure_manual_workspace([Workspace.t()], String.t() | nil) :: [Workspace.t()]
-  defp ensure_manual_workspace(workspaces, project_root) do
-    case Enum.find(workspaces, &(&1.id == 0)) do
-      %Workspace{} -> workspaces
-      nil -> [Workspace.new_manual(project_root) | workspaces]
-    end
-  end
-
-  @spec next_restored_workspace_id([Workspace.t()]) :: pos_integer()
-  defp next_restored_workspace_id(workspaces) do
-    workspaces
-    |> Enum.map(& &1.id)
-    |> Enum.max(fn -> 0 end)
-    |> Kernel.+(1)
-    |> max(1)
-  end
-
-  @spec agent_workspaces(t()) :: [Workspace.t()]
-  defp agent_workspaces(%__MODULE__{workspaces: workspaces}) do
-    Enum.filter(workspaces, &(&1.kind == :agent))
-  end
 end

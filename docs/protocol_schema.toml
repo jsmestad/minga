@@ -119,7 +119,8 @@ version = "2.0.0"
 # protocol_version 75 (#4701) adds the quickfix drawer snapshot (0xB5), its action (0x7D) and focus surface 19.
 # protocol_version 76 adds hover_focus (0x7E) and a Focus capability bit in gui_hover_action (0x96), scoped to the presented compact document.
 # protocol_version 77 (#4739) carries the exact conversation's title in gui_agent_chat section 0x12.
-protocol_version = 77
+# protocol_version 78 (#4675) retires named workspaces: gui_workspaces (0x98), gui_status_bar section 0x0D and actions 0x1F–0x21.
+protocol_version = 78
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1011,14 +1012,6 @@ framing = "len16"
 
 [[opcodes]]
 category = "gui_semantic"
-name = "gui_workspaces"
-value = 0x98
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "len16"
-
-[[opcodes]]
-category = "gui_semantic"
 name = "gui_notifications"
 value = 0x99
 direction = "beam_to_frontend"
@@ -1328,18 +1321,6 @@ value = 0x1D
 # Payload: panel_id(u64) + path(string16) + section(u8).
 name = "git_open_file"
 value = 0x1E
-
-[[gui_actions]]
-name = "workspace_rename"
-value = 0x1F
-
-[[gui_actions]]
-name = "workspace_set_icon"
-value = 0x20
-
-[[gui_actions]]
-name = "workspace_close"
-value = 0x21
 
 [[gui_actions]]
 name = "space_leader_chord"
@@ -2797,23 +2778,6 @@ fields = [
 
 [[sections]]
 opcode = "gui_status_bar"
-id = 0x0D
-name = "workspace"
-fields = [
-  { name = "workspace_id", type = "u16" },
-  { name = "kind", type = "u8" },
-  { name = "status", type = "u8" },
-  { name = "flags", type = "u16" },
-  { name = "draft_count", type = "u16" },
-  { name = "conflict_count", type = "u16" },
-  { name = "running_background_count", type = "u16" },
-  { name = "attention_count", type = "u16" },
-  { name = "label", type = "string8" },
-  { name = "icon", type = "string8" },
-]
-
-[[sections]]
-opcode = "gui_status_bar"
 id = 0x0E
 name = "pending_keys"
 fields = [{ name = "keys", type = "string16" }]
@@ -3511,16 +3475,6 @@ fields = [
   { name = "viewing_index", type = "u16" },
   { name = "entries", type = "counted_array", count_type = "u8", element = "edit_timeline_entry" },
   { name = "files", type = "counted_array", count_type = "u8", element = "edit_timeline_file" },
-]
-
-[[command_fields]]
-opcode = "gui_workspaces"
-fields = [
-  { name = "visible", type = "u8" },
-  { name = "active_workspace_id", type = "u16" },
-  { name = "mode", type = "u8" },
-  { name = "flags", type = "u8" },
-  { name = "workspace_count", type = "u8" },
 ]
 
 [[command_fields]]

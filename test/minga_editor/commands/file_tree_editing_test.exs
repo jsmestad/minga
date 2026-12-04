@@ -26,7 +26,6 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
   alias MingaEditor.State.Interaction
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.Session.State, as: SessionState
 
   @backspace 127
@@ -690,16 +689,6 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
       refute File.exists?(file)
       assert TabBar.active(state.shell_runtime.state.tab_bar).payload.file_ref == new_ref
 
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               new_ref
-             )
-
-      refute WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               old_ref
-             )
-
       assert :ok = Buffer.save(buffer)
       assert File.read!(renamed) == "!content"
 
@@ -747,7 +736,7 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
         |> Tab.set_file_ref(old_ref)
         |> Tab.set_context(SessionState.to_tab_context(inactive_workspace))
 
-      {tab_bar, active_tab} = TabBar.add(TabBar.new(inactive_tab, dir), :file, "active.txt")
+      {tab_bar, active_tab} = TabBar.add(TabBar.new(inactive_tab), :file, "active.txt")
 
       active_tab =
         active_tab
@@ -757,7 +746,6 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
       tab_bar =
         tab_bar
         |> TabBar.accept_tab(active_tab)
-        |> TabBar.add_workspace_file(0, active_ref)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -787,16 +775,6 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
 
       assert TabBar.get(state.shell_runtime.state.tab_bar, inactive_tab.id).payload.file_ref ==
                new_ref
-
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               new_ref
-             )
-
-      refute WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               old_ref
-             )
     end
 
     test "rename reports a dead buffer retarget as an error instead of crashing", %{
@@ -968,7 +946,7 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
             |> Tab.set_context(SessionState.to_tab_context(workspace))
 
           tab_bar =
-            TabBar.new(tab, dir)
+            TabBar.new(tab)
 
           {workspace, %ShellState{tab_bar: tab_bar}}
       end

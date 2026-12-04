@@ -6,6 +6,7 @@ The Go TUI is not a fallback that gets a simplified design. It draws the same sc
 
 - **One border style.** Every pane that meets another uses Lip Gloss's rounded border. Only the focused pane's border takes the focus colour; the others use the quiet border colour.
 - **Titles and help live in borders.** A pane's title and counts sit in its top border; its key hints sit in its bottom border, and only while it has focus. Nothing stacks extra hint lines above the modeline.
+- **The first terminal row belongs to the editor.** Unsplit files have no pane label; labels distinguish actual splits. The terminal’s window title remains outside the grid.
 - **Surface tints.** Drawers, which-key and menus sit on the theme's surface colour, one step away from the editor background. A one-cell padding inside every panel.
 - **Overlays float.** Which-key, the tasks drawer, the switcher and menus are layers over the editor (`lipgloss.NewLayer` and the canvas compositor, already used in `go/tui`), with a soft drop shadow of dim half-blocks on the right and bottom. The code stays visible underneath; while a drawer has focus, the editor dims slightly.
 - **Selection.** A full-width background bar on the selected row, plus a `▌` in the row's state colour.

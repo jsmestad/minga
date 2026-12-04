@@ -268,7 +268,7 @@ defmodule MingaEditor.Commands.InlineEditTest do
         Runtime.new(
           Runtime.default_entry(),
           %TraditionalState{
-            tab_bar: TabBar.new(Tab.new_file(1, Path.basename(rel_path)), root)
+            tab_bar: TabBar.new(Tab.new_file(1, Path.basename(rel_path)))
           }
         )
     }

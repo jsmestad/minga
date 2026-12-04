@@ -75,34 +75,6 @@ defmodule MingaEditor.Shell.Traditional do
   @spec handle_gui_action(ShellState.t(), MingaEditor.Session.State.t(), term()) ::
           {ShellState.t(), MingaEditor.Session.State.t()}
 
-  def handle_gui_action(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        {:workspace_close, ws_id}
-      ) do
-    tab_bar = TabBar.remove_workspace(tb, ws_id)
-    shell_state = ShellState.install_tab_bar(shell_state, tab_bar)
-    {shell_state, workspace}
-  end
-
-  def handle_gui_action(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        {:workspace_rename, ws_id, name}
-      ) do
-    tb = TabBar.rename_workspace(tb, ws_id, name)
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
-  end
-
-  def handle_gui_action(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        {:workspace_set_icon, ws_id, icon}
-      ) do
-    tb = TabBar.set_workspace_icon(tb, ws_id, icon)
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
-  end
-
   def handle_gui_action(shell_state, workspace, _action) do
     {shell_state, workspace}
   end
@@ -230,7 +202,7 @@ defmodule MingaEditor.Shell.Traditional do
 
       # The project home is showing: the file goes back into the project's editor, or starts it.
       {_, nil} ->
-        case TabBar.editor_tab(tb, 0) do
+        case TabBar.editor_tab(tb) do
           %Tab{id: editor_id} ->
             enter_editor(shell_state, prev_workspace, workspace, editor_id)
 

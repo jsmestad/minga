@@ -24,7 +24,7 @@ This uses the existing PreviewHost, production `ContentView` and editor renderer
 | 800 | `AgentChromeView-800-doom-one.png` |
 | 1200 | `AgentChromeView-1200-doom-one.png` |
 
-The 420 point capture shows the narrow Agent workspace without a sidebar. Check the workspace header, conversation controls and All Changes row. Every control must stay inside the window: titles truncate with an ellipsis, the Agent header drops its labels and then moves its commands into the More Agent actions menu, and composer buttons drop titles they cannot fit.
+The 420 point capture shows the narrow Agent workspace without a sidebar. Check the conversation controls and All Changes row. Every control must stay inside the window: titles truncate with an ellipsis, the Agent header drops its labels and then moves its commands into the More Agent actions menu, and composer buttons drop titles they cannot fit.
 
 The 420 point `AgentChromeView` capture is the same narrow window with the file-tree sidebar open. The sidebar is presented narrower so the Agent pane keeps at least 280 points; the BEAM still decides that the sidebar is open, and the sidebar returns to its chosen width when the window widens. The sidebar header drops the branch, then the project name, and moves New File into its More file tree actions menu.
 

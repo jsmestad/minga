@@ -63,12 +63,12 @@ private final class FrameProbeRecorder {
         entries[point]?.stateObjectIDs ?? []
     }
 
-    func installedTabAndTree() -> (tab: String, tree: String)? {
-        guard let tab = view(for: .shell)?.publishedValue,
+    func installedMenuAndTree() -> (menu: String, tree: String)? {
+        guard let menu = view(for: .shell)?.publishedValue,
               let tree = view(for: .fileTree)?.publishedValue else {
             return nil
         }
-        return (tab, tree)
+        return (menu, tree)
     }
 
     func waitForValue(_ value: String, point: ContentViewFrameProbePoint) async {
@@ -388,7 +388,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         let editorOverlayInput = gui.editorOverlayInput
         let windowOverlayInput = gui.windowOverlayInput
         let expectedStateObjects: [ContentViewFrameProbePoint: AnyObject] = [
-            .shell: gui.workspaceState,
+            .shell: gui.menuBarState,
             .editor: gui.emptyStateState,
             .editorOverlay: gui.completionState,
             .extensionOverlay: gui.extensionOverlayState,
@@ -467,7 +467,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
 
-        gui.workspaceState.install(Self.workspaceSnapshot(label: "local.ex"))
+        gui.menuBarState.update(RenderCommand.shellWitnessItems(["local.ex"]))
         await recorder.waitForValue("local.ex", point: .shell)
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -539,15 +539,15 @@ struct GUIFrameSwiftUIInvalidationTests {
     func directObservationNarrowsLeafUpdates() async throws {
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
-        let tabs = [
-            Self.workspaceTab(id: 1, label: "old.ex", path: "/tmp/old.ex"),
-            Self.workspaceTab(id: 2, label: "new.ex", path: "/tmp/new.ex"),
+        let files = [
+            (label: "old.ex", path: "/tmp/old.ex"),
+            (label: "new.ex", path: "/tmp/new.ex"),
         ]
         try publishCanonicalFrame(
             dispatcher,
             frameSeq: 1,
             baseFrameSeq: 0,
-            tabs: tabs,
+            files: files,
             editorText: "resident editor",
             selectedFile: "old.ex"
         )
@@ -561,17 +561,17 @@ struct GUIFrameSwiftUIInvalidationTests {
         await recorder.waitForValue("old.ex", point: .fileTree)
         await recorder.waitForValue("editor-canary", point: .editor)
 
-        let tabBaseline = recorder.updateCount(for: .shell)
+        let menuBaseline = recorder.updateCount(for: .shell)
         let treeBaseline = recorder.updateCount(for: .fileTree)
         let editorBaseline = recorder.updateCount(for: .editor)
 
         for iteration in 0..<100 {
-            let label = "tab-\(iteration).ex"
-            gui.workspaceState.install(Self.workspaceSnapshot(label: label))
+            let label = "menu-\(iteration).ex"
+            gui.menuBarState.update(RenderCommand.shellWitnessItems([label]))
             await recorder.waitForValue(label, point: .shell)
         }
 
-        #expect(recorder.updateCount(for: .shell) - tabBaseline == 100)
+        #expect(recorder.updateCount(for: .shell) - menuBaseline == 100)
         #expect(recorder.updateCount(for: .fileTree) - treeBaseline == 0)
         #expect(recorder.updateCount(for: .editor) - editorBaseline == 0)
 
@@ -783,19 +783,19 @@ struct GUIFrameSwiftUIInvalidationTests {
     }
 
     @Test(
-        "1,000 dispatcher commits mount only coherent tab and FileTree pairs",
+        "1,000 dispatcher commits mount only coherent menu and FileTree pairs",
         .timeLimit(.minutes(2))
     )
     func persistentContentViewPublishesCanonicalPresentationCoherently() async throws {
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
-        let oldTabs = [Self.workspaceTab(id: 1, label: "old.ex", path: "/tmp/old.ex")]
-        let newTabs = [Self.workspaceTab(id: 2, label: "new.ex", path: "/tmp/new.ex")]
+        let oldFiles = [(label: "old.ex", path: "/tmp/old.ex")]
+        let newFiles = [(label: "new.ex", path: "/tmp/new.ex")]
         try publishCanonicalFrame(
             dispatcher,
             frameSeq: 1,
             baseFrameSeq: 0,
-            tabs: oldTabs,
+            files: oldFiles,
             editorText: "resident editor",
             selectedFile: "old.ex",
             generation: 2
@@ -814,49 +814,49 @@ struct GUIFrameSwiftUIInvalidationTests {
             dispatcher,
             frameSeq: 2,
             baseFrameSeq: 1,
-            tabs: newTabs,
+            files: newFiles,
             selectedFile: "new.ex",
             generation: 2
         )
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
-        #expect(recorder.installedTabAndTree()?.tab == "old.ex")
-        #expect(recorder.installedTabAndTree()?.tree == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.menu == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.tree == "old.ex")
         expectUnchangedCounts(baselineCounts, recorder: recorder)
 
         dispatcher.resourcePolicyRejected()
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
-        #expect(recorder.installedTabAndTree()?.tab == "old.ex")
-        #expect(recorder.installedTabAndTree()?.tree == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.menu == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.tree == "old.ex")
 
         stageCanonicalShellFrame(
             dispatcher,
             frameSeq: 3,
             baseFrameSeq: 1,
-            tabs: newTabs,
+            files: newFiles,
             selectedFile: "new.ex",
             generation: 2
         )
         dispatcher.dispatch(.commitFrame(frameSeq: 99, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
-        #expect(recorder.installedTabAndTree()?.tab == "old.ex")
-        #expect(recorder.installedTabAndTree()?.tree == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.menu == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.tree == "old.ex")
 
         stageCanonicalShellFrame(
             dispatcher,
             frameSeq: 4,
             baseFrameSeq: 1,
-            tabs: newTabs,
+            files: newFiles,
             selectedFile: "new.ex",
             generation: 1
         )
         dispatcher.dispatch(.commitFrame(frameSeq: 4, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         await Task.yield()
-        #expect(recorder.installedTabAndTree()?.tab == "old.ex")
-        #expect(recorder.installedTabAndTree()?.tree == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.menu == "old.ex")
+        #expect(recorder.installedMenuAndTree()?.tree == "old.ex")
 
         var priorFrameSeq: UInt32 = 1
         var frameSeq: UInt32 = 5
@@ -868,7 +868,7 @@ struct GUIFrameSwiftUIInvalidationTests {
                 dispatcher,
                 frameSeq: frameSeq,
                 baseFrameSeq: priorFrameSeq,
-                tabs: usesNew ? newTabs : oldTabs,
+                files: usesNew ? newFiles : oldFiles,
                 selectedFile: expected,
                 generation: 2
             )
@@ -876,8 +876,8 @@ struct GUIFrameSwiftUIInvalidationTests {
             await recorder.waitForValue(expected, point: .shell)
             await recorder.waitForValue(expected, point: .fileTree)
 
-            let pair = try #require(recorder.installedTabAndTree())
-            if pair.tab != pair.tree {
+            let pair = try #require(recorder.installedMenuAndTree())
+            if pair.menu != pair.tree {
                 hybridPairs += 1
             }
             priorFrameSeq = frameSeq
@@ -886,7 +886,7 @@ struct GUIFrameSwiftUIInvalidationTests {
 
         #expect(hybridPairs == 0)
         #expect(recorder.view(for: .shell)?.nativeLocalValue == "")
-        #expect(recorder.stateObjectIDs(for: .shell) == [ObjectIdentifier(gui.workspaceState)])
+        #expect(recorder.stateObjectIDs(for: .shell) == [ObjectIdentifier(gui.menuBarState)])
         #expect(recorder.stateObjectIDs(for: .fileTree) == [ObjectIdentifier(gui.fileTreeState)])
     }
 
@@ -904,7 +904,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             ("StatusBarState", "Sources/Views/EditorChrome/StatusBarState.swift", [
                 "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in",
             ]),
-            ("WorkspaceState", "Sources/Views/EditorChrome/WorkspaceState.swift", []),
             ("TasksDrawerState", "Sources/Views/EditorChrome/TasksDrawerState.swift", []),
             ("FileTreeState", "Sources/Views/Sidebar/FileTreeState.swift", [
                 "@ObservationIgnored private let localPresentationStore: LocalPresentationStore",
@@ -1156,19 +1155,12 @@ struct GUIFrameSwiftUIInvalidationTests {
         _ dispatcher: CommandDispatcher,
         frameSeq: UInt32,
         baseFrameSeq: UInt32,
-        tabs: [Wire.WorkspaceTabEntry],
+        files: [(label: String, path: String)],
         selectedFile: String,
         generation: UInt32 = 1
     ) {
         dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: baseFrameSeq, generation: generation))
-        dispatcher.dispatch(.guiWorkspaces(
-            version: UInt8(clamping: frameSeq),
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: tabs
-        ))
+        dispatcher.dispatch(.shellWitness(files.map(\.label)))
         dispatcher.dispatch(.guiFileTree(
             version: UInt8(clamping: frameSeq),
             treeFlags: 0x23,
@@ -1177,12 +1169,12 @@ struct GUIFrameSwiftUIInvalidationTests {
             treeWidth: 30,
             rootPath: "/tmp",
             errorReason: "",
-            entries: tabs.enumerated().map { index, tab in
+            entries: files.enumerated().map { index, file in
                 Self.fileTreeEntry(
                     index: index,
-                    id: tab.label,
-                    path: tab.path,
-                    selected: tab.label == selectedFile
+                    id: file.label,
+                    path: file.path,
+                    selected: file.label == selectedFile
                 )
             }
         ))
@@ -1192,7 +1184,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         _ dispatcher: CommandDispatcher,
         frameSeq: UInt32,
         baseFrameSeq: UInt32,
-        tabs: [Wire.WorkspaceTabEntry],
+        files: [(label: String, path: String)],
         editorText: String,
         selectedFile: String,
         generation: UInt32 = 1
@@ -1201,14 +1193,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         if baseFrameSeq == 0 {
             dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         }
-        dispatcher.dispatch(.guiWorkspaces(
-            version: UInt8(clamping: frameSeq),
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: tabs
-        ))
+        dispatcher.dispatch(.shellWitness(files.map(\.label)))
         dispatcher.dispatch(.guiSidebars(
             version: UInt8(clamping: frameSeq),
             activeId: "file_tree",
@@ -1232,12 +1217,12 @@ struct GUIFrameSwiftUIInvalidationTests {
             treeWidth: 30,
             rootPath: "/tmp",
             errorReason: "",
-            entries: tabs.enumerated().map { index, tab in
+            entries: files.enumerated().map { index, file in
                 Self.fileTreeEntry(
                     index: index,
-                    id: tab.label,
-                    path: tab.path,
-                    selected: tab.label == selectedFile
+                    id: file.label,
+                    path: file.path,
+                    selected: file.label == selectedFile
                 )
             }
         ))
@@ -1263,14 +1248,7 @@ struct GUIFrameSwiftUIInvalidationTests {
     }
 
     private func stageDomainCommands(_ dispatcher: CommandDispatcher, labels: Labels) {
-        dispatcher.dispatch(.guiWorkspaces(
-            version: 1,
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: [Self.workspaceTab(id: 1, label: labels.shell, path: "/tmp/\(labels.shell)")]
-        ))
+        dispatcher.dispatch(.shellWitness([labels.shell]))
         dispatcher.dispatch(Self.emptyStateCommand(label: labels.editor))
         dispatcher.dispatch(.guiCompletion(
             visible: true,
@@ -1476,32 +1454,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             content: content
         )
     }
-
-    private static func workspaceSnapshot(label: String) -> WorkspacePresentationSnapshot {
-        WorkspacePresentationSnapshot(
-            version: 1,
-            activeWorkspaceId: 0,
-            mode: .editor,
-            flags: [],
-            workspaces: [],
-            visibleTabs: [workspaceTab(id: 1, label: label, path: "/tmp/\(label)")]
-        )
-    }
-
-    private static func workspaceTab(id: UInt32, label: String, path: String) -> Wire.WorkspaceTabEntry {
-        Wire.WorkspaceTabEntry(
-            id: id,
-            workspaceId: 0,
-            kind: 0,
-            flags: 0,
-            pathHash: id,
-            tintColorRGB: 0,
-            icon: "",
-            label: label,
-            path: path
-        )
-    }
-
     private static func fileTreeEntry(
         index: Int,
         id: String,

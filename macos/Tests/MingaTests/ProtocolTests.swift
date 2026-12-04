@@ -1240,7 +1240,6 @@ struct FrontendActionCompositionTests {
     @Test("consumer actions map semantic values at composition")
     func consumerActionsMapAtComposition() {
         #expect(FrontendActionComposition.outbound(AgentChatView.Action.agentToolToggle(messageID: 9)) == .agentToolToggle(messageID: 9))
-        #expect(FrontendActionComposition.outbound(WorkspaceHeaderView.Action.rename(id: 3, name: "Docs")) == .workspaceRename(id: 3, name: "Docs"))
         #expect(FrontendActionComposition.outbound(NotificationCenterView.Action.invoke(id: "build", actionID: "retry")) == .notificationAction(id: "build", actionID: "retry"))
         let gitTarget = GitStatusEntryTarget(panelID: 41, path: "lib/a.ex", section: 2)
         #expect(FrontendActionComposition.outbound(GitStatusView.Action.openDiff(gitTarget)) == .gitOpenDiff(gitTarget))

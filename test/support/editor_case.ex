@@ -838,23 +838,6 @@ defmodule Minga.Test.EditorCase do
     Enum.map(get_editor_state(editor).shell_runtime.state.tab_bar.tabs, & &1.label)
   end
 
-  @doc "Returns the active workspace ID."
-  @spec active_workspace_id(editor_ctx()) :: non_neg_integer()
-  def active_workspace_id(%{editor: editor}) do
-    MingaEditor.State.TabBar.active_workspace_id(
-      get_editor_state(editor).shell_runtime.state.tab_bar
-    )
-  end
-
-  @doc "Returns visible file tabs for the given workspace ID."
-  @spec visible_file_tabs(editor_ctx(), non_neg_integer()) :: [map()]
-  def visible_file_tabs(%{editor: editor}, workspace_id) do
-    MingaEditor.State.TabBar.visible_file_tabs(
-      get_editor_state(editor).shell_runtime.state.tab_bar,
-      workspace_id
-    )
-  end
-
   @doc "Returns the picker payload (ModalOverlay.Picker) when a picker is open, or nil."
   @spec modal_picker(editor_ctx()) :: MingaEditor.State.ModalOverlay.Picker.t() | nil
   def modal_picker(%{editor: editor}) do

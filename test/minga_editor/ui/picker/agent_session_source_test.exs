@@ -10,8 +10,6 @@ defmodule MingaEditor.UI.Picker.AgentSessionSourceTest do
   alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Search
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Conversation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
@@ -157,7 +155,6 @@ defmodule MingaEditor.UI.Picker.AgentSessionSourceTest do
       editing: VimState.new(),
       search: %Search{},
       viewport: Viewport.new(24, 80),
-      tab_bar: TabBar.new(Tab.new_file(1, "fixture.txt")),
       picker_ui: %{
         context: %{persisted_only: true, session_store_dir: dir, archive_view: archive_view?}
       },

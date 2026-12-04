@@ -152,7 +152,6 @@ enum RenderCommand: Sendable {
     case guiFocusOwner(Wire.FocusOwner)
     case guiSplitSeparators(borderColor: UInt32, verticals: [Wire.VerticalSeparator], horizontals: [Wire.HorizontalSeparator])
     case guiGitStatus(repoState: UInt8, syncing: Bool, ahead: UInt16, behind: UInt16, branchName: String, entries: [Wire.GitStatusEntry], toast: (message: String, level: UInt8, action: UInt8)?, entryBasePath: String, lastCommitMessage: String, stashCount: UInt16, toastID: UInt64 = 0, panelID: UInt64, commitTargetID: UInt64, empty: Wire.EmptyList? = nil)
-    case guiWorkspaces(version: UInt8, activeWorkspaceId: UInt16, mode: WorkspaceViewMode, flags: WorkspaceFlags, workspaces: [Wire.WorkspaceEntry], visibleTabs: [Wire.WorkspaceTabEntry])
     case guiConfigState(Wire.ConfigState)
     case guiMenuBar([Wire.MenuBarItem])
     case guiNotifications([Wire.EditorNotification])
@@ -1234,7 +1233,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var modelineLeftSegments: [Wire.StatusBarSegment] = []
         var modelineRightSegments: [Wire.StatusBarSegment] = []
         var selection = StatusBarUpdate.SelectionInfo(mode: 0, size: 0)
-        var workspace: StatusBarUpdate.WorkspaceInfo? = nil
         var pendingKeys = ""
         var review: StatusBarUpdate.Review? = nil
         var conflictIndex: UInt32?
@@ -1337,36 +1335,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             case 0x0C: // Selection: selection_mode(1) + selection_size(4)
                 guard sectionLen >= 5 else { break }
                 selection = StatusBarUpdate.SelectionInfo(mode: data[sStart], size: try readU32(data, sStart + 1))
-
-            case 0x0D: // Workspace: active workspace summary
-                guard sectionLen >= 15 else { break }
-                let workspaceId = try readU16(data, sStart)
-                let workspaceKind = data[sStart + 2]
-                let workspaceStatus = data[sStart + 3]
-                let workspaceFlags = try readU16(data, sStart + 4)
-                let draftCount = try readU16(data, sStart + 6)
-                let conflictCount = try readU16(data, sStart + 8)
-                let backgroundCount = try readU16(data, sStart + 10)
-                let attentionCount = try readU16(data, sStart + 12)
-                let labelLen = Int(data[sStart + 14])
-                guard sectionLen >= 15 + labelLen + 1 else { break }
-                let label = try decodeUTF8(data[(sStart + 15)..<(sStart + 15 + labelLen)]) ?? ""
-                let iconLenPos = sStart + 15 + labelLen
-                let iconLen = Int(data[iconLenPos])
-                guard sectionLen >= 16 + labelLen + iconLen else { break }
-                let icon = try decodeUTF8(data[(iconLenPos + 1)..<(iconLenPos + 1 + iconLen)]) ?? ""
-                workspace = StatusBarUpdate.WorkspaceInfo(
-                    id: workspaceId,
-                    kind: workspaceKind,
-                    status: workspaceStatus,
-                    flags: workspaceFlags,
-                    draftCount: draftCount,
-                    conflictCount: conflictCount,
-                    backgroundCount: backgroundCount,
-                    attentionCount: attentionCount,
-                    label: label,
-                    icon: icon
-                )
 
             case 0x0E: // PendingKeys (showcmd): keys_len(2) + keys
                 guard sectionLen >= 2 else { break }
@@ -1489,7 +1457,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             modelineLeftSegments: modelineLeftSegments,
             modelineRightSegments: modelineRightSegments,
             selection: selection,
-            workspace: workspace,
             pendingKeys: pendingKeys,
             review: review,
             messageActions: messageActions,
@@ -2856,114 +2823,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         )
         return (.guiGitStatus(repoState: gsRepoState, syncing: gsSyncing, ahead: gsAhead, behind: gsBehind, branchName: gsBranchName, entries: gsEntries, toast: gsToast, entryBasePath: gsEntryBasePath, lastCommitMessage: gsLastCommitMessage, stashCount: gsStashCount, toastID: gsToastID, panelID: gsPanelID, commitTargetID: gsCommitTargetID, empty: gsEmpty),
                 gsPos - offset)
-
-    case .guiWorkspaces:
-        // Canonical length-prefixed workspace payload.
-        // opcode(1) + payload_len(2) + version(1) + active_workspace_id(2) + mode(1) + flags(1)
-        // + workspace_count(1) + workspaces... + visible_tab_count(2) + visible_tabs...
-        guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }
-        let payloadLen = Int(try readU16(data, rest))
-        let payloadStart = rest + 2
-        let payloadEnd = payloadStart + payloadLen
-        guard data.count >= payloadEnd else { throw ProtocolDecodeError.malformed }
-        guard payloadLen >= 6 else { throw ProtocolDecodeError.malformed }
-
-        let version = data[payloadStart]
-        let activeGId = try readU16(data, payloadStart + 1)
-        let mode = data[payloadStart + 3]
-        let workspaceFlags = data[payloadStart + 4]
-        let workspaceCount = Int(data[payloadStart + 5])
-        var workspaces: [Wire.WorkspaceEntry] = []
-        try FrameDecodeAccounting.reserve(.arrayEntries, workspaceCount)
-        workspaces.reserveCapacity(workspaceCount)
-        var pos = payloadStart + 6
-
-        for _ in 0..<workspaceCount {
-            guard pos + 18 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let id = try readU16(data, pos)
-            let kind = data[pos + 2]
-            let status = data[pos + 3]
-            let flags = try readU16(data, pos + 4)
-            let colorR = data[pos + 6]
-            let colorG = data[pos + 7]
-            let colorB = data[pos + 8]
-            let tabCount = try readU16(data, pos + 9)
-            let draftCount = try readU16(data, pos + 11)
-            let conflictCount = try readU16(data, pos + 13)
-            let runningBackgroundCount = try readU16(data, pos + 15)
-            let labelLen = Int(data[pos + 17])
-            guard pos + 18 + labelLen + 1 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let label = try readRequiredUTF8(data[(pos + 18)..<(pos + 18 + labelLen)])
-            let iconLenPos = pos + 18 + labelLen
-            let iconLen = Int(data[iconLenPos])
-            guard iconLenPos + 1 + iconLen <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let icon = try readRequiredUTF8(data[(iconLenPos + 1)..<(iconLenPos + 1 + iconLen)])
-
-            try FrameDecodeAccounting.reserve(.arrayEntries, 1)
-            workspaces.append(Wire.WorkspaceEntry(
-                id: id,
-                kind: kind,
-                status: status,
-                flags: flags,
-                colorR: colorR,
-                colorG: colorG,
-                colorB: colorB,
-                tabCount: tabCount,
-                draftCount: draftCount,
-                conflictCount: conflictCount,
-                runningBackgroundCount: runningBackgroundCount,
-                label: label,
-                icon: icon
-            ))
-            pos = iconLenPos + 1 + iconLen
-        }
-
-        guard pos + 2 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-        let visibleTabCount = Int(try readU16(data, pos))
-        pos += 2
-        var visibleTabs: [Wire.WorkspaceTabEntry] = []
-        try FrameDecodeAccounting.reserve(.arrayEntries, visibleTabCount)
-        visibleTabs.reserveCapacity(visibleTabCount)
-
-        for _ in 0..<visibleTabCount {
-            guard pos + 14 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let id = try readU32(data, pos)
-            let workspaceId = try readU16(data, pos + 4)
-            let kind = data[pos + 6]
-            let flags = try readU16(data, pos + 7)
-            let pathHash = try readU32(data, pos + 9)
-            let iconLen = Int(data[pos + 13])
-            guard pos + 14 + iconLen + 2 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let icon = try readRequiredUTF8(data[(pos + 14)..<(pos + 14 + iconLen)])
-            let labelLenPos = pos + 14 + iconLen
-            let labelLen = Int(try readU16(data, labelLenPos))
-            guard labelLenPos + 2 + labelLen + 2 <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let label = try readRequiredUTF8(data[(labelLenPos + 2)..<(labelLenPos + 2 + labelLen)])
-            let pathLenPos = labelLenPos + 2 + labelLen
-            let pathLen = Int(try readU16(data, pathLenPos))
-            let tintBytes = version >= 2 ? 4 : 0
-            guard pathLenPos + 2 + pathLen + tintBytes <= payloadEnd else { throw ProtocolDecodeError.malformed }
-            let path = try readRequiredUTF8(data[(pathLenPos + 2)..<(pathLenPos + 2 + pathLen)])
-            let tintColorRGB = version >= 2 ? try readU32(data, pathLenPos + 2 + pathLen) : 0
-
-            try FrameDecodeAccounting.reserve(.arrayEntries, 1)
-            visibleTabs.append(Wire.WorkspaceTabEntry(
-                id: id,
-                workspaceId: workspaceId,
-                kind: kind,
-                flags: flags,
-                pathHash: pathHash,
-                tintColorRGB: tintColorRGB,
-                icon: icon,
-                label: label,
-                path: path
-            ))
-            pos = pathLenPos + 2 + pathLen + tintBytes
-        }
-
-        guard pos == payloadEnd else { throw ProtocolDecodeError.malformed }
-        return (.guiWorkspaces(version: version, activeWorkspaceId: activeGId, mode: WorkspaceViewMode(rawValue: mode), flags: WorkspaceFlags(rawValue: workspaceFlags), workspaces: workspaces, visibleTabs: visibleTabs),
-                payloadEnd - offset)
 
     case .guiIndentGuides:
         // Forward-compatible format: opcode(1) + payload_length(2) + payload

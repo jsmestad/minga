@@ -329,7 +329,6 @@ opcode(1) + section_count(1) + [section_id(1) + section_len(2) + payload(section
 | 0x0A | Indent | indent_type(1: 0=spaces, 1=tabs) + indent_size(1) |
 | 0x0B | ModelineSegments | version(1, currently 2) + left_count(2) + right_count(2) + left segments + right segments. Each v2 segment is name_len(1) + name + fg(3) + bg(3) + attrs(1) + text_len(2) + text + target_len(2) + target. |
 | 0x0C | Selection | selection_mode(1: 0=none, 1=chars, 2=lines) + selection_size(4) |
-| 0x0D | Workspace | id(2) + kind(1) + status(1) + flags(2) + draft_count(2) + conflict_count(2) + background_count(2) + attention_count(2) + label_len(1) + label + icon_len(1) + icon |
 | 0x0E | PendingKeys | keys_len(2) + keys |
 | 0x0F | Operation | operation_id(8) + kind(1) + status(1) + flags(1) + message_len(2) + message + queue_position(2) + queue_total(2) + progress_current(4) + progress_total(4) |
 | 0x10 | Review | path_len(2) + path + freshness(1: 0=current, 1=stale) + generation(4) + item_id_len(2) + item_id |
@@ -366,9 +365,7 @@ Parser status: 0=available, 1=unavailable, 2=restarting
 
 Agent status: 0=idle, 1=thinking, 2=tool_executing, 3=error, 4=plan, 5=approval_waiting, 6=needs_you, 7=stopped, 8=needs_review, 9=done
 
-The `[[agent_statuses]]` table in `docs/design_tokens.toml` maps these bytes to display states: thinking and tool_executing mean Working; approval_waiting, needs_you and needs_review mean Needs you; error means Failed; stopped means Stopped; done means Done. Idle and plan show no state because plan mode is reported independently of a running turn. Frontends use `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go) so the workspace pill and modeline agree.
-
-Workspace kind: 0=manual, 1=agent. Workspace status uses the same values as agent status. Workspace flags: bit 0=attention, bit 1=closeable.
+The `[[agent_statuses]]` table in `docs/design_tokens.toml` maps these bytes to display states: thinking and tool_executing mean Working; approval_waiting, needs_you and needs_review mean Needs you; error means Failed; stopped means Stopped; done means Done. Idle and plan show no state because plan mode is reported independently of a running turn. Frontends use `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go) so the conversation and modeline agree.
 
 Session status (agent variant): the same Agent status bytes, 0=idle through 9=done. A failed Agent start reports `needs_you`, not `error`.
 
@@ -378,7 +375,7 @@ Macro recording: 0=not recording, 1-26=recording register a-z
 
 `ModelineSegments` (format 3) is the modeline, segment by segment, in the order the frontend draws it: the left cluster, then the right cluster. Each segment carries `name`, `fg`, `bg`, `attrs`, `text` and `target` (as in format 2), then `drop` (u8), `flags` (u8), `state` (u8), `compact` (string16), `key` (string8) and `label` (string16).
 
-- `name` is the segment id: `mode`, `needs_you`, `filename`, `change`, `git`, `minga`, `errors`, `warnings`, `problem`, `filetype`, `position`, an optional built-in (`indent`, `percent`, `background_agent`, `plan_limit`, `draft`, `conflict`, `merge_conflict`, `workspace`, `parser`) or a custom segment's name.
+- `name` is the segment id: `mode`, `needs_you`, `filename`, `change`, `git`, `minga`, `errors`, `warnings`, `problem`, `filetype`, `position`, an optional built-in (`indent`, `percent`, `background_agent`, `plan_limit`, `merge_conflict`, `parser`) or a custom segment's name.
 - `text` is the segment's words without padding; the frontend owns insets and gaps (`docs/design/anatomy.md`, Modeline segments). Errors and warnings send their count; the frontend draws the severity's mark before it (an SF Symbol on macOS, `E` and `W` in the TUI).
 - `fg` and `bg` are colours the BEAM resolved from the segment's design-token role. `attrs` uses the same low bits as `draw_text`: bit 0 bold, bit 1 underline, bit 2 italic.
 - `target` is empty for a segment without a click. The frontend echoes this string unchanged in the `execute_command` GUI action. The `change` segment's target includes the displayed window, buffer, text version, review revision, and cursor; the BEAM ignores the click if any of them changed. A valid click moves as `]h` would from that cursor.
@@ -1267,32 +1264,6 @@ opcode(1) + payload_len(2) + request_id(4) + request_type(1) + suggested_path_le
 
 This command is an out-of-band lifecycle command. It is not retained or coalesced with render frames. The native frontend must suspend editor focus reclamation while the panel is open and restore the editor as first responder after acceptance or cancellation.
 
-### 0x98 — gui_workspaces
-
-Canonical workspace state for native frontends. This is the source of truth for workspace headers, active-workspace file tabs, badges, and workspace view mode. The old agent-group payload is gone; frontends should not infer workspace state from tab order or legacy agent-only lists.
-
-```
-opcode(1) + payload_len(2) + payload(payload_len)
-
-Payload:
-  version(1) + active_workspace_id(2) + mode(1) + flags(1) + workspace_count(1)
-  + workspaces... + visible_tab_count(2) + visible_tabs...
-
-Per workspace:
-  id(2) + kind(1) + status(1) + flags(2) + color_r(1) + color_g(1) + color_b(1)
-  + tab_count(2) + draft_count(2) + conflict_count(2) + running_background_count(2)
-  + label_len(1) + label(label_len) + icon_len(1) + icon(icon_len)
-
-Per visible tab:
-  id(4) + workspace_id(2) + kind(1) + flags(2) + path_hash(4)
-  + icon_len(1) + icon(icon_len) + label_len(2) + label(label_len)
-  + path_len(2) + path(path_len) + tint_color_rgb(4)
-```
-
-`version` is currently 2. Version 2 adds `tint_color_rgb` to each visible tab entry and bit 5 for pinned tabs. `mode`: 0 = editor, 1 = agent, 2 = file_tree, 3 = other. Workspace `kind`: 0 = manual, 1 = agent. Visible tab `kind`: 0 = file, 1 = agent. `status`: the Agent status byte of section 0x09 above (0 = idle through 9 = done), named through the same token table. Workspace flags: bit 0 = attention, bit 1 = closeable. Visible tab flags: bit 0 = dirty, bit 1 = attention, bit 2 = draft, bit 3 = draft_elsewhere, bit 4 = conflict, bit 5 = pinned, bit 6 = ephemeral (file tab backed by no file on disk, e.g. Untitled-1). `tint_color_rgb` is `0` for no tint, otherwise `0xRRGGBB`.
-
-The workspace list includes the manual project workspace and all agent workspaces. The visible tab list includes the active workspace's agent tab first when present, followed by its file tabs. Agent view remains a workspace zoom surface, so it is not encoded as a normal file tab.
-
 ### 0x99 — gui_notifications
 
 Structured notification center state for native frontends. The BEAM owns the model and sends full snapshots. Native frontends render the stack as bottom-right chrome and send dismiss or action clicks back through `gui_action`.
@@ -1380,9 +1351,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x1C | git_unstage_all | panel_id(8) | Unstage all changes in the offered Git Status panel's repository |
 | 0x1D | git_commit | panel_id(8) + amend(1) + msg_len(2) + msg(msg_len) | Commit with the draft message, or amend when `amend` is 1 |
 | 0x1E | git_open_file | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open the displayed file in the editor |
-| 0x1F | workspace_rename | id(2) + name_len(2) + name(name_len) | Rename an agent workspace group |
-| 0x20 | workspace_set_icon | id(2) + icon_len(1) + icon(icon_len) | Change an agent workspace icon |
-| 0x21 | workspace_close | id(2) | Close an agent workspace |
 | 0x22 | space_leader_chord | codepoint(4) + modifiers(1) | Enter leader mode from a clean Space chord |
 | 0x23 | space_leader_retract | codepoint(4) + modifiers(1) | Retract a literal Space and enter leader mode |
 | 0x24 | find_pasteboard_search | direction(1) + text_len(2) + text(text_len) | Search from the macOS find pasteboard |
@@ -1703,7 +1671,7 @@ Normal-mode leader sequences name `editor_view / editor` when the underlying sou
 
 The semantic UI encoder sends exactly one command when the owner changes and on every keyframe, before window content. It sends none when the owner is unchanged in a delta frame. The command belongs to the frame transaction: a rejected frame must not change focus. A recovery keyframe restores the authoritative owner even when the previous frontend state was lost.
 
-Native frontends apply the named responder; they never choose a responder the frame did not name. If a field is not registered yet, they retain the owner and apply it when the field enters the hierarchy. Native modals and active native text editing, including input method composition, defer owner application until editing ends. Frontend-local workspace rename and icon-search fields acquire an immediate local text lease without a BEAM round trip; an owner change waits until that lease ends. Window activation, hierarchy rebuild, file drop, and native modal completion reapply the last committed owner.
+Native frontends apply the named responder; they never choose a responder the frame did not name. If a field is not registered yet, they retain the owner and apply it when the field enters the hierarchy. Native modals and active native text editing, including input method composition, defer owner application until editing ends. Window activation, hierarchy rebuild, file drop, and native modal completion reapply the last committed owner.
 
 The Go TUI retains the decoded owner in its committed chrome store and resolves its focused component from that fact, never from surface visibility. It has no native responder chain and continues sending keys to the BEAM. Agent input likewise uses the editor responder on macOS: `agent` is the BEAM-routed surface, not a separate native text field. Command input is `command_completion` or `prompt`, not a new minibuffer responder. Source generations are not a frontend-created counter; the enclosing frame identifies every committed change.
 

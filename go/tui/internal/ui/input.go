@@ -201,7 +201,7 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	if !isWheelButton(mouse.Button) && (row < 0 || col < 0) {
 		// Unrouted presses outside the grid must not become buffer clicks.
 		// Releases and drags still need to reach the BEAM if the pointer
-		// crosses the header or sidebar while resizing a divider.
+		// crosses the sidebar while resizing a divider.
 		if _, isPress := msg.(tea.MouseClickMsg); isPress {
 			return nil, false
 		}

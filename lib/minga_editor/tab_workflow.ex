@@ -23,11 +23,10 @@ defmodule MingaEditor.TabWorkflow do
   alias MingaEditor.UI.Picker.AgentDraftAttachmentSource
   alias MingaEditor.UI.Picker.AgentHistorySource
   alias MingaEditor.UI.Picker.AgentRetainedOutputSource
-  alias MingaEditor.WorkspaceWorkflow
 
   @opaque staged_switch ::
             {:unchanged, EditorState.t()}
-            | {:switched, EditorState.t(), EditorState.t(), Tab.t(), pid() | nil}
+            | {:switched, EditorState.t(), pid() | nil}
 
   @doc "Switches tabs and performs the external work requested by the pure transition result."
   @spec switch(EditorState.t(), Tab.id()) :: EditorState.t()
@@ -51,8 +50,7 @@ defmodule MingaEditor.TabWorkflow do
           |> finish_switch()
           |> HighlightSync.ensure_active_buffer_presentation(old_buffer)
 
-        state
-        |> WorkspaceWorkflow.persist_changes(transitioned)
+        transitioned
         |> InFileReview.resume_ready()
         |> TaskReviewWorkflow.resume()
     end
@@ -77,25 +75,23 @@ defmodule MingaEditor.TabWorkflow do
       :accepted ->
         old_buffer = state.workspace.buffers.active
 
-        {transitioned, {:switched, %Tab{} = target}} =
-          EditorState.switch_tab(state, target_id)
-
-        {:switched, state, transitioned, target, old_buffer}
+        {transitioned, {:switched, %Tab{}}} = EditorState.switch_tab(state, target_id)
+        {:switched, transitioned, old_buffer}
     end
   end
 
   @doc "Returns the effect-free state produced by a staged tab switch."
   @spec staged_state(staged_switch()) :: EditorState.t()
   def staged_state({:unchanged, state}), do: state
-  def staged_state({:switched, _base, state, _target, _old_buffer}), do: state
+  def staged_state({:switched, state, _old_buffer}), do: state
 
-  @doc "Runs the presentation and persistence effects for an accepted staged switch."
+  @doc "Runs the presentation effects for an accepted staged switch."
   @spec commit_staged_switch(staged_switch(), EditorState.t()) :: EditorState.t()
   def commit_staged_switch({:unchanged, _staged_state}, %EditorState{} = accepted_state),
     do: accepted_state
 
   def commit_staged_switch(
-        {:switched, persistence_base, _staged_state, _target, old_buffer},
+        {:switched, _staged_state, old_buffer},
         %EditorState{} = accepted_state
       ) do
     accepted_state
@@ -104,39 +100,6 @@ defmodule MingaEditor.TabWorkflow do
       :tab_highlight,
       &HighlightSync.ensure_active_buffer_presentation(&1, old_buffer)
     )
-    |> NavigationFinalizer.run(
-      :workspace_persistence,
-      &WorkspaceWorkflow.persist_changes(persistence_base, &1)
-    )
-  end
-
-  @doc "Restores a context and synchronizes its workspace-backed agent presentation."
-  @spec restore_context(EditorState.t(), Tab.context() | Tab.legacy_context()) :: EditorState.t()
-  def restore_context(%EditorState{} = state, context) when is_map(context) do
-    old_buffer = state.workspace.buffers.active
-
-    state
-    |> EditorState.restore_tab_context(context)
-    |> finish_restore(old_buffer)
-  end
-
-  @doc "Restores the exact replacement after a tab closes and installs its presentation."
-  @spec restore_after_close(EditorState.t(), Tab.t()) :: EditorState.t()
-  def restore_after_close(%EditorState{} = state, %Tab{} = target) do
-    old_buffer = state.workspace.buffers.active
-
-    state
-    |> EditorState.restore_tab_after_close(target)
-    |> finish_restore(old_buffer)
-  end
-
-  @spec finish_restore(EditorState.t(), pid() | nil) :: EditorState.t()
-  defp finish_restore(state, old_buffer) do
-    state
-    |> ConversationWorkflow.rejoin_focused()
-    |> MingaEditor.Agent.SubagentPeekWorkflow.resume_in_workspace()
-    |> HighlightSync.ensure_active_buffer_presentation(old_buffer)
-    |> TaskReviewWorkflow.resume()
   end
 
   @spec finish_switch(EditorState.t()) :: EditorState.t()

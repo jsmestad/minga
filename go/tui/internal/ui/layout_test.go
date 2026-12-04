@@ -11,11 +11,11 @@ import (
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
-func TestTerminalGridReportsCommittedHeaderFit(t *testing.T) {
+func TestTerminalGridFitsTheWholeScreen(t *testing.T) {
 	out := make(chan []byte, 32)
-	model := New(100, 16, out)
-	if ready := model.ReadyPacket(); !bytes.Equal(ready, protocol.EncodeReady(100, 15)) {
-		t.Fatalf("ready must exclude the startup title row: %x", ready)
+	model := New(120, 40, out)
+	if ready := model.ReadyPacket(); !bytes.Equal(ready, protocol.EncodeReady(120, 40)) {
+		t.Fatalf("ready must report all screen rows: %x", ready)
 	}
 	assertResize := func(cols, rows uint16) {
 		t.Helper()
@@ -38,22 +38,30 @@ func TestTerminalGridReportsCommittedHeaderFit(t *testing.T) {
 		model = updated.(Model)
 	}
 
-	resize(100, 16)
+	resize(120, 40)
 	assertResize(0, 0)
-	workspaces := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
-		Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
-	}}
-	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), workspaces)
-	assertResize(0, 0) // Uncommitted chrome cannot change the measured grid.
-	model = applyTo(t, model, commitFrame(1))
-	assertResize(0, 0) // The workspace row replaces the title rather than expanding the header.
-	if model.layout.grid.Y != 1 || model.layout.body.Height != 14 || model.layout.footer.Y != 15 {
-		t.Fatalf("one header row plus explicit footer does not fit 16 screen rows: %+v", model.layout)
+	firstRow := func() {
+		t.Helper()
+		lines := strings.Split(renderedBody(model), "\n")
+		if !strings.Contains(lines[0], "first editable row") {
+			t.Fatalf("first screen row is not editable: %q", lines[0])
+		}
+		packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{X: 7, Y: 0, Button: tea.MouseLeft}))
+		if !ok || mouseRow(packet) != 0 || mouseCol(packet) != 7 {
+			t.Fatalf("first-row click did not reach the matching editor cell: %x", packet)
+		}
 	}
-
-	resize(99, 16)
-	assertResize(99, 15)
-	resize(99, 16)
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), protocol.Command{
+		Kind: protocol.CommandWindowContent,
+		Window: protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "first editable row"}}, GeometrySet: true,
+			Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 24, Height: 1}}},
+	}, commitFrame(1))
+	assertResize(0, 0)
+	firstRow()
+	resize(80, 24)
+	assertResize(80, 24)
+	firstRow()
+	resize(80, 24)
 	assertResize(0, 0)
 
 	timeline := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
@@ -61,16 +69,16 @@ func TestTerminalGridReportsCommittedHeaderFit(t *testing.T) {
 	}}
 	placement := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
 		Opcode: generated.OPGuiSurfaceLayout, Placements: []generated.SurfacePlacement{{
-			SurfaceID: surfaceIDEditTimeline, Rect: generated.Rect{Row: 9, Width: 99, Height: 3},
+			SurfaceID: surfaceIDEditTimeline, Rect: generated.Rect{Row: 9, Width: 80, Height: 3},
 		}},
 	}}
 	model = applyTo(t, model, beginFrame(2, 1), timelineMinibufferCommand(t, true), timeline, placement, commitFrame(2))
 	assertResize(0, 0)
-	if model.layout.body.Height != 9 || model.layout.timeline.Y != 10 || model.layout.footer.Y != 14 {
+	if model.layout.body.Height != 9 || model.layout.timeline.Y != 9 || model.layout.footer.Y != 22 {
 		t.Fatalf("timeline and minibuffer reservations must remain inside the grid: %+v", model.layout)
 	}
-	resize(99, 1)
-	assertResize(99, 1)
+	resize(80, 1)
+	assertResize(80, 1)
 	if model.layout.body.Height != 0 || len(strings.Split(renderedBody(model), "\n")) != 1 {
 		t.Fatalf("one-row screen must not compose a phantom body or footer: %+v", model.layout)
 	}

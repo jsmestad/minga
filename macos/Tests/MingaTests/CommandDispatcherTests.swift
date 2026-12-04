@@ -505,35 +505,6 @@ struct CommandDispatcherRoutingTests {
     @Test("canonical chrome payloads install every owner from one publication")
     @MainActor func canonicalChromeCompatibilityParity() {
         let (dispatcher, gui) = makeDispatcher()
-        let workspaces = [
-            Wire.WorkspaceEntry(
-                id: 7, kind: 1, status: 0, flags: 0,
-                colorR: 0x11, colorG: 0x22, colorB: 0x33,
-                tabCount: 1, draftCount: 0, conflictCount: 0,
-                runningBackgroundCount: 0, label: "Review", icon: "cpu"
-            )
-        ]
-        let workspaceTabs = [
-            Wire.WorkspaceTabEntry(
-                id: 41, workspaceId: 7, kind: 0, flags: 0x0023,
-                pathHash: 41, tintColorRGB: 0x112233, icon: "file-code", label: "first.ex",
-                path: "/tmp/first.ex"
-            ),
-            Wire.WorkspaceTabEntry(
-                id: 42, workspaceId: 7, kind: 0, flags: 0x0040,
-                pathHash: 42, tintColorRGB: 0, icon: "file", label: "review.ex",
-                path: "/tmp/review.ex"
-            ),
-        ]
-
-        dispatcher.applyForTesting(.guiWorkspaces(
-            version: 1,
-            activeWorkspaceId: 7,
-            mode: .agent,
-            flags: [],
-            workspaces: workspaces,
-            visibleTabs: workspaceTabs
-        ))
         dispatcher.applyForTesting(.guiSidebars(
             version: 1,
             activeId: "file_tree",
@@ -585,78 +556,10 @@ struct CommandDispatcherRoutingTests {
             commitTargetID: 101
         ))
 
-        #expect(gui.workspaceState.activeWorkspaceId == 7)
-        #expect(gui.workspaceState.visibleTabs.map(\.id) == [41, 42])
-        #expect(gui.workspaceState.visibleTabs.map(\.workspaceId) == [7, 7])
-        #expect(gui.workspaceState.visibleTabs.map(\.label) == ["first.ex", "review.ex"])
-        #expect(gui.workspaceState.visibleTabs.map(\.path) == ["/tmp/first.ex", "/tmp/review.ex"])
-        #expect(gui.workspaceState.visibleTabs.map(\.flags.rawValue) == [0x0023, 0x0040])
-
         #expect(gui.sidebarHostState.activeSidebar?.semanticKind == .fileTree)
         #expect(gui.fileTreeState.visible)
         #expect(gui.statusBarState.gitBranch == "feature/publication")
         #expect(gui.gitStatusState.snapshot.branchName == "feature/publication")
-    }
-
-    @Test("guiWorkspaces replaces the workspace owner from one presentation snapshot")
-    @MainActor func guiWorkspacesReplacesBothOwners() throws {
-        let (dispatcher, gui) = makeDispatcher()
-        let workspaces = [
-            Wire.WorkspaceEntry(id: 0, kind: 0, status: 1, flags: 0x0001, colorR: 0x11, colorG: 0x22, colorB: 0x33, tabCount: 2, draftCount: 3, conflictCount: 4, runningBackgroundCount: 5, label: "Manual", icon: "folder"),
-            Wire.WorkspaceEntry(id: 9, kind: 1, status: 2, flags: 0x0002, colorR: 0x44, colorG: 0x55, colorB: 0x66, tabCount: 6, draftCount: 7, conflictCount: 8, runningBackgroundCount: 9, label: "Review", icon: "cpu"),
-        ]
-        let tabs = [
-            Wire.WorkspaceTabEntry(id: 42, workspaceId: 9, kind: 0, flags: 0x003F, pathHash: 0x12345678, tintColorRGB: 0x7AA2F7, icon: "file-code", label: "first.ex", path: "/tmp/first.ex"),
-            Wire.WorkspaceTabEntry(id: 43, workspaceId: 9, kind: 0, flags: 0x0040, pathHash: 0x87654321, tintColorRGB: 0, icon: "file", label: "untitled", path: ""),
-        ]
-
-        dispatcher.applyForTesting(.guiWorkspaces(version: 3, activeWorkspaceId: 9, mode: .fileTree, flags: WorkspaceFlags(rawValue: 0x05), workspaces: workspaces, visibleTabs: tabs))
-
-        #expect(gui.workspaceState.activeWorkspaceId == 9)
-        #expect(gui.workspaceState.viewMode == .fileTree)
-        #expect(gui.workspaceState.flags.rawValue == 0x05)
-        #expect(gui.workspaceState.hasCanonicalPayload)
-        #expect(gui.workspaceState.workspaces.map(\.id) == [0, 9])
-        #expect(gui.workspaceState.workspaces.map(\.agentStatus) == [.thinking, .executingTool])
-        #expect(gui.workspaceState.workspaces.map(\.flags.rawValue) == [0x0001, 0x0002])
-        #expect(gui.workspaceState.workspaces.map(\.tabCount) == [2, 6])
-        #expect(gui.workspaceState.workspaces.map(\.draftCount) == [3, 7])
-        #expect(gui.workspaceState.workspaces.map(\.conflictCount) == [4, 8])
-        #expect(gui.workspaceState.workspaces.map(\.runningBackgroundCount) == [5, 9])
-        #expect(gui.workspaceState.workspaces.map(\.label) == ["Manual", "Review"])
-        #expect(gui.workspaceState.workspaces.map(\.icon) == ["folder", "cpu"])
-        #expect(gui.workspaceState.visibleTabs.map(\.id) == [42, 43])
-        #expect(gui.workspaceState.visibleTabs.map(\.pathHash) == [0x12345678, 0x87654321])
-        #expect(gui.workspaceState.visibleTabs[0].tintColor != nil)
-        #expect(gui.workspaceState.visibleTabs[1].tintColor == nil)
-
-        dispatcher.applyForTesting(.guiWorkspaces(version: 0, activeWorkspaceId: 0, mode: .editor, flags: [], workspaces: [], visibleTabs: []))
-
-        #expect(gui.workspaceState.activeWorkspaceId == 0)
-        #expect(gui.workspaceState.workspaces.isEmpty)
-        #expect(gui.workspaceState.visibleTabs.isEmpty)
-        #expect(!gui.workspaceState.hasCanonicalPayload)
-    }
-
-    @Test("rejected workspace replacement retains the last-good snapshot")
-    @MainActor func rejectedWorkspaceReplacementRetainsLastGoodSnapshot() {
-        let (dispatcher, gui) = makeDispatcher()
-        let originalWorkspace = Wire.WorkspaceEntry(id: 1, kind: 1, status: 1, flags: 0x0001, colorR: 0x11, colorG: 0x22, colorB: 0x33, tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Original", icon: "cpu")
-        let replacementWorkspace = Wire.WorkspaceEntry(id: 2, kind: 1, status: 2, flags: 0x0002, colorR: 0x44, colorG: 0x55, colorB: 0x66, tabCount: 2, draftCount: 1, conflictCount: 1, runningBackgroundCount: 1, label: "Replacement", icon: "cpu")
-
-        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
-        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiWorkspaces(version: 1, activeWorkspaceId: 1, mode: .agent, flags: [.hasAttention], workspaces: [originalWorkspace], visibleTabs: []))
-        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 1))
-
-        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        dispatcher.dispatch(.guiWorkspaces(version: 2, activeWorkspaceId: 2, mode: .fileTree, flags: WorkspaceFlags(rawValue: 2), workspaces: [replacementWorkspace], visibleTabs: []))
-        dispatcher.dispatch(.commitFrame(frameSeq: 99, seq: 1))
-
-        #expect(gui.workspaceState.activeWorkspaceId == 1)
-        #expect(gui.workspaceState.workspaces.map(\.label) == ["Original"])
-        #expect(gui.workspaceState.viewMode == .agent)
-        #expect(gui.workspaceState.flags == [.hasAttention])
     }
 
     @Test("guiObservatory updates observatoryState")
@@ -3999,7 +3902,7 @@ struct CommandDispatcherStagingTests {
 
         #expect(preparedGUI.themeColors.editorBg == directGUI.themeColors.editorBg)
         #expect(preparedGUI.windowContents[7]?.rows.map(\.text) == directGUI.windowContents[7]?.rows.map(\.text))
-        #expect(preparedGUI.workspaceState.shellWitnessLabels == directGUI.workspaceState.shellWitnessLabels)
+        #expect(preparedGUI.menuBarState.shellWitnessLabels == directGUI.menuBarState.shellWitnessLabels)
         // The editor-global cursor shape is authoritative only on the committed
         // snapshot's metadata after the prepared publication (#2999 AC6).
         #expect(prepared.committedEditorSnapshot?.metadata.cursorShape == .beam)
@@ -4031,7 +3934,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.onTransactionResult = { result in
             guard case .applied(generation: 4, frameSeq: 8) = result else { return }
             publicationSeenByApplied = dispatcher.publicationCount == 1 &&
-                gui.workspaceState.shellWitnessLabels.first == "semantic.ex" && readyCount == 0
+                gui.menuBarState.shellWitnessLabels.first == "semantic.ex" && readyCount == 0
         }
 
         dispatcher.dispatch(.beginFrame(frameSeq: 8, baseFrameSeq: 0, generation: 4))
@@ -4069,7 +3972,7 @@ struct CommandDispatcherStagingTests {
         let notificationCount = Mutex(0)
 
         withObservationTracking {
-            _ = gui.workspaceState.shellWitnessLabels
+            _ = gui.menuBarState.shellWitnessLabels
         } onChange: {
             notificationCount.withLock { $0 += 1 }
         }
@@ -5159,13 +5062,13 @@ struct CommandDispatcherStagingTests {
         var requested: [UInt32] = []
         dispatcher.onRequestKeyframe = { requested.append($0) }
 
-        // guiWorkspaces has no explicit sanctioned match arm in dispatch() — negative guard.
+        // Native menu changes are not allowed to publish outside a frame.
         // Sending it outside a transaction must trigger active recovery (AC#5 / #2634):
         // the keyframe callback fires and the command is not applied, rather than being
         // silently dropped or partially applied.
         dispatcher.dispatch(.shellWitness(["rogue.ex"]))
 
-        #expect(gui.workspaceState.shellWitnessLabels.isEmpty)
+        #expect(gui.menuBarState.shellWitnessLabels.isEmpty)
         #expect(requested == [0])
         #expect(gui.resyncState.pending == true)
     }

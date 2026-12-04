@@ -70,7 +70,6 @@ Keys are chords and mnemonics, not shortcuts. This is [principle 11](principles.
 | `SPC f o` | Open a remote file | shipped; was `SPC a o` (161) |
 | `SPC b P`, `SPC b <`, `SPC b >` | (tabs are gone) | shipped, retired (69, 70, 71) |
 | `SPC b D`, `SPC b K` | Close other buffers / close all buffers | shipped (63, 64; were described as tabs) |
-| `SPC TAB n`, `SPC TAB p`, `SPC TAB a`, `SPC TAB d` | (tabs are gone) | shipped, retired (169 to 172) |
 
 ## Leader `SPC a` (Minga)
 
@@ -104,7 +103,6 @@ SPC a  Minga
 | `SPC a A` | Code autobiography | shipped; was `SPC g a` (204) |
 | `SPC a p` / `SPC a P` | (retired; approved edits are live, [ADR-0012](../adr/0012-live-edits.md)) | retired (#4720) |
 | `SPC a t` | (duplicated the split toggle) | shipped, retired (139) |
-| `SPC a c` | (copy file to workspace; workspaces are gone) | shipped, retired (148) |
 | `SPC a Q` | (answer a question; answered from the tasks drawer row) | shipped, retired (164) |
 | `SPC a o` | (moved to `SPC f o`) | shipped, retired (161) |
 

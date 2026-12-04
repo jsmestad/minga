@@ -7,45 +7,6 @@ import SwiftUI
 /// ChromeTokens here: the fixture must compile against the pre-migration views.
 @MainActor
 extension PreviewRegistry {
-    static func migrationWorkspaceIconPickerPreview() -> some View {
-        let theme = PreviewFixtures.theme()
-        return WorkspaceIconPicker(currentIcon: "folder", accentColor: theme.accent, onSelect: { _ in })
-            .background(theme.popupBg)
-            .environment(theme)
-            .preferredColorScheme(.dark)
-    }
-
-    static func migrationWorkspaceHeaderPreview() -> some View {
-        let theme = PreviewFixtures.theme()
-        let state = WorkspaceState()
-        state.install(WorkspacePresentationSnapshot(
-            version: 1, activeWorkspaceId: 7, mode: .agent, flags: [.hasAttention],
-            workspaces: [
-                Wire.WorkspaceEntry(
-                    id: 7, kind: 1, status: 2, flags: 0x0003,
-                    colorR: 0x51, colorG: 0xAF, colorB: 0xEF,
-                    tabCount: 3, draftCount: 1, conflictCount: 1, runningBackgroundCount: 1,
-                    label: "Chrome review", icon: "cpu"
-                ),
-                Wire.WorkspaceEntry(
-                    id: 8, kind: 1, status: 3, flags: 0x0001,
-                    colorR: 0x98, colorG: 0xBE, colorB: 0x65,
-                    tabCount: 2, draftCount: 2, conflictCount: 1, runningBackgroundCount: 2,
-                    label: "Background research", icon: "network"
-                )
-            ],
-            visibleTabs: []
-        ))
-        return VStack(spacing: 0) {
-            if state.shouldShowHeader {
-                WorkspaceHeaderView(workspaceState: state, sendAction: { _ in })
-            }
-            Spacer(minLength: 0)
-        }
-        .background(theme.tabBg)
-        .environment(theme)
-    }
-
     static func migrationExtensionOverlayPreview() -> some View {
         let theme = PreviewFixtures.theme()
         let state = ExtensionOverlayState()

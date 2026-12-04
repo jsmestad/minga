@@ -835,7 +835,7 @@ type fileTreeRowHit struct {
 var sidebarHitSeed = maphash.MakeSeed()
 
 // Capture only scanned tree rows, not the potentially much larger tree. The
-// scanned zone bounds already reflect viewport clipping and local header rows.
+// scanned zone bounds already reflect viewport clipping.
 func (m Model) presentedSidebarHandler(layers []*lipgloss.Layer) (func(tea.MouseMsg), uint64) {
 	box := m.layout.leftPane
 	if box.Width == 0 || box.Height == 0 {

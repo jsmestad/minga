@@ -299,10 +299,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
                 return .invalidPayload("Git action requires a displayed panel and row")
             }
             return oversizedString(target.path, limit: Int(UInt16.max))
-        case .workspaceRename(_, let name):
-            return oversizedString(name, limit: Int(UInt16.max))
-        case .workspaceSetIcon(_, let icon):
-            return oversizedString(icon, limit: Int(UInt8.max))
         case .findPasteboardSearch(let text, _):
             return oversizedString(text, limit: Int(UInt16.max))
         case .configUpdate(let key, let value):
@@ -349,7 +345,7 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
              .fileTreeRefresh, .togglePanel, .systemWillSleep,
              .systemDidWake, .powerThermalState, .commandCopy, .commandCut,
              .agentToolToggle,
-             .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
+             .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
              .chatReturnedToBottom, .scrollToLine, .scrollToVisualRank, .foldToggleAtLine, .focusWindow,
              .configQuery, .fontSizeAdjust, .searchFocus, .searchNext, .agentStartRemedy,
              .searchPrevious, .searchDismiss, .agentNotificationOpen:
@@ -564,9 +560,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .gitFetch(let panelID): encodeGitPanelAction(GUI_ACTION_GIT_FETCH, panelID: panelID)
         case .gitCommitAmend(let panelID, let message): encodeGitCommit(panelID: panelID, message: message, amend: true)
         case .gitPullAndRetry(let toastID): encodeGitPullAndRetry(toastID: toastID)
-        case .workspaceRename(let id, let name): encodeWorkspaceRename(id: id, name: name)
-        case .workspaceSetIcon(let id, let icon): encodeWorkspaceSetIcon(id: id, icon: icon)
-        case .workspaceClose(let id): encodeWorkspaceClose(id: id)
         case .spaceLeaderChord(let codepoint, let modifiers): encodeSpaceLeaderChord(codepoint: codepoint, modifiers: modifiers)
         case .whichKeyPress(let path, let codepoint, let modifiers): encodeWhichKeyPress(path: path, codepoint: codepoint, modifiers: modifiers)
         case .whichKeyBack(let path): encodeWhichKeyBack(path: path)
@@ -1299,42 +1292,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[0] = OP_GUI_ACTION
         buf[1] = GUI_ACTION_GIT_PULL_AND_RETRY
         writeU64(&buf, 2, toastID)
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceRename(id: UInt16, name: String) {
-        let utf8 = Array(name.utf8)
-        let nameLen = utf8.count
-        var buf = Data(count: 6 + nameLen)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_RENAME
-        writeU16(&buf, 2, id)
-        writeU16(&buf, 4, UInt16(nameLen))
-        if nameLen > 0 {
-            buf.replaceSubrange(6..<(6 + nameLen), with: utf8[0..<nameLen])
-        }
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceSetIcon(id: UInt16, icon: String) {
-        let utf8 = Array(icon.utf8)
-        let iconLen = utf8.count
-        var buf = Data(count: 5 + iconLen)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_SET_ICON
-        writeU16(&buf, 2, id)
-        buf[4] = UInt8(iconLen)
-        if iconLen > 0 {
-            buf.replaceSubrange(5..<(5 + iconLen), with: utf8[0..<iconLen])
-        }
-        writeFrame(buf)
-    }
-
-    private func encodeWorkspaceClose(id: UInt16) {
-        var buf = Data(count: 4)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_WORKSPACE_CLOSE
-        writeU16(&buf, 2, id)
         writeFrame(buf)
     }
 

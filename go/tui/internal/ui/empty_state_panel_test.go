@@ -168,11 +168,3 @@ func TestEmptyStateMouseClickActivatesRow(t *testing.T) {
 		t.Fatalf("recent row click should route empty_state_activate, ok=%v packet=%v", ok, packet)
 	}
 }
-
-func TestEmptyStateHeaderIsOneTitleRow(t *testing.T) {
-	model := modelWithEmptyState(80, 30, returningUserEmptyState())
-	// The header is the plain title row (no phantom tab row).
-	if got := len(model.headerLines()); got != 1 {
-		t.Fatalf("header should be a single title row, got %d lines", got)
-	}
-}

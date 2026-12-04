@@ -16,7 +16,6 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.Session.State, as: SessionState
 
   setup :verify_on_exit!
@@ -155,7 +154,7 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
         |> Tab.set_file_ref(old_ref)
         |> Tab.set_context(SessionState.to_tab_context(inactive_workspace))
 
-      {tab_bar, active_tab} = TabBar.add(TabBar.new(inactive_tab, tmp_dir), :file, "active.txt")
+      {tab_bar, active_tab} = TabBar.add(TabBar.new(inactive_tab), :file, "active.txt")
 
       active_tab =
         active_tab
@@ -165,7 +164,6 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       tab_bar =
         tab_bar
         |> TabBar.accept_tab(active_tab)
-        |> TabBar.add_workspace_file(0, active_ref)
 
       state =
         tmp_dir
@@ -198,16 +196,6 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
 
       assert TabBar.get(state.shell_runtime.state.tab_bar, inactive_tab.id).payload.file_ref ==
                new_ref
-
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               new_ref
-             )
-
-      refute WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               old_ref
-             )
     end
 
     @tag :tmp_dir
@@ -278,16 +266,6 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       assert BufferProcess.file_path(buffer) == target
       assert File.read!(target) == "source"
       assert TabBar.active(state.shell_runtime.state.tab_bar).payload.file_ref == new_ref
-
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               new_ref
-             )
-
-      refute WorkspaceModel.has_file?(
-               TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0),
-               old_ref
-             )
 
       BufferProcess.replace_content(buffer, "updated", :user)
       assert :ok = BufferProcess.save(buffer)
@@ -530,7 +508,7 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
       |> Tab.set_context(SessionState.to_tab_context(state.workspace))
 
     tab_bar =
-      TabBar.new(tab, root)
+      TabBar.new(tab)
 
     then(state, fn root ->
       shell_state =

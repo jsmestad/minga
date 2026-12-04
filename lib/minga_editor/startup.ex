@@ -32,7 +32,6 @@ defmodule MingaEditor.Startup do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace.Persistence, as: WorkspacePersistence
   alias MingaEditor.State.Windows
   alias MingaEditor.VimState
   alias MingaEditor.Window
@@ -252,7 +251,7 @@ defmodule MingaEditor.Startup do
     shell_state =
       MingaEditor.Shell.Traditional.State.install_tab_bar(
         MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        initial_tab_bar(active_buf, project_root)
+        initial_tab_bar(active_buf)
       )
 
     state = %{
@@ -362,16 +361,10 @@ defmodule MingaEditor.Startup do
     :exit, _ -> Minga.Log.warning(:editor, "Could not subscribe to port manager")
   end
 
-  @doc """
-  Builds the initial tab bar for the active buffer, with any persisted workspaces restored.
-  """
-  @spec initial_tab_bar(pid() | nil, String.t() | nil) :: TabBar.t()
-  def initial_tab_bar(nil, project_root) do
-    TabBar.new_empty(project_root)
-    |> restore_persisted_workspaces(project_root)
-  end
+  @spec initial_tab_bar(pid() | nil) :: TabBar.t()
+  defp initial_tab_bar(nil), do: TabBar.new_empty()
 
-  def initial_tab_bar(active_buf, project_root) do
+  defp initial_tab_bar(active_buf) do
     file_label =
       try do
         Commands.Helpers.buffer_display_name(active_buf)
@@ -379,13 +372,7 @@ defmodule MingaEditor.Startup do
         :exit, _ -> "[no file]"
       end
 
-    TabBar.new(Tab.new_file(1, file_label), project_root)
-    |> restore_persisted_workspaces(project_root)
-  end
-
-  @spec restore_persisted_workspaces(TabBar.t(), String.t() | nil) :: TabBar.t()
-  defp restore_persisted_workspaces(%TabBar{} = tab_bar, project_root) do
-    TabBar.restore_workspaces(tab_bar, WorkspacePersistence.scan(project_root), project_root)
+    TabBar.new(Tab.new_file(1, file_label))
   end
 
   @spec register_sidebar_contributions(

@@ -479,7 +479,7 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
       "MingaEditor.Replay.run(value)",
       "MingaAgent.Session.snapshot(value)",
       "Process.monitor(self())",
-      "MingaEditor.State.Workspace.Persistence.write(value, \"/tmp\")",
+      "Minga.Session.save(value, [])",
       "Minga.Log.info(:editor, \"changed\")",
       "MingaEditor.Renderer.render(value)",
       "Minga.Buffer.content(value)"
@@ -932,7 +932,6 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
       "MingaEditor.State.TabBar",
       "MingaEditor.State.Tab",
       "MingaEditor.State.Tab.Context",
-      "MingaEditor.State.Workspace",
       "MingaEditor.OutputDrawer",
       "MingaEditor.State.ModalOverlay",
       "MingaEditor.State.ModalOverlay.Picker",
@@ -1297,8 +1296,8 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
       [
         ownerships: [
           [
-            struct: "MingaEditor.State.Workspace",
-            owners: ["MingaEditor.State.Workspace"],
+            struct: "MingaEditor.State.TabBar",
+            owners: ["MingaEditor.State.TabBar"],
             paths: [],
             pure: false,
             boundary: "workspace transitions",

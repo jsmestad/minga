@@ -5,7 +5,7 @@
 /// types represent the raw wire format; view model types in `*State.swift`
 /// files add `Identifiable`, computed properties, and Swift-native types.
 ///
-/// Example: `Wire.WorkspaceEntry` is the decoded struct from the binary protocol.
+/// Example: `Wire.ObservatoryNode` is decoded from the binary protocol.
 /// `WorkspacePresentationEntry` is the SwiftUI view model.
 ///
 /// These value types live in the MingaProtocol framework (Metal-free,
@@ -797,66 +797,6 @@ public enum Wire {
             self.title = title
             self.empty = empty
             self.items = items
-        }
-    }
-
-    /// A workspace entry decoded from the canonical gui_workspaces protocol message.
-    public struct WorkspaceEntry: Sendable {
-        public let id: UInt16
-        public let kind: WorkspaceKind
-        public let status: AgentStatus
-        public let flags: WorkspaceEntryFlags
-        public let colorR: UInt8
-        public let colorG: UInt8
-        public let colorB: UInt8
-        public let tabCount: UInt16
-        public let draftCount: UInt16
-        public let conflictCount: UInt16
-        public let runningBackgroundCount: UInt16
-        public let label: String
-        public let icon: String
-
-        public var agentStatus: AgentStatus { status }
-
-        public init(id: UInt16, kind: UInt8, status: UInt8, flags: UInt16, colorR: UInt8, colorG: UInt8, colorB: UInt8, tabCount: UInt16, draftCount: UInt16, conflictCount: UInt16, runningBackgroundCount: UInt16, label: String, icon: String) {
-            self.id = id
-            self.kind = WorkspaceKind(rawValue: kind)
-            self.status = AgentStatus(rawValue: status)
-            self.flags = WorkspaceEntryFlags(rawValue: flags)
-            self.colorR = colorR
-            self.colorG = colorG
-            self.colorB = colorB
-            self.tabCount = tabCount
-            self.draftCount = draftCount
-            self.conflictCount = conflictCount
-            self.runningBackgroundCount = runningBackgroundCount
-            self.label = label
-            self.icon = icon
-        }
-    }
-
-    /// A visible file tab decoded from the canonical gui_workspaces protocol message.
-    public struct WorkspaceTabEntry: Sendable {
-        public let id: UInt32
-        public let workspaceId: UInt16
-        public let kind: WorkspaceTabKind
-        public let flags: WorkspaceTabFlags
-        public let pathHash: UInt32
-        public let tintColorRGB: UInt32
-        public let icon: String
-        public let label: String
-        public let path: String
-
-        public init(id: UInt32, workspaceId: UInt16, kind: UInt8, flags: UInt16, pathHash: UInt32, tintColorRGB: UInt32, icon: String, label: String, path: String) {
-            self.id = id
-            self.workspaceId = workspaceId
-            self.kind = WorkspaceTabKind(rawValue: kind)
-            self.flags = WorkspaceTabFlags(rawValue: flags)
-            self.pathHash = pathHash
-            self.tintColorRGB = tintColorRGB
-            self.icon = icon
-            self.label = label
-            self.path = path
         }
     }
 

@@ -69,15 +69,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: WorkspaceHeaderView.Action) -> OutboundAction {
-        switch action {
-        case .executeCommand(let name): .executeCommand(name: name)
-        case .setIcon(let id, let icon): .workspaceSetIcon(id: id, icon: icon)
-        case .close(let id): .workspaceClose(id: id)
-        case .rename(let id, let name): .workspaceRename(id: id, name: name)
-        }
-    }
-
     public static func outbound(_ action: SearchToolbar.Action) -> OutboundAction {
         switch action {
         case .focus(let replaceMode): .searchFocus(replaceMode: replaceMode)

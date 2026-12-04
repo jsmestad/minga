@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 77;
+pub const PROTOCOL_VERSION: u16 = 78;
 
 // Input
 
@@ -132,7 +132,6 @@ pub const OP_GUI_REQUEST: u8 = 0x87;
 pub const OP_GUI_HOVER_ACTION: u8 = 0x96;
 pub const OP_GUI_CONFIG_STATE: u8 = 0x97;
 pub const OP_GUI_MENU_BAR: u8 = 0xAD;
-pub const OP_GUI_WORKSPACES: u8 = 0x98;
 pub const OP_GUI_NOTIFICATIONS: u8 = 0x99;
 pub const OP_GUI_OBSERVATORY: u8 = 0x9A;
 pub const OP_GUI_EDIT_TIMELINE: u8 = 0x9B;
@@ -175,9 +174,6 @@ pub const GUI_ACTION_GIT_STAGE_ALL: u8 = 0x1B;
 pub const GUI_ACTION_GIT_UNSTAGE_ALL: u8 = 0x1C;
 pub const GUI_ACTION_GIT_COMMIT: u8 = 0x1D;
 pub const GUI_ACTION_GIT_OPEN_FILE: u8 = 0x1E;
-pub const GUI_ACTION_WORKSPACE_RENAME: u8 = 0x1F;
-pub const GUI_ACTION_WORKSPACE_SET_ICON: u8 = 0x20;
-pub const GUI_ACTION_WORKSPACE_CLOSE: u8 = 0x21;
 pub const GUI_ACTION_SPACE_LEADER_CHORD: u8 = 0x22;
 pub const GUI_ACTION_SPACE_LEADER_RETRACT: u8 = 0x23;
 pub const GUI_ACTION_FIND_PASTEBOARD_SEARCH: u8 = 0x24;

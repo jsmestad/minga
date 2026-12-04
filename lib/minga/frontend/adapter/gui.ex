@@ -41,7 +41,6 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.ThemeEncoder
   alias Minga.Frontend.Adapter.GUI.WhichKeyEncoder
   alias Minga.Frontend.Adapter.GUI.WindowEncoder
-  alias Minga.Frontend.Adapter.GUI.WorkspacesEncoder
   alias Minga.RenderModel
   alias Minga.RenderModel.Window.RowDelta
 
@@ -56,7 +55,6 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:git_status, GitStatusEncoder},
     {:status_bar, StatusBarEncoder},
     {:observatory, ObservatoryEncoder},
-    {:workspaces, WorkspacesEncoder},
     {:sidebars, SidebarsEncoder},
     {:file_tree, FileTreeEncoder},
     {:picker, PickerEncoder},

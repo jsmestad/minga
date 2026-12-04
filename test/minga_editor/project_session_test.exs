@@ -13,7 +13,6 @@ defmodule MingaEditor.ProjectSessionTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Windows
   alias MingaEditor.State.Conversations
-  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
@@ -354,8 +353,11 @@ defmodule MingaEditor.ProjectSessionTest do
              Capture.snapshot(state)
   end
 
-  test "a session saved from a conversation, with its workspaces on disk, brings its files back into view",
-       ctx do
+  test "ordinary files restore without importing or touching old named layouts", ctx do
+    legacy = Path.join(ctx.root, "lib/legacy_only.ex")
+    File.write!(legacy, "legacy only\n")
+    {legacy_dir, old_bytes} = write_legacy_layout(ctx.root, legacy)
+
     snapshot = %Snapshot{
       version: 2,
       project_root: ctx.root,
@@ -369,9 +371,6 @@ defmodule MingaEditor.ProjectSessionTest do
     }
 
     :ok = Session.save(snapshot, session_dir: ctx.sessions, project_root: ctx.root)
-    # The workspace's file tabs are restored first, as they are after a quit from a conversation.
-    write_manual_workspace(ctx.root, ["lib/a.ex", "lib/b.ex"])
-    write_agent_workspace(ctx.root, 1)
     editor = open_project(ctx)
 
     state =
@@ -382,61 +381,37 @@ defmodule MingaEditor.ProjectSessionTest do
 
     refute MingaEditor.Input.EmptyState.showing_home?(state)
     assert Minga.Buffer.file_path(state.workspace.buffers.active) in [ctx.lib_a, ctx.lib_b]
-    refute Enum.any?(state.shell_runtime.state.tab_bar.tabs, &(&1.kind == :agent))
+    paths = Enum.map(state.workspace.buffers.list, &Minga.Buffer.file_path/1)
+    refute legacy in paths
+    assert File.ls!(legacy_dir) == ["1.json"]
+    assert File.read!(Path.join(legacy_dir, "1.json")) == old_bytes
   end
 
-  defp write_manual_workspace(root, files) do
-    path = Persistence.path_for(root, 0)
-    File.mkdir_p!(Path.dirname(path))
+  # The pre-cutover path is part of the fixture, not editor compatibility.
+  defp write_legacy_layout(root, legacy) do
+    {:ok, root} = Minga.Project.Root.canonical_path(root)
+    key = :crypto.hash(:sha256, root) |> Base.url_encode64(padding: false)
+    dir = Path.join([Minga.UserPaths.data_dir(), "workspaces", key])
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
 
-    workspace = %{
-      "schema_version" => 2,
-      "id" => 0,
-      "kind" => "manual",
-      "label" => Path.basename(root),
-      "icon" => "folder",
-      "color" => 0,
-      "custom_name" => nil,
-      "files" =>
-        Enum.map(files, fn file ->
+    bytes =
+      JSON.encode!(%{
+        "schema_version" => 2,
+        "id" => 1,
+        "kind" => "agent",
+        "label" => "Legacy layout",
+        "files" => [
           %{
             "kind" => "path",
             "project_root" => root,
-            "relative_path" => file,
-            "display_name" => Path.basename(file)
+            "relative_path" => Path.relative_to(legacy, root),
+            "display_name" => Path.basename(legacy)
           }
-        end),
-      "review" => %{
-        "state" => "clean",
-        "changed_files" => [],
-        "conflict_files" => [],
-        "in_progress" => false,
-        "last_error" => nil
-      }
-    }
+        ]
+      })
 
-    File.write!(path, JSON.encode!(workspace))
-  end
-
-  defp write_agent_workspace(root, id) do
-    workspace = %{
-      "schema_version" => 2,
-      "id" => id,
-      "kind" => "agent",
-      "label" => "Agent",
-      "icon" => "cpu",
-      "color" => 0,
-      "custom_name" => nil,
-      "files" => [],
-      "review" => %{
-        "state" => "clean",
-        "changed_files" => [],
-        "conflict_files" => [],
-        "in_progress" => false,
-        "last_error" => nil
-      }
-    }
-
-    File.write!(Persistence.path_for(root, id), JSON.encode!(workspace))
+    File.write!(Path.join(dir, "1.json"), bytes)
+    {dir, bytes}
   end
 end

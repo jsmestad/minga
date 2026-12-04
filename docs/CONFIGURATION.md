@@ -149,7 +149,7 @@ Use `:modeline_left_segments` and `:modeline_right_segments` to choose which seg
 ```elixir
 set :modeline_left_segments, [
   :mode, :needs_you, :filename, :change, :git, :minga, :diagnostics, :config, :lsp, :parser,
-  :background_agent, :plan_limit, :draft, :conflict, :merge_conflict
+  :background_agent, :plan_limit, :merge_conflict
 ]
 set :modeline_right_segments, [:filetype, :position]
 ```

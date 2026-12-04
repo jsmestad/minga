@@ -12,7 +12,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Project.FileRef
   alias MingaEditor.Shell.Registry
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
@@ -22,7 +21,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.VimState
   alias MingaEditor.Window
   alias MingaEditor.Window.Content
@@ -103,70 +101,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
       active_tab = TabBar.active(new_state.shell_runtime.state.tab_bar)
       assert active_tab.context.buffers.active == buf2
       assert active_tab.context.buffers.active == new_state.workspace.buffers.active
-    end
-
-    @tag :tmp_dir
-    test "Traditional: workspace file retargeting persists after buffer activation", %{
-      tmp_dir: dir
-    } do
-      first_path = Path.join(dir, "first.ex")
-      second_path = Path.join(dir, "second.ex")
-      {:ok, first_ref} = FileRef.from_path(dir, first_path)
-      {:ok, second_ref} = FileRef.from_path(dir, second_path)
-
-      first_buffer =
-        start_supervised!(
-          Supervisor.child_spec(
-            {BufferProcess, content: "first", file_path: first_path},
-            id: make_ref()
-          )
-        )
-
-      second_buffer =
-        start_supervised!(
-          Supervisor.child_spec(
-            {BufferProcess, content: "second", file_path: second_path},
-            id: make_ref()
-          )
-        )
-
-      state = base_state()
-
-      workspace =
-        state.workspace
-        |> SessionState.set_buffers(%Buffers{
-          active: first_buffer,
-          list: [first_buffer, second_buffer],
-          active_index: 0
-        })
-        |> SessionState.set_file_tree(%FileTreeState{project_root: dir})
-
-      tab = Tab.new_file(1, "first.ex") |> Tab.set_file_ref(first_ref)
-      tab_bar = TabBar.new(tab, dir)
-      {tab_bar, agent_workspace} = TabBar.add_workspace(tab_bar, "Agent")
-
-      tab_bar =
-        tab_bar
-        |> TabBar.move_tab_to_workspace(tab.id, agent_workspace.id)
-        |> TabBar.retarget_tab_file(tab.id, first_ref)
-        |> TabBar.update_context(tab.id, MingaEditor.State.Tab.Context.snapshot(workspace))
-
-      shell_state = TraditionalState.install_tab_bar(state.shell_runtime.state, tab_bar)
-
-      state = %{
-        state
-        | workspace: workspace,
-          shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-      }
-
-      activated = MingaEditor.BufferActivation.activate(state, 1)
-
-      assert activated.workspace.buffers.active == second_buffer
-
-      assert {:ok, persisted} =
-               Persistence.read(Persistence.path_for(dir, agent_workspace.id), dir)
-
-      assert Enum.any?(persisted.files, &FileRef.equal?(&1, second_ref))
     end
 
     test "Traditional: switching buffers preserves the focused named conversation" do

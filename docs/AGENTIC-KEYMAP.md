@@ -185,22 +185,6 @@ Click a **Started** row in the parent conversation to inspect that child. From t
 | `Esc` | Leave the child composer without discarding its draft |
 | `q` | Close the peek and return focus to the parent conversation |
 
-**Workspaces (`SPC TAB`)**
-
-On macOS, use these keys rather than a title-bar control. The title bar names the focused file, not the workspace.
-
-| Keys | Action |
-|------|--------|
-| `SPC TAB TAB` | Switch to the workspace you used last |
-| `SPC TAB N` | Next workspace |
-| `SPC TAB P` | Previous workspace |
-| `SPC TAB A` | Next agent workspace |
-| `SPC TAB m` | Go to the manual workspace |
-| `SPC TAB l` | Pick a workspace from a list |
-| `SPC TAB r` | Rename the workspace |
-| `SPC TAB i` | Set the workspace icon |
-| `SPC TAB D` | Close the workspace |
-
 **Toggles (`SPC t`)**
 
 | Keys | Action |
@@ -465,7 +449,7 @@ Trust applies to the named tool, not to every tool the agent might use. Turn tru
 
 Each card belongs to one request in one conversation. A stale or duplicate activation cannot approve a different request; Minga explains the refusal instead. When a request completes or expires, its card retires and can no longer grant trust. Entering plan mode, losing the provider, resetting the conversation or restoring another one also retires the card.
 
-While a tool waits for a decision, the workspace shows **Awaiting approval**, and Stop remains available. Denied, Cancelled and Expired are separate outcomes, not tool errors. Stopping a tool that has already started may leave its outcome unknown: Minga keeps the output it captured and does not claim that Stop undid anything. The Stop button applies only to the turn shown in the workspace.
+While a tool waits for a decision, the conversation shows **Awaiting approval**, and Stop remains available. Denied, Cancelled and Expired are separate outcomes, not tool errors. Stopping a tool that has already started may leave its outcome unknown: Minga keeps the output it captured and does not claim that Stop undid anything. The Stop button applies only to the turn shown in the workspace.
 
 While Help is open, `esc` or `?` closes Help before anything else, and typing, Enter and paste cannot edit or send the draft underneath.
 

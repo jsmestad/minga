@@ -413,13 +413,13 @@ Total size: 5 bytes.
 
 `width` and `height` are **content cells**, not pixels. Each frontend owns the row-fit calculation. The BEAM performs no pixel or line-spacing arithmetic of its own. Line spacing reaches the GUI only as a draw-time hint (`gui_line_spacing`, 0x92). See [ADR-0001](adr/0001-frontend-owns-row-fit.md).
 
-The TUI reports the columns beside its locally drawn sidebar and the rows below its local header (title, workspaces or tabs), with a minimum grid size of 1×1. Primary grid cell `(0, 0)` is the first editor cell beside and below that chrome. The grid includes the terminal status/minibuffer and timeline rows, which the BEAM reserves in semantic layout.
+The TUI reports the columns beside its locally drawn sidebar and all terminal rows, with a minimum grid size of 1×1. Primary grid cell `(0, 0)` is at the top of the terminal, beside any sidebar. The grid includes the status, minibuffer and timeline rows that the BEAM reserves in semantic layout.
 
 ### `0x03` ready
 
 The frontend has initialized and is ready to receive render commands.
 
-The `width` and `height` fields use the same grid as `resize`. Before the first committed chrome arrives, the TUI measures with its one-row title header.
+The `width` and `height` fields use the same grid as `resize`. Before any chrome is committed, the Go client reports the terminal’s full width and height.
 
 **Current format (29 bytes):**
 ```

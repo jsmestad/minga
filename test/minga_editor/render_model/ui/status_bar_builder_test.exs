@@ -14,12 +14,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
   alias Minga.RenderModel.UI.StatusBar.Language
   alias Minga.RenderModel.UI.StatusBar.Operation, as: StatusOperation
   alias Minga.RenderModel.UI.StatusBar.Selection
-  alias Minga.RenderModel.UI.StatusBar.Workspace
-  alias Minga.Test.CallCounter
   alias MingaEditor.RenderModel.UI.StatusBarBuilder
-  alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Operation
   alias MingaEditor.State.OperationProgress
   alias MingaEditor.State.OperationQueue
@@ -69,7 +64,6 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       agent_status_command: nil,
       agent_theme_colors: nil,
       git_degraded: false,
-      workspace: %Workspace{id: 0, kind: :manual, label: "Default", icon: ""},
       merge_conflict_count: 0
     }
   end
@@ -78,33 +72,14 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
   defp put_status(%Common{} = common, fun), do: %{common | status: fun.(common.status)}
   defp minimal_theme, do: MingaEditor.UI.Theme.get!(:doom_one)
 
-  defp minimal_ctx do
-    %{
-      shell_state: %{tab_bar: nil},
-      workspace: %MingaEditor.Session.State{
-        editing: MingaEditor.VimState.new(),
-        buffers: %MingaEditor.State.Buffers{active: nil, list: [], active_index: 0},
-        windows: %MingaEditor.State.Windows{
-          tree: MingaEditor.WindowTree.new(1),
-          map: %{},
-          active: 1,
-          next_id: 2
-        }
-      }
-    }
+  defp expected_buffer_model(%EditorStatusData{common: %Common{status: status}}) do
+    %StatusBar{content_kind: :buffer, data: semantic_expected_data(status)}
   end
 
-  defp expected_buffer_model(%EditorStatusData{common: %Common{status: status}}, workspace) do
-    %StatusBar{content_kind: :buffer, data: semantic_expected_data(status), workspace: workspace}
-  end
-
-  defp expected_agent_model(
-         %EditorStatusData{
-           common: %Common{status: status},
-           content: %EditorStatusAgent{} = content
-         },
-         workspace
-       ) do
+  defp expected_agent_model(%EditorStatusData{
+         common: %Common{status: status},
+         content: %EditorStatusAgent{} = content
+       }) do
     data = %{
       semantic_expected_data(status)
       | agent: %{
@@ -115,7 +90,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
         }
     }
 
-    %StatusBar{content_kind: :agent, data: data, workspace: workspace}
+    %StatusBar{content_kind: :agent, data: data}
   end
 
   defp semantic_expected_data(%SemanticStatusData{file: %StatusFile{} = file} = status) do
@@ -123,10 +98,10 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
     %SemanticStatusData{status | file: %StatusFile{file | icon: icon, icon_color: icon_color}}
   end
 
-  describe "build/3" do
+  describe "build/2" do
     test "returns semantic StatusBar models for buffer and agent content" do
-      buffer_model = StatusBarBuilder.build(minimal_buffer_data(), minimal_theme(), minimal_ctx())
-      agent_model = StatusBarBuilder.build(minimal_agent_data(), minimal_theme(), minimal_ctx())
+      buffer_model = StatusBarBuilder.build(minimal_buffer_data(), minimal_theme())
+      agent_model = StatusBarBuilder.build(minimal_agent_data(), minimal_theme())
 
       assert %StatusBar{content_kind: :buffer, data: buffer_data} = buffer_model
       assert %StatusBar{content_kind: :agent, data: agent_data} = agent_model
@@ -138,22 +113,6 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       assert agent_data.agent.message_count == 3
     end
 
-    test "projects conversation attention without fetching per-tab buffer paths" do
-      {:ok, buffer} = Minga.Buffer.start_link(content: "file", buffer_name: "work.txt")
-
-      file_tab =
-        Tab.new_file(1, "work.txt")
-        |> Tab.set_context(%{buffers: %Buffers{active: buffer, list: [buffer]}})
-
-      ctx = Map.put(minimal_ctx(), :tab_bar, TabBar.new(file_tab))
-      data = put_common(minimal_buffer_data(), &%{&1 | needs_you_count: 1})
-
-      assert {0, %StatusBar{data: %SemanticStatusData{needs_you_count: 1}}} =
-               CallCounter.count({Minga.Buffer, :file_path, 1}, fn ->
-                 StatusBarBuilder.build(data, minimal_theme(), ctx)
-               end)
-    end
-
     test "projects every selected operation field without interpreting punctuation" do
       operation =
         Operation.new(42, :git_commit, "repo", "Committing...", true, 42)
@@ -161,7 +120,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
         |> Operation.report_progress(OperationProgress.new!(4, 10))
 
       status_data = put_common(minimal_buffer_data(), &%{&1 | selected_operation: operation})
-      model = StatusBarBuilder.build(status_data, minimal_theme(), minimal_ctx())
+      model = StatusBarBuilder.build(status_data, minimal_theme())
 
       assert %StatusOperation{
                id: 42,
@@ -183,7 +142,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       status_data =
         put_common(minimal_buffer_data(), &%{&1 | selected_operation: without_ellipsis})
 
-      without_ellipsis_model = StatusBarBuilder.build(status_data, minimal_theme(), minimal_ctx())
+      without_ellipsis_model = StatusBarBuilder.build(status_data, minimal_theme())
 
       assert without_ellipsis_model.operation.status == model.operation.status
       assert without_ellipsis_model.operation.kind == model.operation.kind
@@ -212,12 +171,12 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           )
         end)
 
-      assert StatusBarBuilder.build(data, minimal_theme(), minimal_ctx()).data.message_actions ==
+      assert StatusBarBuilder.build(data, minimal_theme()).data.message_actions ==
                [action]
 
       running = put_common(data, &%{&1 | selected_operation: operation})
 
-      assert StatusBarBuilder.build(running, minimal_theme(), minimal_ctx()).data.message_actions ==
+      assert StatusBarBuilder.build(running, minimal_theme()).data.message_actions ==
                []
     end
 
@@ -231,14 +190,14 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           |> then(&%{&1 | selected_operation: operation, notice: "ordinary notice"})
         end)
 
-      model = StatusBarBuilder.build(data, minimal_theme(), minimal_ctx())
+      model = StatusBarBuilder.build(data, minimal_theme())
       assert model.data.message == "recording @q"
       assert %StatusOperation{id: 7, message: "Renaming"} = model.operation
 
       operation_model =
         data
         |> put_common(&put_status(&1, fn status -> %{status | recording: false} end))
-        |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+        |> StatusBarBuilder.build(minimal_theme())
 
       assert operation_model.data.message == "Renaming"
 
@@ -249,7 +208,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           |> put_status(&%{&1 | recording: false})
           |> then(&%{&1 | selected_operation: nil})
         end)
-        |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+        |> StatusBarBuilder.build(minimal_theme())
 
       assert notice_model.data.message == "ordinary notice"
 
@@ -262,7 +221,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           |> put_status(&%{&1 | recording: false})
           |> then(&%{&1 | selected_operation: terminal_operation})
         end)
-        |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+        |> StatusBarBuilder.build(minimal_theme())
 
       assert terminal_dwell_model.data.message == "ordinary notice"
 
@@ -276,7 +235,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           |> put_status(&%{&1 | recording: false})
           |> then(&%{&1 | selected_operation: nil, notice: nil})
         end)
-        |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+        |> StatusBarBuilder.build(minimal_theme())
 
       assert idle_model.data.message == nil
 
@@ -287,7 +246,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
           |> put_status(&%{&1 | recording: false})
           |> then(&%{&1 | selected_operation: terminal_operation, notice: nil})
         end)
-        |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+        |> StatusBarBuilder.build(minimal_theme())
 
       assert terminal_without_notice.data.message == nil
       assert terminal_without_notice.operation.status == :success
@@ -298,38 +257,28 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
         model =
           minimal_buffer_data()
           |> put_common(&%{&1 | notice: message})
-          |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
+          |> StatusBarBuilder.build(minimal_theme())
 
         assert model.data.message == message
         assert model.operation == nil
       end
     end
 
-    test "includes active workspace summary when available" do
-      model = StatusBarBuilder.build(minimal_buffer_data(), minimal_theme(), minimal_ctx())
-
-      assert %Workspace{id: 0, kind: :manual} = model.workspace
-    end
-
     test "encodes typed buffer and agent snapshots with byte parity" do
       theme = minimal_theme()
-      ctx = minimal_ctx()
       buffer_snapshot = EditorStatusData.with_modeline_segments(minimal_buffer_data(), theme)
       agent_snapshot = EditorStatusData.with_modeline_segments(minimal_agent_data(), theme)
-      buffer_model = StatusBarBuilder.build(minimal_buffer_data(), theme, ctx)
-      agent_model = StatusBarBuilder.build(minimal_agent_data(), theme, ctx)
+      buffer_model = StatusBarBuilder.build(minimal_buffer_data(), theme)
+      agent_model = StatusBarBuilder.build(minimal_agent_data(), theme)
 
       buffer_cmd = StatusBarEncoder.encode_command(buffer_model)
       agent_cmd = StatusBarEncoder.encode_command(agent_model)
-      expected_workspace = %Workspace{id: 0, kind: :manual, label: "Files", icon: "folder"}
 
       expected_buffer_cmd =
-        StatusBarEncoder.encode_command(
-          expected_buffer_model(buffer_snapshot, expected_workspace)
-        )
+        StatusBarEncoder.encode_command(expected_buffer_model(buffer_snapshot))
 
       expected_agent_cmd =
-        StatusBarEncoder.encode_command(expected_agent_model(agent_snapshot, expected_workspace))
+        StatusBarEncoder.encode_command(expected_agent_model(agent_snapshot))
 
       assert buffer_cmd == expected_buffer_cmd
       assert agent_cmd == expected_agent_cmd

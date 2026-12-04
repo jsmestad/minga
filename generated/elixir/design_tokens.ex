@@ -279,7 +279,7 @@ defmodule Minga.Design.Tokens do
       :done
     ]
 
-  @doc "The Agent status byte gui_status_bar and gui_workspaces carry; unknown statuses and nil encode as idle."
+  @doc "The Agent status byte gui_status_bar and gui_agent_chat carry; unknown statuses and nil encode as idle."
   @spec agent_status_wire(agent_status() | atom() | nil) :: byte()
   def agent_status_wire(:idle), do: 0
   def agent_status_wire(:thinking), do: 1

@@ -1,6 +1,6 @@
 # Charm TUI Renderer
 
-When you run Minga in a terminal, this is the program that draws it. It shows the same tabs, file tree, pickers and agent conversation as the macOS app, because both frontends draw the same description of the screen that the editor core sends them. For you that means the terminal client, the one you use on Linux and over SSH, shows the same surfaces as the desktop app.
+When you run Minga in a terminal, this is the program that draws it. It shows the same files and splits, File Tree, pickers and conversations as the macOS app, because both frontends draw the same description of the screen that the editor core sends them. For you that means the terminal client, the one you use on Linux and over SSH, shows the same surfaces as the desktop app.
 
 This page is for readers who build, debug or change the terminal frontend.
 
@@ -40,7 +40,6 @@ If the file does not exist, Minga opens an empty buffer for that path. `:e path/
 The Charm renderer targets the Semantic UI path, not the legacy cell-grid path. It decodes and renders:
 
 - semantic editor rows and spans. A fold chevron keeps its own color without changing the line number's style or the gutter's current-line background.
-- tab bar and workspace chrome
 - status bar and minibuffer
 - file tree, including BEAM-gated zero-latency local selection preview for unmodified j/k and Up/Down
 - Git status, including complete Pull updates and Fetch updates labels and their `l` and `f` shortcuts in the 80-column clean-tree panel.
@@ -58,9 +57,9 @@ The resident agent transcript owns fixed-size pages, absolute message ordinals, 
 
 A wrapped resident pane's committed scroll anchor must match the logical top line and continuation ordinal in its pane geometry. Its visual rank cannot exceed the last row, `max(totalVisualRows - 1, 0)`: a scroll goes past the end only until the first row of the last line of text is the top row, but following the cursor or `zt` may leave the committed top on any row. The TUI rejects frames that violate this contract instead of acknowledging a clamped anchor, preserving the last committed state.
 
-The TUI reports the columns beside the locally drawn file tree or sidebar and the rows below the local header in `ready` and `resize`. Before the first committed frame the title takes one row. Workspaces, tabs, and sidebars can change the fitted grid without a terminal resize. Status, minibuffer, and timeline rows stay in the reported grid so the BEAM can reserve them explicitly.
+The TUI reports the columns beside the locally drawn file tree or sidebar and the full terminal height in `ready` and `resize`. Opening a sidebar can change the fitted width without a terminal resize. Status, minibuffer and timeline rows stay in the reported grid so the BEAM can reserve them explicitly. The terminal window title stays outside the grid.
 
-Semantic pane geometry, split separators, and surface rectangles use an origin below the header and beside any left chrome. The TUI translates these coordinates for screen composition and applies the inverse to raw pointer events. Native terminal chrome zones still use physical screen coordinates. A terminal too short to draw a body reports at least one grid row for the protocol but does not draw through the header or footer.
+Semantic pane geometry, split separators and surface rectangles start on the first screen row, beside any left chrome. The TUI uses the same origin to place content and translate raw pointer events. Locally rendered chrome uses screen coordinates. A terminal with only enough room for the footer does not draw editor content through it.
 
 ## Chrome tokens
 

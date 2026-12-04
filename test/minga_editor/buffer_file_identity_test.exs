@@ -16,7 +16,7 @@ defmodule MingaEditor.BufferFileIdentityTest do
 
   @moduletag :tmp_dir
 
-  test "rebinds every matching tab and workspace reference to the project path", %{tmp_dir: root} do
+  test "rebinds every matching tab reference to the project path", %{tmp_dir: root} do
     path = Path.join(root, "renamed.ex")
     File.write!(path, "")
     buffer = start_supervised!({BufferProcess, file_path: path})
@@ -32,7 +32,7 @@ defmodule MingaEditor.BufferFileIdentityTest do
       |> Tab.set_file_ref(buffer_ref)
       |> Tab.set_context(context)
 
-    tab_bar = TabBar.new(first, root)
+    tab_bar = TabBar.new(first)
     {tab_bar, second} = TabBar.insert(tab_bar, :file, "second snapshot")
 
     second =
@@ -43,7 +43,6 @@ defmodule MingaEditor.BufferFileIdentityTest do
     tab_bar =
       tab_bar
       |> TabBar.accept_tab(second)
-      |> TabBar.add_workspace_file(0, buffer_ref)
 
     state = %EditorState{
       workspace: %SessionState{
@@ -58,12 +57,6 @@ defmodule MingaEditor.BufferFileIdentityTest do
     {:ok, expected} = FileRef.from_path(root, path)
 
     assert Enum.all?(rebound_tab_bar.tabs, &FileRef.equal?(&1.payload.file_ref, expected))
-
-    assert Enum.any?(
-             TabBar.get_workspace(rebound_tab_bar, 0).files,
-             &FileRef.equal?(&1, expected)
-           )
-
     assert Enum.all?(tab_bar.tabs, &FileRef.equal?(&1.payload.file_ref, buffer_ref))
   end
 
@@ -74,7 +67,7 @@ defmodule MingaEditor.BufferFileIdentityTest do
     File.write!(path, "")
     buffer = start_supervised!({BufferProcess, file_path: path})
     tab = Tab.new_file(1, "scratch") |> Tab.set_file_ref(FileRef.from_buffer(buffer))
-    tab_bar = TabBar.new(tab, root)
+    tab_bar = TabBar.new(tab)
 
     state = %EditorState{
       workspace: %SessionState{file_tree: %FileTree{project_root: root}},

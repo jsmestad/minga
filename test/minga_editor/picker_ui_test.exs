@@ -402,7 +402,7 @@ defmodule MingaEditor.PickerUITest do
 
     tab_bar =
       Tab.new_file(1, "origin.txt")
-      |> TabBar.new(project)
+      |> TabBar.new()
       |> TabBar.update_context(1, SessionState.to_tab_context(workspace))
 
     shell_state = ShellState.install_tab_bar(state.shell_runtime.state, tab_bar)

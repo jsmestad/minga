@@ -221,23 +221,6 @@ func TestFloatingPickerRendersOverEditorWithAuthoredHiddenMinibuffer(t *testing.
 	}
 }
 
-func TestWorkspaceRowRendersAsQuietNavigation(t *testing.T) {
-	model := New(100, 20, nil)
-	row := ansi.Strip(model.renderWorkspaces(protocol.WorkspaceBar{Spaces: []protocol.Workspace{
-		{Label: "Files", Icon: "", TabCount: 1},
-		{Label: "Agent", Icon: "󰚩", TabCount: 1, Active: true},
-	}}, model.width))
-
-	for _, want := range []string{"Spaces", " Files (1 tab)", "▎󰚩 Agent (1 tab)"} {
-		if !strings.Contains(row, want) {
-			t.Fatalf("workspace row missing %q in %q", want, row)
-		}
-	}
-	if strings.Contains(row, "workspace") || strings.Contains(row, "Agent 1") || strings.Contains(row, "Files 1") {
-		t.Fatalf("workspace row should avoid implementation labels and bare counts: %q", row)
-	}
-}
-
 func TestViewCarriesFullWindowBackgroundColor(t *testing.T) {
 	model := New(20, 6, nil)
 	updated, _ := model.Update(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
@@ -748,27 +731,10 @@ func TestFooterFallbackRendersFileIcon(t *testing.T) {
 	}
 }
 
-func TestHeaderUsesTitleOnlyWhenSemanticHeaderIsAbsent(t *testing.T) {
+func TestTerminalTitleRetainsSetTitle(t *testing.T) {
 	model := New(120, 24, nil)
-	if got := strings.TrimSpace(ansi.Strip(model.headerLines()[0])); got != "Minga" {
-		t.Fatalf("startup header = %q, want Minga", got)
-	}
 	const title = "Minga — lib/minga/main.ex"
 	model = applyTo(t, model, protocol.Command{Kind: protocol.CommandSetTitle, Title: title})
-	if got := strings.TrimSpace(ansi.Strip(model.headerLines()[0])); got != title {
-		t.Fatalf("fallback header = %q, want %q", got, title)
-	}
-
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiWorkspaces: {
-			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Active: true}, {ID: 2, Label: "Tests"}}},
-		},
-	}
-
-	lines := model.headerLines()
-	if len(lines) != 1 || !strings.Contains(ansi.Strip(lines[0]), "Tests") || strings.Contains(ansi.Strip(lines[0]), title) {
-		t.Fatalf("wide terminal should render a single workspace row instead of the title: %q", lines)
-	}
 	if got := model.View().WindowTitle; got != title {
 		t.Fatalf("terminal window title = %q, want %q", got, title)
 	}
@@ -1958,11 +1924,11 @@ func TestSplitSeparatorsUseGridRowsBesideFileTree(t *testing.T) {
 	if len(lines) < 3 {
 		t.Fatalf("unexpected view lines: %+v", lines)
 	}
-	if got := visibleIndex(lines[1], "│"); got != 23 {
-		t.Fatalf("tree border separator should land at visible column 23 (last tree column), got %d in %q", got, lines[1])
+	if got := visibleIndex(lines[0], "│"); got != 23 {
+		t.Fatalf("tree border separator should land at visible column 23 (last tree column), got %d in %q", got, lines[0])
 	}
-	if got := visibleIndex(lines[2], "─"); got != 24 {
-		t.Fatalf("grid column zero should land at column 24, just after the tree border, got %d in %q", got, lines[2])
+	if got := visibleIndex(lines[1], "─"); got != 24 {
+		t.Fatalf("grid column zero should land at column 24, just after the tree border, got %d in %q", got, lines[1])
 	}
 }
 
@@ -2092,11 +2058,11 @@ func TestFileTreeReservesVisibleEmptyState(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("visible empty file tree should render reserved sidebar: %+v", lines)
 	}
-	if !strings.Contains(lines[1], "No files") {
-		t.Fatalf("empty file tree should render status row: %q", lines[1])
+	if !strings.Contains(lines[0], "No files") {
+		t.Fatalf("empty file tree should render status row: %q", lines[0])
 	}
-	if got := visibleIndex(lines[1], "pane"); got != 18 {
-		t.Fatalf("empty file tree should reserve protocol width, got pane at %d in %q", got, lines[1])
+	if got := visibleIndex(lines[0], "pane"); got != 18 {
+		t.Fatalf("empty file tree should reserve protocol width, got pane at %d in %q", got, lines[0])
 	}
 }
 
@@ -2112,8 +2078,8 @@ func TestSemanticWindowsRespectProtocolFileTreeWidth(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("semantic window should render with file tree width alignment: %+v", lines)
 	}
-	if got := visibleIndex(lines[1], "pane"); got != 36 {
-		t.Fatalf("file tree width should follow protocol geometry without a gap, got %d in %q", got, lines[1])
+	if got := visibleIndex(lines[0], "pane"); got != 36 {
+		t.Fatalf("file tree width should follow protocol geometry without a gap, got %d in %q", got, lines[0])
 	}
 }
 
@@ -2129,10 +2095,10 @@ func TestSemanticWindowsUseGridColumnAndRowBesideFileTree(t *testing.T) {
 	if len(lines) < 3 {
 		t.Fatalf("semantic window should render with primary-grid placement: %+v", lines)
 	}
-	if got := visibleIndex(lines[2], "pane"); got != 48 {
-		t.Fatalf("grid row 1, col 12 should appear at screen row 2, col 48 beside the tree, got col %d in %q", got, lines[2])
+	if got := visibleIndex(lines[1], "pane"); got != 48 {
+		t.Fatalf("grid row 1, col 12 should appear at screen row 1, col 48 beside the tree, got col %d in %q", got, lines[1])
 	}
-	if strings.Contains(lines[1], "pane") {
+	if strings.Contains(lines[0], "pane") {
 		t.Fatalf("pane must not shift up into grid row 0: %+v", lines[:3])
 	}
 }
@@ -2709,33 +2675,6 @@ func TestSemanticWindowsUsePaneGeometryRects(t *testing.T) {
 	}
 }
 
-func TestSemanticWindowsRespectHeaderRowOffset(t *testing.T) {
-	model := New(24, 6, nil)
-	model.title = "Header"
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
-	model.viewport.SetContent(model.content())
-
-	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
-	if len(lines) < 2 || !strings.Contains(lines[1], "pane") {
-		t.Fatalf("semantic window should render on first body row after header: %+v", lines)
-	}
-}
-
-func TestSemanticWindowsDoNotClipFirstRowWithWorkspaceHeader(t *testing.T) {
-	model := New(80, 8, nil)
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiWorkspaces: {Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Icon: "folder", Active: true, TabCount: 1}, {ID: 2, Label: "Tests", Icon: "beaker"}}}},
-	}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "Hey this is a thing"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 24, Height: 1}}})
-	updated, _ := model.Update(port.PacketMsg{})
-	model = updated.(Model)
-
-	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
-	if len(lines) < 2 || !strings.Contains(lines[1], "Hey this is a thing") {
-		t.Fatalf("semantic editor row 0 should render below the workspace header: %+v", lines)
-	}
-}
-
 func TestSemanticWindowsRespectFileTreeOffset(t *testing.T) {
 	model := New(80, 6, nil)
 	model.title = "Header"
@@ -2748,8 +2687,8 @@ func TestSemanticWindowsRespectFileTreeOffset(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("semantic window should render with file tree offset: %+v", lines)
 	}
-	if got := visibleIndex(lines[1], "pane"); got != 24 {
-		t.Fatalf("file tree offset should leave pane at column 24, got %d in %q", got, lines[1])
+	if got := visibleIndex(lines[0], "pane"); got != 24 {
+		t.Fatalf("file tree offset should leave pane at column 24, got %d in %q", got, lines[0])
 	}
 }
 
@@ -2834,9 +2773,8 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := New(120, 12, out)
 	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiStatusBar:  {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
-		generated.OPGuiFileTree:   {Tree: protocol.FileTree{Visible: true, Generation: 9, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}, {ID: "row-1", Name: "row-1"}}}},
-		generated.OPGuiWorkspaces: {Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files"}, {ID: 2, Label: "Agent"}}}},
+		generated.OPGuiStatusBar: {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
+		generated.OPGuiFileTree:  {Tree: protocol.FileTree{Visible: true, Generation: 9, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}, {ID: "row-1", Name: "row-1"}}}},
 	}
 	model.layout = model.computeLayout()
 	model.viewport.SetHeight(model.layout.body.Height)
@@ -2853,8 +2791,8 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	}
 
 	rowZone := waitForZone(t, model, zoneIDFileTreeRow(0))
-	if rowZone.StartY != 1 {
-		t.Fatalf("first tree hit zone row = %d, want 1 below workspaces", rowZone.StartY)
+	if rowZone.StartY != 0 {
+		t.Fatalf("first tree hit zone row = %d, want 0", rowZone.StartY)
 	}
 	_, _ = updateFromPublishedView(model, shown, clickAt(rowZone))
 	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("row-0")))
@@ -2971,7 +2909,7 @@ func TestCompletionKeepsAvailableRowsClickableInShortTerminals(t *testing.T) {
 
 			model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: completion.Generation, itemID: "delta"})
 			lines := strings.Split(renderedBody(model), "\n")
-			const itemTop = 2 // Grid row 1 plus the title header.
+			const itemTop = 1 // Grid row 1 is screen row 1.
 			for index, item := range completion.Items[len(completion.Items)-itemRows:] {
 				if !strings.Contains(lines[itemTop+index], item.Label) {
 					t.Fatalf("completion item %q was displaced from its available row: %q", item.Label, lines)
@@ -3314,7 +3252,7 @@ func TestSemanticMouseRoutesFloatPopupDismissOutsideBox(t *testing.T) {
 	// inside it (overlayLayer). With a 24-row terminal the ceiling is 24/3 = 8,
 	// but here we pin a 6-row band so there is a phantom region above the content.
 	// renderFloat draws 1 (title) + min(2 lines, ceiling-1) = 3 rows, bottom-
-	// aligned: content occupies rows 21..23, the phantom band is rows 18..20.
+	// aligned: content occupies rows 20..22, the phantom band is rows 17..19.
 	model.surfacePlacements = []generated.SurfacePlacement{
 		{SurfaceID: surfaceIDFloatPopup, Rect: generated.Rect{Row: 17, Col: 0, Width: 80, Height: 6}, Z: 270, HitKind: 8},
 	}
@@ -3323,13 +3261,13 @@ func TestSemanticMouseRoutesFloatPopupDismissOutsideBox(t *testing.T) {
 
 	// A click in the phantom band ABOVE the rendered popup content (outside the
 	// box but inside the band) dismisses, the same intent the keyboard quit key
-	// reaches. Rows 18..20 are phantom; row 19 is comfortably inside.
+	// reaches. Rows 17..19 are phantom; row 19 is inside.
 	cmd, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 10, Y: 19}))
 	if !ok || !bytes.Equal(cmd, protocol.EncodeGUIFloatPopupDismiss()) {
 		t.Fatalf("click outside the float box but in band should route float_popup_dismiss, ok=%v packet=%v", ok, cmd)
 	}
 
-	// A click INSIDE the rendered popup box (rows 21..23) has no clickable
+	// A click INSIDE the rendered popup box (rows 20..22) has no clickable
 	// affordance in the model (no links, no dismiss button), so it returns
 	// ok=false and falls through to the raw mouse path where the BEAM OverlaySink
 	// keeps it contained: it must NOT dismiss (matches the display-only macOS
@@ -3338,10 +3276,10 @@ func TestSemanticMouseRoutesFloatPopupDismissOutsideBox(t *testing.T) {
 		t.Fatalf("a click inside the float popup box must not dismiss it")
 	}
 
-	// A click OUTSIDE the band rect entirely (above row 18) is buffer content,
+	// A click OUTSIDE the band rect entirely (above row 17) is buffer content,
 	// not ours: it returns ok=false so the raw mouse path forwards it to the
 	// buffer underneath (AC 2 containment fallback boundary).
-	if _, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 10, Y: 17})); ok {
+	if _, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: 10, Y: 16})); ok {
 		t.Fatalf("a click outside the float popup band must not be claimed by the float handler")
 	}
 }

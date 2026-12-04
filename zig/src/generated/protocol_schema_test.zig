@@ -111,7 +111,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x96), opcodes.OP_GUI_HOVER_ACTION);
     try std.testing.expectEqual(@as(u8, 0x97), opcodes.OP_GUI_CONFIG_STATE);
     try std.testing.expectEqual(@as(u8, 0xAD), opcodes.OP_GUI_MENU_BAR);
-    try std.testing.expectEqual(@as(u8, 0x98), opcodes.OP_GUI_WORKSPACES);
     try std.testing.expectEqual(@as(u8, 0x99), opcodes.OP_GUI_NOTIFICATIONS);
     try std.testing.expectEqual(@as(u8, 0x9A), opcodes.OP_GUI_OBSERVATORY);
     try std.testing.expectEqual(@as(u8, 0x9B), opcodes.OP_GUI_EDIT_TIMELINE);
@@ -153,9 +152,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x1C), opcodes.GUI_ACTION_GIT_UNSTAGE_ALL);
     try std.testing.expectEqual(@as(u8, 0x1D), opcodes.GUI_ACTION_GIT_COMMIT);
     try std.testing.expectEqual(@as(u8, 0x1E), opcodes.GUI_ACTION_GIT_OPEN_FILE);
-    try std.testing.expectEqual(@as(u8, 0x1F), opcodes.GUI_ACTION_WORKSPACE_RENAME);
-    try std.testing.expectEqual(@as(u8, 0x20), opcodes.GUI_ACTION_WORKSPACE_SET_ICON);
-    try std.testing.expectEqual(@as(u8, 0x21), opcodes.GUI_ACTION_WORKSPACE_CLOSE);
     try std.testing.expectEqual(@as(u8, 0x22), opcodes.GUI_ACTION_SPACE_LEADER_CHORD);
     try std.testing.expectEqual(@as(u8, 0x23), opcodes.GUI_ACTION_SPACE_LEADER_RETRACT);
     try std.testing.expectEqual(@as(u8, 0x24), opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH);
@@ -333,7 +329,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_GUI_HOVER_ACTION, protocol.OP_GUI_HOVER_ACTION);
     try std.testing.expectEqual(opcodes.OP_GUI_CONFIG_STATE, protocol.OP_GUI_CONFIG_STATE);
     try std.testing.expectEqual(opcodes.OP_GUI_MENU_BAR, protocol.OP_GUI_MENU_BAR);
-    try std.testing.expectEqual(opcodes.OP_GUI_WORKSPACES, protocol.OP_GUI_WORKSPACES);
     try std.testing.expectEqual(opcodes.OP_GUI_NOTIFICATIONS, protocol.OP_GUI_NOTIFICATIONS);
     try std.testing.expectEqual(opcodes.OP_GUI_OBSERVATORY, protocol.OP_GUI_OBSERVATORY);
     try std.testing.expectEqual(opcodes.OP_GUI_EDIT_TIMELINE, protocol.OP_GUI_EDIT_TIMELINE);
@@ -375,9 +370,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_GIT_UNSTAGE_ALL, protocol.GUI_ACTION_GIT_UNSTAGE_ALL);
     try std.testing.expectEqual(opcodes.GUI_ACTION_GIT_COMMIT, protocol.GUI_ACTION_GIT_COMMIT);
     try std.testing.expectEqual(opcodes.GUI_ACTION_GIT_OPEN_FILE, protocol.GUI_ACTION_GIT_OPEN_FILE);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_WORKSPACE_RENAME, protocol.GUI_ACTION_WORKSPACE_RENAME);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_WORKSPACE_SET_ICON, protocol.GUI_ACTION_WORKSPACE_SET_ICON);
-    try std.testing.expectEqual(opcodes.GUI_ACTION_WORKSPACE_CLOSE, protocol.GUI_ACTION_WORKSPACE_CLOSE);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SPACE_LEADER_CHORD, protocol.GUI_ACTION_SPACE_LEADER_CHORD);
     try std.testing.expectEqual(opcodes.GUI_ACTION_SPACE_LEADER_RETRACT, protocol.GUI_ACTION_SPACE_LEADER_RETRACT);
     try std.testing.expectEqual(opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH, protocol.GUI_ACTION_FIND_PASTEBOARD_SEARCH);
@@ -556,7 +548,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_GUI_HOVER_ACTION")) @compileError("missing OP_GUI_HOVER_ACTION");
         if (!@hasDecl(protocol, "OP_GUI_CONFIG_STATE")) @compileError("missing OP_GUI_CONFIG_STATE");
         if (!@hasDecl(protocol, "OP_GUI_MENU_BAR")) @compileError("missing OP_GUI_MENU_BAR");
-        if (!@hasDecl(protocol, "OP_GUI_WORKSPACES")) @compileError("missing OP_GUI_WORKSPACES");
         if (!@hasDecl(protocol, "OP_GUI_NOTIFICATIONS")) @compileError("missing OP_GUI_NOTIFICATIONS");
         if (!@hasDecl(protocol, "OP_GUI_OBSERVATORY")) @compileError("missing OP_GUI_OBSERVATORY");
         if (!@hasDecl(protocol, "OP_GUI_EDIT_TIMELINE")) @compileError("missing OP_GUI_EDIT_TIMELINE");
@@ -598,9 +589,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_GIT_UNSTAGE_ALL")) @compileError("missing GUI_ACTION_GIT_UNSTAGE_ALL");
         if (!@hasDecl(protocol, "GUI_ACTION_GIT_COMMIT")) @compileError("missing GUI_ACTION_GIT_COMMIT");
         if (!@hasDecl(protocol, "GUI_ACTION_GIT_OPEN_FILE")) @compileError("missing GUI_ACTION_GIT_OPEN_FILE");
-        if (!@hasDecl(protocol, "GUI_ACTION_WORKSPACE_RENAME")) @compileError("missing GUI_ACTION_WORKSPACE_RENAME");
-        if (!@hasDecl(protocol, "GUI_ACTION_WORKSPACE_SET_ICON")) @compileError("missing GUI_ACTION_WORKSPACE_SET_ICON");
-        if (!@hasDecl(protocol, "GUI_ACTION_WORKSPACE_CLOSE")) @compileError("missing GUI_ACTION_WORKSPACE_CLOSE");
         if (!@hasDecl(protocol, "GUI_ACTION_SPACE_LEADER_CHORD")) @compileError("missing GUI_ACTION_SPACE_LEADER_CHORD");
         if (!@hasDecl(protocol, "GUI_ACTION_SPACE_LEADER_RETRACT")) @compileError("missing GUI_ACTION_SPACE_LEADER_RETRACT");
         if (!@hasDecl(protocol, "GUI_ACTION_FIND_PASTEBOARD_SEARCH")) @compileError("missing GUI_ACTION_FIND_PASTEBOARD_SEARCH");

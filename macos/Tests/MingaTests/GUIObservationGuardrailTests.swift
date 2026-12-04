@@ -39,7 +39,6 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/EditorChrome/SearchState.swift#SearchState": "protocol presentation owner",
         "Sources/Views/EditorChrome/StatusBarState.swift#StatusBarState": "protocol presentation owner",
         "Sources/Views/EditorChrome/TasksDrawerState.swift#TasksDrawerState": "protocol presentation owner",
-        "Sources/Views/EditorChrome/WorkspaceState.swift#WorkspaceState": "protocol presentation owner",
         "Sources/Views/Extensions/ExtensionOverlayState.swift#ExtensionOverlayState": "protocol presentation owner",
         "Sources/Views/Extensions/ExtensionPanelState.swift#ExtensionPanelState": "protocol presentation owner",
         "Sources/Views/Overlays/ActMenuState.swift#ActMenuState": "protocol presentation owner",
@@ -191,21 +190,6 @@ struct GUIObservationGuardrailTests {
             sanitized: "@ObservationIgnored private var cache = 0\n@ObservationIgnored private var cache = 0"
         )
         #expect(occurrenceCounts(ignoredDeclarations(in: duplicateIgnored)).values.first == 2)
-    }
-
-    @Test("workspace wire conversion feeds one presentation owner")
-    func workspaceSnapshotPreservesObservationBoundaries() throws {
-        let dispatcher = try source(at: "Sources/Renderer/CommandDispatcher.swift")
-        let snapshot = try source(at: "Sources/Views/EditorChrome/WorkspacePresentationSnapshot.swift")
-        let workspaceState = try source(at: "Sources/Views/EditorChrome/WorkspaceState.swift")
-
-        #expect(dispatcher.sanitized.components(separatedBy: "WorkspacePresentationSnapshot(").count - 1 == 1)
-        #expect(dispatcher.sanitized.components(separatedBy: "workspaceState.install(snapshot)").count - 1 == 1)
-        #expect(snapshot.sanitized.contains("[Wire.WorkspaceEntry]"))
-        #expect(snapshot.sanitized.contains("[Wire.WorkspaceTabEntry]"))
-        #expect(!snapshot.sanitized.contains("@Observable"))
-        #expect(!workspaceState.sanitized.contains("Wire.Workspace"))
-        #expect(workspaceState.sanitized.contains("@Observable"))
     }
 
     @Test("committed correlation types and accessors stay inside owned boundaries")

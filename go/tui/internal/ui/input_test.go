@@ -216,145 +216,6 @@ func mouseCol(packet []byte) int16 {
 	return int16(uint16(packet[3])<<8 | uint16(packet[4]))
 }
 
-// headerModel mounts the header chrome a terminal grid can render: the workspace row, which is always one row.
-func headerModel() Model {
-	model := New(120, 24, nil)
-	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiWorkspaces: {
-			Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "one"}, {ID: 2, Label: "two"}}},
-		},
-	}
-	model.layout = model.computeLayout()
-	if model.layout.header.Height != 1 {
-		panic("headerModel: the header must be one row")
-	}
-	return model
-}
-
-// TestMousePacketSubtractsHeaderOffset pins the outbound translation: a click on
-// the visually-Nth buffer line (terminal row N+headerHeight) must reach the BEAM
-// as grid row N, mirroring the inbound translation.
-func TestMousePacketSubtractsHeaderOffset(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		offset    int
-		terminalY int
-		wantRow   int16
-	}{
-		{name: "no header forwards row unchanged", offset: 0, terminalY: 5, wantRow: 5},
-		{name: "one header row subtracts one", offset: 1, terminalY: 5, wantRow: 4},
-		{name: "two header rows subtract two", offset: 2, terminalY: 5, wantRow: 3},
-		{name: "first body row maps to editor row zero", offset: 1, terminalY: 1, wantRow: 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// Pin the translation arithmetic directly against the cached offset so
-			// the rule is independent of whether headerLines can ever collapse to
-			// zero rows (it cannot today: there is always a title fallback).
-			model := New(120, 24, nil)
-			model.layout.grid.Y = tc.offset
-			msg := tea.MouseClickMsg(tea.Mouse{X: 7, Y: tc.terminalY, Button: tea.MouseLeft})
-			packet, ok := model.mousePacket(msg)
-			if !ok {
-				t.Fatal("body click should encode a mouse packet")
-			}
-			if got := mouseRow(packet); got != tc.wantRow {
-				t.Fatalf("encoded row = %d, want %d", got, tc.wantRow)
-			}
-			if gotCol := int16(uint16(packet[3])<<8 | uint16(packet[4])); gotCol != 7 {
-				t.Fatalf("encoded col = %d, want 7 (col is never offset)", gotCol)
-			}
-		})
-	}
-}
-
-// Mouse rows must use the physical origin of the rendered primary grid.
-func TestMousePacketOffsetMirrorsRenderedHeader(t *testing.T) {
-	for _, rows := range []int{1} {
-		model := headerModel()
-		if got, want := model.layout.grid.Y, len(model.headerLines()); got != want {
-			t.Fatalf("grid origin = %d, rendered header height = %d; must match", got, want)
-		}
-		msg := tea.MouseClickMsg(tea.Mouse{X: 0, Y: 5, Button: tea.MouseLeft})
-		packet, ok := model.mousePacket(msg)
-		if !ok {
-			t.Fatal("body click should encode a mouse packet")
-		}
-		if got, want := mouseRow(packet), int16(5-rows); got != want {
-			t.Fatalf("encoded row = %d with %d header rows, want %d", got, rows, want)
-		}
-	}
-}
-
-// TestMousePacketSuppressesHeaderRegionClick pins the header-click policy: a raw
-// buffer event whose row lands in the header region (chrome that was not
-// zone-routed) is suppressed instead of becoming a phantom editor row-0 click
-// (ticket #2256).
-func TestMousePacketSuppressesHeaderRegionClick(t *testing.T) {
-	model := headerModel()
-	for _, y := range []int{0} {
-		msg := tea.MouseClickMsg(tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft})
-		if packet, ok := model.mousePacket(msg); ok {
-			t.Fatalf("click at header row %d should be suppressed, got row %d", y, mouseRow(packet))
-		}
-	}
-}
-
-// TestMousePacketClampsHeaderRegionDragAndRelease pins the in-flight-gesture
-// half of the header policy: drag motion and release events that cross into
-// the header region are forwarded clamped to row 0 (an upward drag keeps
-// extending at the top visible line, and the release still terminates the
-// BEAM's drag state) rather than suppressed (ticket #2256 review note).
-func TestMousePacketClampsHeaderRegionDragAndRelease(t *testing.T) {
-	model := headerModel()
-	steps := []struct {
-		msg     tea.MouseMsg
-		wantRow int16
-	}{
-		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 3, Button: tea.MouseLeft}), wantRow: 2},
-		{msg: tea.MouseMotionMsg(tea.Mouse{X: 2, Y: 0, Button: tea.MouseLeft}), wantRow: 0},
-		{msg: tea.MouseReleaseMsg(tea.Mouse{X: 2, Y: 0, Button: tea.MouseLeft}), wantRow: 0},
-	}
-	for _, step := range steps {
-		packet, ok := model.mousePacket(step.msg)
-		if !ok {
-			t.Fatalf("gesture step should encode a packet: %#v", step.msg)
-		}
-		if got := mouseRow(packet); got != step.wantRow {
-			t.Fatalf("expected row %d, got %d for %#v", step.wantRow, got, step.msg)
-		}
-	}
-}
-
-// TestMousePacketTranslatesDragSequence pins the #2229 buffer drag-selection
-// path: the press anchor and each drag-motion row are translated by the same
-// header offset so a selection anchored on the visually-Nth line stays aligned
-// (ticket #2256).
-func TestMousePacketTranslatesDragSequence(t *testing.T) {
-	model := headerModel()
-	steps := []struct {
-		msg     tea.MouseMsg
-		wantRow int16
-	}{
-		{msg: tea.MouseClickMsg(tea.Mouse{X: 2, Y: 4, Button: tea.MouseLeft}), wantRow: 3},
-		{msg: tea.MouseMotionMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 6},
-		{msg: tea.MouseReleaseMsg(tea.Mouse{X: 6, Y: 7, Button: tea.MouseLeft}), wantRow: 6},
-	}
-	for _, step := range steps {
-		packet, ok := model.mousePacket(step.msg)
-		if !ok {
-			t.Fatalf("drag step should encode a packet: %#v", step.msg)
-		}
-		if got := mouseRow(packet); got != step.wantRow {
-			t.Fatalf("drag step row = %d, want %d", got, step.wantRow)
-		}
-	}
-}
-
-// TestMousePacketTranslatesWheelOverBody pins wheel handling: a scroll wheel over
-// the body is forwarded with its row translated by the header offset, and a
-// wheel over the header is still forwarded (clamped at row 0) rather than
-// suppressed, since the BEAM treats a wheel as a viewport scroll with no buffer
-// hit-test (ticket #2256).
 func TestMousePacketNormalizesPresentationScrollOffset(t *testing.T) {
 	model := New(20, 6, nil)
 	model.putWindow(protocol.WindowContent{
@@ -369,7 +230,7 @@ func TestMousePacketNormalizesPresentationScrollOffset(t *testing.T) {
 	})
 	model.localPresentation.scrolls[7] = presentationScroll{anchorTop: 10, anchorLeft: 2, contentEpoch: 9, layoutGeneration: 5, rowOffset: 1, colOffset: 2}
 
-	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{X: 3, Y: model.layout.header.Height, Button: tea.MouseLeft}))
+	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{X: 3, Button: tea.MouseLeft}))
 	if !ok {
 		t.Fatal("click should encode a mouse packet")
 	}
@@ -395,7 +256,7 @@ func TestMousePacketClampsPresentationScrollOffsetInsideWindow(t *testing.T) {
 	})
 	model.localPresentation.scrolls[7] = presentationScroll{anchorTop: 10, anchorLeft: 2, contentEpoch: 9, layoutGeneration: 5, rowOffset: 1, colOffset: 2}
 
-	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{X: 9, Y: model.layout.header.Height + 2, Button: tea.MouseLeft}))
+	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{X: 9, Y: 2, Button: tea.MouseLeft}))
 	if !ok {
 		t.Fatal("click should encode a mouse packet")
 	}
@@ -408,26 +269,17 @@ func TestMousePacketClampsPresentationScrollOffsetInsideWindow(t *testing.T) {
 }
 
 func TestMousePacketTranslatesWheelOverBody(t *testing.T) {
-	model := headerModel()
+	model := New(120, 24, nil)
 
 	bodyWheel := tea.MouseWheelMsg(tea.Mouse{X: 4, Y: 5, Button: tea.MouseWheelDown})
 	packet, ok := model.mousePacket(bodyWheel)
 	if !ok {
 		t.Fatal("body wheel should encode a packet")
 	}
-	if got := mouseRow(packet); got != 4 {
-		t.Fatalf("body wheel row = %d, want 4 (5 - one header row)", got)
+	if got := mouseRow(packet); got != 5 {
+		t.Fatalf("body wheel row = %d, want 5", got)
 	}
 	if packet[5] != 0x41 {
 		t.Fatalf("wheel button = %#x, want wheel-down 0x41", packet[5])
-	}
-
-	headerWheel := tea.MouseWheelMsg(tea.Mouse{X: 4, Y: 0, Button: tea.MouseWheelUp})
-	packet, ok = model.mousePacket(headerWheel)
-	if !ok {
-		t.Fatal("header wheel should still be forwarded, not suppressed")
-	}
-	if got := mouseRow(packet); got != 0 {
-		t.Fatalf("header wheel row = %d, want 0 (clamped)", got)
 	}
 }

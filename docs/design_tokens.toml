@@ -196,7 +196,7 @@ tui_glyph = "●"
 accessibility_label = "Minga is done"
 
 # Agent statuses: the state each status the BEAM reports speaks as, so every surface that shows Minga's state uses the same word.
-# `wire` is the status byte in gui_status_bar (0x76), gui_workspaces and gui_agent_chat. A status without `state` shows no state, and a status the table does not name shows none either.
+# `wire` is the status byte in gui_status_bar (0x76) and gui_agent_chat. A status without `state` shows no state, and a status the table does not name shows none either.
 
 [[agent_statuses]]
 id = "idle"

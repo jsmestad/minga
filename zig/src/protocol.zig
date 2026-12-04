@@ -144,7 +144,6 @@ pub const OP_GUI_REQUEST = opcodes.OP_GUI_REQUEST;
 pub const OP_GUI_HOVER_ACTION = opcodes.OP_GUI_HOVER_ACTION;
 pub const OP_GUI_CONFIG_STATE = opcodes.OP_GUI_CONFIG_STATE;
 pub const OP_GUI_MENU_BAR = opcodes.OP_GUI_MENU_BAR;
-pub const OP_GUI_WORKSPACES = opcodes.OP_GUI_WORKSPACES;
 pub const OP_GUI_NOTIFICATIONS = opcodes.OP_GUI_NOTIFICATIONS;
 pub const OP_GUI_OBSERVATORY = opcodes.OP_GUI_OBSERVATORY;
 pub const OP_GUI_EDIT_TIMELINE = opcodes.OP_GUI_EDIT_TIMELINE;
@@ -185,9 +184,6 @@ pub const GUI_ACTION_GIT_STAGE_ALL = opcodes.GUI_ACTION_GIT_STAGE_ALL;
 pub const GUI_ACTION_GIT_UNSTAGE_ALL = opcodes.GUI_ACTION_GIT_UNSTAGE_ALL;
 pub const GUI_ACTION_GIT_COMMIT = opcodes.GUI_ACTION_GIT_COMMIT;
 pub const GUI_ACTION_GIT_OPEN_FILE = opcodes.GUI_ACTION_GIT_OPEN_FILE;
-pub const GUI_ACTION_WORKSPACE_RENAME = opcodes.GUI_ACTION_WORKSPACE_RENAME;
-pub const GUI_ACTION_WORKSPACE_SET_ICON = opcodes.GUI_ACTION_WORKSPACE_SET_ICON;
-pub const GUI_ACTION_WORKSPACE_CLOSE = opcodes.GUI_ACTION_WORKSPACE_CLOSE;
 pub const GUI_ACTION_SPACE_LEADER_CHORD = opcodes.GUI_ACTION_SPACE_LEADER_CHORD;
 pub const GUI_ACTION_SPACE_LEADER_RETRACT = opcodes.GUI_ACTION_SPACE_LEADER_RETRACT;
 pub const GUI_ACTION_FIND_PASTEBOARD_SEARCH = opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH;
@@ -1462,7 +1458,6 @@ fn customCommandSize(payload: []const u8) usize {
         OP_GUI_HOVER_ACTION => len16CommandSize(payload),
         OP_GUI_AGENT_CHAT => sectionedGuiSize(payload),
         OP_GUI_MINIBUFFER => guiMinibufferSize(payload),
-        OP_GUI_WORKSPACES => len16CommandSize(payload),
         else => parserCommandSize(payload) orelse 1,
     };
     return @min(decoded_size, payload.len);
@@ -2251,7 +2246,6 @@ test "all generated GUI render opcodes are accounted for by TUI semantic noops" 
         &([_]u8{OP_GUI_GIT_STATUS} ++ @as([38]u8, @splat(0))),
         &[_]u8{ OP_GUI_HOVER_ACTION, 0, 1, 0 },
         &[_]u8{ OP_GUI_CONFIG_STATE, 0, 0 },
-        &[_]u8{ OP_GUI_WORKSPACES, 0, 6, 2, 0, 0, 0, 0, 0 },
         &[_]u8{ OP_GUI_NOTIFICATIONS, 0, 3, 0, 0, 0 },
         &[_]u8{ OP_GUI_OBSERVATORY, 0, 0, 0, 0 },
         &[_]u8{ OP_GUI_EDIT_TIMELINE, 0, 4, 0, 0, 0, 0 },
@@ -2704,16 +2698,6 @@ test "commandSize: gui_indent_guides len16 packet" {
         OP_GUI_INDENT_GUIDES, 0,    6,
         0,                    7,    2,
         0xFF,                 0xFF, 0,
-        OP_COMMIT_FRAME,
-    };
-    try std.testing.expectEqual(data.len - 1, commandSize(&data));
-}
-
-test "commandSize: gui_workspaces len16 packet" {
-    const data = [_]u8{
-        OP_GUI_WORKSPACES, 0, 6,
-        2,                 0, 7,
-        0,                 0, 0,
         OP_COMMIT_FRAME,
     };
     try std.testing.expectEqual(data.len - 1, commandSize(&data));

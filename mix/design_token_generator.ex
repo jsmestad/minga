@@ -492,7 +492,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
       @spec agent_statuses() :: [agent_status()]
       def agent_statuses, do: #{inspect(atoms(agent_status_ids))}
 
-      @doc "The Agent status byte gui_status_bar and gui_workspaces carry; unknown statuses and nil encode as idle."
+      @doc "The Agent status byte gui_status_bar and gui_agent_chat carry; unknown statuses and nil encode as idle."
       @spec agent_status_wire(agent_status() | atom() | nil) :: byte()
     #{Enum.map_join(tokens.agent_statuses, "\n", &"  def agent_status_wire(:#{&1.id}), do: #{&1.wire}")}
       def agent_status_wire(_status), do: #{Enum.find(tokens.agent_statuses, &(&1.id == "idle")).wire}
@@ -635,7 +635,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
             }
         }
 
-        /// The state an Agent status byte (gui_status_bar and gui_workspaces) speaks as, or nil when it shows none.
+        /// The state an Agent status byte (gui_status_bar or gui_agent_chat) speaks as, or nil when it shows none.
         public init?(agentStatus wire: UInt8) {
             switch wire {
     #{tokens.agent_statuses |> Enum.filter(& &1.state) |> Enum.map_join("\n", &"        case #{&1.wire}: self = .#{camel(&1.state)} // #{&1.id}")}
@@ -780,7 +780,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
     \t}
     }
 
-    // SpineStateForAgentStatus returns the state an Agent status byte (gui_status_bar and gui_workspaces) speaks as; ok is false when it shows none.
+    // SpineStateForAgentStatus returns the state an Agent status byte (gui_status_bar or gui_agent_chat) speaks as; ok is false when it shows none.
     func SpineStateForAgentStatus(wire byte) (state SpineState, ok bool) {
     \tswitch wire {
     #{tokens.agent_statuses |> Enum.filter(& &1.state) |> Enum.map_join("\n", &"\tcase #{&1.wire}: // #{&1.id}\n\t\treturn #{go_name("State", &1.state)}, true")}

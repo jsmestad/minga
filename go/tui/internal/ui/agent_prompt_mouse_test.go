@@ -55,7 +55,6 @@ func TestComposerSGRClickTargetsRenderedControlAfterResize(t *testing.T) {
 				model = commitPrompt(t, model, chat, decodedPromptCommand(t, rows, 7, 5, 0, 0, protocol.Selection{}), 821)
 				updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
 					beginFrame(2, 1),
-					{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Active: true}, {ID: 2, Label: "Agent"}}}}},
 					transcriptCommand(protocol.AgentTranscript{Present: true, Mode: 0, Epoch: 1, Messages: []protocol.AgentChatMessage{{ID: 1, Kind: agentKindSystem, Text: "session ready"}, {ID: 2, Kind: agentKindSystem, Text: "model ready"}, {ID: 3, Kind: agentKindSystem, Text: "workspace ready"}}}),
 					focusOwnerCommand(0, 2),
 					{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 821}},

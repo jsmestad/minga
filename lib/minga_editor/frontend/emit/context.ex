@@ -13,7 +13,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.Shell.Traditional.GitToast
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.FontRegistry
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
@@ -26,7 +25,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
           font_registry: FontRegistry.t(),
           title: String.t(),
           completion: Completion.t() | nil,
-          tab_bar: TabBar.t() | nil,
           git_toast: GitToast.t() | nil,
           frame_seq: non_neg_integer() | nil,
           prompt: MingaEditor.Agent.View.PromptFrame.t() | nil,
@@ -45,7 +43,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
     :font_registry,
     :title,
     :completion,
-    :tab_bar,
     :git_toast,
     :frame_seq,
     :prompt,
@@ -70,8 +67,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
       font_registry: input.font_registry,
       title: compute_title(input, frame.shell),
       completion: MingaEditor.Shell.Traditional.ModalWorkflow.completion(input),
-      tab_bar:
-        if(match?(%TraditionalState{}, shell_state), do: TraditionalState.tab_bar(shell_state)),
       git_toast: git_toast(shell_state),
       frame_seq: input.frame_seq,
       prompt: input.prompt,

@@ -406,7 +406,7 @@ defmodule MingaEditor.RenderPipeline.FileIdentityTest do
     shell =
       state.shell_runtime
       |> Runtime.state()
-      |> TraditionalState.install_tab_bar(TabBar.new_empty(root))
+      |> TraditionalState.install_tab_bar(TabBar.new_empty())
 
     %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end

@@ -36,7 +36,6 @@ targets:
         type: file
       - path: Sources/Protocol/MessageSemanticTypes.swift
         type: file
-      - path: Sources/Protocol/WorkspaceSemanticTypes.swift
         type: file
       - path: Sources/Protocol/GUIColorSlots.swift
         type: file
@@ -157,7 +156,6 @@ targets:
           - "Protocol/AgentStatusTypes.swift"
           - "Protocol/EditorSemanticTypes.swift"
           - "Protocol/MessageSemanticTypes.swift"
-          - "Protocol/WorkspaceSemanticTypes.swift"
           - "Protocol/GUIColorSlots.swift"
           - "Protocol/FrameResourcePolicy.swift"
           # MingaProtocol-owned (Slice 3)
@@ -339,7 +337,6 @@ targets:
           - "Protocol/AgentStatusTypes.swift"
           - "Protocol/EditorSemanticTypes.swift"
           - "Protocol/MessageSemanticTypes.swift"
-          - "Protocol/WorkspaceSemanticTypes.swift"
           - "Protocol/GUIColorSlots.swift"
           - "Protocol/FrameResourcePolicy.swift"
           # MingaProtocol-owned (Slice 3)
@@ -470,7 +467,6 @@ targets:
           - "Protocol/AgentStatusTypes.swift"
           - "Protocol/EditorSemanticTypes.swift"
           - "Protocol/MessageSemanticTypes.swift"
-          - "Protocol/WorkspaceSemanticTypes.swift"
           - "Protocol/GUIColorSlots.swift"
           - "Protocol/FrameResourcePolicy.swift"
           - "Renderer/WindowContent.swift"
@@ -553,7 +549,6 @@ targets:
           - "Protocol/AgentStatusTypes.swift"
           - "Protocol/EditorSemanticTypes.swift"
           - "Protocol/MessageSemanticTypes.swift"
-          - "Protocol/WorkspaceSemanticTypes.swift"
           - "Protocol/GUIColorSlots.swift"
           - "Protocol/FrameResourcePolicy.swift"
           # MingaProtocol-owned (Slice 3)

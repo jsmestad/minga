@@ -317,8 +317,8 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       struct: "MingaEditor.State.TabBar",
       owners: ["MingaEditor.State.TabBar"],
       paths: [[:tab_bar]],
-      boundary: "MingaEditor.State.TabBar tab and workspace transition API",
-      workflow: "a focused tab or workspace workflow"
+      boundary: "MingaEditor.State.TabBar editor context transition API",
+      workflow: "a focused editor workflow"
     ],
     [
       struct: "MingaEditor.State.Tab",
@@ -333,13 +333,6 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       paths: [],
       boundary: "MingaEditor.State.Tab.Context snapshot transition API",
       workflow: "a focused tab workflow"
-    ],
-    [
-      struct: "MingaEditor.State.Workspace",
-      owners: ["MingaEditor.State.Workspace"],
-      paths: [],
-      boundary: "MingaEditor.State.Workspace transition API",
-      workflow: "a focused workspace workflow"
     ],
     [
       struct: "MingaEditor.OutputDrawer",

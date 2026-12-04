@@ -194,61 +194,6 @@ struct EditorFocusPolicyTests {
         #expect(fixture.hasFocus(fixture.editor))
     }
 
-    @Test("workspace rename and icon search leases keep the latest decoded owner pending")
-    func localLeasesDeferLatestOwner() async throws {
-        let fixture = Fixture()
-        defer { fixture.close() }
-        fixture.policy.register(fixture.search, as: .searchQuery)
-        for lease in [LocalTextEditing.workspaceRename(42), .workspaceIconSearch] {
-            fixture.policy.beginLocalTextEditing(lease)
-            #expect(fixture.state.localTextEditing == lease)
-            try #require(fixture.window.makeFirstResponder(fixture.picker))
-            fixture.policy.focusOwnerDidChange(owner(.editorView, surface: 7))
-            fixture.policy.focusOwnerDidChange(owner(.searchQuery, surface: 11, generation: 9))
-            #expect(fixture.hasFocus(fixture.picker))
-            #expect(fixture.policy.pendingOwnerApply)
-            fixture.policy.endLocalTextEditing(.workspaceRename(99))
-            #expect(fixture.state.localTextEditing == lease)
-            fixture.window.endEditing(for: fixture.picker)
-            try #require(fixture.window.makeFirstResponder(nil))
-            fixture.policy.endLocalTextEditing(lease)
-            try await fixture.settle()
-            #expect(fixture.state.localTextEditing == nil)
-            #expect(fixture.hasFocus(fixture.search))
-            #expect(fixture.state.decodedOwner?.generation == 9)
-            try #require(fixture.window.makeFirstResponder(nil))
-        }
-    }
-
-    @Test("production icon search takes an immediate SwiftUI focus mirror lease")
-    func iconSearchMirrorFocusesNativeField() async throws {
-        let fixture = Fixture()
-        defer { fixture.close() }
-        fixture.policy.focusOwnerDidChange(owner(.editorView, surface: 0))
-        let root = WorkspaceIconPicker(currentIcon: "folder", accentColor: .blue, onSelect: { _ in })
-            .environment(\.editorFocusPolicy, fixture.policy)
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 320)
-        fixture.container.addSubview(host)
-        host.layoutSubtreeIfNeeded()
-        try await FocusWait.until("the icon search field to take its lease and become first responder") {
-            fixture.state.localTextEditing == .workspaceIconSearch && fixture.window.firstResponder is NSText
-        }
-        try await fixture.settle()
-        #expect(fixture.state.localTextEditing == .workspaceIconSearch)
-        #expect(fixture.window.firstResponder is NSText)
-        let firstResponder = fixture.window.firstResponder
-        fixture.policy.focusOwnerDidChange(owner(.editorView, surface: 7))
-        #expect(fixture.window.firstResponder === firstResponder)
-        #expect(fixture.policy.pendingOwnerApply)
-        host.removeFromSuperview()
-        fixture.policy.endLocalTextEditing(.workspaceIconSearch)
-        try #require(fixture.window.makeFirstResponder(nil))
-        fixture.policy.nativeTextEditingDidEnd()
-        try await fixture.settle()
-        #expect(fixture.hasFocus(fixture.editor))
-    }
-
     @Test("nested native modal and agent visibility lifecycle never infer an editor owner")
     func lifecycleAppliesOnlyDecodedOwner() async throws {
         let application = try await FocusTestApplicationScope("nested native modal")

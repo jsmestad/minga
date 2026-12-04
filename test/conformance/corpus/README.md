@@ -23,7 +23,7 @@ Production renderer replacement gets its starting floor from the surviving Manag
 
 Each driver owns private keymap and option servers, injected into its real Editor and buffers. Its settings projection uses the canonical built-in scope declarations, so deferred user-extension contributions cannot change the first captured keyframe. The driver does not strip settings commands or rewrite captured payloads. Nondeterminism errors identify the transcript and first differing JSON key.
 
-Startup project-root inference is disabled for the isolated editor, so workspace chrome does not capture the caller's checkout path or race the global Project owner. Settings options are ordered by their string names when the real semantic model is built; VM-specific atom-map iteration is not a protocol ordering contract.
+Startup project-root inference is disabled for the isolated editor, so project chrome does not capture the caller's checkout path or race the global Project owner. Settings options are ordered by their string names when the real semantic model is built; VM-specific atom-map iteration is not a protocol ordering contract.
 
 ## Layout
 
@@ -43,7 +43,7 @@ test/conformance/corpus/
 | `store` | Resident window lifecycle and production render boundaries | Runs | Runs |
 | `input` | Pointer normalization and local scroll reconciliation | Runs | Runs supported seams; index declares skips |
 | `chat` | Resident agent transcript updates and reading position | Runs | Runs |
-| `focus` (native-only) | Committed keyboard owner through native lifecycle events (#3512) | Runs against AppKit harness | Explicit skip for each of ten named entries |
+| `focus` (native-only) | Committed keyboard owner through native lifecycle events (#3512) | Runs against AppKit harness | Explicit skip for each of nine named entries |
 | `focus` (shared) | BEAM-derived owner through real encoded frame transactions (#3518) | Pure resolver plus separate production ContentView replay | Runs all seven entries against committed component resolution |
 | `recovery` | Real renderer rejection, targeted replacement, timeout, resize, and local input (#3516) | Runs through production transactions | Runs through production transactions |
 
@@ -172,7 +172,7 @@ Both frontends run every chat transcript; there are no `go_skip` entries in this
 
 ### Focus steps (native keyboard ownership, 0xAA, #3512)
 
-A picker that owns the keyboard must keep it when its window becomes key or a file drop finishes. The ten native-only focus transcripts make that promise executable instead of checking only that the owner decoded. The Swift runner creates `FocusConformanceHarness` only for entries whose category is `focus` and whose actual consumer designation is `go: false`. It uses a real offscreen `NSWindow`, real views and fields, and the production `EditorFocusPolicy`. It checks the window's actual `firstResponder`, including an `NSTextField`'s active field editor. It does not assign the expected responder itself.
+A picker that owns the keyboard must keep it when its window becomes key or a file drop finishes. The nine native-only focus transcripts make that promise executable instead of checking only that the owner decoded. The Swift runner creates `FocusConformanceHarness` only for entries whose category is `focus` and whose actual consumer designation is `go: false`. It uses a real offscreen `NSWindow`, real views and fields, and the production `EditorFocusPolicy`. It checks the window's actual `firstResponder`, including an `NSTextField`'s active field editor. It does not assign the expected responder itself.
 
 Native-only focus transcripts use ordinary **frame** steps containing a real `FocusOwnerEncoder` command (`gui_focus_owner`, opcode 170), followed by **native_event** steps. Each native-only focus payload includes production-encoded `begin_frame`, a complete theme, the focus command, and `commit_frame`. The runner dispatches those decoded commands through the production transaction boundary and requires an accepted commit before checking the responder. Other corpus categories keep their existing apply path. Each generated native-only focus frame uses a fresh encoder cache, so its keyframe case emits the same owner twice rather than accidentally testing an omitted command.
 
@@ -198,14 +198,12 @@ Each event invokes the corresponding public policy method. Deferred retries sett
 | `file_drop_completed` | `{}` | `fileDropDidComplete()` |
 | `pointer_returned` | `{}` | `pointerReturnedToEditor()` |
 | `agent_overlay_visibility_changed` | `{"visible": true\|false}` | `agentOverlayVisibilityDidChange(_:)` |
-| `local_text_editing_began` | `{"kind": "workspace_rename"\|"workspace_icon_search"}` | `beginLocalTextEditing(_:)` |
-| `local_text_editing_ended` | Same lease `kind` as begin | `endLocalTextEditing(_:)` |
 | `native_text_editing_ended` | `{}` | `nativeTextEditingDidEnd()` |
 | `responder_registered` | `{"kind": "picker_query"\|"search_query"\|"inline_edit"}` | `register(_:as:)` |
 | `responder_unregistered` | Same responder `kind` | `unregister` |
 | `first_frame_rendered` | `{}` | `firstFrameDidRender()` |
 
-`expect.first_responder` is one of `editor_view`, `picker_query`, `search_query`, `inline_edit`, or `local_text_field`. Both frame and native-event steps carry it. The last name means a frontend-local SwiftUI text field, not a new BEAM surface. Lease-begin events host a real field driven by the policy's published focus mirror; lease-end events end native editing, remove that host, and release the matching lease. Native-text-end events finish AppKit editing before notifying the policy.
+`expect.first_responder` is one of `editor_view`, `picker_query`, `search_query` or `inline_edit`. Both frame and native-event steps carry it. Native-text-end events finish AppKit editing before notifying the policy.
 
 Responders are registered at setup unless a transcript declares otherwise:
 
@@ -320,7 +318,6 @@ Native keyboard ownership (0xAA, #3512):
 - **file_drop_returns_to_named_owner**: drop completion keeps the picker query instead of reclaiming the editor.
 - **pointer_return_respects_named_owner**: pointer return respects the search query owner.
 - **agent_overlay_toggle_keeps_owner**: showing and hiding agent key routing preserves the committed editor responder.
-- **owner_change_deferred_during_local_text_editing**: workspace rename and icon-search leases both defer incoming owners, then apply the latest owner on release.
 - **owner_applied_when_responder_registers_late**: a missing inline field leaves ownership pending until registration; unregistering and replacing an inactive field preserves the current owner.
 - **keyframe_reasserts_owner**: a fresh-cache keyframe re-emits the unchanged picker owner across first-frame and pointer events.
 - **native_text_editing_returns_to_latest_owner**: native field editing holds focus until editing ends, then the pending editor owner applies.

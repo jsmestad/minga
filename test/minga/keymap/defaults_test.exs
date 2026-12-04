@@ -52,8 +52,6 @@ defmodule Minga.Keymap.DefaultsTest do
     {~k(p r), :project_recent_files},
     {~k(p .), :project_browse},
     {~k(p T), :test_all},
-    {~k(TAB TAB), :workspace_toggle},
-    {~k(TAB D), :workspace_close},
     # Moved to their mnemonic homes
     {~k(;), :enter_eval},
     {~k(c x), :diagnostics_list},

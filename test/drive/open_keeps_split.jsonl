@@ -3,7 +3,7 @@
 {"action": "launch", "files": {"lib/a.ex": "a first\na second\n", "lib/b.ex": "b first\nb second\n", "lib/c.ex": "c first\nc second\n", "mix.exs": "defmodule P.MixProject do\nend\n"}, "open": "lib/a.ex", "config": ["set :lsp_auto_start, false", "set :auto_save_delay_ms, 0"], "width": 1100, "height": 760}
 {"action": "waitFrame", "quietMs": 400}
 {"action": "key", "keys": ":vsplit<CR>"}
-{"action": "click", "target": "activitybar/button:File Tree"}
+{"action": "key", "keys": "<Space>op"}
 {"action": "waitFrame", "quietMs": 400}
 {"action": "click", "target": "filetree/row:lib/b.ex"}
 {"action": "waitFrame", "quietMs": 300}
