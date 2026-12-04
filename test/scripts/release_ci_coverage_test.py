@@ -1,6 +1,10 @@
 """Protected push coverage is bound to the GitHub run and attempt that passed."""
 
+from contextlib import chdir
 import importlib.util
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -67,6 +71,42 @@ class ReleaseCoverageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "has been superseded"):
             coverage.require_coverage(REPO, SOURCE, 100, 2, latest=True)
         coverage.require_coverage(REPO, SOURCE, 100, 2)
+
+
+class RollingGenerationTest(unittest.TestCase):
+    def test_cutover_keeps_legacy_candidates_verifiable_and_assigns_numbers_by_release_run(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+        self.enterContext(patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TEMPLATE_DIR=""))
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        def commit(message):
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message, "--allow-empty")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        previous = commit("old numbering")
+        git("switch", "-qc", "numbering")
+        marker = Path(".github/rolling-release-run-baseline")
+        marker.parent.mkdir()
+        marker.write_text("784\n")
+        git("add", str(marker))
+        commit("switch numbering")
+        git("switch", "-q", "main")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "-q", "--no-ff", "--no-edit", "numbering")
+        cutover = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", cutover)
+
+        self.assertEqual(coverage.rolling_generation(previous, previous, 784), 1)
+        # CI can finish for an older source after the workflow itself has switched.
+        self.assertEqual(coverage.rolling_generation(previous, cutover, 785), 3)
+        current = commit("advance main")
+        git("update-ref", "refs/remotes/origin/main", current)
+        self.assertEqual(coverage.rolling_generation(current, current, 786), 4)
+        self.assertEqual(coverage.rolling_generation(previous, cutover, 785), 3)
+        with self.assertRaisesRegex(ValueError, "cutover run baseline"):
+            coverage.rolling_generation(current, current, 784)
 
 
 if __name__ == "__main__":

@@ -127,8 +127,8 @@ jobs:
               coverage_id = int(os.environ["COVERAGE_RUN"])
               coverage_attempt = int(os.environ["COVERAGE_ATTEMPT"])
               release_ci_coverage.require_coverage(repository, source, coverage_id, coverage_attempt)
-              generation = release_ci_coverage.source_generation(source)
-              check(context["version"].endswith(f"-dev.{generation}"), "Wrong rolling source generation")
+              generation = release_ci_coverage.rolling_generation(source, workflow, run["run_number"])
+              check(context["version"].endswith(f"-dev.{generation}"), "Wrong rolling build number")
               context["channel"] = "homebrew"
               context["coverage"] = {"run_id": coverage_id, "run_attempt": coverage_attempt}
           else:
