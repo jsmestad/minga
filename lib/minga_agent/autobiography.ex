@@ -188,13 +188,10 @@ defmodule MingaAgent.Autobiography do
   defp turn_context(db, session_id, edit_id) do
     cursor = max(edit_id - @context_window, 0)
 
-    case Store.events_after(db, session_id, cursor, @context_window + 1) do
+    case Store.turn_text_events(db, session_id, cursor, edit_id) do
       {:ok, events} ->
         events
-        |> Enum.reduce_while({nil, [], []}, fn
-          %EventRecord{id: id}, turn when id > edit_id -> {:halt, turn}
-          event, turn -> {:cont, collect_turn_event(event, turn)}
-        end)
+        |> Enum.reduce({nil, [], []}, &collect_turn_event/2)
         |> format_turn()
 
       {:error, reason} ->

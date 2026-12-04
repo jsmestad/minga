@@ -13,7 +13,7 @@ defmodule MingaAgent.EventLog.FileEditPayloadTest do
           {"", :absent}
         ] do
       payload = FileEditPayload.new("lib/a.ex", before_content, after_content, "tc", "edit")
-      {:ok, sanitized, _bytes} = Payload.prepare(payload)
+      {:ok, sanitized, _bytes} = Payload.prepare(:file_edit_proposed, payload)
       stored = sanitized |> JSON.encode!() |> JSON.decode!()
 
       assert FileEditPayload.decode_side(stored["before_content"], stored["before_exists"]) ==

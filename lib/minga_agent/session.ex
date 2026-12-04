@@ -8502,7 +8502,7 @@ defmodule MingaAgent.Session do
     case EventLog.open_read_connection() do
       {:ok, db} ->
         try do
-          case all_event_log_events(db, state.session_id) do
+          case interruption_events(db, state.session_id) do
             {:ok, events} ->
               record_interrupted_work(state, events)
 
@@ -8529,18 +8529,19 @@ defmodule MingaAgent.Session do
     )
   end
 
-  @spec all_event_log_events(EventLog.Store.db(), String.t(), non_neg_integer(), [
+  @spec interruption_events(EventLog.Store.db(), String.t(), non_neg_integer(), [
           EventLog.EventRecord.t()
         ]) ::
           {:ok, [EventLog.EventRecord.t()]} | {:error, term()}
-  defp all_event_log_events(db, session_id, last_seen_event_id \\ 0, acc \\ []) do
-    with {:ok, events} <- EventLog.events_after(db, session_id, last_seen_event_id, 1000) do
+  defp interruption_events(db, session_id, last_seen_event_id \\ 0, acc \\ []) do
+    with {:ok, events} <-
+           EventLog.Store.interruption_events_after(db, session_id, last_seen_event_id, 1000) do
       case events do
         [] ->
           {:ok, Enum.reverse(acc)}
 
         _ ->
-          all_event_log_events(
+          interruption_events(
             db,
             session_id,
             Enum.at(events, -1).id,
@@ -8703,7 +8704,7 @@ defmodule MingaAgent.Session do
        do: {event, Map.from_struct(target)}
 
   defp event_log_entry({:todo_plan_updated, todos}),
-    do: {:todo_plan_updated, %{todos: todo_items_payload(todos)}}
+    do: {:todo_plan_updated, Checklist.event_payload(todos)}
 
   defp event_log_entry({:approval_resolved, _target, _decision}), do: nil
 
@@ -8748,38 +8749,6 @@ defmodule MingaAgent.Session do
        }}
 
   defp event_log_entry(_event), do: nil
-
-  @spec todo_items_payload(term()) :: [map()]
-  defp todo_items_payload(todos) when is_list(todos) do
-    Enum.map(todos, &todo_item_payload/1)
-  end
-
-  defp todo_items_payload(_todos), do: []
-
-  @spec todo_item_payload(map()) :: map()
-  defp todo_item_payload(todo) do
-    %{
-      "id" => todo_value(todo, :id),
-      "description" => todo_value(todo, :description),
-      "status" => todo_status_payload(todo_value(todo, :status))
-    }
-    |> put_todo_detail("note", todo_value(todo, :note))
-    |> put_todo_detail("result_ref", OutputCodec.encode_reference(todo_value(todo, :result_ref)))
-  end
-
-  @spec put_todo_detail(map(), String.t(), term()) :: map()
-  defp put_todo_detail(payload, _key, nil), do: payload
-  defp put_todo_detail(payload, key, value), do: Map.put(payload, key, value)
-
-  @spec todo_value(map(), atom()) :: term()
-  defp todo_value(todo, key) do
-    Map.get(todo, key) || Map.get(todo, Atom.to_string(key))
-  end
-
-  @spec todo_status_payload(term()) :: String.t()
-  defp todo_status_payload(status) when is_binary(status), do: status
-  defp todo_status_payload(status) when is_atom(status), do: Atom.to_string(status)
-  defp todo_status_payload(status), do: to_string(status)
 
   # When content is a ContentPart list (images attached), extract the text
   # for the chat message and pass the full parts to the provider.
@@ -11909,7 +11878,7 @@ defmodule MingaAgent.Session do
     case EventLog.open_read_connection() do
       {:ok, db} ->
         try do
-          case all_event_log_events(db, state.session_id) do
+          case interruption_events(db, state.session_id) do
             {:ok, events} ->
               interrupted =
                 Enum.filter(

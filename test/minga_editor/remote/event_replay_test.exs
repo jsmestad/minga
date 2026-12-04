@@ -9,6 +9,8 @@ defmodule MingaEditor.Remote.EventReplayTest do
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaAgent.Checklist
+  alias MingaAgent.EventLog
   alias MingaAgent.EventLog.EventRecord
   alias MingaAgent.EventLog.Taxonomy
   alias MingaAgent.TodoItem
@@ -164,6 +166,65 @@ defmodule MingaEditor.Remote.EventReplayTest do
                   result_ref: reference
                 }
               ]}
+  end
+
+  @tag :tmp_dir
+  test "the journal replays a maximum-size checklist without losing rows or retained references",
+       %{tmp_dir: dir} do
+    {:ok, token} = Reference.token("session", String.duplicate("a", 64))
+
+    {:ok, reference} =
+      Reference.new(
+        token: token,
+        media_type: "text/plain",
+        bytes: 2,
+        sha256: Reference.digest("ok")
+      )
+
+    description = "d" <> String.duplicate("\u0001", 511)
+    note = "n" <> String.duplicate("\u0001", 2_047)
+
+    todos =
+      for index <- 1..100 do
+        id = index |> Integer.to_string() |> String.pad_trailing(64, "\u0001")
+
+        %TodoItem{
+          id: id,
+          description: description,
+          status: :blocked,
+          note: note,
+          result_ref: reference
+        }
+      end
+
+    log =
+      start_supervised!(
+        {EventLog, name: nil, db_dir: dir, retention_sweep?: false, health_check: :none}
+      )
+
+    assert {:queued, old_receipt} =
+             EventLog.record("session", :todo_plan_updated, Checklist.event_payload([]), log)
+
+    assert {:persisted, old_id} = EventLog.await(old_receipt, :infinity)
+
+    payload = todos |> Checklist.event_payload() |> Map.put(:token, "credential")
+
+    assert {:queued, receipt} = EventLog.record("session", :todo_plan_updated, payload, log)
+    assert {:persisted, id} = EventLog.await(receipt, :infinity)
+
+    {:ok, db} = EventLog.open_read_connection(db_dir: dir)
+
+    try do
+      assert {:ok, [old, event]} = EventLog.events_after(db, "session", 0, 2)
+      assert old.id == old_id
+      assert event.id == id
+      assert event.payload["token"] == "[REDACTED]"
+      assert EventReplay.to_agent_event(event) == {:todo_plan_updated, todos}
+      assert {:ok, [^event]} = EventLog.Store.catchup_events_after(db, "session", 0, 1)
+      assert {:ok, []} = EventLog.Store.catchup_events_after(db, "session", id, 10)
+    after
+      EventLog.Store.close(db)
+    end
   end
 
   test "durable approval previews cannot recreate live controls, even when complete" do

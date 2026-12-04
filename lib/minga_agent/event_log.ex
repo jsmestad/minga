@@ -73,7 +73,7 @@ defmodule MingaAgent.EventLog do
           admission_result()
   def record(session_id, event_type, payload \\ %{}, server \\ __MODULE__)
       when is_binary(session_id) and is_atom(event_type) and is_map(payload) do
-    with {:ok, raw_bytes} <- Payload.external_size(payload) do
+    with {:ok, raw_bytes} <- Payload.external_size(event_type, payload) do
       GenServer.call(
         server,
         {:admit_payload, :critical, session_id, event_type, payload, raw_bytes},
@@ -93,7 +93,7 @@ defmodule MingaAgent.EventLog do
           best_effort_admission_result()
   def record_best_effort(session_id, event_type, payload \\ %{}, server \\ __MODULE__)
       when is_binary(session_id) and is_atom(event_type) and is_map(payload) do
-    with {:ok, raw_bytes} <- Payload.external_size(payload) do
+    with {:ok, raw_bytes} <- Payload.external_size(event_type, payload) do
       GenServer.call(
         server,
         {:admit_payload, :best_effort, session_id, event_type, payload, raw_bytes},
@@ -328,7 +328,7 @@ defmodule MingaAgent.EventLog do
         ) :: {:reply, admission_result() | best_effort_admission_result(), State.t()}
   defp admit_payload(kind, session_id, event_type, payload, raw_bytes, from, state) do
     with :ok <- State.ensure_capacity(state, raw_bytes),
-         {:ok, sanitized, payload_bytes} <- Payload.prepare(payload) do
+         {:ok, sanitized, payload_bytes} <- Payload.prepare(event_type, payload) do
       record = EventRecord.new(session_id, event_type, sanitized)
       admit(kind, record, payload_bytes, from, state)
     else
