@@ -8,6 +8,7 @@ defmodule MingaEditor.QuickfixWorkflow do
   alias MingaEditor.Layout
   alias MingaEditor.Quickfix
   alias MingaEditor.ResultListWorkflow
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State
@@ -30,7 +31,11 @@ defmodule MingaEditor.QuickfixWorkflow do
         {:error, NoticeWorkflow.publish(state, "The quickfix list is empty")}
 
       {entry, list} ->
-        state |> State.put_quickfix(list) |> visit(entry) |> announced()
+        state
+        |> State.put_quickfix(list)
+        |> visit(entry)
+        |> clear_quickfix_selection()
+        |> announced()
     end
   end
 
@@ -42,10 +47,26 @@ defmodule MingaEditor.QuickfixWorkflow do
   @spec jump(State.t(), Quickfix.id(), non_neg_integer()) :: {:ok | :error, State.t()} | :stale
   def jump(state, id, index) do
     case Quickfix.select(state.interaction.quickfix, id, index) do
-      :stale -> :stale
-      {entry, list} -> state |> State.put_quickfix(list) |> visit(entry) |> announced()
+      :stale ->
+        :stale
+
+      {entry, list} ->
+        state
+        |> State.put_quickfix(list)
+        |> visit(entry)
+        |> clear_quickfix_selection()
+        |> announced()
     end
   end
+
+  @spec clear_quickfix_selection({:ok | :error, State.t()}) ::
+          {:ok | :error, State.t()}
+  defp clear_quickfix_selection({:ok, state}) do
+    runtime = Runtime.clear_quickfix_selection(state.shell_runtime)
+    {:ok, %{state | shell_runtime: runtime}}
+  end
+
+  defp clear_quickfix_selection(visited), do: visited
 
   @spec announced({:ok | :error, State.t()}) :: {:ok | :error, State.t()}
   defp announced({result, _state} = visited), do: {result, announce_visit(visited)}

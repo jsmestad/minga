@@ -147,13 +147,25 @@ defmodule MingaEditor.ResultListWorkflow do
       case open_target(state, ResultList.kind(list), entry) do
         {:ok, next} ->
           quickfix = Quickfix.visit(next.interaction.quickfix, {:result_list, buffer}, row)
-          State.put_quickfix(next, quickfix)
+          put_result_quickfix(next, quickfix)
 
         {:unavailable, retained} ->
           NoticeWorkflow.publish(retained, "Could not open this result")
       end
     else
       _stale -> state
+    end
+  end
+
+  @spec put_result_quickfix(State.t(), Quickfix.t()) :: State.t()
+  defp put_result_quickfix(state, quickfix) do
+    before = state.interaction.quickfix
+    state = State.put_quickfix(state, quickfix)
+
+    if quickfix == before do
+      state
+    else
+      %{state | shell_runtime: Runtime.clear_quickfix_selection(state.shell_runtime)}
     end
   end
 

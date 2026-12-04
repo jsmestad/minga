@@ -31,6 +31,9 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawer do
     do: index
 
   defp chosen(%__MODULE__{}, %Quickfix{current: current}), do: current || 0
+  @doc "Forgets a manual highlight so the shared list's current entry is selected."
+  @spec clear_choice(t()) :: t()
+  def clear_choice(%__MODULE__{} = drawer), do: %{drawer | choice: nil}
 
   @doc "Moves the highlight one row in `list`, stopping at the first and last rows."
   @spec move(t(), Quickfix.t(), :next | :previous) :: t()
