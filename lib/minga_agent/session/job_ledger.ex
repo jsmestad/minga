@@ -57,7 +57,7 @@ defmodule MingaAgent.Session.JobLedger do
     with :ok <- check_running_limit(ledger),
          {:ok, ledger} <- make_room(ledger) do
       seq = ledger.next_seq
-      record = Record.admit("job-#{seq}", epoch, spec, now)
+      record = Record.admit(job_id(seq), epoch, spec, now)
 
       {:ok, record,
        %{ledger | records: Map.put(ledger.records, record.id, {seq, record}), next_seq: seq + 1}}
@@ -134,19 +134,14 @@ defmodule MingaAgent.Session.JobLedger do
   @doc """
   Decodes a ledger written by `encode/1`.
 
-  Rejects the whole ledger when any record is invalid, when sequence numbers or ids repeat, when a sequence number is not below `next_seq`, or when more than the retained limit is present. The decoded ledger is exactly what was saved; call `restore/2` before installing it in a live Session.
+  A record must have the id allocated for its sequence number, and that sequence must be unique and below `next_seq`. Invalid records and ledgers above the retention limit are rejected. Call `restore/2` before installing a decoded ledger in a live Session.
   """
   @spec decode(term()) :: {:ok, t()} | {:error, :invalid_job_ledger}
   def decode(%{"version" => @encoding_version, "next_seq" => next_seq, "records" => records})
       when is_integer(next_seq) and next_seq > 0 and is_list(records) do
     with :ok <- check_retained_count(records),
-         {:ok, entries} <- decode_entries(records, next_seq, []),
-         :ok <- unique_entries(entries) do
-      {:ok,
-       %__MODULE__{
-         records: Map.new(entries, fn {seq, record} -> {record.id, {seq, record}} end),
-         next_seq: next_seq
-       }}
+         {:ok, records} <- decode_entries(records, next_seq, %{}) do
+      {:ok, %__MODULE__{records: records, next_seq: next_seq}}
     end
   end
 
@@ -157,29 +152,31 @@ defmodule MingaAgent.Session.JobLedger do
     if length(records) <= @max_retained, do: :ok, else: {:error, :invalid_job_ledger}
   end
 
-  @spec decode_entries([term()], pos_integer(), [{pos_integer(), Record.t()}]) ::
-          {:ok, [{pos_integer(), Record.t()}]} | {:error, :invalid_job_ledger}
-  defp decode_entries([], _next_seq, acc), do: {:ok, Enum.reverse(acc)}
+  @typep records :: %{Record.id() => {pos_integer(), Record.t()}}
+  @spec decode_entries([term()], pos_integer(), records()) ::
+          {:ok, records()} | {:error, :invalid_job_ledger}
+  defp decode_entries([], _next_seq, acc), do: {:ok, acc}
 
-  defp decode_entries([%{"seq" => seq, "record" => encoded} | rest], next_seq, acc)
-       when is_integer(seq) and seq > 0 and seq < next_seq do
-    case Record.decode(encoded) do
-      {:ok, record} -> decode_entries(rest, next_seq, [{seq, record} | acc])
-      {:error, :invalid_job_record} -> {:error, :invalid_job_ledger}
+  defp decode_entries(
+         [%{"seq" => seq, "record" => %{"id" => id} = encoded} | rest],
+         next_seq,
+         acc
+       )
+       when is_integer(seq) and seq > 0 and seq < next_seq and not is_map_key(acc, id) do
+    if id == job_id(seq) do
+      case Record.decode(encoded) do
+        {:ok, record} -> decode_entries(rest, next_seq, Map.put(acc, id, {seq, record}))
+        {:error, :invalid_job_record} -> {:error, :invalid_job_ledger}
+      end
+    else
+      {:error, :invalid_job_ledger}
     end
   end
 
   defp decode_entries(_invalid, _next_seq, _acc), do: {:error, :invalid_job_ledger}
 
-  @spec unique_entries([{pos_integer(), Record.t()}]) :: :ok | {:error, :invalid_job_ledger}
-  defp unique_entries(entries) do
-    seqs = Enum.map(entries, fn {seq, _record} -> seq end)
-    ids = Enum.map(entries, fn {_seq, record} -> record.id end)
-
-    if Enum.uniq(seqs) == seqs and Enum.uniq(ids) == ids,
-      do: :ok,
-      else: {:error, :invalid_job_ledger}
-  end
+  @spec job_id(pos_integer()) :: Record.id()
+  defp job_id(seq), do: "job-" <> Integer.to_string(seq)
 
   @doc "Returns ended records whose notice is pending, oldest first."
   @spec pending_notices(t()) :: [Record.t()]
