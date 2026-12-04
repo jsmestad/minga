@@ -16,6 +16,8 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Parser.Manager, as: ParserManager
   alias Minga.Parser.StructuralNavResult
 
+  alias Minga.Core.Decorations
+
   alias MingaEditor.Agent.SubagentPeekWorkflow
   alias MingaEditor.BufferDecorations
   alias MingaEditor.Renderer.MixedLayout
@@ -697,11 +699,16 @@ defmodule MingaEditor.Commands.Movement do
           {:ok, display_map, _viewport, _bottom?, _matches} ->
             entry = Enum.at(display_map.entries, target_row) || List.last(display_map.entries)
 
+            mapping_decorations =
+              if elem(cursor, 0) == elem(snapshot.cursor, 0),
+                do: Decorations.without_conceals(decorations),
+                else: decorations
+
             target =
               mixed_entry_position(
                 display_map,
                 entry,
-                decorations,
+                mapping_decorations,
                 Buffer.get_option(buf, :tab_width)
               )
 
