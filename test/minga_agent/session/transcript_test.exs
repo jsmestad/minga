@@ -256,6 +256,41 @@ defmodule MingaAgent.Session.TranscriptTest do
     assert Transcript.append(transcript, {:assistant, "four"}) |> entry_ids() == [8, 9, 10, 11]
   end
 
+  test "restore keeps positional snapshot IDs without rewinding appends when no IDs are supplied" do
+    messages = [{:user, "one"}, {:assistant, "two"}]
+    archive = messages ++ [{:user, "three"}, {:assistant, "four"}]
+
+    for {message_ids, earlier_count} <- [{[], 2}, {nil, 6}, {:unavailable, 7}] do
+      earlier =
+        Transcript.new(List.duplicate({:user, "previous"}, earlier_count), @now, make_ref())
+
+      pins = MapSet.new([2, 4])
+
+      restored =
+        Transcript.restore(
+          earlier,
+          messages,
+          message_ids,
+          [{"snapshot", archive, [], @later}],
+          TurnUsage.new(),
+          pins,
+          @later
+        )
+
+      assert Transcript.messages_with_ids(restored) == Enum.with_index(messages, &{&2 + 1, &1})
+
+      assert {:reset, :reset_generation} =
+               Transcript.history_before(restored, Transcript.cursor(earlier), 1, 10)
+
+      assert {:ok, selected} = Transcript.switch_branch(restored, 1)
+      assert Transcript.messages_with_ids(selected) == Enum.with_index(archive, &{&2 + 1, &1})
+      assert Transcript.pinned_ids(selected) == pins
+
+      appended = Transcript.append(selected, {:user, "new"})
+      assert List.last(entry_ids(appended)) == max(earlier_count, 4) + 1
+    end
+  end
+
   test "restore infers structural identities for legacy active messages" do
     transcript =
       Transcript.restore_legacy(
