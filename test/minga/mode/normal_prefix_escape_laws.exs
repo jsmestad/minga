@@ -4,20 +4,27 @@ defmodule Minga.Mode.NormalPrefixEscapeLaws do
   @moduletag timeout: 120_000
   use Lynx.Case
 
-  alias Minga.Mode
-  alias Minga.Mode.State, as: ModeState
+  alias Minga.Mode.Normal
+  alias Minga.Mode.State
 
-  defp cancel_counted_prefix do
-    Mode.clear_pending(%ModeState{count: 2, prefix_node: %{}, prefix_keys: ["g"]})
-    |> then(fn cancelled ->
-      {cancelled.count, cancelled.prefix_node, cancelled.prefix_keys}
-    end)
-  end
+  {:continue, counted} = Normal.handle_key({?2, 0}, %State{})
+  {:continue, pending_g} = Normal.handle_key({?g, 0}, counted)
+  @pending_g pending_g
+
+  defp after_cancel, do: Normal.handle_key({27, 0}, @pending_g)
 
   laws "Escape cancels a count waiting behind a normal prefix" do
+    cutoff(Access)
+    cutoff(Enum)
+    cutoff(&Minga.Keymap.Bindings.format_key/1)
+
     law(
       escape_cancels_counted_prefix(),
-      expects: cancel_counted_prefix() === {nil, nil, []},
+      expects:
+        match?(
+          {:continue, %State{count: nil, prefix_node: nil, prefix_keys: []}},
+          after_cancel()
+        ),
       proof: ~LEAN"rfl"
     )
   end
