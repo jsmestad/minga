@@ -46,6 +46,18 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     end
   end
 
+  test "counted linewise p and P preserve adjacent blank rows per copy" do
+    p_ctx = start_editor("FIRST\n\nTARGET\nTAIL\n")
+    send_keys_sync(p_ctx, ~S[gg"a2yyjj"a2p])
+
+    assert buffer_content(p_ctx) == "FIRST\n\nTARGET\nFIRST\n\nFIRST\n\nTAIL\n"
+
+    before_ctx = start_editor("FIRST\n\nTARGET\nTAIL\n")
+    send_keys_sync(before_ctx, ~S[gg"a2yyjj"a2P])
+
+    assert buffer_content(before_ctx) == "FIRST\n\nFIRST\n\nFIRST\n\nTARGET\nTAIL\n"
+  end
+
   test "counted named paste before uses the selected register for every copy" do
     ctx = start_editor("ALPHA\nBETA\nTARGET\n")
 
