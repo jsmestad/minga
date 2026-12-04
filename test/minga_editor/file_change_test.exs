@@ -214,6 +214,59 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
+  test "bulk metadata drift verifies unchanged bytes for clean and dirty buffers", %{
+    tmp_dir: tmp_dir
+  } do
+    clean_path = Path.join(tmp_dir, "bulk-clean.txt")
+    File.write!(clean_path, "same")
+    %{mtime: clean_mtime} = File.stat!(clean_path, time: :posix)
+    clean = start_editor("same", file_path: clean_path)
+
+    File.touch!(clean_path, clean_mtime + 1)
+    send(clean.editor, {:file_changed_on_disk, Path.expand(clean_path), :bulk})
+    _ = editor_state(clean)
+
+    assert buffer_content(clean) == "same"
+    assert notice_message(clean) == nil
+
+    dirty_path = Path.join(tmp_dir, "bulk-dirty.txt")
+    File.write!(dirty_path, "same")
+    %{mtime: dirty_mtime} = File.stat!(dirty_path, time: :posix)
+    dirty = start_editor("same", file_path: dirty_path)
+    send_keys_sync(dirty, "ix<Esc>")
+
+    File.touch!(dirty_path, dirty_mtime + 1)
+    send(dirty.editor, {:file_changed_on_disk, Path.expand(dirty_path), :bulk})
+    _ = editor_state(dirty)
+
+    refute conflict_open?(dirty)
+    assert String.contains?(buffer_content(dirty), "x")
+  end
+
+  @tag :tmp_dir
+  test "observed reload is fenced against intervening local edits", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "stale-reload.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    state = :sys.get_state(ctx.buffer)
+    hash = Minga.Buffer.State.file_hash(state)
+    metadata = {Minga.Buffer.State.mtime(state), Minga.Buffer.State.file_size(state)}
+
+    send_keys_sync(ctx, "ix<Esc>")
+
+    assert {:error, :stale} =
+             Minga.Buffer.reload_with_content(
+               ctx.buffer,
+               path,
+               "external",
+               metadata,
+               hash
+             )
+
+    assert String.contains?(buffer_content(ctx), "x")
+  end
+
+  @tag :tmp_dir
   test "other keys during conflict prompt leave the prompt active", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "ignore.txt")
     File.write!(path, "original")

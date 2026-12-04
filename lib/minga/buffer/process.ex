@@ -674,15 +674,21 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :reload, @file_io_call_timeout)
   end
 
-  @doc "Reloads observed disk content when the file metadata still matches the observation."
+  @doc "Reloads observed disk content when the path, baseline, and metadata remain unchanged."
   @spec reload_with_content(
           GenServer.server(),
           String.t(),
-          {integer(), non_neg_integer()}
+          String.t(),
+          {integer(), non_neg_integer()},
+          String.t() | nil
         ) :: :ok | {:error, term()}
-  def reload_with_content(server, content, metadata)
-      when is_binary(content) and is_tuple(metadata) do
-    GenServer.call(server, {:reload_with_content, content, metadata}, @file_io_call_timeout)
+  def reload_with_content(server, path, content, metadata, expected_hash)
+      when is_binary(path) and is_binary(content) and is_tuple(metadata) do
+    GenServer.call(
+      server,
+      {:reload_with_content, path, content, metadata, expected_hash},
+      @file_io_call_timeout
+    )
   end
 
   @doc "Saves the buffer content to a specific file path."
@@ -823,10 +829,20 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :acknowledge_disk_change, @file_io_call_timeout)
   end
 
-  @doc "Acknowledges an observed disk metadata tuple without rereading the file."
-  @spec acknowledge_disk_metadata(GenServer.server(), {integer(), non_neg_integer()}) :: :ok
-  def acknowledge_disk_metadata(server, metadata) when is_tuple(metadata) do
-    GenServer.call(server, {:acknowledge_disk_metadata, metadata}, @file_io_call_timeout)
+  @doc "Acknowledges observed disk metadata when path and baseline remain unchanged."
+  @spec acknowledge_disk_metadata(
+          GenServer.server(),
+          String.t(),
+          {integer(), non_neg_integer()},
+          String.t() | nil
+        ) :: :ok | {:error, :stale}
+  def acknowledge_disk_metadata(server, path, metadata, expected_hash)
+      when is_binary(path) and is_tuple(metadata) do
+    GenServer.call(
+      server,
+      {:acknowledge_disk_metadata, path, metadata, expected_hash},
+      @file_io_call_timeout
+    )
   end
 
   @doc "Returns the full text content of the buffer."
@@ -2568,17 +2584,29 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  def handle_call({:reload_with_content, _content, _metadata}, _from, %{file_path: nil} = state) do
+  def handle_call(
+        {:reload_with_content, _path, _content, _metadata, _expected_hash},
+        _from,
+        %{file_path: nil} = state
+      ) do
     {:reply, {:error, :no_file_path}, state}
   end
 
-  def handle_call({:reload_with_content, content, metadata}, _from, state) do
-    case Persistence.file_metadata(state, state.file_path) do
-      ^metadata ->
-        {:reply, :ok, reload_text(state, content, metadata), {:continue, :retry_minga_waits}}
+  def handle_call(
+        {:reload_with_content, path, content, metadata, expected_hash},
+        _from,
+        state
+      ) do
+    current_path = state.file_path
 
-      _other ->
-        {:reply, {:error, :stale}, state}
+    if not BufState.dirty?(state) and
+         is_binary(current_path) and
+         Path.expand(current_path) == Path.expand(path) and
+         BufState.file_hash(state) == expected_hash and
+         Persistence.file_metadata(state, current_path) == metadata do
+      {:reply, :ok, reload_text(state, content, metadata), {:continue, :retry_minga_waits}}
+    else
+      {:reply, {:error, :stale}, state}
     end
   end
 
@@ -2781,8 +2809,19 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  def handle_call({:acknowledge_disk_metadata, metadata}, _from, state) do
-    {:reply, :ok, BufState.acknowledge_disk_metadata(state, metadata)}
+  def handle_call(
+        {:acknowledge_disk_metadata, path, metadata, expected_hash},
+        _from,
+        state
+      ) do
+    if is_binary(state.file_path) and
+         Path.expand(state.file_path) == Path.expand(path) and
+         BufState.file_hash(state) == expected_hash and
+         Persistence.file_metadata(state, state.file_path) == metadata do
+      {:reply, :ok, BufState.acknowledge_disk_metadata(state, metadata)}
+    else
+      {:reply, {:error, :stale}, state}
+    end
   end
 
   def handle_call(:content, _from, state) do

@@ -731,9 +731,14 @@ defmodule Minga.Buffer do
   @doc "Acknowledge the current disk metadata after keeping local edits during a file-change conflict."
   @spec acknowledge_disk_change(t()) :: :ok
   defdelegate acknowledge_disk_change(server), to: BufferProcess
-  @doc "Acknowledges an observed disk metadata tuple without rereading the file."
-  @spec acknowledge_disk_metadata(t(), {integer(), non_neg_integer()}) :: :ok
-  defdelegate acknowledge_disk_metadata(server, metadata), to: BufferProcess
+  @doc "Acknowledges observed disk metadata when path and baseline remain unchanged."
+  @spec acknowledge_disk_metadata(
+          t(),
+          String.t(),
+          {integer(), non_neg_integer()},
+          String.t() | nil
+        ) :: :ok | {:error, :stale}
+  defdelegate acknowledge_disk_metadata(server, path, metadata, expected_hash), to: BufferProcess
 
   @doc "Find and replace the first occurrence of `old_text` with `new_text`, attributed to `source`."
   @spec find_and_replace(
@@ -1022,10 +1027,16 @@ defmodule Minga.Buffer do
   @doc "Reload content from disk, discarding unsaved changes."
   @spec reload(t()) :: :ok | {:error, term()}
   defdelegate reload(server), to: BufferProcess
-  @doc "Reloads observed disk content when the file metadata still matches the observation."
-  @spec reload_with_content(t(), String.t(), {integer(), non_neg_integer()}) ::
-          :ok | {:error, term()}
-  defdelegate reload_with_content(server, content, metadata), to: BufferProcess
+  @doc "Reloads observed disk content when the path, baseline, and metadata remain unchanged."
+  @spec reload_with_content(
+          t(),
+          String.t(),
+          String.t(),
+          {integer(), non_neg_integer()},
+          String.t() | nil
+        ) :: :ok | {:error, term()}
+  defdelegate reload_with_content(server, path, content, metadata, expected_hash),
+    to: BufferProcess
 
   @doc "Save the buffer to a new file path."
   @spec save_as(t(), String.t()) :: :ok | {:error, term()}

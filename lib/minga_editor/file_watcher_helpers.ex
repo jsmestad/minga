@@ -175,7 +175,15 @@ defmodule MingaEditor.FileWatcherHelpers do
 
     case observation do
       :unchanged ->
-        acknowledge_metadata(buf, buf_state, disk_mtime, disk_size)
+        acknowledge_metadata(
+          buf,
+          path,
+          buf_state,
+          disk_mtime,
+          disk_size,
+          BufState.file_hash(buf_state)
+        )
+
         state
 
       {:changed, content} ->
@@ -185,7 +193,8 @@ defmodule MingaEditor.FileWatcherHelpers do
           path,
           content,
           dirty?,
-          {disk_mtime, disk_size}
+          {disk_mtime, disk_size},
+          BufState.file_hash(buf_state)
         )
 
       {:error, reason} ->
@@ -194,14 +203,21 @@ defmodule MingaEditor.FileWatcherHelpers do
     end
   end
 
-  defp observe_change(buf_state, _path, disk_mtime, disk_size, :bulk) do
-    metadata_observation(buf_state, disk_mtime, disk_size)
+  defp observe_change(buf_state, path, disk_mtime, disk_size, :bulk) do
+    case metadata_observation(buf_state, disk_mtime, disk_size) do
+      :unchanged -> :unchanged
+      {:changed, nil} -> content_observation(buf_state, path)
+    end
   end
 
-  defp observe_change(buf_state, path, disk_mtime, disk_size, :native) do
+  defp observe_change(buf_state, path, _disk_mtime, _disk_size, :native) do
+    content_observation(buf_state, path)
+  end
+
+  defp content_observation(buf_state, path) do
     case BufState.file_hash(buf_state) do
       nil ->
-        metadata_observation(buf_state, disk_mtime, disk_size)
+        {:changed, nil}
 
       hash ->
         case Persistence.read_content(buf_state, path) do
@@ -227,14 +243,19 @@ defmodule MingaEditor.FileWatcherHelpers do
     end
   end
 
-  defp acknowledge_metadata(buf, buf_state, disk_mtime, disk_size) do
+  defp acknowledge_metadata(buf, path, buf_state, disk_mtime, disk_size, expected_hash) do
     if {BufState.mtime(buf_state), BufState.file_size(buf_state)} !=
          {disk_mtime, disk_size} do
-      Buffer.acknowledge_disk_metadata(buf, {disk_mtime, disk_size})
+      Buffer.acknowledge_disk_metadata(
+        buf,
+        path,
+        {disk_mtime, disk_size},
+        expected_hash
+      )
     end
   end
 
-  defp handle_known_change(state, buf, path, _content, true, _metadata) do
+  defp handle_known_change(state, buf, path, _content, true, _metadata, _expected_hash) do
     name = Path.basename(path)
 
     state
@@ -246,10 +267,10 @@ defmodule MingaEditor.FileWatcherHelpers do
     )
   end
 
-  defp handle_known_change(state, buf, path, content, false, metadata) do
+  defp handle_known_change(state, buf, path, content, false, metadata, expected_hash) do
     result =
       if is_binary(content) do
-        Buffer.reload_with_content(buf, content, metadata)
+        Buffer.reload_with_content(buf, path, content, metadata, expected_hash)
       else
         Buffer.reload(buf)
       end

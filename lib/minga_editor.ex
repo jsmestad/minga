@@ -1066,23 +1066,6 @@ defmodule MingaEditor do
     handle_file_changed_on_disk(state, path, :native)
   end
 
-  defp handle_file_changed_on_disk(state, path, source) do
-    new_state = FileWatcherHelpers.handle_file_change(state, path, source)
-    expanded = Path.expand(path)
-    buffer_source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
-
-    new_state =
-      MessageLog.log_file(
-        new_state,
-        "External change detected",
-        "External change detected: #{path}",
-        buffer_source
-      )
-
-    new_state = FileEventHandler.dispatch(new_state, {:file_changed_on_disk, path})
-    {:noreply, if(buffer_source, do: schedule_render(new_state, 16), else: new_state)}
-  end
-
   def handle_info(
         {:minga_input, {:mouse_event, row, col, button, mods, event_type, click_count}},
         state
@@ -2551,5 +2534,22 @@ defmodule MingaEditor do
     )
 
     state
+  end
+
+  defp handle_file_changed_on_disk(state, path, source) do
+    new_state = FileWatcherHelpers.handle_file_change(state, path, source)
+    expanded = Path.expand(path)
+    buffer_source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
+
+    new_state =
+      MessageLog.log_file(
+        new_state,
+        "External change detected",
+        "External change detected: #{path}",
+        buffer_source
+      )
+
+    new_state = FileEventHandler.dispatch(new_state, {:file_changed_on_disk, path})
+    {:noreply, if(buffer_source, do: schedule_render(new_state, 16), else: new_state)}
   end
 end
