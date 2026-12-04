@@ -40,6 +40,15 @@ defmodule Minga.LSP.TextEditTest do
     assert TextEdit.apply(content, [edit(0, 1, 0, 2, "X")], :utf32) == {:ok, "aXéb"}
   end
 
+  test "clamps overlong character offsets to the end of each line" do
+    content = "😀foo + foo\nnext"
+    edits = [edit(0, 0, 0, 99, "source")]
+
+    assert TextEdit.apply(content, edits, :utf8) == {:ok, "source\nnext"}
+    assert TextEdit.apply(content, edits, :utf16) == {:ok, "source\nnext"}
+    assert TextEdit.apply(content, edits, :utf32) == {:ok, "source\nnext"}
+  end
+
   test "rejects overlapping ranges without producing partial content" do
     edits = [edit(0, 0, 0, 3, "first"), edit(0, 2, 0, 4, "second")]
 
@@ -58,10 +67,18 @@ defmodule Minga.LSP.TextEditTest do
     assert TextEdit.apply("abcdef", edits, :utf8) == {:ok, "abfirstsecondXdef"}
   end
 
-  test "preserves CRLF and lone-CR line endings while resolving logical lines" do
+  test "preserves line endings while resolving logical lines and EOL offsets" do
     assert TextEdit.apply("a\r\nb", [edit(1, 0, 1, 1, "B")], :utf8) == {:ok, "a\r\nB"}
     assert TextEdit.apply("a\rb", [edit(1, 0, 1, 1, "B")], :utf8) == {:ok, "a\rB"}
-    assert TextEdit.apply("a\r\nb", [edit(0, 2, 0, 2, "X")], :utf8) == {:error, :invalid_edit}
+    assert TextEdit.apply("a\r\nb", [edit(0, 2, 0, 2, "X")], :utf8) == {:ok, "aX\r\nb"}
+  end
+
+  test "rejects positions inside variable-width encoding units" do
+    assert TextEdit.apply("é", [edit(0, 1, 0, 2, "x")], :utf8) ==
+             {:error, :invalid_edit}
+
+    assert TextEdit.apply("😀", [edit(0, 1, 0, 2, "x")], :utf16) ==
+             {:error, :invalid_edit}
   end
 
   test "rejects invalid lines, reversed ranges, and malformed edits" do
@@ -72,17 +89,6 @@ defmodule Minga.LSP.TextEditTest do
              {:error, :invalid_edit}
 
     assert TextEdit.apply("abc", [%{"newText" => "x"}], :utf8) ==
-             {:error, :invalid_edit}
-  end
-
-  test "rejects positions outside encoding boundaries" do
-    assert TextEdit.apply("é", [edit(0, 1, 0, 2, "x")], :utf8) ==
-             {:error, :invalid_edit}
-
-    assert TextEdit.apply("😀", [edit(0, 1, 0, 2, "x")], :utf16) ==
-             {:error, :invalid_edit}
-
-    assert TextEdit.apply("é", [edit(0, 2, 0, 3, "x")], :utf32) ==
              {:error, :invalid_edit}
   end
 
