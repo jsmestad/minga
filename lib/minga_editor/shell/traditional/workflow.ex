@@ -28,9 +28,23 @@ defmodule MingaEditor.Shell.Traditional.Workflow do
   @spec install_agent_ui(EditorState.t(), UIState.t()) :: EditorState.t()
   def install_agent_ui(%EditorState{} = state, %UIState{} = agent_ui) do
     state
-    |> Conversations.put_ui(state.last_conversation, agent_ui)
-    |> then(&%{&1 | workspace: SessionState.set_agent_ui(&1.workspace, agent_ui)})
+    |> project_agent_ui(agent_ui)
     |> MingaEditor.Agent.DraftWorkflow.bind()
+  end
+
+  @doc "Discards the Agent chord from the active presentation and its conversation."
+  @spec clear_agent_prefix(EditorState.t()) :: EditorState.t()
+  def clear_agent_prefix(%EditorState{workspace: %{agent_ui: ui}} = state) do
+    case UIState.pending_prefix(ui) do
+      nil -> state
+      _prefix -> project_agent_ui(state, UIState.clear_prefix(ui))
+    end
+  end
+
+  @spec project_agent_ui(EditorState.t(), UIState.t()) :: EditorState.t()
+  defp project_agent_ui(state, ui) do
+    state = Conversations.put_ui(state, state.last_conversation, ui)
+    %{state | workspace: SessionState.set_agent_ui(state.workspace, ui)}
   end
 
   @doc "Sets the active agent status through its owning shell state."

@@ -3,6 +3,7 @@ defmodule MingaEditor.Journeys.ConversationComparisonTest do
 
   alias Minga.Buffer
   alias Minga.Editing.Scroll
+  alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.{Panel, TranscriptProjection}
   alias MingaEditor.Commands.Agent
@@ -94,6 +95,33 @@ defmodule MingaEditor.Journeys.ConversationComparisonTest do
 
     refute active_window_buffer(ctx) == comparison
     assert File.read!(path) == original
+  end
+
+  test "a leader replaces an unfinished Agent chord even when canceled", %{dir: dir} do
+    path = Path.join(dir, "proposal.txt")
+    contents = "from the selected proposal"
+    ctx = start_editor("source", input_only: true)
+
+    :sys.replace_state(ctx.editor, fn state ->
+      conversation = Conversation.new("proposal", proposal_ui(path, contents))
+
+      state
+      |> Conversations.open(conversation)
+      |> Conversations.open_in_split(conversation.id)
+    end)
+
+    typed = send_keys_sync(ctx, "g<SPC><Esc>ax")
+    refute File.exists?(path)
+    assert editor_mode(ctx) == :insert
+    assert PromptBuffer.input_text(typed.workspace.agent_ui) == "x"
+
+    # Complete the leader instead of canceling it. Stop has no turn to stop here.
+    send_keys_sync(ctx, "<Esc><Esc>g<SPC>asa")
+    refute File.exists?(path)
+    assert editor_mode(ctx) == :insert
+
+    send_keys_sync(ctx, "<Esc><Esc>ga")
+    assert File.read!(path) == contents
   end
 
   defp text(label), do: Enum.map_join(1..90, "\n", &"#{label} line #{&1}")
