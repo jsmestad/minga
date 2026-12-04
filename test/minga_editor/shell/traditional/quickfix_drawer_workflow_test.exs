@@ -234,17 +234,21 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
   end
 
   test "a step or visit that cannot reach its location keeps the keyboard in the drawer", ctx do
-    {:handled, moved_once} = DrawerInput.handle_key(ctx.shown, ?j, 0)
+    clicked = QuickfixDrawerWorkflow.click(ctx.shown, ctx.list.id, {:visit, 0})
+    refocused = MingaEditor.Commands.Movement.execute(clicked, :window_down)
+    {:handled, moved_once} = DrawerInput.handle_key(refocused, ?j, 0)
     {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
     drawer = FrameIntent.from_editor_state(manually_selected).quickfix_drawer
-    assert drawer.current == nil
+    assert drawer.current == 1
     assert drawer.selected == 3
 
-    stale = QuickfixDrawerWorkflow.click(manually_selected, ctx.list.id, {:visit, 99})
-    assert stale == manually_selected
-    assert FrameIntent.from_editor_state(stale).quickfix_drawer.selected == 3
-
     File.rm!(ctx.second)
+    unavailable = QuickfixDrawerWorkflow.click(manually_selected, ctx.list.id, {:visit, 1})
+    assert QuickfixDrawerWorkflow.focused?(unavailable)
+
+    restored_list = %{unavailable.interaction.quickfix | current: 0}
+    restored = MingaEditor.State.put_quickfix(unavailable, restored_list)
+    assert FrameIntent.from_editor_state(restored).quickfix_drawer.selected == 3
 
     clicked = QuickfixDrawerWorkflow.click(ctx.shown, ctx.list.id, {:visit, 1})
     assert QuickfixDrawerWorkflow.focused?(clicked)

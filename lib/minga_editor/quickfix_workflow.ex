@@ -10,6 +10,7 @@ defmodule MingaEditor.QuickfixWorkflow do
   alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State
   alias MingaEditor.State.Windows
   alias MingaEditor.{Window, WindowFocus}
