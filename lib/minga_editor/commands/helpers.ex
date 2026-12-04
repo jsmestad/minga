@@ -552,8 +552,11 @@ defmodule MingaEditor.Commands.Helpers do
 
   @spec linewise_delete_start?(Buffer.document(), CoreEditing.Motion.position()) :: boolean()
   defp linewise_delete_start?(gb, {line, col}) do
+    text = Document.line_at(gb, line) || ""
+    prefix = binary_part(text, 0, min(col, byte_size(text)))
     {_, first_non_blank_col} = CoreEditing.first_non_blank(gb, {line, 0})
-    col <= first_non_blank_col
+
+    col <= first_non_blank_col or Enum.all?(String.to_charlist(prefix), &(&1 in [?\s, ?\t]))
   end
 
   @spec operator_target(Buffer.document(), atom(), CoreEditing.Motion.position()) ::

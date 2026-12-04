@@ -105,7 +105,8 @@ defmodule MingaEditor.ChangeTracking do
 
   # A cancelled operator (for example counted line-end on the final line)
   # must not replace the previous dot-repeat recording.
-  defp update_recorder(rec, :operator_pending, :normal, [], _key), do: rec
+  defp update_recorder(rec, :operator_pending, :normal, [], _key),
+    do: ChangeRecorder.cancel_recording(rec)
 
   defp update_recorder(rec, :operator_pending, :normal, _commands, key) do
     rec

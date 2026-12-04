@@ -237,6 +237,14 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare
     },
     %{
+      name: "d2$ deletes whole lines from a whitespace-only prefix",
+      type: :operator,
+      content: "  \ncd\nef",
+      cursor: %{line: 0, col: 1},
+      keys: "d2$",
+      compare: @compare
+    },
+    %{
       name: "c2$ on the final line cancels",
       type: :operator,
       content: "ab\ncd\nef",
