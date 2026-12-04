@@ -527,6 +527,22 @@ defmodule MingaAgent.SessionPersistenceTest do
 
       source = File.read!(Path.join(sessions_dir, "legacy-session.json"))
       assert {:error, :legacy_import_required} = Session.load_session(session, "legacy-session")
+
+      origin = Session.session_id(session)
+
+      request =
+        Session.request_copy_legacy_session(session, "legacy-session", "other-conversation")
+
+      assert {:reply, {:error, :stale_session}} =
+               :gen_server.wait_response(request, @event_timeout)
+
+      request = Session.request_copy_legacy_session(session, "legacy-session", origin)
+      assert {:reply, {:ok, copied_id}} = :gen_server.wait_response(request, @event_timeout)
+      assert copied_id not in [origin, "legacy-session"]
+      assert {:ok, %{title: "Legacy"}} = SessionStore.load(copied_id, dir)
+      assert Session.session_id(session) == origin
+      assert File.read!(Path.join(sessions_dir, "legacy-session.json")) == source
+
       assert :ok = Session.import_legacy_session(session, "legacy-session")
 
       assert Enum.any?(Session.messages(session), fn

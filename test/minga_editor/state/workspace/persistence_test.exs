@@ -3,7 +3,6 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
   import ExUnit.CaptureLog
 
-  alias MingaAgent.EventLog.EventRecord
   alias Minga.Project.FileRef
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Entry
@@ -13,15 +12,11 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Startup
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Conversation.RemoteSession
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
   alias MingaEditor.State.Tab.File, as: TabFile
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.Workspace.RemoteSession
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.State.Workspace.Manual, as: WorkspaceManual
   alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.WorkspaceWorkflow
 
@@ -93,7 +88,6 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert restored.label == "Project"
     assert restored.custom_name == "Project"
     assert Enum.any?(restored.files, &FileRef.equal?(&1, file_ref))
-    assert %WorkspaceManual{} = restored.payload
   end
 
   test "round-trips an agent workspace with its custom metadata and files", %{tmp_dir: dir} do
@@ -101,7 +95,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
     workspace =
       2
-      |> Workspace.new_agent("Agent", nil, dir)
+      |> Workspace.new_agent("Agent", dir)
       |> Workspace.rename("Investigate parser")
       |> Workspace.set_icon("sparkles")
       |> Workspace.add_file(file_ref)
@@ -121,133 +115,66 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert restored.label == "Investigate parser"
     assert restored.custom_name == "Investigate parser"
     assert restored.icon == "sparkles"
-
-    assert %WorkspaceAgent{session: nil, agent_status: :stopped, project_view: nil} =
-             restored.payload
-
-    assert %MingaEditor.Agent.UIState{} = restored.payload.agent_ui
     assert Workspace.has_file?(restored, file_ref)
   end
 
-  test "round-trips remote session identity and replay cursor without live status", %{
+  test "round-trips legacy remote identity and cursor without restoring live state", %{
     tmp_dir: dir
   } do
-    workspace =
+    path = Persistence.path_for(dir, 4)
+
+    data =
       4
-      |> Workspace.new_agent("Remote Agent", nil, dir)
-      |> Workspace.put_remote_session("home", "session-1", :connected, 42)
-      |> Workspace.set_agent_status(:thinking)
-      |> Workspace.set_project_view(:live_project_view)
-      |> Workspace.set_pending_catchup_events([:live_event])
+      |> Workspace.new_agent("Remote Agent", dir)
+      |> Workspace.to_persisted_map()
+      |> Map.merge(%{
+        "session" => "obsolete attachment",
+        "agent_status" => "thinking",
+        "pending_catchup_events" => [%{"id" => 43}],
+        "remote_session" => %{
+          "server_name" => "home",
+          "session_id" => "session-1",
+          "connection_status" => "connected",
+          "last_seen_event_id" => 42
+        }
+      })
 
-    assert :ok = Persistence.write(workspace, dir)
-    json = Persistence.path_for(dir, 4) |> File.read!() |> JSON.decode!()
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(data))
 
-    assert json["schema_version"] == 2
+    assert {:ok, restored} = Persistence.read(path, dir)
 
-    assert json["remote_session"] == %{
-             "server_name" => "home",
-             "session_id" => "session-1",
-             "last_seen_event_id" => 42
-           }
+    assert %RemoteSession{
+             server_name: "home",
+             session_id: "session-1",
+             last_seen_event_id: 42,
+             connection_status: :disconnected
+           } = restored.legacy_remote
 
-    for key <-
-          ~w(payload session agent_status agent_ui project_view pending_catchup_events connection_status) do
-      refute Map.has_key?(json, key)
-      refute Map.has_key?(json["remote_session"], key)
-    end
+    assert :ok = Persistence.write(Workspace.rename(restored, "Renamed remote workspace"), dir)
 
-    assert {:ok, restored} = Persistence.read(Persistence.path_for(dir, 4), dir)
+    json = path |> File.read!() |> JSON.decode!()
 
-    assert %WorkspaceAgent{
-             session: nil,
-             agent_status: :stopped,
-             project_view: nil,
-             pending_catchup_events: [],
-             remote_session: %RemoteSession{
-               server_name: "home",
-               session_id: "session-1",
-               last_seen_event_id: 42,
-               connection_status: :disconnected
-             },
-             agent_ui: %UIState{}
-           } = restored.payload
+    assert %{
+             "label" => "Renamed remote workspace",
+             "remote_session" =>
+               %{
+                 "server_name" => "home",
+                 "session_id" => "session-1",
+                 "last_seen_event_id" => 42
+               } = remote
+           } = json
+
+    refute Map.has_key?(remote, "connection_status")
+
+    for key <- ~w(session agent_status pending_catchup_events),
+        do: refute(Map.has_key?(json, key))
   end
 
-  test "inactive remote catch-up persists only the committed cursor before activation", %{
+  test "restores schema v1 workspaces and ignores remote data for manual workspaces", %{
     tmp_dir: dir
   } do
-    initial = TabBar.new(Tab.new_file(1, "a.ex"), dir)
-    {tab_bar, workspace} = TabBar.add_workspace(initial, "Remote Agent")
-
-    committed =
-      workspace
-      |> Workspace.put_remote_session("home", "session-1", :disconnected, 41)
-      |> Workspace.set_pending_catchup_events([])
-
-    assert :ok = Persistence.write(committed, dir)
-
-    catchup = [%{EventRecord.new("session-1", :message_changed, %{}) | id: 42}]
-
-    reconnected =
-      committed
-      |> Workspace.set_session(self())
-      |> Workspace.set_remote_connection_status(:connected)
-      |> Workspace.set_pending_catchup_events(catchup)
-
-    current = TabBar.accept_workspace(tab_bar, reconnected)
-
-    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(tab_bar, current)
-
-    json = Persistence.path_for(dir, workspace.id) |> File.read!() |> JSON.decode!()
-
-    assert json["remote_session"] == %{
-             "server_name" => "home",
-             "session_id" => "session-1",
-             "last_seen_event_id" => 41
-           }
-
-    refute Map.has_key?(json, "pending_catchup_events")
-    refute Map.has_key?(json["remote_session"], "connection_status")
-
-    assert {:ok, restored} = Persistence.read(Persistence.path_for(dir, workspace.id), dir)
-
-    assert %WorkspaceAgent{
-             pending_catchup_events: [],
-             remote_session: %RemoteSession{
-               connection_status: :disconnected,
-               last_seen_event_id: 41
-             }
-           } = restored.payload
-  end
-
-  test "empty inactive catch-up can commit the delivered cursor immediately", %{tmp_dir: dir} do
-    initial = TabBar.new(Tab.new_file(1, "a.ex"), dir)
-    {tab_bar, workspace} = TabBar.add_workspace(initial, "Remote Agent")
-
-    committed = Workspace.put_remote_session(workspace, "home", "session-1", :disconnected, 41)
-    assert :ok = Persistence.write(committed, dir)
-
-    reconnected =
-      committed
-      |> Workspace.set_session(self())
-      |> Workspace.set_remote_connection_status(:connected)
-      |> Workspace.put_remote_session("home", "session-1", :connected, 42)
-      |> Workspace.set_pending_catchup_events([])
-
-    current = TabBar.accept_workspace(tab_bar, reconnected)
-
-    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(tab_bar, current)
-
-    assert {:ok, restored} = Persistence.read(Persistence.path_for(dir, workspace.id), dir)
-    assert restored.payload.remote_session.last_seen_event_id == 42
-    assert restored.payload.pending_catchup_events == []
-  end
-
-  test "restores schema v1 workspaces and ignores invalid remote data for manual workspaces", %{
-    tmp_dir: dir
-  } do
-    agent = Workspace.new_agent(5, "Legacy", nil, dir) |> Workspace.to_persisted_map()
+    agent = Workspace.new_agent(5, "Legacy", dir) |> Workspace.to_persisted_map()
     manual = Workspace.new_manual(dir) |> Workspace.to_persisted_map()
     File.mkdir_p!(Path.dirname(Persistence.path_for(dir, 5)))
 
@@ -255,20 +182,26 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
     File.write!(
       Persistence.path_for(dir, 0),
-      JSON.encode!(Map.put(manual, "remote_session", %{"server_name" => "home"}))
+      JSON.encode!(
+        Map.put(manual, "remote_session", %{
+          "server_name" => "home",
+          "session_id" => "session-1",
+          "last_seen_event_id" => 42
+        })
+      )
     )
 
-    assert {:ok, restored_agent} = Persistence.read(Persistence.path_for(dir, 5), dir)
-    assert %WorkspaceAgent{remote_session: nil} = restored_agent.payload
+    assert {:ok, %Workspace{kind: :agent, legacy_remote: nil}} =
+             Persistence.read(Persistence.path_for(dir, 5), dir)
 
-    assert {:ok, restored_manual} = Persistence.read(Persistence.path_for(dir, 0), dir)
-    assert %WorkspaceManual{} = restored_manual.payload
+    assert {:ok, %Workspace{kind: :manual, legacy_remote: nil}} =
+             Persistence.read(Persistence.path_for(dir, 0), dir)
   end
 
   test "restores remote session disconnected and coerces invalid cursors to zero", %{tmp_dir: dir} do
     data =
       6
-      |> Workspace.new_agent("Remote", nil, dir)
+      |> Workspace.new_agent("Remote", dir)
       |> Workspace.to_persisted_map()
       |> Map.put("remote_session", %{
         "server_name" => "home",
@@ -282,20 +215,18 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
     assert {:ok, restored} = Persistence.read(Persistence.path_for(dir, 6), dir)
 
-    assert %WorkspaceAgent{
-             remote_session: %RemoteSession{
-               server_name: "home",
-               session_id: "session-1",
-               connection_status: :disconnected,
-               last_seen_event_id: 0
-             }
-           } = restored.payload
+    assert %RemoteSession{
+             server_name: "home",
+             session_id: "session-1",
+             connection_status: :disconnected,
+             last_seen_event_id: 0
+           } = restored.legacy_remote
   end
 
   test "invalid persisted remote session identity restores nil for agent workspaces", %{
     tmp_dir: dir
   } do
-    base = 7 |> Workspace.new_agent("Remote", nil, dir) |> Workspace.to_persisted_map()
+    base = 7 |> Workspace.new_agent("Remote", dir) |> Workspace.to_persisted_map()
     File.mkdir_p!(Path.dirname(Persistence.path_for(dir, 7)))
 
     invalid_remote_sessions = [
@@ -313,7 +244,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
       File.write!(path, JSON.encode!(data))
 
       assert {:ok, restored} = Persistence.read(path, dir), description
-      assert %WorkspaceAgent{remote_session: nil} = restored.payload
+      assert restored.legacy_remote == nil, description
     end
   end
 
@@ -323,7 +254,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     {:ok, file_ref} = FileRef.from_path(dir, "lib/legacy.ex")
 
     legacy_file =
-      Workspace.new_agent(3, "Legacy", nil, dir)
+      Workspace.new_agent(3, "Legacy", dir)
       |> Workspace.add_file(file_ref)
       |> Workspace.to_persisted_map()
       |> Map.fetch!("files")
@@ -355,7 +286,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
   end
 
   test "scan skips corrupt JSON and ignores unknown fields", %{tmp_dir: dir} do
-    workspace = Workspace.new_agent(1, "Agent", nil, dir)
+    workspace = Workspace.new_agent(1, "Agent", dir)
     assert :ok = Persistence.write(workspace, dir)
 
     good_path = Persistence.path_for(dir, 1)
@@ -390,13 +321,9 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
   end
 
   test "atomic write leaves the previous file intact when rename fails", %{tmp_dir: dir} do
-    original = Workspace.new_agent(1, "Original", nil, dir)
+    original = Workspace.new_agent(1, "Original", dir)
 
-    updated =
-      1
-      |> Workspace.new_agent("Original")
-      |> Workspace.rename("Updated")
-      |> Workspace.with_project_root(dir)
+    updated = Workspace.rename(original, "Updated")
 
     assert :ok = Persistence.write(original, dir)
 
@@ -421,46 +348,16 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert restored.label == "Renamed"
   end
 
-  test "startup tab bar restores persisted workspaces from the project root", %{tmp_dir: dir} do
+  test "empty startup restores workspace metadata without opening a conversation",
+       %{tmp_dir: dir} do
+    {:ok, file_ref} = FileRef.from_path(dir, "lib/remembered.ex")
+
     workspace =
       3
-      |> Workspace.new_agent("Persisted Agent", nil, dir)
-      |> Workspace.put_remote_session("home", "session-1", :connected, 42)
+      |> Workspace.new_agent("Persisted Agent", dir)
+      |> Workspace.set_icon("sparkles")
+      |> Workspace.add_file(file_ref)
 
-    assert :ok = Persistence.write(workspace, dir)
-
-    tab_bar = Startup.initial_tab_bar(nil, dir)
-
-    assert %Workspace{
-             label: "Persisted Agent",
-             payload: %WorkspaceAgent{
-               session: nil,
-               agent_status: :stopped,
-               remote_session: %RemoteSession{
-                 server_name: "home",
-                 session_id: "session-1",
-                 last_seen_event_id: 42,
-                 connection_status: :disconnected
-               }
-             }
-           } =
-             TabBar.get_workspace(tab_bar, 3)
-
-    assert %Tab{
-             payload: %TabAgent{
-               session: nil,
-               server_name: "home",
-               remote_session_id: "session-1",
-               connection_status: :disconnected
-             }
-           } = Enum.find(tab_bar.tabs, &(&1.kind == :agent and &1.group_id == 3))
-
-    assert TabBar.get_workspace(tab_bar, 0)
-    assert tab_bar.next_workspace_id == 4
-  end
-
-  test "empty startup restores persisted agent tabs without activating them", %{tmp_dir: dir} do
-    workspace = Workspace.new_agent(3, "Persisted Agent", nil, dir)
     assert :ok = Persistence.write(workspace, dir)
 
     state =
@@ -473,28 +370,17 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
       )
 
     tab_bar = state.shell_runtime.state.tab_bar
-    assert [%Tab{id: restored_id, kind: :agent, group_id: 3}] = tab_bar.tabs
+    assert tab_bar.tabs == []
     assert tab_bar.active_id == nil
-    refute TabBar.active(tab_bar)
     assert state.workspace.launchpad
     assert state.workspace.file_tree.project_root == dir
+    assert state.conversations == %{}
     assert %Workspace{kind: :manual, project_root: ^dir} = TabBar.get_workspace(tab_bar, 0)
+    restored = TabBar.get_workspace(tab_bar, 3)
+    assert %Workspace{label: "Persisted Agent", icon: "sparkles"} = restored
 
-    activated = MingaEditor.TabWorkflow.switch(state, restored_id)
-
-    assert activated.shell_runtime.state.tab_bar.active_id == restored_id
-  end
-
-  test "restored agent workspaces get sessionless tabs so they can be navigated", %{tmp_dir: dir} do
-    workspace = Workspace.new_agent(3, "Persisted Agent", nil, dir)
-    assert :ok = Persistence.write(workspace, dir)
-
-    tab_bar = Startup.initial_tab_bar(nil, dir)
-    agent_tab = Enum.find(tab_bar.tabs, &(&1.kind == :agent and &1.group_id == 3))
-
-    assert %Tab{label: "Persisted Agent", payload: %TabAgent{session: nil}} = agent_tab
-
-    assert TabBar.switch_to_workspace(tab_bar, 3).active_id == agent_tab.id
+    assert Workspace.has_file?(restored, file_ref)
+    assert {_tab_bar, %Workspace{id: 4}} = TabBar.add_workspace(tab_bar, "Next workspace")
   end
 
   test "null and invalid persisted colors restore workspace defaults", %{tmp_dir: dir} do
@@ -509,7 +395,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert {:ok, agent} = Persistence.read(agent_path, dir)
 
     assert manual.color == Workspace.new_manual(dir).color
-    assert agent.color == Workspace.new_agent(1, "Agent 1", nil, dir).color
+    assert agent.color == Workspace.new_agent(1, "Agent 1", dir).color
   end
 
   test "workspace workflow writes additions and deletes removals", %{tmp_dir: dir} do
@@ -608,30 +494,18 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     assert File.dir?(path)
   end
 
-  test "tab bar workspace mutations persist changed fields but ignore live-only fields", %{
-    tmp_dir: dir
-  } do
+  test "ordinary tab changes do not rewrite persisted workspace metadata", %{tmp_dir: dir} do
     initial = TabBar.new(Tab.new_file(1, "a.ex"), dir)
     {tab_bar, workspace} = TabBar.add_workspace(initial, "Agent")
     path = Persistence.path_for(dir, workspace.id)
     assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(initial, tab_bar)
-    original_json = File.read!(path)
 
-    status_changed = TabBar.set_workspace_agent_status(tab_bar, workspace.id, :error)
-    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(tab_bar, status_changed)
-    assert File.read!(path) == original_json
+    saved = path |> File.read!() |> JSON.decode!() |> Map.put("future_field", "preserve this")
+    File.write!(path, JSON.encode!(saved))
 
-    view_changed = TabBar.set_workspace_project_view(status_changed, workspace.id, :live_view)
-    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(status_changed, view_changed)
-    assert File.read!(path) == original_json
-
-    renamed = TabBar.rename_workspace(view_changed, workspace.id, "Renamed")
-    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(view_changed, renamed)
-
-    assert {:ok, restored} = Persistence.read(path, dir)
-    assert restored.label == "Renamed"
-    assert %WorkspaceAgent{agent_status: :stopped, project_view: nil} = restored.payload
-    assert %MingaEditor.Agent.UIState{} = restored.payload.agent_ui
+    current = TabBar.update_label(tab_bar, 1, "b.ex")
+    assert :ok = WorkspaceWorkflow.persist_tab_bar_changes(tab_bar, current)
+    assert path |> File.read!() |> JSON.decode!() == saved
   end
 
   test "no project root disables persistence without changing in-memory behavior" do
@@ -647,7 +521,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
     tmp_dir: dir
   } do
     invalid_root = Path.join(dir, "missing")
-    workspace = Workspace.new_agent(1, "Agent", nil, invalid_root)
+    workspace = Workspace.new_agent(1, "Agent", invalid_root)
 
     scan_log = capture_log(fn -> assert Persistence.scan(invalid_root) == [] end)
 

@@ -2,8 +2,8 @@ defmodule MingaEditor.State do
   @moduledoc """
   Immutable root value for the single Editor GenServer.
 
-  The root stores exactly 17 owner values. Leaf transitions belong to those
-  owners. This module retains only pure transitions whose invariant atomically
+  Each field belongs to a designated owner. This module retains only pure
+  transitions whose invariant atomically
   spans at least two top-level owners; process, registry, persistence, logging,
   rendering, and service work belongs to focused workflows around these
   transitions.
@@ -21,6 +21,7 @@ defmodule MingaEditor.State do
   alias MingaEditor.State.Appearance
   alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.ExtensionSurfaces
   alias MingaEditor.State.Feedback
   alias MingaEditor.State.Frontend, as: FrontendState
@@ -78,6 +79,8 @@ defmodule MingaEditor.State do
             render: %RenderState{},
             parser: %ParserState{},
             agent_connection: %AgentConnection{},
+            conversations: %{},
+            last_conversation: nil,
             interaction: %Interaction{},
             extension_surfaces: %ExtensionSurfaces{},
             buffer_lifecycle: %BufferLifecycle{},
@@ -97,6 +100,8 @@ defmodule MingaEditor.State do
           render: RenderState.t(),
           parser: ParserState.t(),
           agent_connection: AgentConnection.t(),
+          conversations: Conversations.t(),
+          last_conversation: MingaEditor.State.Conversation.id() | nil,
           interaction: Interaction.t(),
           extension_surfaces: ExtensionSurfaces.t(),
           buffer_lifecycle: BufferLifecycle.t(),
@@ -171,22 +176,6 @@ defmodule MingaEditor.State do
   @spec accept_file_dialog_transition(t(), FrontendState.t()) :: t()
   def accept_file_dialog_transition(%__MODULE__{} = state, %FrontendState{} = frontend),
     do: %{state | frontend: frontend}
-
-  @doc "Records the private receipt for an attached remote question driver."
-  @spec remember_remote_question_receipt(t(), pid(), binary()) :: t()
-  def remember_remote_question_receipt(%__MODULE__{} = state, session, receipt) do
-    connection =
-      AgentConnection.remember_question_receipt(state.agent_connection, session, receipt)
-
-    %{state | agent_connection: connection}
-  end
-
-  @doc "Retires the private receipt when the remote question driver disconnects."
-  @spec retire_remote_question_receipt(t(), pid()) :: t()
-  def retire_remote_question_receipt(%__MODULE__{} = state, session) do
-    connection = AgentConnection.forget_question_receipt(state.agent_connection, session)
-    %{state | agent_connection: connection}
-  end
 
   @doc "Installs the Editor-owned local Agent arrival correlation."
   @spec install_agent_arrival(t(), MingaEditor.Agent.Arrival.t() | nil) :: t()
@@ -638,6 +627,7 @@ defmodule MingaEditor.State do
         lsp: lsp,
         remote: remote
     }
+    |> Conversations.retire_prompt_buffer(pid)
   end
 
   @doc "Enters the zero-buffer launchpad and retires every departing file tab operation."
@@ -857,7 +847,6 @@ defmodule MingaEditor.State do
     tab_bar =
       tab_bar
       |> TabBar.snapshot_and_switch(current_id, context, target.id)
-      |> TabBar.clear_attention(target.id)
 
     runtime = install_tab_bar(state.shell_runtime, tab_bar)
     state = %{state | shell_runtime: runtime}
@@ -879,22 +868,7 @@ defmodule MingaEditor.State do
 
   @spec new_tab_context(t()) :: Tab.context()
   defp new_tab_context(%__MODULE__{} = state) do
-    case traditional_tab_bar(state.shell_runtime) do
-      %TabBar{} = tab_bar ->
-        case TabBar.active(tab_bar) do
-          %Tab{kind: :agent} ->
-            TabContext.new_agent(
-              state.frontend.terminal_viewport,
-              state.workspace.file_tree.project_root
-            )
-
-          _file_or_missing ->
-            TabContext.new_file(state.workspace, state.frontend.terminal_viewport)
-        end
-
-      nil ->
-        TabContext.new_file(state.workspace, state.frontend.terminal_viewport)
-    end
+    TabContext.new_file(state.workspace, state.frontend.terminal_viewport)
   end
 
   @spec install_active_tab_context(ShellRuntime.t(), Tab.context()) :: ShellRuntime.t()

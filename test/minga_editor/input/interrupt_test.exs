@@ -6,7 +6,7 @@ defmodule MingaEditor.Input.InterruptTest do
   alias Minga.Mode
   alias Minga.Project.FileTree
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.UIState.View
+  alias Minga.Keymap.Bindings
   alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.HoverPopup
@@ -73,7 +73,7 @@ defmodule MingaEditor.Input.InterruptTest do
   end
 
   defp with_active_agent_window(state) do
-    window = Window.new_agent_chat(1, 24, 80)
+    window = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
     windows = %Windows{map: %{1 => window}, active: 1, next_id: 2}
     %{state | workspace: %{state.workspace | windows: windows}}
   end
@@ -123,6 +123,8 @@ defmodule MingaEditor.Input.InterruptTest do
     state = WhichKeyWorkflow.begin(state, %{}, [])
     state = WhichKeyWorkflow.reveal(state, state.shell_runtime.state.whichkey.generation)
 
+    {:prefix, prefix} = Bindings.lookup(Minga.Keymap.Scope.Agent.keymap(:normal, []), {?g, 0})
+
     state =
       state
       |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish("stale status")
@@ -130,7 +132,7 @@ defmodule MingaEditor.Input.InterruptTest do
       |> then(fn state ->
         MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
           state,
-          (&UIState.set_prefix(&1, :g)).(state.workspace.agent_ui)
+          UIState.set_prefix(state.workspace.agent_ui, prefix)
         )
       end)
 
@@ -145,7 +147,7 @@ defmodule MingaEditor.Input.InterruptTest do
     assert Runtime.state(state.shell_runtime).modal == :none
     assert Runtime.state(state.shell_runtime).whichkey.node == nil
     assert Runtime.state(state.shell_runtime).whichkey.show == false
-    assert state.workspace.agent_ui.view |> View.pending_prefix() == nil
+    assert UIState.pending_prefix(state.workspace.agent_ui) == nil
     assert state.shell_runtime.state.notice.message == nil
     assert state.shell_runtime.state.hover_popup == nil
   end

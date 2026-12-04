@@ -101,6 +101,10 @@ func decodeAgentChat(payload []byte) (AgentChat, string, int) {
 				chat.ContinueTarget = decodeAgentTurnTarget(section)
 			}
 			sawContinueTarget = true
+		case 0x12:
+			if value, end, err := generated.DecodeGuiAgentChatConversationTitle(section, 0, len(section)); err == nil && end == len(section) {
+				chat.Title = value.Title
+			}
 		case 0x0F:
 			if lifecycle, ok := decodeAgentChatLifecycle(section); ok {
 				chat.Lifecycle = lifecycle.kind

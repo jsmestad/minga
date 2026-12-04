@@ -2,9 +2,8 @@ defmodule MingaEditor.State.ShellCallbacksTest do
   @moduledoc """
   Tests for shell callback dispatch in `EditorState`.
 
-  Verifies that buffer activation, removal, and shell-owned tab queries
-  functions correctly dispatch through the Shell behaviour. Tests both
-  Traditional (with tab bar) and tab-less extension shell paths.
+  Verifies that buffer activation, removal, and shell-owned file tab queries
+  dispatch through the Shell behaviour.
 
   Part of the shell-owned state transitions proposal
   (`docs/PROPOSAL-shell-state-transitions.md`).
@@ -21,7 +20,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace.Persistence
@@ -67,7 +65,9 @@ defmodule MingaEditor.State.ShellCallbacksTest do
   @spec state_with_agent_chat() :: EditorState.t()
   defp state_with_agent_chat do
     win_id = 1
-    agent_window = Window.new_agent_chat(win_id, 24, 80)
+
+    agent_window =
+      Window.new_agent_chat(win_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
     state = %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -84,50 +84,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
         }
       }
     }
-
-    state
-  end
-
-  @spec state_with_agent_tab() :: EditorState.t()
-  defp state_with_agent_tab do
-    win_id = 1
-    agent_window = Window.new_agent_chat(win_id, 24, 80)
-
-    state = %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      shell_runtime: Runtime.new(Registry.get(:traditional), %TraditionalState{}),
-      workspace: %SessionState{
-        editing: VimState.new(),
-        keymap_scope: :agent,
-        buffers: %Buffers{active: nil, list: [], active_index: 0},
-        windows: %Windows{
-          tree: WindowTree.new(win_id),
-          map: %{win_id => agent_window},
-          active: win_id,
-          next_id: win_id + 1
-        }
-      }
-    }
-
-    agent_tab = Tab.new_agent(1, "Agent")
-    tb = TabBar.new(agent_tab)
-    context = MingaEditor.State.Tab.Context.snapshot(state.workspace)
-    tb = TabBar.update_context(tb, 1, context)
-
-    state =
-      then(state, fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tb
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
 
     state
   end
@@ -213,38 +169,32 @@ defmodule MingaEditor.State.ShellCallbacksTest do
       assert Enum.any?(persisted.files, &FileRef.equal?(&1, second_ref))
     end
 
-    test "Traditional: agent tab context.buffers.active tracks workspace after switch" do
-      state = state_with_agent_tab()
-      buf1 = start_buffer("first agent workspace buffer")
-      buf2 = start_buffer("second agent workspace buffer")
+    test "Traditional: switching buffers preserves the focused named conversation" do
+      state = state_with_agent_chat()
+      first = start_buffer("first source buffer")
+      second = start_buffer("second source buffer")
 
-      # Manually add buf2 to the buffer list without triggering tab creation
-      # (EditorState.add_buffer from an agent tab would create a new file tab)
-      state =
-        then(state, fn state ->
-          %{
-            state
-            | workspace:
-                then(
-                  state.workspace,
-                  &MingaEditor.Session.State.set_buffers(
-                    &1,
-                    (fn buffers ->
-                       %{buffers | active: buf1, list: [buf1, buf2], active_index: 0}
-                     end).(state.workspace.buffers)
-                  )
-                )
-          }
-        end)
+      workspace =
+        SessionState.set_buffers(state.workspace, %Buffers{
+          active: first,
+          list: [first, second],
+          active_index: 0
+        })
 
-      new_state = MingaEditor.BufferActivation.activate(state, 1)
+      tab_bar = TabBar.new(Tab.new_file(1, "source.ex"))
+      shell = TraditionalState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
+      runtime = Runtime.install_traditional_state(state.shell_runtime, shell)
+      state = %{state | workspace: workspace, shell_runtime: runtime}
 
-      assert new_state.workspace.buffers.active == buf2
+      switched = MingaEditor.BufferActivation.activate(state, 1)
 
-      active_tab = TabBar.active(new_state.shell_runtime.state.tab_bar)
-      assert active_tab.kind == :agent
-      assert active_tab.context.buffers.active == buf2
-      assert active_tab.context.buffers.active == new_state.workspace.buffers.active
+      assert switched.workspace.buffers.active == second
+
+      assert %Window{content: {:agent_chat, "fixture-agent"}} =
+               Windows.active_struct(switched.workspace.windows)
+
+      assert %Tab{context: %{buffers: %Buffers{active: ^second}}} =
+               Runtime.active_tab(switched.shell_runtime)
     end
 
     test "Traditional: find_tab_by_buffer returns active tab after switch" do
@@ -297,19 +247,21 @@ defmodule MingaEditor.State.ShellCallbacksTest do
       assert MingaEditor.Shell.Runtime.find_tab_by_buffer(state.shell_runtime, buf1) != nil
     end
 
-    test "no tab bar: switch_buffer still works" do
+    test "without workspace tabs, switching buffers still updates the focused source window" do
       state = base_state()
-      buf2 = start_buffer("second")
-      state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, buf2)
+      first = state.workspace.buffers.active
+      second = start_buffer("second")
+      state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, second)
 
-      # Switch back to first buffer
-      new_state = MingaEditor.BufferActivation.activate(state, 0)
+      switched = MingaEditor.BufferActivation.activate(state, 0)
 
-      # The active buffer changed without error
-      refute new_state.workspace.buffers.active == buf2
+      assert switched.workspace.buffers.active == first
+
+      assert %Window{content: {:buffer, ^first}} =
+               Windows.active_struct(switched.workspace.windows)
     end
 
-    test "tab-less extension shell: switch_buffer preserves agent_chat window content" do
+    test "without workspace tabs, switch_buffer preserves agent_chat window content" do
       state = state_with_agent_chat()
       file_buf = start_buffer("file content")
 
@@ -354,7 +306,7 @@ defmodule MingaEditor.State.ShellCallbacksTest do
       assert window.content == {:buffer, buf1}
     end
 
-    test "tab-less extension shell: preserves agent_chat window content on buffer death" do
+    test "without workspace tabs, removing the file buffer preserves the conversation pane" do
       state = state_with_agent_chat()
       file_buf = start_buffer("file content")
 
@@ -424,56 +376,6 @@ defmodule MingaEditor.State.ShellCallbacksTest do
     test "no tab bar: returns :file (default)" do
       state = base_state()
       assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :file
-    end
-  end
-
-  describe "set_tab_session/3 delegates to shell" do
-    test "Traditional: associates session pid with tab" do
-      tab = Tab.new_agent(1, "Agent")
-      tb = TabBar.new(tab)
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, tab.id, workspace.id)
-
-      state = %EditorState{
-        shell_runtime: Runtime.new(Runtime.default_entry(), %TraditionalState{tab_bar: tb}),
-        workspace: %SessionState{}
-      }
-
-      session_pid = spawn(fn -> :ok end)
-      tab = MingaEditor.Shell.Runtime.active_tab(state.shell_runtime)
-
-      new_state =
-        then(state, fn state ->
-          %{
-            state
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.set_tab_session(
-                  state.shell_runtime,
-                  tab.id,
-                  session_pid
-                )
-          }
-        end)
-
-      updated_tab = MingaEditor.Shell.Runtime.active_tab(new_state.shell_runtime)
-      assert %Agent{session: ^session_pid} = updated_tab.payload
-    end
-
-    test "no tab bar: set_tab_session is no-op" do
-      state = base_state()
-      session_pid = spawn(fn -> :ok end)
-
-      # Should not crash
-      new_state =
-        then(state, fn state ->
-          %{
-            state
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.set_tab_session(state.shell_runtime, 1, session_pid)
-          }
-        end)
-
-      assert new_state.shell_runtime == state.shell_runtime
     end
   end
 

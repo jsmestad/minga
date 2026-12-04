@@ -11,14 +11,15 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias Minga.Project.FileRef
   alias Minga.Project.Root
   alias Minga.Project.WorkspaceSnapshot
+  alias MingaAgent.Session.ConnectionTarget
 
-  alias MingaEditor.AgentLifecycle
   alias MingaEditor.BufferFileIdentity
   alias MingaEditor.Commands
   alias MingaEditor.HugeFile
   alias MingaEditor.FileTree.Freshness, as: FileTreeFreshness
   alias MingaEditor.HighlightSync
   alias MingaEditor.Session.CrashRecovery
+  alias MingaEditor.Layout
   alias MingaEditor.Shell.BufferMetadata
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
@@ -27,6 +28,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
@@ -49,11 +51,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @type open_or_activate_result ::
           {:ok, state(), pid(), open_or_activate_status()} | {:error, term()}
 
-  @typep placement ::
-           {:pane, Tab.id(), Window.id()}
-           | {:background, Tab.id()}
-           | {:editor, Tab.id()}
-           | :new_tab
   @typep project_open_result :: {:ok, state()} | {:error, state(), term()}
 
   # ── Public functions ──────────────────────────────────────────────────
@@ -216,7 +213,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     retired = retire_dead_buffer(state, buffer)
 
     if state.workspace.buffers.active == buffer and retired.workspace.buffers.active == nil and
-         Runtime.active_tab_kind(retired.shell_runtime) != :agent do
+         is_nil(MingaEditor.State.Conversations.focused_id(retired)) do
       MingaEditor.Commands.BufferManagement.restore_after_last_buffer(retired)
     else
       retired
@@ -315,7 +312,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @spec conversation_in_front?(state()) :: boolean()
   defp conversation_in_front?(state) do
     state.buffer_lifecycle.buffer_add_context != :preview and
-      Runtime.active_tab_kind(state.shell_runtime) == :agent
+      is_binary(Conversations.focused_id(state))
   end
 
   @doc """
@@ -327,54 +324,55 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           state(),
           String.t(),
           {String.t(), WorkspaceSnapshot.activation_id()},
-          Tab.Agent.navigation_target() | nil
+          Conversation.id()
         ) :: project_open_result()
-  def open_project_file(%EditorState{} = state, path, {root, activation}, {_, _, _} = origin) do
-    with {:ok, origin} <- TabWorkflow.match_current_conversation(state, origin),
-         {:ok, ref} <- FileRef.from_path(root, path),
-         {:ok, size} <- regular_file_size(path),
-         tabs = Runtime.traditional_tab_bar(state.shell_runtime),
-         {:ok, buffer, acquisition, placement} <- acquire_manual_file(state, tabs, path, size) do
-      case present_manual_file(state, tabs, origin, ref, {path, activation}, buffer, placement) do
-        {:ok, opened} ->
-          publish_manual_file(opened, buffer, path, acquisition)
-          {:ok, opened}
-
-        {:error, reason} ->
-          {:error, reject_manual_file(state, buffer, acquisition), reason}
-      end
+  def open_project_file(%EditorState{} = state, path, {root, activation}, origin)
+      when is_binary(origin) do
+    with ^origin <- Conversations.focused_id(state),
+         {:ok, %Conversation{session: session}} when is_pid(session) <-
+           Conversations.fetch(state, origin),
+         :ok <- current_project(state, root, activation),
+         {:ok, _ref} <- FileRef.from_path(root, path) do
+      open_local_source(state, path, {root, activation})
     else
+      {:error, reason} -> {:error, state, reason}
+      _stale -> {:error, state, :conversation_unavailable}
+    end
+  end
+
+  @doc "Opens a provenance source in the ordinary editor without replacing its conversation."
+  @spec open_conversation_source(state(), String.t()) :: project_open_result()
+  def open_conversation_source(state, path) do
+    with id when is_binary(id) <- Conversations.focused_id(state),
+         {:ok, path} <- Root.canonical_path(path) do
+      open_local_source(state, path, nil)
+    else
+      nil -> {:error, state, :conversation_unavailable}
       {:error, reason} -> {:error, state, reason}
     end
   end
 
-  def open_project_file(%EditorState{} = state, _path, _root, nil),
-    do: {:error, state, :conversation_unavailable}
-
   @doc "Presents the exact pending review unit in an ordinary editor pane, never by opening its path."
   @spec present_task_review_source(
           state(),
-          Tab.Agent.navigation_target(),
+          {ConnectionTarget.t(), Window.id()},
           pid(),
           String.t(),
           UndoHistory.review_location()
         ) :: {:ok, state()} | {:error, term()}
-  def present_task_review_source(%EditorState{} = state, origin, buffer, path, unit) do
-    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
-    ref = file_ref_for_path(state, path)
-    root = SessionState.project_root(state.workspace)
-
-    placement =
-      case preferred_manual_pane(TabBar.visible_file_tabs(tabs, 0), [buffer]) do
-        {%Tab{id: id}, {window, ^buffer}} -> {:pane, id, window}
-        nil -> editor_placement(tabs)
-      end
-
-    with {:ok, switch, focused, prepared, _cursor} <-
-           stage_manual_presentation(state, tabs, origin, {ref, root}, buffer, placement),
-         # The staged switch stashes the live Agent UI even when the review is on its file tab.
-         {:ok, _} <- TabWorkflow.resolve_conversation(prepared, origin),
+  def present_task_review_source(
+        %EditorState{} = state,
+        {%ConnectionTarget{session_id: id, session: session} = target, anchor},
+        buffer,
+        path,
+        unit
+      ) do
+    with {:ok, %Conversation{session: ^session, ui: %{connection: %{target: ^target}}}} <-
+           Conversations.fetch(state, id),
+         {:ok, prepared_focus} <- prepare_review_source_focus(state, anchor, buffer),
          {:ok, {line, _} = position} <- Buffer.move_to_local_review_unit(buffer, unit, path) do
+      prepared = WindowFocus.prepared_buffer_focus_state(prepared_focus)
+
       window =
         prepared.workspace.windows
         |> Windows.active_struct()
@@ -382,8 +380,51 @@ defmodule MingaEditor.Handlers.BufferRegistry do
         |> Window.remember_cursor(position)
 
       workspace = SessionState.replace_window(prepared.workspace, window.id, window)
-      accepted = monitor_buffer(%{prepared | workspace: workspace}, buffer)
-      commit_manual_presentation(switch, focused, accepted)
+
+      accepted =
+        %{prepared | workspace: workspace}
+        |> monitor_buffer(buffer)
+        |> Conversations.remember(id)
+        |> Layout.invalidate()
+
+      {:ok, WindowFocus.commit_prepared_buffer_focus(prepared_focus, accepted)}
+    else
+      {:error, _reason} = error -> error
+      _replaced_conversation -> {:error, :conversation_unavailable}
+    end
+  end
+
+  @spec prepare_review_source_focus(state(), Window.id(), pid()) ::
+          {:ok, WindowFocus.prepared_buffer_focus()} | {:error, term()}
+  defp prepare_review_source_focus(state, anchor, buffer) do
+    windows = state.workspace.windows
+
+    case Windows.fetch(windows, anchor) do
+      {:ok, %Window{content: {:buffer, ^buffer}}} ->
+        WindowFocus.prepare_buffer_focus_result(state, anchor, buffer)
+
+      {:ok, %Window{content: {:buffer, _}} = source} ->
+        case Windows.find_by_buffer(windows, buffer) do
+          {window_id, _} ->
+            WindowFocus.prepare_buffer_focus_result(state, window_id, buffer)
+
+          nil ->
+            workspace =
+              SessionState.replace_window(
+                state.workspace,
+                anchor,
+                Window.show_buffer(source, buffer)
+              )
+
+            WindowFocus.prepare_buffer_focus_result(
+              %{state | workspace: workspace},
+              anchor,
+              buffer
+            )
+        end
+
+      _missing ->
+        {:error, :source_pane_unavailable}
     end
   end
 
@@ -420,8 +461,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
     case Commands.start_buffer(abs_path, state.interaction.options_server, opts) do
       {:ok, pid} ->
-        new_state = register_buffer(state, pid, abs_path)
-        {:ok, AgentLifecycle.maybe_set_auto_context(new_state, abs_path, pid)}
+        {:ok, register_buffer(state, pid, abs_path)}
 
       {:error, reason} ->
         {:error, reason}
@@ -631,106 +671,74 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   # ── Private helpers ──────────────────────────────────────────────────
 
-  @spec acquire_manual_file(state(), TabBar.t(), String.t(), non_neg_integer()) ::
-          {:ok, pid(), :existing | :started, placement()} | {:error, term()}
-  defp acquire_manual_file(state, tabs, path, size) do
-    buffers = Buffer.local_file_pids(path)
-    file_tabs = TabBar.visible_file_tabs(tabs, 0)
+  @spec acquire_conversation_source(state(), String.t(), non_neg_integer()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  defp acquire_conversation_source(state, path, size) do
+    candidates = Buffer.local_file_pids(path)
+    windows = state.workspace.windows
+    visible = Enum.find(candidates, &Windows.find_by_buffer(windows, &1))
 
-    case manual_file_destination(file_tabs, buffers) do
-      {%Tab{id: id}, {window, buffer}} ->
-        {:ok, buffer, :existing, {:pane, id, window}}
+    case visible || Enum.find(state.workspace.buffers.list, &(&1 in candidates)) do
+      buffer when is_pid(buffer) -> {:ok, buffer, :existing}
+      nil -> start_manual_file(state, path, size)
+    end
+  end
 
-      {%Tab{id: id}, buffer} ->
-        {:ok, buffer, :existing, {:background, id}}
+  @typep source_scope :: {String.t(), WorkspaceSnapshot.activation_id()} | nil
 
-      # No pane shows it, so it may be open only for Minga's edits and closing as its last lease ends. Claiming it
-      # first means you never get a buffer that is about to go; one that went is replaced by a fresh one.
-      nil when buffers != [] ->
-        buffer = Enum.min(buffers)
+  @spec open_local_source(state(), String.t(), source_scope()) :: project_open_result()
+  defp open_local_source(state, path, scope) do
+    with {:ok, size} <- regular_file_size(path),
+         {:ok, buffer, acquisition} <- acquire_conversation_source(state, path, size) do
+      case present_conversation_source(state, buffer, path, scope) do
+        {:ok, opened} ->
+          publish_manual_file(opened, buffer, path, acquisition)
+          {:ok, opened}
 
-        case Buffer.opened_by_you(buffer) do
-          :ok -> {:ok, buffer, :existing, editor_placement(tabs)}
-          :stopped -> acquire_manual_file(state, tabs, path, size)
-          {:error, _reason} = error -> error
-        end
+        {:error, reason} ->
+          {:error, reject_manual_file(state, buffer, acquisition), reason}
+      end
+    else
+      {:error, reason} -> {:error, state, reason}
+    end
+  end
+
+  @spec present_conversation_source(state(), pid(), String.t(), source_scope()) ::
+          {:ok, state()} | {:error, term()}
+  defp present_conversation_source(state, buffer, path, scope) do
+    with {:ok, backing_path, visit} <- Buffer.validate_local_file_navigation(buffer, path),
+         :ok <- current_source_scope(state, scope),
+         :ok <- current_local_file(buffer, visit, backing_path, path) do
+      focus_conversation_file(state, buffer)
+    end
+  end
+
+  @spec current_source_scope(state(), source_scope()) :: :ok | {:error, :project_changed}
+  defp current_source_scope(_state, nil), do: :ok
+
+  defp current_source_scope(state, {root, activation}),
+    do: current_project(state, root, activation)
+
+  @spec focus_conversation_file(state(), pid()) :: {:ok, state()} | {:error, term()}
+  defp focus_conversation_file(state, buffer) do
+    case Windows.find_by_buffer(state.workspace.windows, buffer) do
+      {window, _source} ->
+        with {:ok, focused} <- WindowFocus.focus_buffer_result(state, window, buffer),
+             do: {:ok, monitor_buffer(focused, buffer)}
 
       nil ->
-        with {:ok, buffer, acquisition} <- start_manual_file(state, path, size),
-             do: {:ok, buffer, acquisition, editor_placement(tabs)}
+        source = MingaEditor.Agent.ConversationWorkflow.focus_source(state)
+
+        case Windows.active_struct(source.workspace.windows) do
+          %Window{} = window ->
+            if Windows.ordinary?(window),
+              do: {:ok, source |> show_buffer_in_active_window(buffer) |> monitor_buffer(buffer)},
+              else: {:error, :source_pane_unavailable}
+
+          nil ->
+            {:error, :source_pane_unavailable}
+        end
     end
-  end
-
-  # A file no pane shows opens in the focused window of the project's editor, which starts the first time.
-  @spec editor_placement(TabBar.t()) :: {:editor, Tab.id()} | :new_tab
-  defp editor_placement(tabs) do
-    case TabBar.editor_tab(tabs, 0) do
-      %Tab{id: id} -> {:editor, id}
-      nil -> :new_tab
-    end
-  end
-
-  @spec present_manual_file(
-          state(),
-          TabBar.t(),
-          Tab.Agent.navigation_target(),
-          FileRef.t(),
-          {String.t(), WorkspaceSnapshot.activation_id()},
-          pid(),
-          placement()
-        ) :: {:ok, state()} | {:error, term()}
-  defp present_manual_file(state, tabs, origin, ref, {path, activation}, buffer, placement) do
-    with {:ok, switch, focused, prepared, cursor} <-
-           stage_manual_presentation(
-             state,
-             tabs,
-             origin,
-             {ref, ref.project_root},
-             buffer,
-             placement
-           ),
-         {:ok, backing_path, visit} <- Buffer.validate_local_file_navigation(buffer, path),
-         :ok <- current_project(state, ref.project_root, activation),
-         :ok <- current_local_file(buffer, visit, backing_path, path) do
-      accepted = monitor_buffer(prepared, buffer)
-      if cursor, do: Buffer.restore_local_file_navigation_cursor(buffer, backing_path, cursor)
-      commit_manual_presentation(switch, focused, accepted)
-    end
-  end
-
-  @spec stage_manual_presentation(
-          state(),
-          TabBar.t(),
-          Tab.Agent.navigation_target() | nil,
-          {FileRef.t(), String.t() | nil},
-          pid(),
-          placement()
-        ) ::
-          {:ok, TabWorkflow.staged_switch(), WindowFocus.prepared_buffer_focus(), state(),
-           SessionState.position() | nil}
-          | {:error, term()}
-  defp stage_manual_presentation(state, tabs, origin, {ref, _} = destination, buffer, placement) do
-    switch = stage_manual_switch(state, tabs, destination, buffer, placement)
-
-    with {:ok, focused, cursor} <-
-           stage_manual_focus(TabWorkflow.staged_state(switch), buffer, placement) do
-      prepared =
-        focused
-        |> WindowFocus.prepared_buffer_focus_state()
-        |> remember_conversation_return(origin, placement, {ref, buffer})
-
-      {:ok, switch, focused, prepared, cursor}
-    end
-  end
-
-  @spec commit_manual_presentation(
-          TabWorkflow.staged_switch(),
-          WindowFocus.prepared_buffer_focus(),
-          state()
-        ) :: {:ok, state()}
-  defp commit_manual_presentation(switch, focused, accepted) do
-    switched = TabWorkflow.commit_staged_switch(switch, accepted)
-    {:ok, WindowFocus.commit_prepared_buffer_focus(focused, switched)}
   end
 
   @spec current_local_file(pid(), Buffer.local_file_visit(), String.t(), String.t()) ::
@@ -755,140 +763,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   catch
     :exit, _reason -> {:error, :project_changed}
-  end
-
-  @spec stage_manual_switch(
-          state(),
-          TabBar.t(),
-          {FileRef.t(), String.t() | nil},
-          pid(),
-          placement()
-        ) ::
-          TabWorkflow.staged_switch()
-  defp stage_manual_switch(state, tabs, {ref, root}, buffer, :new_tab) do
-    state = MingaEditor.Handlers.SessionHandler.ensure_review_index(state, root)
-    {tabs, tab} = TabBar.insert(tabs, :file, FileRef.display_label(ref))
-    file_tree = FileTreeState.set_project_root(state.workspace.file_tree, root)
-
-    context =
-      state.workspace
-      |> SessionState.set_file_tree(file_tree)
-      |> SessionState.set_buffers(Buffers.add(%Buffers{}, buffer))
-      |> TabContext.new_file(state.frontend.terminal_viewport)
-
-    tabs = TabBar.accept_tab(tabs, Tab.set_context(tab, context))
-    state |> install_live_tab_bar(tabs) |> TabWorkflow.stage_switch(tab.id)
-  end
-
-  defp stage_manual_switch(state, _tabs, _ref, _buffer, {:pane, tab, _window}),
-    do: TabWorkflow.stage_switch(state, tab)
-
-  defp stage_manual_switch(state, _tabs, _ref, _buffer, {:background, tab}),
-    do: TabWorkflow.stage_switch(state, tab)
-
-  defp stage_manual_switch(state, _tabs, _ref, _buffer, {:editor, tab}),
-    do: TabWorkflow.stage_switch(state, tab)
-
-  @spec stage_manual_focus(state(), pid(), placement()) ::
-          {:ok, WindowFocus.prepared_buffer_focus(), SessionState.position() | nil}
-          | {:error, term()}
-  defp stage_manual_focus(state, buffer, {:pane, _, window}) do
-    windows = state.workspace.windows
-
-    with {:ok, %Window{content: {:buffer, ^buffer}, cursor: cursor}} <-
-           Windows.fetch(windows, window),
-         {:ok, focused} <- WindowFocus.prepare_buffer_focus_result(state, window, buffer) do
-      {:ok, focused, if(window != windows.active, do: cursor)}
-    else
-      {:error, _reason} = error -> error
-      _replaced -> {:error, :file_changed}
-    end
-  end
-
-  defp stage_manual_focus(state, buffer, {:background, _}) do
-    case Buffers.switch_to_pid(state.workspace.buffers, buffer) do
-      %Buffers{active: ^buffer} = selection ->
-        workspace =
-          SessionState.activate_buffer(state.workspace, selection, replace_window_content?: true)
-
-        stage_active_file_pane(%{state | workspace: workspace}, buffer)
-
-      %Buffers{} ->
-        {:error, :file_changed}
-    end
-  end
-
-  defp stage_manual_focus(state, buffer, {:editor, _}) do
-    buffers =
-      case Buffers.switch_to_pid(state.workspace.buffers, buffer) do
-        %Buffers{active: ^buffer} = selection -> selection
-        %Buffers{} = current -> Buffers.add(current, buffer)
-      end
-
-    workspace =
-      SessionState.activate_buffer(state.workspace, buffers, replace_window_content?: true)
-
-    stage_active_file_pane(%{state | workspace: workspace}, buffer)
-  end
-
-  defp stage_manual_focus(state, buffer, :new_tab), do: stage_active_file_pane(state, buffer)
-
-  @spec stage_active_file_pane(state(), pid()) ::
-          {:ok, WindowFocus.prepared_buffer_focus(), nil} | {:error, term()}
-  defp stage_active_file_pane(state, buffer) do
-    case WindowFocus.prepare_buffer_focus_result(state, state.workspace.windows.active, buffer) do
-      {:ok, focused} -> {:ok, focused, nil}
-      {:error, _reason} = error -> error
-    end
-  end
-
-  @spec manual_file_destination([Tab.file()], [pid()]) ::
-          {Tab.file(), {Window.id(), pid()} | pid()} | nil
-  defp manual_file_destination(_tabs, []), do: nil
-
-  defp manual_file_destination(tabs, buffers) do
-    preferred_manual_pane(tabs, buffers) ||
-      Enum.find_value(tabs, fn tab ->
-        if buffer = Enum.find(TabContext.buffer_pids(tab.context), &(&1 in buffers)),
-          do: {tab, buffer}
-      end)
-  end
-
-  # A file can be shown in its own tab and in another tab's split. Prefer the
-  # split so an ordinary file tab never hides the pane and its sibling.
-  @spec preferred_manual_pane([Tab.file()], [pid()]) ::
-          {Tab.file(), {Window.id(), pid()}} | nil
-  defp preferred_manual_pane(tabs, buffers) do
-    Enum.reduce_while(tabs, nil, fn tab, pane ->
-      case {tab.context.windows, manual_file_pane(tab, buffers)} do
-        {%Windows{tree: {:split, _, _, _, _}}, {_tab, _target} = split_pane} ->
-          {:halt, split_pane}
-
-        {_windows, fallback} ->
-          {:cont, pane || fallback}
-      end
-    end)
-  end
-
-  @spec manual_file_pane(Tab.file(), [pid()]) :: {Tab.file(), {Window.id(), pid()}} | nil
-  defp manual_file_pane(%Tab{context: %{windows: %Windows{} = windows}} = tab, buffers) do
-    Enum.find_value(buffers, fn buffer ->
-      case Windows.fetch(windows, windows.active) do
-        {:ok, %Window{content: {:buffer, ^buffer}}} -> {tab, {windows.active, buffer}}
-        _inactive -> inactive_manual_pane(tab, windows, buffer)
-      end
-    end)
-  end
-
-  defp manual_file_pane(_tab, _buffers), do: nil
-
-  @spec inactive_manual_pane(Tab.file(), Windows.t(), pid()) ::
-          {Tab.file(), {Window.id(), pid()}} | nil
-  defp inactive_manual_pane(tab, windows, buffer) do
-    case Windows.find_by_buffer(windows, buffer) do
-      {id, _window} -> {tab, {id, buffer}}
-      nil -> nil
-    end
   end
 
   @spec regular_file_size(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
@@ -948,116 +822,28 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   # Previews, scratch buffers and remote files keep their existing destination.
   @spec present_from_conversation(state(), BufferMetadata.t()) ::
           {:ok, state()} | :not_from_conversation
-  defp present_from_conversation(state, %BufferMetadata{context: :open, path: path} = metadata)
+  defp present_from_conversation(state, %BufferMetadata{
+         context: :open,
+         path: path,
+         buffer_pid: buffer
+       })
        when is_binary(path) do
-    if Runtime.active_tab_kind(state.shell_runtime) == :agent and
-         local_file_buffer?(metadata.buffer_pid),
-       do: leave_conversation_for(state, metadata),
-       else: :not_from_conversation
+    with true <- conversation_in_front?(state),
+         true <- local_file_buffer?(buffer),
+         {:ok, opened} <- focus_conversation_file(state, buffer) do
+      {:ok, opened}
+    else
+      _not_a_source -> :not_from_conversation
+    end
   end
 
   defp present_from_conversation(_state, _metadata), do: :not_from_conversation
-
-  @spec leave_conversation_for(state(), BufferMetadata.t()) ::
-          {:ok, state()} | :not_from_conversation
-  defp leave_conversation_for(state, %BufferMetadata{
-         buffer_pid: buffer,
-         path: path,
-         file_ref: ref
-       }) do
-    with %TabBar{} = tabs <- Runtime.traditional_tab_bar(state.shell_runtime),
-         origin = TabWorkflow.return_target(state),
-         placement = conversation_file_placement(tabs, buffer),
-         root = SessionState.project_root(state.workspace),
-         {:ok, switch, focused, prepared, cursor} <-
-           stage_manual_presentation(state, tabs, origin, {ref, root}, buffer, placement) do
-      {_preview?, prepared} = EditorState.take_preview(prepared)
-      restore_pane_cursor(buffer, path, cursor)
-      Minga.Log.info(:editor, "Opened: #{path}")
-      commit_manual_presentation(switch, focused, monitor_buffer(prepared, buffer))
-    else
-      {:error, reason} ->
-        Minga.Log.warning(
-          :editor,
-          "Opening #{path} in the editor failed (#{inspect(reason)}); it opens beside the conversation"
-        )
-
-        :not_from_conversation
-
-      _no_tab_bar ->
-        :not_from_conversation
-    end
-  end
 
   @spec local_file_buffer?(pid()) :: boolean()
   defp local_file_buffer?(buffer) do
     Buffer.file_identities(buffer) != []
   catch
     :exit, _reason -> false
-  end
-
-  # Reuse a pane already showing the buffer, then the editor that holds it.
-  # Otherwise the file opens in the focused window of the project's editor.
-  @spec conversation_file_placement(TabBar.t(), pid()) :: placement()
-  defp conversation_file_placement(tabs, buffer) do
-    case manual_file_destination(TabBar.visible_file_tabs(tabs, 0), [buffer]) do
-      {%Tab{id: id}, {window, ^buffer}} -> {:pane, id, window}
-      {%Tab{id: id}, ^buffer} -> {:background, id}
-      nil -> editor_placement(tabs)
-    end
-  end
-
-  # Focusing an inactive pane resumes its own cursor rather than the buffer's last one.
-  @spec restore_pane_cursor(pid(), String.t(), SessionState.position() | nil) :: :ok
-  defp restore_pane_cursor(_buffer, _path, nil), do: :ok
-
-  defp restore_pane_cursor(buffer, path, cursor) do
-    case Buffer.validate_local_file_navigation(buffer, path) do
-      {:ok, backing_path, _visit} ->
-        Buffer.restore_local_file_navigation_cursor(buffer, backing_path, cursor)
-
-      {:error, _reason} ->
-        :ok
-    end
-  end
-
-  @spec remember_conversation_return(
-          state(),
-          Tab.Agent.navigation_target() | nil,
-          placement(),
-          {FileRef.t(), pid()}
-        ) ::
-          state()
-  defp remember_conversation_return(state, origin, placement, {ref, buffer}) do
-    workspace = SessionState.set_keymap_scope(state.workspace, :editor)
-    state = refresh_background_selection(%{state | workspace: workspace}, placement)
-    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
-    tab = tabs |> TabBar.active() |> conversation_return(origin, buffer)
-    tabs = TabBar.accept_tab(tabs, tab)
-    tabs = if placement == :new_tab, do: TabBar.retarget_tab_file(tabs, tab.id, ref), else: tabs
-    install_live_tab_bar(state, tabs)
-  end
-
-  # Without an identifiable conversation, an older receipt on the tab would return to a conversation the user did not
-  # just leave.
-  @spec conversation_return(Tab.file(), Tab.Agent.navigation_target() | nil, pid()) :: Tab.file()
-  defp conversation_return(tab, nil, _buffer), do: Tab.retire_conversation_return(tab)
-
-  defp conversation_return(tab, origin, buffer),
-    do: Tab.remember_conversation_return(tab, origin, buffer)
-
-  @spec refresh_background_selection(state(), placement()) :: state()
-  defp refresh_background_selection(state, {kind, _tab}) when kind in [:background, :editor] do
-    {runtime, workspace} = Runtime.route_buffer_switched(state.shell_runtime, state.workspace)
-    %{state | shell_runtime: runtime, workspace: workspace}
-  end
-
-  defp refresh_background_selection(state, _placement), do: state
-
-  @spec install_live_tab_bar(state(), TabBar.t()) :: state()
-  defp install_live_tab_bar(state, tabs) do
-    shell = TraditionalState.install_tab_bar(Runtime.state(state.shell_runtime), tabs)
-    %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end
 
   # The editor monitors every buffer it shows or keeps, so this is where a buffer Minga opened for its edits becomes

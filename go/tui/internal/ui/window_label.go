@@ -78,7 +78,7 @@ func (m Model) renderWindowLabel(identity generated.PaneFileIdentity, width int)
 
 func (m Model) windowLabelCanvasVisible() bool {
 	home, _ := m.emptyState()
-	return !home.Visible && !m.agentChatVisible()
+	return !home.Visible
 }
 
 func (m Model) windowLabelContains(x, y int) bool {

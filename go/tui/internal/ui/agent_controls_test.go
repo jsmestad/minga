@@ -370,6 +370,7 @@ func TestAgentHeaderStatusAndThinkingAreNotNamedButtons(t *testing.T) {
 	model, out := newAgentControlModel(t, true)
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	model = updated.(Model)
+	model.applyMutation(conversationPlacementCommand(model, model.layout.body))
 	_ = model.View()
 	identity := waitForZone(t, model, zoneIDAgentModel)
 	tasks := waitForZone(t, model, zoneIDAgentChecklist)

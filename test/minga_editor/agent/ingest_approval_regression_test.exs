@@ -21,8 +21,8 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.Agent.UIState
+  alias Minga.Test.ScopedInputHelpers
 
   @event_timeout 5_000
 
@@ -30,7 +30,10 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
     %{session: session} = session_with_ingest_driver()
     approval = inject_pending_approval(session)
 
-    assert :ok = AgentSession.respond_to_approval_pid(session, approval.target, :approve)
+    assert :ok =
+             editor_state_with(session, approval)
+             |> AgentSession.respond_to_approval_pid(session, approval.target, :approve)
+
     assert_receive {:tool_approval_response, "tc1", :approve}, @event_timeout
     assert Session.editor_snapshot(session).pending_approval == nil
   end
@@ -216,12 +219,6 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
 
   @spec editor_state_with(pid(), Public.t()) :: EditorState.t()
   defp editor_state_with(session, approval) do
-    agent_tab = Tab.new_agent(1, "Agent")
-    tb = TabBar.new(agent_tab)
-    {tb, ws} = TabBar.add_workspace(tb, "Agent", session)
-    tb = TabBar.move_tab_to_workspace(tb, 1, ws.id) |> Map.put(:active_id, 1)
-    tb = TabBar.set_workspace_session(tb, ws.id, session)
-
     agent =
       AgentState.set_pending_approval(
         %AgentState{runtime: %RuntimeState{status: :idle}},
@@ -230,15 +227,15 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
 
     %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      workspace: %MingaEditor.Session.State{},
+      workspace: %MingaEditor.Session.State{agent_ui: UIState.new()},
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
           %TraditionalState{}
           |> TraditionalState.replace_agent(agent)
-          |> TraditionalState.install_tab_bar(tb)
         )
     }
+    |> ScopedInputHelpers.mount_conversation(session, approval.target.session_id)
   end
 
   @spec agent(EditorState.t()) :: AgentState.t()

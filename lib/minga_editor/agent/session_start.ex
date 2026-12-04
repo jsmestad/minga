@@ -15,15 +15,11 @@ defmodule MingaEditor.Agent.SessionStart do
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.StartRequest
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.WorkspaceWorkflow
+  alias MingaEditor.State.{Conversation, Conversations}
 
   @timeout_ms 15_000
 
@@ -38,7 +34,7 @@ defmodule MingaEditor.Agent.SessionStart do
   @type t :: %__MODULE__{
           token: reference(),
           request: :gen_server.request_id(),
-          workspace: non_neg_integer(),
+          workspace: String.t(),
           project_view: ProjectView.t() | nil,
           created_project_view?: boolean(),
           start_request: StartRequest.t(),
@@ -64,7 +60,7 @@ defmodule MingaEditor.Agent.SessionStart do
   """
   @spec request(
           EditorState.t(),
-          non_neg_integer(),
+          String.t(),
           keyword(),
           {ProjectView.t() | nil, boolean()},
           StartRequest.t()
@@ -99,7 +95,7 @@ defmodule MingaEditor.Agent.SessionStart do
   end
 
   @doc "Tells whether `workspace_id` already has a start in flight, so a second open does not start another session."
-  @spec pending?(EditorState.t(), non_neg_integer() | nil) :: boolean()
+  @spec pending?(EditorState.t(), String.t() | nil) :: boolean()
   def pending?(%EditorState{agent_connection: %{session_starts: starts}}, workspace_id) do
     Enum.any?(starts, fn {_token, start} ->
       start.workspace == workspace_id and match?({:awaiting, _timer}, start.phase)
@@ -169,26 +165,18 @@ defmodule MingaEditor.Agent.SessionStart do
     do: EditorState.finish_agent_session_start(state, start.token)
 
   @spec bind(EditorState.t(), t(), pid()) :: EditorState.t()
-  defp bind(state, start, session) do
-    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
-
-    case tabs && TabBar.get_workspace(tabs, start.workspace) do
-      %Workspace{payload: %WorkspaceAgent{remote_session: nil}} = workspace ->
-        # The active workspace's live UI is on the Editor state; a stored copy is stale.
-        workspace =
-          workspace
-          |> Workspace.set_session(session)
-          |> Workspace.set_project_view(start.project_view)
-          |> clear_stored_ui(Runtime.active_workspace?(state.shell_runtime, start.workspace))
-
+  defp bind(state, %__MODULE__{workspace: id} = start, session) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{remote_session: nil}} ->
         post_folder_notice(session, start.folder_notice)
 
         state
-        |> WorkspaceWorkflow.install_tab_bar(TabBar.accept_workspace(tabs, workspace))
-        |> install_started_runtime(start.workspace, session)
+        |> Conversations.update(id, &Conversation.attach(&1, session))
+        |> MingaEditor.Agent.TaskWorkflow.follow(session, session_id: id)
+        |> install_conversation_cache(id, session)
         |> run_follow_up(start, session)
 
-      _closed_or_remote ->
+      _gone_or_remote ->
         close_project_view(start)
         stop_orphan(session)
         state
@@ -211,25 +199,17 @@ defmodule MingaEditor.Agent.SessionStart do
   defp post_folder_notice(_session, nil), do: :ok
   defp post_folder_notice(session, line), do: MingaAgent.Session.add_system_message(session, line)
 
-  @spec clear_stored_ui(Workspace.agent(), boolean()) :: Workspace.agent()
-  defp clear_stored_ui(workspace, true), do: Workspace.set_agent_ui(workspace, nil)
-  defp clear_stored_ui(workspace, false), do: workspace
+  @spec install_conversation_cache(EditorState.t(), String.t(), pid()) :: EditorState.t()
+  defp install_conversation_cache(%EditorState{last_conversation: id} = state, id, session) do
+    agent =
+      state.shell_runtime.state
+      |> TraditionalState.agent()
+      |> AgentState.apply_session_snapshot(session, :idle, nil, nil, nil)
 
-  # The fresh session is idle with nothing pending. Its chat stays `:starting`
-  # until the connection event reports the provider running.
-  @spec install_started_runtime(EditorState.t(), non_neg_integer(), pid()) :: EditorState.t()
-  defp install_started_runtime(state, workspace_id, session) do
-    if Runtime.active_workspace?(state.shell_runtime, workspace_id) do
-      agent =
-        state.shell_runtime.state
-        |> TraditionalState.agent()
-        |> AgentState.apply_session_snapshot(session, :idle, nil, nil, nil)
-
-      Workflow.install_agent_state(state, agent)
-    else
-      state
-    end
+    Workflow.install_agent_state(state, agent)
   end
+
+  defp install_conversation_cache(state, _id, _session), do: state
 
   @spec run_follow_up(EditorState.t(), t(), pid()) :: EditorState.t()
   defp run_follow_up(
@@ -256,33 +236,21 @@ defmodule MingaEditor.Agent.SessionStart do
         failure.headline
       )
 
-    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
-
-    case tabs && TabBar.get_workspace(tabs, start.workspace) do
-      %Workspace{payload: %WorkspaceAgent{}} = workspace ->
-        show_failure(state, tabs, workspace, failure)
-
-      _closed ->
-        state
-    end
+    install_failure(state, start.workspace, failure)
   end
 
-  @spec show_failure(EditorState.t(), TabBar.t(), Workspace.agent(), StartFailure.t()) ::
+  @spec install_failure(EditorState.t(), String.t(), StartFailure.t()) ::
           EditorState.t()
-  defp show_failure(state, tabs, %Workspace{id: id} = workspace, failure) do
-    cond do
-      Runtime.active_workspace?(state.shell_runtime, id) ->
-        Workflow.install_agent_ui(state, UIState.fail_start(state.workspace.agent_ui, failure))
+  defp install_failure(state, id, failure) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{ui: ui}} ->
+        ui = UIState.fail_start(ui, failure)
 
-      match?(%UIState{}, workspace.payload.agent_ui) ->
-        ui = UIState.fail_start(workspace.payload.agent_ui, failure)
+        if state.last_conversation == id,
+          do: Workflow.install_agent_ui(state, ui),
+          else: Conversations.put_ui(state, id, ui)
 
-        WorkspaceWorkflow.install_tab_bar(
-          state,
-          TabBar.accept_workspace(tabs, Workspace.set_agent_ui(workspace, ui))
-        )
-
-      true ->
+      :error ->
         state
     end
   end

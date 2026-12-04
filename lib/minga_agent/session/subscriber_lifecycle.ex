@@ -10,6 +10,8 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
   |---|---|---|
   | subscribe | valid role, PID absent | monitor preparation |
   | complete subscribe | unchanged preparation source | attachment installed, prior timer returned for cancellation |
+  | reserve editor attachment | PID absent | monitor-owned reservation without a role |
+  | take editor reservation | matching PID and reservation | monitor returned for install or retirement |
   | claim driver | attached PID, driver vacant or same PID | role transition |
   | detach | attached PID | attachment removed with monitor cleanup identity |
   | DOWN | matching PID and monitor reference | attachment removed |
@@ -27,6 +29,7 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
   @typedoc "Subscriber lifecycle state."
   @type t :: %__MODULE__{
           attachments: %{pid() => SubscriberAttachment.t()},
+          editor_reservations: %{pid() => {reference(), reference()}},
           reclaim_timer: reference() | nil
         }
 
@@ -39,7 +42,7 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
   @typedoc "A validated reclaim schedule awaiting timer creation."
   @type reclaim_preparation :: t()
 
-  defstruct attachments: %{}, reclaim_timer: nil
+  defstruct attachments: %{}, editor_reservations: %{}, reclaim_timer: nil
 
   @doc "Builds an empty detached lifecycle."
   @spec new() :: t()
@@ -155,6 +158,39 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
   @spec reclaim_timer(t()) :: reference() | nil
   def reclaim_timer(%__MODULE__{reclaim_timer: timer_ref}), do: timer_ref
 
+  @doc "Reserves an exact editor endpoint without making it a subscriber."
+  @spec reserve_editor(t(), pid(), reference(), reference()) ::
+          {:ok, t()} | {:error, :already_attached}
+  def reserve_editor(%__MODULE__{} = lifecycle, pid, reservation, monitor) do
+    if is_map_key(lifecycle.attachments, pid) or is_map_key(lifecycle.editor_reservations, pid) do
+      {:error, :already_attached}
+    else
+      {:ok,
+       %{
+         lifecycle
+         | editor_reservations:
+             Map.put(lifecycle.editor_reservations, pid, {reservation, monitor})
+       }}
+    end
+  end
+
+  @doc "Consumes the exact reservation and hands its monitor back to Session."
+  @spec take_editor_reservation(t(), pid(), reference()) ::
+          {:ok, t(), reference()} | :absent | :stale
+  def take_editor_reservation(%__MODULE__{} = lifecycle, pid, reservation) do
+    case Map.fetch(lifecycle.editor_reservations, pid) do
+      {:ok, {^reservation, monitor}} ->
+        {:ok, %{lifecycle | editor_reservations: Map.delete(lifecycle.editor_reservations, pid)},
+         monitor}
+
+      {:ok, _other} ->
+        :stale
+
+      :error ->
+        :absent
+    end
+  end
+
   @doc "Validates a subscription before Session creates its process monitor."
   @spec prepare_subscribe(t(), pid(), term()) ::
           {:monitor, subscription_preparation()}
@@ -211,7 +247,9 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
 
   @doc "Consumes a subscriber DOWN only when both PID and monitor identity match."
   @spec subscriber_down(t(), pid(), reference()) ::
-          {:removed, t(), SubscriberAttachment.t()} | {:error, :stale_monitor}
+          {:removed, t(), SubscriberAttachment.t()}
+          | {:error, :stale_monitor}
+          | {:reservation_removed, t()}
   def subscriber_down(%__MODULE__{} = lifecycle, pid, monitor_ref)
       when is_pid(pid) and is_reference(monitor_ref) do
     case Map.get(lifecycle.attachments, pid) do
@@ -219,11 +257,15 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
         {:removed, next} = remove_attachment(lifecycle, pid)
         {:removed, next, attachment}
 
-      %SubscriberAttachment{} ->
-        {:error, :stale_monitor}
+      _absent_or_other_monitor ->
+        case Map.fetch(lifecycle.editor_reservations, pid) do
+          {:ok, {_reservation, ^monitor_ref}} ->
+            {:reservation_removed,
+             %{lifecycle | editor_reservations: Map.delete(lifecycle.editor_reservations, pid)}}
 
-      nil ->
-        {:error, :stale_monitor}
+          _stale ->
+            {:error, :stale_monitor}
+        end
     end
   end
 
@@ -272,6 +314,12 @@ defmodule MingaAgent.Session.SubscriberLifecycle do
   def stop(%__MODULE__{} = lifecycle) do
     monitor_refs =
       Enum.map(lifecycle.attachments, fn {_pid, attachment} -> attachment.monitor_ref end)
+
+    monitor_refs =
+      Enum.reduce(lifecycle.editor_reservations, monitor_refs, fn {_pid, {_reservation, ref}},
+                                                                  refs ->
+        [ref | refs]
+      end)
 
     {new(), lifecycle.reclaim_timer, monitor_refs}
   end

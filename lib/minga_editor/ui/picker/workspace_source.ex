@@ -80,18 +80,8 @@ defmodule MingaEditor.UI.Picker.WorkspaceSource do
   @spec group_icon(Workspace.t()) :: String.t()
   defp group_icon(%Workspace{}), do: "\u{F0256}"
 
-  # Agent workspaces show the status that every other surface shows (WorkspaceStatus).
-  # Manual workspaces have no Agent status.
   @spec row_status(Workspace.t(), TabBar.t(), Context.t()) :: WorkspaceStatus.t() | nil
-  defp row_status(%Workspace{kind: :agent} = ws, %TabBar{} = tb, %Context{} = ctx) do
-    WorkspaceStatus.resolve_in(
-      ws,
-      TabBar.active_workspace_id(tb),
-      ctx.live_agent,
-      ctx.live_agent_ui
-    )
-  end
-
+  defp row_status(%Workspace{kind: :agent}, _tb, _ctx), do: :stopped
   defp row_status(%Workspace{}, _tb, _ctx), do: nil
 
   # The row names the status with the state's mark and word from the token table, like the modeline.

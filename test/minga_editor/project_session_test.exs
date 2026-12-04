@@ -12,6 +12,7 @@ defmodule MingaEditor.ProjectSessionTest do
   alias MingaEditor.Session.Capture
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Windows
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
@@ -226,6 +227,113 @@ defmodule MingaEditor.ProjectSessionTest do
     assert {a, b} == {ctx.lib_a, ctx.lib_b}
   end
 
+  test "a conversation leaf reuses its exact running session beside the restored source", ctx do
+    id = "session-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+    assert {:ok, ^id, pid} =
+             MingaAgent.SessionManager.start_or_get_session(id,
+               provider: Minga.Test.StubProvider,
+               conversation_title: "Restored task",
+               session_store_dir: Path.join(ctx.tmp_dir, "agent")
+             )
+
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
+    :ok = save_source_and_conversation(ctx, %Pane{session_id: id})
+    editor = open_project(ctx)
+    state = wait_until(editor, &(Conversations.focused_id(&1) == id), max_attempts: 100)
+
+    assert Conversations.session(state) == pid
+    assert_capture_source_and_conversation(state, ctx.lib_a, id)
+
+    send_keys_sync(editor, "q")
+    assert editor_state(editor).workspace.buffers.active |> Minga.Buffer.file_path() == ctx.lib_a
+    assert WindowTree.count(editor_state(editor).workspace.windows.tree) == 1
+  end
+
+  test "a missing restored launcher is not replaced by the next saved leaf", ctx do
+    id = "session-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+    assert {:ok, ^id, pid} =
+             MingaAgent.SessionManager.start_or_get_session(id,
+               provider: Minga.Test.StubProvider,
+               conversation_title: "Restored task",
+               session_store_dir: Path.join(ctx.tmp_dir, "agent")
+             )
+
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
+    File.rm!(ctx.lib_a)
+
+    snapshot = %Snapshot{
+      version: 2,
+      project_root: ctx.root,
+      buffers: [%BufferEntry{file: ctx.lib_a}, %BufferEntry{file: ctx.lib_b}],
+      active_file: ctx.lib_a,
+      layout:
+        {:split, :vertical, {:pane, %Pane{file: ctx.lib_a}},
+         {:split, :vertical, {:pane, %Pane{file: ctx.lib_b, cursor_line: 70, cursor_col: 2}},
+          {:pane, %Pane{session_id: id, launcher_pane: 0}}, 0}, 0},
+      active_pane: 2
+    }
+
+    :ok = Session.save(snapshot, session_dir: ctx.sessions, project_root: ctx.root)
+    editor = open_project(ctx)
+
+    wait_until(editor, fn state ->
+      Conversations.focused_id(state) == id and
+        match?(%{target: %{session: ^pid, session_id: ^id}}, state.workspace.agent_ui.connection)
+    end)
+
+    send_keys_sync(editor, "<SPC>ar")
+    assert notice_message(editor) == "Open a file in this task's workspace to review its changes"
+    assert Conversations.focused_id(editor_state(editor)) == id
+
+    send_keys_sync(editor, "q")
+    source = active_window_buffer(editor)
+    assert Minga.Buffer.file_path(source) == ctx.lib_b
+    assert Minga.Buffer.cursor(source) == {70, 2}
+  end
+
+  test "a missing remote conversation does not take another session or prevent source restore",
+       ctx do
+    id = "session-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+
+    :ok =
+      save_source_and_conversation(ctx, %Pane{session_id: id, server_name: "absent test server"})
+
+    editor = open_project(ctx)
+    state = wait_until(editor, &(length(&1.workspace.buffers.list) == 1), max_attempts: 100)
+
+    assert :error = Conversations.fetch(state, id)
+    assert is_nil(Conversations.focused_id(state))
+    assert WindowTree.count(state.workspace.windows.tree) == 1
+    assert Minga.Buffer.file_path(state.workspace.buffers.active) == ctx.lib_a
+    assert Minga.Buffer.cursor(state.workspace.buffers.active) == {40, 2}
+  end
+
+  defp save_source_and_conversation(ctx, pane) do
+    source = %Pane{file: ctx.lib_a, cursor_line: 40, cursor_col: 2}
+
+    snapshot = %Snapshot{
+      version: 2,
+      project_root: ctx.root,
+      buffers: [%BufferEntry{file: ctx.lib_a, cursor_line: 40, cursor_col: 2}],
+      active_file: ctx.lib_a,
+      layout: {:split, :vertical, {:pane, source}, {:pane, pane}, 0},
+      active_pane: 1
+    }
+
+    Session.save(snapshot, session_dir: ctx.sessions, project_root: ctx.root)
+  end
+
+  defp assert_capture_source_and_conversation(state, file, id) do
+    assert %Snapshot{
+             active_pane: 1,
+             layout:
+               {:split, :vertical, {:pane, %Pane{file: ^file}},
+                {:pane, %Pane{session_id: ^id, server_name: nil}}, 0}
+           } = Capture.snapshot(state)
+  end
+
   test "capture focuses the second of two identical saved panes after omitting a non-file window",
        %{lib_a: path} do
     state = "file" |> start_editor(file_path: path, rendering: :disabled) |> editor_state()
@@ -234,7 +342,7 @@ defmodule MingaEditor.ProjectSessionTest do
 
     windows =
       Windows.new(tree, 3, 4, %{
-        1 => Window.new_agent_chat(1, 24, 40),
+        1 => Window.new_empty_state(1, 24, 40),
         2 => Window.new(2, buffer, 24, 40),
         3 => Window.new(3, buffer, 24, 40)
       })
@@ -274,6 +382,7 @@ defmodule MingaEditor.ProjectSessionTest do
 
     refute MingaEditor.Input.EmptyState.showing_home?(state)
     assert Minga.Buffer.file_path(state.workspace.buffers.active) in [ctx.lib_a, ctx.lib_b]
+    refute Enum.any?(state.shell_runtime.state.tab_bar.tabs, &(&1.kind == :agent))
   end
 
   defp write_manual_workspace(root, files) do

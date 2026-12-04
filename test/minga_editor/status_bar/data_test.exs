@@ -779,7 +779,9 @@ defmodule MingaEditor.StatusBar.DataTest do
         buffers: %Buffers{list: [], active_index: 0, active: nil},
         windows: %Windows{
           tree: WindowTree.new(1),
-          map: %{1 => Window.new_agent_chat(1, 24, 80)},
+          map: %{
+            1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+          },
           active: 1,
           next_id: 2
         }
@@ -835,7 +837,9 @@ defmodule MingaEditor.StatusBar.DataTest do
   defp with_agent_chat_window(state) do
     put_in(state.workspace.windows, %{
       state.workspace.windows
-      | map: %{1 => Window.new_agent_chat(1, 24, 80)},
+      | map: %{
+          1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+        },
         active: 1
     })
   end

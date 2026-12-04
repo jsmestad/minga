@@ -35,7 +35,7 @@ defmodule MingaEditor.Input.AgentNavTest do
       |> UIState.set_focus(Keyword.get(opts, :focus, :chat))
       |> UIState.set_input_focused(Keyword.get(opts, :input_focused, false))
 
-    window = Window.new_agent_chat(1, 24, 80)
+    window = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
     %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -69,6 +69,18 @@ defmodule MingaEditor.Input.AgentNavTest do
 
       assert new_state.workspace.agent_ui.panel.scroll.offset == 6
       refute new_state.workspace.agent_ui.panel.scroll.pinned
+    end
+
+    test "a named conversation scrolls its transcript even with a retained legacy viewer focus" do
+      state = make_state(focus: :file_viewer)
+      window = Window.new_agent_chat(1, "task-B", state.frontend.terminal_viewport, nil)
+      windows = Windows.replace_window(state.workspace.windows, window.id, window)
+      workspace = MingaEditor.Session.State.set_windows(state.workspace, windows)
+      state = %{state | workspace: workspace}
+
+      assert {:handled, scrolled} = AgentNav.handle_key(state, ?j, 0)
+      assert scrolled.workspace.agent_ui.panel.scroll.offset == 6
+      assert scrolled.workspace.agent_ui.view.preview.scroll.offset == 0
     end
 
     test "k scrolls the semantic transcript up" do

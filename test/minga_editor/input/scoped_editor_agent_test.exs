@@ -8,14 +8,9 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
 
   alias Minga.Buffer
   alias Minga.Keymap.Bindings
-  alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.PromptBuffer
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.UIState.View
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.Input.AgentPanel
   alias MingaEditor.Input.Router
   alias MingaEditor.Input.Scoped
@@ -129,189 +124,38 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       end
     end
 
-    test "q returns to the recorded file tab and keeps the agent session", %{
+    test "q and Escape return to source, retaining the exact conversation", %{
       state: state,
       session: session,
       file_buffer: file_buffer
     } do
-      assert state.workspace.keymap_scope == :agent
-      return_target = state.workspace.agent_ui.view |> View.return_target()
-      assert return_target.active_tab_id == 1
-      assert return_target.active_buffer == file_buffer
+      id = Conversations.focused_id(state)
 
-      {:handled, new_state} = Scoped.handle_key(state, ?q, 0)
-      assert new_state.workspace.keymap_scope == :editor
-      assert new_state.shell_runtime.state.tab_bar.active_id == 1
-      assert TabBar.filter_by_kind(new_state.shell_runtime.state.tab_bar, :agent) != []
-
-      assert Enum.any?(
-               new_state.shell_runtime.state.tab_bar.tabs,
-               &match?(%Tab{kind: :agent, payload: %Agent{session: ^session}}, &1)
-             )
-    end
-
-    test "ESC returns to the recorded file tab when nothing transient is open", %{state: state} do
-      assert state.workspace.keymap_scope == :agent
-
-      assert state.workspace.agent_ui.view |> View.return_target() |> Map.fetch!(:active_tab_id) ==
-               1
-
-      {:handled, new_state} = Scoped.handle_key(state, 27, 0)
-      assert new_state.workspace.keymap_scope == :editor
-      assert new_state.shell_runtime.state.tab_bar.active_id == 1
-      assert TabBar.filter_by_kind(new_state.shell_runtime.state.tab_bar, :agent) != []
-    end
-
-    test "return falls back to the most recent remaining file tab when the target closed", %{
-      state: state
-    } do
-      {tb, fallback_tab} = TabBar.insert(state.shell_runtime.state.tab_bar, :file, "fallback.ex")
-      {:ok, tb} = TabBar.remove(tb, 1)
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              tb
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {:handled, new_state} = Scoped.handle_key(state, ?q, 0)
-      assert new_state.workspace.keymap_scope == :editor
-      assert new_state.shell_runtime.state.tab_bar.active_id == fallback_tab.id
-    end
-
-    test "return without file tabs does not create an untitled fallback", %{
-      state: state,
-      file_buffer: file_buffer
-    } do
-      {:ok, tb} = TabBar.remove(state.shell_runtime.state.tab_bar, 1)
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              tb
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {:handled, new_state} = Scoped.handle_key(state, ?q, 0)
-      assert new_state.workspace.keymap_scope == :editor
-      assert TabBar.filter_by_kind(new_state.shell_runtime.state.tab_bar, :file) == []
-      assert new_state.workspace.buffers.active == file_buffer
-      assert hd(new_state.workspace.buffers.list) == file_buffer
-      assert new_state.shell_runtime.state.notice.message == "No file tabs in this workspace"
+      for key <- [?q, 27] do
+        {:handled, returned} = Scoped.handle_key(state, key, 0)
+        assert returned.workspace.keymap_scope == :editor
+        assert returned.workspace.windows.active == 1
+        assert returned.workspace.buffers.active == file_buffer
+        assert {:ok, %Conversation{session: ^session}} = Conversations.fetch(returned, id)
+      end
     end
 
     test "? toggles help", %{state: state} do
       {:handled, new_state} = Scoped.handle_key(state, ??, 0)
-      assert new_state.workspace.agent_ui.view.help_visible
+      assert MingaEditor.Input.AgentHelp.active?(new_state)
     end
 
-    test "Normal Tab opens retained Review without changing a focused draft", %{state: state} do
-      state = focus_prompt(state, "Retained draft")
-      review = Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
-
-      for {preview, focus} <- [{Preview.new(), :chat}, {review, :file_viewer}],
-          focused <- [false, true],
-          visible <- [false, true] do
-        ui =
-          state.workspace.agent_ui
-          |> UIState.replace_preview(preview)
-          |> UIState.set_input_focused(focused)
-
-        current =
-          state
-          |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
-          |> MingaEditor.Shell.Traditional.Workflow.install_agent_panel(%{
-            ui.panel
-            | visible: visible
-          })
-
-        result =
-          Enum.reduce_while(
-            MingaEditor.Input.surface_handlers(current),
-            {:passthrough, current},
-            fn handler, {_, routed} ->
-              case handler.handle_key(routed, 9, 0) do
-                {:handled, updated} -> {:halt, {:handled, updated}}
-                {:passthrough, updated} -> {:cont, {:passthrough, updated}}
-              end
-            end
-          )
-
-        assert {:handled, updated} = result
-        assert View.focus(updated.workspace.agent_ui.view) == focus
-
-        assert MingaEditor.Agent.PromptBuffer.prompt_text(updated.workspace.agent_ui) ==
-                 "Retained draft"
-      end
-    end
-
-    test "Normal Tab toggles hidden paste but the visible focused panel opens Review", %{
-      state: state
-    } do
-      state = focus_prompt(state, "")
-      paste = "first\nsecond\nthird"
-      review = Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
-
-      ui =
-        state.workspace.agent_ui
-        |> PromptBuffer.insert_paste(paste)
-        |> UIState.replace_preview(review)
-
-      buffer = ui.panel.prompt_buffer
-      Buffer.move_to(buffer, {0, 3})
-      version = Buffer.version(buffer)
-      state = TraditionalWorkflow.install_agent_ui(state, ui)
-      visible = TraditionalWorkflow.install_agent_panel(state, %{ui.panel | visible: true})
-
-      assert {:handled, reviewed} = walk_surface_handlers(visible, 9, 0)
-      assert View.focus(reviewed.workspace.agent_ui.view) == :file_viewer
-      assert Buffer.content_and_cursor(buffer) == {"\0PASTE:0", {0, 3}}
-      assert Buffer.version(buffer) == version
-      assert [%{expanded: false}] = reviewed.workspace.agent_ui.panel.pasted_blocks
-
-      assert {:handled, toggled} = walk_surface_handlers(state, 9, 0)
-
-      assert View.focus(toggled.workspace.agent_ui.view) == :chat
-      assert Buffer.content_and_cursor(buffer) == {paste, {0, 0}}
-      assert [%{expanded: true}] = toggled.workspace.agent_ui.panel.pasted_blocks
-    end
-
-    test "a later expanded duplicate claims Tab without editing or opening Review", %{
+    test "a later expanded duplicate claims Tab without editing", %{
       state: state
     } do
       paste = "one\ntwo\nthree"
       raw = "#{paste}\nseparator\n#{paste}"
       state = focus_prompt(state, raw)
-      review = Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
 
       ui =
         state.workspace.agent_ui
         |> UIState.append_paste_block(paste)
         |> UIState.mark_paste_expanded(0, true)
-        |> UIState.replace_preview(review)
 
       buffer = ui.panel.prompt_buffer
       Buffer.move_to(buffer, {5, 1})
@@ -319,7 +163,6 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       state = TraditionalWorkflow.install_agent_ui(state, ui)
 
       assert {:handled, updated} = walk_surface_handlers(state, 9, 0)
-      assert View.focus(updated.workspace.agent_ui.view) == :chat
       assert Buffer.content_and_cursor(buffer) == {raw, {5, 1}}
       assert Buffer.version(buffer) == version
       assert [%{text: ^paste, expanded: true}] = updated.workspace.agent_ui.panel.pasted_blocks
@@ -328,18 +171,13 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
     test "malformed and unknown paste tokens claim Tab even without paste metadata", %{
       state: state
     } do
-      review = Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
-
       for token <- ["\0PASTE:", "\0PASTE:malformed", "\0PASTE:42"] do
         current = focus_prompt(state, token)
-        ui = UIState.replace_preview(current.workspace.agent_ui, review)
-        buffer = ui.panel.prompt_buffer
+        buffer = current.workspace.agent_ui.panel.prompt_buffer
         Buffer.move_to(buffer, {0, 2})
         version = Buffer.version(buffer)
-        current = TraditionalWorkflow.install_agent_ui(current, ui)
 
         assert {:handled, updated} = walk_surface_handlers(current, 9, 0)
-        assert View.focus(updated.workspace.agent_ui.view) == :chat
         assert Buffer.content_and_cursor(buffer) == {token, {0, 2}}
         assert Buffer.version(buffer) == version
         assert updated.workspace.agent_ui.panel.pasted_blocks == []
@@ -361,8 +199,8 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       state = TraditionalWorkflow.install_agent_ui(state, ui)
 
       assert {:handled, updated} = walk_surface_handlers(state, 9, 0)
-      assert updated.workspace.agent_ui.view.help_visible
-      assert View.pending_prefix(updated.workspace.agent_ui.view) == nil
+      assert MingaEditor.Input.AgentHelp.active?(updated)
+      assert UIState.pending_prefix(updated.workspace.agent_ui) == nil
       assert PromptBuffer.input_text(updated.workspace.agent_ui) == "#{paste}\nRetained draft"
     end
 
@@ -374,7 +212,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
     test "prefix keys start a prefix sequence", %{state: state} do
       for key <- [?g, ?z, 93, 91] do
         {:handled, new_state} = Scoped.handle_key(state, key, 0)
-        assert new_state.workspace.agent_ui.view |> View.pending_prefix() != nil
+        assert %Bindings.Node{} = UIState.pending_prefix(new_state.workspace.agent_ui)
       end
     end
 
@@ -383,35 +221,11 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       assert {:handled, _} = Scoped.handle_key(g_state, ?g, 0)
     end
 
-    test "panel resize keys work", %{state: state} do
-      {:handled, grow} = Scoped.handle_key(state, ?}, 0)
-
-      assert grow.workspace.agent_ui.view.chat_width_pct >
-               state.workspace.agent_ui.view.chat_width_pct
-
-      {:handled, shrink} = Scoped.handle_key(state, ?{, 0)
-
-      assert shrink.workspace.agent_ui.view.chat_width_pct <
-               state.workspace.agent_ui.view.chat_width_pct
-    end
-
-    test "= resets panel split", %{state: state} do
-      {:handled, resized} = Scoped.handle_key(state, ?}, 0)
-      {:handled, reset} = Scoped.handle_key(resized, ?=, 0)
-
-      assert reset.workspace.agent_ui.view.chat_width_pct ==
-               state.workspace.agent_ui.view.chat_width_pct
-    end
-
     test "ESC dismisses help before returning to the editor", %{state: state} do
-      state =
-        MingaEditor.Shell.Traditional.Workflow.install_agent_view(
-          state,
-          (fn v -> %{v | help_visible: true} end).(state.workspace.agent_ui.view)
-        )
+      {:handled, state} = Scoped.handle_key(state, ??, 0)
 
       {:handled, new_state} = Scoped.handle_key(state, 27, 0)
-      refute new_state.workspace.agent_ui.view.help_visible
+      refute MingaEditor.Input.AgentHelp.active?(new_state)
       assert new_state.workspace.keymap_scope == :agent
 
       assert new_state.shell_runtime.state.tab_bar.active_id ==
@@ -420,7 +234,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
 
     test "ESC leaves prompt focus without clearing prompt text before returning", %{state: state} do
       state = focus_prompt(state, "keep this")
-      agent_tab_id = TabBar.find_by_kind(state.shell_runtime.state.tab_bar, :agent).id
+      conversation = Conversations.focused_id(state)
 
       {:handled, unfocused_state} = Scoped.handle_key(state, 27, 0)
       refute unfocused_state.workspace.agent_ui.panel.input_focused
@@ -434,7 +248,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       assert returned_state.workspace.keymap_scope == :editor
       assert returned_state.shell_runtime.state.tab_bar.active_id == 1
 
-      reopened_state = MingaEditor.TabWorkflow.switch(returned_state, agent_tab_id)
+      reopened_state = Conversations.open_in_split(returned_state, conversation)
 
       assert MingaEditor.Agent.PromptBuffer.prompt_text(reopened_state.workspace.agent_ui) ==
                "keep this"
@@ -568,7 +382,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
 
     test "unbound chat keys never edit or focus the buffer behind the chat" do
       state = base_state(keymap_scope: :agent, agentic_active: true)
-      buffer = state.workspace.buffers.active
+      [buffer] = state.workspace.buffers.list
 
       for keys <- [~c"x", ~c"o", ~c"p", ~c"J", ~c"~", ~c"dd", ~c"v", ~c"r"] do
         {:handled, after_keys} =
@@ -606,29 +420,13 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
     end
   end
 
-  describe "agent scope — file viewer focus" do
-    test "j passthrough, handled by AgentNav in file_viewer focus" do
-      state = base_state(keymap_scope: :agent, agentic_active: true, focus: :file_viewer)
-      assert {:passthrough, _} = Scoped.handle_key(state, ?j, 0)
-      # Full chain handling through AgentNav
-      assert {:handled, _} = walk_surface_handlers(state, ?j, 0)
-    end
-
-    test "Tab switches back to chat from viewer" do
-      state = base_state(keymap_scope: :agent, agentic_active: true, focus: :file_viewer)
-      {:handled, new_state} = Scoped.handle_key(state, 9, 0)
-      assert new_state.workspace.agent_ui.view |> View.focus() == :chat
-    end
-  end
-
   # ══════════════════════════════════════════════════════════════════════════
   # Mode FSM keys on every agent surface
   # ══════════════════════════════════════════════════════════════════════════
 
   @agent_surfaces [
     chat: [keymap_scope: :agent, agentic_active: true],
-    side_panel: [keymap_scope: :editor, panel_visible: true],
-    file_viewer: [keymap_scope: :agent, agentic_active: true, focus: :file_viewer]
+    side_panel: [keymap_scope: :editor, panel_visible: true]
   ]
 
   describe "agent surfaces — mode FSM keys" do
@@ -644,8 +442,8 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
       refute state.workspace.agent_ui.panel.input_focused
     end
 
-    test "SPC and : from the file viewer reach the mode FSM like in chat" do
-      state = base_state(keymap_scope: :agent, agentic_active: true, focus: :file_viewer)
+    test "SPC and : from chat reach the mode FSM" do
+      state = base_state(keymap_scope: :agent, agentic_active: true)
 
       command_line = walk_keys(state, [{?:, 0}, {?w, 0}, {?q, 0}])
       assert command_line.workspace.editing.mode == :command
@@ -662,7 +460,7 @@ defmodule MingaEditor.Input.ScopedEditorAgentTest do
         key: key
       } do
         state = base_state(opts)
-        buffer = state.workspace.buffers.active
+        [buffer] = state.workspace.buffers.list
 
         state = walk_keys(state, [{?\s, 0}, {?h, 0}, {?k, 0}])
         assert Minga.Editing.key_sequence_pending?(state)

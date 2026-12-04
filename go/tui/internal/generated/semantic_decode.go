@@ -1816,6 +1816,17 @@ func DecodeGuiAgentChatContinueTarget(data []byte, offset int, windowEnd int) (G
 	}, pos, nil
 }
 
+func DecodeGuiAgentChatConversationTitle(data []byte, offset int, windowEnd int) (GuiAgentChatConversationTitle, int, error) {
+	pos := offset
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiAgentChatConversationTitle{}, offset, err
+	}
+	return GuiAgentChatConversationTitle{
+		Title: title,
+	}, pos, nil
+}
+
 // Section decoders for gui_gutter
 
 func DecodeGuiGutterWindow(data []byte, offset int, windowEnd int) (GuiGutterWindow, int, error) {

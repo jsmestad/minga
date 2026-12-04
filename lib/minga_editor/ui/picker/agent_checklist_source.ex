@@ -11,12 +11,12 @@ defmodule MingaEditor.UI.Picker.AgentChecklistSource do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.{Context, Item, Source}
 
-  @doc "Opens the checklist of the current Agent workspace."
+  @doc "Opens the checklist of the focused conversation."
   @spec open(EditorState.t()) :: EditorState.t()
   def open(state) do
-    with {:ok, tab_id, %{target: target}} <- ConnectionAction.origin(state),
-         [_first | _rest] = todos <- state.workspace.agent_ui.view.activity.todos do
-      PickerUI.open(state, __MODULE__, %{origin: {tab_id, target}, todos: todos})
+    with {:ok, id, %{target: target}} <- ConnectionAction.origin(state),
+         [_first | _rest] = todos <- state.workspace.agent_ui.activity.todos do
+      PickerUI.open(state, __MODULE__, %{origin: {id, target}, todos: todos})
     else
       [] ->
         NoticeWorkflow.publish(state, "No tasks in this conversation.")
@@ -87,10 +87,10 @@ defmodule MingaEditor.UI.Picker.AgentChecklistSource do
     end
   end
 
-  @spec current?(EditorState.t(), {non_neg_integer(), MingaAgent.Session.ConnectionTarget.t()}) ::
+  @spec current?(EditorState.t(), {String.t(), MingaAgent.Session.ConnectionTarget.t()}) ::
           boolean()
-  defp current?(state, {tab_id, target}) do
-    match?({:ok, ^tab_id, %{target: ^target}}, ConnectionAction.origin(state))
+  defp current?(state, {id, target}) do
+    match?({:ok, ^id, %{target: ^target}}, ConnectionAction.origin(state))
   end
 
   @spec first_line(String.t()) :: String.t()

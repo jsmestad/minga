@@ -1,14 +1,10 @@
-defmodule MingaEditor.State.Workspace.RemoteSession do
-  @moduledoc """
-  Durable remote session identity for an agent workspace.
-
-  Workspaces own remote identity. Tabs may project this data for display, but lifecycle code should read the workspace copy so reconnect and teardown still work when a file tab is active or the agent tab has been closed.
-  """
+defmodule MingaEditor.State.Conversation.RemoteSession do
+  @moduledoc "Durable remote attachment identity and replay cursor for a conversation."
 
   @typedoc "Remote connection status."
   @type connection_status :: :connected | :disconnected | :ended | :unavailable
 
-  @typedoc "Durable remote session metadata for a workspace."
+  @typedoc "Durable remote attachment metadata."
   @type t :: %__MODULE__{
           server_name: String.t(),
           session_id: String.t(),

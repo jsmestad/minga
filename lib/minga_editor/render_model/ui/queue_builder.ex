@@ -18,7 +18,9 @@ defmodule MingaEditor.RenderModel.UI.QueueBuilder do
   def build(%Context{}, false), do: %Queue{}
 
   @spec visible(Context.t(), QueueSurface.t()) :: Queue.t()
-  defp visible(ctx, %QueueSurface{origin: {workspace, _, record}} = queue) do
+  defp visible(ctx, %QueueSurface{origin: origin} = queue) do
+    {workspace, record} = QueueSurface.control_origin(origin)
+
     model = %Queue{
       visible?: true,
       focused?: QueueSurface.focused?(queue),

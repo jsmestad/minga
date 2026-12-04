@@ -213,11 +213,11 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   defp composer_source(state) do
     ui = state.workspace.agent_ui
 
-    with %Window{id: window, content: {:agent_chat, :semantic}} <-
+    with %Window{id: window, content: {:agent_chat, _conversation_id}} <-
            SessionState.active_window_struct(state.workspace),
          %{input_focused: true, prompt_buffer: buffer} when is_pid(buffer) <- ui.panel,
          %CursorContext{} = cursor <- Buffer.cursor_context(buffer) do
-      owner = PromptInput.submission_owner(Runtime.review_scope(state.shell_runtime), ui)
+      owner = PromptInput.current_owner(state)
       attachment = DraftSave.attachment_offer(ui.draft_save)
 
       {:composer, {window, buffer, cursor.version, CursorContext.position(cursor)}, owner,

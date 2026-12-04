@@ -23,7 +23,6 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.Agent.View.PromptFrame
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
-  alias MingaEditor.State.TabBar
   alias Minga.RenderModel.UI.AgentChat
   alias Minga.RenderModel.UI.AgentChat.ApprovalView
   alias Minga.RenderModel.UI.AgentChat.PromptCompletion
@@ -34,31 +33,38 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   alias Minga.RenderModel.UI.AgentChat.ToolStep
   alias Minga.RenderModel.UI.AgentChat.Usage
   alias MingaEditor.Frontend.Emit.Context
-  alias MingaEditor.Window.Content
 
   @typep approval :: PublicApproval.t()
 
-  @composer_unavailable "The composer is unavailable. Switch away from this tab and return to reopen it."
+  @composer_unavailable "The composer is unavailable. Close and reopen the conversation."
 
   @spec build(Context.t()) :: AgentChat.t()
   def build(ctx) do
-    active_window = Map.get(ctx.windows.map, ctx.windows.active)
-    is_agent_chat = active_window != nil && Content.agent_chat?(active_window.content)
+    conversation =
+      Enum.find_value(ctx.windows.map, fn {_id, window} ->
+        case window.content do
+          {:agent_chat, id} -> {:chat, id}
+          _other -> nil
+        end
+      end)
+
     peek_open? = match?(%{pane: %{}}, ctx.workspace.subagent_peek)
 
-    if is_agent_chat or peek_open? do
-      build_visible(ctx, ctx.workspace.agent_ui.chat_lifecycle)
+    if conversation || peek_open? do
+      build_visible(ctx, ctx.workspace.agent_ui.chat_lifecycle, conversation)
     else
       %AgentChat{visible?: false}
     end
   end
 
-  @spec build_visible(Context.t(), UIState.chat_lifecycle()) :: AgentChat.t()
-  defp build_visible(%Context{prompt: nil} = ctx, _lifecycle) do
+  @spec build_visible(Context.t(), UIState.chat_lifecycle(), {:chat, String.t() | nil} | nil) ::
+          AgentChat.t()
+  defp build_visible(%Context{prompt: nil} = ctx, _lifecycle, _conversation) do
     {messages, truncated?, epoch} = resident_transcript(ctx)
 
     %AgentChat{
       visible?: true,
+      title: ctx.intent.frame.conversation_title,
       lifecycle: {:failed, @composer_unavailable, nil},
       lifecycle_headline: "Agent unavailable",
       prompt_visible_rows: 0,
@@ -68,7 +74,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
     }
   end
 
-  defp build_visible(ctx, lifecycle) do
+  defp build_visible(ctx, lifecycle, conversation) do
     agent_ui = ctx.workspace.agent_ui
 
     {presentation, session} =
@@ -91,10 +97,11 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
 
     %AgentChat{
       visible?: true,
+      title: ctx.intent.frame.conversation_title,
       lifecycle: presentation,
       lifecycle_headline: lifecycle_headline(lifecycle),
       draft_note: draft_note(lifecycle, visible_rows, ctx.intent.frame.editing_model),
-      status: chat_status(ctx.intent.frame.shell_state, agent_ui, presentation),
+      status: chat_status(ctx.intent.frame.shell_state, agent_ui, presentation, conversation),
       model_name: UIState.model_label(agent_ui),
       thinking_level: panel.thinking_level,
       prompt: prompt_text,
@@ -170,7 +177,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
     shell_state = intent.frame.shell_state
     session = transcript_session(agent_ui)
     approval = pending_approval(shell_pending_approval(shell_state), session)
-    scope = retained_scope(agent_ui.connection, shell_state, session, identity)
+    scope = retained_scope(agent_ui.connection, session, identity)
 
     %{
       scope: scope,
@@ -306,14 +313,13 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   defp start_remedy(kind, label, focus),
     do: %StartRemedy{kind: kind, label: label, key_hint: AgentScope.start_remedy_key_hint(focus)}
 
-  # A live conversation shows the workspace pill's Agent status; a failed start
-  # needs the user; no session is idle.
-  @spec chat_status(term(), UIState.t(), AgentChat.lifecycle()) :: atom()
-  defp chat_status(shell_state, agent_ui, :conversation),
-    do: WorkspaceStatus.active(shell_state, agent_ui)
+  @spec chat_status(term(), UIState.t(), AgentChat.lifecycle(), {:chat, String.t() | nil} | nil) ::
+          atom()
+  defp chat_status(shell, ui, :conversation, {:chat, id}) when is_binary(id),
+    do: WorkspaceStatus.live_status(TraditionalState.agent(shell), ui)
 
-  defp chat_status(_shell_state, _agent_ui, {:failed, _reason, _remedy}), do: :needs_you
-  defp chat_status(_shell_state, _agent_ui, _unavailable), do: :idle
+  defp chat_status(_shell, _ui, {:failed, _reason, _remedy}, _conversation), do: :needs_you
+  defp chat_status(_shell, _ui, _unavailable, _conversation), do: :idle
 
   # The composer has the keys only while it is focused and nothing (a picker, an
   # overlay) holds them above it.
@@ -409,23 +415,17 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
 
   defp queue_target(_target, _save, _session), do: nil
 
-  @spec retained_scope(term(), term(), pid() | nil, reference() | nil) ::
+  @spec retained_scope(term(), pid() | nil, reference() | nil) ::
           RetainedOutputTarget.scope() | nil
   defp retained_scope(
-         %{target: %{session: session, epoch: epoch}},
-         shell_state,
+         %{target: %{session: session, session_id: id, epoch: epoch}},
          session,
          generation
        )
-       when is_pid(session) and is_reference(generation) and
-              is_struct(shell_state, TraditionalState) do
-    case TraditionalState.tab_bar(shell_state) do
-      %TabBar{} = tabs -> {TabBar.active_workspace_id(tabs), epoch, generation}
-      nil -> nil
-    end
-  end
+       when is_pid(session) and is_reference(generation),
+       do: {id, epoch, generation}
 
-  defp retained_scope(_connection, _shell_state, _session, _generation), do: nil
+  defp retained_scope(_connection, _session, _generation), do: nil
 
   @spec build_prompt_completion(MingaEditor.Agent.UIState.Panel.t()) :: PromptCompletion.t() | nil
   defp build_prompt_completion(%{mention_completion: %{candidates: candidates} = comp})

@@ -269,28 +269,6 @@ defmodule MingaEditor.FeatureStateTest do
              nil
   end
 
-  test "agent tab defaults do not inherit outgoing feature state" do
-    live_workspace = SessionState.put_feature_state(workspace(), @source, @feature, :outgoing)
-    tab_bar = TabBar.new(Tab.new_agent(1, "agent"))
-    shell_state = %ShellState{tab_bar: tab_bar}
-
-    state = %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      workspace: live_workspace,
-      shell_runtime: Runtime.new(Runtime.default_entry(), shell_state)
-    }
-
-    context =
-      MingaEditor.State.Tab.Context.new_agent(
-        state.frontend.terminal_viewport,
-        state.workspace.file_tree.project_root
-      )
-
-    restored = SessionState.restore_tab_context(live_workspace, context)
-
-    assert SessionState.get_feature_state(restored, @source, @feature) == nil
-  end
-
   test "cleanup preserves empty tab context semantics" do
     tab = Tab.new_file(1, "empty")
 

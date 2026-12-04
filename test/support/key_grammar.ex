@@ -41,11 +41,6 @@ defmodule Minga.Test.KeyGrammar do
 
   @space 32
   @enter 13
-  @backspace 127
-  @ns_arrow_up 0xF700
-  @ns_arrow_down 0xF701
-  @kitty_arrow_up 57_352
-  @kitty_arrow_down 57_353
 
   @typedoc "A key tuple as stored in keymap tries: `{codepoint, modifiers}`."
   @type key :: {non_neg_integer(), non_neg_integer()}
@@ -54,7 +49,7 @@ defmodule Minga.Test.KeyGrammar do
   @type scope :: atom()
 
   @typedoc "The overlay a binding belongs to: none, or a focused surface that rebinds keys over its scope's keymap."
-  @type overlay :: :none | :diff_review
+  @type overlay :: :none
 
   @typedoc "One declared binding."
   @type binding :: %{
@@ -166,30 +161,7 @@ defmodule Minga.Test.KeyGrammar do
   #
   # {overlay, the scope context that gives it focus}. While an overlay has focus, its keys replace the scope's keys,
   # so the overlay is its own grammar context: one meaning per key holds inside it and underneath it separately.
-  # A focused staged Diff Review rebinds Vim `y` `x` `Y` `X` over copy in agent/normal and adds chords in agent/cua.
-  @overlays [diff_review: [agent_diff_review: true]]
-
-  # {{overlay, vim state}, conventions}. Inside that overlay and vim state only, each chord is exempt from rules 4 and 5
-  # for the commands it names. Rule 6 is checked first, so no overlay admits a forbidden chord.
-  # Diff Review in CUA (#3980, #4185): ⌘↩ keeps and ⌘⌫ undoes a hunk, the pair Cursor and VS Code use for agent edits;
-  # ⇧ widens either to every hunk. The ⌃ forms exist because a terminal cannot send ⌘. ⌥↓ ⌥↑ step through hunks.
-  @overlay_conventions %{
-    {:diff_review, :cua} => [
-      {{@enter, @cmd}, [:agent_accept_hunk], "⌘↩ keeps the hunk (Cursor, VS Code)"},
-      {{@enter, @ctrl}, [:agent_accept_hunk], "⌃↩ keeps the hunk where a terminal cannot send ⌘"},
-      {{@backspace, @cmd}, [:agent_reject_hunk], "⌘⌫ undoes the hunk (Cursor, VS Code)"},
-      {{@backspace, @ctrl}, [:agent_reject_hunk],
-       "⌃⌫ undoes the hunk where a terminal cannot send ⌘"},
-      {{@enter, @cmd ||| @shift}, [:agent_accept_all_hunks], "⇧⌘↩ keeps every hunk"},
-      {{@enter, @ctrl ||| @shift}, [:agent_accept_all_hunks], "⌃⇧↩ keeps every hunk"},
-      {{@backspace, @cmd ||| @shift}, [:agent_reject_all_hunks], "⇧⌘⌫ undoes every hunk"},
-      {{@backspace, @ctrl ||| @shift}, [:agent_reject_all_hunks], "⌃⇧⌫ undoes every hunk"},
-      {{@ns_arrow_down, @alt}, [:agent_next_code_block], "⌥↓ moves to the next hunk"},
-      {{@kitty_arrow_down, @alt}, [:agent_next_code_block], "⌥↓ moves to the next hunk"},
-      {{@ns_arrow_up, @alt}, [:agent_prev_code_block], "⌥↑ moves to the previous hunk"},
-      {{@kitty_arrow_up, @alt}, [:agent_prev_code_block], "⌥↑ moves to the previous hunk"}
-    ]
-  }
+  @overlays []
 
   # ── Rule 4: established modifier conventions ───────────────────────────────
   #
@@ -217,10 +189,6 @@ defmodule Minga.Test.KeyGrammar do
   @doc "The rule 4 allow-list: `{key, contexts, allowed commands or :any, why}`."
   @spec modifier_conventions() :: [{key(), [context()], [term()] | :any, String.t()}]
   def modifier_conventions, do: @modifier_conventions
-
-  @doc "The overlay allow-lists, keyed by `{overlay, vim state}`."
-  @spec overlay_conventions() :: %{{overlay(), atom()} => [convention()]}
-  def overlay_conventions, do: @overlay_conventions
 
   @doc "The grammar context of a scope and vim state, or nil when it is unclassified."
   @spec context_for(scope(), atom()) :: context() | nil
@@ -615,12 +583,12 @@ defmodule Minga.Test.KeyGrammar do
     end
   end
 
-  # The CUA profile applies in a CUA vim state outside live prompts; an overlay adds its own list for its vim state.
+  # The CUA profile applies in a CUA vim state outside live prompts.
   @spec profile_conventions(context(), atom(), overlay()) :: [convention()]
-  defp profile_conventions(context, state, overlay) do
-    cua = if state == :cua and context in @cua_contexts, do: @cua_conventions, else: []
-    cua ++ Map.get(@overlay_conventions, {overlay, state}, [])
-  end
+  defp profile_conventions(context, :cua, :none) when context in @cua_contexts,
+    do: @cua_conventions
+
+  defp profile_conventions(_context, _state, _overlay), do: []
 
   @spec in_overlay(String.t(), overlay()) :: String.t()
   defp in_overlay(reason, :none), do: reason

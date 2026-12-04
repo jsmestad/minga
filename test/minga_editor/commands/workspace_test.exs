@@ -4,8 +4,6 @@ defmodule MingaEditor.Commands.WorkspaceTest do
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Command
   alias Minga.Project.FileRef
-  alias Minga.Test.StubServer
-  alias MingaAgent.ProjectView
   alias MingaEditor.Commands.Workspace
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
@@ -28,16 +26,15 @@ defmodule MingaEditor.Commands.WorkspaceTest do
 
   @moduletag :tmp_dir
 
-  # Builds an EditorState with a manual workspace file tab and two agent workspaces.
-  # The manual tab is id 1 / workspace 0; agent tabs are ids 2 and 3 / workspaces 1 and 2.
+  # A manual file and files in two named workspaces.
   defp make_state(project_root \\ nil) do
     {:ok, buf} = start_supervised({BufferProcess, content: "hello"})
 
     window = Window.new(1, buf, 24, 80)
 
     file_tab = Tab.new_file(1, "file.ex")
-    agent_tab_1 = %{Tab.new_agent(2, "Agent 1") | group_id: 1}
-    agent_tab_2 = %{Tab.new_agent(3, "Agent 2") | group_id: 2}
+    agent_tab_1 = Tab.new_file(2, "first.ex") |> Tab.set_group(1)
+    agent_tab_2 = Tab.new_file(3, "second.ex") |> Tab.set_group(2)
 
     tb = %{
       TabBar.new(file_tab, project_root)
@@ -85,50 +82,14 @@ defmodule MingaEditor.Commands.WorkspaceTest do
       buffers: %Buffers{active: nil, list: [], active_index: 0},
       windows: %Windows{
         tree: WindowTree.new(1),
-        map: %{1 => Window.new_agent_chat(1, 24, 80)},
+        map: %{
+          1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+        },
         active: 1,
         next_id: 2
       },
       editing: VimState.transition(VimState.new(), mode)
     }
-  end
-
-  defp put_active_workspace_project_view(state, project_view) do
-    tb = state.shell_runtime.state.tab_bar
-    workspace_id = TabBar.active_workspace_id(tb)
-
-    then(state, fn root ->
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(root.shell_runtime),
-          TabBar.set_workspace_project_view(tb, workspace_id, project_view)
-        )
-
-      %{
-        root
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-      }
-    end)
-  end
-
-  defp put_active_workspace_session(state, session_pid) do
-    tb = state.shell_runtime.state.tab_bar
-    workspace_id = TabBar.active_workspace_id(tb)
-
-    then(state, fn root ->
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(root.shell_runtime),
-          TabBar.set_workspace_session(tb, workspace_id, session_pid)
-        )
-
-      %{
-        root
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-      }
-    end)
   end
 
   defp make_workspace_switch_state do
@@ -161,7 +122,9 @@ defmodule MingaEditor.Commands.WorkspaceTest do
     {tb, agent_workspace} = TabBar.add_workspace(TabBar.new(manual_tab), "Agent")
 
     agent_tab =
-      Tab.new_agent(2, "Agent") |> Tab.set_group(agent_workspace.id) |> Tab.set_context(agent_ctx)
+      Tab.new_file(2, "task.ex")
+      |> Tab.set_group(agent_workspace.id)
+      |> Tab.set_context(agent_ctx)
 
     tb = %{tb | tabs: [manual_tab, agent_tab], active_id: 1, next_id: 3}
 
@@ -286,67 +249,6 @@ defmodule MingaEditor.Commands.WorkspaceTest do
     test "leaving the manual workspace alone is a no-op" do
       state = make_state()
       assert Workspace.workspace_close(state) == state
-    end
-
-    test "workspace_close keeps the workspace open while the agent session is alive", %{
-      tmp_dir: dir
-    } do
-      session_pid = start_supervised!({StubServer, []})
-      File.mkdir_p!(Path.join(dir, "lib"))
-      {:ok, project_view} = ProjectView.direct(dir)
-      view_ref = Process.monitor(project_view.ref)
-
-      state =
-        make_state()
-        |> Workspace.workspace_next()
-        |> put_active_workspace_project_view(project_view)
-        |> put_active_workspace_session(session_pid)
-
-      result = Workspace.workspace_close(state)
-      workspace = TabBar.get_workspace(result.shell_runtime.state.tab_bar, 1)
-
-      assert workspace != nil
-
-      assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(result) ==
-               "Stop the agent session before closing this workspace"
-
-      assert result.shell_runtime.state.tab_bar == state.shell_runtime.state.tab_bar
-      assert :ok = ProjectView.write_file(project_view, "lib/a.ex", "still alive\n")
-      assert {:ok, "still alive\n"} = ProjectView.read_file(project_view, "lib/a.ex")
-      refute_receive {:DOWN, ^view_ref, :process, _, _}
-    end
-
-    test "workspace_close releases its live view without changing its written file", %{
-      tmp_dir: dir
-    } do
-      {:ok, project_view} = ProjectView.direct(dir)
-      view_ref = Process.monitor(project_view.ref)
-      path = Path.join(dir, "edited.txt")
-      File.write!(path, "before")
-      {:ok, source} = ProjectView.resolve_source(project_view, "edited.txt")
-
-      revision =
-        Minga.Buffer.FileMutation.revision("before", nil, {:project_view, source.source_id})
-
-      assert {:ok, _receipt} =
-               ProjectView.conditional_mutate(
-                 project_view,
-                 "edited.txt",
-                 revision,
-                 {:replace, "after"}
-               )
-
-      state =
-        make_state()
-        |> Workspace.workspace_next()
-        |> put_active_workspace_project_view(project_view)
-
-      result = Workspace.workspace_close(state)
-
-      assert TabBar.get_workspace(result.shell_runtime.state.tab_bar, 1) == nil
-      assert TabBar.active_workspace_id(result.shell_runtime.state.tab_bar) == 0
-      assert_receive {:DOWN, ^view_ref, :process, _, _}
-      assert File.read!(path) == "after"
     end
   end
 

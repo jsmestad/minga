@@ -20,11 +20,10 @@ defmodule MingaEditor.UI.Picker.AgentModelSource do
   alias MingaAgent.Session.ConnectionTarget
   alias MingaAgent.UsageLimit
   alias MingaEditor.Agent.ConnectionAction
-  alias MingaEditor.Agent.UIState
   alias MingaEditor.PickerUI
   alias MingaAgent.InferenceRoute.PlanWindow
   alias MingaAgent.InferenceRoute.Status, as: InferenceRouteStatus
-  alias MingaEditor.Shell.Traditional.Workflow
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.AgentConnectionSource
   alias MingaEditor.UI.Picker.Candidate
@@ -43,26 +42,21 @@ defmodule MingaEditor.UI.Picker.AgentModelSource do
   @doc "Opens the shared chooser with immutable origin metadata."
   @spec open(EditorState.t()) :: EditorState.t()
   def open(state) do
-    case ConnectionAction.origin(state) do
-      {:ok, workspace_id, connection} ->
-        PickerUI.open(state, __MODULE__, %{
-          workspace_id: workspace_id,
-          target: connection.target,
-          connection: connection,
-          connection_prompt: state.workspace.agent_ui.connection_prompt,
-          catalog: :discover,
-          route_status: :current
-        })
-
-      {:error, :connection_unavailable} ->
-        ui =
-          UIState.push_toast(
-            state.workspace.agent_ui,
-            "Connection details are unavailable. Reopen the agent workspace.",
-            :error
-          )
-
-        Workflow.install_agent_ui(state, ui)
+    with {:ok, _id, connection} <- ConnectionAction.origin(state),
+         {:ok, ui} <- ConnectionAction.owner(state, connection.target) do
+      PickerUI.open(state, __MODULE__, %{
+        target: connection.target,
+        connection: connection,
+        connection_prompt: ui.connection_prompt,
+        catalog: :discover,
+        route_status: :current
+      })
+    else
+      _unavailable ->
+        NoticeWorkflow.publish(
+          state,
+          "Connection details are unavailable. Reopen the conversation."
+        )
     end
   end
 
@@ -211,7 +205,7 @@ defmodule MingaEditor.UI.Picker.AgentModelSource do
   def selection_disposition(%Item{meta: %{intent: {:connections, connected}}}, origin) do
     context =
       origin
-      |> Map.take([:workspace_id, :target, :connection, :connection_prompt])
+      |> Map.take([:target, :connection, :connection_prompt])
       |> Map.put(:connected, connected)
 
     {:stay_open, {:nested, AgentConnectionSource, context}}
@@ -222,10 +216,10 @@ defmodule MingaEditor.UI.Picker.AgentModelSource do
   @impl true
   @spec on_select(Item.t(), EditorState.t()) :: EditorState.t()
   def on_select(
-        %Item{meta: %{workspace_id: id, target: target, intent: {:model, _selection} = intent}},
+        %Item{meta: %{target: target, intent: {:model, _selection} = intent}},
         state
       ),
-      do: ConnectionAction.schedule(state, id, target, intent)
+      do: ConnectionAction.schedule(state, target, intent)
 
   def on_select(%Item{} = item, state), do: AgentConnectionSource.on_select(item, state)
 
@@ -335,7 +329,7 @@ defmodule MingaEditor.UI.Picker.AgentModelSource do
 
   @spec with_origin(Item.t(), map(), term()) :: Item.t()
   defp with_origin(item, origin, intent) do
-    %{item | meta: %{workspace_id: origin.workspace_id, target: origin.target, intent: intent}}
+    %{item | meta: %{target: origin.target, intent: intent}}
   end
 
   @spec connection_label(ConnectionSnapshot.t()) :: String.t()

@@ -13,7 +13,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.Shell.Traditional.GitToast
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.FontRegistry
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
@@ -68,9 +67,10 @@ defmodule MingaEditor.Frontend.Emit.Context do
       windows: input.windows,
       layout: MingaEditor.Layout.get(input),
       font_registry: input.font_registry,
-      title: compute_title(input, frame.shell, shell_state),
+      title: compute_title(input, frame.shell),
       completion: MingaEditor.Shell.Traditional.ModalWorkflow.completion(input),
-      tab_bar: tab_bar(shell_state),
+      tab_bar:
+        if(match?(%TraditionalState{}, shell_state), do: TraditionalState.tab_bar(shell_state)),
       git_toast: git_toast(shell_state),
       frame_seq: input.frame_seq,
       prompt: input.prompt,
@@ -91,11 +91,11 @@ defmodule MingaEditor.Frontend.Emit.Context do
   def from_editor_state(%State{} = state), do: state |> Input.from_editor_state() |> from_input()
   def from_editor_state(%Input{} = input), do: from_input(input)
 
-  @spec compute_title(Input.t(), module(), term()) :: String.t()
-  defp compute_title(input, shell, shell_state) do
+  @spec compute_title(Input.t(), module()) :: String.t()
+  defp compute_title(input, shell) do
     case shell.gui_payload(input) do
       nil ->
-        compute_standard_title(input, shell_state)
+        compute_standard_title(input)
 
       other ->
         Minga.Log.warning(
@@ -103,26 +103,24 @@ defmodule MingaEditor.Frontend.Emit.Context do
           "Unsupported GUI shell payload #{inspect(other)}; using standard title"
         )
 
-        compute_standard_title(input, shell_state)
+        compute_standard_title(input)
     end
   end
 
-  @spec compute_standard_title(Input.t(), term()) :: String.t()
-  defp compute_standard_title(%Input{} = input, shell_state) do
+  @spec compute_standard_title(Input.t()) :: String.t()
+  defp compute_standard_title(%Input{} = input) do
     if MingaEditor.Frontend.gui?(input.intent.frame.capabilities) do
       MingaEditor.Title.format_gui(input)
     else
       format = Minga.Config.get(:title_format) |> to_string()
       title = MingaEditor.Title.format(input, format)
-      tb = tab_bar(shell_state)
 
-      if tb && TabBar.any_attention?(tb), do: "[!] " <> title, else: title
+      case input.intent.frame.status_bar_data do
+        %{common: %{needs_you_count: count}} when count > 0 -> "[!] " <> title
+        _quiet -> title
+      end
     end
   end
-
-  @spec tab_bar(term()) :: TabBar.t() | nil
-  defp tab_bar(%TraditionalState{} = shell_state), do: TraditionalState.tab_bar(shell_state)
-  defp tab_bar(_shell_state), do: nil
 
   @spec git_toast(term()) :: GitToast.t() | nil
   defp git_toast(%TraditionalState{git_toast: git_toast}), do: git_toast

@@ -11,7 +11,7 @@ defmodule MingaEditor.Agent.RetainedOutputTarget do
   alias MingaEditor.State
   alias MingaEditor.UI.Picker.AgentRetainedOutputSource
 
-  @type scope :: {non_neg_integer(), reference(), reference()}
+  @type scope :: {String.t(), reference(), reference()}
   @type offer :: <<_::128>>
 
   @enforce_keys [:offer, :message_id]
@@ -24,12 +24,12 @@ defmodule MingaEditor.Agent.RetainedOutputTarget do
 
   @doc "Projects a stable action offer only for a completed tool occurrence with retained bytes."
   @spec offer(scope() | nil, pos_integer(), ToolCall.t()) :: offer() | nil
-  def offer({workspace, epoch, generation}, id, %ToolCall{
+  def offer({conversation, epoch, generation}, id, %ToolCall{
         status: status,
         output: %Output{reference: %Reference{token: token, sha256: digest}}
       })
       when status != :running do
-    scope = :erlang.term_to_binary({workspace, epoch, generation, id})
+    scope = :erlang.term_to_binary({conversation, epoch, generation, id})
     :sha256 |> :crypto.hash([scope, token, digest]) |> binary_part(0, 16)
   end
 
@@ -38,15 +38,14 @@ defmodule MingaEditor.Agent.RetainedOutputTarget do
   @doc "Opens only an unchanged, explicitly offered result in the originating conversation."
   @spec open(State.t(), t()) :: State.t()
   def open(state, %__MODULE__{offer: offer, message_id: id}) do
-    projection = state.workspace.agent_ui.panel.transcript
-
-    with {:ok, workspace_id, %{target: %ConnectionTarget{} = target}} <-
+    with {:ok, conversation, %{target: %ConnectionTarget{} = target}} <-
            ConnectionAction.origin(state),
+         {:ok, %{panel: %{transcript: projection}}} <- ConnectionAction.owner(state, target),
          {^id,
           {:tool_call, %ToolCall{output: %Output{reference: %Reference{} = reference}} = tool}} <-
            TranscriptProjection.visible_pair(projection, id),
-         ^offer <- offer({workspace_id, target.epoch, projection.generation}, id, tool) do
-      AgentRetainedOutputSource.open(state, workspace_id, target, id, reference)
+         ^offer <- offer({conversation, target.epoch, projection.generation}, id, tool) do
+      AgentRetainedOutputSource.open(state, conversation, target, id, reference)
     else
       _stale ->
         NoticeWorkflow.publish(

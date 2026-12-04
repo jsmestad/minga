@@ -1925,6 +1925,9 @@ defmodule Minga.Test.HeadlessPort do
     end
   end
 
+  defp decode_agent_chat_section(0x12, <<size::16, title::binary-size(size)>>, result),
+    do: Map.put(result, :title, title)
+
   defp decode_agent_chat_section(_section_id, _payload, result), do: result
 
   @spec decode_file_tree(binary()) :: map()

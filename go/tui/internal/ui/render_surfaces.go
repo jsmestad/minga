@@ -83,6 +83,7 @@ func panelSeparatorLine(theme palette, width int, bg color.Color) string {
 // The BEAM registry supplies the geometry and z for footer bands and cursor-anchored popups.
 // There is no transitional fallback table any more; ordering and positioning are placement data end to end (see overlayCandidates / overlayLayer).
 const (
+	surfaceIDConversation     uint16 = 4
 	surfaceIDOutputDrawer     uint16 = 12
 	surfaceIDCompletionMenu   uint16 = 16
 	surfaceIDHoverPopup       uint16 = 17

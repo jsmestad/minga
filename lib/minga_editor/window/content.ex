@@ -8,18 +8,16 @@ defmodule MingaEditor.Window.Content do
 
   ## Why a tagged tuple instead of a protocol?
 
-  Window content references are stored in the window tree, serialized for
-  tab save/restore, and pattern-matched in the render pipeline. A simple
-  tagged tuple (`{:buffer, pid}`, `{:agent, session_ref}`) is easier to
-  serialize, pattern-match, and debug than a protocol struct. This module handles only identity/reference polymorphism.
+  The reference identifies the owner independently of the pane. In a
+  conversation pane it is the durable SessionManager ID, not a process or
+  a copy of the transcript. Saved layouts retain that identity.
 
   ## Content types
 
   | Tag | Reference | Editable? |
   |-----|-----------|-----------|
   | `:buffer` | `pid()` (Buffer.Process) | Yes |
-  | `:agent_chat` | `:semantic` | No |
-  | `:agent_review` | `:semantic` | No |
+  | `:agent_chat` | Session ID | No |
   | `:subagent_peek` | Parent window and exact child invocation | No |
   | `:empty` | `:semantic` | No |
 
@@ -35,8 +33,7 @@ defmodule MingaEditor.Window.Content do
   """
   @type t ::
           {:buffer, pid()}
-          | {:agent_chat, :semantic}
-          | {:agent_review, :semantic}
+          | {:agent_chat, String.t()}
           | {:subagent_peek, peek_ref()}
           | {:empty, :semantic}
 
@@ -44,13 +41,8 @@ defmodule MingaEditor.Window.Content do
   @spec buffer(pid()) :: t()
   def buffer(pid) when is_pid(pid), do: {:buffer, pid}
 
-  @doc "Creates a semantic agent chat content reference."
-  @spec agent_chat() :: t()
-  def agent_chat, do: {:agent_chat, :semantic}
-
-  @doc "Creates a read-only semantic projection of the selected agent review."
-  @spec agent_review() :: t()
-  def agent_review, do: {:agent_review, :semantic}
+  @spec agent_chat(String.t()) :: t()
+  def agent_chat(id) when is_binary(id), do: {:agent_chat, id}
 
   @doc "References one child in a peek beside its originating conversation window."
   @spec subagent_peek(peek_ref()) :: t()
@@ -84,18 +76,8 @@ defmodule MingaEditor.Window.Content do
 
   @doc "Returns true if this content reference is an agent chat."
   @spec agent_chat?(t()) :: boolean()
-  def agent_chat?({:agent_chat, :semantic}), do: true
+  def agent_chat?({:agent_chat, _id}), do: true
   def agent_chat?(_other), do: false
-
-  @doc "Returns true if this content reference displays the selected agent review."
-  @spec agent_review?(t()) :: boolean()
-  def agent_review?({:agent_review, :semantic}), do: true
-  def agent_review?(_other), do: false
-
-  @doc "Returns true when the pane hosts the shared Agent workspace presentation."
-  @spec agent_body?(t()) :: boolean()
-  def agent_body?({kind, :semantic}) when kind in [:agent_chat, :agent_review], do: true
-  def agent_body?(_other), do: false
 
   @doc "Returns true if this content reference is the empty-state launchpad."
   @spec empty?(t()) :: boolean()

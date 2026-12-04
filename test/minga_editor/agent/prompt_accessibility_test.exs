@@ -134,7 +134,11 @@ defmodule MingaEditor.Agent.PromptAccessibilityTest do
     state = TestHelpers.base_state(content: "ordinary editor buffer")
     editor = state.workspace.buffers.active
     ui = prompt("draft")
-    windows = Windows.set_map(state.workspace.windows, %{1 => Window.new_agent_chat(1, 24, 80)})
+
+    windows =
+      Windows.set_map(state.workspace.windows, %{
+        1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      })
 
     workspace =
       state.workspace

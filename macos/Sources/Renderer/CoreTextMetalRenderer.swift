@@ -540,7 +540,6 @@ final class CoreTextMetalRenderer {
                 foldMotion: FoldMotionFrame? = nil,
                 foldCapsuleHoverPoint: CGPoint? = nil,
                 promptPlacement: AgentPromptPlacement? = nil,
-                agentPromptVisible: Bool = false,
                 presentationInputSeq: UInt32 = 0,
                 latencyRecorder: LatencyRecorder? = nil,
                 connectionID: UInt64 = 0,
@@ -568,10 +567,11 @@ final class CoreTextMetalRenderer {
         let frameState = snapshot.frameState
         let metadata = snapshot.metadata
         let themeColors = snapshot.themeColors
-        let renderingPrompt = agentPromptVisible || promptPlacement != nil
-        // Until app composition supplies an aperture there is no prompt allocation to draw.
-        let surfaces = renderingPrompt
-            ? snapshot.surfaces.filter { promptPlacement != nil && $0.windowId == 65534 }
+        // Keep every ordinary pane in the draw. The prompt has no native
+        // pixels until the conversation mounts its aperture.
+        let prompt = promptPlacement == nil ? nil : snapshot.surfaces.first { $0.windowId == 65534 }
+        let surfaces = promptPlacement == nil && snapshot.surfaces.contains(where: { $0.windowId == 65534 })
+            ? snapshot.surfaces.filter { $0.windowId != 65534 }
             : snapshot.surfaces
         let presentationFrame = GUICommittedFrame(connectionID: connectionID, generation: snapshot.generation, frameSeq: snapshot.frameSeq)
         let presentedSnapshot = snapshot
@@ -612,24 +612,20 @@ final class CoreTextMetalRenderer {
         // Gutter spacing is also needed to derive the exact clipped command
         // viewport. Prepare each resident window once, then reuse that result
         // for metrics, atlas demand, gutters, and CoreText rendering.
-        let hasGutterChrome = (!renderingPrompt && metadata.gutterCol > 0) || surfaces.contains { surface in
+        let hasGutterChrome = metadata.gutterCol > 0 || surfaces.contains { surface in
             let gutter = surface.renderGutter
             return gutter.lineNumberWidth > 0 || gutter.signColWidth > 0 || !gutter.entries.isEmpty
         }
         let promptTransform = promptPlacement.flatMap { placement in
-            surfaces.first.map {
+            prompt.map {
                 AgentPromptPresentationTransform(
                     placement: placement, surface: $0,
                     cellWidth: CGFloat(cellW), rowPitch: CGFloat(displayCellH)
                 )
             }
         }
-        // Geometry is still in committed source coordinates here. Clip against
-        // the inverse aperture, not the physical drawable, until the shared GPU
-        // translation below. Resource sizing and shader NDC retain drawable pixels.
-        let sourceClipExtentPx = promptTransform.map {
-            CGSize(width: $0.sourceClip.maxX * CGFloat(scale), height: $0.sourceClip.maxY * CGFloat(scale))
-        } ?? viewportSize
+        let sourceClipExtentPx = viewportSize
+        let activeSurface = prompt?.content.cursorVisible == true ? prompt : snapshot.activeSurface
         let gutterLeftMarginPt: Float = hasGutterChrome ? round(Float(Self.gutterLeftMarginPt) * scale) / scale : 0
         let gutterLeftMarginPx = gutterLeftMarginPt * scale
         let gutterPaddingPt: Float = hasGutterChrome ? round(Float(Self.gutterRightGapPt) * scale) / scale : 0
@@ -710,7 +706,7 @@ final class CoreTextMetalRenderer {
         factories.observeCandidateObjects(3)
         // A fold in motion may also draw the closed header row its committed content no longer holds.
         let neededSlots = CoreTextMetalRenderer.atlasSlotDemand(
-            frameState: frameState, showsFileLabels: !renderingPrompt, preparedSurfaces: preparedSurfaces
+            frameState: frameState, showsFileLabels: true, preparedSurfaces: preparedSurfaces
         ) + (foldMotion == nil ? 0 : 1)
         let atlasPixelWidth = Int(ceil(CGFloat(frameState.cols) * CGFloat(cellW) * CGFloat(scale)))
         switch candidateAtlas.ensureCapacity(maxSlots: neededSlots, width: atlasPixelWidth,
@@ -763,7 +759,7 @@ final class CoreTextMetalRenderer {
 
         var resolvedCursor = CoreTextMetalRenderer.resolveCursor(
             preparedSurfaces: preparedSurfaces,
-            activeWindowId: renderingPrompt ? surfaces.first?.windowId : snapshot.activeSurface?.windowId,
+            activeWindowId: activeSurface?.windowId,
             cellW: cellW,
             displayCellH: displayCellH,
             scale: scale,
@@ -781,7 +777,6 @@ final class CoreTextMetalRenderer {
             if let gapBelow = shift.gapBelowRowPx { cursorFoldClipBottomPx = cursor.y + gapBelow }
         }
         var textPanes: [PresentedTextLayout.Pane] = []
-        let activeSurface = renderingPrompt ? surfaces.first : snapshot.activeSurface
 
         // Build background quads and line texture instances.
         var bgQuads: [QuadGPU] = []
@@ -804,6 +799,33 @@ final class CoreTextMetalRenderer {
         if let wcr = windowContentRenderer {
             for preparedSurface in preparedSurfaces {
                 let surface = preparedSurface.surface
+                let transform = surface.windowId == 65534 ? promptTransform : nil
+                let renderingPrompt = transform != nil
+                let sourceClipExtentPx = transform.map {
+                    CGSize(width: $0.sourceClip.maxX * CGFloat(scale), height: $0.sourceClip.maxY * CGFloat(scale))
+                } ?? viewportSize
+                let gutterLeftMarginPx = renderingPrompt ? 0 : gutterLeftMarginPx
+                let gutterPaddingPx = renderingPrompt ? 0 : gutterPaddingPx
+                let bgStart = bgQuads.count
+                let lineStart = lineInstances.count
+                let overlayStart = semanticOverlayQuads.count
+                let marksStart = textMarkQuads.count
+                defer {
+                    if let transform {
+                        for index in bgStart..<bgQuads.count {
+                            Self.placePromptQuad(&bgQuads[index], transform: transform, scale: scale)
+                        }
+                        for index in lineStart..<lineInstances.count {
+                            Self.placePromptLine(&lineInstances[index], transform: transform, scale: scale)
+                        }
+                        for index in overlayStart..<semanticOverlayQuads.count {
+                            Self.placePromptQuad(&semanticOverlayQuads[index], transform: transform, scale: scale)
+                        }
+                        for index in marksStart..<textMarkQuads.count {
+                            Self.placePromptQuad(&textMarkQuads[index], transform: transform, scale: scale)
+                        }
+                    }
+                }
                 let content = surface.content
                 // A panning pane retains the caret position even when its committed slice hides it.
                 let panningCaret = surface.windowId == activeSurface?.windowId && surface.residentSemantics == nil
@@ -1567,9 +1589,7 @@ final class CoreTextMetalRenderer {
         renderDesc.colorAttachments[0].texture = candidateRenderTarget
         renderDesc.colorAttachments[0].loadAction = .clear
         renderDesc.colorAttachments[0].storeAction = .store
-        renderDesc.colorAttachments[0].clearColor = renderingPrompt
-            ? MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            : clearColor
+        renderDesc.colorAttachments[0].clearColor = clearColor
 
         guard let cmdBuf = factories.makeCommandBuffer(commandQueue) else {
             recordNativeFailure(NativePresentationFailure(
@@ -1591,24 +1611,10 @@ final class CoreTextMetalRenderer {
         var candidateQuadWriteOffset = 0
         let candidateQuadBuffer = candidateQuadBuffers.first
 
-        // Scroll prediction is baked into pane content. The one app-layer prompt
-        // translation applies uniformly to every pass, with one aperture scissor.
         var uniforms = CTUniformsGPU(
             viewportSize: SIMD2<Float>(Float(viewportSize.width), Float(viewportSize.height)),
-            scrollOffset: SIMD2<Float>(
-                -Float(promptTransform?.offset.x ?? 0) * scale,
-                -Float(promptTransform?.offset.y ?? 0) * scale
-            )
+            scrollOffset: .zero
         )
-        if let clip = promptTransform?.clip.intersection(
-            CGRect(x: 0, y: 0, width: viewportSize.width / CGFloat(scale), height: viewportSize.height / CGFloat(scale))
-        ), !clip.isNull, !clip.isEmpty {
-            encoder.setScissorRect(MTLScissorRect(
-                x: Int(ceil(clip.minX * CGFloat(scale))), y: Int(ceil(clip.minY * CGFloat(scale))),
-                width: max(1, Int(floor(clip.maxX * CGFloat(scale))) - Int(ceil(clip.minX * CGFloat(scale)))),
-                height: max(1, Int(floor(clip.maxY * CGFloat(scale))) - Int(ceil(clip.minY * CGFloat(scale))))
-            ))
-        }
 
         // Default fragment params: no corner radius (sharp rectangles).
         // The cursor draw call overrides this with a nonzero radius.
@@ -1748,6 +1754,7 @@ final class CoreTextMetalRenderer {
             resolvedCursor = RenderCursor(x: Float(point.x) * scale, y: Float(point.y) * scale, shape: surface.content.cursorShape, windowId: surface.windowId)
         }
         let cursorSurface = resolvedCursor?.windowId.flatMap { id in surfaces.first { $0.windowId == id } }
+        let caretTransform = cursorSurface?.windowId == 65534 ? promptTransform : nil
         rebaseCursorAnimation(scrollX: Float(cursorSurface?.content.scrollLeft ?? 0) * cellW * scale, windowId: resolvedCursor?.windowId)
         let presentedCellSize = CGSize(width: CGFloat(cellW), height: CGFloat(displayCellH))
         let presentedCaret = resolvedCursor.flatMap { cursor -> CGRect? in
@@ -1758,13 +1765,12 @@ final class CoreTextMetalRenderer {
             let rect = CGRect(x: CGFloat((cursor.x - offset.x) / scale), y: CGFloat((cursor.y - offset.y) / scale),
                               width: presentedCellSize.width, height: presentedCellSize.height)
             let drawableBounds = CGRect(origin: .zero, size: CGSize(width: viewportSize.width / CGFloat(scale), height: viewportSize.height / CGFloat(scale)))
-            let visible = (promptTransform?.rect(rect) ?? rect).intersection(drawableBounds)
+            let visible = (caretTransform?.rect(rect) ?? rect).intersection(drawableBounds)
             return visible.isNull || visible.isEmpty ? nil : visible
         }
         let candidateGeometry = PresentedEditorGeometry(
-            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks,
-            foldSummaries: renderingPrompt ? [] : foldSummaries,
-            foldCapsules: renderingPrompt ? [] : foldCapsuleRects
+            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: ribbonMarks,
+            foldSummaries: foldSummaries, foldCapsules: foldCapsuleRects
         )
         let renderCursor = presentedCursor(
             for: resolvedCursor, ridesFoldMotion: foldMotion.map { $0.windowId == resolvedCursor?.windowId } ?? false,
@@ -1821,6 +1827,9 @@ final class CoreTextMetalRenderer {
             cursorQuad.alpha = 1.0
 
             if shouldDrawCursor {
+                if let caretTransform {
+                    Self.placePromptQuad(&cursorQuad, transform: caretTransform, scale: scale)
+                }
                 var cursorBgParams = BgParamsGPU(cornerRadius: 0.0)
                 encoder.setRenderPipelineState(bgPipeline)
                 encoder.setVertexBytes(&cursorQuad, length: MemoryLayout<QuadGPU>.stride, index: 0)
@@ -1869,7 +1878,7 @@ final class CoreTextMetalRenderer {
         }
 
         // Pass 5.5: Split separators are geometry only.
-        if !renderingPrompt, metadata.splitBorderColor != 0 {
+        if metadata.splitBorderColor != 0 {
             let sepColor = colorFromU24(metadata.splitBorderColor, default: SIMD3<Float>(0.3, 0.3, 0.3))
 
             // Vertical separators: 1px-wide lines spanning startRow..endRow
@@ -1911,7 +1920,7 @@ final class CoreTextMetalRenderer {
         }
 
         // The label belongs to the pane, not the divider or the scrolled document.
-        if !renderingPrompt {
+        do {
             let primary = themeColors?.roleColorRGB(.text) ?? candidateWindowRenderer.defaultFgRGB
             let secondary = themeColors?.roleColorRGB(.textMuted) ?? primary
             for surface in surfaces {
@@ -2022,6 +2031,9 @@ final class CoreTextMetalRenderer {
             }
 
             if shouldDrawCursor {
+                if let caretTransform {
+                    Self.placePromptQuad(&cursorQuad, transform: caretTransform, scale: scale)
+                }
                 encoder.setRenderPipelineState(bgPipeline)
                 encoder.setVertexBytes(&cursorQuad, length: MemoryLayout<QuadGPU>.stride, index: 0)
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
@@ -2038,7 +2050,8 @@ final class CoreTextMetalRenderer {
                 offset: CGPoint(x: CGFloat(scrollOffset.x), y: CGFloat(scrollOffset.y))
             )
         }
-        let scrollMetrics = (renderingPrompt ? nil : activeSurface).flatMap {
+        let scrollSurface = activeSurface?.windowId == 65534 ? nil : activeSurface
+        let scrollMetrics = scrollSurface.flatMap {
             EditorScrollTrack.metrics(
                 surface: $0, localTransform: localTransform,
                 rowPitch: CGFloat(displayCellH)
@@ -2047,7 +2060,7 @@ final class CoreTextMetalRenderer {
 
         // The diagnostic overview stays on the track while the thumb fades, so the file's problems are always in view.
         var overviewQuads: [QuadGPU] = []
-        if let scrollMetrics, scrollMetrics.canScroll, let surface = renderingPrompt ? nil : activeSurface,
+        if let scrollMetrics, scrollMetrics.canScroll, let surface = scrollSurface,
            let overview = surface.renderGutter.diagnosticOverview {
             let viewHeight = viewportSize.height / CGFloat(scale)
             let content = surface.content
@@ -3982,6 +3995,35 @@ final class CoreTextMetalRenderer {
         let left = max(windowBounds.x, textCol * cellW * scale + gutterLeftMarginPx + gutterPaddingPx)
         let right = windowBounds.x + windowBounds.width
         return (x: left, width: max(right - left, 0))
+    }
+
+    private static func promptBounds(
+        _ position: SIMD2<Float>, size: SIMD2<Float>,
+        transform: AgentPromptPresentationTransform, scale: Float
+    ) -> (position: SIMD2<Float>, size: SIMD2<Float>, cropped: SIMD2<Float>) {
+        let translated = position + SIMD2(Float(transform.offset.x) * scale, Float(transform.offset.y) * scale)
+        let clip = transform.clip
+        let left = SIMD2(Float(clip.minX) * scale, Float(clip.minY) * scale)
+        let right = SIMD2(Float(clip.maxX) * scale, Float(clip.maxY) * scale)
+        let start = SIMD2(max(translated.x, left.x), max(translated.y, left.y))
+        let end = SIMD2(min(translated.x + size.x, right.x), min(translated.y + size.y, right.y))
+        return (start, SIMD2(max(0, end.x - start.x), max(0, end.y - start.y)), start - translated)
+    }
+
+    private static func placePromptQuad(_ quad: inout QuadGPU, transform: AgentPromptPresentationTransform, scale: Float) {
+        let bounds = promptBounds(quad.position, size: quad.size, transform: transform, scale: scale)
+        quad.paintOffset += bounds.cropped
+        quad.position = bounds.position
+        quad.size = bounds.size
+    }
+
+    private static func placePromptLine(_ line: inout LineGPU, transform: AgentPromptPresentationTransform, scale: Float) {
+        let bounds = promptBounds(line.position, size: line.size, transform: transform, scale: scale)
+        guard line.size.x > 0, line.size.y > 0 else { return }
+        line.uvOrigin += line.uvSize * (bounds.cropped / line.size)
+        line.uvSize *= bounds.size / line.size
+        line.position = bounds.position
+        line.size = bounds.size
     }
 
     nonisolated static func clipVerticalQuad(y: Float, height: Float, top: Float, bottom: Float) -> (y: Float, height: Float)? {

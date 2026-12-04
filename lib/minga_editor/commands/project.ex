@@ -8,11 +8,9 @@ defmodule MingaEditor.Commands.Project do
 
   alias MingaEditor.PickerUI
   alias MingaEditor.PromptUI
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
-  alias MingaEditor.TabWorkflow
   alias MingaEditor.UI.Picker.FileSource
   alias Minga.Mode
   alias Minga.Project
@@ -33,8 +31,13 @@ defmodule MingaEditor.Commands.Project do
 
   def execute(state, :project_find_file) do
     context =
-      if Runtime.active_tab_kind(state.shell_runtime) == :agent,
-        do: FileSource.conversation_context(state, TabWorkflow.conversation_target(state))
+      case MingaEditor.State.Conversations.focused_id(state) do
+        id when is_binary(id) ->
+          FileSource.conversation_context(state, id)
+
+        nil ->
+          nil
+      end
 
     PickerUI.open(state, FileSource, context)
   end

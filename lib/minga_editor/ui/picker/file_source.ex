@@ -23,7 +23,6 @@ defmodule MingaEditor.UI.Picker.FileSource do
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
   alias MingaEditor.UI.Picker.Source
-  alias MingaEditor.State.Tab
   alias MingaEditor.UI.Picker.SwitcherNextSteps
 
   @impl true
@@ -128,7 +127,7 @@ defmodule MingaEditor.UI.Picker.FileSource do
            {:ok, {[Item.t()], WorkspaceSnapshot.activation_id()}} | {:error, String.t()}
 
   @doc "Captures the directory activation under which a conversation opened this picker."
-  @spec conversation_context(MingaEditor.State.t(), Tab.Agent.navigation_target() | nil) :: map()
+  @spec conversation_context(MingaEditor.State.t(), String.t()) :: map()
   def conversation_context(state, origin) do
     context = %{conversation_origin: origin}
 

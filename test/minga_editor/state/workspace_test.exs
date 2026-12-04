@@ -2,10 +2,7 @@ defmodule MingaEditor.State.WorkspaceTest do
   use ExUnit.Case, async: true
 
   alias Minga.Project.FileRef
-  alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.Workspace.Manual, as: WorkspaceManual
 
   describe "new_manual/1" do
     test "uses the project root basename as the default label" do
@@ -17,17 +14,15 @@ defmodule MingaEditor.State.WorkspaceTest do
       assert workspace.icon == "folder"
       assert workspace.custom_name == nil
       assert workspace.files == []
-      assert %WorkspaceManual{} = workspace.payload
     end
 
     test "falls back to Files when no project root is recognized" do
       assert Workspace.new_manual(nil).label == "Files"
-      assert %WorkspaceManual{} = Workspace.new_manual(nil).payload
     end
   end
 
-  describe "new_agent/3" do
-    test "creates an agent workspace with correct defaults" do
+  describe "new_agent/2" do
+    test "keeps saved workspace metadata separate from a live conversation" do
       workspace = Workspace.new_agent(1, "Claude")
 
       assert workspace.id == 1
@@ -35,43 +30,14 @@ defmodule MingaEditor.State.WorkspaceTest do
       assert workspace.label == "Claude"
       assert workspace.icon == "cpu"
 
-      assert %WorkspaceAgent{
-               agent_status: :idle,
-               session: nil,
-               agent_ui: %UIState{},
-               project_view: nil,
-               pending_catchup_events: []
-             } = workspace.payload
-    end
-
-    test "stores session pid" do
-      workspace = Workspace.new_agent(2, "Agent 2", self())
-      assert workspace.payload.session == self()
+      assert workspace.files == []
+      assert workspace.legacy_remote == nil
     end
 
     test "colors cycle through 6-color palette" do
       colors = for id <- 1..7, do: Workspace.new_agent(id, "A#{id}").color
       assert Enum.count(Enum.uniq(Enum.take(colors, 6))) == 6
       assert Enum.at(colors, 6) == Enum.at(colors, 0)
-    end
-  end
-
-  describe "set_agent_status/2" do
-    test "updates status" do
-      workspace = Workspace.new_agent(1, "x") |> Workspace.set_agent_status(:thinking)
-      assert workspace.payload.agent_status == :thinking
-    end
-
-    test "does not put agent lifecycle state on manual payloads" do
-      workspace = Workspace.new_manual(nil)
-
-      assert Workspace.set_agent_status(workspace, :thinking) == workspace
-      assert Workspace.set_session(workspace, self()) == workspace
-      assert Workspace.set_agent_ui(workspace, UIState.new()) == workspace
-      assert Workspace.set_project_view(workspace, :project_view) == workspace
-      assert Workspace.put_remote_session(workspace, "home", "session-1") == workspace
-      assert Workspace.set_pending_catchup_events(workspace, [:event]) == workspace
-      assert %WorkspaceManual{} = workspace.payload
     end
   end
 

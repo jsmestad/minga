@@ -20,34 +20,24 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   alias MingaEditor.Agent.SessionEventWorkflow
   alias MingaEditor.Agent.SubagentPeekSession
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.AgentLifecycle
-  alias MingaEditor.Commands
   alias MingaEditor.FileWatcherHelpers
   alias MingaEditor.Frontend.Protocol
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.Notifications
   alias MingaEditor.Handlers.ToolHandler
   alias MingaEditor.MessageLog
-  alias MingaEditor.Remote.EventReplay
   alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Renderer
   alias MingaEditor.SemanticTokenSync
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Remote
-  alias MingaEditor.State.Workspace.RemoteSession
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.Conversation.RemoteSession
   alias MingaEditor.UI.Picker.AgentModelSource
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.TabBar
   alias MingaEditor.UI.Face
   alias MingaEditor.UI.Theme.Loader, as: ThemeLoader
-  alias MingaEditor.WorkspaceWorkflow
   alias MingaAgent.Session, as: AgentSession
   alias MingaAgent.SessionManager
   alias MingaAgent.Subagent
@@ -304,22 +294,14 @@ defmodule MingaEditor.Handlers.EventDispatcher do
       ) do
     case subscribe_to_session(state, handle.pid) do
       :ok ->
-        state =
-          state
-          |> Workflow.ensure_available()
-          |> MingaEditor.Agent.TaskWorkflow.follow_subagent(handle)
-
-        {runtime, workspace} =
-          Runtime.route_event(
-            state.shell_runtime,
-            state.workspace,
-            {:background_subagent_started, handle, state.frontend.terminal_viewport}
-          )
-
-        transitioned = %{state | shell_runtime: runtime, workspace: workspace}
+        conversation =
+          handle.session_id
+          |> Conversation.new(UIState.new())
+          |> Conversation.attach(handle.pid)
 
         state
-        |> WorkspaceWorkflow.persist_changes(transitioned)
+        |> Conversations.open(conversation)
+        |> MingaEditor.Agent.TaskWorkflow.follow_subagent(handle)
         |> MingaEditor.schedule_render(16)
 
       {:error, reason} ->
@@ -352,7 +334,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   def dispatch(
         state,
         :agent_session_stopped,
-        %SessionManager.SessionStoppedEvent{pid: pid, reason: reason},
+        %SessionManager.SessionStoppedEvent{session_id: id, pid: pid, reason: reason},
         _msg
       ) do
     if reason in [:normal, :shutdown] do
@@ -367,8 +349,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
     state
     |> MingaEditor.Agent.TaskWorkflow.stopped(pid)
     |> MingaEditor.Agent.Arrival.retire(pid)
-    |> MingaEditor.Agent.QuestionResponse.retire_remote_attachment(pid)
-    |> Commands.BufferManagement.handle_agent_session_down(pid, reason)
+    |> end_conversation(id, pid, reason)
     |> MingaEditor.Agent.SubagentPeekWorkflow.resume_in_workspace()
   end
 
@@ -407,54 +388,180 @@ defmodule MingaEditor.Handlers.EventDispatcher do
 
   def dispatch(state, _event, _payload, _msg), do: state
 
+  @doc "Resolves a Session event's exact registry owner once."
+  @spec conversation_event_owner(EditorState.t(), pid()) ::
+          :active_agent | :background | :unreachable | {:conversation, String.t()}
+  def conversation_event_owner(state, session) do
+    id = Conversations.id_for_session(state, session)
+
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{remote_session: %{connection_status: status}}}
+      when status != :connected ->
+        :unreachable
+
+      {:ok, %Conversation{id: id}} when id == state.last_conversation ->
+        :active_agent
+
+      {:ok, %Conversation{id: id}} ->
+        {:conversation, id}
+
+      :error ->
+        :background
+    end
+  end
+
+  @doc "Projects connection and display status for a conversation not currently presented."
+  @spec background_conversation_event(EditorState.t(), String.t(), term()) :: EditorState.t()
+  def background_conversation_event(
+        state,
+        id,
+        {:connection_changed,
+         %ConnectionSnapshot{target: %{session_id: id, session: pid}} = connection}
+      ) do
+    Conversations.update(state, id, fn
+      %Conversation{session: ^pid, ui: ui} = entry ->
+        Conversation.set_ui(entry, UIState.project_connection(ui, connection))
+
+      replaced ->
+        replaced
+    end)
+  end
+
+  def background_conversation_event(state, id, {:display_status_changed, status}),
+    do: Conversations.update(state, id, &Conversation.set_status(&1, status))
+
+  def background_conversation_event(state, id, {:status_changed, status}) do
+    Conversations.update(state, id, fn %Conversation{ui: ui} = entry ->
+      activity = MingaEditor.Agent.Activity.apply_status(ui.activity, status)
+      Conversation.set_ui(entry, UIState.replace_activity(ui, activity))
+    end)
+  end
+
+  def background_conversation_event(state, _id, _event), do: state
+
+  @spec end_conversation(EditorState.t(), String.t(), pid(), term()) :: EditorState.t()
+  defp end_conversation(state, id, pid, reason) do
+    case Conversations.fetch(state, id) do
+      {:ok,
+       %Conversation{
+         session: ^pid,
+         remote_session: %RemoteSession{} = remote,
+         remote_driver: driver
+       }}
+      when reason == :noconnection or
+             (is_tuple(reason) and elem(reason, 0) in [:noconnection, :nodedown]) ->
+        if driver, do: MingaEditor.Remote.SessionClient.Attachment.retire(driver)
+        disconnected = RemoteSession.set_connection_status(remote, :disconnected)
+
+        state
+        |> Conversations.update(id, fn entry ->
+          entry
+          |> Conversation.set_remote_driver(nil)
+          |> Conversation.set_remote_session(disconnected)
+        end)
+        |> SessionEventWorkflow.session_unreachable(pid, :unavailable)
+
+      {:ok, %Conversation{session: ^pid, ui: ui, remote_driver: driver}} ->
+        if driver, do: MingaEditor.Remote.SessionClient.Attachment.retire(driver)
+
+        {status, lifecycle} =
+          case reason do
+            reason when reason in [:normal, :shutdown] -> {:idle, :unavailable}
+            {:shutdown, _} -> {:idle, :unavailable}
+            _ -> {:error, {:failed, MingaEditor.Agent.StartFailure.session_crashed(pid)}}
+          end
+
+        ui = UIState.restore_chat(ui, lifecycle)
+        state = Conversations.ended(state, id, status)
+
+        if state.last_conversation == id do
+          state
+          |> MingaEditor.Shell.Traditional.Workflow.install_agent_spinner_stop()
+          |> MingaEditor.Shell.Traditional.Workflow.install_agent_cache_reset()
+          |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
+          |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
+        else
+          Conversations.put_ui(state, id, ui)
+        end
+
+      :error ->
+        MingaEditor.Commands.BufferManagement.handle_agent_session_down(state, pid, reason)
+
+      _detached ->
+        state
+    end
+  end
+
   @spec handle_agent_session_restarted(
           EditorState.t(),
           SessionManager.SessionRestartedEvent.t()
         ) :: {:ok, EditorState.t()} | {:stale, EditorState.t()}
   defp handle_agent_session_restarted(state, %SessionManager.SessionRestartedEvent{} = event) do
-    new_pid = event.new_pid
+    case Conversations.fetch(state, event.session_id) do
+      {:ok, %Conversation{session: old, remote_session: nil}} when old == event.old_pid ->
+        restart_conversation(state, event)
 
-    with {:ok, ^new_pid} <- safe_session_lookup(event.session_id),
-         {:owned, state} <-
-           Commands.BufferManagement.prepare_agent_session_restart(state, event.old_pid) do
-      finish_agent_session_restart(state, event)
-    else
-      {:ok, current_pid} ->
-        log_stale_agent_session_restart(event, {:current_pid, current_pid})
-        {:stale, state}
-
-      {:stale, normalized_state} ->
+      {:ok, _replaced_or_remote} ->
         log_stale_agent_session_restart(event, :unowned_old_pid)
-        {:stale, normalized_state}
-
-      {:error, reason} ->
-        log_stale_agent_session_restart(event, reason)
         {:stale, state}
+
+      :error ->
+        restart_extension_session(state, event)
     end
   end
 
-  @spec finish_agent_session_restart(EditorState.t(), SessionManager.SessionRestartedEvent.t()) ::
+  @spec restart_extension_session(EditorState.t(), SessionManager.SessionRestartedEvent.t()) ::
           {:ok, EditorState.t()} | {:stale, EditorState.t()}
-  defp finish_agent_session_restart(state, %SessionManager.SessionRestartedEvent{} = event) do
-    case subscribe_to_restarted_session(state, event) do
-      :ok ->
-        {:ok,
-         Commands.BufferManagement.handle_agent_session_restarted(
-           state,
-           event.session_id,
-           event.old_pid,
-           event.new_pid,
-           event.reason
-         )}
+  defp restart_extension_session(state, event) do
+    with {:owned, state} <-
+           MingaEditor.Commands.BufferManagement.prepare_agent_session_restart(
+             state,
+             event.old_pid
+           ),
+         {:ok, pid} when pid == event.new_pid <-
+           safe_session_lookup(state.agent_connection.session_manager, event.session_id),
+         :ok <- subscribe_to_restarted_session(state, event) do
+      {:ok,
+       MingaEditor.Commands.BufferManagement.handle_agent_session_restarted(
+         state,
+         event.session_id,
+         event.old_pid,
+         event.new_pid,
+         event.reason
+       )}
+    else
+      {:stale, state} -> {:stale, state}
+      _unavailable -> {:stale, state}
+    end
+  end
 
+  @spec restart_conversation(EditorState.t(), SessionManager.SessionRestartedEvent.t()) ::
+          {:ok, EditorState.t()} | {:stale, EditorState.t()}
+  defp restart_conversation(state, %{session_id: id, old_pid: old, new_pid: new} = event) do
+    with {:ok, ^new} <- safe_session_lookup(state.agent_connection.session_manager, id),
+         :ok <- subscribe_to_restarted_session(state, event) do
+      state =
+        state
+        |> Conversations.update(id, &Conversation.refresh_session_pid(&1, old, new))
+        |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
+        |> MingaEditor.Agent.DraftWorkflow.reconcile_restarted_queue(id, old, new)
+
+      if state.last_conversation == id,
+        do: {:ok, MingaEditor.Agent.Arrival.start(state, id, new)},
+        else: {:ok, state}
+    else
       :stale ->
         {:stale, state}
+
+      outcome ->
+        log_stale_agent_session_restart(event, outcome)
+        {:stale, state}
     end
   end
 
-  @spec safe_session_lookup(String.t()) :: {:ok, pid()} | {:error, term()}
-  defp safe_session_lookup(session_id) do
-    SessionManager.get_session(session_id)
+  @spec safe_session_lookup(GenServer.server(), String.t()) :: {:ok, pid()} | {:error, term()}
+  defp safe_session_lookup(manager, session_id) do
+    SessionManager.get_session(manager, session_id)
   catch
     :exit, reason -> {:error, {:exit, reason}}
   end
@@ -554,7 +661,8 @@ defmodule MingaEditor.Handlers.EventDispatcher do
              end).(state.remote)
       }
 
-    state = reconnect_remote_tabs(state, server_name, remote_node)
+    state = reconnect_remote_conversations(state, server_name)
+
     count = Enum.count(sessions)
     status = remote_connected_status(server_name, count)
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, status)
@@ -567,13 +675,14 @@ defmodule MingaEditor.Handlers.EventDispatcher do
       |> MingaEditor.Shell.Workflow.ensure_available()
       |> MingaEditor.Agent.TaskWorkflow.node_disconnected(node)
 
-    state =
-      %{
-        state
-        | remote: (&Remote.put_server_status(&1, server_name, :disconnected)).(state.remote)
-      }
+    {remote, retired} = Remote.disconnect_attaches(state.remote, server_name)
 
-    state = mark_remote_tabs(state, server_name, :disconnected)
+    for {_server, _id, _session, endpoint} <- retired,
+        do: MingaEditor.Remote.SessionClient.Attachment.retire(endpoint)
+
+    state = %{state | remote: Remote.put_server_status(remote, server_name, :disconnected)}
+
+    state = disconnect_remote_conversations(state, server_name)
 
     if active_remote_server?(state, server_name) do
       state
@@ -598,9 +707,50 @@ defmodule MingaEditor.Handlers.EventDispatcher do
     end
   end
 
+  @spec reconnect_remote_conversations(EditorState.t(), String.t()) :: EditorState.t()
+  defp reconnect_remote_conversations(state, server) do
+    Enum.reduce(state.conversations, state, fn
+      {_id,
+       %Conversation{
+         remote_session:
+           %RemoteSession{server_name: ^server, connection_status: :disconnected} = remote
+       }},
+      acc ->
+        MingaEditor.Agent.ConversationRestore.refresh(acc, remote)
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  @spec disconnect_remote_conversations(EditorState.t(), String.t()) :: EditorState.t()
+  defp disconnect_remote_conversations(state, server) do
+    Enum.reduce(state.conversations, state, fn
+      {id,
+       %Conversation{
+         remote_driver: driver,
+         remote_session:
+           %RemoteSession{server_name: ^server, connection_status: :connected} = remote
+       }},
+      acc ->
+        if driver, do: MingaEditor.Remote.SessionClient.Attachment.retire(driver)
+        disconnected = RemoteSession.set_connection_status(remote, :disconnected)
+
+        Conversations.update(acc, id, fn entry ->
+          entry
+          |> Conversation.set_remote_driver(nil)
+          |> Conversation.set_remote_session(disconnected)
+          |> Conversation.set_ui(UIState.restore_chat(entry.ui, :unavailable))
+        end)
+
+      _other, acc ->
+        acc
+    end)
+  end
+
   @spec project_active_remote_unavailable(EditorState.t()) :: EditorState.t()
   defp project_active_remote_unavailable(state) do
-    session = MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
     SessionEventWorkflow.session_unreachable(state, session, :unavailable)
   end
 
@@ -629,327 +779,14 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   defp remote_connected_status(server_name, count),
     do: "Connected to #{server_name} (#{count} active sessions)"
 
-  @spec reconnect_remote_tabs(EditorState.t(), String.t(), node()) :: EditorState.t()
-  defp reconnect_remote_tabs(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         server_name,
-         remote_node
-       ) do
-    workspaces = TabBar.remote_workspaces_for_server(tb, server_name)
-
-    Enum.reduce(workspaces, state, fn workspace, acc ->
-      reconnect_remote_workspace(acc, workspace, remote_node)
-    end)
-  end
-
-  defp reconnect_remote_tabs(state, _server_name, _remote_node), do: state
-
-  @spec reconnect_remote_workspace(EditorState.t(), Workspace.t(), node()) :: EditorState.t()
-  defp reconnect_remote_workspace(
-         state,
-         %Workspace{
-           payload: %WorkspaceAgent{remote_session: %RemoteSession{session_id: session_id}}
-         } = workspace,
-         remote_node
-       ) do
-    case remote_session_pid(remote_node, session_id) do
-      {:ok, pid} ->
-        restore_remote_workspace(state, workspace, remote_node, pid)
-
-      {:error, :not_found} ->
-        restore_remote_session_from_store(state, workspace, remote_node, session_id)
-
-      {:error, _reason} ->
-        mark_remote_workspace_status(state, workspace, :disconnected)
-    end
-  end
-
-  defp reconnect_remote_workspace(state, %Workspace{}, _remote_node), do: state
-
-  @spec remote_session_pid(node(), String.t()) :: {:ok, pid()} | {:error, term()}
-  defp remote_session_pid(remote_node, session_id) do
-    SessionClient.session_pid(remote_node, session_id)
-  end
-
-  @spec remote_api_attach(node(), String.t(), non_neg_integer()) ::
-          {:ok, MingaAgent.RemoteAPI.attach_result()} | {:error, term()}
-  defp remote_api_attach(remote_node, session_id, last_seen_event_id) do
-    SessionClient.attach_driver(remote_node, session_id, last_seen_event_id)
-  end
-
-  @spec restore_remote_session_from_store(EditorState.t(), Workspace.t(), node(), String.t()) ::
-          EditorState.t()
-  defp restore_remote_session_from_store(state, workspace, remote_node, session_id) do
-    case remote_session_data(remote_node, session_id) do
-      {:ok, %{messages: messages}} -> restore_ended_remote_workspace(state, workspace, messages)
-      {:error, _reason} -> mark_remote_workspace_status(state, workspace, :unavailable)
-    end
-  end
-
-  @spec remote_session_data(node(), String.t()) ::
-          {:ok, MingaAgent.SessionStore.session_data()} | {:error, term()}
-  defp remote_session_data(remote_node, session_id) do
-    SessionClient.session_data(remote_node, session_id)
-  end
-
-  @spec restore_ended_remote_workspace(EditorState.t(), Workspace.t(), [term()]) ::
-          EditorState.t()
-  defp restore_ended_remote_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         %Workspace{id: workspace_id} = workspace,
-         messages
-       ) do
-    tb = set_workspace_remote_state(tb, workspace, nil, :ended)
-
-    state = install_tab_bar(state, tb)
-
-    if active_workspace?(tb, workspace_id) do
-      state
-      |> AgentLifecycle.cache_messages(messages)
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_error("Remote session ended")
-      |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish("Remote session ended")
-    else
-      state
-    end
-  end
-
-  defp restore_ended_remote_workspace(state, %Workspace{}, _messages), do: state
-
-  @spec restore_remote_workspace(EditorState.t(), Workspace.t(), node(), pid()) :: EditorState.t()
-  defp restore_remote_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         %Workspace{
-           id: workspace_id,
-           payload: %WorkspaceAgent{
-             remote_session: %RemoteSession{session_id: session_id, last_seen_event_id: last_seen}
-           }
-         } = workspace,
-         remote_node,
-         pid
-       ) do
-    case remote_api_attach(remote_node, session_id, last_seen) do
-      {:ok,
-       %{
-         role: :driver,
-         messages: messages,
-         snapshot: snapshot,
-         events: events,
-         latest_event_id: latest_event_id
-       }} ->
-        committable_cursor = if events == [], do: latest_event_id
-
-        if active_workspace?(tb, workspace_id) do
-          tb = set_workspace_remote_state(tb, workspace, pid, :connected)
-
-          state = install_tab_bar(state, tb)
-
-          state =
-            state
-            |> maybe_rebuild_agent_from_workspace(workspace_id)
-            |> sync_reconnected_buffer(messages)
-            |> EventReplay.replay_active(pid, events)
-            |> apply_reconnected_snapshot(pid, snapshot)
-
-          current_tb = state.shell_runtime.state.tab_bar
-
-          install_tab_bar(
-            state,
-            set_workspace_remote_state(current_tb, workspace, pid, :connected, latest_event_id)
-          )
-        else
-          tb =
-            tb
-            |> set_workspace_remote_state(workspace, pid, :connected, committable_cursor)
-            |> TabBar.set_workspace_pending_catchup_events(workspace_id, events)
-            |> project_inactive_connection(workspace, pid, snapshot)
-
-          install_tab_bar(state, tb)
-        end
-
-      {:error, _reason} ->
-        mark_remote_workspace_status(state, workspace, :disconnected)
-    end
-  catch
-    :exit, _reason -> mark_remote_workspace_status(state, workspace, :disconnected)
-  end
-
-  defp restore_remote_workspace(state, %Workspace{}, _remote_node, _pid), do: state
-
-  @spec project_inactive_connection(TabBar.t(), Workspace.t(), pid(), map()) :: TabBar.t()
-  defp project_inactive_connection(
-         tabs,
-         %Workspace{
-           id: owner,
-           payload: %WorkspaceAgent{
-             agent_ui: %UIState{} = ui,
-             remote_session: %RemoteSession{session_id: record}
-           }
-         },
-         session,
-         %{
-           connection:
-             %ConnectionSnapshot{target: %{session: session, session_id: record}} = connection
-         }
-       ) do
-    TabBar.set_workspace_agent_ui(tabs, owner, UIState.project_connection(ui, connection))
-  end
-
-  defp project_inactive_connection(tabs, _workspace, _session, _snapshot), do: tabs
-
-  @spec install_tab_bar(EditorState.t(), TabBar.t()) :: EditorState.t()
-  defp install_tab_bar(%EditorState{} = state, %TabBar{} = tab_bar) do
-    MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tab_bar)
-  end
-
-  @spec mark_remote_tabs(EditorState.t(), String.t(), Tab.connection_status()) :: EditorState.t()
-  defp mark_remote_tabs(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         server_name,
-         status
-       ) do
-    install_tab_bar(
-      state,
-      MingaEditor.State.TabBar.set_remote_connection_status(tb, server_name, status)
-    )
-  end
-
-  defp mark_remote_tabs(state, _server_name, _status), do: state
-
-  @spec mark_remote_workspace_status(
-          EditorState.t(),
-          Workspace.t(),
-          :connected | :disconnected | :unavailable
-        ) ::
-          EditorState.t()
-  defp mark_remote_workspace_status(state, workspace, :unavailable) do
-    mark_remote_workspace_without_live_session(state, workspace, :unavailable)
-  end
-
-  defp mark_remote_workspace_status(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         %Workspace{payload: %WorkspaceAgent{session: session}} = workspace,
-         status
-       ) do
-    install_tab_bar(
-      state,
-      set_workspace_remote_state(tb, workspace, session, status)
-    )
-  end
-
-  defp mark_remote_workspace_status(state, %Workspace{}, _status), do: state
-
-  @spec mark_remote_workspace_without_live_session(
-          EditorState.t(),
-          Workspace.t(),
-          :unavailable
-        ) :: EditorState.t()
-  defp mark_remote_workspace_without_live_session(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         %Workspace{} = workspace,
-         status
-       ) do
-    install_tab_bar(state, set_workspace_remote_state(tb, workspace, nil, status))
-  end
-
-  defp mark_remote_workspace_without_live_session(state, %Workspace{}, _status), do: state
-
-  @spec set_workspace_remote_state(
-          TabBar.t(),
-          Workspace.t(),
-          pid() | nil,
-          RemoteSession.connection_status(),
-          non_neg_integer() | nil
-        ) ::
-          TabBar.t()
-  defp set_workspace_remote_state(
-         %TabBar{} = tb,
-         %Workspace{id: workspace_id},
-         session,
-         status,
-         latest_event_id \\ nil
-       ) do
-    workspace = TabBar.get_workspace(tb, workspace_id)
-
-    workspace =
-      workspace
-      |> set_workspace_live_session(session)
-      |> Workspace.set_remote_connection_status(status)
-      |> maybe_set_remote_last_seen_event_id(latest_event_id)
-
-    TabBar.accept_workspace(tb, workspace)
-  end
-
-  @spec maybe_set_remote_last_seen_event_id(Workspace.t(), non_neg_integer() | nil) ::
-          Workspace.t()
-  defp maybe_set_remote_last_seen_event_id(
-         %Workspace{payload: %WorkspaceAgent{remote_session: %RemoteSession{} = remote_session}} =
-           workspace,
-         event_id
-       )
-       when is_integer(event_id) and event_id >= 0 do
-    Workspace.set_remote_session(
-      workspace,
-      RemoteSession.set_last_seen_event_id(remote_session, event_id)
-    )
-  end
-
-  defp maybe_set_remote_last_seen_event_id(%Workspace{} = workspace, _event_id), do: workspace
-
-  @spec set_workspace_live_session(Workspace.t(), pid() | nil) :: Workspace.t()
-  defp set_workspace_live_session(%Workspace{} = workspace, nil),
-    do: Workspace.clear_session(workspace)
-
-  defp set_workspace_live_session(%Workspace{} = workspace, session) when is_pid(session) do
-    Workspace.set_session(workspace, session)
-  end
-
-  @spec sync_reconnected_buffer(EditorState.t(), [term()]) :: EditorState.t()
-  defp sync_reconnected_buffer(state, messages) do
-    AgentLifecycle.cache_messages(state, messages)
-  end
-
-  @spec apply_reconnected_snapshot(EditorState.t(), pid(), MingaAgent.Session.editor_snapshot()) ::
-          EditorState.t()
-  defp apply_reconnected_snapshot(state, session_pid, snapshot) do
-    AgentLifecycle.apply_session_snapshot(state, session_pid, snapshot)
-  end
-
-  @spec maybe_rebuild_agent_from_workspace(EditorState.t(), non_neg_integer()) :: EditorState.t()
-  defp maybe_rebuild_agent_from_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         workspace_id
-       ) do
-    case workspace_agent_tab(tb, workspace_id) do
-      %Tab{} = tab -> MingaEditor.AgentLifecycle.rebuild_agent_from_session(state, tab)
-      nil -> state
-    end
-  end
-
-  defp maybe_rebuild_agent_from_workspace(state, _workspace_id), do: state
-
-  @spec workspace_agent_tab(TabBar.t(), non_neg_integer()) :: Tab.t() | nil
-  defp workspace_agent_tab(%TabBar{} = tb, workspace_id) do
-    tb
-    |> TabBar.tabs_in_workspace(workspace_id)
-    |> Enum.find(&(&1.kind == :agent))
-  end
-
-  @spec active_workspace?(TabBar.t(), non_neg_integer()) :: boolean()
-  defp active_workspace?(%TabBar{} = tb, workspace_id),
-    do: TabBar.active_workspace_id(tb) == workspace_id
-
   @spec active_remote_server?(EditorState.t(), String.t()) :: boolean()
-  defp active_remote_server?(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}}, server_name) do
-    case TabBar.active_workspace(tb) do
-      %Workspace{} = workspace -> Workspace.remote_server?(workspace, server_name)
-      _workspace -> false
-    end
+  defp active_remote_server?(%EditorState{last_conversation: id} = state, server)
+       when is_binary(id) do
+    match?(
+      {:ok, %Conversation{remote_session: %RemoteSession{server_name: ^server}}},
+      Conversations.fetch(state, id)
+    )
   end
 
-  defp active_remote_server?(%EditorState{} = state, server_name) do
-    case Runtime.active_tab(state.shell_runtime) do
-      %Tab{payload: %Agent{server_name: ^server_name}} -> true
-      _ -> false
-    end
-  end
+  defp active_remote_server?(%EditorState{}, _server), do: false
 end

@@ -83,6 +83,7 @@ final class PresentedTextLayout {
             return
         }
         self.panes = panes.compactMap { pane in
+            guard pane.windowID == 65534 else { return pane }
             let rect = transform.rect(pane.rect)
             guard !rect.isNull, !rect.isEmpty else { return nil }
             return Pane(

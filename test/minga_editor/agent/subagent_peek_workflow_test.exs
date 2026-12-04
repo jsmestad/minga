@@ -8,10 +8,14 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
   alias MingaAgent.Event.ToolStart
   alias MingaAgent.Session.ConnectionSnapshot
   alias MingaAgent.Session.ConnectionTarget
+  alias MingaEditor.Agent.PromptBuffer
+  alias MingaEditor.Agent.StatusEventWorkflow
   alias MingaEditor.Agent.SubagentPeekComposer, as: Composer
   alias MingaEditor.Agent.SubagentPeekWorkflow, as: Peek
   alias MingaEditor.Agent.Tasks.Subagent
   alias MingaEditor.Agent.UIState
+  alias MingaEditor.Commands.Agent
+  alias MingaEditor.Input.Router
   alias MingaEditor.Input.SubagentPeek, as: PeekInput
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.Frontend.Protocol.GUI
@@ -20,7 +24,9 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
   alias MingaEditor.RenderModel.UI.SubagentPeekBuilder
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
   alias MingaEditor.WindowFocus
@@ -85,7 +91,7 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
     assert WindowTree.leaves(closed_parent.workspace.windows.tree) == [1]
     assert closed_parent.agent_connection.peek_session == nil
 
-    restored_layout = MingaEditor.LayoutPreset.restore_default(opened)
+    restored_layout = MingaEditor.Agent.ConversationWorkflow.close_visible(opened)
     assert restored_layout.workspace.windows.active == 1
     assert WindowTree.leaves(restored_layout.workspace.windows.tree) == [1]
     assert restored_layout.agent_connection.peek_session == nil
@@ -117,20 +123,72 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
     assert Minga.Buffer.content(prompt) == "parent draft"
   end
 
+  test "named conversations keep independent drafts and context when an exact child takes focus" do
+    key = {"request", "batch", "selected"}
+    alpha_session = start_supervised!({Minga.Test.StubServer, [session_id: "parent"]})
+    state = with_conversation([key], alpha_session, rendering: :disabled)
+    {parent, _} = Windows.find_conversation(state.workspace.windows, "parent")
+    alpha_draft = start_supervised!({Minga.Buffer, content: "alpha draft"}, id: :alpha_draft)
+    beta_draft = start_supervised!({Minga.Buffer, content: "beta draft"}, id: :beta_draft)
+
+    alpha_ui = UIState.attach_prompt_buffer(state.workspace.agent_ui, alpha_draft)
+    alpha = Conversation.new("parent", alpha_ui) |> Conversation.attach(alpha_session)
+    beta_ui = UIState.new() |> UIState.toggle() |> UIState.attach_prompt_buffer(beta_draft)
+    beta = Conversation.new("beta", beta_ui)
+
+    state =
+      state
+      |> Conversations.open(alpha)
+      |> Conversations.open(beta)
+      |> Conversations.remember("parent")
+      |> Workflow.install_agent_ui(alpha_ui)
+      |> StatusEventWorkflow.context_usage(32, nil)
+      |> Router.route_key(?g, 0)
+
+    assert UIState.pending_prefix(state.workspace.agent_ui)
+    token = Subagent.action_token({"parent", key})
+    child = Peek.click(state, :started, parent, "", token, {0, 0})
+
+    assert %Window{content: {:subagent_peek, {^parent, {"parent", ^key}}}} =
+             Windows.active_struct(child.workspace.windows)
+
+    child =
+      child
+      |> press(?i)
+      |> then(&Enum.reduce(~c"child draft", &1, fn key, acc -> press(acc, key) end))
+
+    returned = child |> press(27) |> press(?q)
+
+    assert Conversations.focused_id(returned) == "parent"
+    assert UIState.pending_prefix(returned.workspace.agent_ui) == nil
+    assert PromptBuffer.prompt_text(returned.workspace.agent_ui) == "alpha draft"
+
+    beta_open =
+      returned
+      |> Conversations.open_in_split("beta")
+      |> StatusEventWorkflow.context_usage(64, nil)
+
+    assert Conversations.focused_id(beta_open) == "beta"
+    assert PromptBuffer.prompt_text(beta_open.workspace.agent_ui) == "beta draft"
+    assert beta_open.workspace.agent_ui.panel.context_estimate == 64
+
+    alpha_open = Agent.open_session(beta_open, "parent")
+    assert Conversations.focused_id(alpha_open) == "parent"
+    assert Conversations.session(alpha_open) == alpha_session
+    assert alpha_open.workspace.agent_ui.panel.context_estimate == 32
+    assert PromptBuffer.prompt_text(alpha_open.workspace.agent_ui) == "alpha draft"
+
+    child =
+      Peek.click(alpha_open, :started, alpha_open.workspace.windows.active, "", token, {0, 0})
+
+    assert {"child draft", _, false, _} =
+             Composer.presentation(child.agent_connection.peek_composer, {"parent", key})
+  end
+
   test "a stale Started Return goes to the parent composer that took focus" do
     key = {"request", "batch", "first"}
     token = Subagent.action_token({"parent", key})
     parent = with_conversation([key])
-
-    {tabs, ws} =
-      MingaEditor.State.Tab.new_agent(1, "Parent")
-      |> MingaEditor.State.TabBar.new()
-      |> MingaEditor.State.TabBar.add_workspace("Parent", self())
-
-    tabs = MingaEditor.State.TabBar.move_tab_to_workspace(tabs, 1, ws.id)
-    shell = MingaEditor.Shell.Traditional.State.install_tab_bar(parent.shell_runtime.state, tabs)
-    runtime = MingaEditor.Shell.Runtime.install_traditional_state(parent.shell_runtime, shell)
-    parent = %{parent | shell_runtime: runtime}
 
     ui =
       parent.workspace.agent_ui
@@ -280,8 +338,15 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
       args: %{"task" => "new task's brief"}
     }
 
+    window = Window.new_agent_chat(2, "new-record", replaced.frontend.terminal_viewport, 1)
+    workspace = SessionState.replace_window(replaced.workspace, 2, window)
+    entry = "new-record" |> Conversation.new(ui) |> Conversation.attach(self())
+
     next =
-      replaced
+      %{replaced | workspace: workspace}
+      |> Conversations.ended("parent", :idle)
+      |> Conversations.open(entry)
+      |> Conversations.remember("new-record")
       |> State.observe_agent_task_event(self(), {:tool_started, next_event}, 3)
       |> Peek.open_latest(2)
 
@@ -363,9 +428,8 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
     assert :error = GUI.decode_gui_action(opcode, payload <> <<0>>)
   end
 
-  defp with_conversation(keys) do
-    state = base_state(content: "another window")
-    parent = self()
+  defp with_conversation(keys, parent \\ self(), opts \\ []) do
+    state = base_state([{:content, "another window"} | opts])
 
     snapshot = %ConnectionSnapshot{
       target: ConnectionTarget.new(parent, "parent", nil, make_ref()),
@@ -388,12 +452,21 @@ defmodule MingaEditor.Agent.SubagentPeekWorkflowTest do
     windows =
       windows
       |> Windows.set_tree(tree)
-      |> Windows.add_window(Window.new_agent_chat(agent_id, 24, 80))
+      |> Windows.add_window(
+        Window.new_agent_chat(agent_id, "parent", state.frontend.terminal_viewport, 1)
+      )
 
     workspace =
       state.workspace |> SessionState.set_windows(windows) |> SessionState.set_agent_ui(ui)
 
-    state = %{state | workspace: workspace} |> WindowFocus.focus(agent_id)
+    entry = "parent" |> Conversation.new(ui) |> Conversation.attach(parent)
+
+    state =
+      %{state | workspace: workspace}
+      |> Conversations.open(entry)
+      |> Conversations.remember("parent")
+      |> WindowFocus.focus(agent_id)
+
     state = State.follow_agent_task(state, parent, 0, title: "Parent")
     state = State.observe_agent_task_event(state, parent, {:connection_changed, snapshot}, 0)
 

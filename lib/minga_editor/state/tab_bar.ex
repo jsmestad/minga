@@ -17,9 +17,8 @@ defmodule MingaEditor.State.TabBar do
   alias MingaEditor.FeatureState
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.{Agent, File}
+  alias MingaEditor.State.Tab.File
   alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
 
   @typedoc "Tab bar state."
   @type t :: %__MODULE__{
@@ -103,12 +102,8 @@ defmodule MingaEditor.State.TabBar do
   Empty insertion creates the first real tab id without activating it.
   """
   @spec insert(t(), Tab.kind(), String.t()) :: {t(), Tab.t()}
-  def insert(%__MODULE__{} = tb, kind, label \\ "") do
-    tab =
-      case kind do
-        :file -> Tab.new_file(tb.next_id, label)
-        :agent -> Tab.new_agent(tb.next_id, label)
-      end
+  def insert(%__MODULE__{} = tb, :file, label \\ "") do
+    tab = Tab.new_file(tb.next_id, label)
 
     active_idx = active_index(tb) || length(tb.tabs) - 1
     {before, rest} = Enum.split(tb.tabs, active_idx + 1)
@@ -118,28 +113,9 @@ defmodule MingaEditor.State.TabBar do
     {%{tb | tabs: new_tabs, next_id: tb.next_id + 1}, tab}
   end
 
-  @doc """
-  Removes every file tab, leaving agent tabs (if any) in place.
-
-  Used when the workspace enters the zero-buffers launchpad (#2689): the
-  file tab strip collapses instead of keeping phantom tabs. `remove/2`
-  keeps its can't-remove-last contract for every other caller. When the
-  active tab was removed, the first remaining tab becomes active;
-  `active/1` tolerates an empty bar (returns nil).
-  """
+  @doc "Clears file tabs when the editor transitions to an empty launchpad."
   @spec remove_file_tabs(t()) :: t()
-  def remove_file_tabs(%__MODULE__{tabs: tabs, active_id: active_id} = tb) do
-    remaining = Enum.reject(tabs, &(&1.kind == :file))
-
-    new_active =
-      case {Enum.find(remaining, &(&1.id == active_id)), remaining} do
-        {%Tab{}, _} -> active_id
-        {nil, [%Tab{id: first_id} | _]} -> first_id
-        {nil, []} -> nil
-      end
-
-    %{tb | tabs: remaining, active_id: new_active}
-  end
+  def remove_file_tabs(%__MODULE__{} = tb), do: %{tb | tabs: [], active_id: nil}
 
   @doc """
   Removes the tab with the given id.
@@ -239,19 +215,6 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @doc "Records attention for the identified tab without changing tab identity or order."
-  @spec set_tab_attention(t(), Tab.id(), boolean()) :: t()
-  def set_tab_attention(%__MODULE__{} = tab_bar, tab_id, attention?)
-      when is_boolean(attention?) do
-    replace_matching_tab(tab_bar, tab_id, &Tab.set_attention(&1, attention?))
-  end
-
-  @doc "Clears attention for the identified tab without changing tab identity or order."
-  @spec clear_attention(t(), Tab.id()) :: t()
-  def clear_attention(%__MODULE__{} = tab_bar, tab_id) do
-    set_tab_attention(tab_bar, tab_id, false)
-  end
-
   @doc "Rebinds every matching file tab and workspace reference to one logical file identity."
   @spec rebind_buffer_file(t(), pid(), FileRef.t()) :: t()
   def rebind_buffer_file(%__MODULE__{} = tab_bar, buffer_pid, %FileRef{} = file_ref)
@@ -271,49 +234,6 @@ defmodule MingaEditor.State.TabBar do
     tabs
     |> Enum.flat_map(&TabContext.buffer_pids(&1.context))
     |> Enum.uniq()
-  end
-
-  @doc "Clears replayed catch-up events for the identified workspace."
-  @spec clear_workspace_catchup_events(t(), non_neg_integer()) :: t()
-  def clear_workspace_catchup_events(%__MODULE__{} = tab_bar, workspace_id) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.clear_pending_catchup_events/1)
-  end
-
-  @doc "Returns the first tab matching the given kind, or nil."
-  @spec find_by_kind(t(), Tab.kind()) :: Tab.t() | nil
-  def find_by_kind(%__MODULE__{tabs: tabs}, kind) do
-    Enum.find(tabs, &(&1.kind == kind))
-  end
-
-  @doc """
-  Returns an agent tab that has no session assigned, or nil.
-
-  Used by `start_agent_session` to find the correct tab to bind a
-  new session to, avoiding ambiguity when multiple agent tabs exist.
-  Falls back to the active tab if it's an agent tab.
-  """
-  @spec find_sessionless_agent(t()) :: Tab.agent() | nil
-  def find_sessionless_agent(%__MODULE__{tabs: tabs, active_id: active_id}) do
-    # Prefer the active tab if it's an agent without a session.
-    active = Enum.find(tabs, &(&1.id == active_id))
-
-    if match?(%Tab{kind: :agent, payload: %Agent{session: nil}}, active) do
-      active
-    else
-      Enum.find(tabs, fn
-        %Tab{kind: :agent, payload: %Agent{session: nil}} -> true
-        _tab -> false
-      end)
-    end
-  end
-
-  @doc "Returns the agent tab whose session matches the given pid, or nil."
-  @spec find_by_session(t(), pid()) :: Tab.agent() | nil
-  def find_by_session(%__MODULE__{tabs: tabs}, session_pid) when is_pid(session_pid) do
-    Enum.find(tabs, fn
-      %Tab{kind: :agent, payload: %Agent{session: ^session_pid}} -> true
-      _ -> false
-    end)
   end
 
   @spec replace_matching_tab(t(), Tab.id(), (Tab.t() -> Tab.t())) :: t()
@@ -369,9 +289,6 @@ defmodule MingaEditor.State.TabBar do
         |> replace_matching_tab(tab_id, &Tab.set_file_ref(&1, file_ref))
         |> retarget_matching_workspace(tab, file_ref)
 
-      %Tab{payload: %Agent{}} ->
-        tab_bar
-
       nil ->
         tab_bar
     end
@@ -401,131 +318,6 @@ defmodule MingaEditor.State.TabBar do
   def drop_extension_feature_state_sources(%__MODULE__{tabs: tabs} = tb) do
     %{tb | tabs: Enum.map(tabs, &Tab.drop_extension_feature_state_sources/1)}
   end
-
-  @doc "Returns all tabs matching the given kind."
-  @spec filter_by_kind(t(), Tab.kind()) :: [Tab.t()]
-  def filter_by_kind(%__MODULE__{tabs: tabs}, kind) do
-    Enum.filter(tabs, &(&1.kind == kind))
-  end
-
-  @doc """
-  Returns the last tab of the given kind in storage order, excluding the
-  active tab. Returns nil if no other tab matches.
-  """
-  @spec most_recent_of_kind(t(), Tab.kind()) :: Tab.t() | nil
-  def most_recent_of_kind(%__MODULE__{tabs: tabs, active_id: active_id}, kind) do
-    Enum.reduce(tabs, nil, fn
-      %Tab{kind: ^kind, id: id} = tab, _last when id != active_id -> tab
-      _tab, last -> last
-    end)
-  end
-
-  @doc """
-  Cycles to the next tab of the given kind, wrapping around.
-  If the active tab is already of that kind, jumps to the next one.
-  If the active tab is a different kind, jumps to the first of the
-  requested kind. Returns unchanged if no tabs of that kind exist.
-  """
-  @spec next_of_kind(t(), Tab.kind()) :: t()
-  def next_of_kind(%__MODULE__{active_id: active_id} = tb, kind) do
-    case filter_by_kind(tb, kind) do
-      [] -> tb
-      [_ | _] = tabs -> %{tb | active_id: next_after(tabs, active_id).id}
-    end
-  end
-
-  @doc "Returns true if any tab has its attention flag set."
-  @spec any_attention?(t()) :: boolean()
-  def any_attention?(%__MODULE__{tabs: tabs}) do
-    Enum.any?(tabs, fn
-      %Tab{kind: :agent, payload: %Agent{attention: true}} -> true
-      _tab -> false
-    end)
-  end
-
-  @doc "Returns the remote agent tab for a server/session id pair."
-  @spec find_by_remote_session(t(), String.t(), String.t()) :: Tab.agent() | nil
-  def find_by_remote_session(%__MODULE__{tabs: tabs}, server_name, session_id)
-      when is_binary(server_name) and is_binary(session_id) do
-    Enum.find(tabs, fn
-      %Tab{
-        kind: :agent,
-        payload: %Agent{server_name: ^server_name, remote_session_id: ^session_id}
-      } ->
-        true
-
-      _ ->
-        false
-    end)
-  end
-
-  @doc "Returns the workspace matching a remote server/session id pair."
-  @spec find_workspace_by_remote_session(t(), String.t(), String.t()) :: Workspace.t() | nil
-  def find_workspace_by_remote_session(
-        %__MODULE__{workspaces: workspaces},
-        server_name,
-        session_id
-      )
-      when is_binary(server_name) and is_binary(session_id) do
-    Enum.find(workspaces, &Workspace.matches_remote_session?(&1, server_name, session_id))
-  end
-
-  @doc "Returns remote workspaces for a server."
-  @spec remote_workspaces_for_server(t(), String.t()) :: [Workspace.t()]
-  def remote_workspaces_for_server(%__MODULE__{workspaces: workspaces}, server_name)
-      when is_binary(server_name) do
-    Enum.filter(workspaces, &Workspace.remote_server?(&1, server_name))
-  end
-
-  @doc "Updates all workspaces and projected tabs for a remote server to the given connection status."
-  @spec set_remote_connection_status(t(), String.t(), Tab.connection_status()) :: t()
-  def set_remote_connection_status(%__MODULE__{} = tb, server_name, status)
-      when is_binary(server_name) and status in [:connected, :disconnected, :ended, :unavailable] do
-    Enum.reduce(remote_workspaces_for_server(tb, server_name), tb, fn %Workspace{id: id}, acc ->
-      set_workspace_remote_connection_status(acc, id, status)
-    end)
-  end
-
-  @spec project_workspace_agent_tabs(t(), non_neg_integer()) :: t()
-  defp project_workspace_agent_tabs(%__MODULE__{} = tb, workspace_id)
-       when is_integer(workspace_id) do
-    case get_workspace(tb, workspace_id) do
-      %Workspace{} = workspace -> project_workspace_agent_tabs(tb, workspace)
-      nil -> tb
-    end
-  end
-
-  @spec project_workspace_agent_tabs(t(), Workspace.agent() | Workspace.manual()) :: t()
-  defp project_workspace_agent_tabs(%__MODULE__{} = tb, %Workspace{payload: %Workspace.Manual{}}),
-    do: tb
-
-  defp project_workspace_agent_tabs(
-         %__MODULE__{tabs: tabs} = tb,
-         %Workspace{payload: %WorkspaceAgent{}} = workspace
-       ) do
-    tabs =
-      Enum.map(tabs, fn
-        %Tab{payload: %Agent{}, group_id: workspace_id} = tab when workspace_id == workspace.id ->
-          Tab.project_agent_lifecycle(tab, workspace)
-
-        tab ->
-          tab
-      end)
-
-    %{tb | tabs: tabs}
-  end
-
-  @doc "Sets the attention flag on the tab matching the given session pid."
-  @spec set_attention_by_session(t(), pid(), boolean()) :: t()
-  def set_attention_by_session(%__MODULE__{} = tb, session_pid, value)
-      when is_pid(session_pid) and is_boolean(value) do
-    case find_by_session(tb, session_pid) do
-      %Tab{id: id} -> replace_matching_tab(tb, id, &Tab.set_attention(&1, value))
-      nil -> tb
-    end
-  end
-
-  # ── Workspace management ───────────────────────────────────────────────────
 
   @doc "Returns all tabs belonging to the given workspace."
   @spec tabs_in_workspace(t(), non_neg_integer()) :: [Tab.t()]
@@ -568,18 +360,10 @@ defmodule MingaEditor.State.TabBar do
     visible_workspace_tabs(tb, active_workspace_id(tb))
   end
 
-  @doc "Returns visible content tabs for the given workspace id. Agent workspaces show their agent tab first, followed by file tabs."
+  @doc "Returns visible file tabs in the given workspace."
   @spec visible_workspace_tabs(t(), non_neg_integer()) :: [Tab.t()]
-  def visible_workspace_tabs(%__MODULE__{} = tb, workspace_id)
-      when is_integer(workspace_id) and workspace_id >= 0 do
-    case get_workspace(tb, workspace_id) do
-      %Workspace{kind: :agent} ->
-        visible_agent_tabs(tb, workspace_id) ++ visible_file_tabs(tb, workspace_id)
-
-      _workspace ->
-        visible_file_tabs(tb, workspace_id)
-    end
-  end
+  def visible_workspace_tabs(%__MODULE__{} = tb, workspace_id),
+    do: visible_file_tabs(tb, workspace_id)
 
   @doc "Returns visible file tabs for the active workspace."
   @spec visible_file_tabs(t()) :: [Tab.file()]
@@ -595,15 +379,6 @@ defmodule MingaEditor.State.TabBar do
     |> Enum.filter(&visible_file_tab?(&1, workspace_id))
     |> pinned_first()
   end
-
-  @spec visible_agent_tabs(t(), non_neg_integer()) :: [Tab.t()]
-  defp visible_agent_tabs(%__MODULE__{tabs: tabs}, workspace_id) do
-    Enum.filter(tabs, &visible_agent_tab?(&1, workspace_id))
-  end
-
-  @spec visible_agent_tab?(Tab.t(), non_neg_integer()) :: boolean()
-  defp visible_agent_tab?(%Tab{kind: :agent, group_id: workspace_id}, workspace_id), do: true
-  defp visible_agent_tab?(%Tab{}, _workspace_id), do: false
 
   @doc """
   Returns a workspace's editor: the file tab whose window tree shows its files, or nil before it has one.
@@ -635,14 +410,6 @@ defmodule MingaEditor.State.TabBar do
     pinned ++ unpinned
   end
 
-  @spec next_after(nonempty_list(Tab.t()), Tab.id() | nil) :: Tab.t()
-  defp next_after([first | _] = tabs, active_id) do
-    case Enum.drop_while(tabs, &(&1.id != active_id)) do
-      [_, next | _] -> next
-      _ -> first
-    end
-  end
-
   @spec tab_matches_file_ref?(Tab.t(), FileRef.t()) :: boolean()
   defp tab_matches_file_ref?(%Tab{} = tab, %FileRef{} = file_ref) do
     case tab_file_ref(tab) do
@@ -657,15 +424,10 @@ defmodule MingaEditor.State.TabBar do
 
   defp tab_file_ref(%Tab{}), do: nil
 
-  @doc """
-  Adds an agent workspace and returns `{updated_tab_bar, workspace}`.
-
-  The workspace is appended to the workspaces list. The `session` pid
-  is stored so we can track which agent owns the workspace.
-  """
-  @spec add_workspace(t(), String.t(), pid() | nil) :: {t(), Workspace.t()}
-  def add_workspace(%__MODULE__{} = tb, label, session \\ nil) do
-    ws = Workspace.new_agent(tb.next_workspace_id, label, session, project_root(tb))
+  @doc "Adds a workspace and returns its metadata with the updated tab bar."
+  @spec add_workspace(t(), String.t()) :: {t(), Workspace.t()}
+  def add_workspace(%__MODULE__{} = tb, label) do
+    ws = Workspace.new_agent(tb.next_workspace_id, label, project_root(tb))
 
     # credo:disable-for-next-line Credo.Check.Refactor.AppendSingleItem
     workspaces = tb.workspaces ++ [ws]
@@ -687,15 +449,12 @@ defmodule MingaEditor.State.TabBar do
 
   @spec remove_workspace_in_memory(t(), non_neg_integer()) :: t()
   defp remove_workspace_in_memory(%__MODULE__{} = tb, workspace_id) do
-    closing_workspace = get_workspace(tb, workspace_id)
     workspaces = Enum.reject(tb.workspaces, &(&1.id == workspace_id))
 
     tabs =
       Enum.map(tb.tabs, fn tab ->
         if tab.group_id == workspace_id do
-          tab
-          |> Tab.set_group(0)
-          |> scrub_migrated_workspace_tab(closing_workspace)
+          Tab.set_group(tab, 0)
         else
           tab
         end
@@ -704,19 +463,10 @@ defmodule MingaEditor.State.TabBar do
     %{tb | workspaces: workspaces, tabs: tabs}
   end
 
-  @spec scrub_migrated_workspace_tab(Tab.t(), Workspace.t() | nil) :: Tab.t()
-  defp scrub_migrated_workspace_tab(%Tab{} = tab, %Workspace{kind: :agent}) do
-    Tab.clear_agent_projection(tab)
-  end
-
-  defp scrub_migrated_workspace_tab(%Tab{} = tab, _workspace), do: tab
-
   @doc "Moves a tab to a different workspace."
   @spec move_tab_to_workspace(t(), Tab.id(), non_neg_integer()) :: t()
   def move_tab_to_workspace(%__MODULE__{} = tb, tab_id, workspace_id) do
-    tb
-    |> replace_matching_tab(tab_id, &Tab.set_group(&1, workspace_id))
-    |> project_workspace_agent_tabs(workspace_id)
+    replace_matching_tab(tb, tab_id, &Tab.set_group(&1, workspace_id))
   end
 
   @doc """
@@ -786,45 +536,6 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @doc "Returns the workspace matching the given session pid, or nil."
-  @spec find_workspace_by_session(t(), pid()) :: Workspace.t() | nil
-  def find_workspace_by_session(%__MODULE__{workspaces: workspaces}, session_pid)
-      when is_pid(session_pid) do
-    Enum.find(workspaces, fn
-      %Workspace{payload: %WorkspaceAgent{session: ^session_pid}} -> true
-      _ -> false
-    end)
-  end
-
-  @doc "Ends the matching workspace sessions and clears matching orphaned agent tabs."
-  @spec session_ended(t(), pid(), :idle | :error) :: t()
-  def session_ended(%__MODULE__{} = tab_bar, session_pid, status) when is_pid(session_pid) do
-    {workspaces, ended_workspaces} =
-      Enum.map_reduce(tab_bar.workspaces, %{}, fn
-        %Workspace{id: id, payload: %WorkspaceAgent{session: ^session_pid}} = workspace, ended ->
-          workspace = Workspace.session_ended(workspace, status)
-          {workspace, Map.put(ended, id, workspace)}
-
-        workspace, ended ->
-          {workspace, ended}
-      end)
-
-    tabs =
-      Enum.map(tab_bar.tabs, fn
-        %Tab{kind: :agent, group_id: group_id, payload: %Agent{session: pid}} = tab ->
-          case Map.fetch(ended_workspaces, group_id) do
-            {:ok, workspace} -> Tab.project_agent_lifecycle(tab, workspace)
-            :error when pid == session_pid -> Tab.mark_orphan_session_down(tab, status)
-            :error -> tab
-          end
-
-        tab ->
-          tab
-      end)
-
-    %{tab_bar | workspaces: workspaces, tabs: tabs}
-  end
-
   @spec replace_matching_workspace(t(), non_neg_integer(), (Workspace.t() -> Workspace.t())) ::
           t()
   defp replace_matching_workspace(
@@ -850,7 +561,6 @@ defmodule MingaEditor.State.TabBar do
     if get_workspace(tab_bar, workspace_id) do
       tab_bar
       |> replace_matching_workspace(workspace_id, fn _current -> accepted end)
-      |> project_workspace_agent_tabs(workspace_id)
     else
       tab_bar
     end
@@ -868,55 +578,6 @@ defmodule MingaEditor.State.TabBar do
     replace_matching_workspace(tab_bar, workspace_id, &Workspace.set_icon(&1, icon))
   end
 
-  @doc "Records agent status on the identified workspace."
-  @spec set_workspace_agent_status(t(), non_neg_integer(), Tab.agent_status()) :: t()
-  def set_workspace_agent_status(tab_bar, workspace_id, status) do
-    tab_bar
-    |> replace_matching_workspace(workspace_id, &Workspace.set_agent_status(&1, status))
-    |> project_workspace_agent_tabs(workspace_id)
-  end
-
-  @doc "Binds or clears the identified workspace session."
-  @spec set_workspace_session(t(), non_neg_integer(), pid() | nil) :: t()
-  def set_workspace_session(tab_bar, workspace_id, session) do
-    tab_bar
-    |> replace_matching_workspace(workspace_id, &Workspace.set_session(&1, session))
-    |> project_workspace_agent_tabs(workspace_id)
-  end
-
-  @doc "Clears session state from the identified workspace."
-  @spec clear_workspace_session(t(), non_neg_integer()) :: t()
-  def clear_workspace_session(tab_bar, workspace_id) do
-    tab_bar
-    |> replace_matching_workspace(workspace_id, &Workspace.clear_session/1)
-    |> project_workspace_agent_tabs(workspace_id)
-  end
-
-  @doc "Returns a renderer-boundary copy whose workspaces carry no retained agent transcript."
-  @spec render_snapshot(t()) :: t()
-  def render_snapshot(%__MODULE__{workspaces: workspaces} = tab_bar) do
-    case Enum.map(workspaces, &Workspace.render_snapshot/1) do
-      ^workspaces -> tab_bar
-      snapshots -> %{tab_bar | workspaces: snapshots}
-    end
-  end
-
-  @doc "Records the inactive agent UI projection on the identified workspace."
-  @spec set_workspace_agent_ui(t(), non_neg_integer(), MingaEditor.Agent.UIState.t() | nil) :: t()
-  def set_workspace_agent_ui(tab_bar, workspace_id, agent_ui) do
-    replace_matching_workspace(tab_bar, workspace_id, &Workspace.set_agent_ui(&1, agent_ui))
-  end
-
-  @doc "Records project-view state on the identified workspace."
-  @spec set_workspace_project_view(t(), non_neg_integer(), term()) :: t()
-  def set_workspace_project_view(tab_bar, workspace_id, project_view) do
-    replace_matching_workspace(
-      tab_bar,
-      workspace_id,
-      &Workspace.set_project_view(&1, project_view)
-    )
-  end
-
   @doc "Adds a file identity to the identified workspace."
   @spec add_workspace_file(t(), non_neg_integer(), FileRef.t()) :: t()
   def add_workspace_file(tab_bar, workspace_id, %FileRef{} = file_ref) do
@@ -927,28 +588,6 @@ defmodule MingaEditor.State.TabBar do
   @spec remove_workspace_file(t(), non_neg_integer(), FileRef.t()) :: t()
   def remove_workspace_file(tab_bar, workspace_id, %FileRef{} = file_ref) do
     replace_matching_workspace(tab_bar, workspace_id, &Workspace.remove_file(&1, file_ref))
-  end
-
-  @doc "Records pending durable catch-up events on the identified workspace."
-  @spec set_workspace_pending_catchup_events(t(), non_neg_integer(), [term()]) :: t()
-  def set_workspace_pending_catchup_events(tab_bar, workspace_id, events) when is_list(events) do
-    replace_matching_workspace(
-      tab_bar,
-      workspace_id,
-      &Workspace.set_pending_catchup_events(&1, events)
-    )
-  end
-
-  @doc "Records remote connection status on the identified workspace."
-  @spec set_workspace_remote_connection_status(t(), non_neg_integer(), Tab.connection_status()) ::
-          t()
-  def set_workspace_remote_connection_status(tab_bar, workspace_id, status) do
-    tab_bar
-    |> replace_matching_workspace(
-      workspace_id,
-      &Workspace.set_remote_connection_status(&1, status)
-    )
-    |> project_workspace_agent_tabs(workspace_id)
   end
 
   @doc "Retargets one file identity in the identified workspace."
@@ -965,20 +604,7 @@ defmodule MingaEditor.State.TabBar do
 
   def restore_workspaces(%__MODULE__{} = tb, workspaces, project_root) when is_list(workspaces) do
     workspaces = ensure_manual_workspace(workspaces, project_root)
-    {tabs, next_id} = ensure_restored_workspace_tabs(tb.tabs, tb.next_id, workspaces)
-
-    tb = %{
-      tb
-      | tabs: tabs,
-        active_id: restored_active_id(tb.active_id, tabs),
-        next_id: next_id,
-        workspaces: workspaces,
-        next_workspace_id: next_restored_workspace_id(workspaces)
-    }
-
-    Enum.reduce(workspaces, tb, fn %Workspace{id: workspace_id}, acc ->
-      project_workspace_agent_tabs(acc, workspace_id)
-    end)
+    %{tb | workspaces: workspaces, next_workspace_id: next_restored_workspace_id(workspaces)}
   end
 
   @doc "Returns true if any agent workspaces exist."
@@ -1008,15 +634,6 @@ defmodule MingaEditor.State.TabBar do
     end
   end
 
-  @spec restored_active_id(Tab.id() | nil, [Tab.t()]) :: Tab.id() | nil
-  defp restored_active_id(nil, _tabs), do: nil
-
-  defp restored_active_id(active_id, [%Tab{id: first_id} | _] = tabs) do
-    if Enum.any?(tabs, &(&1.id == active_id)), do: active_id, else: first_id
-  end
-
-  defp restored_active_id(_active_id, []), do: nil
-
   @spec ensure_manual_workspace([Workspace.t()], String.t() | nil) :: [Workspace.t()]
   defp ensure_manual_workspace(workspaces, project_root) do
     case Enum.find(workspaces, &(&1.id == 0)) do
@@ -1024,32 +641,6 @@ defmodule MingaEditor.State.TabBar do
       nil -> [Workspace.new_manual(project_root) | workspaces]
     end
   end
-
-  @spec ensure_restored_workspace_tabs([Tab.t()], Tab.id(), [Workspace.t()]) ::
-          {[Tab.t()], Tab.id()}
-  defp ensure_restored_workspace_tabs(tabs, next_id, workspaces) do
-    Enum.reduce(workspaces, {tabs, next_id}, &ensure_restored_workspace_tab/2)
-  end
-
-  @spec ensure_restored_workspace_tab(Workspace.t(), {[Tab.t()], Tab.id()}) ::
-          {[Tab.t()], Tab.id()}
-  defp ensure_restored_workspace_tab(
-         %Workspace{kind: :agent, id: workspace_id, label: label},
-         {tabs, next_id}
-       ) do
-    if Enum.any?(tabs, &(&1.group_id == workspace_id)) do
-      {tabs, next_id}
-    else
-      restored_tab =
-        next_id
-        |> Tab.new_agent(label)
-        |> Tab.set_group(workspace_id)
-
-      {Enum.concat(tabs, [restored_tab]), next_id + 1}
-    end
-  end
-
-  defp ensure_restored_workspace_tab(%Workspace{}, acc), do: acc
 
   @spec next_restored_workspace_id([Workspace.t()]) :: pos_integer()
   defp next_restored_workspace_id(workspaces) do

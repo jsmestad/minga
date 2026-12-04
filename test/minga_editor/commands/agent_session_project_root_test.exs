@@ -21,7 +21,7 @@ defmodule MingaEditor.Commands.AgentSessionProjectRootTest do
   alias MingaEditor.State.Windows
   alias MingaEditor.VimState
   alias MingaEditor.Window
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.Conversations
 
   @moduletag :tmp_dir
 
@@ -37,7 +37,7 @@ defmodule MingaEditor.Commands.AgentSessionProjectRootTest do
     state =
       project
       |> editor_state(notes)
-      |> AgentSession.start_agent_session(
+      |> AgentSession.start_conversation(
         session_start_hook_enabled?: false,
         recover_interrupted_work?: false
       )
@@ -94,8 +94,7 @@ defmodule MingaEditor.Commands.AgentSessionProjectRootTest do
 
   @spec started_session(EditorState.t()) :: pid()
   defp started_session(state) do
-    assert [%{payload: %WorkspaceAgent{session: session}}] =
-             Enum.filter(state.shell_runtime.state.tab_bar.workspaces, &(&1.kind == :agent))
+    session = Conversations.session(state)
 
     assert is_pid(session)
     session

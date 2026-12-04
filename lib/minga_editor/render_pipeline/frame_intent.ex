@@ -53,6 +53,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
   defstruct @fields ++
               [
                 home_tasks: [],
+                conversation_title: nil,
                 tasks_drawer: nil,
                 diagnostics_drawer: nil,
                 quickfix_drawer: nil,
@@ -93,6 +94,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           gui_config_state: term(),
           presentation_target: MingaEditor.PresentationTarget.t() | nil,
           home_tasks: [MingaEditor.State.Launchpad.task()],
+          conversation_title: String.t() | nil,
           tasks_drawer: Minga.RenderModel.UI.TasksDrawer.t() | nil,
           diagnostics_drawer: Minga.RenderModel.UI.DiagnosticsDrawer.t() | nil,
           quickfix_drawer: Minga.RenderModel.UI.QuickfixDrawer.t() | nil,
@@ -139,6 +141,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       gui_config_state: state.appearance.gui_config_state,
       presentation_target: MingaEditor.PresentationTarget.from_editor_state(state),
       home_tasks: home_tasks(state),
+      conversation_title: conversation_title(state),
       tasks_drawer: tasks_drawer(state, focus_owner.surface == :tasks),
       diagnostics_drawer: diagnostics_drawer(state, focus_owner.surface == :diagnostics),
       quickfix_drawer: quickfix_drawer(state, focus_owner.surface == :quickfix),
@@ -146,6 +149,13 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       quit_prompt: state.session.pending_quit
     }
   end
+
+  @spec conversation_title(EditorState.t()) :: String.t() | nil
+  defp conversation_title(%EditorState{last_conversation: id, agent_connection: connection})
+       when is_binary(id),
+       do: MingaEditor.Agent.Tasks.title_for(connection.tasks, id)
+
+  defp conversation_title(%EditorState{}), do: nil
 
   @spec act_menu(term()) :: Minga.RenderModel.UI.ActMenu.t() | :hidden
   defp act_menu(%ShellState{act_menu: menu, modal: modal}) when menu != nil do
@@ -162,8 +172,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
   defp home_tasks(
          %EditorState{workspace: %{launchpad: %MingaEditor.State.Launchpad{} = home}} = state
        ) do
-    tab_bar = Runtime.state(state.shell_runtime) |> Map.get(:tab_bar)
-    MingaEditor.State.Launchpad.tasks(state.agent_connection.tasks, tab_bar, home)
+    MingaEditor.State.Launchpad.tasks(state.agent_connection.tasks, state.conversations, home)
   end
 
   defp home_tasks(%EditorState{}), do: []

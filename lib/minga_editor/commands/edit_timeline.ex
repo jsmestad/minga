@@ -12,8 +12,7 @@ defmodule MingaEditor.Commands.EditTimeline do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
-  alias MingaEditor.Effects.AgentReview
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.State, as: EditorState
 
@@ -100,7 +99,7 @@ defmodule MingaEditor.Commands.EditTimeline do
   def navigate_to_entry(state, path, entry) do
     case BufferRegistry.open_file_by_path_result(state, path) do
       {:ok, opened} ->
-        timeline = opened.workspace.agent_ui.view.edit_timeline
+        timeline = opened.workspace.agent_ui.edit_timeline
         count = EditTimeline.entry_count(timeline, path)
         timeline = EditTimeline.set_viewing(timeline, path, entry.index)
 
@@ -116,9 +115,9 @@ defmodule MingaEditor.Commands.EditTimeline do
     end
   end
 
-  @doc "Opens the resolved file comparison or its outstanding fork conflicts."
+  @doc "Opens grouped Review on the first pending attributed change in this file."
   @spec review_file(EditorState.t(), String.t()) :: EditorState.t()
-  def review_file(state, path) when is_binary(path), do: AgentReview.schedule(state, path)
+  def review_file(state, path) when is_binary(path), do: TaskReviewWorkflow.open_file(state, path)
 
   defp with_timeline(state, fun) do
     buf = state.workspace.buffers.active
@@ -128,17 +127,17 @@ defmodule MingaEditor.Commands.EditTimeline do
         NoticeWorkflow.publish(state, "No file path")
 
       path ->
-        timeline = state.workspace.agent_ui.view.edit_timeline
+        timeline = state.workspace.agent_ui.edit_timeline
         fun.(path, timeline)
     end
   end
 
   @spec navigate_file(EditorState.t(), :next | :previous) :: EditorState.t()
   defp navigate_file(state, direction) do
-    view = state.workspace.agent_ui.view
-    selected = Preview.selected_path(view.preview)
+    ui = state.workspace.agent_ui
+    selected = TaskReviewWorkflow.selected_path(state.workspace, UIState.task_id(ui))
 
-    case EditTimeline.adjacent_path(view.edit_timeline, selected, direction) do
+    case EditTimeline.adjacent_path(ui.edit_timeline, selected, direction) do
       nil -> NoticeWorkflow.publish(state, "No agent-changed files")
       path -> review_file(state, path)
     end

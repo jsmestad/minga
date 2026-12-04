@@ -20,13 +20,10 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
   alias MingaEditor.Agent.QueueSurface
   alias MingaEditor.FocusOwner
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Shell.Traditional
-  alias MingaEditor.State.AgentConnection
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.InlineAsk
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Persistence
 
   @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
@@ -66,31 +63,21 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
              await_conversation(ctx, prompt: "")
   end
 
-  test "the final key of SPC a S n commits a focused Insert composer", %{tmp_dir: dir} do
+  test "submitting the New task goal opens the named conversation beside source", %{tmp_dir: dir} do
     ctx = open_editor(dir)
 
-    assert %{
-             visible?: true,
-             lifecycle: :starting,
-             prompt: "",
-             prompt_vim_mode: 1,
-             input_focused?: true
-           } = frame_after_open(ctx, "<SPC>aS", "n")
+    assert %{visible?: true, lifecycle: :starting} =
+             frame_after_open(ctx, "<SPC>anRead README", <<13>>)
 
-    assert %{
-             visible?: true,
-             lifecycle: :conversation,
-             prompt: "",
-             prompt_vim_mode: 1,
-             input_focused?: true
-           } = await_conversation(ctx, prompt: "")
+    assert %{visible?: true, lifecycle: :conversation, title: "Read README"} =
+             await_conversation(ctx, title: "Read README")
   end
 
   test "keys typed before the open edit the file and keys after it fill the starting draft", %{
     tmp_dir: dir
   } do
     ctx = open_editor(dir)
-    send_keys_async(ctx, "x<SPC>aSnearly draft")
+    send_keys_async(ctx, "x<SPC>avearly draft")
 
     assert %{visible?: true, prompt: "early draft"} =
              await_conversation(ctx, prompt: "early draft")
@@ -98,59 +85,53 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     assert Buffer.content(ctx.buffer) == " file open before Agent starts"
   end
 
-  test "the toggle and named cycle command both return to the existing draft", %{tmp_dir: dir} do
+  test "keyboard and semantic command reopen the existing draft", %{tmp_dir: dir} do
     ctx = open_editor(dir)
     send_keys_async(ctx, "<SPC>avunfinished<Esc>")
 
     assert %{visible?: true, prompt: "unfinished"} =
              await_conversation(ctx, prompt: "unfinished")
 
-    send_keys_async(ctx, "<SPC>av")
-    refute match?(%{visible?: true}, agent_chat(ctx))
+    send_keys_sync(ctx, "<Esc>q")
+    refute Conversations.focused_id(editor_state(ctx))
 
-    send_keys_async(ctx, "<SPC>av")
+    send_keys_sync(ctx, "<SPC>av")
 
     assert %{visible?: true, prompt: "unfinished"} =
              await_conversation(ctx, prompt: "unfinished")
 
-    send_keys_async(ctx, "<Esc><SPC>av")
-    refute match?(%{visible?: true}, agent_chat(ctx))
+    send_keys_sync(ctx, "<Esc><Esc>q")
+    refute Conversations.focused_id(editor_state(ctx))
 
-    send_gui_action(ctx, {:execute_command, "cycle_agent_tabs"})
+    send_gui_action(ctx, {:execute_command, "toggle_agent_split"})
 
     assert %{visible?: true, prompt: "unfinished"} =
              await_conversation(ctx, prompt: "unfinished")
   end
 
-  test "workspace navigation and the Sessions picker restore the intended draft", %{tmp_dir: dir} do
+  test "Sessions opens the selected live conversation and its exact draft", %{tmp_dir: dir} do
     ctx = open_editor(dir)
-    send_keys_async(ctx, "<SPC>aSnarrival draft<Esc>")
+    send_keys_sync(ctx, "<SPC>anAlpha goal<CR>")
+    await_conversation(ctx, title: "Alpha goal")
+    send_keys_sync(ctx, "iarrival draft<Esc>")
     assert %{prompt: "arrival draft"} = await_conversation(ctx, prompt: "arrival draft")
-    agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
+    alpha = editor_state(ctx)
+    record = Conversations.focused_id(alpha)
+    session = Conversations.session(alpha)
 
-    send_keys_async(ctx, "<SPC>aSnsecond draft<Esc>")
-
-    assert %{visible?: true, lifecycle: :conversation, prompt: "second draft"} =
-             await_conversation(ctx, prompt: "second draft")
-
-    send_gui_action(ctx, {:execute_command, "workspace_prev"})
-
-    assert %{visible?: true, lifecycle: :conversation, prompt: "arrival draft"} =
-             await_conversation(ctx, prompt: "arrival draft")
-
-    send_gui_action(ctx, {:execute_command, "workspace_next"})
+    send_keys_sync(ctx, "<Esc>q<SPC>anBeta goal<CR>")
+    await_conversation(ctx, title: "Beta goal")
+    send_keys_sync(ctx, "isecond draft<Esc>")
 
     assert %{visible?: true, lifecycle: :conversation, prompt: "second draft"} =
              await_conversation(ctx, prompt: "second draft")
 
     send_gui_action(ctx, {:execute_command, "agent_session_switcher"})
     offer = modal_picker!(ctx).picker_ui.activation_offer
-    tab_id = agent.id
-    session = agent.payload.session
 
     {id, _, _} =
       Enum.find(offer.items, fn {_id, _index, item} ->
-        match?({_record, {:tab, ^tab_id, ^session}}, item.id)
+        match?({^record, {:live, ^session}}, item.id)
       end)
 
     send_gui_action(ctx, %MingaEditor.Target{
@@ -166,86 +147,13 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
              await_conversation(ctx, prompt: "arrival draft")
   end
 
-  test "an Agent workspace click waits out a Session slower than the default budget and commits its conversation first",
-       %{tmp_dir: dir} do
-    ctx = open_editor(dir)
-    manual = Runtime.active_tab(editor_state(ctx).shell_runtime)
-    send_keys_async(ctx, "<SPC>aSnlate draft<Esc>")
-    assert %{prompt: "late draft"} = await_conversation(ctx, prompt: "late draft")
-    agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
-
-    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{manual.group_id}"})
-    refute match?(%{visible?: true}, agent_chat(ctx))
-
-    # The suspended Session stands in for a loaded runner. The production budget
-    # would commit an Unavailable frame inside this window.
-    :ok = :sys.suspend(agent.payload.session)
-
-    frame =
-      try do
-        held = HeadlessPort.prepare_await(ctx.port)
-
-        send(
-          ctx.editor,
-          {:minga_input, {:gui_action, {:execute_command, "workspace_goto_id:#{agent.group_id}"}}}
-        )
-
-        # The click must not commit any Agent frame while the Session is held, even past the production budget.
-        held_until =
-          System.monotonic_time(:millisecond) + 2 * AgentConnection.default_arrival_budget_ms()
-
-        assert_no_agent_frame(ctx, held, held_until)
-        refute match?(%{visible?: true}, agent_chat(ctx))
-
-        HeadlessPort.prepare_await(ctx.port)
-      after
-        :ok = :sys.resume(agent.payload.session)
-      end
-
-    assert %{lifecycle: :conversation, prompt: "late draft"} =
-             first_agent_tab_frame(ctx, frame, System.monotonic_time(:millisecond) + 5_000)
-  end
-
-  test "quitting returns to the draft only from the file opened beside its conversation", %{
-    tmp_dir: dir
-  } do
-    ctx = open_editor(dir)
-    send_keys_async(ctx, "<SPC>aSnwork in progress<Esc>")
-    agent = Runtime.active_tab(editor_state(ctx).shell_runtime)
-    beside = Path.join(dir, "beside.txt")
-    later = Path.join(dir, "later.txt")
-    File.write!(beside, "beside")
-    File.write!(later, "later")
-
-    beside_state = ex(ctx, "e #{beside}")
-    editor = Runtime.active_tab(beside_state.shell_runtime)
-    assert editor.id != agent.id
-    assert editor.group_id == 0
-    assert Buffer.file_path(beside_state.workspace.buffers.active) == beside
-    assert {:ok, agent.id} == MingaEditor.Commands.Agent.origin_conversation(beside_state)
-    refute match?(%{visible?: true}, agent_chat(ctx))
-
-    later_state = ex(ctx, "e #{later}")
-    assert Buffer.file_path(later_state.workspace.buffers.active) == later
-    assert :none == MingaEditor.Commands.Agent.origin_conversation(later_state)
-
-    revisited = ex(ctx, "e #{beside}")
-    assert {:ok, agent.id} == MingaEditor.Commands.Agent.origin_conversation(revisited)
-
-    ex(ctx, "q")
-
-    assert %{visible?: true, lifecycle: :conversation, prompt: "work in progress"} =
-             await_conversation(ctx, prompt: "work in progress")
-  end
-
   test "selecting a background sub-agent opens its conversation", %{tmp_dir: dir} do
     ctx = open_editor(dir)
     handle = announce_background_session(ctx)
-    tabs = editor_state(ctx).shell_runtime.state.tab_bar
-    child = TabBar.find_by_session(tabs, handle.pid)
     refute match?(%{visible?: true}, agent_chat(ctx))
 
-    send_gui_action(ctx, {:execute_command, "workspace_goto_id:#{child.group_id}"})
+    send_keys_sync(ctx, "<SPC>aa<CR>")
+    assert Conversations.focused_id(editor_state(ctx)) == handle.session_id
 
     assert %{visible?: true, lifecycle: :conversation, prompt: ""} =
              await_conversation(ctx, prompt: "")
@@ -269,8 +177,12 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
        %{server_name: "Journey host", session_id: record, pid: session, token: token}}
 
     assert :ok = GenServer.call(ctx.editor, {:api_execute_command, connect})
-    send_keys_async(ctx, "iRemote draft<Esc>")
-    assert %{visible?: true, lifecycle: :conversation, prompt: "Remote draft"} = agent_chat(ctx)
+    assert %{visible?: true, lifecycle: :conversation} = await_conversation(ctx, [])
+    %{pid: endpoint} = SessionClient.driver(editor_state(ctx), session)
+    send_keys_sync(ctx, "iRemote draft<Esc>")
+
+    assert %{visible?: true, lifecycle: :conversation, prompt: "Remote draft"} =
+             await_conversation(ctx, prompt: "Remote draft")
 
     send_keys_sync(ctx, "<SPC>aqq")
     state = editor_state(ctx)
@@ -279,7 +191,7 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
 
     target = Target.new(record, "request-1", "approval-1")
     approval = Public.new(target, "shell", %{}, Preview.new(:command, "Check", ["pwd"]))
-    send(ctx.editor, {:agent_event, session, {:approval_pending, approval}})
+    send(ctx.editor, {:remote_agent_event, endpoint, session, {:approval_pending, approval}})
     agent = Traditional.State.agent(editor_state(ctx).shell_runtime.state)
     refute is_nil(agent.pending_approval)
 
@@ -292,8 +204,8 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
 
     %{connection: connection} = Session.editor_snapshot(session)
     send(ctx.editor, {:minga_event, :node_disconnected, disconnect})
-    send(ctx.editor, {:agent_event, session, {:connection_changed, connection}})
-    send(ctx.editor, {:agent_event, session, {:approval_pending, approval}})
+    send(ctx.editor, {:remote_agent_event, endpoint, session, {:connection_changed, connection}})
+    send(ctx.editor, {:remote_agent_event, endpoint, session, {:approval_pending, approval}})
     send_keys_async(ctx, "i<Esc>A stays<Esc>")
 
     assert %{visible?: true, lifecycle: :unavailable, prompt: "Remote draft stays"} =
@@ -331,12 +243,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     assert %{visible?: true, prompt: "Follow-up draft"} = agent_chat(ctx)
   end
 
-  defp ex(ctx, command) do
-    send_key_sync(ctx, ?:)
-    send_keys_async(ctx, command)
-    send_key_sync(ctx, 13)
-  end
-
   # Returns the first committed frame correlated to the final key, not an unrelated redraw.
   defp frame_after_open(ctx, prefix, <<final_key>>) do
     send_keys_async(ctx, prefix)
@@ -352,12 +258,7 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     end
   end
 
-  # Waits for a committed frame showing a live conversation with `expected`
-  # fields. A tab or workspace switch holds the previous committed frame until
-  # the destination Session's ordered arrival capture crosses Ingest
-  # (`MingaEditor.Agent.Arrival`), so the latest frame right after the switch
-  # can still be the departed conversation; matching the expected draft waits
-  # for the destination's own frame.
+  # Match the requested draft only after the named conversation commits its session arrival.
   defp await_conversation(ctx, expected),
     do: await_conversation(ctx, expected, System.monotonic_time(:millisecond) + 5_000)
 
@@ -385,39 +286,6 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     end
   end
 
-  defp assert_no_agent_frame(ctx, ref, deadline) do
-    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    case HeadlessPort.collect_frame(ref, timeout) do
-      {:ok, %{agent_chat: %{visible?: true} = chat}} ->
-        flunk("The held Agent workspace committed a frame: #{inspect(chat)}")
-
-      {:ok, _manual_tab} ->
-        assert_no_agent_frame(ctx, HeadlessPort.prepare_await(ctx.port), deadline)
-
-      {:error, :timeout} ->
-        HeadlessPort.cancel_await(ctx.port, ref)
-    end
-  end
-
-  # The Agent chat of the first frame, from the waiter `ref` on, that shows the Agent tab. Frames of another tab are
-  # passed over.
-  defp first_agent_tab_frame(ctx, ref, deadline) do
-    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    case HeadlessPort.collect_frame(ref, timeout) do
-      {:ok, %{agent_chat: %{visible?: true} = chat}} ->
-        chat
-
-      {:ok, _manual_tab} ->
-        first_agent_tab_frame(ctx, HeadlessPort.prepare_await(ctx.port), deadline)
-
-      {:error, :timeout} ->
-        HeadlessPort.cancel_await(ctx.port, ref)
-        flunk("No frame of the Agent tab was committed")
-    end
-  end
-
   defp conversation?(%{visible?: true, lifecycle: :conversation} = model, expected),
     do: Enum.all?(expected, fn {key, value} -> Map.get(model, key) == value end)
 
@@ -433,23 +301,5 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     send(ctx.editor, {:minga_event, :background_subagent_started, handle})
     _ = editor_state(ctx)
     handle
-  end
-
-  test "a restored workspace without a live session shows Unavailable and accepts a draft", %{
-    tmp_dir: restored_dir
-  } do
-    assert :ok =
-             Workspace.new_agent(41, "Saved journey", nil, restored_dir)
-             |> Persistence.write(restored_dir)
-
-    ctx = open_editor(restored_dir)
-    send_gui_action(ctx, {:execute_command, "workspace_next"})
-
-    assert %{visible?: true, lifecycle: :unavailable, prompt: ""} = agent_chat(ctx)
-
-    send_keys_async(ctx, "iunfinished draft<Esc>")
-
-    assert %{visible?: true, lifecycle: :unavailable, prompt: "unfinished draft"} =
-             agent_chat(ctx)
   end
 end

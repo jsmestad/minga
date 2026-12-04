@@ -21,11 +21,25 @@ public struct AgentChatHeaderView: View {
         // The full row is chosen whenever its ideal width fits, so wide panes
         // keep every labelled control. Narrower panes first drop the labels,
         // then move the commands into one menu while the model name truncates.
+        if !state.title.isEmpty {
+            HStack {
+                Text(state.title)
+                    .font(Typography.font(.emphasis))
+                    .foregroundStyle(theme.agentTextFg)
+                    .lineLimit(1)
+                    .help(state.title)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Spacing.lg)
+            .padding(.top, Spacing.sm)
+            .background(theme.agentHeaderBg)
+        }
         ViewThatFits(in: .horizontal) {
             fullRow
             iconRow
             compactRow
         }
+        .padding(.top, state.title.isEmpty ? 0 : Spacing.xs)
         .background(theme.agentHeaderBg)
 
         Rectangle()
@@ -80,6 +94,7 @@ public struct AgentChatHeaderView: View {
                 isHelpHovered = hovering
                 if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
+            iconButton(.close)
         }
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.md)
@@ -115,6 +130,7 @@ public struct AgentChatHeaderView: View {
             Spacer(minLength: 0)
 
             overflowMenu
+            iconButton(.close)
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
@@ -136,7 +152,7 @@ public struct AgentChatHeaderView: View {
 
     private var overflowMenu: some View {
         Menu {
-            ForEach(HeaderCommand.allCases, id: \.self) { command in
+            ForEach(HeaderCommand.allCases.filter { $0 != .close }, id: \.self) { command in
                 Button {
                     send(command)
                 } label: {
@@ -166,6 +182,7 @@ public struct AgentChatHeaderView: View {
         case queuedInputs = "agent_queued_inputs"
         case retainedHistory = "agent_retained_history"
         case help = "agent_toggle_help"
+        case close = "agent_close"
 
         var title: String {
             switch self {
@@ -173,6 +190,7 @@ public struct AgentChatHeaderView: View {
             case .queuedInputs: "Queued Inputs"
             case .retainedHistory: "Retained History"
             case .help: "Keyboard Shortcuts"
+            case .close: "Close"
             }
         }
 
@@ -182,6 +200,7 @@ public struct AgentChatHeaderView: View {
             case .queuedInputs: "list.bullet.rectangle"
             case .retainedHistory: "clock.arrow.circlepath"
             case .help: "questionmark.circle"
+            case .close: "xmark"
             }
         }
 
@@ -191,6 +210,7 @@ public struct AgentChatHeaderView: View {
             case .queuedInputs: "Inspect queued Agent inputs (SPC a q q)"
             case .retainedHistory: "Read retained messages (SPC a S H)"
             case .help: "Keyboard shortcuts (?)"
+            case .close: "Close conversation (q)"
             }
         }
 
@@ -198,7 +218,7 @@ public struct AgentChatHeaderView: View {
         var accessibilityHint: String {
             switch self {
             case .help: "Shows keybinding cheatsheet"
-            case .checklist, .queuedInputs, .retainedHistory: ""
+            case .checklist, .queuedInputs, .retainedHistory, .close: ""
             }
         }
 
@@ -208,6 +228,7 @@ public struct AgentChatHeaderView: View {
             case .queuedInputs: "Queued Agent inputs"
             case .retainedHistory: "Retained Agent history"
             case .help: "Agent help"
+            case .close: "Close conversation"
             }
         }
     }

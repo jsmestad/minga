@@ -13,7 +13,7 @@ defmodule MingaEditor.UI.Picker.AgentHistorySource do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.{Context, Item}
 
-  @typep origin :: {non_neg_integer(), ConnectionTarget.t()}
+  @typep origin :: {String.t(), ConnectionTarget.t()}
   @typep source :: ConnectionTarget.t() | Cursor.t()
   @page_size 24
   # The item section shares one 16-bit byte budget across the whole page.

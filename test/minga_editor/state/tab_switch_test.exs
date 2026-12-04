@@ -13,7 +13,6 @@ defmodule MingaEditor.State.TabSwitchTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias MingaEditor.Commands.BufferManagement
-  alias MingaEditor.Commands.Workspace, as: WorkspaceCommands
   alias MingaEditor.Handlers.LspEventHandler
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
@@ -30,7 +29,6 @@ defmodule MingaEditor.State.TabSwitchTest do
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.State.Workspace, as: WorkspaceModel
 
   alias MingaEditor.State.Highlighting
   alias MingaEditor.UI.Highlight
@@ -146,7 +144,8 @@ defmodule MingaEditor.State.TabSwitchTest do
     {tb, agent_tab} = TabBar.add(tb, :agent, "Agent")
 
     # Build agent tab context with :agent keymap_scope and agent_chat window
-    agent_window = Window.new_agent_chat(win_id, 24, 80)
+    agent_window =
+      Window.new_agent_chat(win_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
     agent_ws = %SessionState{
       editing: VimState.new(),
@@ -284,7 +283,9 @@ defmodule MingaEditor.State.TabSwitchTest do
 
     test "switching from nil-active inserted tab activates through root transition" do
       state = base_state()
-      agent_window = Window.new_agent_chat(1, 24, 80)
+
+      agent_window =
+        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
       agent_context = %{
         keymap_scope: :agent,
@@ -386,41 +387,6 @@ defmodule MingaEditor.State.TabSwitchTest do
                OperationFeedback.fetch(switched.feedback.operation_feedback, operation.id)
 
       assert pending_operation.status == :pending
-    end
-
-    test "restored workspace tabs keep root active until explicit workspace switch" do
-      workspace_one = WorkspaceModel.new_agent(5, "One", self())
-      workspace_two = WorkspaceModel.new_agent(6, "Two", self())
-
-      tab_bar =
-        TabBar.new_empty()
-        |> TabBar.restore_workspaces([workspace_one, workspace_two], "/tmp/minga")
-
-      state =
-        base_state()
-        |> then(fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              tab_bar
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      assert TabBar.active_workspace_id(tab_bar) == 0
-
-      new_state = WorkspaceCommands.workspace_next(state)
-
-      assert new_state.shell_runtime.state.tab_bar.active_id != nil
-      assert TabBar.active_workspace_id(new_state.shell_runtime.state.tab_bar) == workspace_one.id
     end
 
     test "file-to-file preserves both tab contexts" do

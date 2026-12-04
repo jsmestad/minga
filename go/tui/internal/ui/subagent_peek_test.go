@@ -89,6 +89,7 @@ func TestSubagentPeekParentEnterAndPointerAddressDisplayedInvocation(t *testing.
 	}
 
 	updated, _ = m.Update(port.PacketMsg{Commands: []protocol.Command{beginFrame(2, 1), peekChromeForTest(2, peekFocused|peekEditing|peekHasResult),
+		conversationPlacementCommand(m, uiRect{X: m.layout.body.X, Y: m.layout.body.Y, Width: 39, Height: 25}),
 		peekTranscriptForTest(replaceFrame(7, protocol.AgentChatMessage{ID: 3, Kind: agentKindAssistant, Text: "Independent child activity"})), commitFrame(2)}})
 	m = updated.(Model)
 	shown := m.View()
@@ -129,6 +130,7 @@ func TestSubagentPeekParentFitCannotClaimChildCells(t *testing.T) {
 	before, _ := m.agentPromptPlacement()
 	updated, _ := m.Update(port.PacketMsg{Commands: []protocol.Command{
 		beginFrame(2, 1), peekChromeForTest(1, peekFocused),
+		conversationPlacementCommand(m, uiRect{X: m.layout.body.X, Y: m.layout.body.Y, Width: 39, Height: 24}),
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 823}},
 		commitFrame(2),
 	}})
@@ -149,18 +151,20 @@ func TestSubagentPeekParentFitCannotClaimChildCells(t *testing.T) {
 
 func TestSubagentPeekNarrowHeaderAndSiblingStripKeepChildIdentity(t *testing.T) {
 	m := residentModel(t, 0)
-	m.width = 60
 	peek := peekChromeForTest(1, peekFocused)
 	pane := &peek.Chrome.SubagentPeek.Panes[0]
 	pane.Title = "Terminal Audit"
 	pane.Parent = "An unnecessarily long description of the parent conversation"
+	pane.ParentRect = generated.Rect{Width: 40, Height: 25}
+	pane.PeekRect = generated.Rect{Col: 41, Width: 39, Height: 25}
 	pane.Siblings = make([]generated.SubagentPeekSibling, 16)
 	for i := range pane.Siblings {
 		pane.Siblings[i] = generated.SubagentPeekSibling{Token: fmt.Sprintf("child-%d", i+1), State: 1}
 	}
 	pane.Token = pane.Siblings[0].Token
 	updated, _ := m.Update(port.PacketMsg{Commands: []protocol.Command{
-		beginFrame(1, 0), testThemeCommand(), peek, commitFrame(1),
+		beginFrame(1, 0), testThemeCommand(), peek,
+		conversationPlacementCommand(m, uiRect{X: m.layout.body.X, Y: m.layout.body.Y, Width: 40, Height: 25}), commitFrame(1),
 	}})
 	m = updated.(Model)
 	shown := m.View()

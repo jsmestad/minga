@@ -18,6 +18,7 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
   alias MingaAgent.Test.ModelSelectionFixture
   alias MingaAgent.RuntimeState
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaEditor.Agent.ConnectionAction
   alias MingaEditor.Agent.ConnectionSetup
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.{Policy, Request}
@@ -30,8 +31,7 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Picker, as: PickerState
   alias MingaEditor.State.Search
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.AgentConnectionSource
   alias MingaEditor.UI.Picker.AgentModelSource
@@ -41,6 +41,7 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
   alias MingaEditor.UI.Theme
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
+  alias MingaEditor.{Window, WindowTree}
 
   defmodule RejectingSession do
     use GenServer
@@ -1283,7 +1284,8 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
     assert {:noreply, notified} = MingaEditor.handle_info(saved, state)
     assert notified.shell_runtime.state.notice.message == "API key saved."
 
-    replacement = connection(session)
+    replacement_session = start_supervised!({ModelPickerSession, []}, id: :replacement)
+    replacement = connection(replacement_session)
     assert replacement.target.session_id == committed.target.session_id
     {replaced, ^id} = editor_state(replacement, "Restored Model", nil)
 
@@ -1299,11 +1301,10 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
     {state, id} = editor_state(%{original | operation: {:connecting, first}}, "Active Model", nil)
     url = "https://auth.openai.com/oauth/authorize?fixture=1"
     ready = MingaAgent.OAuth.ManualReady.new(original.target, first, self(), "first", url)
-    state = ConnectionSetup.offer_oauth(state, id, ready)
+    state = ConnectionSetup.offer_oauth(state, ready)
     prompt = state.workspace.agent_ui.connection_prompt
 
     effect = %ConnectionSetup{
-      workspace_id: id,
       target: original.target,
       intent: {:authorization_url, :open, prompt}
     }
@@ -1317,27 +1318,95 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
       editor_state(%{original | operation: {:connecting, next}}, "Active Model", nil)
 
     ready = MingaAgent.OAuth.ManualReady.new(original.target, next, self(), "next", url)
-    replacement = ConnectionSetup.offer_oauth(replacement, id, ready)
+    replacement = ConnectionSetup.offer_oauth(replacement, ready)
     {ignored, _} = ConnectionSetup.apply(replacement, failed)
     assert ignored.shell_runtime.state.notice == replacement.shell_runtime.state.notice
     assert ignored.workspace.agent_ui.connection_prompt.operation_ref == next
   end
 
+  test "an inactive result reaches only its captured target, while retries and model results from a replaced attachment are stale" do
+    session_a = start_supervised!({ModelPickerSession, []}, id: :model_a)
+    session_b = start_supervised!({ModelPickerSession, []}, id: :model_b)
+    connection_a = connection(session_a)
+    connection_b = connection(session_b, "other-conversation")
+    {focused_a, id_a} = editor_state(connection_a, "A", nil)
+    {focused_b, id_b} = editor_state(connection_b, "B", nil)
+    assert {:ok, entry_a} = Conversations.fetch(focused_a, id_a)
+    focused_b = Conversations.open(focused_b, entry_a)
+    assert {:ok, ^id_b, ^connection_b} = ConnectionAction.origin(focused_b)
+
+    retry = %ConnectionAction{target: connection_a.target, intent: :retry}
+    request = Request.new(retry, {:agent_connection, session_a}, Policy.fifo(0))
+    failed = Outcome.failed(request, :session_unavailable)
+    {updated, ^failed} = ConnectionAction.apply(focused_b, failed)
+
+    assert {:ok,
+            %{
+              ui: %{
+                toast: %{
+                  message: "The original agent session is unavailable. Reconnect before retrying."
+                }
+              }
+            }} =
+             Conversations.fetch(updated, id_a)
+
+    assert {:ok, %{ui: %{toast: nil}}} = Conversations.fetch(updated, id_b)
+    assert updated.workspace.agent_ui == focused_b.workspace.agent_ui
+    assert updated.shell_runtime.state.notice == focused_b.shell_runtime.state.notice
+
+    model = %ConnectionAction{target: connection_a.target, intent: {:model, "test/model"}}
+    request = Request.new(model, {:agent_connection, session_a}, Policy.fifo(0))
+    result = Outcome.failed(request, :stale_target)
+    replacement = start_supervised!({ModelPickerSession, []}, id: :model_a_replacement)
+    {new_a, ^id_a} = editor_state(connection(replacement), "New A", nil)
+
+    before_snapshot =
+      Conversations.update(
+        focused_a,
+        id_a,
+        &Conversation.refresh_session_pid(&1, session_a, replacement)
+      )
+
+    for state <- [new_a, before_snapshot, Conversations.close(focused_b, id_a)] do
+      assert {^state, %Outcome{value: {:stale, :connection_origin_removed}}} =
+               ConnectionAction.apply(state, result)
+    end
+  end
+
+  test "moving focus to another conversation drops sensitive input without moving the offered request" do
+    session_a = start_supervised!({ModelPickerSession, []}, id: :credential_a)
+    session_b = start_supervised!({ModelPickerSession, []}, id: :credential_b)
+    ref = make_ref()
+    connection_a = %{connection(session_a) | operation: {:connecting, ref}}
+    connection_b = connection(session_b, "credential-conversation-b")
+    {state, id_a} = editor_state(connection_a, "A", nil)
+    {focused_b, id_b} = editor_state(connection_b, "B", nil)
+    assert {:ok, entry_b} = Conversations.fetch(focused_b, id_b)
+    state = Conversations.open(state, entry_b)
+    offered = ConnectionSetup.offer(state, connection_a.target, ref, {:api_key, "openai"})
+    assert {:prompt, %{prompt_ui: %{sensitive: true}}} = offered.shell_runtime.state.modal
+
+    # Use the production split/focus path to dispose of the old sensitive modal.
+    moved = Conversations.open_in_split(offered, id_b)
+    assert moved.shell_runtime.state.modal == :none
+
+    assert {:ok, %{ui: %{connection_prompt: %{operation_ref: ^ref}}}} =
+             Conversations.fetch(moved, id_a)
+
+    assert {:ok, %{ui: %{connection_prompt: nil}}} = Conversations.fetch(moved, id_b)
+
+    assert ConnectionSetup.offer(moved, connection_a.target, ref, {:api_key, "openai"}).shell_runtime.state.modal ==
+             :none
+  end
+
   defp editor_state(
-         %ConnectionSnapshot{target: %{session: session}} = connection,
+         %ConnectionSnapshot{target: %{session: session, session_id: id}} = connection,
          model_name,
          scheduler
        ) do
-    {tab_bar, workspace} =
-      1
-      |> Tab.new_agent("Agent")
-      |> TabBar.new()
-      |> TabBar.add_workspace("Agent", session)
-
-    tab_bar =
-      tab_bar
-      |> TabBar.move_tab_to_workspace(1, workspace.id)
-      |> Map.put(:active_id, 1)
+    viewport = Viewport.new(80, 24)
+    chat = Window.new_agent_chat(1, id, viewport, nil)
+    windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => chat})
 
     agent_ui =
       UIState.new()
@@ -1347,32 +1416,26 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
     state =
       %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: nil, rendering: :disabled},
-        workspace: %MingaEditor.Session.State{editing: VimState.new(), agent_ui: agent_ui},
+        workspace: %MingaEditor.Session.State{
+          editing: VimState.new(),
+          agent_ui: agent_ui,
+          windows: windows,
+          keymap_scope: :agent
+        },
         effect_scheduler: scheduler
       }
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tab_bar
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+      |> Conversations.open(Conversation.attach(Conversation.new(id, agent_ui), session))
+      |> Conversations.remember(id)
       |> MingaEditor.Shell.Traditional.Workflow.install_agent_state(%AgentState{
         runtime: %RuntimeState{status: :idle},
         error: nil,
         spinner_timer: nil
       })
 
-    {state, workspace.id}
+    {state, id}
   end
 
-  defp context(%ConnectionSnapshot{target: %{session: session} = target} = snapshot, workspace_id) do
+  defp context(%ConnectionSnapshot{target: %{session: session} = target} = snapshot, _id) do
     %Context{
       buffers: %Buffers{},
       editing: VimState.new(),
@@ -1384,7 +1447,6 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
         context: %{
           target: target,
           connection: snapshot,
-          workspace_id: workspace_id,
           connection_prompt: nil
         }
       },
@@ -1413,9 +1475,9 @@ defmodule MingaEditor.UI.Picker.AgentModelSourceTest do
   defp request_provider(%{meta: %{intent: {:model, selection}}}),
     do: selection.route.request_provider
 
-  defp connection(session) do
+  defp connection(session, id \\ "fixture-conversation") do
     %ConnectionSnapshot{
-      target: ConnectionTarget.new(session, "fixture-conversation", nil, make_ref()),
+      target: ConnectionTarget.new(session, id, nil, make_ref()),
       credential_readiness: :configured,
       provider_phase: :running,
       model_selection: nil,

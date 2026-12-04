@@ -508,6 +508,7 @@ defmodule MingaAgent.Session do
 
   @typedoc "Snapshot of session state needed by the editor for rendering."
   @type editor_snapshot :: %{
+          optional(:conversation_title) => String.t() | nil,
           status: status(),
           display_status: TurnExecution.display_status(),
           stop_target: {String.t(), String.t()} | nil,
@@ -634,7 +635,7 @@ defmodule MingaAgent.Session do
     GenServer.call(session, {:remote_composer, record_id, authority, operation})
   end
 
-  @type composer_draft_correlation :: reference() | {non_neg_integer(), reference()}
+  @type composer_draft_correlation :: reference() | {String.t() | non_neg_integer(), reference()}
 
   @doc "Requests a record-bound draft read or commit and reports the outcome to the caller."
   @spec request_composer_draft(
@@ -716,25 +717,39 @@ defmodule MingaAgent.Session do
     GenServer.cast(session, {:request_connection_cancel, target, operation_ref, self()})
   end
 
-  @doc "Serializes exact-target API-key installation against cancellation and supersession."
+  @doc "Serializes API-key installation for the exact local session."
   @spec commit_api_key(
-          GenServer.server(),
+          pid(),
           ConnectionTarget.t(),
           reference(),
           String.t(),
           Secret.t()
         ) ::
           {:ok, ConnectionSnapshot.t()} | {:error, atom()}
-  def commit_api_key(session, target, operation_ref, provider, secret) do
+  def commit_api_key(
+        session,
+        %ConnectionTarget{session: session} = target,
+        operation_ref,
+        provider,
+        secret
+      )
+      when is_pid(session) and node(session) == node() do
     GenServer.call(session, {:commit_api_key, target, operation_ref, provider, secret})
   end
 
+  def commit_api_key(_session, _target, _operation_ref, _provider, _secret),
+    do: {:error, :local_credentials_only}
+
   @doc "Commits acquired OAuth credentials for the original target and authorized worker."
-  @spec commit_oauth(GenServer.server(), ConnectionTarget.t(), reference(), Secret.t()) ::
+  @spec commit_oauth(pid(), ConnectionTarget.t(), reference(), Secret.t()) ::
           {:ok, ConnectionSnapshot.t()} | {:error, atom()}
-  def commit_oauth(session, target, operation_ref, secret) do
+  def commit_oauth(session, %ConnectionTarget{session: session} = target, operation_ref, secret)
+      when is_pid(session) and node(session) == node() do
     GenServer.call(session, {:commit_oauth, target, operation_ref, secret})
   end
+
+  def commit_oauth(_session, _target, _operation_ref, _secret),
+    do: {:error, :local_credentials_only}
 
   @doc "Reports failure only for the current OAuth operation and its authorized actor."
   @spec report_oauth_failure(GenServer.server(), ConnectionTarget.t(), reference(), atom()) :: :ok
@@ -939,13 +954,6 @@ defmodule MingaAgent.Session do
     GenServer.call(session, {:load_session, session_id, origin_id})
   end
 
-  @doc "Starts loading a saved session without waiting; the reply is `load_session/3`'s result."
-  @spec request_load_session(pid(), String.t(), String.t() | nil) :: :gen_server.request_id()
-  def request_load_session(session, session_id, origin_id \\ nil)
-      when is_pid(session) and node(session) == node() and is_binary(session_id) do
-    :gen_server.send_request(session, {:load_session, session_id, origin_id})
-  end
-
   @doc """
   Explicitly imports an unversioned display-only session into a new portable record.
 
@@ -959,12 +967,12 @@ defmodule MingaAgent.Session do
     GenServer.call(session, {:import_legacy_session, session_id, origin_id})
   end
 
-  @doc "Starts a legacy import without waiting; the reply is `import_legacy_session/3`'s result."
-  @spec request_import_legacy_session(pid(), String.t(), String.t() | nil) ::
-          :gen_server.request_id()
-  def request_import_legacy_session(session, session_id, origin_id)
-      when is_pid(session) and node(session) == node() and is_binary(session_id) do
-    :gen_server.send_request(session, {:import_legacy_session, session_id, origin_id})
+  @doc "Copies a legacy record without changing the identity of the current Session."
+  @spec request_copy_legacy_session(pid(), String.t(), String.t()) :: :gen_server.request_id()
+  def request_copy_legacy_session(session, source_id, origin_id)
+      when is_pid(session) and node(session) == node() and is_binary(source_id) and
+             is_binary(origin_id) do
+    :gen_server.send_request(session, {:copy_legacy_session, source_id, origin_id})
   end
 
   @doc "Returns lightweight metadata about this session (for the picker)."
@@ -1071,6 +1079,26 @@ defmodule MingaAgent.Session do
   def broker_attach(session, pid, role, questions?) when is_pid(pid) and is_boolean(questions?) do
     GenServer.call(session, {:broker_attach, pid, role, questions?})
   end
+
+  @doc "Prepares a one-use, monitored editor attachment without assigning a role."
+  @spec broker_reserve_editor(GenServer.server(), pid()) ::
+          {:ok, reference()} | {:error, :already_attached}
+  def broker_reserve_editor(session, endpoint) when is_pid(endpoint),
+    do: GenServer.call(session, {:broker_reserve_editor, endpoint})
+
+  @doc "Installs a question-capable driver only from a matching live reservation."
+  @spec broker_commit_editor(GenServer.server(), pid(), reference()) ::
+          {:ok, broker_attachment()} | {:error, :not_driver | :stale_attachment}
+  def broker_commit_editor(session, endpoint, reservation)
+      when is_pid(endpoint) and is_reference(reservation),
+      do: GenServer.call(session, {:broker_commit_editor, endpoint, reservation})
+
+  @doc "Fences an exact editor reservation without granting authority over attached drivers."
+  @spec broker_retire_editor(GenServer.server(), pid(), reference()) ::
+          :ok | {:error, :not_driver | :stale_attachment}
+  def broker_retire_editor(session, endpoint, reservation)
+      when is_pid(endpoint) and is_reference(reservation),
+      do: GenServer.call(session, {:broker_retire_editor, endpoint, reservation})
 
   @doc "Rolls back only the monitor installed by a failed broker attach."
   @spec rollback_broker_attach(GenServer.server(), broker_attachment()) :: :ok
@@ -1520,10 +1548,10 @@ defmodule MingaAgent.Session do
   end
 
   @doc "Recalls volatile queued input asynchronously for an exact local conversation."
-  @spec request_volatile_queue_recall(pid(), reference(), pos_integer()) :: :ok
-  def request_volatile_queue_recall(session, conversation, workspace)
-      when node(session) == node() and is_reference(conversation) do
-    GenServer.cast(session, {:recall_volatile_queue, self(), conversation, workspace})
+  @spec request_volatile_queue_recall(pid(), reference(), String.t()) :: :ok
+  def request_volatile_queue_recall(session, conversation, owner)
+      when node(session) == node() and is_reference(conversation) and is_binary(owner) do
+    GenServer.cast(session, {:recall_volatile_queue, self(), conversation, owner})
   end
 
   @doc "Clears both queues without returning their contents."
@@ -1710,7 +1738,7 @@ defmodule MingaAgent.Session do
 
     state = %{
       session_id: session_id,
-      custom_title: nil,
+      custom_title: SessionStore.initial_title(opts[:conversation_title]),
       archived?: false,
       artifact_runtime: Keyword.get(opts, :artifact_runtime),
       workdir: Keyword.get(opts, :workdir),
@@ -2255,11 +2283,29 @@ defmodule MingaAgent.Session do
       do: {:reply, {:error, :stale_session}, state}
 
   def handle_call({:import_legacy_session, session_id, _origin_id}, from, state) do
-    case SessionStore.load_legacy(session_id, state.session_store_dir) do
-      {:ok, legacy_data} -> persist_legacy_import(state, session_id, legacy_data, from)
-      {:error, reason} -> {:reply, {:error, reason}, state}
+    case copy_legacy_session(state, session_id) do
+      {:ok, data} -> begin_loaded_session_restore(state, data, from)
+      {:error, _reason} = error -> {:reply, error, state}
     end
   end
+
+  def handle_call(
+        {:copy_legacy_session, id, origin},
+        {caller, _},
+        %{session_id: origin, foreground_subagent?: false} = state
+      )
+      when node(caller) == node() and is_binary(id) and is_binary(origin) do
+    result =
+      case copy_legacy_session(state, id) do
+        {:ok, data} -> {:ok, data.id}
+        {:error, _reason} = error -> error
+      end
+
+    {:reply, result, state}
+  end
+
+  def handle_call({:copy_legacy_session, _id, _origin}, _from, state),
+    do: {:reply, {:error, :stale_session}, state}
 
   def handle_call(:status, _from, state) do
     {:reply, TurnExecution.status(state.turn_execution), state}
@@ -2557,6 +2603,49 @@ defmodule MingaAgent.Session do
   def handle_call({:broker_attach, pid, role, questions?}, _from, state) do
     mode = if questions?, do: :remote, else: false
     reply_to_subscribe(state, pid, role, mode)
+  end
+
+  def handle_call({:broker_reserve_editor, endpoint}, _from, state) do
+    reservation = make_ref()
+    monitor = Process.monitor(endpoint)
+
+    case SubscriberLifecycle.reserve_editor(
+           state.subscriber_lifecycle,
+           endpoint,
+           reservation,
+           monitor
+         ) do
+      {:ok, lifecycle} ->
+        {:reply, {:ok, reservation}, %{state | subscriber_lifecycle: lifecycle}}
+
+      {:error, :already_attached} = error ->
+        Process.demonitor(monitor, [:flush])
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call({:broker_commit_editor, endpoint, reservation}, _from, state) do
+    commit_editor_attachment(state, endpoint, reservation)
+  end
+
+  def handle_call({:broker_retire_editor, endpoint, reservation}, _from, state) do
+    lifecycle = state.subscriber_lifecycle
+
+    if SubscriberLifecycle.role(lifecycle, endpoint) == nil do
+      case SubscriberLifecycle.take_editor_reservation(lifecycle, endpoint, reservation) do
+        {:ok, detached, monitor} ->
+          Process.demonitor(monitor, [:flush])
+          {:reply, :ok, %{state | subscriber_lifecycle: detached}}
+
+        :absent ->
+          {:reply, :ok, state}
+
+        :stale ->
+          {:reply, {:error, :stale_attachment}, state}
+      end
+    else
+      {:reply, {:error, :not_driver}, state}
+    end
   end
 
   def handle_call({:rollback_broker_attach, pid, ref}, _from, state) do
@@ -4044,22 +4133,16 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec persist_legacy_import(
-          state(),
-          String.t(),
-          SessionStore.session_data(),
-          GenServer.from()
-        ) ::
-          {:reply, term(), state()} | {:noreply, state()}
-  defp persist_legacy_import(state, session_id, legacy_data, from) do
-    imported_data = prepare_legacy_import(legacy_data, legacy_import_id(session_id))
+  @spec copy_legacy_session(state(), String.t()) ::
+          {:ok, SessionStore.session_data()} | {:error, term()}
+  defp copy_legacy_session(state, source_id) do
+    with {:ok, legacy_data} <- SessionStore.load_legacy(source_id, state.session_store_dir) do
+      imported = prepare_legacy_import(legacy_data, legacy_import_id(source_id))
 
-    case SessionStore.save(imported_data, state.session_store_dir, artifact_store_opts(state)) do
-      :ok ->
-        begin_loaded_session_restore(state, imported_data, from)
-
-      {:error, reason} ->
-        {:reply, {:error, {:legacy_import_persistence_failed, reason}}, state}
+      case SessionStore.save(imported, state.session_store_dir, artifact_store_opts(state)) do
+        :ok -> {:ok, imported}
+        {:error, reason} -> {:error, {:legacy_import_persistence_failed, reason}}
+      end
     end
   end
 
@@ -4284,14 +4367,14 @@ defmodule MingaAgent.Session do
     {:noreply, state}
   end
 
-  def handle_cast({:recall_volatile_queue, caller, conversation, workspace}, state) do
+  def handle_cast({:recall_volatile_queue, caller, conversation, owner}, state) do
     if state.connection.conversation == conversation and
          not Persistence.enabled?(state.persistence) do
       {{steering, follow_up}, execution} = TurnExecution.recall_queues(state.turn_execution)
 
       send(
         caller,
-        {:volatile_queue_recalled, self(), conversation, workspace, steering ++ follow_up}
+        {:volatile_queue_recalled, self(), conversation, owner, steering ++ follow_up}
       )
 
       {:noreply, broadcast(%{state | turn_execution: execution}, :queues_recalled)}
@@ -7568,6 +7651,37 @@ defmodule MingaAgent.Session do
     end
   end
 
+  @spec commit_editor_attachment(state(), pid(), reference()) ::
+          {:reply, {:ok, broker_attachment()} | {:error, :not_driver | :stale_attachment},
+           state()}
+  defp commit_editor_attachment(state, endpoint, reservation) do
+    case SubscriberLifecycle.take_editor_reservation(
+           state.subscriber_lifecycle,
+           endpoint,
+           reservation
+         ) do
+      {:ok, lifecycle, monitor} ->
+        state = %{state | subscriber_lifecycle: lifecycle}
+
+        if SubscriberLifecycle.driver(lifecycle) == nil do
+          case SubscriberLifecycle.prepare_subscribe(lifecycle, endpoint, :driver) do
+            {:monitor, preparation} ->
+              install_subscriber(state, endpoint, preparation, :remote, monitor)
+
+            {:already_attached, _lifecycle} ->
+              Process.demonitor(monitor, [:flush])
+              {:reply, {:error, :stale_attachment}, state}
+          end
+        else
+          Process.demonitor(monitor, [:flush])
+          {:reply, {:error, :not_driver}, state}
+        end
+
+      _retired_or_wrong ->
+        {:reply, {:error, :stale_attachment}, state}
+    end
+  end
+
   @spec monitor_subscriber(
           state(),
           pid(),
@@ -7576,8 +7690,17 @@ defmodule MingaAgent.Session do
         ) ::
           {:reply, {:ok, broker_attachment()}, state()}
   defp monitor_subscriber(state, pid, preparation, questions?) do
-    monitor_ref = Process.monitor(pid)
+    install_subscriber(state, pid, preparation, questions?, Process.monitor(pid))
+  end
 
+  @spec install_subscriber(
+          state(),
+          pid(),
+          SubscriberLifecycle.subscription_preparation(),
+          boolean() | :remote,
+          reference()
+        ) :: {:reply, {:ok, broker_attachment()}, state()}
+  defp install_subscriber(state, pid, preparation, questions?, monitor_ref) do
     case SubscriberLifecycle.complete_subscribe(
            state.subscriber_lifecycle,
            preparation,
@@ -7682,6 +7805,9 @@ defmodule MingaAgent.Session do
         state = cancel_connection_for_owner(%{state | subscriber_lifecycle: lifecycle}, pid)
         record_user_disconnected(state, pid, attachment.role, reason)
         maybe_schedule_idle_gc(state)
+
+      {:reservation_removed, lifecycle} ->
+        %{state | subscriber_lifecycle: lifecycle}
 
       {:error, :stale_monitor} ->
         state
@@ -7804,6 +7930,7 @@ defmodule MingaAgent.Session do
   defp editor_snapshot_from_state(state) do
     %{
       status: TurnExecution.status(state.turn_execution),
+      conversation_title: state.custom_title,
       display_status: TurnExecution.display_status(state.turn_execution),
       stop_target: active_turn_target(state),
       continue_target: continue_target(state),
@@ -10940,6 +11067,7 @@ defmodule MingaAgent.Session do
         title:
           readable_title(first_assistant_text(messages)) ||
             readable_title(first_user_prompt(messages)),
+        custom_title: state.custom_title,
         model_name: state.provider.model_name,
         provider_name: state.provider.provider_name,
         model_selection: saved_model_selection(state),

@@ -189,7 +189,10 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
     test "a missing composer logs one warning with the Agent window identity across frames" do
       state = gui_state(content: "regular buffer")
       win_id = state.workspace.windows.active
-      window = Window.new_agent_chat(win_id, 24, 80)
+
+      window =
+        Window.new_agent_chat(win_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+
       windows = %{state.workspace.windows | map: %{win_id => window}}
       state = %{state | workspace: %{state.workspace | windows: windows, agent_ui: UIState.new()}}
       intent = Intent.from_editor_state(state)
@@ -210,7 +213,10 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
     test "agent prompt publishes its source lease and canonical text geometry without forcing refresh" do
       state = gui_state(content: "regular buffer")
       win_id = state.workspace.windows.active
-      window = Window.new_agent_chat(win_id, 24, 80)
+
+      window =
+        Window.new_agent_chat(win_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+
       windows = %{state.workspace.windows | map: %{win_id => window}}
       agent_ui = UIState.new() |> MingaEditor.Agent.PromptBuffer.ensure()
 

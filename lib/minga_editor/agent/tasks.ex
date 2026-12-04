@@ -55,6 +55,7 @@ defmodule MingaEditor.Agent.Tasks do
 
     entry =
       entry
+      |> maybe(Keyword.get(opts, :session_id), &Entry.bind_conversation/2)
       |> maybe(Keyword.get(opts, :title), &Entry.name/2)
       |> maybe(Keyword.get(opts, :parent), &Entry.adopt/2)
 

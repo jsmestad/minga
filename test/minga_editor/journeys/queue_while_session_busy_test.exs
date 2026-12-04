@@ -17,7 +17,6 @@ defmodule MingaEditor.Journeys.QueueWhileSessionBusyTest do
   alias MingaAgent.Session
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow
 
@@ -294,7 +293,7 @@ defmodule MingaEditor.Journeys.QueueWhileSessionBusyTest do
       wait_until(
         ctx,
         fn state ->
-          session = Runtime.active_session(state.shell_runtime)
+          session = MingaEditor.State.Conversations.session(state)
 
           is_pid(session) and
             match?(
@@ -310,7 +309,7 @@ defmodule MingaEditor.Journeys.QueueWhileSessionBusyTest do
         message: "expected SPC a v to attach a running session with its draft loaded"
       )
 
-    Runtime.active_session(state.shell_runtime)
+    MingaEditor.State.Conversations.session(state)
   end
 
   defp await_working(ctx) do

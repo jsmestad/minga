@@ -18,13 +18,13 @@
         },
         "agent_chat": {
           "cols": 183,
-          "rows": 44,
-          "prompt": {"cols": 177, "rows": 8}
+          "rows": 45,
+          "prompt": {"cols": 84, "rows": 8}
         },
         "agent_chat+subagent_peek": {
           "cols": 183,
           "rows": 45,
-          "prompt": {"cols": 84, "rows": 8}
+          "prompt": {"cols": 38, "rows": 8}
         },
         "empty_state": {
           "cols": 183,
@@ -56,8 +56,8 @@
         },
         "tasks_drawer+agent_chat": {
           "cols": 183,
-          "rows": 31,
-          "prompt": {"cols": 177, "rows": 8}
+          "rows": 32,
+          "prompt": {"cols": 84, "rows": 8}
         },
         "output_drawer": {
           "rows": 36

@@ -43,7 +43,6 @@ defmodule MingaEditor.Renderer.BufferChanges do
       end)
 
     %{state | resident_windows: residents}
-    |> State.commit_review_windows(output)
   end
 
   @doc "Invalidates one renderer-owned window for targeted frontend recovery."
@@ -60,7 +59,6 @@ defmodule MingaEditor.Renderer.BufferChanges do
       |> Map.reject(fn {_id, value} -> is_nil(value) end)
 
     %{state | resident_windows: residents}
-    |> State.invalidate_review_window(window_id)
   end
 
   @spec consume_buffers(State.t(), %{optional(pid()) => non_neg_integer()}) :: State.t()

@@ -1,223 +1,153 @@
 defmodule MingaEditor.Commands.AgentSplitTest do
-  use ExUnit.Case, async: true
+  use Minga.Test.EditorCase, async: true
 
-  alias Minga.Parser.Manager
-  alias Minga.Buffer.Process, as: BufferProcess
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Commands.Agent, as: AgentCommands
-  alias MingaEditor.HighlightSync
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias Minga.Buffer
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
-  alias MingaEditor.Window.Content
-  alias Minga.Test.StubServer
+  alias MingaEditor.WindowTree
 
-  defp make_state(opts \\ []) do
-    {:ok, buf} =
-      BufferProcess.start_link(
-        content: "hello world",
-        filetype: Keyword.get(opts, :filetype, :text)
-      )
+  @moduletag :tmp_dir
 
-    {:ok, _prompt_buf} = BufferProcess.start_link(content: "")
-    {:ok, fake_session} = StubServer.start_link()
+  test "q returns to the launching pane and cursor without stopping the conversation", ctx do
+    editor = editor_with_siblings(ctx)
+    launch = active_window(editor)
+    send_keys_sync(editor, "2G")
 
-    window = Window.new(1, buf, 24, 80)
+    send_keys_sync(editor, "<SPC>av")
+    {id, session} = attached_conversation(editor)
+    assert %Window{content: {:agent_chat, ^id}, launched_from: launcher} = active_window(editor)
+    assert launcher == launch.id
 
-    agent = %AgentState{}
+    send_keys_sync(editor, "<Esc><Esc>q")
+    assert active_window(editor).id == launch.id
+    assert Buffer.cursor(elem(launch.content, 1)) == {1, 0}
+    assert Enum.sort(ordinary_paths(editor)) == Enum.sort([ctx.src, ctx.sibling])
 
-    # File tab with context
-    file_tab = Tab.new_file(1, "[no file]")
-
-    file_context = %{
-      keymap_scope: :editor,
-      windows: %Windows{
-        tree: {:leaf, 1},
-        map: %{1 => window},
-        active: 1,
-        next_id: 2
-      }
-    }
-
-    file_tab = Tab.set_context(file_tab, file_context)
-
-    # Agent tab with context containing an agent_chat window. The session pid
-    # lives on the workspace and projects onto the associated tab.
-    agent_tab = Tab.new_agent(2, "Agent")
-
-    agent_win = Window.new_agent_chat(1, 24, 80)
-
-    agent_context = %{
-      keymap_scope: :agent,
-      windows: %Windows{
-        tree: {:leaf, 1},
-        map: %{1 => agent_win},
-        active: 1,
-        next_id: 2
-      }
-    }
-
-    agent_tab = Tab.set_context(agent_tab, agent_context)
-
-    tb = %TabBar{
-      tabs: [file_tab, agent_tab],
-      active_id: 1,
-      next_id: 3
-    }
-
-    {tb, workspace} = TabBar.add_workspace(tb, "Agent", fake_session)
-    tb = TabBar.move_tab_to_workspace(tb, agent_tab.id, workspace.id)
-
-    %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      workspace: %MingaEditor.Session.State{
-        buffers: %Buffers{active: buf, list: [buf]},
-        windows: %Windows{
-          tree: {:leaf, 1},
-          map: %{1 => window},
-          active: 1,
-          next_id: 2
-        }
-      },
-      parser:
-        MingaEditor.State.Parser.new(Keyword.get(opts, :parser_manager, Minga.Parser.Manager)),
-      shell_runtime:
-        Runtime.new(
-          Runtime.default_entry(),
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Traditional.State.replace_agent(
-              %MingaEditor.Shell.Traditional.State{},
-              agent
-            ),
-            tb
-          )
-        )
-    }
+    send_keys_sync(editor, "<SPC>av")
+    assert %Window{content: {:agent_chat, ^id}} = active_window(editor)
+    assert Conversations.session(editor_state(editor)) == session
   end
 
-  describe "toggle_agent_split/1" do
-    test "switches to agent tab when on file tab" do
-      state = make_state()
-      assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :file
+  test "a buffered source selection preserves the dirty buffer, its cursor and sibling", ctx do
+    saved = File.read!(ctx.src)
+    editor = editor_with_siblings(ctx, "2GA dirty<Esc>")
 
-      new_state = AgentCommands.toggle_agent_split(state)
+    source_window =
+      Enum.find(ordered_windows(editor), fn
+        %Window{content: {:buffer, buffer}} -> Buffer.file_path(buffer) == ctx.src
+        _ -> false
+      end)
 
-      assert MingaEditor.Shell.Runtime.active_tab_kind(new_state.shell_runtime) == :agent
-      assert new_state.shell_runtime.state.tab_bar.active_id == 2
-    end
+    send_keys_sync(editor, "<SPC>av")
+    {id, session} = attached_conversation(editor)
+    {:buffer, source} = source_window.content
+    source_cursor = Buffer.cursor(source)
 
-    test "switches back to file tab when on agent tab" do
-      state = make_state()
+    assert {:ok, source_state} =
+             MingaEditor.Handlers.BufferRegistry.open_from_conversation(
+               editor_state(editor),
+               source
+             )
 
-      # Toggle on (switch to agent)
-      state = AgentCommands.toggle_agent_split(state)
-      assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :agent
+    assert Windows.active_struct(source_state.workspace.windows).id == source_window.id
+    assert Buffer.cursor(source) == source_cursor
+    assert Buffer.content(source) =~ "dirty"
+    assert File.read!(ctx.src) == saved
 
-      # Toggle off (switch to file)
-      state = AgentCommands.toggle_agent_split(state)
-      assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :file
-      assert state.shell_runtime.state.tab_bar.active_id == 1
-    end
+    assert Enum.any?(ordered_windows(source_state), fn
+             %Window{content: {:buffer, buffer}} -> Buffer.file_path(buffer) == ctx.sibling
+             _ -> false
+           end)
 
-    test "agent tab has agent_chat window in context" do
-      state = make_state()
-      state = AgentCommands.toggle_agent_split(state)
+    reopened = MingaEditor.Commands.Agent.toggle_agent_split(source_state)
+    assert Conversations.focused_id(reopened) == id
+    assert Conversations.session(reopened) == session
 
-      # After switching to agent tab, the windows should include an agent_chat window
-      agent_win =
-        Map.values(state.workspace.windows.map) |> Enum.find(&Content.agent_chat?(&1.content))
+    provenance =
+      MingaEditor.Commands.Agent.arm_provenance_jump(reopened, "source-edit", {ctx.src, 2})
 
-      assert agent_win != nil
-    end
+    returned = MingaEditor.Commands.Agent.scope_provenance_return(provenance)
+    assert Windows.active_struct(returned.workspace.windows).id == source_window.id
+    assert Buffer.cursor(source) == {2, 0}
+    assert Buffer.content(source) =~ "dirty"
+    assert File.read!(ctx.src) == saved
+    assert Windows.find_conversation(returned.workspace.windows, id)
 
-    test "no-tab return restores parser presentation for the saved active buffer", %{test: test} do
-      manager =
-        start_supervised!(
-          {Minga.Parser.Pool,
-           name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
-        )
+    assert MingaEditor.Commands.Agent.toggle_agent_split(returned)
+           |> Conversations.focused_id() == id
+  end
 
-      state = make_state(filetype: :elixir, parser_manager: manager)
-      saved_buffer = state.workspace.buffers.active
+  test "closing a conversation whose launcher is gone falls back to the first ordinary leaf, then Home",
+       ctx do
+    editor = editor_with_siblings(ctx)
+    launcher = active_window(editor).id
+    send_keys_sync(editor, "<SPC>av")
+    {id, session} = attached_conversation(editor)
+    state = editor_state(editor)
 
-      return_target =
-        UIState.return_target(
-          1,
-          saved_buffer,
-          state.workspace.windows,
-          state.workspace.file_tree,
-          :editor,
-          false
-        )
+    {:ok, remaining} = Windows.remove_window(state.workspace.windows, launcher)
+    first = Windows.first_ordinary(remaining)
+    workspace = MingaEditor.Session.State.set_windows(state.workspace, remaining)
+    closed = MingaEditor.Commands.Agent.return_to_editor(%{state | workspace: workspace})
+    assert closed.workspace.windows.active == first
+    assert Conversations.session(closed) == session
 
-      {:ok, agent_buffer} = BufferProcess.start_link(content: "agent view")
+    {:ok, only_conversation} = Windows.remove_window(remaining, first)
+    workspace = MingaEditor.Session.State.set_windows(state.workspace, only_conversation)
+    home = MingaEditor.Commands.Agent.return_to_editor(%{state | workspace: workspace})
+    refute Windows.find_conversation(home.workspace.windows, id)
+    assert %Window{content: {:empty, :semantic}} = Windows.active_struct(home.workspace.windows)
+  end
 
-      state =
-        state
-        |> then(fn state ->
-          buffers = %Buffers{
-            active: agent_buffer,
-            list: [agent_buffer, saved_buffer],
-            active_index: 0
-          }
+  setup %{tmp_dir: dir} do
+    src = Path.join(dir, "src.txt")
+    sibling = Path.join(dir, "sibling.txt")
+    File.write!(src, "first line\nsecond line\nthird line\n")
+    File.write!(sibling, "sibling line\nlaunching line\n")
 
-          workspace = %{
-            state.workspace
-            | buffers: buffers,
-              agent_ui:
-                UIState.activate(
-                  %UIState{},
-                  state.workspace.windows,
-                  state.workspace.file_tree,
-                  return_target
-                )
-          }
+    options =
+      start_supervised!(
+        {Minga.Config.Options, name: :"split_test_options_#{System.unique_integer([:positive])}"}
+      )
 
-          shell_state =
-            MingaEditor.Shell.Traditional.State.replace_agent(
-              %MingaEditor.Shell.Traditional.State{},
-              %AgentState{}
-            )
+    Minga.Config.Options.set(options, :auto_save_delay_ms, 0)
+    %{src: src, sibling: sibling, options: options}
+  end
 
-          %{
-            state
-            | workspace: workspace,
-              shell_runtime: Runtime.new(Runtime.default_entry(), shell_state)
-          }
-        end)
-        |> HighlightSync.setup_for_buffer_pid(saved_buffer)
+  defp editor_with_siblings(ctx, source_keys \\ "") do
+    editor =
+      start_editor(File.read!(ctx.src),
+        file_path: ctx.src,
+        options_server: ctx.options,
+        agent_provider_module: Minga.Test.StubProvider,
+        width: 120,
+        height: 40
+      )
 
-      assert is_integer(Manager.buffer_id(saved_buffer, manager))
+    send_keys_sync(editor, "#{source_keys}<SPC>wv:e #{ctx.sibling}<CR>")
+    assert Enum.sort(ordinary_paths(editor)) == Enum.sort([ctx.src, ctx.sibling])
+    editor
+  end
 
-      Process.sleep(2)
+  defp ordinary_paths(editor) do
+    for %Window{content: {:buffer, buffer}} <- ordered_windows(editor),
+        do: Buffer.file_path(buffer)
+  end
 
-      evicted = HighlightSync.evict_inactive(state, ttl_ms: 0)
+  defp ordered_windows(%{workspace: %{windows: windows}}) do
+    Enum.map(WindowTree.leaves(windows.tree), &Map.fetch!(windows.map, &1))
+  end
 
-      assert Manager.buffer_id(saved_buffer, manager) == nil
-      refute Map.has_key?(evicted.parser.highlighting.highlights, saved_buffer)
+  defp ordered_windows(editor), do: ordered_windows(editor_state(editor))
+  defp active_window(editor), do: Windows.active_struct(editor_state(editor).workspace.windows)
 
-      returned = AgentCommands.return_to_editor(evicted)
-
-      assert returned.workspace.buffers.active == saved_buffer
-      assert is_integer(Manager.buffer_id(saved_buffer, manager))
-      assert Map.has_key?(returned.parser.highlighting.highlights, saved_buffer)
-    end
-
-    test "round-trip toggle restores file state" do
-      state = make_state()
-      original_buf = state.workspace.buffers.active
-      original_active = state.shell_runtime.state.tab_bar.active_id
-
-      state = AgentCommands.toggle_agent_split(state)
-      state = AgentCommands.toggle_agent_split(state)
-
-      assert state.shell_runtime.state.tab_bar.active_id == original_active
-      assert state.workspace.buffers.active == original_buf
-    end
+  defp attached_conversation(editor) do
+    state = wait_until(editor, &is_pid(Conversations.session(&1)), max_attempts: 100)
+    session = Conversations.session(state)
+    id = Conversations.focused_id(state)
+    assert MingaAgent.Session.session_id(session) == id
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
+    {id, session}
   end
 end

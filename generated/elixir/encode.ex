@@ -1641,6 +1641,16 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_agent_chat_conversation_title(map()) :: iodata()
+  def encode_gui_agent_chat_conversation_title(model), do: encode_gui_agent_chat_conversation_title(model, :gui_agent_chat, [:conversation_title])
+
+  @spec encode_gui_agent_chat_conversation_title(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_agent_chat_conversation_title(model, command, path) do
+    [
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+    ]
+  end
+
   @spec encode_gui_picker_preview_header(map()) :: iodata()
   def encode_gui_picker_preview_header(model), do: encode_gui_picker_preview_header(model, :gui_picker_preview, [:header])
 

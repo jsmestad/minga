@@ -183,9 +183,9 @@ defmodule MingaEditor.RenderModel.UI.EmptyStateBuilder do
     now = System.os_time(:millisecond)
 
     items =
-      Enum.map(tasks, fn {workspace_id, %Entry{} = entry} ->
+      Enum.map(tasks, fn {id, %Entry{} = entry} ->
         %Item{
-          id: Launchpad.task_id(workspace_id),
+          id: Launchpad.task_id(id),
           kind: :task,
           label: Entry.title(entry),
           detail: Entry.words(entry, now),

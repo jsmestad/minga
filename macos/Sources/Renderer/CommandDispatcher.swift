@@ -1323,10 +1323,11 @@ final class CommandDispatcher {
                 guiState.pickerState.clearPreview()
             }
 
-        case .guiAgentChat(let visible, let status, let model, let thinkingLevel, let prompt, let promptLineCount, let promptCursorLine, let promptCursorCol, let promptMode, let promptVisibleRows, let promptCompletion, _, _, let draftAttachmentCount, let draftAttachmentOffer, let question, let stopTarget, let promptPresentation, let queueTarget, let lifecycle, let composerHints, let continueTarget, let promptFocused):
+        case .guiAgentChat(let visible, let status, let model, let thinkingLevel, let prompt, let promptLineCount, let promptCursorLine, let promptCursorCol, let promptMode, let promptVisibleRows, let promptCompletion, _, _, let draftAttachmentCount, let draftAttachmentOffer, let question, let stopTarget, let promptPresentation, let queueTarget, let lifecycle, let composerHints, let continueTarget, let promptFocused, let title):
             let wasVisible = guiState.agentChatState.visible
             if visible {
                 guiState.agentChatState.update(visible: true, status: status, model: model, thinkingLevel: thinkingLevel, prompt: prompt, promptLineCount: promptLineCount, promptCursorLine: promptCursorLine, promptCursorCol: promptCursorCol, promptMode: promptMode, promptVisibleRows: promptVisibleRows, promptCompletion: promptCompletion, draftAttachmentCount: draftAttachmentCount, draftAttachmentOffer: draftAttachmentOffer, question: question, stopTarget: stopTarget, promptPresentation: promptPresentation, queueTarget: queueTarget, lifecycle: lifecycle, composerHints: composerHints, continueTarget: continueTarget, promptFocused: promptFocused)
+                guiState.agentChatState.setTitle(title)
             } else {
                 guiState.agentChatState.hide()
             }
@@ -1339,6 +1340,9 @@ final class CommandDispatcher {
 
         case .guiAgentHelp(let visible, let groups):
             guiState.agentHelpState.update(visible: visible, groups: groups)
+
+        case .guiConversationRect(let rect):
+            guiState.agentChatState.placeConversation(rect)
 
         case .guiAgentTranscript, .guiSubagentPeek, .guiSubagentPeekTranscript:
             // Prepared transactions publish the validated value snapshot directly.

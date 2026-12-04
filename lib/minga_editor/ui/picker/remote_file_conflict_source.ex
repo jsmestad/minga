@@ -4,9 +4,6 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
   @behaviour MingaEditor.UI.Picker.Source
 
   alias Minga.Buffer
-  alias MingaEditor.Agent.DiffReview
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
@@ -19,8 +16,12 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
 
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
-  def candidates(%Context{picker_ui: %{context: %{buffer: buffer, path: path, content: content}}})
-      when is_pid(buffer) and is_binary(path) and is_binary(content) do
+  def candidates(%Context{
+        picker_ui: %{
+          context: %{buffer: buffer, path: path, local_content: local, content: content}
+        }
+      })
+      when is_pid(buffer) and is_binary(path) and is_binary(local) and is_binary(content) do
     [
       item(
         :reload,
@@ -38,14 +39,11 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
         "Keep editing",
         "Keep local edits; save will check for conflicts"
       ),
-      item(
-        :show_diff,
-        buffer,
-        path,
-        content,
-        "Show diff",
-        "Review the agent change in the file viewer"
-      )
+      %Item{
+        id: {:remote_conflict_diff, buffer, path, local, content},
+        label: "Show diff",
+        description: "Compare your unsaved text with the remote copy"
+      }
     ]
   end
 
@@ -75,44 +73,26 @@ defmodule MingaEditor.UI.Picker.RemoteFileConflictSource do
     )
   end
 
-  def on_select(%Item{id: {:remote_conflict, :show_diff, buffer, path, content}}, state) do
-    case DiffReview.new(path, Buffer.content(buffer), content) do
-      %DiffReview{} = review ->
-        show_diff(state, path, review)
-
-      nil ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-          state,
-          "No remote changes to show for #{Path.basename(path)}"
-        )
-    end
-  catch
-    :exit, reason ->
+  def on_select(%Item{id: {:remote_conflict_diff, buffer, path, local, remote}}, state) do
+    if Buffer.file_path(buffer) == path do
+      MingaEditor.Commands.Help.show_comparison(
+        state,
+        "Remote comparison for #{path}",
+        local,
+        remote
+      )
+    else
       MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
         state,
-        "Remote diff failed: #{inspect(reason)}"
+        "The remote file is no longer available"
       )
-  end
-
-  @spec show_diff(EditorState.t(), String.t(), DiffReview.t()) :: EditorState.t()
-  defp show_diff(state, path, review) do
-    state
-    |> then(fn state ->
-      MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
+    end
+  catch
+    :exit, _reason ->
+      MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
         state,
-        (&set_diff_preview(&1, review)).(state.workspace.agent_ui)
+        "The remote file is no longer available"
       )
-    end)
-    |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      "Showing diff for #{Path.basename(path)}"
-    )
-  end
-
-  @spec set_diff_preview(UIState.t(), DiffReview.t()) :: UIState.t()
-  defp set_diff_preview(ui, review) do
-    ui
-    |> UIState.replace_preview(Preview.set_diff(Preview.new(), review))
-    |> UIState.set_focus(:file_viewer)
   end
 
   @spec item(action(), pid(), String.t(), String.t(), String.t(), String.t()) :: Item.t()

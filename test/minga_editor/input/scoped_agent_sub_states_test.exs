@@ -12,8 +12,6 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
   alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.Agent.DiffReview
-  alias MingaEditor.Agent.View.Preview
 
   describe "agent scope — tool approval sub-state" do
     setup do
@@ -102,86 +100,17 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
     end
   end
 
-  describe "agent scope — diff review sub-state" do
-    setup do
-      state = base_state(keymap_scope: :agent, agentic_active: true, focus: :file_viewer)
-
-      # Set up a diff review preview
-      review = DiffReview.new("test.ex", "old line\n", "new line\n")
-
-      state =
-        MingaEditor.Shell.Traditional.Workflow.install_agent_view(
-          state,
-          (fn v ->
-             %{v | preview: %Preview{content: {:diff, review}}}
-           end).(state.workspace.agent_ui.view)
-        )
-
-      {:ok, state: state}
-    end
-
-    test "diff review action and navigation keys are handled", %{state: state} do
-      for key <- [?y, ?x, ?Y, ?X, ?j] do
-        assert {:handled, _new_state} = walk_surface_handlers(state, key, 0)
-      end
-    end
-
-    test "hunk keys typed into an open command line stay in the command line", %{state: state} do
-      preview = state.workspace.agent_ui.view.preview
-      state = walk_keys(state, [{?:, 0}, {?y, 0}, {?x, 0}, {?Y, 0}, {?X, 0}])
-
-      assert state.workspace.editing.mode == :command
-      assert state.workspace.editing.mode_state.input == "yxYX"
-      assert state.workspace.agent_ui.view.preview == preview
-    end
-
-    test "hunk keys after SPC h k are described instead of resolving a hunk", %{state: state} do
-      preview = state.workspace.agent_ui.view.preview
-
-      for key <- [?y, ?x, ?Y, ?X] do
-        described = walk_keys(state, [{?\s, 0}, {?h, 0}, {?k, 0}, {key, 0}])
-
-        refute Minga.Editing.key_sequence_pending?(described)
-        assert help_text(described) =~ "Key"
-        assert described.workspace.agent_ui.view.preview == preview
-      end
-    end
-
-    test "diff review only triggers in file_viewer focus" do
-      state = base_state(keymap_scope: :agent, agentic_active: true, focus: :chat)
-
-      review = DiffReview.new("test.ex", "old line\n", "new line\n")
-
-      state =
-        MingaEditor.Shell.Traditional.Workflow.install_agent_view(
-          state,
-          (fn v ->
-             %{v | preview: %Preview{content: {:diff, review}}}
-           end).(state.workspace.agent_ui.view)
-        )
-
-      # In :chat focus, y should resolve through the scope trie, not diff review
-      {:handled, _new_state} = walk_surface_handlers(state, ?y, 0)
-    end
-  end
-
-  test "returning from Review resumes the retained draft before the next character" do
+  test "reopening the conversation resumes the retained draft before the next character" do
     state =
       base_state(keymap_scope: :agent, agentic_active: true, input_focused: true)
       |> MingaEditor.Commands.Agent.scope_focus_input()
       |> MingaEditor.Commands.Agent.input_paste("Retained draft")
 
-    ui =
-      state.workspace.agent_ui
-      |> MingaEditor.Agent.UIState.replace_preview(
-        Preview.set_diff(Preview.new(), DiffReview.new("checkout.ex", "before", "after"))
-      )
-      |> MingaEditor.Agent.UIState.set_focus(:file_viewer)
-
     state =
       state
-      |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
-      |> MingaEditor.Commands.Agent.return_to_chat()
+      |> MingaEditor.Agent.ConversationWorkflow.focus_source()
+      |> MingaEditor.Commands.Agent.toggle_agent_split()
+      |> MingaEditor.Commands.Agent.scope_focus_input()
 
     assert {:handled, state} = walk_surface_handlers(state, ?z, 0)
 
@@ -208,7 +137,7 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
         |> MingaEditor.Commands.Agent.scope_focus_input()
         |> MingaEditor.Commands.Agent.input_paste("abcd")
 
-      real_buffer = state.workspace.buffers.active
+      [real_buffer] = state.workspace.buffers.list
       real_before = {Minga.Buffer.content(real_buffer), Minga.Buffer.cursor(real_buffer)}
       prompt = state.workspace.agent_ui.panel.prompt_buffer
 
@@ -236,18 +165,18 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
 
       assert {:handled, state} = dispatch.(state, ?X, 1)
       assert Minga.Buffer.content(prompt) == "abXcd"
-      assert state.workspace.buffers.active == real_buffer
+      refute state.workspace.buffers.active
       assert {Minga.Buffer.content(real_buffer), Minga.Buffer.cursor(real_buffer)} == real_before
     end
   end
 
-  test "CUA global save and quit remain reachable while a full-workspace draft is focused" do
+  test "CUA save leaves the unfocused source untouched and quit still sees it as dirty" do
     events = Module.concat(__MODULE__, "ShortcutEvents#{System.unique_integer([:positive])}")
     start_supervised!({Registry, keys: :duplicate, name: events}, id: events)
     options = start_supervised!({Minga.Config.Options, name: nil, events_registry: events})
     {:ok, true} = Minga.Config.Options.set(options, :confirm_quit, true)
 
-    for {key, expectation} <- [{?s, {:notice, "No file name"}}, {?q, :quit_prompt}] do
+    for key <- [?s, ?q] do
       state =
         base_state(keymap_scope: :agent, agentic_active: true, input_focused: true)
         |> MingaEditor.Commands.Agent.scope_focus_input()
@@ -259,7 +188,7 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
             MingaEditor.State.Interaction.new(editing_model: :cua, options_server: options)
       }
 
-      real_buffer = state.workspace.buffers.active
+      [real_buffer] = state.workspace.buffers.list
       Minga.Buffer.insert_text(real_buffer, "changed")
 
       result =
@@ -276,18 +205,16 @@ defmodule MingaEditor.Input.ScopedAgentSubStatesTest do
 
       assert {:handled, updated} = result
 
-      case expectation do
-        {:notice, notice} ->
-          assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(updated) =~ notice
-
-        :quit_prompt ->
-          assert %MingaEditor.State.QuitPrompt{unsaved: 1} = updated.session.pending_quit
+      if key == ?q do
+        assert %MingaEditor.State.QuitPrompt{unsaved: 1} = updated.session.pending_quit
       end
+
+      assert Minga.Buffer.dirty?(real_buffer)
 
       assert MingaEditor.Agent.PromptBuffer.input_text(updated.workspace.agent_ui.panel) ==
                "Retained draft"
 
-      assert updated.workspace.buffers.active == real_buffer
+      refute updated.workspace.buffers.active
     end
   end
 

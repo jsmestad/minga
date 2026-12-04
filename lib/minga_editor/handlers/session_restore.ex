@@ -14,6 +14,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   alias Minga.Session.Pane
   alias Minga.Session.Snapshot
 
+  alias MingaEditor.Agent.{ConversationRestore, ConversationWorkflow}
   alias MingaEditor.Commands
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.SessionHandler
@@ -21,6 +22,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.Windows
   alias MingaEditor.Viewport
   alias MingaEditor.Window
@@ -28,6 +30,8 @@ defmodule MingaEditor.Handlers.SessionRestore do
 
   @typedoc "Editor state (same as `MingaEditor.state()`)."
   @type state :: EditorState.t()
+
+  @typep launcher_ids :: %{non_neg_integer() => Window.id()}
 
   @typedoc "A swap file found at startup, with its file path and unsaved text or the reason it could not be read."
   @type recovered_entry ::
@@ -37,6 +41,9 @@ defmodule MingaEditor.Handlers.SessionRestore do
   What one start has to pick up: the project's saved session, the unsaved text of its swap files, the swap files it holds back, and how many other files have unsaved text waiting.
   """
   @type resume :: %{
+          optional(:conversations) => %{
+            ConversationRestore.reference_key() => ConversationRestore.attachment()
+          },
           snapshot: Snapshot.t() | nil,
           recovered: [recovered_entry()],
           held_back: [Session.swap_entry()],
@@ -51,9 +58,20 @@ defmodule MingaEditor.Handlers.SessionRestore do
   @spec restore_session(state()) :: state()
   def restore_session(state) do
     if MingaEditor.State.Session.enabled?(state.session) do
-      case Session.load(SessionHandler.project_session_opts(state)) do
-        {:ok, session} -> apply_session_snapshot(state, session)
-        {:error, _} -> state
+      opts = SessionHandler.project_session_opts(state)
+
+      case Session.load(opts) do
+        {:ok, %Snapshot{layout: layout} = session} when layout != nil ->
+          if state.effect_scheduler != nil and
+               Enum.any?(Layout.panes(layout), &is_binary(&1.session_id)),
+             do: MingaEditor.Session.Recovery.schedule(state, [], opts, false, true),
+             else: apply_session_snapshot(state, session)
+
+        {:ok, session} ->
+          apply_session_snapshot(state, session)
+
+        {:error, _reason} ->
+          state
       end
     else
       state
@@ -69,7 +87,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   """
   @spec resume(state(), resume()) :: state()
   def resume(state, %{snapshot: snapshot, recovered: recovered} = resume) do
-    {state, restored} = restore_snapshot(state, snapshot)
+    {state, restored} = restore_snapshot(state, snapshot, Map.get(resume, :conversations, %{}))
     {state, recovered_count} = recover_entries(state, recovered)
     :ok = announce_held_back(resume.held_back)
     :ok = announce_waiting_elsewhere(resume.waiting_elsewhere)
@@ -128,7 +146,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
   """
   @spec apply_session_snapshot(state(), Session.snapshot()) :: state()
   def apply_session_snapshot(state, %Snapshot{} = session) do
-    {state, restored} = restore_snapshot(state, session)
+    {state, restored} = restore_snapshot(state, session, %{})
     announce(state, restored, 0)
   end
 
@@ -139,10 +157,13 @@ defmodule MingaEditor.Handlers.SessionRestore do
     announce(state, 0, recovered_count)
   end
 
-  @spec restore_snapshot(state(), Snapshot.t() | nil) :: {state(), non_neg_integer()}
-  defp restore_snapshot(state, nil), do: {state, 0}
+  @spec restore_snapshot(state(), Snapshot.t() | nil, %{
+          ConversationRestore.reference_key() => ConversationRestore.attachment()
+        }) ::
+          {state(), non_neg_integer()}
+  defp restore_snapshot(state, nil, _conversations), do: {state, 0}
 
-  defp restore_snapshot(state, %Snapshot{} = session) do
+  defp restore_snapshot(state, %Snapshot{} = session, conversations) do
     pre_restore_buffers = state.workspace.buffers.list
 
     state = Enum.reduce(session.buffers, state, &restore_session_buffer/2)
@@ -150,18 +171,54 @@ defmodule MingaEditor.Handlers.SessionRestore do
 
     # Resolve every reopened file before showing the focused one.
     opened = opened_buffers(state)
-    {layout, focus} = surviving_layout(session, opened)
+    {layout, focus, indices} = surviving_layout(session, opened, conversations)
 
     state =
       state
       |> restore_active_file(focused_file(session, layout, focus), opened)
-      |> restore_layout(layout, focus, opened)
+      |> restore_layout(layout, focus, opened, indices)
+      |> restore_conversation_presentation(layout, conversations)
 
     if state.frontend.backend != :headless and state.workspace.buffers.list != pre_restore_buffers do
       Process.send_after(self(), :request_code_lens_and_inlay_hints, 800)
     end
 
     {state, restored}
+  end
+
+  @spec restore_conversation_presentation(state(), Layout.t() | nil, %{
+          ConversationRestore.reference_key() => ConversationRestore.attachment()
+        }) ::
+          state()
+  defp restore_conversation_presentation(state, nil, _conversations), do: state
+
+  defp restore_conversation_presentation(state, layout, conversations) do
+    entries =
+      for %Pane{session_id: id, server_name: server} <- Layout.panes(layout),
+          {:ok, entry} <- [Map.fetch(conversations, {id, server})],
+          do: entry
+
+    state =
+      Enum.reduce(entries, state, fn entry, acc -> ConversationRestore.register(acc, entry) end)
+
+    focus = Conversations.focused_id(state)
+    entry = Enum.find(entries, List.first(entries), fn {%{id: id}, _snapshot} -> id == focus end)
+
+    case entry do
+      {%{id: id}, {:local, _title}} ->
+        ConversationWorkflow.activate(state, id)
+
+      {%{id: id}, _snapshot} when id == focus ->
+        state
+        |> ConversationWorkflow.activate(id, :remote_snapshot)
+        |> ConversationRestore.present(entry)
+
+      {%{id: id}, _snapshot} ->
+        ConversationWorkflow.activate(state, id, :remote_snapshot)
+
+      nil ->
+        state
+    end
   end
 
   @doc "Schedules the startup read when there are swap files to scan or a project session to restore."
@@ -205,16 +262,34 @@ defmodule MingaEditor.Handlers.SessionRestore do
 
   # Drops the windows whose file did not reopen, and finds the focused window among the survivors.
   # When the focused window itself was dropped, focus goes to the first survivor.
-  @spec surviving_layout(Snapshot.t(), %{String.t() => pid()}) ::
-          {Layout.t() | nil, non_neg_integer()}
-  defp surviving_layout(%Snapshot{layout: nil}, _opened), do: {nil, 0}
+  @spec surviving_layout(Snapshot.t(), %{String.t() => pid()}, %{
+          ConversationRestore.reference_key() => ConversationRestore.attachment()
+        }) ::
+          {Layout.t() | nil, non_neg_integer(), [non_neg_integer()]}
+  defp surviving_layout(%Snapshot{layout: nil}, _opened, _conversations), do: {nil, 0, []}
 
-  defp surviving_layout(%Snapshot{layout: layout, active_pane: active_pane}, opened) do
-    focused = Enum.at(Layout.panes(layout), active_pane)
+  defp surviving_layout(
+         %Snapshot{layout: layout, active_pane: active_pane},
+         opened,
+         conversations
+       ) do
+    keep? = fn
+      %Pane{session_id: id, server_name: server} when is_binary(id) ->
+        Map.has_key?(conversations, {id, server})
 
-    case Layout.filter(layout, &Map.has_key?(opened, &1.file)) do
-      nil -> {nil, 0}
-      kept -> {kept, Enum.find_index(Layout.panes(kept), &(&1 == focused)) || 0}
+      %Pane{file: file} ->
+        Map.has_key?(opened, file)
+    end
+
+    case Layout.filter(layout, keep?) do
+      nil ->
+        {nil, 0, []}
+
+      kept ->
+        indices =
+          for {pane, index} <- Enum.with_index(Layout.panes(layout)), keep?.(pane), do: index
+
+        {kept, Enum.find_index(indices, &(&1 == active_pane)) || 0, indices}
     end
   end
 
@@ -224,23 +299,41 @@ defmodule MingaEditor.Handlers.SessionRestore do
   defp focused_file(_session, layout, focus), do: Enum.at(Layout.panes(layout), focus).file
 
   # Rebuilds the saved splits in the editor: the first pane reuses the focused window, the rest get new windows.
-  @spec restore_layout(state(), Layout.t() | nil, non_neg_integer(), %{String.t() => pid()}) ::
-          state()
-  defp restore_layout(state, nil, _focus, _opened), do: state
+  @spec restore_layout(state(), Layout.t() | nil, non_neg_integer(), %{String.t() => pid()}, [
+          non_neg_integer()
+        ]) :: state()
+  defp restore_layout(state, nil, _focus, _opened, _indices), do: state
 
-  defp restore_layout(state, layout, focus, opened) do
+  defp restore_layout(state, layout, focus, opened, [_ | rest] = indices) do
     state = adopt_layout_buffers(state, layout, opened)
     windows = state.workspace.windows
-    {tree, {windows, _reuse}} = place(layout, {windows, [windows.active]}, opened)
-    leaves = WindowTree.leaves(tree)
-    tops = Enum.zip(leaves, Enum.map(Layout.panes(layout), & &1.top))
+    {remaining, windows} = Enum.map_reduce(rest, windows, fn _, ws -> Windows.allocate_id(ws) end)
+    leaves = [windows.active | remaining]
+    panes = Layout.panes(layout)
+
+    launchers =
+      for {index, id, %Pane{file: file}} <- Enum.zip([indices, leaves, panes]),
+          is_binary(file),
+          into: %{},
+          do: {index, id}
+
+    {tree, {windows, []}} = place(layout, {windows, leaves}, opened, launchers)
+    tops = Enum.zip(leaves, Enum.map(panes, & &1.top))
     focused = Enum.at(leaves, focus)
 
     windows = windows |> Windows.set_tree(tree) |> Windows.set_active(focused)
-    {:ok, %Window{content: {:buffer, buffer}, cursor: cursor}} = Windows.fetch(windows, focused)
-    :ok = Buffer.move_to(buffer, cursor)
 
-    workspace = MingaEditor.Session.State.set_windows(state.workspace, windows)
+    case Windows.fetch(windows, focused) do
+      {:ok, %Window{content: {:buffer, buffer}, cursor: cursor}} ->
+        :ok = Buffer.move_to(buffer, cursor)
+
+      {:ok, %Window{content: {:agent_chat, _id}}} ->
+        :ok
+    end
+
+    workspace =
+      MingaEditor.Session.State.focus_surviving_window(state.workspace, windows, focused)
+
     state = MingaEditor.Layout.fit_windows(%{state | workspace: workspace})
 
     # A pane's buffer can be shown without ever being active, so every shown buffer is made known to the parser.
@@ -263,7 +356,10 @@ defmodule MingaEditor.Handlers.SessionRestore do
     buffers =
       layout
       |> Layout.panes()
-      |> Enum.map(&Map.fetch!(opened, &1.file))
+      |> Enum.flat_map(fn
+        %Pane{file: file} when is_binary(file) -> [Map.fetch!(opened, file)]
+        %Pane{} -> []
+      end)
       |> Enum.uniq()
       |> Enum.reject(&(&1 in state.workspace.buffers.list))
       |> Enum.reduce(state.workspace.buffers, &Buffers.add_background(&2, &1))
@@ -271,21 +367,10 @@ defmodule MingaEditor.Handlers.SessionRestore do
     %{state | workspace: MingaEditor.Session.State.set_buffers(state.workspace, buffers)}
   end
 
-  @spec place(Layout.t(), {Windows.t(), [Window.id()]}, %{String.t() => pid()}) ::
-          {MingaEditor.WindowTree.t(), {Windows.t(), [Window.id()]}}
-  defp place({:pane, %Pane{} = pane}, {windows, reuse}, opened) do
-    {id, windows, reuse} =
-      case reuse do
-        [id] ->
-          {id, windows, []}
-
-        [] ->
-          {id, windows} = Windows.allocate_id(windows)
-          {id, windows, []}
-      end
-
-    buffer = Map.fetch!(opened, pane.file)
-    window = Window.new(id, buffer, 24, 80, {pane.cursor_line, pane.cursor_col})
+  @spec place(Layout.t(), {Windows.t(), [Window.id()]}, %{String.t() => pid()}, launcher_ids()) ::
+          {WindowTree.t(), {Windows.t(), [Window.id()]}}
+  defp place({:pane, %Pane{} = pane}, {windows, [id | remaining]}, opened, launchers) do
+    window = restored_window(pane, id, opened, launchers)
 
     windows =
       case Windows.fetch(windows, id) do
@@ -293,14 +378,24 @@ defmodule MingaEditor.Handlers.SessionRestore do
         :error -> Windows.add_window(windows, window)
       end
 
-    {{:leaf, id}, {windows, reuse}}
+    {{:leaf, id}, {windows, remaining}}
   end
 
-  defp place({:split, direction, first, second, size}, acc, opened) do
-    {first, acc} = place(first, acc, opened)
-    {second, acc} = place(second, acc, opened)
+  defp place({:split, direction, first, second, size}, acc, opened, launchers) do
+    {first, acc} = place(first, acc, opened, launchers)
+    {second, acc} = place(second, acc, opened, launchers)
     {{:split, direction, first, second, size}, acc}
   end
+
+  @spec restored_window(Pane.t(), Window.id(), %{String.t() => pid()}, launcher_ids()) ::
+          Window.t()
+  defp restored_window(%Pane{session_id: session_id} = pane, id, _opened, launchers)
+       when is_binary(session_id) do
+    Window.new_agent_chat(id, session_id, Viewport.new(24, 80), launchers[pane.launcher_pane])
+  end
+
+  defp restored_window(%Pane{} = pane, id, opened, _launchers),
+    do: Window.new(id, Map.fetch!(opened, pane.file), 24, 80, {pane.cursor_line, pane.cursor_col})
 
   # One notice for one start: what was restored and what was recovered, never two competing messages.
   @spec announce(state(), non_neg_integer(), non_neg_integer()) :: state()

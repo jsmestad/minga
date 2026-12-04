@@ -14,10 +14,10 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilderTest do
       assert %EditTimeline{visible?: false, entries: []} = EditTimelineBuilder.build(context(nil))
     end
 
-    test "an empty Agent workspace mounts the timeline before any background file arrives" do
+    test "Talk does not reserve a review strip until there are changes" do
       ctx = context(EditTimelineState.new())
 
-      assert %EditTimeline{visible?: true, files: [], entries: []} =
+      assert %EditTimeline{visible?: false, files: [], entries: []} =
                EditTimelineBuilder.build(ctx)
     end
 
@@ -140,7 +140,15 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilderTest do
   defp context(timeline, buffer \\ nil) do
     state = TestHelpers.base_state(port_manager: nil)
     id = state.workspace.windows.active
-    window = MingaEditor.Window.new_agent_chat(id, 24, 80)
+
+    window =
+      MingaEditor.Window.new_agent_chat(
+        id,
+        "fixture-agent",
+        MingaEditor.Viewport.new(24, 80),
+        nil
+      )
+
     windows = MingaEditor.State.Windows.replace_window(state.workspace.windows, id, window)
     state = %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
     ctx = Context.from_editor_state(state)

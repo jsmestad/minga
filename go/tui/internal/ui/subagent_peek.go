@@ -263,37 +263,18 @@ func (m Model) peekStepLine(message protocol.AgentChatMessage, width int) (strin
 }
 
 func (m Model) parentAgentBody() uiRect {
-	if panes := m.subagentPeek().Panes; len(panes) != 0 {
-		return m.peekBodyRect(panes[0].ParentRect)
+	for _, placement := range m.surfacePlacements {
+		if placement.SurfaceID == surfaceIDConversation {
+			return m.peekBodyRect(placement.Rect)
+		}
 	}
-	return uiRect{Width: m.layout.body.Width, Height: m.bodyHeight()}
+	return uiRect{}
 }
 
 func (m Model) peekBodyRect(rect generated.Rect) uiRect {
 	col, row := int(rect.Col), int(rect.Row)
 	screen := m.layout.body.screenRect(rect)
 	return uiRect{X: col, Y: row, Width: screen.Width, Height: screen.Height}
-}
-
-func (m Model) renderAgentPeekSplit(chat protocol.AgentChat, pane generated.SubagentPeekPane) []string {
-	parent, child := m.parentAgentBody(), m.peekBodyRect(pane.PeekRect)
-	left := m.renderAgentChatInRect(chat, parent.Width, parent.Height)
-	right := m.renderSubagentPeek(pane, child.Width, child.Height)
-	lines := make([]string, m.bodyHeight())
-	for row := range lines {
-		var segments [2]semanticLineSegment
-		count := 0
-		if index := row - parent.Y; index >= 0 && index < len(left) {
-			segments[count] = semanticLineSegment{col: parent.X, text: left[index]}
-			count++
-		}
-		if index := row - child.Y; index >= 0 && index < len(right) {
-			segments[count] = semanticLineSegment{col: child.X, text: right[index]}
-			count++
-		}
-		lines[row] = composeSemanticLine(segments[:count])
-	}
-	return lines
 }
 
 func (m Model) renderSubagentPeek(pane generated.SubagentPeekPane, width, height int) []string {

@@ -118,7 +118,8 @@ version = "2.0.0"
 # protocol_version 74 (#4700) takes diagnostics out of the gutter: sign types 4 to 7 and 10 are retired, and gui_gutter (0x7B) carries the document's diagnostic overview (sections 0x0A and 0x0B) for the native scrollbar.
 # protocol_version 75 (#4701) adds the quickfix drawer snapshot (0xB5), its action (0x7D) and focus surface 19.
 # protocol_version 76 adds hover_focus (0x7E) and a Focus capability bit in gui_hover_action (0x96), scoped to the presented compact document.
-protocol_version = 76
+# protocol_version 77 (#4739) carries the exact conversation's title in gui_agent_chat section 0x12.
+protocol_version = 77
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1111,20 +1112,14 @@ framing = "len32"
 # It carries one counted array of surface_placement (see the section below).
 # Coordinates are TERMINAL CELLS for both frontends; the GUI treats rect/z as
 # structural hints and keeps native intra-widget pixel layout (never send pixels).
-# Sectioned framing reuses the gui_window_content counted-array carrier so the
-# generator emits a placement decoder both frontends already know how to size.
-# Decoders exist now; the BEAM does not emit it until #2219 child E (#2268).
-# Child E note: the golden fixtures in test/support/protocol_golden.ex currently
-# build placements via the generated Minga.Protocol.Encode encoder; if E adds a
-# hand-written production encoder, switch the fixtures to it so hand-encoder
-# drift is also caught.
+# Swift uses the committed conversation rect to place its native chat; Go uses
+# placement records for composition and hit geometry.
 [[opcodes]]
 category = "gui_semantic"
 name = "gui_surface_layout"
 value = 0xA4
 direction = "beam_to_frontend"
-consumers = ["go"]
-skip = { swift = "Native AppKit/SwiftUI surfaces own placement; terminal-cell surface layout is not consumed." }
+consumers = ["swift", "go"]
 framing = "sectioned"
 
 # gui_empty_state (#2689) carries the zero-buffers launchpad: data-driven
@@ -3243,6 +3238,14 @@ name = "continue_target"
 fields = [
   { name = "session_id", type = "string16" },
   { name = "request_id", type = "string16" },
+]
+
+[[sections]]
+opcode = "gui_agent_chat"
+id = 0x12
+name = "conversation_title"
+fields = [
+  { name = "title", type = "string16" },
 ]
 
 # gui_picker_preview (0x7D) sections

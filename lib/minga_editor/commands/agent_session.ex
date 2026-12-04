@@ -18,127 +18,46 @@ defmodule MingaEditor.Commands.AgentSession do
   alias MingaEditor.Agent.StartRequest
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
-  alias MingaEditor.AgentLifecycle
   alias MingaEditor.HighlightSync
-  alias MingaEditor.Remote.EventReplay
   alias MingaEditor.Remote.SessionClient
-  alias MingaEditor.Shell.Entry
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.RemoteSession
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
-  alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.TabBar
-
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
+  alias MingaEditor.Window
+  alias MingaEditor.State.Conversation.RemoteSession
   @type state :: EditorState.t()
 
   # ── Session lifecycle ──────────────────────────────────────────────────────
 
-  @doc """
-  Stops the current session and restarts if the panel is visible.
+  @doc "Starts a new named conversation and opens its split unless started in the background."
+  @spec start_conversation(state(), keyword()) :: state()
+  def start_conversation(state, opts) do
+    id = "session-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
 
-  Traditional-shell only: restart cycles the session pid on the active tab. Extension shells may own their own per-surface lifecycle, so a generic "restart" without shell-specific context is not meaningful there. Extension callers go through their active shell's session-start callback for new sessions and rely on `:agent_session_stopped` events for cleanup.
-  """
-  @spec restart_session(state(), String.t()) :: state()
-  def restart_session(
-        %EditorState{shell_runtime: %Runtime{entry: %Entry{id: :traditional}}} = state,
-        message
-      ) do
-    session = MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
-
-    if session do
-      try do
-        MingaAgent.SessionManager.stop_session_by_pid(session)
-      catch
-        :exit, _ -> :ok
-      end
-    end
-
-    state = state |> clear_restart_session(session) |> reset_agent_cache()
-    state = NoticeWorkflow.publish(state, message)
-    if state.workspace.agent_ui.panel.visible, do: start_agent_session(state), else: state
-  end
-
-  def restart_session(state, _message) do
-    NoticeWorkflow.publish(
-      state,
-      "Session restart is not supported on this shell"
-    )
-  end
-
-  @spec clear_restart_session(state(), pid() | nil) :: state()
-  defp clear_restart_session(state, nil), do: state
-
-  defp clear_restart_session(
-         %EditorState{shell_runtime: %Runtime{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         session
-       ) do
-    tb = clear_workspace_sessions(tb, session)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tb
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  defp clear_restart_session(state, _session), do: state
-
-  @spec clear_workspace_sessions(TabBar.t(), pid()) :: TabBar.t()
-  defp clear_workspace_sessions(%TabBar{} = tb, session) do
-    Enum.reduce(tb.workspaces, tb, fn
-      %Workspace{id: workspace_id, payload: %WorkspaceAgent{session: ^session}}, acc ->
-        TabBar.clear_workspace_session(acc, workspace_id)
-
-      _workspace, acc ->
-        acc
-    end)
-  end
-
-  @spec reset_agent_cache(state()) :: state()
-  defp reset_agent_cache(state) do
-    MingaEditor.Shell.Traditional.Workflow.install_agent_cache_reset(state)
-  end
-
-  @doc """
-  Shows the starting Agent workspace in the `:starting` state and starts its session without waiting.
-
-  The workspace is resolved once (the active Agent workspace, else a background one with its own Agent tab) and its id travels with the start through the catalog wait, so the reply binds there even if the user switches away. The live UI changes only when that workspace is active; otherwise its stored UI shows the starting state until the user arrives. A second call while that workspace's start is in flight does nothing. Options: `:session_start_hook_enabled?`, `:recover_interrupted_work?`, `:follow_up`, work that runs once the session is bound (see `MingaEditor.Agent.SessionStart`), `:background`, which always starts in a new background workspace, and `:model`, a `MingaAgent.ModelSelection` the new session runs on instead of the configured default.
-  """
-  @spec start_agent_session(state()) :: state()
-  @spec start_agent_session(state(), keyword()) :: state()
-  def start_agent_session(state, opts \\ []) do
     request =
       StartRequest.new(
         Keyword.get(opts, :session_start_hook_enabled?, true),
-        Keyword.get(opts, :recover_interrupted_work?, true),
+        Keyword.get(opts, :recover_interrupted_work?, false),
         Keyword.get(opts, :follow_up)
       )
 
-    starting =
+    state =
+      state
+      |> Conversations.open(
+        Conversation.new(
+          id,
+          UIState.toggle(UIState.new()),
+          state.workspace.file_tree.project_root
+        )
+      )
+      |> start_on_model(id, Keyword.get(opts, :model))
+
+    state =
       if Keyword.get(opts, :background, false),
-        do: background_starting_workspace(state),
-        else: starting_workspace(state)
+        do: state,
+        else: Conversations.open_in_split(state, id)
 
-    case starting do
-      {state, workspace_id} when is_integer(workspace_id) ->
-        state
-        |> start_on_model(workspace_id, Keyword.get(opts, :model))
-        |> begin_start(workspace_id, request)
-
-      {state, nil} ->
-        startup_failed(state, StartFailure.no_workspace(request))
-    end
+    begin_start(state, id, request)
   end
 
   @doc """
@@ -172,27 +91,23 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   end
 
-  @spec active_start_failure(state()) :: {pos_integer(), StartFailure.t()} | nil
-  defp active_start_failure(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}} = state) do
-    case {TabBar.active_workspace(tabs), UIState.start_failure(state.workspace.agent_ui)} do
-      {%Workspace{id: id, kind: :agent, payload: %WorkspaceAgent{remote_session: nil}},
-       %StartFailure{} = failure} ->
-        {id, failure}
-
-      _other ->
-        nil
+  @spec active_start_failure(state()) :: {String.t() | pos_integer(), StartFailure.t()} | nil
+  defp active_start_failure(%EditorState{last_conversation: id} = state) when is_binary(id) do
+    case UIState.start_failure(state.workspace.agent_ui) do
+      %StartFailure{} = failure -> {id, failure}
+      nil -> nil
     end
   end
 
   defp active_start_failure(_state), do: nil
 
-  @spec start_on_model(state(), pos_integer(), ModelSelection.t() | nil) :: state()
+  @spec start_on_model(state(), String.t(), ModelSelection.t() | nil) :: state()
   defp start_on_model(state, _workspace_id, nil), do: state
 
   defp start_on_model(state, workspace_id, %ModelSelection{} = selection),
     do: update_workspace_ui(state, workspace_id, &UIState.start_on_model(&1, selection))
 
-  @spec begin_start(state(), pos_integer(), StartRequest.t()) :: state()
+  @spec begin_start(state(), String.t(), StartRequest.t()) :: state()
   defp begin_start(state, workspace_id, %StartRequest{} = request) do
     if SessionStart.pending?(state, workspace_id) do
       state
@@ -205,10 +120,10 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   end
 
-  @doc "Sends the start request for the agent workspace `workspace_id` once the model catalog is ready."
+  @doc "Starts the exact conversation once the model catalog is ready."
   @spec start_catalog_ready(
           state(),
-          pos_integer(),
+          String.t(),
           boolean(),
           boolean(),
           SessionStart.follow_up()
@@ -227,7 +142,7 @@ defmodule MingaEditor.Commands.AgentSession do
 
   Stale when that workspace is gone, already has a session or a start in flight, or no longer shows the starting chat. Focus never changes.
   """
-  @spec complete_deferred_start(state(), pos_integer(), catalog_start_result()) ::
+  @spec complete_deferred_start(state(), String.t(), catalog_start_result()) ::
           {:ok, state()} | :stale
   def complete_deferred_start(state, workspace_id, result) do
     if deferred_start_current?(state, workspace_id),
@@ -235,20 +150,20 @@ defmodule MingaEditor.Commands.AgentSession do
       else: :stale
   end
 
-  @spec finish_deferred_start(state(), pos_integer(), catalog_start_result()) :: state()
+  @spec finish_deferred_start(state(), String.t(), catalog_start_result()) ::
+          state()
   defp finish_deferred_start(state, workspace_id, {:ready, hooks?, recover?, follow_up}),
     do: start_catalog_ready(state, workspace_id, hooks?, recover?, follow_up)
 
   defp finish_deferred_start(state, workspace_id, {:failed, %StartFailure{} = failure}),
     do: workspace_start_failed(state, workspace_id, failure)
 
-  @spec deferred_start_current?(state(), pos_integer()) :: boolean()
-  defp deferred_start_current?(state, workspace_id) do
-    not SessionStart.pending?(state, workspace_id) and
+  @spec deferred_start_current?(state(), String.t()) :: boolean()
+  defp deferred_start_current?(state, id) when is_binary(id) do
+    not SessionStart.pending?(state, id) and
       match?(
-        {%Workspace{payload: %WorkspaceAgent{session: nil, remote_session: nil}},
-         %UIState{chat_lifecycle: :starting}},
-        workspace_and_ui(state, workspace_id)
+        {:ok, %Conversation{session: nil, ui: %UIState{chat_lifecycle: :starting}}},
+        Conversations.fetch(state, id)
       )
   end
 
@@ -278,101 +193,63 @@ defmodule MingaEditor.Commands.AgentSession do
 
   defp fail_drawer_task(state, %StartFailure{}), do: state
 
-  @doc "Shows a startup failure in the starting workspace, live or stored, and keeps its draft."
-  @spec workspace_start_failed(state(), pos_integer(), StartFailure.t()) :: state()
-  def workspace_start_failed(state, workspace_id, %StartFailure{} = failure) do
-    state = fail_drawer_task(state, failure)
-
-    if active_workspace?(state, workspace_id) do
-      startup_failed(state, failure)
-    else
-      Minga.Log.error(:agent, "[Agent] #{failure.message}")
-      update_workspace_ui(state, workspace_id, &UIState.fail_start(&1, failure))
-    end
+  @doc "Shows a startup failure in the exact conversation and preserves its draft."
+  @spec workspace_start_failed(state(), String.t(), StartFailure.t()) :: state()
+  def workspace_start_failed(state, id, %StartFailure{} = failure) when is_binary(id) do
+    state
+    |> fail_drawer_task(failure)
+    |> update_workspace_ui(id, &UIState.fail_start(&1, failure))
   end
 
   # The panel takes its model from configuration only (#3641). With no
   # configured model it reads "Resolving model…" until the session's
   # connection reports the model the session resolved.
-  @spec do_start_agent_session(state(), pos_integer(), StartRequest.t()) :: state()
-  defp do_start_agent_session(state, workspace_id, %StartRequest{} = request) do
-    case workspace_and_ui(state, workspace_id) do
-      {%Workspace{payload: %WorkspaceAgent{remote_session: nil}} = workspace, %UIState{} = ui} ->
-        panel =
-          Minga.Telemetry.span([:minga, :agent, :ensure_configured_model], %{}, fn ->
-            Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
-          end)
+  @spec do_start_agent_session(state(), String.t(), StartRequest.t()) :: state()
+  defp do_start_agent_session(state, id, %StartRequest{} = request) when is_binary(id) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{session: nil, remote_session: nil, ui: ui}} ->
+        panel = Panel.ensure_configured_model(ui.panel, state.interaction.options_server)
+        state = update_workspace_ui(state, id, &UIState.replace_panel(&1, panel))
 
-        state = update_workspace_ui(state, workspace_id, &UIState.replace_panel(&1, panel))
+        folder =
+          WorkingFolder.first_available([
+            WorkingFolder.at(state.workspace.file_tree.project_root),
+            WorkingFolder.folder(state.workspace.file_tree.original_root),
+            WorkingFolder.for_file(conversation_source_path(state, id))
+          ])
 
-        {working_folder, {project_view, _created?} = view} =
-          start_working_folder(state, workspace)
+        {view, _created?} = project = project_view_from_root(WorkingFolder.root(folder))
 
         opts =
-          session_start_opts(
-            state,
-            panel,
-            project_view,
-            working_folder,
-            request.hooks?,
-            request.recover?
-          )
+          state
+          |> session_start_opts(panel, view, folder, request.hooks?, request.recover?)
+          |> Keyword.put(:session_id, id)
+          |> put_conversation_title(request.follow_up)
 
-        SessionStart.request(state, workspace_id, opts, view, request)
+        SessionStart.request(state, id, opts, project, request)
 
-      _gone_or_remote ->
+      _gone_or_attached ->
         state
     end
   end
 
-  # Decides once where the session works.
-  # The candidates, in order: the project, the folder the editor was opened on, the folder of the started-from file.
-  # With none of these, or only a folder as broad as Home or a volume root, the session starts without a folder.
-  # The process working directory is never a candidate.
-  @spec start_working_folder(state(), Workspace.agent()) ::
-          {WorkingFolder.t(), {ProjectView.t() | nil, boolean()}}
-  defp start_working_folder(state, workspace) do
-    # `WorkingFolder.at/1` is the one decision for a root: a project where a marker is,
-    # else a plain folder that must not be too broad.
-    # A restored conversation's record goes through it too,
-    # so a record is accepted exactly when starting in its folder now would be.
-    # The editor's project root is asked first.
-    # Without one, the candidates are plain folders: nothing above them was detected as a project.
-    case WorkingFolder.at(start_root(state, workspace)) do
-      {:project, root} = project ->
-        {project, session_project_view(workspace, root)}
+  @spec put_conversation_title(keyword(), SessionStart.follow_up()) :: keyword()
+  defp put_conversation_title(opts, {:prompt, goal, _task}),
+    do: Keyword.put(opts, :conversation_title, goal)
 
-      no_project ->
-        working_folder =
-          WorkingFolder.first_available([
-            no_project,
-            WorkingFolder.folder(state.workspace.file_tree.original_root),
-            WorkingFolder.for_file(started_from_file(state))
-          ])
+  defp put_conversation_title(opts, _follow_up), do: opts
 
-        {working_folder, session_project_view(workspace, WorkingFolder.root(working_folder))}
+  @spec conversation_source_path(state(), String.t()) :: String.t() | nil
+  defp conversation_source_path(state, id) do
+    windows = state.workspace.windows
+
+    with {_, %Window{launched_from: source}} <- Windows.find_conversation(windows, id),
+         {:ok, %Window{content: {:buffer, buffer}}} <- Windows.fetch(windows, source) do
+      buffer_file_path(buffer)
+    else
+      _not_a_file -> nil
     end
   end
-
-  # The file the task started from: the file the person is in.
-  # Opening the Agent switches to its tab first, so that is usually the file tab the Agent returns to.
-  # Other open files are not candidates: guessing among them could pick a folder the person is not working in.
-  @spec started_from_file(state()) :: String.t() | nil
-  defp started_from_file(state) do
-    [state.workspace.buffers.active, return_file_buffer(state)]
-    |> Enum.filter(&is_pid/1)
-    |> Enum.find_value(&buffer_file_path/1)
-  end
-
-  @spec return_file_buffer(state()) :: pid() | nil
-  defp return_file_buffer(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}}) do
-    case TabBar.most_recent_of_kind(tabs, :file) do
-      %Tab{context: context} -> TabContext.active_buffer_pid(context)
-      nil -> nil
-    end
-  end
-
-  defp return_file_buffer(_state), do: nil
 
   @spec buffer_file_path(pid()) :: String.t() | nil
   defp buffer_file_path(buffer) do
@@ -384,117 +261,19 @@ defmodule MingaEditor.Commands.AgentSession do
     :exit, _reason -> nil
   end
 
-  @spec start_root(state(), Workspace.agent()) :: String.t() | nil
-  defp start_root(state, %Workspace{id: id} = workspace) do
-    if active_workspace?(state, id),
-      do: state.workspace.file_tree.project_root,
-      else: workspace.project_root || state.workspace.file_tree.project_root
-  end
-
-  # The live UI of the active workspace is on the Editor state; any other
-  # workspace keeps its UI stored on the workspace.
-  @spec workspace_and_ui(state(), pos_integer()) :: {Workspace.t() | nil, UIState.t() | nil}
-  defp workspace_and_ui(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}} = state, id) do
-    case TabBar.get_workspace(tabs, id) do
-      %Workspace{kind: :agent, payload: %WorkspaceAgent{agent_ui: stored}} = workspace ->
-        ui = if active_workspace?(state, id), do: state.workspace.agent_ui, else: stored
-        {workspace, ui}
-
-      _other ->
-        {nil, nil}
-    end
-  end
-
-  defp workspace_and_ui(_state, _id), do: {nil, nil}
-
-  @spec update_workspace_ui(state(), pos_integer(), (UIState.t() -> UIState.t())) :: state()
-  defp update_workspace_ui(state, workspace_id, transition) do
-    case workspace_and_ui(state, workspace_id) do
-      {%Workspace{} = workspace, %UIState{} = ui} ->
-        if active_workspace?(state, workspace_id),
+  @spec update_workspace_ui(state(), String.t(), (UIState.t() -> UIState.t())) ::
+          state()
+  defp update_workspace_ui(state, id, transition) when is_binary(id) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{ui: ui}} ->
+        if state.last_conversation == id,
           do: TraditionalWorkflow.install_agent_ui(state, transition.(ui)),
-          else:
-            MingaEditor.WorkspaceWorkflow.install_tab_bar(
-              state,
-              TabBar.accept_workspace(
-                state.shell_runtime.state.tab_bar,
-                Workspace.set_agent_ui(workspace, transition.(ui))
-              )
-            )
+          else: Conversations.put_ui(state, id, transition.(ui))
 
-      _no_ui ->
+      :error ->
         state
     end
   end
-
-  @spec active_workspace?(state(), non_neg_integer()) :: boolean()
-  defp active_workspace?(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}}, id),
-    do: TabBar.active_workspace_id(tabs) == id
-
-  defp active_workspace?(_state, _id), do: false
-
-  # The agent workspace the start binds to, resolved once per start and carried
-  # through the catalog wait: the active Agent workspace, else the sessionless
-  # Agent tab's workspace. With neither, a background workspace is created with
-  # its own Agent tab, so a later start finds the same workspace and the user
-  # can switch to the conversation.
-  @spec starting_workspace(state()) :: {state(), pos_integer() | nil}
-  defp starting_workspace(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}} = state) do
-    active_tab = TabBar.active(tabs)
-
-    case TabBar.active_workspace(tabs) do
-      %Workspace{id: id, kind: :agent, payload: %WorkspaceAgent{remote_session: nil}} ->
-        {state, id}
-
-      _not_agent ->
-        # The active unowned Agent tab gets its own workspace; otherwise a
-        # background start reuses one a previous start made, or creates one.
-        reusable =
-          if active_tab && unowned_agent_tab?(active_tab),
-            do: nil,
-            else: background_agent_workspace(tabs)
-
-        case reusable do
-          id when is_integer(id) -> {state, id}
-          nil -> create_agent_workspace(state, tabs)
-        end
-    end
-  end
-
-  defp starting_workspace(state), do: {state, nil}
-
-  # A task started from the tasks drawer runs in a workspace of its own, beside the conversation in front and never in
-  # place of another start that has not bound yet.
-  @spec background_starting_workspace(state()) :: {state(), pos_integer() | nil}
-  defp background_starting_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}} = state
-       ),
-       do: create_agent_workspace(state, tabs)
-
-  defp background_starting_workspace(state), do: {state, nil}
-
-  # A background start reuses only a local workspace a previous start made:
-  # never a remote workspace, and never one restored from a saved session
-  # (its stored chat is `:unavailable` until the user reopens that conversation).
-  @spec background_agent_workspace(TabBar.t()) :: pos_integer() | nil
-  defp background_agent_workspace(%TabBar{tabs: tabs} = tab_bar) do
-    Enum.find_value(tabs, fn
-      %Tab{kind: :agent, group_id: id, payload: %Agent{session: nil}} when id > 0 ->
-        if startable_background_workspace?(TabBar.get_workspace(tab_bar, id)), do: id
-
-      _other ->
-        nil
-    end)
-  end
-
-  @spec startable_background_workspace?(Workspace.t() | nil) :: boolean()
-  defp startable_background_workspace?(%Workspace{
-         kind: :agent,
-         payload: %WorkspaceAgent{session: nil, remote_session: nil, agent_ui: ui}
-       }),
-       do: not match?(%UIState{chat_lifecycle: :unavailable}, ui)
-
-  defp startable_background_workspace?(_workspace), do: false
 
   @spec session_start_opts(
           state(),
@@ -537,35 +316,16 @@ defmodule MingaEditor.Commands.AgentSession do
       )
       when is_binary(server_name) and is_binary(session_id) and is_pid(remote_pid) and
              is_binary(token) and is_integer(last_seen_event_id) and last_seen_event_id >= 0 do
-    case remote_attach(remote_pid, session_id, token, last_seen_event_id) do
-      {:ok, messages, snapshot, events, latest_event_id} ->
-        {state, tab_id} = insert_remote_agent_tab(state, remote_pid)
-
-        state =
-          state
-          |> set_remote_workspace(
-            server_name,
-            session_id,
-            remote_pid,
-            :connected,
-            latest_event_id
-          )
-          |> MingaEditor.TabWorkflow.switch(tab_id)
-          |> AgentLifecycle.cache_messages(messages)
-          |> EventReplay.replay_active(remote_pid, events)
-          |> apply_remote_snapshot(remote_pid, snapshot)
-          |> then(&MingaEditor.WorkspaceWorkflow.persist_changes(state, &1))
-
-        NoticeWorkflow.publish(
-          state,
-          "Connected to #{server_name} session #{session_id}"
-        )
-
-      {:error, reason} ->
-        NoticeWorkflow.publish(
-          state,
-          "Remote session unavailable: #{inspect(reason)}"
-        )
+    if MingaEditor.Agent.ConversationRestore.accepts_identity?(state, {session_id, server_name}) do
+      MingaEditor.Agent.ConversationRestore.schedule_remote(
+        state,
+        {session_id, server_name},
+        remote_pid,
+        token,
+        last_seen_event_id
+      )
+    else
+      NoticeWorkflow.publish(state, "That session ID belongs to another conversation")
     end
   end
 
@@ -591,9 +351,19 @@ defmodule MingaEditor.Commands.AgentSession do
   end
 
   @doc "Resolves the exact displayed tool approval through the local or remote session boundary."
-  @spec respond_to_approval_pid(pid(), Session.approval_target(), Session.approval_decision()) ::
+  @spec respond_to_approval_pid(
+          state(),
+          pid(),
+          Session.approval_target(),
+          Session.approval_decision()
+        ) ::
           :ok | {:error, term()}
-  def respond_to_approval_pid(session, %MingaAgent.ToolApproval.Target{} = target, decision)
+  def respond_to_approval_pid(
+        _state,
+        session,
+        %MingaAgent.ToolApproval.Target{} = target,
+        decision
+      )
       when is_pid(session) and node(session) == node() do
     # Foreground Ingest holds the driver subscription.
     # Local Editor decisions use the trusted entry point, which validates the full target atomically.
@@ -602,9 +372,16 @@ defmodule MingaEditor.Commands.AgentSession do
     :exit, reason -> {:error, {:session_unavailable, reason}}
   end
 
-  def respond_to_approval_pid(session, %MingaAgent.ToolApproval.Target{} = target, decision)
+  def respond_to_approval_pid(
+        state,
+        session,
+        %MingaAgent.ToolApproval.Target{} = target,
+        decision
+      )
       when is_pid(session) do
-    SessionClient.approve(session, target, decision)
+    state
+    |> SessionClient.driver(session)
+    |> SessionClient.drive({:approve, target, decision})
   end
 
   @doc "Stops a session pid, routing remote pids to their owning node."
@@ -622,12 +399,15 @@ defmodule MingaEditor.Commands.AgentSession do
   @doc "Detaches from the current remote agent session without stopping it."
   @spec detach_current_remote_session(state()) :: state()
   def detach_current_remote_session(state) do
-    case MingaEditor.Shell.Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) and node(session) != node() ->
         detach_remote_session(state, session)
 
       _other ->
-        NoticeWorkflow.publish(state, "No attached remote session")
+        case MingaEditor.Agent.ConversationRestore.cancel_open(state) do
+          {:ok, state} -> NoticeWorkflow.publish(state, "Canceled remote conversation open")
+          :none -> NoticeWorkflow.publish(state, "No attached remote session")
+        end
     end
   catch
     :exit, reason ->
@@ -640,7 +420,7 @@ defmodule MingaEditor.Commands.AgentSession do
   @doc "Stops the current agent session, routing remote sessions to their remote manager."
   @spec stop_current_session(state()) :: state()
   def stop_current_session(state) do
-    case MingaEditor.Shell.Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       nil ->
         state
 
@@ -697,7 +477,7 @@ defmodule MingaEditor.Commands.AgentSession do
 
   @spec maybe_log_code_block_opened(state(), String.t()) :: state()
   defp maybe_log_code_block_opened(state, language) do
-    case MingaEditor.Shell.Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       nil ->
         state
 
@@ -751,247 +531,47 @@ defmodule MingaEditor.Commands.AgentSession do
     end
   end
 
-  @spec remote_attach(pid(), String.t(), String.t(), non_neg_integer()) ::
-          {:ok, [term()], map(), [term()], non_neg_integer()} | {:error, term()}
-  defp remote_attach(remote_pid, session_id, token, last_seen_event_id) do
-    case SessionClient.attach_driver(
-           node(remote_pid),
-           session_id,
-           token,
-           last_seen_event_id,
-           self()
-         ) do
-      {:ok,
-       %{
-         role: :driver,
-         messages: messages,
-         snapshot: snapshot,
-         events: events,
-         latest_event_id: latest_event_id
-       }} ->
-        {:ok, messages, snapshot, events, latest_event_id}
-
-      {:error, _reason} = error ->
-        error
-    end
-  end
-
-  @spec insert_remote_agent_tab(state(), pid()) :: {state(), Tab.id()}
-  defp insert_remote_agent_tab(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         session
-       ) do
-    {tb, tab} =
-      MingaEditor.TabWorkflow.insert_agent(
-        tb,
-        "Agent",
-        state.frontend.terminal_viewport,
-        state.workspace.file_tree.project_root
-      )
-
-    {tb, workspace} =
-      case TabBar.find_workspace_by_session(tb, session) do
-        %Workspace{} = existing -> {tb, existing}
-        nil -> TabBar.add_workspace(tb, "Agent", session)
-      end
-
-    tb = TabBar.move_tab_to_workspace(tb, tab.id, workspace.id)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tb
-      )
-
-    state = %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-
-    {state, tab.id}
-  end
-
-  defp insert_remote_agent_tab(state, _session) do
-    {state, 0}
-  end
-
-  @spec set_remote_workspace(
-          state(),
-          String.t(),
-          String.t(),
-          pid(),
-          RemoteSession.connection_status(),
-          non_neg_integer()
-        ) :: state()
-  defp set_remote_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         server_name,
-         session_id,
-         remote_pid,
-         status,
-         latest_event_id
-       ) do
-    case TabBar.find_workspace_by_session(tb, remote_pid) do
-      %Workspace{id: workspace_id} ->
-        workspace = TabBar.get_workspace(tb, workspace_id)
-
-        workspace =
-          workspace
-          |> Workspace.set_session(remote_pid)
-          |> Workspace.put_remote_session(server_name, session_id, status, latest_event_id)
-
-        tb = TabBar.accept_workspace(tb, workspace)
-
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(state.shell_runtime),
-            tb
-          )
-
-        %{
-          state
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(
-                state.shell_runtime,
-                shell_state
-              )
-        }
-
-      nil ->
-        state
-    end
-  end
-
-  defp set_remote_workspace(
-         state,
-         _server_name,
-         _session_id,
-         _remote_pid,
-         _status,
-         _latest_event_id
-       ),
-       do: state
-
-  @spec apply_remote_snapshot(state(), pid(), Session.editor_snapshot()) :: state()
-  defp apply_remote_snapshot(
-         state,
-         session_pid,
-         %{
-           status: _status,
-           pending_approval: _pending_approval,
-           error: _error
-         } = snapshot
-       ) do
-    AgentLifecycle.apply_session_snapshot(state, session_pid, snapshot)
-  end
-
   @spec detach_remote_session(state(), pid()) :: state()
-  defp detach_remote_session(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         session
-       ) do
-    case TabBar.find_by_session(tb, session) do
-      %Tab{payload: %Agent{remote_session_id: session_id}} when is_binary(session_id) ->
-        case detach_remote_session_by_id(state, session, session_id) do
-          :ok ->
-            state
-            |> MingaEditor.Agent.QuestionResponse.retire_remote_attachment(session)
-            |> MingaEditor.Agent.TaskWorkflow.stopped(session)
-            |> clear_restart_session(session)
-            |> mark_remote_session_disconnected(session_id)
-            |> NoticeWorkflow.publish("Detached remote session #{session_id}")
-
-          {:error, reason} ->
-            NoticeWorkflow.publish(
-              state,
-              "Failed to detach remote session: #{inspect(reason)}"
-            )
-        end
-
-      _ ->
-        NoticeWorkflow.publish(
-          state,
-          "Remote session id is unavailable"
+  defp detach_remote_session(%EditorState{last_conversation: id} = state, session) do
+    with {:ok, %Conversation{session: ^session, remote_session: %RemoteSession{} = remote}} <-
+           Conversations.fetch(state, id),
+         :ok <- SessionClient.drive(SessionClient.driver(state, session), :detach) do
+      state
+      |> MingaEditor.Agent.ConversationRestore.cancel_remote({id, remote.server_name})
+      |> MingaEditor.Agent.TaskWorkflow.stopped(session)
+      |> MingaEditor.Agent.SessionEventWorkflow.session_unreachable(session, :unavailable)
+      |> Conversations.ended(id, :idle)
+      |> Conversations.update(
+        id,
+        &Conversation.set_remote_session(
+          &1,
+          RemoteSession.set_connection_status(remote, :unavailable)
         )
+      )
+      |> NoticeWorkflow.publish("Detached remote session #{id}")
+    else
+      {:error, reason} ->
+        NoticeWorkflow.publish(state, "Failed to detach remote session: #{inspect(reason)}")
+
+      _gone ->
+        NoticeWorkflow.publish(state, "Remote session id is unavailable")
     end
   end
-
-  defp detach_remote_session(state, _session), do: state
-
-  @spec detach_remote_session_by_id(state(), pid(), String.t()) :: :ok | {:error, term()}
-  defp detach_remote_session_by_id(state, session, session_id) do
-    authority = MingaEditor.Agent.QuestionResponse.remote_authority(state, session, self())
-    detach = fn remote_node, id -> SessionClient.detach(remote_node, id, authority) end
-    Process.get(:minga_editor_remote_detach, detach).(node(session), session_id)
-  end
-
-  @spec mark_remote_session_disconnected(state(), String.t()) :: state()
-  defp mark_remote_session_disconnected(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         session_id
-       ) do
-    tb =
-      Enum.reduce(tb.workspaces, tb, fn
-        %Workspace{
-          id: workspace_id,
-          payload: %WorkspaceAgent{remote_session: %{session_id: ^session_id}}
-        },
-        acc ->
-          TabBar.set_workspace_remote_connection_status(acc, workspace_id, :disconnected)
-
-        _workspace, acc ->
-          acc
-      end)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tb
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  defp mark_remote_session_disconnected(state, _session_id), do: state
 
   @spec stop_remote_session(state(), pid()) :: state()
-  defp stop_remote_session(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         session
-       ) do
-    case TabBar.find_by_session(tb, session) do
-      %Tab{payload: %Agent{remote_session_id: session_id}} when is_binary(session_id) ->
-        case stop_remote_session_by_id(node(session), session_id) do
-          :ok ->
-            state
+  defp stop_remote_session(%EditorState{last_conversation: id} = state, session) do
+    with {:ok, %Conversation{session: ^session, remote_session: %RemoteSession{}}} <-
+           Conversations.fetch(state, id),
+         :ok <- stop_remote_session_by_id(node(session), id) do
+      state
+    else
+      {:error, reason} ->
+        NoticeWorkflow.publish(state, "Failed to stop remote session: #{inspect(reason)}")
 
-          {:error, reason} ->
-            NoticeWorkflow.publish(
-              state,
-              "Failed to stop remote session: #{inspect(reason)}"
-            )
-        end
-
-      _ ->
-        NoticeWorkflow.publish(
-          state,
-          "Remote session id is unavailable"
-        )
+      _gone ->
+        NoticeWorkflow.publish(state, "Remote session id is unavailable")
     end
-  catch
-    :exit, reason ->
-      NoticeWorkflow.publish(
-        state,
-        "Remote server unavailable: #{inspect(reason)}"
-      )
   end
-
-  defp stop_remote_session(state, _session), do: state
 
   @spec stop_remote_session_by_id(node(), String.t()) :: :ok | {:error, term()}
   defp stop_remote_session_by_id(remote_node, session_id) do
@@ -1084,67 +664,6 @@ defmodule MingaEditor.Commands.AgentSession do
        do: Keyword.put(opts, :provider, provider_module)
 
   defp maybe_put_provider_module(opts, _provider_module), do: opts
-
-  # A sessionless Agent tab not yet owned by an agent workspace; tabs of other
-  # (restored or remote) workspaces are never moved.
-  @spec unowned_agent_tab?(Tab.t()) :: boolean()
-  defp unowned_agent_tab?(%Tab{kind: :agent, group_id: 0, payload: %Agent{session: nil}}),
-    do: true
-
-  defp unowned_agent_tab?(%Tab{}), do: false
-
-  @spec create_agent_workspace(state(), TabBar.t()) :: {state(), pos_integer()}
-  defp create_agent_workspace(state, %TabBar{} = tb) do
-    {tb, ws} = TabBar.add_workspace(tb, "Agent")
-    {tb, tab} = sessionless_agent_tab(state, tb)
-
-    tb =
-      tb
-      |> TabBar.move_tab_to_workspace(tab.id, ws.id)
-      |> TabBar.update_context(tab.id, TabContext.put_fields(tab.context, keymap_scope: :agent))
-
-    tb =
-      case TabBar.active_workspace_id(tb) do
-        id when id == ws.id -> TabBar.set_workspace_agent_ui(tb, ws.id, nil)
-        _workspace_id -> tb
-      end
-
-    {MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tb), ws.id}
-  end
-
-  # The workspace's Agent tab: an existing unowned sessionless one, or a new inactive
-  # tab, so every agent workspace a start creates can be found and shown.
-  @spec sessionless_agent_tab(state(), TabBar.t()) :: {TabBar.t(), Tab.t()}
-  defp sessionless_agent_tab(state, tb) do
-    active = TabBar.active(tb)
-    preferred = if active && unowned_agent_tab?(active), do: active
-
-    case preferred || Enum.find(tb.tabs, &unowned_agent_tab?/1) do
-      %Tab{} = tab ->
-        {tb, tab}
-
-      nil ->
-        MingaEditor.TabWorkflow.insert_agent(
-          tb,
-          "Agent",
-          state.frontend.terminal_viewport,
-          state.workspace.file_tree.project_root
-        )
-    end
-  end
-
-  @spec session_project_view(Workspace.agent(), String.t() | nil) ::
-          {ProjectView.t() | nil, boolean()}
-  defp session_project_view(
-         %Workspace{
-           payload: %WorkspaceAgent{project_view: %ProjectView{project_root: root} = view}
-         },
-         root
-       ) do
-    if ProjectView.active?(view), do: {view, false}, else: project_view_from_root(root)
-  end
-
-  defp session_project_view(_workspace, root), do: project_view_from_root(root)
 
   @spec project_view_from_root(String.t() | nil) :: {ProjectView.t() | nil, boolean()}
   defp project_view_from_root(nil), do: {nil, false}

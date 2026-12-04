@@ -40,7 +40,7 @@ defmodule MingaEditor.Agent.SessionProjectionTest do
       assert panel.provider_name == selection.route.model_provider
       assert panel.thinking_level == selection.policy.reasoning.effort
       assert panel.credential_readiness == readiness
-      assert projected.workspace.agent_ui.view.toast == state.workspace.agent_ui.view.toast
+      assert projected.workspace.agent_ui.toast == state.workspace.agent_ui.toast
 
       assert AgentLifecycle.apply_session_snapshot(projected, self(), snapshot).workspace.agent_ui ==
                projected.workspace.agent_ui
@@ -65,7 +65,7 @@ defmodule MingaEditor.Agent.SessionProjectionTest do
              state.workspace.agent_ui.panel.model_name
 
     assert projected.workspace.agent_ui.panel.credential_readiness == :unconfigured
-    assert projected.workspace.agent_ui.view.toast == state.workspace.agent_ui.view.toast
+    assert projected.workspace.agent_ui.toast == state.workspace.agent_ui.toast
   end
 
   test "an actual activation event still projects the policy and adds its notice" do
@@ -73,6 +73,6 @@ defmodule MingaEditor.Agent.SessionProjectionTest do
     selection = ModelSelectionFixture.selection(display_name: "Activated model")
     projected = Events.dispatch(state, self(), {:model_selection_changed, selection})
     assert projected.workspace.agent_ui.panel.model_name == "Activated model"
-    assert projected.workspace.agent_ui.view.toast != state.workspace.agent_ui.view.toast
+    assert projected.workspace.agent_ui.toast != state.workspace.agent_ui.toast
   end
 end

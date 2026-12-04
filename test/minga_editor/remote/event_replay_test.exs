@@ -357,24 +357,24 @@ defmodule MingaEditor.Remote.EventReplayTest do
         record(:driver_changed, %{})
       ])
 
-    assert updated.workspace.agent_ui.view.activity.todos == [
+    assert updated.workspace.agent_ui.activity.todos == [
              %TodoItem{id: "1", description: "Inspect files", status: :in_progress}
            ]
 
     assert [entry] =
-             EditTimeline.entries_for(updated.workspace.agent_ui.view.edit_timeline, "/tmp/a.ex")
+             EditTimeline.entries_for(updated.workspace.agent_ui.edit_timeline, "/tmp/a.ex")
 
     assert entry.tool_call_id == "tc2"
 
     assert {:ok, "after"} =
              EditTimeline.content_at(
-               updated.workspace.agent_ui.view.edit_timeline,
+               updated.workspace.agent_ui.edit_timeline,
                "/tmp/a.ex",
                0
              )
 
     assert updated.workspace.agent_ui.view.preview.content == {:shell, "mix test", "ok", :done}
-    assert updated.workspace.agent_ui.view.activity.active_action == "Thinking"
+    assert updated.workspace.agent_ui.activity.active_action == "Thinking"
     assert TraditionalState.agent(updated.shell_runtime.state).runtime.active_tool_name == nil
   end
 

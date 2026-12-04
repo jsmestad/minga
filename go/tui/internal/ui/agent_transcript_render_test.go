@@ -28,6 +28,7 @@ func residentModel(t *testing.T, count int) Model {
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiAgentChat: {AgentChat: visibleAgentChat()},
 	}
+	model.applyMutation(conversationPlacementCommand(model, model.layout.body))
 	model.applyMutation(focusOwnerCommand(0, 2))
 	msgs := make([]protocol.AgentChatMessage, 0, count)
 	for i := 1; i <= count; i++ {
@@ -981,26 +982,6 @@ func TestApprovalCardSamplesOtherPreviews(t *testing.T) {
 	message := protocol.AgentChatMessage{Kind: agentKindApprovalTool, Name: "write_file", PreviewKind: 1, PreviewLines: []string{"file: a.txt", "+one", "+two"}}
 	if got := approvalPreviewRows(message, 40); len(got) != 2 || strings.TrimSpace(got[0]) != "file: a.txt" || strings.TrimSpace(got[1]) != "+one" {
 		t.Fatalf("preview rows = %q", got)
-	}
-}
-
-// The details rail names a failed step by the BEAM's sentence: a tool's raw name never reaches the user.
-func TestErrorSummaryNamesAFailedStepByItsSentence(t *testing.T) {
-	model := residentModel(t, 0)
-	model.transcript.apply(protocol.AgentTranscript{Present: true, Mode: 0, Epoch: 2, Messages: []protocol.AgentChatMessage{
-		{ID: 41, Kind: agentKindTool, Name: "write_file", Summary: "notes.txt", Text: "write_file notes.txt", Step: "Could not write notes.txt", Status: 2},
-	}})
-	if got := lastAgentError(model.transcript); got != "Could not write notes.txt" {
-		t.Fatalf("error summary = %q", got)
-	}
-}
-
-func TestStoppedSessionRailDoesNotAdvertiseSend(t *testing.T) {
-	model := residentModel(t, 0)
-	chat := protocol.AgentChat{Visible: true, Status: 7, ContinueTarget: composerTestStopTarget()}
-	rail := ansi.Strip(strings.Join(model.renderAgentDetailsRail(chat, 32, 25), "\n"))
-	if strings.Contains(rail, "send prompt") {
-		t.Fatalf("stopped Session rail gives a conflicting composer instruction:\n%s", rail)
 	}
 }
 

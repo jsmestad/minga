@@ -23,20 +23,8 @@ defmodule MingaEditor.AgentLifecycle do
   alias MingaAgent.Session.Transcript.{Changes, Cursor, Entry, Snapshot}
   alias MingaAgent.TranscriptEntry
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
-  alias Minga.Buffer
-  alias Minga.Config
-  alias MingaEditor.Commands
-  alias MingaEditor.LayoutPreset
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.TabWorkflow
-  alias MingaEditor.WorkspaceWorkflow
   @type state :: EditorState.t()
 
   # Maximum characters of tool call result to send for styled rendering.
@@ -44,40 +32,12 @@ defmodule MingaEditor.AgentLifecycle do
   @max_styled_result_chars 500
 
   @doc "Rebuilds the active agent presentation from its authoritative session snapshot."
-  @spec rebuild_agent_from_session(state(), Tab.t() | pid()) :: state()
-  def rebuild_agent_from_session(
-        state,
-        %Tab{kind: :agent, payload: %Agent{connection_status: status}}
-      )
-      when status in [:disconnected, :unavailable],
-      do: install_unavailable_chat(state)
-
-  def rebuild_agent_from_session(state, %Tab{kind: :agent, payload: %Agent{session: session_pid}})
-      when is_pid(session_pid), do: rebuild_agent_from_session(state, session_pid)
+  @spec rebuild_agent_from_session(state(), pid()) :: state()
 
   def rebuild_agent_from_session(state, session_pid) when is_pid(session_pid) do
-    rebuild_agent_from_session(state, session_pid, nil)
-  end
-
-  def rebuild_agent_from_session(state, %Tab{kind: :agent}),
-    do: MingaEditor.Shell.Traditional.Workflow.install_agent_cache_reset(state)
-
-  def rebuild_agent_from_session(state, %Tab{}), do: state
-
-  @doc "Rebuilds a managed Session replacement while keeping its confirmed conversation identity."
-  @spec rebuild_restarted_agent(state(), pid(), pid()) :: state()
-  def rebuild_restarted_agent(state, previous, replacement) do
-    rebuild_agent_from_session(state, replacement, previous)
-  end
-
-  @spec rebuild_agent_from_session(state(), pid(), pid() | nil) :: state()
-  defp rebuild_agent_from_session(state, session_pid, previous) do
     case safe_editor_snapshot(session_pid) do
-      nil ->
-        install_unavailable_chat(state)
-
-      snapshot ->
-        apply_session_snapshot(state, session_pid, snapshot, previous)
+      nil -> install_unavailable_chat(state)
+      snapshot -> apply_session_snapshot(state, session_pid, snapshot)
     end
   end
 
@@ -93,12 +53,6 @@ defmodule MingaEditor.AgentLifecycle do
   @doc "Hydrates execution and resolved model facts without replaying activation effects."
   @spec apply_session_snapshot(state(), pid(), AgentSession.editor_snapshot()) :: state()
   def apply_session_snapshot(state, session_pid, snapshot) when is_pid(session_pid) do
-    apply_session_snapshot(state, session_pid, snapshot, nil)
-  end
-
-  @spec apply_session_snapshot(state(), pid(), AgentSession.editor_snapshot(), pid() | nil) ::
-          state()
-  defp apply_session_snapshot(state, session_pid, snapshot, previous) do
     agent = MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state)
 
     agent =
@@ -128,15 +82,13 @@ defmodule MingaEditor.AgentLifecycle do
       |> UIState.replace_panel(panel)
       |> UIState.project_model_selection(Map.get(snapshot, :model_selection))
       |> UIState.replace_activity(
-        Activity.restore_running_tools(ui.view.activity, Map.get(snapshot, :active_tools, []))
+        Activity.restore_running_tools(ui.activity, Map.get(snapshot, :active_tools, []))
       )
 
     ui =
       case Map.get(snapshot, :connection) do
         %ConnectionSnapshot{target: %{session: ^session_pid}} = connection ->
-          ui
-          |> UIState.confirm_managed_conversation_restart(previous, connection)
-          |> UIState.project_connection(connection)
+          UIState.project_connection(ui, connection)
 
         _unavailable ->
           ui
@@ -153,7 +105,7 @@ defmodule MingaEditor.AgentLifecycle do
   @spec project_checklist(UIState.t(), AgentSession.editor_snapshot()) :: UIState.t()
   defp project_checklist(ui, %{checklist: checklist}) do
     {_revision, todos} = Checklist.snapshot(checklist)
-    UIState.replace_activity(ui, Activity.set_todos(ui.view.activity, todos))
+    UIState.replace_activity(ui, Activity.set_todos(ui.activity, todos))
   end
 
   defp project_checklist(ui, _legacy_snapshot), do: ui
@@ -174,62 +126,6 @@ defmodule MingaEditor.AgentLifecycle do
   end
 
   @doc """
-  Starts the agent session and prepares its prompt when the agent pane is visible during init.
-
-  Also loads auto-context if configured. Called once the port is ready.
-  """
-  @spec maybe_start_session(state()) :: state()
-  def maybe_start_session(state) do
-    if LayoutPreset.has_agent_chat?(state) do
-      case Runtime.active_tab(state.shell_runtime) do
-        %Tab{kind: :agent, id: id} ->
-          state |> TabWorkflow.switch(id) |> start_session_if_needed()
-
-        _tab ->
-          start_session_if_needed(state)
-      end
-    else
-      state
-    end
-  rescue
-    e ->
-      Minga.Log.warning(:agent, "Failed to start agent session at boot: #{Exception.message(e)}")
-      state
-  end
-
-  @spec start_session_if_needed(state()) :: state()
-  defp start_session_if_needed(state) do
-    case MingaEditor.Shell.Runtime.active_session(state.shell_runtime) do
-      nil ->
-        state = Commands.Agent.ensure_agent_session(state)
-        maybe_load_auto_context(state, Minga.CLI.startup_flags())
-
-      _session ->
-        state
-    end
-  end
-
-  @doc """
-  Sets a file's content as the agentic preview pane if the agent pane
-  is active and the preview is empty. Called when a file is opened while
-  the agent view is already active.
-  """
-  @spec maybe_set_auto_context(state(), String.t(), pid()) :: state()
-  def maybe_set_auto_context(state, file_path, buffer_pid) do
-    cli_flags = Minga.CLI.startup_flags()
-    auto_context = Config.get(:agent_auto_context)
-    agent_visible = LayoutPreset.has_agent_chat?(state)
-    preview_empty = state.workspace.agent_ui.view.preview.content == :empty
-
-    if agent_visible and preview_empty and auto_context and not cli_flags.no_context do
-      content = Buffer.content(buffer_pid)
-      update_preview(state, &Preview.set_file(&1, file_path, content))
-    else
-      state
-    end
-  end
-
-  @doc """
   Caches the semantic agent transcript metadata for the current session messages.
 
   Called as a surface effect when the agent view receives new messages.
@@ -240,7 +136,7 @@ defmodule MingaEditor.AgentLifecycle do
   @doc "Refreshes the transcript for a render or a committed message change."
   @spec sync_transcript(state(), :refresh | :messages_changed) :: state()
   def sync_transcript(state, trigger) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       nil ->
         state
 
@@ -261,9 +157,7 @@ defmodule MingaEditor.AgentLifecycle do
   defp sync_session_transcript(state, session, trigger) when is_pid(session) do
     case {safe_session_messages(session), trigger} do
       {{:ok, messages}, :messages_changed} ->
-        state
-        |> refresh_remote_messages(messages, session)
-        |> update_transcript_names()
+        refresh_remote_messages(state, messages, session)
 
       {{:ok, messages}, :refresh} ->
         refresh_remote_messages(state, messages, session)
@@ -309,7 +203,7 @@ defmodule MingaEditor.AgentLifecycle do
 
   defp apply_changed_file_counts(state, files) do
     ui = state.workspace.agent_ui
-    timeline = EditTimeline.recover_files(ui.view.edit_timeline, files)
+    timeline = EditTimeline.recover_files(ui.edit_timeline, files)
     ui = UIState.replace_edit_timeline(ui, timeline)
     MingaEditor.Shell.Traditional.Workflow.install_agent_ui(state, ui)
   end
@@ -335,7 +229,6 @@ defmodule MingaEditor.AgentLifecycle do
 
     state
     |> install_projection(next, :keep)
-    |> update_transcript_names()
     |> report_transcript_sync(outcome, snapshot.count, session_calls)
   end
 
@@ -359,7 +252,6 @@ defmodule MingaEditor.AgentLifecycle do
 
     state
     |> install_projection(projection, reading)
-    |> update_transcript_names()
     |> report_transcript_sync(
       :changed,
       length(changes.entries),
@@ -438,7 +330,7 @@ defmodule MingaEditor.AgentLifecycle do
   @doc "Installs an explicitly supplied remote transcript without using the local cursor contract."
   @spec cache_messages(state(), [term()]) :: state()
   def cache_messages(state, messages) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
     replace_remote_messages(state, messages, session)
   end
 
@@ -535,109 +427,6 @@ defmodule MingaEditor.AgentLifecycle do
   @spec configured_model?(String.t()) :: boolean()
   defp configured_model?(model) when model in ["", "unknown"], do: false
   defp configured_model?(model), do: model != AgentConfig.unconfigured_model()
-
-  @spec update_transcript_names(state()) :: state()
-  defp update_transcript_names(state) do
-    {user, assistant, _turn_count} =
-      TranscriptProjection.names_and_turns(state.workspace.agent_ui.panel.transcript)
-
-    state
-    |> maybe_rename_workspace_from_assistant(assistant)
-    |> maybe_update_tab_label(user)
-  end
-
-  @spec maybe_rename_workspace_from_assistant(state(), String.t() | nil) :: state()
-  defp maybe_rename_workspace_from_assistant(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state,
-         text
-       )
-       when is_binary(text) do
-    with session when is_pid(session) <- Runtime.active_session(state.shell_runtime),
-         %Workspace{custom_name: nil, id: id} <-
-           TabBar.find_workspace_by_session(tab_bar, session) do
-      WorkspaceWorkflow.install_auto_named_workspace(state, id, text)
-    else
-      _unavailable -> state
-    end
-  end
-
-  defp maybe_rename_workspace_from_assistant(state, _messages), do: state
-
-  @spec maybe_update_tab_label(state(), String.t() | nil) :: state()
-  defp maybe_update_tab_label(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{active_id: active_id} = tab_bar}}} = state,
-         text
-       )
-       when is_binary(text) do
-    with %Tab{kind: :agent, label: label} when is_binary(label) <- TabBar.active(tab_bar),
-         true <- default_agent_label?(label) do
-      tab_bar = TabBar.update_label(tab_bar, active_id, truncate_label(text, 30))
-
-      shell =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(state.shell_runtime.state, tab_bar)
-
-      %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
-    else
-      _unavailable -> state
-    end
-  end
-
-  defp maybe_update_tab_label(state, _messages), do: state
-
-  # ── Private helpers ──────────────────────────────────────────────────────
-
-  @spec maybe_load_auto_context(state(), Minga.CLI.flags()) :: state()
-  defp maybe_load_auto_context(state, %{no_context: true}), do: state
-
-  defp maybe_load_auto_context(state, _flags) do
-    auto_context = Config.get(:agent_auto_context)
-    active_buf = state.workspace.buffers.active
-
-    if auto_context and active_buf do
-      load_buffer_as_preview(state, active_buf)
-    else
-      state
-    end
-  end
-
-  @spec load_buffer_as_preview(state(), pid()) :: state()
-  defp load_buffer_as_preview(state, buffer_pid) do
-    case Buffer.file_path(buffer_pid) do
-      nil ->
-        state
-
-      path ->
-        content = Buffer.content(buffer_pid)
-        update_preview(state, &Preview.set_file(&1, path, content))
-    end
-  end
-
-  @spec update_preview(state(), (Preview.t() -> Preview.t())) :: state()
-  defp update_preview(state, fun) do
-    MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-      state,
-      (fn ui ->
-         UIState.replace_preview(ui, fun.(ui.view.preview))
-       end).(state.workspace.agent_ui)
-    )
-  end
-
-  @spec default_agent_label?(String.t()) :: boolean()
-  defp default_agent_label?("Agent"), do: true
-  defp default_agent_label?("New Agent"), do: true
-  defp default_agent_label?("minga"), do: true
-  defp default_agent_label?(_), do: false
-
-  @spec truncate_label(String.t(), pos_integer()) :: String.t()
-  defp truncate_label(text, max) do
-    line = text |> String.split("\n", parts: 2) |> hd() |> String.trim()
-
-    if String.length(line) > max do
-      String.slice(line, 0, max - 1) <> "\u{2026}"
-    else
-      line
-    end
-  end
 
   @doc "Applies the current theme to the installed transcript without reading Session history."
   @spec restyle_transcript(state()) :: state()

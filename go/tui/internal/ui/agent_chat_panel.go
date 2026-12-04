@@ -99,10 +99,6 @@ func (m Model) renderAgentChatPanel(chat protocol.AgentChat) []string {
 	return m.renderAgentChatPanelWithLimit(chat, max(m.width, 1), m.agent.panelHeight(m.height))
 }
 
-func (m Model) renderAgentChatBody(chat protocol.AgentChat) []string {
-	return m.renderAgentChatInRect(chat, max(m.layout.body.Width, 1), m.bodyHeight())
-}
-
 func (m Model) renderAgentChatInRect(chat protocol.AgentChat, width, limit int) []string {
 	if limit <= 0 {
 		return nil
@@ -137,41 +133,12 @@ func (m Model) renderAgentChatPanelWithLimit(chat protocol.AgentChat, width int,
 	}
 	lines := []string{m.renderAgentHeader(chat, width)}
 
-	if chat.Lifecycle == protocol.AgentChatConversation && agentDetailsVisible(width) && limit > 5 {
-		bodyBudget := limit - 1
-		detailWidth := agentDetailsWidth(width)
-		leftWidth := agentMainWidth(chat, width, limit)
-		left := m.renderAgentMainColumn(chat, leftWidth, bodyBudget, empty)
-		right := m.renderAgentDetailsRail(chat, detailWidth, bodyBudget)
-		lines = append(lines, m.joinAgentColumns(left, right, leftWidth, detailWidth, bodyBudget)...)
-		return takeLines(lines, limit)
-	}
-
 	lines = append(lines, m.renderAgentMainColumn(chat, width, limit-1, empty)...)
 	return takeLines(lines, limit)
 }
 
 func (m Model) agentPanelHeight() int {
 	return m.agent.panelHeight(m.height)
-}
-
-func agentDetailsVisible(width int) bool {
-	return width >= 104
-}
-
-func agentDetailsWidth(width int) int {
-	return min(max(width/5, 24), 30)
-}
-
-func agentColumnGap() int {
-	return 3
-}
-
-func agentMainWidth(chat protocol.AgentChat, panelWidth, limit int) int {
-	if chat.Lifecycle == protocol.AgentChatConversation && agentDetailsVisible(panelWidth) && limit > 5 {
-		return max(panelWidth-agentDetailsWidth(panelWidth)-agentColumnGap(), 40)
-	}
-	return panelWidth
 }
 
 func (m Model) renderAgentMainColumn(chat protocol.AgentChat, width int, budget int, empty bool) []string {
@@ -292,8 +259,9 @@ func (m Model) agentTranscriptPageSize() int {
 	if !ok {
 		return 1
 	}
-	limit := m.bodyHeight()
-	mainWidth := agentMainWidth(chat, max(m.layout.body.Width-2, 1), limit)
+	body := m.parentAgentBody()
+	limit := body.Height
+	mainWidth := max(body.Width-2, 1)
 	mainBudget := max(limit-agentPanelHeaderRows(limit), 0)
 	composerRows := agentComposerAllocation(chat, mainWidth, m.agentComposerBudget(chat, mainBudget)).height
 	if chat.Lifecycle != protocol.AgentChatConversation {
@@ -384,7 +352,7 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 	modelName = nonEmpty(modelName, "no model")
 
 	icon := lipgloss.NewStyle().Bold(true).Foreground(headerFG).Background(headerBG).Render(agentHeaderIcon())
-	label := lipgloss.NewStyle().Bold(true).Foreground(headerFG).Background(headerBG).Render(" Agent")
+	label := lipgloss.NewStyle().Bold(true).Foreground(headerFG).Background(headerBG).Render(" " + nonEmpty(chat.Title, "Agent"))
 	model := lipgloss.NewStyle().Foreground(headerFG).Background(headerBG).Render(modelName)
 	muted := lipgloss.NewStyle().Foreground(p.Muted()).Background(headerBG)
 
@@ -393,7 +361,7 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 	if provider != "" && width >= 52 {
 		identity = muted.Render(provider) + muted.Render(" / ") + model
 	}
-	if width < 34 {
+	if chat.Title == "" && width < 34 {
 		title = icon
 	}
 
@@ -421,6 +389,8 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 		queue := m.zones.Mark(zoneIDAgentQueue, muted.Render(queueLabel))
 		help += " " + queue
 	}
+	closeControl := m.zones.Mark(zoneIDConversationClose, muted.Render("×"))
+	help = help + " " + closeControl
 	helpWidth := lipgloss.Width(help)
 	if width <= helpWidth {
 		return base.Render(help)
@@ -428,6 +398,11 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 	rightBudget := max(width-helpWidth-1, 0)
 	right = fitStyled(right, min(lipgloss.Width(right), rightBudget))
 	leftBudget := max(width-lipgloss.Width(right)-helpWidth-2, 0)
+	if leftBudget == 0 {
+		prefix = ""
+	} else {
+		prefix = lipgloss.NewStyle().Inline(true).MaxWidth(leftBudget).Render(prefix)
+	}
 	identityBudget := max(leftBudget-lipgloss.Width(prefix), 0)
 	identity = lipgloss.NewStyle().Inline(true).MaxWidth(identityBudget).Render(identity)
 	if identityBudget == 0 {
@@ -443,159 +418,12 @@ func agentHeaderIcon() string {
 	return "󰚩"
 }
 
-func (m Model) joinAgentColumns(left []string, right []string, leftWidth int, rightWidth int, height int) []string {
-	p := m.palette()
-	separator := lipgloss.NewStyle().Foreground(p.PopupBorder()).Background(p.AgentPanel()).Render(" │ ")
-	blankLeft := lipgloss.NewStyle().Background(p.EditorSurface()).Width(leftWidth).Render(strings.Repeat(" ", leftWidth))
-	blankRight := lipgloss.NewStyle().Background(p.AgentPanel()).Width(rightWidth).Render(strings.Repeat(" ", rightWidth))
-	out := make([]string, 0, height)
-	for row := 0; row < height; row++ {
-		leftLine := lineAt(left, row)
-		if leftLine == "" {
-			leftLine = blankLeft
-		}
-		rightLine := lineAt(right, row)
-		if rightLine == "" {
-			rightLine = blankRight
-		}
-		out = append(out, leftLine+separator+rightLine)
-	}
-	return out
-}
-
-func (m Model) renderAgentDetailsRail(chat protocol.AgentChat, width int, budget int) []string {
-	messages := m.transcript
-	provider, model := splitAgentModelName(chat.ModelName)
-	lines := []string{m.renderAgentDetailFrame("top", "◇ Session", width)}
-	lines = append(lines, m.renderAgentDetailRow("Provider", nonEmpty(provider, "unknown"), width))
-	lines = append(lines, m.renderAgentDetailRow("Model", nonEmpty(model, "not selected"), width))
-	if chat.ThinkingLevel != "" {
-		lines = append(lines, m.renderAgentDetailRow("Thinking", chat.ThinkingLevel, width))
-	}
-	lines = append(lines, m.renderAgentDetailRow("Messages", fmt.Sprintf("%d", messages.len()), width))
-
-	toolCount, runningTools, erroredTools := agentToolCounts(messages)
-	if toolCount > 0 {
-		value := fmt.Sprintf("%d", toolCount)
-		if runningTools > 0 || erroredTools > 0 {
-			value = fmt.Sprintf("%d · %d running · %s", toolCount, runningTools, pluralCount(erroredTools, "error"))
-		}
-		lines = append(lines, m.renderAgentDetailRow("Tools", value, width))
-	}
-	if chat.Pending != "" {
-		lines = append(lines, m.renderAgentDetailRow("Approval", "waiting", width))
-	}
-	if message := lastAgentError(messages); message != "" {
-		lines = append(lines, m.renderAgentDetailsSection("Needs attention", width))
-		lines = append(lines, m.renderAgentDetailRow("Error", message, width))
-	}
-	if usage, ok := lastAgentUsage(messages); ok {
-		lines = append(lines,
-			m.renderAgentDetailsSection("Latest usage", width),
-			m.renderAgentDetailRow("Input", formatAgentTokens(usage.Input), width),
-			m.renderAgentDetailRow("Output", formatAgentTokens(usage.Output), width),
-		)
-		if usage.CostMicros > 0 {
-			lines = append(lines, m.renderAgentDetailRow("Cost", formatAgentCost(usage.CostMicros), width))
-		}
-	}
-	lines = append(lines, m.renderAgentDetailsSection("Hints", width))
-	lines = append(lines, m.renderAgentDetailHint("Tab", "complete", width))
-	lines = append(lines, m.renderAgentDetailHint("?", "agent help", width))
-	lines = append(lines, m.renderAgentDetailFrame("bottom", "", width))
-	return takeLines(lines, budget)
-}
-
-func (m Model) renderAgentDetailFrame(kind string, title string, width int) string {
-	p := m.palette()
-	border := lipgloss.NewStyle().Foreground(p.PopupBorder()).Background(p.AgentPanel())
-	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(p.Accent()).Background(p.AgentPanel())
-	inner := max(width-2, 0)
-	if kind == "bottom" {
-		return border.Render("╰" + strings.Repeat("─", inner) + "╯")
-	}
-	titleText := " " + title + " "
-	line := "╭" + titleStyle.Render(titleText) + border.Render(strings.Repeat("─", max(inner-lipgloss.Width(titleText), 0))+"╮")
-	return lipgloss.NewStyle().Background(p.AgentPanel()).Width(width).Render(fitStyled(line, width))
-}
-
-func (m Model) renderAgentDetailsSection(label string, width int) string {
-	p := m.palette()
-	ruleStyle := lipgloss.NewStyle().Foreground(p.PopupBorder()).Background(p.AgentPanel())
-	text := lipgloss.NewStyle().Bold(true).Foreground(p.Muted()).Background(p.AgentPanel()).Render(" " + label + " ")
-	// renderAgentDetailContentLine uses bodyWidth = width-2 and prepends a space,
-	// so available content width is width-3.
-	labelVisual := lipgloss.Width(text)
-	totalRule := max(width-3-labelVisual, 0)
-	leftRule := min(3, totalRule)
-	rightRule := max(totalRule-leftRule, 0)
-	content := ruleStyle.Render(strings.Repeat("─", leftRule)) + text + ruleStyle.Render(strings.Repeat("─", rightRule))
-	return m.renderAgentDetailContentLine(content, width)
-}
-
-func (m Model) renderAgentDetailRow(label string, value string, width int) string {
-	p := m.palette()
-	labelWidth := min(max(width/3, 8), 10)
-	labelStyle := lipgloss.NewStyle().Foreground(p.Muted()).Background(p.AgentPanel()).Width(labelWidth)
-	valueStyle := lipgloss.NewStyle().Foreground(p.AgentText()).Background(p.AgentPanel())
-	prefix := labelStyle.Render(label) + gap(spaceXS)
-	body := valueStyle.Render(firstCompactLine(value, max(agentDetailContentWidth(width)-lipgloss.Width(prefix), 8)))
-	return m.renderAgentDetailContentLine(prefix+body, width)
-}
-
-func (m Model) renderAgentDetailHint(key string, action string, width int) string {
-	p := m.palette()
-	keyStyle := lipgloss.NewStyle().Bold(true).Foreground(p.Accent()).Background(p.AgentPanel())
-	actionStyle := lipgloss.NewStyle().Foreground(p.Muted()).Background(p.AgentPanel())
-	line := keyStyle.Render(key) + actionStyle.Render(gap(spaceXL)+action)
-	return m.renderAgentDetailContentLine(line, width)
-}
-
-func (m Model) renderAgentDetailContentLine(content string, width int) string {
-	p := m.palette()
-	border := lipgloss.NewStyle().Foreground(p.PopupBorder()).Background(p.AgentPanel())
-	bodyWidth := max(width-2*lipgloss.Width(agentDetailBorder), 1)
-	body := lipgloss.NewStyle().Background(p.AgentPanel()).Width(bodyWidth).Render(fitStyled(gap(spaceXS)+content, bodyWidth))
-	return border.Render(agentDetailBorder) + body + border.Render(agentDetailBorder)
-}
-
-// agentDetailBorder is the side border of a detail card row.
-const agentDetailBorder = "│"
-
-// agentDetailContentWidth is the columns renderAgentDetailContentLine leaves for content in a row width columns wide: a border on each side and an xs lead.
-func agentDetailContentWidth(width int) int {
-	return max(width-2*lipgloss.Width(agentDetailBorder)-spaceXS.cols(), 1)
-}
-
-func agentToolCounts(messages *residentTranscript) (int, int, int) {
-	if messages == nil {
-		return 0, 0, 0
-	}
-	return messages.toolCounts[0], messages.toolCounts[1], messages.toolCounts[2]
-}
-
-func lastAgentError(messages *residentTranscript) string {
-	message, _ := messages.latest(transcriptSummaryError)
-	switch message.Kind {
-	case agentKindTool, agentKindStyledTool, agentKindApprovalTool:
-		// A failed step is named by the BEAM's sentence. Its Text carries the tool's raw name, which is never shown.
-		return agentToolStepText(message)
-	default:
-		return message.Text
-	}
-}
-
 func splitAgentModelName(value string) (string, string) {
 	parts := strings.SplitN(strings.TrimSpace(value), ":", 2)
 	if len(parts) == 2 {
 		return parts[0], parts[1]
 	}
 	return "", strings.TrimSpace(value)
-}
-
-func lastAgentUsage(messages *residentTranscript) (protocol.AgentUsage, bool) {
-	message, found := messages.latest(transcriptSummaryUsage)
-	return message.Usage, found
 }
 
 func nonEmpty(value string, fallback string) string {

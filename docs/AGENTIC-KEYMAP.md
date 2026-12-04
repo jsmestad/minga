@@ -140,7 +140,7 @@ Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a 
 | Keys | Action |
 |------|--------|
 | `SPC a a` | Open the [tasks drawer](#in-the-tasks-drawer), or close it when it has the keyboard |
-| `SPC a v` | Open the agent view, or return from it to where you were. From a file you opened in a conversation, return to that conversation and its unsent draft |
+| `SPC a v` | Open the conversation beside your file, or close the focused conversation. From a source jump, reopen the same conversation and its unsent draft |
 | `SPC a i` | Inspect the latest batch of subagents beside its parent conversation |
 | `SPC a n` | New task: type its goal and it starts beside what you are doing |
 | `SPC a S n` | New, empty agent session in the conversation |
@@ -341,9 +341,9 @@ A jump from a conversation opens any folds covering the change. Window folds ope
 
 Use `:Minga review` to put the unreviewed changes in the shared quickfix list and show them in the `*quickfix*` drawer instead of the review pane. After you close the drawer, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
 
-## In the agent view
+## In the conversation split
 
-You are here after `SPC a v`. The agent view shows your conversation with the agent, the files it changed, and the composer where you write to it. The conversation is for reading, so single letters are commands instead of text. Press `?` at any time for the keys that apply right now.
+Press `SPC a v` to open the conversation beside your source. The split shows the task's name, transcript and composer. While you read the transcript, single letters are commands. Press `?` to see the keys that apply there.
 
 To edit a local project file without losing your place, use [Find file in project](PROJECTS.md#open-a-project-file-from-a-conversation) (`SPC p f`). From the file, `SPC a v` returns to this conversation and its draft.
 
@@ -371,13 +371,11 @@ These apply while the composer is not focused.
 | `gb` | Go back to the source line, after `SPC a W` brought you here |
 | `i`, `a`, `A` or `↩` | Focus the composer |
 | `s` | Switch session |
-| `Tab` | Switch between the conversation and the changed-file view |
-| `}` / `{` | Make the conversation wider / narrower |
-| `=` | Reset the split |
+| `Tab` | Open the task's review |
 | `⌘.` | Stop the agent's turn on macOS; the queue is kept (`SPC a s` everywhere) |
 | `r` | Retry or set up a provider, when the agent failed to start |
 | `?` | Show or hide Help |
-| `q` | Return to where you were |
+| `q` | Close the conversation and return to the pane that opened it |
 | `esc` | Close whatever is open on top (Help, search). With nothing open, return to where you were |
 
 Leader keys work here too, and `:` opens the command line, so `:w`, `:qa` and `:agent-models` work from the conversation. While a leader sequence, the command line or a search is waiting for input, every key goes to it: `SPC h k` followed by `q` describes `q` and does not close the view, and `:x` never rejects a change.

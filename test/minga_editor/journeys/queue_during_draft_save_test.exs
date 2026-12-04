@@ -12,10 +12,9 @@ defmodule MingaEditor.Journeys.QueueDuringDraftSaveTest do
   alias MingaEditor.Agent.DraftSave
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Conversations
 
   @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
@@ -341,7 +340,7 @@ defmodule MingaEditor.Journeys.QueueDuringDraftSaveTest do
       wait_until(
         ctx,
         fn state ->
-          session = Runtime.active_session(state.shell_runtime)
+          session = MingaEditor.State.Conversations.session(state)
 
           # The composer sends through its saved draft, so wait for that draft to load too.
           is_pid(session) and
@@ -358,7 +357,7 @@ defmodule MingaEditor.Journeys.QueueDuringDraftSaveTest do
         message: "expected SPC a v to attach a running session with its draft loaded"
       )
 
-    Runtime.active_session(state.shell_runtime)
+    MingaEditor.State.Conversations.session(state)
   end
 
   defp await_working(ctx) do
@@ -386,14 +385,7 @@ defmodule MingaEditor.Journeys.QueueDuringDraftSaveTest do
 
   defp draft_save(ctx), do: editor_state(ctx).workspace.agent_ui.draft_save
 
-  defp owner(ctx),
-    do:
-      ctx
-      |> editor_state()
-      |> Map.fetch!(:shell_runtime)
-      |> Runtime.state()
-      |> Map.fetch!(:tab_bar)
-      |> TabBar.active_workspace_id()
+  defp owner(ctx), do: ctx |> editor_state() |> Conversations.focused_id()
 
   defp prompt(ctx),
     do: MingaEditor.Agent.PromptBuffer.input_text(editor_state(ctx).workspace.agent_ui)

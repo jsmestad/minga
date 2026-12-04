@@ -8,44 +8,8 @@ defmodule MingaEditor.Agent.QuestionResponse do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
 
-  @type authority :: pid() | {pid(), binary()}
-
-  @doc "Installs a receipt only for an exact remote Session already attached to this editor."
-  @spec bind_remote_attachment(State.t(), pid(), binary()) :: State.t()
-  def bind_remote_attachment(
-        %State{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}} = state,
-        session,
-        receipt
-      ) do
-    case TabBar.find_workspace_by_session(tabs, session) do
-      %Workspace{} ->
-        State.remember_remote_question_receipt(state, session, receipt)
-
-      nil ->
-        state
-    end
-  end
-
-  def bind_remote_attachment(%State{} = state, _session, _receipt), do: state
-
-  @doc "Drops the private local receipt for the disconnected Session."
-  @spec retire_remote_attachment(State.t(), pid()) :: State.t()
-  def retire_remote_attachment(%State{} = state, session) when node(session) != node(),
-    do: State.retire_remote_question_receipt(state, session)
-
-  def retire_remote_attachment(%State{} = state, _session), do: state
-
-  @doc "Returns the active remote driver's receipt, or the PID for a non-capable attachment."
-  @spec remote_authority(State.t(), pid(), pid()) :: authority()
-  def remote_authority(%State{agent_connection: connection}, session, editor) do
-    case Map.get(connection.question_receipts, session) do
-      receipt when is_binary(receipt) -> {editor, receipt}
-      nil -> editor
-    end
-  end
+  @type authority :: pid() | SessionClient.Attachment.t() | nil
 
   @doc "Schedules a response against the exact question and current driver attachment."
   @spec submit(State.t(), PendingQuestion.t(), Question.response()) :: State.t()
@@ -81,8 +45,8 @@ defmodule MingaEditor.Agent.QuestionResponse do
        when node(session) == node() and is_pid(ingest),
        do: ingest
 
-  defp driver(state, session, editor) when node(session) != node(),
-    do: remote_authority(state, session, editor)
+  defp driver(state, session, _editor) when node(session) != node(),
+    do: SessionClient.driver(state, session)
 
   defp driver(_state, _session, editor), do: editor
 
@@ -106,11 +70,8 @@ defmodule MingaEditor.Agent.QuestionResponse do
     :exit, _reason -> {:error, :session_unavailable}
   end
 
-  defp respond(%PendingQuestion{}, _response, driver) when is_pid(driver),
-    do: {:error, :not_driver}
-
-  defp respond(%PendingQuestion{session: session, target: target}, response, {driver, receipt}),
-    do: SessionClient.respond_to_question(session, target, response, {driver, receipt})
+  defp respond(%PendingQuestion{target: target}, response, driver),
+    do: SessionClient.drive(driver, {:question, target, response})
 
   @spec message(term()) :: String.t()
   defp message(:invalid_answer), do: "Enter an answer or choose Cancel question."

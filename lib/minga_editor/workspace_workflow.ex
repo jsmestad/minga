@@ -7,7 +7,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
   deletes outside those owners.
   """
 
-  alias MingaAgent.ProjectView
   alias MingaEditor.Shell.Identity
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.StateStash
@@ -15,7 +14,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.Workspace.Persistence
 
   @doc "Persists durable workspace changes between two Editor root values."
@@ -50,7 +48,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
 
     Enum.each(previous.workspaces, fn workspace ->
       if not Map.has_key?(current_by_id, workspace.id) do
-        close_project_view(workspace)
         _result = Persistence.delete(workspace.id, workspace.project_root)
       end
     end)
@@ -59,32 +56,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
   end
 
   def persist_tab_bar_changes(_previous, _current), do: :ok
-
-  @doc "Auto-names and installs an already-selected Traditional workspace."
-  @spec install_auto_named_workspace(EditorState.t(), non_neg_integer(), String.t()) ::
-          EditorState.t()
-  def install_auto_named_workspace(
-        %EditorState{
-          shell_runtime: %Runtime{
-            entry: %{module: MingaEditor.Shell.Traditional},
-            state: %TraditionalState{} = traditional
-          }
-        } = state,
-        workspace_id,
-        prompt
-      )
-      when is_integer(workspace_id) and workspace_id >= 0 and is_binary(prompt) do
-    with %TabBar{} = tab_bar <- TraditionalState.tab_bar(traditional),
-         %Workspace{} = workspace <- TabBar.get_workspace(tab_bar, workspace_id),
-         %Workspace{} = updated_workspace <- Workspace.auto_name(workspace, prompt),
-         false <- updated_workspace.label == workspace.label do
-      install_tab_bar(state, TabBar.accept_workspace(tab_bar, updated_workspace))
-    else
-      _unchanged_or_missing -> state
-    end
-  end
-
-  def install_auto_named_workspace(%EditorState{} = state, _workspace_id, _prompt), do: state
 
   @doc "Persists and installs an already-calculated Traditional tab bar."
   @spec install_tab_bar(EditorState.t(), TabBar.t()) :: EditorState.t()
@@ -125,14 +96,6 @@ defmodule MingaEditor.WorkspaceWorkflow do
 
     :ok
   end
-
-  @spec close_project_view(Workspace.t()) :: :ok | {:error, term()}
-  defp close_project_view(%Workspace{
-         payload: %WorkspaceAgent{project_view: %ProjectView{} = view}
-       }),
-       do: ProjectView.close(view)
-
-  defp close_project_view(%Workspace{}), do: :ok
 
   @spec traditional_tab_bars(EditorState.t()) :: %{Identity.t() => TabBar.t() | nil}
   defp traditional_tab_bars(%EditorState{shell_runtime: %Runtime{} = runtime}) do

@@ -18,6 +18,14 @@ defmodule MingaEditor.Agent.ConnectionInput do
   @type result :: {:ok, ConnectionSnapshot.t() | :openai} | {:error, atom()}
   @typep input_context :: {ConnectionTarget.t(), reference(), input_kind(), receipt()}
 
+  @doc "Checks the only hosts that may receive credential input."
+  @spec local?(ConnectionTarget.t(), input_kind()) :: boolean()
+  def local?(%ConnectionTarget{session: session}, {:api_key, _}),
+    do: is_pid(session) and node(session) == node()
+
+  def local?(%ConnectionTarget{session: session}, {:oauth_manual, worker, _}),
+    do: is_pid(session) and is_pid(worker) and node(session) == node() and node(worker) == node()
+
   @doc "Starts a supervised holder and delivers the secret directly to it."
   @spec start(
           GenServer.server(),
@@ -27,7 +35,7 @@ defmodule MingaEditor.Agent.ConnectionInput do
           input_kind(),
           Secret.t()
         ) ::
-          {:ok, pid(), receipt()} | {:error, :input_worker_unavailable}
+          {:ok, pid(), receipt()} | {:error, :input_worker_unavailable | :local_credentials_only}
   def start(
         task_supervisor,
         owner,
@@ -36,16 +44,31 @@ defmodule MingaEditor.Agent.ConnectionInput do
         kind,
         secret
       ) do
+    if local?(target, kind),
+      do: start_holder(task_supervisor, owner, target, operation_ref, kind, secret),
+      else: {:error, :local_credentials_only}
+  end
+
+  @spec start_holder(
+          GenServer.server(),
+          pid(),
+          ConnectionTarget.t(),
+          reference(),
+          input_kind(),
+          Secret.t()
+        ) ::
+          {:ok, pid(), receipt()} | {:error, :input_worker_unavailable}
+  defp start_holder(task_supervisor, owner, target, operation_ref, kind, secret) do
     receipt = make_ref()
     context = {target, operation_ref, kind, receipt}
 
     case Task.Supervisor.start_child(task_supervisor, __MODULE__, :run, [owner, context]) do
-      {:ok, worker} ->
+      {:ok, worker} when is_pid(worker) and node(worker) == node() ->
         :ok = bind_input_worker(kind, target, operation_ref, worker)
         send(worker, {:sealed_input, receipt, secret})
         {:ok, worker, receipt}
 
-      {:error, _reason} ->
+      _unavailable ->
         {:error, :input_worker_unavailable}
     end
   catch
@@ -198,10 +221,14 @@ defmodule MingaEditor.Agent.ConnectionInput do
   end
 
   defp submit(
-         {_target, ref, {:oauth_manual, acquisition, flow_ref}, _receipt},
+         {%ConnectionTarget{session: session}, ref, {:oauth_manual, acquisition, flow_ref},
+          _receipt},
          secret
-       ),
+       )
+       when is_pid(session) and node(session) == node(),
        do: Flow.complete_connection(acquisition, ref, flow_ref, secret)
+
+  defp submit(_context, _secret), do: {:error, :local_credentials_only}
 
   @spec bind_input_worker(input_kind(), ConnectionTarget.t(), reference(), pid()) :: :ok
   defp bind_input_worker({:api_key, _provider}, target, ref, worker),

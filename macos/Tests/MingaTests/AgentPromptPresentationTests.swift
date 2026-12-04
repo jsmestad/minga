@@ -88,23 +88,25 @@ struct AgentPromptPresentationTests {
     private let generation: UInt64 = 0x0102030405060708
 
     /// These are already composed BEAM visual rows, not strings for the frontend to wrap.
-    private func content(_ texts: [String], selection: Bool = false, cursorRow: UInt16 = 0, viewportTop: UInt32 = 0, visualRowOffset: UInt32 = 0, bufferLines: [UInt32]? = nil, sourceRow: UInt16 = 2) throws -> GUIWindowContent {
-        let rect = GUICellRect(row: sourceRow, col: 3, width: 24, height: UInt16(texts.count))
+    private func content(_ texts: [String], selection: Bool = false, cursorRow: UInt16 = 0, viewportTop: UInt32 = 0, visualRowOffset: UInt32 = 0, bufferLines: [UInt32]? = nil, sourceRow: UInt16 = 2, windowID: UInt16 = 65534) throws -> GUIWindowContent {
+        let sourceCol: UInt16 = windowID == 65534 ? 3 : 0
+        let rect = GUICellRect(row: sourceRow, col: sourceCol, width: 24, height: UInt16(texts.count))
         let geometry = GUIPaneGeometry(
-            windowId: 65534, totalRect: rect, contentRect: rect, textRect: rect,
-            gutterRect: GUICellRect(row: sourceRow, col: 3, width: 0, height: UInt16(texts.count)), clipRect: rect,
+            windowId: windowID, totalRect: rect, contentRect: rect, textRect: rect,
+            gutterRect: GUICellRect(row: sourceRow, col: sourceCol, width: 0, height: UInt16(texts.count)), clipRect: rect,
             viewport: GUIViewportSummary(top: viewportTop, left: 0, rows: UInt16(texts.count), cols: 24, totalLines: bufferLines.map { ($0.max() ?? viewportTop) + 1 } ?? (viewportTop + 1), visualRowOffset: visualRowOffset, totalVisualRows: 19),
             gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
         )
         return try GUIWindowContent(
-            windowId: 65534, fullRefresh: true, contentEpoch: 7, cursorRow: cursorRow, cursorCol: 0, cursorShape: .beam,
+            windowId: windowID, fullRefresh: true, contentEpoch: 7, cursorVisible: windowID == 65534,
+            cursorRow: cursorRow, cursorCol: 0, cursorShape: .beam,
             rows: texts.enumerated().map { index, text in
                 GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: bufferLines?[index] ?? viewportTop, contentHash: UInt32(index + 1), text: text,
                     spans: [GUIHighlightSpan(startCol: 0, endCol: 24, fg: 0xFFFFFF, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)])
             },
             selection: selection ? GUISelectionOverlay(type: .char, startRow: 0, startCol: 0, endRow: UInt16(texts.count - 1), endCol: 1) : nil,
             searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], paneGeometry: geometry,
-            accessibilityLabel: "Agent prompt", accessibilityGeneration: 9,
+            accessibilityLabel: windowID == 65534 ? "Agent prompt" : "Source", accessibilityGeneration: 9,
             accessibilityCursor: GUIAccessibilityCursor(row: cursorRow, utf16: 0),
             accessibilitySelectionRanges: selection ? texts.enumerated().map { index, text in
                 GUIAccessibilityRange(row: UInt16(index), startUTF16: 0, endUTF16: UInt32(text.utf16.count))
@@ -112,12 +114,16 @@ struct AgentPromptPresentationTests {
         )
     }
 
-    private func commit(_ content: GUIWindowContent, dispatcher: CommandDispatcher, frame: UInt32 = 1) throws -> CommittedEditorSnapshot {
+    private func commit(_ content: GUIWindowContent, dispatcher: CommandDispatcher, frame: UInt32 = 1, alongside source: GUIWindowContent? = nil, conversationRect: GUICellRect? = nil) throws -> CommittedEditorSnapshot {
         dispatcher.dispatch(.beginFrame(frameSeq: frame, baseFrameSeq: frame - 1, generation: 1))
         if frame == 1 {
             dispatcher.dispatch(.guiTheme(slots: PreviewFixtures.themeSlots))
         }
         dispatcher.dispatch(.guiLineSpacing(spacing: 1.25))
+        if let source {
+            dispatcher.dispatch(.guiWindowContent(data: source))
+            dispatcher.dispatch(.guiTextPresentation(windowID: source.windowId, presentationID: 39))
+        }
         dispatcher.dispatch(.guiWindowContent(data: content))
         dispatcher.dispatch(.guiTextPresentation(windowID: 65534, presentationID: generation + UInt64(frame - 1)))
         dispatcher.dispatch(.guiAgentChat(
@@ -126,6 +132,7 @@ struct AgentPromptPresentationTests {
             promptVisibleRows: UInt8(content.paneGeometry?.viewport.rows ?? 1), promptCompletion: nil,
             pendingToolName: nil, pendingToolSummary: ""
         ))
+        if let conversationRect { dispatcher.dispatch(.guiConversationRect(conversationRect)) }
         dispatcher.dispatch(.commitFrame(frameSeq: frame, seq: 0))
         let snapshot = try #require(dispatcher.committedEditorSnapshot)
         try #require(snapshot.frameSeq == frame, "The fixture must publish the requested frame, not retain an older accepted snapshot")
@@ -224,12 +231,18 @@ struct AgentPromptPresentationTests {
             )
         }
         let pane = PresentedTextLayout.Pane(windowID: 65534, presentationID: generation, rect: CGRect(x: 30, y: 50, width: 240, height: 50), scrollOffset: .zero, rows: sourceRows)
+        let source = PresentedTextLayout.Pane(windowID: 2, presentationID: 456, rect: pane.rect, scrollOffset: .zero, rows: sourceRows)
         let fullPlacement = AgentPromptPlacement(rect: CGRect(x: 50, y: 200, width: 240, height: 50), maximumHeight: 200)
-        let full = PresentedTextLayout(panes: [pane], promptTransform: AgentPromptPresentationTransform(placement: fullPlacement, surface: surface, cellWidth: 10, rowPitch: 25))
+        let full = PresentedTextLayout(panes: [source, pane], promptTransform: AgentPromptPresentationTransform(placement: fullPlacement, surface: surface, cellWidth: 10, rowPitch: 25))
+        let sourcePoint = CGPoint(x: 36, y: 54)
+        #expect(full.hit(at: sourcePoint)?.target.windowID == 2)
+        #expect(full.cursor(windowID: 2, row: 1, utf16: 0) == CGPoint(x: 30, y: 75))
+        #expect(full.hit(at: CGPoint(x: 52, y: 203))?.target.windowID == 65534)
         #expect(full.cursor(windowID: 65534, row: 1, utf16: 0) == CGPoint(x: 50, y: 225))
         let narrowPlacement = AgentPromptPlacement(rect: CGRect(x: 80, y: 230, width: 120, height: 25), maximumHeight: 25)
-        let narrow = PresentedTextLayout(panes: [pane], promptTransform: AgentPromptPresentationTransform(placement: narrowPlacement, surface: surface, cellWidth: 10, rowPitch: 25))
-        #expect(narrow.panes.first?.rows.count == 1)
+        let narrow = PresentedTextLayout(panes: [source, pane], promptTransform: AgentPromptPresentationTransform(placement: narrowPlacement, surface: surface, cellWidth: 10, rowPitch: 25))
+        #expect(narrow.hit(at: sourcePoint)?.target.windowID == 2)
+        #expect(narrow.panes.last?.rows.count == 1)
         #expect(narrow.cursor(windowID: 65534, row: 1, utf16: 0) == nil)
         let edge = try #require(narrow.hit(at: CGPoint(x: 600, y: 400), capturedWindowID: 65534))
         #expect(edge.target.rowID == 1 && edge.scrollY == 1)
@@ -269,7 +282,8 @@ struct AgentPromptPresentationTests {
         let font = FontManager(name: "Menlo", size: 13, scale: 1)
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 60, rows: 30, guiState: gui)
-        let snapshot = try commit(content(["é界👩‍💻", "continuation", ""], selection: true, cursorRow: 2, sourceRow: sourceRow), dispatcher: dispatcher)
+        let source = try content(["preserved source text"], sourceRow: 0, windowID: 2)
+        let snapshot = try commit(content(["é界👩‍💻", "continuation", ""], selection: true, cursorRow: 2, sourceRow: sourceRow), dispatcher: dispatcher, alongside: source)
         let waiter = PresentationWaiter()
         var factories = offscreenNativeTestFactories()
         factories.reportFailure = { waiter.fail($0) }
@@ -312,21 +326,24 @@ struct AgentPromptPresentationTests {
             return
         }
         let layout = try #require(dispatcher.visibleEditorPresentation?.textLayout)
-        let pane = try #require(layout.panes.first)
+        let pane = try #require(layout.panes.first(where: { $0.windowID == 65534 }))
         #expect(pane.windowID == 65534 && pane.presentationID == generation)
         #expect(pane.rect == placement.rect)
         #expect(pane.rows.count == 3)
         #expect(layout.cursor(windowID: 65534, row: 2, utf16: 0) == CGPoint(x: 50, y: 250 + pitch * 2))
         #expect(layout.hit(at: CGPoint(x: 51, y: 251))?.target.rowID == 1)
+        let sourcePoint = CGPoint(x: 9, y: 4)
+        #expect(layout.hit(at: sourcePoint)?.target.windowID == 2)
+        #expect(layout.cursor(windowID: 2, row: 0, utf16: 0) == .zero)
         let outside = CGPoint(x: 620, y: 470)
         let dragged = try #require(layout.hit(at: outside, capturedWindowID: 65534))
         #expect(dragged.target.rowID == 3 && dragged.scrollY == 1)
         #expect(layout.hit(at: outside) == nil)
         let image = try #require(await OffscreenReadback.read(texture: texture, queue: queue))
         let clear = image.pixel(x: 620, y: 470)
-        #expect(clear.a == 0)
         #expect(image.occupancy(x0: 50, y0: 250, x1: Int(placement.rect.maxX), y1: Int(placement.rect.maxY), differingFrom: clear, thresholdSquared: 0.01) > 0)
-        #expect(image.occupancy(x0: 0, y0: 0, x1: 640, y1: 240, differingFrom: clear, thresholdSquared: 0.01) == 0)
+        #expect(image.occupancy(x0: 0, y0: 0, x1: 110, y1: Int(pitch), differingFrom: clear, thresholdSquared: 0.01) > 0, "The source grid must draw outside the prompt aperture")
+        #expect(image.occupancy(x0: 0, y0: Int(pitch * 2), x1: 640, y1: 240, differingFrom: clear, thresholdSquared: 0.01) == 0, "Prompt pixels must not leak outside the aperture")
         var glyphPixels = 0
         for y in 250..<Int(placement.rect.maxY) {
             for x in 50..<Int(placement.rect.maxX) {
@@ -345,7 +362,7 @@ struct AgentPromptPresentationTests {
         #expect(editor.layer?.isOpaque == false)
         let localPoint = CGPoint(x: 51, y: 251)
         #expect(editor.hitTest(editor.convert(localPoint, to: container)) === editor)
-        #expect(editor.hitTest(editor.convert(CGPoint(x: 10, y: 10), to: container)) == nil)
+        #expect(editor.hitTest(editor.convert(CGPoint(x: 10, y: 10), to: container)) === editor)
         let windowPoint = editor.convert(localPoint, to: nil)
         let outsideWindowPoint = editor.convert(outside, to: nil)
         let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: windowPoint, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
@@ -375,7 +392,10 @@ struct AgentPromptPresentationTests {
         #expect(abs(ime.minY - screenCaret.minY) < 0.001)
         #expect(abs(ime.width - screenCaret.width) < 0.001)
         #expect(abs(ime.height - screenCaret.height) < 0.001)
-        let projection = try #require(editor.accessibilityChildren()?.first as? EditorPaneAccessibilityElement)
+        let panes = try #require(editor.accessibilityChildren()).compactMap { $0 as? EditorPaneAccessibilityElement }
+        let sourceAX = try #require(panes.first(where: { $0.accessibilityIdentifier() == "minga.editor.\(dispatcher.connectionID).2.9" }))
+        #expect(sourceAX.accessibilityValue() as? String == "preserved source text")
+        let projection = try #require(panes.first(where: { $0.accessibilityIdentifier() == "minga.editor.\(dispatcher.connectionID).65534.9" }))
         let identifier = projection.accessibilityIdentifier()
         #expect(projection.isAccessibilityEnabled())
         #expect(projection.accessibilityRole() == .textArea)
@@ -419,7 +439,7 @@ struct AgentPromptPresentationTests {
         editorReference = editor
         editor.editorInput = gui.editorInput
         editor.statusBarState = gui.statusBarState
-        _ = try commit(content(["canonical ", "continuation"], cursorRow: 1), dispatcher: dispatcher)
+        _ = try commit(content(["canonical ", "continuation"], cursorRow: 1), dispatcher: dispatcher, conversationRect: .init(row: 0, col: 30, width: 44, height: 26))
         gui.agentChatState.promptMode = .insert
 
         let apertureValues = AsyncStream.makeStream(of: CGRect.self, bufferingPolicy: .bufferingNewest(32))
@@ -498,6 +518,9 @@ struct AgentPromptPresentationTests {
 
 
         window.setContentSize(CGSize(width: 640, height: 480))
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiConversationRect(.init(row: 0, col: 25, width: 34, height: 21)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         var resizedPreference: CGRect?
         while let value = await preferences.next() {
@@ -530,11 +553,11 @@ struct AgentPromptPresentationTests {
         try #require(editor.hasMarkedText())
         let retainedMarkedRange = editor.markedRange()
 
-        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
         dispatcher.dispatch(.guiAgentHelp(visible: true, groups: [
             .init(title: "Long Help", bindings: (0..<100).map { ("Key \($0)", "Binding \($0)") })
         ]))
-        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
         try #require(await helpChanges.next() == true)
         hostingView.layoutSubtreeIfNeeded()
         let attachment = gui.agentHelpState.scrollAttachment
@@ -624,9 +647,9 @@ struct AgentPromptPresentationTests {
         #expect(attachment.scrollView(in: window) === scroll)
         #expect(attachment.scrollView(in: nil) == nil)
 
-        dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
+        dispatcher.dispatch(.beginFrame(frameSeq: 4, baseFrameSeq: 3, generation: 1))
         dispatcher.dispatch(.guiAgentHelp(visible: false, groups: []))
-        dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
+        dispatcher.dispatch(.commitFrame(frameSeq: 4, seq: 0))
         try #require(await helpChanges.next() == false)
         hostingView.layoutSubtreeIfNeeded()
         #expect(editor.window === window)
@@ -644,7 +667,9 @@ struct AgentPromptPresentationTests {
         let removalProbe = PromptApertureRemovalProbeNSView(removed: removal.continuation)
         aperture.addSubview(removalProbe)
         try #require(removalProbe.window === window)
-        hostingView.rootView = AnyView(EmptyView())
+        dispatcher.dispatch(.beginFrame(frameSeq: 5, baseFrameSeq: 4, generation: 1))
+        dispatcher.dispatch(.guiConversationRect(nil))
+        dispatcher.dispatch(.commitFrame(frameSeq: 5, seq: 0))
         hostingView.layoutSubtreeIfNeeded()
         let removed = await removals.next()
         try #require(removed != nil, "The actual native aperture must leave its mounted window")

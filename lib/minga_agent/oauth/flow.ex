@@ -38,7 +38,17 @@ defmodule MingaAgent.OAuth.Flow do
           keyword()
         ) ::
           connection_result()
-  def run_connection(%ConnectionTarget{} = target, ref, method, owner, notify_manual, opts \\ []) do
+  def run_connection(target, ref, method, owner, notify_manual, opts \\ [])
+
+  def run_connection(
+        %ConnectionTarget{session: session} = target,
+        ref,
+        method,
+        owner,
+        notify_manual,
+        opts
+      )
+      when is_pid(session) and node(session) == node() and is_pid(owner) and node(owner) == node() do
     Process.flag(:sensitive, true)
     owner_monitor = Process.monitor(owner)
     session_monitor = Process.monitor(target.session)
@@ -85,9 +95,13 @@ defmodule MingaAgent.OAuth.Flow do
     end
   end
 
+  def run_connection(%ConnectionTarget{}, _ref, _method, _owner, _notify_manual, _opts),
+    do: {:error, :local_credentials_only}
+
   @doc "Submits sealed input and waits for the exact acquisition result."
   @spec complete_connection(pid(), reference(), String.t(), Secret.t()) :: connection_result()
-  def complete_connection(worker, ref, flow_ref, secret) do
+  def complete_connection(worker, ref, flow_ref, secret)
+      when is_pid(worker) and node(worker) == node() do
     monitor = Process.monitor(worker, alias: :demonitor)
 
     try do
@@ -103,6 +117,9 @@ defmodule MingaAgent.OAuth.Flow do
       Process.demonitor(monitor, [:flush])
     end
   end
+
+  def complete_connection(_worker, _ref, _flow_ref, _secret),
+    do: {:error, :local_credentials_only}
 
   @doc """
   Runs the full OAuth acquisition flow synchronously.

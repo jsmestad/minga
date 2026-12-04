@@ -14,13 +14,13 @@ defmodule MingaEditor.UI.Picker.AgentChangesSource do
   @doc "Opens a searchable list bound to the displayed conversation and Changes generation."
   @spec open(EditorState.t()) :: EditorState.t()
   def open(state) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
 
-    with {:ok, workspace, %{target: target}} <- ConnectionAction.origin(state),
+    with {:ok, id, %{target: target}} <- ConnectionAction.origin(state),
          [_ | _] = files <- EditTimeline.file_summaries(timeline) do
       PickerUI.open(state, __MODULE__, %{
         files: files,
-        origin: {workspace, target, timeline.generation}
+        origin: {id, target, timeline.generation}
       })
     else
       [] ->
@@ -82,11 +82,11 @@ defmodule MingaEditor.UI.Picker.AgentChangesSource do
 
   @impl true
   @spec on_select(Item.t(), EditorState.t()) :: EditorState.t()
-  def on_select(%Item{id: path, meta: %{origin: {workspace, target, generation}}}, state)
+  def on_select(%Item{id: path, meta: %{origin: {id, target, generation}}}, state)
       when is_binary(path) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
 
-    with {:ok, ^workspace, %{target: ^target}} <- ConnectionAction.origin(state),
+    with {:ok, ^id, %{target: ^target}} <- ConnectionAction.origin(state),
          ^generation <- timeline.generation,
          :ok <- current_file(timeline, path) do
       TimelineCommands.review_file(state, path)

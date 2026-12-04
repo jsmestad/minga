@@ -367,7 +367,7 @@ defmodule MingaEditor.PickerUI do
   defp project_fetch_result(AgentModelSource, state, result) do
     AgentModelSource.for_publication(
       result,
-      MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+      MingaEditor.State.Conversations.session(state)
     )
   end
 

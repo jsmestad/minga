@@ -18,11 +18,7 @@ defmodule MingaEditor.Agent.View.PromptRenderer do
 
   alias MingaEditor.Agent.ViewContext
 
-  alias MingaEditor.Agent.View.PromptProjection
   alias Minga.Core.WrapMap
-
-  @typedoc "Screen rectangle {row_offset, col_offset, width, height}."
-  @type rect :: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}
 
   @max_input_lines 8
   @input_h_margin 2
@@ -42,45 +38,6 @@ defmodule MingaEditor.Agent.View.PromptRenderer do
   def prompt_height(%ViewContext{} = ctx, chat_width) do
     columns = input_inner_width(input_box_width(chat_width))
     MingaEditor.Agent.View.PromptRenderWindow.visible_rows(ctx.ui_state.panel, columns) + 2
-  end
-
-  @doc """
-  Returns `{row, col}` for the cursor within a bounded content rect.
-
-  Used by the render pipeline to position the cursor in the agent chat
-  input area when the agent is hosted in a window pane. The rect
-  determines the coordinate space.
-
-  Returns nil when input is not focused (cursor hidden).
-  """
-  @spec cursor_position_in_rect(ViewContext.t(), rect()) ::
-          {non_neg_integer(), non_neg_integer()} | nil
-  def cursor_position_in_rect(ctx, {row_off, col_off, width, height}) do
-    panel = ctx.ui_state.panel
-
-    if panel.input_focused do
-      view = ctx.ui_state.view
-      chat_width_pct = view.chat_width_pct
-      chat_width = max(div(width * chat_width_pct, 100), 20)
-      box_width = max(chat_width - 2 * @input_h_margin, 10)
-      box_col = col_off + @input_h_margin
-      inner_width = input_inner_width(box_width)
-
-      projection = PromptProjection.build(panel, inner_width)
-      input_height = projection.visible_rows + 2
-      chat_height = max(height - input_height - @input_v_gap, 1)
-      input_row = row_off + chat_height + @input_v_gap
-      {visual_line, visual_col} = PromptProjection.position(projection, projection.cursor)
-      visible_offset = visual_line - projection.scroll
-
-      if visible_offset >= 0 and visible_offset < projection.visible_rows do
-        input_text_row = input_row + 1 + visible_offset
-        input_col = box_col + 1 + @input_pad_left + visual_col
-        {input_text_row, input_col}
-      end
-    else
-      nil
-    end
   end
 
   # ── Layout helpers (public for AgentMouse hit-testing) ──────────────────────

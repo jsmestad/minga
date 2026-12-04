@@ -29,7 +29,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Render
-  alias MingaEditor.State.{Tab, TabBar}
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
 
@@ -197,7 +197,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
 
     key = {"request", "batch", "child"}
     {:ok, %Window{viewport: viewport}} = Windows.fetch(state.workspace.windows, 1)
-    peek = Window.new_subagent_peek(2, {1, {"original", key}}, viewport)
+    peek = Window.new_subagent_peek(2, {1, {state.last_conversation, key}}, viewport)
     {:ok, tree} = MingaEditor.WindowTree.split(state.workspace.windows.tree, 1, :vertical, 2)
     windows = Windows.new(tree, 2, 3, Map.put(state.workspace.windows.map, 2, peek))
 
@@ -238,16 +238,71 @@ defmodule MingaEditor.Agent.PromptInputTest do
     assert PromptBuffer.input_text(accepted.workspace.agent_ui) == ""
   end
 
-  defp with_send_owner(state) do
-    {tabs, workspace} =
-      Tab.new_agent(1, "Agent") |> TabBar.new() |> TabBar.add_workspace("Agent", self())
+  test "native Insert and Send accept a fresh receipt but not A after B or after a PID replacement" do
+    {a, _source} = prompt_state("/help", rendering: :disabled)
+    {a, _runtime, snapshot, a_ui} = with_send_owner(a)
+    {a, _output, _model, _lease, _registry} = present(a, 20, 201)
+    prior = snapshot.target.session
+    a_buffer = a_ui.panel.prompt_buffer
+    replacement = start_supervised!(Minga.Test.StubServer)
 
-    tabs = TabBar.move_tab_to_workspace(tabs, 1, workspace.id)
-    shell = MingaEditor.Shell.Traditional.State.install_tab_bar(state.shell_runtime.state, tabs)
-    runtime = MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell)
+    insert = fn state, receipt, text ->
+      GuiActionHandler.dispatch(
+        state,
+        {:subagent_peek_action, :insert_text, 65_534, "#{receipt}", text, {0, 0}}
+      )
+    end
+
+    send_draft = fn state, receipt ->
+      GuiActionHandler.dispatch(state, {:agent_composer_submit, receipt, nil})
+    end
+
+    reopened =
+      Conversations.update(
+        a,
+        a.last_conversation,
+        &Conversation.refresh_session_pid(&1, prior, replacement)
+      )
+
+    assert Buffer.content(a_buffer) == "/help"
+    assert PromptBuffer.input_text(insert.(reopened, 201, "stale").workspace.agent_ui) == "/help"
+    assert PromptBuffer.input_text(send_draft.(reopened, 201).workspace.agent_ui) == "/help"
+
+    b_ui =
+      a_ui |> UIState.attach_prompt_buffer(start_supervised!({Buffer, content: "/help"}, id: :b))
+
+    b_snapshot = %{snapshot | target: ConnectionTarget.new(replacement, "b", nil, make_ref())}
+    b_ui = UIState.project_connection(b_ui, b_snapshot)
+    b_entry = Conversation.new("b", b_ui) |> Conversation.attach(replacement)
+    b_window = Window.new_agent_chat(1, "b", a.frontend.terminal_viewport, nil)
+
+    b =
+      a
+      |> Map.update!(:workspace, &SessionState.replace_window(&1, 1, b_window))
+      |> Conversations.open(b_entry)
+      |> Conversations.remember("b")
+      |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(b_ui)
+
+    assert PromptBuffer.input_text(insert.(b, 201, "stale").workspace.agent_ui) == "/help"
+    assert PromptBuffer.input_text(send_draft.(b, 201).workspace.agent_ui) == "/help"
+    assert Buffer.content(a_buffer) == "/help"
+
+    {b, _output, _model, _lease, _registry} = present(b, 20, 203)
+    inserted = insert.(b, 203, "fresh")
+    assert PromptBuffer.input_text(inserted.workspace.agent_ui) =~ "fresh"
+
+    reset = PromptBuffer.set_prompt_text(inserted.workspace.agent_ui, "/help")
+    b = MingaEditor.Shell.Traditional.Workflow.install_agent_ui(inserted, reset)
+    {b, _output, _model, _lease, _registry} = present(b, 20, 204)
+    assert PromptBuffer.input_text(send_draft.(b, 204).workspace.agent_ui) == ""
+    assert Buffer.content(a_buffer) == "/help"
+  end
+
+  defp with_send_owner(state) do
+    id = state.last_conversation
 
     connection = %ConnectionSnapshot{
-      target: ConnectionTarget.new(self(), "original", nil, make_ref()),
+      target: ConnectionTarget.new(self(), id, nil, make_ref()),
       credential_readiness: :configured,
       model_selection: nil,
       provider_phase: :running,
@@ -257,13 +312,12 @@ defmodule MingaEditor.Agent.PromptInputTest do
 
     ui = UIState.project_connection(state.workspace.agent_ui, connection)
 
-    state = %{
+    state =
       state
-      | shell_runtime: runtime,
-        workspace: SessionState.set_agent_ui(state.workspace, ui)
-    }
+      |> Conversations.update(id, &Conversation.attach(&1, self()))
+      |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
 
-    {state, runtime, connection, ui}
+    {state, state.shell_runtime, connection, ui}
   end
 
   test "both prompt focus paths reclaim agent keybindings from a focused tree without replacing the draft" do
@@ -310,7 +364,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
     windows =
       Windows.new(tree, 1, 3, %{
         1 => Window.new(1, regular, 24, 80),
-        2 => Window.new_agent_chat(2, 24, 80)
+        2 => Window.new_agent_chat(2, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
       })
 
     workspace =
@@ -621,25 +675,12 @@ defmodule MingaEditor.Agent.PromptInputTest do
       problem: nil
     }
 
-    {tab_bar, owner} =
-      Tab.new_agent(1, "Agent") |> TabBar.new() |> TabBar.add_workspace("Agent", self())
-
-    tab_bar = TabBar.move_tab_to_workspace(tab_bar, 1, owner.id)
-
-    shell =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(state.shell_runtime.state, tab_bar)
-
-    state = %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell)
-    }
+    ui = UIState.project_connection(state.workspace.agent_ui, connection)
 
     state =
-      MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-        state,
-        UIState.project_connection(state.workspace.agent_ui, connection)
-      )
+      state
+      |> Conversations.update("fixture-agent", &Conversation.attach(&1, self()))
+      |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
 
     {opened, revision} = MingaEditor.PickerUI.open_loading(state, source)
     {:picker, %{picker_ui: picker}} = opened.shell_runtime.state.modal
@@ -649,7 +690,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
     item = %MingaEditor.UI.Picker.Item{
       id: "selected-route",
       label: "Selected model",
-      meta: %{workspace_id: owner.id, target: target, intent: {:model, selection}}
+      meta: %{conversation_id: "fixture-agent", target: target, intent: {:model, selection}}
     }
 
     candidates = MingaEditor.UI.Picker.Candidate.from_items([item])
@@ -678,20 +719,6 @@ defmodule MingaEditor.Agent.PromptInputTest do
 
   test "chat metadata reads the same immutable prompt projection even after a later source edit" do
     {state, _regular} = prompt_state("a\nb\nc\n")
-    tab = MingaEditor.State.Tab.new_agent(1, "Agent")
-
-    {bar, workspace} =
-      MingaEditor.State.TabBar.new(tab) |> MingaEditor.State.TabBar.add_workspace("Agent", self())
-
-    bar = MingaEditor.State.TabBar.move_tab_to_workspace(bar, tab.id, workspace.id)
-    shell = MingaEditor.Shell.Traditional.State.install_tab_bar(state.shell_runtime.state, bar)
-
-    state = %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell)
-    }
-
     {state, output, model, _lease, _registry} = present(state, 4, 401)
     Buffer.insert_text(state.workspace.agent_ui.panel.prompt_buffer, "later edit")
 
@@ -719,7 +746,10 @@ defmodule MingaEditor.Agent.PromptInputTest do
       |> PromptBuffer.set_prompt_text(text)
       |> PromptBuffer.set_input_focused(true)
 
-    windows = Windows.set_map(state.workspace.windows, %{1 => Window.new_agent_chat(1, 24, 80)})
+    windows =
+      Windows.set_map(state.workspace.windows, %{
+        1 => Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      })
 
     workspace =
       state.workspace
@@ -729,17 +759,23 @@ defmodule MingaEditor.Agent.PromptInputTest do
       |> SessionState.set_keymap_scope(:agent)
       |> SessionState.transition_mode(:insert)
 
-    {%{state | workspace: workspace}, regular}
+    state = %{state | workspace: workspace}
+
+    state =
+      state
+      |> Conversations.open(Conversation.new("fixture-agent", ui))
+      |> Conversations.remember("fixture-agent")
+
+    {state, regular}
   end
 
   defp present(state, columns, generation) do
     projection = PromptProjection.build(state.workspace.agent_ui.panel, columns)
-    scope = MingaEditor.Shell.Runtime.review_scope(state.shell_runtime)
 
     {model, lease} =
       PromptRenderWindow.build_presented(ViewContext.from_editor_state(state), columns, nil,
         projection: projection,
-        submission_owner: PromptInput.submission_owner(scope, state.workspace.agent_ui),
+        submission_owner: PromptInput.current_owner(state),
         presentation_id: generation,
         project_files: [],
         project_root: nil

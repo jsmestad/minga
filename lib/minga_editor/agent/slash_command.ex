@@ -26,7 +26,6 @@ defmodule MingaEditor.Agent.SlashCommand do
   alias Minga.Core.Plural
   alias Minga.Log
   alias MingaEditor.Commands.Agent, as: AgentCommands
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
 
   @typedoc "Editor state (same as EditorState.t())."
@@ -250,7 +249,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec available_model_entries(state()) :: [map()]
   defp available_model_entries(state) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) -> safe_session_models(session)
       _no_session -> []
     end
@@ -533,9 +532,9 @@ defmodule MingaEditor.Agent.SlashCommand do
   defp do_thinking(state, level) do
     level = String.trim(level)
 
-    if Runtime.active_session(state.shell_runtime) do
+    if MingaEditor.State.Conversations.session(state) do
       case Session.set_thinking_level(
-             Runtime.active_session(state.shell_runtime),
+             MingaEditor.State.Conversations.session(state),
              level
            ) do
         :ok ->
@@ -546,7 +545,7 @@ defmodule MingaEditor.Agent.SlashCommand do
             )
 
           Session.add_system_message(
-            Runtime.active_session(state.shell_runtime),
+            MingaEditor.State.Conversations.session(state),
             "Thinking: #{level}"
           )
 
@@ -735,9 +734,9 @@ defmodule MingaEditor.Agent.SlashCommand do
       commands()
       |> Enum.map_join("\n", fn cmd -> "  /#{cmd.name} — #{cmd.description}" end)
 
-    if Runtime.active_session(state.shell_runtime) do
+    if MingaEditor.State.Conversations.session(state) do
       Session.add_system_message(
-        Runtime.active_session(state.shell_runtime),
+        MingaEditor.State.Conversations.session(state),
         "Available commands:\n#{help_text}"
       )
     end
@@ -909,7 +908,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec start_oauth_flow(state()) :: state()
   defp start_oauth_flow(state) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) and node(session) != node() -> start_manual_oauth_flow(state)
       _local -> ConnectionSetup.start_current(state, :oauth_browser)
     end
@@ -917,7 +916,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec start_manual_oauth_flow(state()) :: state()
   defp start_manual_oauth_flow(state) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) and node(session) != node() ->
         start_remote_manual_oauth(state, session)
 
@@ -934,15 +933,15 @@ defmodule MingaEditor.Agent.SlashCommand do
         "Starting manual ChatGPT sign-in..."
       )
 
-    client_pid = self()
+    driver = SessionClient.driver(state, session)
 
     Task.Supervisor.start_child(Minga.Eval.TaskSupervisor, fn ->
-      case begin_manual_oauth_for_session(session, client_pid) do
+      case SessionClient.drive(driver, :begin_oauth) do
         {:ok, url, ref} ->
-          deliver_oauth_system_message(session, client_pid, manual_login_message(url, ref), :info)
+          deliver_oauth_system_message(driver, manual_login_message(url, ref), :info)
 
-        {:error, reason} ->
-          deliver_oauth_system_message(session, client_pid, "Login failed: #{reason}", :error)
+        {:error, _reason} ->
+          deliver_oauth_system_message(driver, "Could not start remote sign-in.", :error)
       end
     end)
 
@@ -951,7 +950,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec complete_manual_oauth_flow(state(), String.t(), String.t()) :: state()
   defp complete_manual_oauth_flow(state, ref, pasted) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) and node(session) != node() ->
         complete_remote_manual_oauth(state, session, ref, pasted)
 
@@ -971,22 +970,20 @@ defmodule MingaEditor.Agent.SlashCommand do
         "Completing manual ChatGPT sign-in..."
       )
 
-    client_pid = self()
+    driver = SessionClient.driver(state, session)
 
     Task.Supervisor.start_child(Minga.Eval.TaskSupervisor, fn ->
-      case SessionClient.complete_oauth(session, ref, pasted, client_pid) do
+      case SessionClient.drive(driver, {:complete_oauth, ref, pasted}) do
         {:ok, :openai} ->
           deliver_oauth_system_message(
-            session,
-            client_pid,
+            driver,
             "ChatGPT subscription connected.",
             :info
           )
 
         {:error, _reason} ->
           deliver_oauth_system_message(
-            session,
-            client_pid,
+            driver,
             "Login failed. Start a new login and paste the callback URL from that attempt.",
             :error
           )
@@ -996,19 +993,13 @@ defmodule MingaEditor.Agent.SlashCommand do
     state
   end
 
-  @spec begin_manual_oauth_for_session(pid() | nil, pid()) ::
-          {:ok, String.t(), String.t()} | {:error, term()}
-  defp begin_manual_oauth_for_session(session, client_pid)
-       when is_pid(session) and node(session) != node() do
-    case SessionClient.begin_oauth(session, client_pid) do
-      {:error, reason} -> {:error, "Remote OAuth flow failed to start: #{inspect(reason)}"}
-      result -> result
-    end
-  end
-
-  @spec deliver_oauth_system_message(pid(), pid(), String.t(), :info | :error) :: :ok
-  defp deliver_oauth_system_message(session, client_pid, message, level) do
-    _ = SessionClient.add_system_message(session, message, level, client_pid)
+  @spec deliver_oauth_system_message(
+          SessionClient.Attachment.t() | nil,
+          String.t(),
+          :info | :error
+        ) :: :ok
+  defp deliver_oauth_system_message(driver, message, level) do
+    _ = SessionClient.drive(driver, {:system_message, message, level})
     :ok
   end
 
@@ -1064,7 +1055,7 @@ defmodule MingaEditor.Agent.SlashCommand do
   @spec do_compact(state()) :: {:ok, state()} | {:error, String.t()}
   @spec do_continue(state()) :: {:ok, state()} | {:error, String.t()}
   defp do_continue(state) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       case Session.continue(session) do
@@ -1085,7 +1076,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec do_export(state(), :markdown | :html) :: {:ok, state()} | {:error, String.t()}
   defp do_export(state, format) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       # minga:allow-blocking — Editor, user-run /export; one-shot transcript read
@@ -1152,7 +1143,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec do_activate_skill(state(), String.t()) :: {:ok, state()} | {:error, String.t()}
   defp do_activate_skill(state, name) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       case Session.activate_skill(session, name) do
@@ -1169,7 +1160,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec do_deactivate_skill(state(), String.t()) :: {:ok, state()} | {:error, String.t()}
   defp do_deactivate_skill(state, name) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       case Session.deactivate_skill(session, name) do
@@ -1214,7 +1205,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec require_provider(state()) :: {:ok, pid()} | {:error, String.t()}
   defp require_provider(state) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       {:ok, get_provider(session)}
@@ -1254,7 +1245,7 @@ defmodule MingaEditor.Agent.SlashCommand do
   end
 
   defp do_compact(state) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       case Session.compact(session) do
@@ -1316,7 +1307,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec do_branches(state()) :: {:ok, state()}
   defp do_branches(state) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       # minga:allow-blocking — Editor, user-run /branches; one-shot read
@@ -1342,7 +1333,7 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec require_session(state()) :: {:ok, pid()} | {:error, String.t()}
   defp require_session(state) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if is_pid(session) do
       {:ok, session}
@@ -1370,9 +1361,9 @@ defmodule MingaEditor.Agent.SlashCommand do
 
   @spec emit_system_message(state(), String.t()) :: state()
   defp emit_system_message(state, message) do
-    if Runtime.active_session(state.shell_runtime) do
+    if MingaEditor.State.Conversations.session(state) do
       Session.add_system_message(
-        Runtime.active_session(state.shell_runtime),
+        MingaEditor.State.Conversations.session(state),
         message
       )
     end
@@ -1414,7 +1405,7 @@ defmodule MingaEditor.Agent.SlashCommand do
       cmd,
       command_path,
       command_args,
-      Runtime.active_session(state.shell_runtime)
+      MingaEditor.State.Conversations.session(state)
     )
   end
 

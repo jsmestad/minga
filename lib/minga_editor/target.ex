@@ -9,7 +9,6 @@ defmodule MingaEditor.Target do
   alias Minga.Editing.Completion
   alias Minga.Project.FileTree
   alias MingaEditor.Agent.EditTimeline
-  alias MingaEditor.Agent.ReviewTarget
   alias MingaEditor.FileTree.Row
   alias MingaEditor.Shell.Traditional.ModalWorkflow
   alias MingaEditor.State, as: EditorState
@@ -51,7 +50,6 @@ defmodule MingaEditor.Target do
           | {:quit_prompt, QuitPrompt.choice()}
           | {:timeline_entry, String.t(), EditTimeline.Entry.t()}
           | {:timeline_file, non_neg_integer(), String.t()}
-          | {:review, ReviewTarget.t()}
 
   @spec resolve(EditorState.t(), target()) :: {:ok, resolved()} | {:error, reason()}
   def resolve(state, {:tab, id}) do
@@ -180,24 +178,13 @@ defmodule MingaEditor.Target do
   end
 
   def resolve(state, %__MODULE__{
-        surface: :review,
-        intent: intent,
-        generation: generation,
-        item_id: item_id
-      }) do
-    with {:ok, review} <- ReviewTarget.resolve(state, generation, item_id, intent) do
-      {:ok, {:review, review}}
-    end
-  end
-
-  def resolve(state, %__MODULE__{
         surface: :timeline,
         intent: :review_file,
         generation: requested_generation,
         item_id: path
       })
       when is_binary(path) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
 
     with :ok <- generation(timeline.generation, requested_generation) do
       if EditTimeline.changed_file?(timeline, path),
@@ -210,7 +197,7 @@ defmodule MingaEditor.Target do
     do: resolve(state, {:timeline_entry, generation, id})
 
   def resolve(state, {:timeline_entry, generation, id}) when is_binary(id) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
 
     with :ok <- generation(timeline.generation, generation) do
       found = Enum.find_value(timeline.entries, &find_timeline_entry(&1, id))

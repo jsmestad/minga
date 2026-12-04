@@ -7,11 +7,12 @@ defmodule MingaEditor.UI.Picker.AgentSessionSourceTest do
   alias MingaAgent.SessionStore
   alias MingaAgent.Session.Continuation
   alias MingaAgent.TurnUsage
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Search
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
+  alias MingaEditor.State.Conversation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Theme
@@ -82,14 +83,12 @@ defmodule MingaEditor.UI.Picker.AgentSessionSourceTest do
          end}
       )
 
-    tabs =
-      Tab.new_agent(7)
-      |> Tab.project_agent_lifecycle(Workspace.new_agent(1, "Remote task", session, nil))
-      |> TabBar.new()
+    entry = Conversation.new("legacy-remote", UIState.new()) |> Conversation.attach(session)
 
     context = %{
       picker_context(dir, false)
-      | tab_bar: tabs,
+      | conversations: %{entry.id => entry},
+        agent_session: session,
         picker_ui: %{context: %{session_store_dir: dir}}
     }
 
@@ -101,13 +100,13 @@ defmodule MingaEditor.UI.Picker.AgentSessionSourceTest do
         _ -> false
       end)
 
-    assert [%Item{id: {"legacy-remote", {:tab, 7, ^session}}, annotation: nil} = live] = copies
+    assert [%Item{id: {"legacy-remote", {:live, ^session}}, annotation: nil} = live] = copies
     assert live.label == "\u{2022} Remote task"
 
     archived = %{context | picker_ui: %{context: %{session_store_dir: dir, archive_view: true}}}
 
     refute Enum.any?(AgentSessionSource.candidates(archived), fn item ->
-             item.id == {"legacy-remote", {:tab, 7, session}}
+             item.id == {"legacy-remote", {:live, session}}
            end)
   end
 

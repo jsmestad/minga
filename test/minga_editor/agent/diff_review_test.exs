@@ -7,6 +7,14 @@ defmodule MingaEditor.Agent.DiffReviewTest do
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.FileChange
 
+  test "empty creation and deletion remain distinct changes" do
+    assert %DiffReview{} = creation = DiffReview.new("empty.txt", :absent, "")
+    assert {1, 0} = DiffReview.summary(creation)
+    assert %DiffReview{} = deletion = DiffReview.new("empty.txt", "", :absent)
+    assert {0, 1} = DiffReview.summary(deletion)
+    assert DiffReview.new("empty.txt", :absent, :absent) == nil
+  end
+
   test "adjacent merge conflicts can be decided independently without changing resolved context" do
     review =
       DiffReview.from_merge_conflicts("conflict.ex", [

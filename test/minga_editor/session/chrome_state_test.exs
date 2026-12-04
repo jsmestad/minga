@@ -50,63 +50,6 @@ defmodule MingaEditor.Session.ChromeStateTest do
 
       assert Enum.any?(chrome.workspaces, &(&1.id == group.id and &1.kind == :agent))
     end
-
-    test "counts executing work without treating plan mode or approval waiting as running",
-         %{tmp_dir: tmp_dir} do
-      {tb, group} = tab_bar_with_agent_workspace(tmp_dir)
-
-      for {status, running_count} <- [
-            {:idle, 0},
-            {:thinking, 1},
-            {:tool_executing, 1},
-            {:error, 0},
-            {:plan, 0},
-            {:approval_waiting, 0}
-          ] do
-        tb =
-          tb
-          |> TabBar.set_workspace_agent_status(group.id, status)
-          |> TabBar.set_tab_attention(2, true)
-          |> TabBar.switch_to(1)
-
-        chrome = ChromeState.from_editor_state(state(tab_bar: tb, project_root: tmp_dir))
-        workspace = Enum.find(chrome.workspaces, &(&1.id == group.id))
-
-        assert workspace.status == status
-        assert workspace.running_background_count == running_count
-        assert chrome.active_workspace_id == 0
-        assert chrome.background_count == running_count
-        assert chrome.attention_count == 1
-      end
-    end
-  end
-
-  describe "a failed Agent start" do
-    test "marks its workspace needs-you, whether it is active or in the background", %{
-      tmp_dir: tmp_dir
-    } do
-      {tb, group} = tab_bar_with_agent_workspace(tmp_dir)
-      failure = MingaEditor.Agent.StartFailure.timed_out(MingaEditor.Agent.StartRequest.default())
-      failed_ui = MingaEditor.Agent.UIState.fail_start(MingaEditor.Agent.UIState.new(), failure)
-
-      # Background: the failed UI is stored on the workspace, and the runtime
-      # status it last reported is ignored.
-      background =
-        tb
-        |> TabBar.set_workspace_agent_status(group.id, :error)
-        |> TabBar.set_workspace_agent_ui(group.id, failed_ui)
-
-      chrome = ChromeState.from_editor_state(state(tab_bar: background, project_root: tmp_dir))
-      assert chrome.active_workspace_id == 0
-      assert Enum.find(chrome.workspaces, &(&1.id == group.id)).status == :needs_you
-
-      # Active: the live UI is on the editor workspace.
-      active = state(tab_bar: TabBar.switch_to(tb, 2), project_root: tmp_dir)
-      active = %{active | workspace: SessionState.set_agent_ui(active.workspace, failed_ui)}
-      chrome = ChromeState.from_editor_state(active)
-      assert chrome.active_workspace_id == group.id
-      assert Enum.find(chrome.workspaces, &(&1.id == group.id)).status == :needs_you
-    end
   end
 
   describe "visible_tabs" do
@@ -123,9 +66,8 @@ defmodule MingaEditor.Session.ChromeStateTest do
         )
 
       assert agent_chrome.active_workspace_id == group.id
-      assert Enum.map(agent_chrome.visible_tabs, & &1.workspace_id) == [group.id, group.id]
-      assert Enum.map(agent_chrome.visible_tabs, & &1.kind) == [:agent, :file]
-      assert Enum.map(agent_chrome.visible_tabs, & &1.label) == ["Agent", "agent.ex"]
+      assert [%{workspace_id: id, kind: :file, label: "agent.ex"}] = agent_chrome.visible_tabs
+      assert id == group.id
     end
 
     test "duplicate paths in different workspaces remain distinct", %{tmp_dir: tmp_dir} do
@@ -140,20 +82,8 @@ defmodule MingaEditor.Session.ChromeStateTest do
         )
 
       assert [%{id: 1, workspace_id: 0, path: ^duplicate_path}] = manual.visible_tabs
-      assert [_, %{id: 3, workspace_id: group_id, path: ^duplicate_path}] = agent.visible_tabs
+      assert [%{id: 3, workspace_id: group_id, path: ^duplicate_path}] = agent.visible_tabs
       assert group_id == group.id
-    end
-
-    test "includes agent tab before agent workspace file tabs", %{tmp_dir: tmp_dir} do
-      {tb, _group} = tab_bar_with_agent_workspace(tmp_dir)
-
-      chrome =
-        ChromeState.from_editor_state(
-          state(tab_bar: TabBar.switch_to(tb, 2), project_root: tmp_dir)
-        )
-
-      assert Enum.map(chrome.visible_tabs, & &1.kind) == [:agent, :file]
-      assert Enum.map(chrome.visible_tabs, & &1.label) == ["Agent", "agent.ex"]
     end
 
     test "tints agent workspace tabs and leaves manual tabs untinted", %{tmp_dir: tmp_dir} do
@@ -161,7 +91,7 @@ defmodule MingaEditor.Session.ChromeStateTest do
 
       chrome =
         ChromeState.from_editor_state(
-          state(tab_bar: TabBar.switch_to(tb, 2), project_root: tmp_dir)
+          state(tab_bar: TabBar.switch_to(tb, 3), project_root: tmp_dir)
         )
 
       assert Enum.all?(chrome.visible_tabs, &(&1.tint_color > 0))
@@ -272,12 +202,11 @@ defmodule MingaEditor.Session.ChromeStateTest do
 
   defp tab_bar_with_agent_workspace(tmp_dir) do
     manual = file_tab(1, "manual.ex", Path.join(tmp_dir, "manual.ex"), 0)
-    agent_chat = Tab.new_agent(2, "Agent") |> Tab.set_group(1)
     agent_file = file_tab(3, "agent.ex", Path.join(tmp_dir, "agent.ex"), 1)
-    group = Workspace.new_agent(1, "Agent", self())
+    group = Workspace.new_agent(1, "Agent")
 
     {%TabBar{
-       tabs: [manual, agent_chat, agent_file],
+       tabs: [manual, agent_file],
        active_id: 1,
        next_id: 4,
        workspaces: [group],
@@ -287,12 +216,11 @@ defmodule MingaEditor.Session.ChromeStateTest do
 
   defp duplicate_path_tab_bar(path) do
     manual = file_tab(1, "same.ex", path, 0)
-    agent_chat = Tab.new_agent(2, "Agent") |> Tab.set_group(1)
     agent_file = file_tab(3, "same.ex", path, 1)
-    group = Workspace.new_agent(1, "Agent", self())
+    group = Workspace.new_agent(1, "Agent")
 
     {%TabBar{
-       tabs: [manual, agent_chat, agent_file],
+       tabs: [manual, agent_file],
        active_id: 1,
        next_id: 4,
        workspaces: [group],

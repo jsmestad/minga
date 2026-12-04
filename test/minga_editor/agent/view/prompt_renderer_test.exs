@@ -69,60 +69,6 @@ defmodule MingaEditor.Agent.View.PromptRendererTest do
     }
   end
 
-  describe "cursor_position_in_rect/2" do
-    test "returns nil when input is not focused" do
-      state = base_state(rows: 40, input_focused: false)
-      ctx = ViewContext.from_editor_state(state)
-      assert PromptRenderer.cursor_position_in_rect(ctx, {0, 0, 80, 40}) == nil
-    end
-
-    test "returns {row, col} when input is focused" do
-      state = base_state(rows: 40, input_focused: true)
-      ctx = ViewContext.from_editor_state(state)
-      result = PromptRenderer.cursor_position_in_rect(ctx, {0, 0, 80, 40})
-
-      assert {row, col} = result
-      assert is_integer(row)
-      assert is_integer(col)
-      assert row >= 0 and row < 40
-      assert col >= 0
-    end
-
-    test "cursor column advances with input text length" do
-      state_empty = base_state(input_focused: true, input_text: "")
-      ctx_empty = ViewContext.from_editor_state(state_empty)
-      state_hello = base_state(input_focused: true, input_text: "hello")
-      ctx_hello = ViewContext.from_editor_state(state_hello)
-
-      {_r, col_empty} = PromptRenderer.cursor_position_in_rect(ctx_empty, {0, 0, 80, 40})
-      {_r, col_hello} = PromptRenderer.cursor_position_in_rect(ctx_hello, {0, 0, 80, 40})
-
-      assert col_hello == col_empty + String.length("hello")
-    end
-
-    test "cursor row is the same regardless of short input text" do
-      state_short = base_state(input_focused: true, input_text: "hi")
-      ctx_short = ViewContext.from_editor_state(state_short)
-      state_long = base_state(input_focused: true, input_text: "a long message here")
-      ctx_long = ViewContext.from_editor_state(state_long)
-
-      {row_short, _} = PromptRenderer.cursor_position_in_rect(ctx_short, {0, 0, 80, 40})
-      {row_long, _} = PromptRenderer.cursor_position_in_rect(ctx_long, {0, 0, 80, 40})
-
-      assert row_short == row_long
-    end
-
-    test "cursor position is offset by the rect origin" do
-      state = base_state(rows: 40, input_focused: true, input_text: "test")
-      ctx = ViewContext.from_editor_state(state)
-
-      {row_origin, _col_origin} = PromptRenderer.cursor_position_in_rect(ctx, {0, 0, 80, 40})
-      {row_offset, _col_offset} = PromptRenderer.cursor_position_in_rect(ctx, {5, 0, 80, 40})
-
-      assert row_offset == row_origin + 5
-    end
-  end
-
   describe "prompt_height/2" do
     test "returns a positive integer" do
       state = base_state()

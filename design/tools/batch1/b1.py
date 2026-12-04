@@ -167,7 +167,7 @@ for y in range(4):
     for x in range(TW): g.c[14+y][x]=list(mbx.c[y][x])
 tmode(g,18,mode="INSERT",parts=[(" New task ",G.TXT,"#30313a","b"),("  main +11 ",G.SUB,"#25262c")],right=" 1:63 ")
 write("Batch1_minga_task_new.dc.html",board("Batch 1: new task",("c in the tasks drawer","a minibuffer prompt; the goal becomes the task title; @ adds context"),mac,"",tterm(g,"TUI","the prompt is a bordered textinput at the bottom; keys in its border"),
- [("↩","minga.tasks.working (the new task, focused)"),("esc","minga.tasks.list (back to the drawer)"),("@","files.switcher (pick a buffer, file or selection as context)")],
+ [("↩","minga.conversation (the new task beside source)"),("esc","minga.tasks.list (back to the drawer)"),("@","files.switcher (pick a buffer, file or selection as context)")],
  "Opened with the cursor's selection already attached when there is one. The prompt never steals focus from typing: it is where you type."))
 
 # ===== 2b. started

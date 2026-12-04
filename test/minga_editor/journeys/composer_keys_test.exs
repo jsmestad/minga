@@ -16,7 +16,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.FocusOwner
   alias MingaEditor.Session.ChromeState
-  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.State.Conversations
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.StatusBar.Data, as: StatusBarData
 
@@ -396,12 +396,12 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
     state = editor_state(ctx)
     assert state.workspace.agent_ui.panel.input_focused
     assert {true, "a"} = Minga.Editing.macro_recording_status(state)
-    assert Runtime.active_tab(state.shell_runtime).kind == :agent
+    assert is_binary(Conversations.focused_id(state))
 
     send_keys_sync(ctx, "q<Esc>q")
     state = editor_state(ctx)
     refute state.workspace.agent_ui.panel.input_focused
-    refute Runtime.active_tab(state.shell_runtime).kind == :agent
+    refute Conversations.focused_id(state)
   end
 
   defp await_session(ctx) do
@@ -409,7 +409,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
       wait_until(
         ctx,
         fn state ->
-          session = Runtime.active_session(state.shell_runtime)
+          session = Conversations.session(state)
 
           # The composer sends through its saved draft, so wait for that draft to load too.
           is_pid(session) and
@@ -424,7 +424,7 @@ defmodule MingaEditor.Journeys.ComposerKeysTest do
         message: "expected SPC a v to attach a running session with its draft loaded"
       )
 
-    Runtime.active_session(state.shell_runtime)
+    Conversations.session(state)
   end
 
   # A saved conversation queues through its durable draft, so the composer

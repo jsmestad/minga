@@ -87,6 +87,8 @@ func agentRetainedOutputZonePacket(id string) []byte {
 	return protocol.EncodeGUIAgentReadRetainedOutput(uint32(messageID), offer)
 }
 
+const zoneIDConversationClose = "agent:conversation-close"
+
 func (m Model) agentDisplayedControlPacket(msg tea.MouseMsg) ([]byte, bool) {
 	mouse := msg.Mouse()
 	if !m.agentChatVisible() || !m.layout.body.Contains(mouse.X, mouse.Y) ||
@@ -100,6 +102,7 @@ func (m Model) agentDisplayedControlPacket(msg tea.MouseMsg) ([]byte, bool) {
 		{zoneIDAgentHistory, "agent_retained_history"},
 		{zoneIDAgentChecklist, "agent_checklist"},
 		{zoneIDAgentQueue, "agent_queued_inputs"},
+		{zoneIDConversationClose, "agent_close"},
 	} {
 		if zone := m.zones.Get(control.zone); zone != nil && zone.InBounds(msg) {
 			return protocol.EncodeGUIExecuteCommand(control.command), true

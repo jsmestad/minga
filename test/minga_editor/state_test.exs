@@ -3,17 +3,19 @@ defmodule MingaEditor.StateTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef
+  alias MingaEditor.Agent.UIState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.Conversation
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Remote
   alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.VimState
@@ -68,29 +70,41 @@ defmodule MingaEditor.StateTest do
     }
   end
 
-  describe "root ownership shape" do
-    test "contains exactly the documented 17 owner fields" do
-      state = %EditorState{workspace: %SessionState{}}
+  describe "named conversation ownership" do
+    test "ending one session keeps its named conversation and the other attachment" do
+      first_session = start_supervised!({Minga.Test.StubServer, []})
+      second_session = self()
+      first = Conversation.new("first", UIState.new()) |> Conversation.attach(first_session)
+      second = Conversation.new("second", UIState.new()) |> Conversation.attach(second_session)
 
-      assert state |> Map.keys() |> List.delete(:__struct__) |> Enum.sort() == [
-               :agent_connection,
-               :appearance,
-               :buffer_lifecycle,
-               :effect_scheduler,
-               :extension_surfaces,
-               :feedback,
-               :frontend,
-               :git,
-               :interaction,
-               :lsp,
-               :parser,
-               :pins,
-               :remote,
-               :render,
-               :session,
-               :shell_runtime,
-               :workspace
-             ]
+      ended =
+        new_state()
+        |> Conversations.open(first)
+        |> Conversations.open(second)
+        |> Conversations.ended("first", :error)
+
+      assert {:ok, %Conversation{session: nil, status: :error}} =
+               Conversations.fetch(ended, "first")
+
+      assert {:ok, %Conversation{session: ^second_session, status: :idle}} =
+               Conversations.fetch(ended, "second")
+    end
+
+    test "removing a prompt buffer retires it from its closed conversation only" do
+      retired = start_buffer("old draft")
+      kept = start_buffer("other draft")
+
+      first = Conversation.new("first", UIState.new() |> UIState.attach_prompt_buffer(retired))
+      second = Conversation.new("second", UIState.new() |> UIState.attach_prompt_buffer(kept))
+
+      state = new_state() |> Conversations.open(first) |> Conversations.open(second)
+      removed = EditorState.remove_buffer(state, retired)
+
+      assert {:ok, %Conversation{ui: %{panel: %{prompt_buffer: nil}}}} =
+               Conversations.fetch(removed, "first")
+
+      assert {:ok, %Conversation{ui: %{panel: %{prompt_buffer: ^kept}}}} =
+               Conversations.fetch(removed, "second")
     end
   end
 
@@ -209,7 +223,6 @@ defmodule MingaEditor.StateTest do
 
       assert restored.workspace.buffers.active == file_buf
       assert Content.buffer_pid(active_window(restored).content) == file_buf
-      assert Content.buffer_pid(active_window(restored).content) == file_buf
     end
   end
 
@@ -240,9 +253,8 @@ defmodule MingaEditor.StateTest do
 
       assert Content.buffer_pid(active_window(synced).content) == buf2
       assert Content.buffer?(active_window(synced).content)
-      assert Content.buffer_pid(active_window(synced).content) == buf2
 
-      agent_state = state_with_agent_tab()
+      agent_state = state_with_conversation()
       file_buf = start_buffer("defmodule Foo, do: :ok")
 
       agent_state = %{
@@ -261,22 +273,6 @@ defmodule MingaEditor.StateTest do
 
       assert Content.buffer_pid(active_window(synced_agent).content) == nil
       assert Content.agent_chat?(active_window(synced_agent).content)
-    end
-
-    test "add_buffer from an agent tab creates an editor file tab and buffer content snapshot" do
-      state = state_with_agent_tab()
-      file_buf = start_buffer("file content")
-      new_state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, file_buf)
-      active_tab = TabBar.active(new_state.shell_runtime.state.tab_bar)
-      active_window = active_window(new_state)
-      tab_window = active_tab.context.windows.map[active_tab.context.windows.active]
-
-      assert active_tab.kind == :file
-      assert new_state.workspace.keymap_scope == :editor
-      assert Content.buffer_pid(active_window.content) == file_buf
-      assert Content.buffer?(active_window.content)
-      refute Content.agent_chat?(active_window.content)
-      assert Content.buffer?(tab_window.content)
     end
   end
 
@@ -310,7 +306,7 @@ defmodule MingaEditor.StateTest do
       {:ok, target_ref} = FileRef.from_path(root, target_path)
       {:ok, old_active_ref} = FileRef.from_path(root, "lib/active.ex")
       {:ok, old_list_ref} = FileRef.from_path(root, "lib/list-only.ex")
-      {:ok, agent_ref} = FileRef.from_path(root, "lib/agent.ex")
+      {:ok, other_ref} = FileRef.from_path(root, other_path)
 
       matching_tab =
         Tab.new_file(1, "target")
@@ -330,22 +326,23 @@ defmodule MingaEditor.StateTest do
           }
         })
 
-      agent_tab =
-        Tab.new_agent(3, "Agent")
+      other_workspace_tab =
+        Tab.new_file(3, "other")
+        |> Tab.set_file_ref(other_ref)
         |> Tab.set_context(%{
-          buffers: %Buffers{active: target_buffer, list: [target_buffer], active_index: 0}
+          buffers: %Buffers{active: other_buffer, list: [other_buffer], active_index: 0}
         })
 
       tab_bar = TabBar.new(matching_tab, root)
 
       tab_bar = %{
         tab_bar
-        | tabs: [matching_tab, list_only_tab, agent_tab],
+        | tabs: [matching_tab, list_only_tab, other_workspace_tab],
           active_id: 1,
           next_id: 4
       }
 
-      {tab_bar, agent_workspace} = TabBar.add_workspace(tab_bar, "Agent")
+      {tab_bar, other_workspace} = TabBar.add_workspace(tab_bar, "Other workspace")
 
       manual_workspace =
         tab_bar
@@ -353,15 +350,13 @@ defmodule MingaEditor.StateTest do
         |> WorkspaceModel.add_file(old_active_ref)
         |> WorkspaceModel.add_file(old_list_ref)
 
-      agent_workspace =
-        agent_workspace
-        |> WorkspaceModel.add_file(agent_ref)
+      other_workspace = WorkspaceModel.add_file(other_workspace, other_ref)
 
       tab_bar =
         tab_bar
-        |> TabBar.move_tab_to_workspace(agent_tab.id, agent_workspace.id)
+        |> TabBar.move_tab_to_workspace(other_workspace_tab.id, other_workspace.id)
         |> TabBar.accept_workspace(manual_workspace)
-        |> TabBar.accept_workspace(agent_workspace)
+        |> TabBar.accept_workspace(other_workspace)
 
       state = %EditorState{
         frontend: FrontendState.new(port_manager: self()),
@@ -378,13 +373,13 @@ defmodule MingaEditor.StateTest do
 
       assert TabBar.get(updated_tb, matching_tab.id).payload.file_ref == target_ref
       assert TabBar.get(updated_tb, list_only_tab.id).payload.file_ref == old_list_ref
-      assert %Agent{} = TabBar.get(updated_tb, agent_tab.id).payload
+      assert TabBar.get(updated_tb, other_workspace_tab.id).payload.file_ref == other_ref
       assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), target_ref)
       assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), old_list_ref)
 
       assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(updated_tb, agent_workspace.id),
-               agent_ref
+               TabBar.get_workspace(updated_tb, other_workspace.id),
+               other_ref
              )
     end
 
@@ -561,49 +556,19 @@ defmodule MingaEditor.StateTest do
     }
   end
 
-  defp state_with_agent_tab do
-    root = new_state()
+  defp state_with_conversation do
+    id = "fixture-agent"
+    window = Window.new_agent_chat(1, id, MingaEditor.Viewport.new(24, 80), nil)
+    windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => window})
+    state = new_state()
 
-    state = %{
-      root
-      | workspace:
-          SessionState.set_buffers(root.workspace, %Buffers{
-            list: [],
-            active_index: 0,
-            active: nil
-          })
-    }
+    workspace =
+      state.workspace
+      |> SessionState.set_windows(windows)
+      |> SessionState.set_keymap_scope(:agent)
 
-    agent_window = Window.new_agent_chat(1, 24, 80)
-
-    state =
-      %{
-        state
-        | workspace:
-            SessionState.set_windows(state.workspace, %Windows{
-              tree: WindowTree.new(1),
-              map: %{1 => agent_window},
-              active: 1,
-              next_id: 2
-            })
-      }
-      |> then(fn root ->
-        %{root | workspace: SessionState.set_keymap_scope(root.workspace, :agent)}
-      end)
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            TabBar.new(Tab.new_agent(1, "Agent"))
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
-
-    state
+    %{state | workspace: workspace}
+    |> Conversations.open(Conversation.new(id, UIState.new()))
+    |> Conversations.remember(id)
   end
 end

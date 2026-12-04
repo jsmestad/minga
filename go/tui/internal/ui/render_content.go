@@ -13,19 +13,8 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// renderBody composes the editor body. Its third result is the body's lines when each is fitted to the terminal width
-// (the editor path), or nil for surfaces that are not (agent chat, launchpad).
+// renderBody composes the resident source and conversation panes into one grid.
 func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, []string) {
-	if chat, ok := m.agentChat(); ok && chat.Visible {
-		var agentLines []string
-		if panes := m.subagentPeek().Panes; len(panes) != 0 {
-			agentLines = m.withSplitSeparators(m.renderAgentPeekSplit(chat, panes[0]))
-		} else {
-			agentLines = m.renderAgentChatBody(chat)
-		}
-		lines, hits := m.withSelectedSidebar(agentLines)
-		return strings.Join(lines, "\n"), hits, nil
-	}
 	// The launchpad (#2689) takes over the editor region when the workspace has
 	// zero buffers, exactly as the zero-windows path below takes over: its
 	// content replaces window content, not overlays it.
@@ -34,7 +23,7 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, [
 		return strings.Join(lines, "\n"), hits, nil
 	}
 	var lines []string
-	if len(m.windows) > 0 {
+	if len(m.windows) > 0 || m.agentChatVisible() {
 		lines = m.semanticLines(gutterHits)
 	} else {
 		// Startup/teardown still composes chrome over the empty semantic canvas.
@@ -63,7 +52,30 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 	fallback := make([]string, 0, len(m.windowOrder))
 	maxRow := 0
 	hasGeometry := false
+	add := func(rect uiRect, lines []string) {
+		for offset, line := range lines {
+			row := rect.Y + offset
+			if row < 0 {
+				continue
+			}
+			segmentsByRow[row] = append(segmentsByRow[row], semanticLineSegment{col: rect.X, text: line})
+			maxRow = max(maxRow, row+1)
+		}
+	}
+	if chat, ok := m.agentChat(); ok && chat.Visible {
+		if parent := m.parentAgentBody(); parent.Width > 0 && parent.Height > 0 {
+			hasGeometry = true
+			add(parent, m.renderAgentChatInRect(chat, parent.Width, parent.Height))
+		}
+		if panes := m.subagentPeek().Panes; len(panes) != 0 {
+			child := m.peekBodyRect(panes[0].PeekRect)
+			add(child, m.renderSubagentPeek(panes[0], child.Width, child.Height))
+		}
+	}
 	for _, id := range m.windowOrder {
+		if id == protocol.AgentPromptWindowID {
+			continue // The composer draws these rows inside its own aperture.
+		}
 		window := m.windows[id]
 		placement, ok := m.semanticWindowPlacement(window)
 		if !ok {
@@ -84,14 +96,7 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			}
 		}
 		rendered := m.renderWindowRowsWithHits(window, m.layout.body.X+placement.col, m.layout.body.Y+placement.row, gutterHits)
-		for rowOffset, line := range rendered {
-			row := placement.row + rowOffset
-			if row < 0 {
-				continue
-			}
-			segmentsByRow[row] = append(segmentsByRow[row], semanticLineSegment{col: placement.col, text: line})
-			maxRow = max(maxRow, row+1)
-		}
+		add(uiRect{X: placement.col, Y: placement.row}, rendered)
 	}
 	if !hasGeometry {
 		return fallback, false

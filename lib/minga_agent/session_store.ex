@@ -193,6 +193,19 @@ defmodule MingaAgent.SessionStore do
 
   @typep metadata_change :: {:rename, String.t()} | {:archive, boolean()}
 
+  @doc "Normalizes the optional name a caller gave a new conversation."
+  @spec initial_title(String.t() | nil) :: String.t() | nil
+  def initial_title(nil), do: nil
+
+  def initial_title(goal) when is_binary(goal) do
+    [line | _] = String.split(goal, "\n", parts: 2)
+
+    case normalize_title(line) do
+      {:ok, title} -> title
+      {:error, :invalid_session_title} -> nil
+    end
+  end
+
   @spec normalize_title(String.t()) :: {:ok, String.t()} | {:error, :invalid_session_title}
   defp normalize_title(title) do
     if byte_size(title) <= 256 and String.valid?(title) and
@@ -2087,6 +2100,7 @@ defmodule MingaAgent.SessionStore do
       "memory" => Map.get(data, :memory),
       "continuation" => ContinuationCodec.encode(data.continuation)
     }
+    |> carry_custom_title(%{"custom_title" => Map.get(data, :custom_title)})
     |> put_checklist(Map.get(data, :checklist))
     |> put_checklist_archive(Map.get(data, :checklist_archive))
     |> put_file_changes(Map.get(data, :file_changes, []))

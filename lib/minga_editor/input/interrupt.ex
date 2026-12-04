@@ -183,7 +183,7 @@ defmodule MingaEditor.Input.Interrupt do
   end
 
   defp maybe_clear_agent_prefix({state, resets} = reset) do
-    case state.workspace.agent_ui.view |> UIState.View.pending_prefix() do
+    case UIState.pending_prefix(state.workspace.agent_ui) do
       nil ->
         reset
 

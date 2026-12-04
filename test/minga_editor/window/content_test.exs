@@ -93,7 +93,7 @@ defmodule MingaEditor.Window.ContentTest do
     end
 
     test "new_agent_chat/3 stores semantic agent chat content without a buffer field" do
-      window = Window.new_agent_chat(1, 24, 80)
+      window = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
       assert window.content == {:agent_chat, :semantic}
       refute Map.has_key?(window, :buffer)
       assert Content.agent_chat?(window.content)

@@ -21,7 +21,6 @@ defmodule MingaEditor.Input.AgentPanel do
   alias MingaEditor.Commands
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.AgentSubStates
-  alias MingaEditor.LayoutPreset
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.Input.AgentNav
@@ -40,6 +39,10 @@ defmodule MingaEditor.Input.AgentPanel do
   def handle_paste(%{workspace: %{keymap_scope: :subagent_peek}} = state, _text),
     do: {:passthrough, state}
 
+  def handle_paste(%{last_conversation: id, workspace: %{keymap_scope: :editor}} = state, _text)
+      when is_binary(id),
+      do: {:passthrough, state}
+
   def handle_paste(%{workspace: %{agent_ui: %{panel: %{input_focused: true}}}} = state, text) do
     {:handled, AgentCommands.input_paste(state, text)}
   end
@@ -53,8 +56,23 @@ defmodule MingaEditor.Input.AgentPanel do
        when scope in [:file_tree, :subagent_peek],
        do: {:passthrough, state}
 
+  defp route_panel_key(
+         _panel,
+         %{last_conversation: id, workspace: %{keymap_scope: :editor}} = state,
+         _cp,
+         _mods
+       )
+       when is_binary(id),
+       do: {:passthrough, state}
+
   defp route_panel_key(%{visible: true, input_focused: true}, state, cp, mods) do
-    {:handled, handle_panel_input(state, cp, mods)}
+    # The leader is editor-wide. Its final key may focus another pane, so
+    # don't run it while the composer is installed as the active file buffer.
+    if Minga.Editing.in_leader?(state) do
+      MingaEditor.Input.editing_dispatch_handler(state).handle_key(state, cp, mods)
+    else
+      {:handled, handle_panel_input(state, cp, mods)}
+    end
   end
 
   defp route_panel_key(%{visible: true}, %{workspace: %{keymap_scope: :editor}} = state, cp, mods) do
@@ -236,18 +254,7 @@ defmodule MingaEditor.Input.AgentPanel do
   @spec panel_nav_key(EditorState.t(), non_neg_integer(), non_neg_integer()) ::
           {:panel, EditorState.t()} | :delegate
   defp panel_nav_key(state, cp, _mods) when cp in [?q, 27] do
-    # Close the agent split if one exists, otherwise just unfocus input
-    state =
-      if LayoutPreset.has_agent_chat?(state) do
-        AgentCommands.toggle_agent_split(state)
-      else
-        MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-          state,
-          MingaEditor.Agent.PromptBuffer.set_input_focused(state.workspace.agent_ui, false)
-        )
-      end
-
-    {:panel, state}
+    {:panel, AgentCommands.toggle_agent_split(state)}
   end
 
   defp panel_nav_key(state, ?i, _mods) do

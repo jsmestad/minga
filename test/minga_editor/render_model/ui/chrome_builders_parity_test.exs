@@ -24,12 +24,6 @@ defmodule MingaEditor.RenderModel.UI.ChromeBuildersParityTest do
         return_buffer?: true
       )
 
-    agent =
-      3
-      |> Tab.new_agent("Agent Review")
-      |> Tab.set_group(1)
-      |> Tab.set_attention(true)
-
     first = Tab.set_group(first, 1)
     second = Tab.set_group(second, 1)
     seed = TabBar.new(first, tmp_dir)
@@ -37,9 +31,9 @@ defmodule MingaEditor.RenderModel.UI.ChromeBuildersParityTest do
 
     tab_bar = %TabBar{
       seed
-      | tabs: [first, second, agent],
+      | tabs: [first, second],
         active_id: 2,
-        next_id: 4
+        next_id: 3
     }
 
     ctx = context(tab_bar, active)

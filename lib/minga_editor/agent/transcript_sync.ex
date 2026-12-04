@@ -13,7 +13,6 @@ defmodule MingaEditor.Agent.TranscriptSync do
   alias MingaAgent.Session.Transcript
   alias MingaEditor.Agent.Arrival
   alias MingaEditor.AgentLifecycle
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
 
   @type cursor :: :snapshot | Transcript.Cursor.t()
@@ -91,7 +90,7 @@ defmodule MingaEditor.Agent.TranscriptSync do
 
   @spec active?(EditorState.t(), pid()) :: boolean()
   defp active?(state, session) do
-    Runtime.active_session(state.shell_runtime) == session and
+    MingaEditor.State.Conversations.session(state) == session and
       not Arrival.pending?(state, session)
   end
 

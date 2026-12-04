@@ -200,7 +200,7 @@ func chromeFrameScenarios() []chromeFrameScenario {
 			return m.agentHelpContent(protocol.AgentHelp{Visible: true, Groups: []protocol.AgentHelpGroup{{Title: "Prompt", Bindings: []protocol.AgentHelpBinding{{Key: "Enter", Description: "send"}}}, {Title: "Transcript", Bindings: []protocol.AgentHelpBinding{{Key: "j/k", Description: "scroll"}}}}}, 40)
 		}},
 		{"agent_header", func(m Model) []string {
-			return []string{m.renderAgentHeader(chat, m.width), m.renderAgentTranscriptSeparator(m.width), m.renderAgentNotice("Queued", "next prompt waits", m.width), m.renderAgentDetailHint("Enter", "send", 40)}
+			return []string{m.renderAgentHeader(chat, m.width), m.renderAgentTranscriptSeparator(m.width), m.renderAgentNotice("Queued", "next prompt waits", m.width)}
 		}},
 		{"agent_landing", func(m Model) []string {
 			return append(m.renderAgentLandingState(m.width), m.renderAgentEmptyState(m.width)...)

@@ -91,8 +91,7 @@ defmodule Minga.Command.RegistryTest do
           :fold_open_all,
 
           # Agent
-          :toggle_agentic_view,
-          :cycle_agent_tabs,
+          :toggle_agent_split,
           :agent_abort,
           :agent_new_session,
           :agent_start_session_picker,
@@ -196,7 +195,7 @@ defmodule Minga.Command.RegistryTest do
       end
 
       # Commands that work without a buffer
-      for name <- [:command_palette, :find_file, :toggle_agentic_view, :new_buffer] do
+      for name <- [:command_palette, :find_file, :toggle_agent_split, :new_buffer] do
         {:ok, cmd} = Registry.lookup(r, name)
 
         refute cmd.requires_buffer,

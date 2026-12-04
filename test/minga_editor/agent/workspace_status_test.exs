@@ -11,187 +11,95 @@ defmodule MingaEditor.Agent.WorkspaceStatusTest do
   alias MingaEditor.Agent.StartRequest
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.WorkspaceStatus
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
+  alias MingaEditor.State.AgentConnection
+  alias MingaEditor.State.{Conversation, Conversations}
 
-  describe "resolve/3" do
-    test "derives one status for every workspace shape" do
-      failed_ui =
-        UIState.fail_start(UIState.new(), StartFailure.timed_out(StartRequest.default()))
+  import Minga.Test.ScopedInputHelpers
 
-      ui = UIState.new()
-
-      attached = Workspace.new_agent(1, "Agent", self()) |> Workspace.set_agent_status(:idle)
-      unattached = Workspace.new_agent(2, "Agent") |> Workspace.set_agent_status(:error)
-
-      remote =
-        Workspace.new_agent(3, "Agent")
-        |> Workspace.put_remote_session("server", "remote-session", :connected, 0)
-        |> Workspace.set_agent_status(:idle)
-
-      background =
-        Workspace.new_agent(4, "Agent", self()) |> Workspace.set_agent_status(:thinking)
-
-      manual = Workspace.new_manual(nil)
-
-      errored = AgentState.set_status(%AgentState{}, :error)
-      working = AgentState.set_status(%AgentState{}, :tool_executing)
+  describe "active/1" do
+    test "an attached conversation in front follows only its live Session" do
+      state = base_state([]) |> mount_conversation(self(), "status-fixture")
 
       cases = [
-        {"failed start on the active workspace", attached, errored, failed_ui, :needs_you},
-        {"failed start on a background workspace", background, nil, failed_ui, :needs_you},
-        {"active attached workspace follows the live error", attached, errored, ui, :error},
-        {"active attached workspace follows live work", attached, working, ui, :tool_executing},
-        {"active attached workspace with a pending approval", attached, approval_waiting(), ui,
-         :approval_waiting},
-        {"active attached workspace with a pending question", attached, question_pending(), ui,
-         :needs_you},
-        {"active remote workspace follows the live error", remote, errored, ui, :error},
-        {"active workspace without a Session keeps its stored status", unattached, working, ui,
-         :error},
-        {"background workspace keeps its stored status", background, nil, ui, :thinking},
-        {"manual workspace follows a live cache that presents no conversation", manual, errored,
-         ui, :error},
-        {"no workspace follows the live cache", nil, errored, ui, :error},
-        {"no workspace and no live cache is idle", nil, nil, ui, :idle}
+        {AgentState.set_status(%AgentState{}, :error), :error},
+        {AgentState.set_status(%AgentState{}, :tool_executing), :tool_executing},
+        {approval_waiting(), :approval_waiting},
+        {question_pending(), :needs_you}
       ]
 
-      for {name, workspace, live, ui, expected} <- cases do
-        assert WorkspaceStatus.resolve(workspace, live, ui) == expected, name
-      end
-    end
-  end
-
-  describe "working/2" do
-    test "names each Agent workspace whose task Minga is working on" do
-      {tab_bar, fixing} =
-        Tab.new_file(1, "manual.ex") |> TabBar.new() |> TabBar.add_workspace("Fix the parser")
-
-      {tab_bar, waiting} = TabBar.add_workspace(tab_bar, "Rename the module")
-      {tab_bar, running} = TabBar.add_workspace(tab_bar, "Write the docs")
-
-      tab_bar =
-        tab_bar
-        |> TabBar.set_workspace_agent_status(fixing.id, :thinking)
-        |> TabBar.set_workspace_agent_status(waiting.id, :approval_waiting)
-        |> TabBar.set_workspace_agent_status(running.id, :tool_executing)
-
-      shell = TraditionalState.install_tab_bar(%TraditionalState{}, tab_bar)
-
-      assert WorkspaceStatus.working(shell, UIState.new()) == ["Fix the parser", "Write the docs"]
-    end
-
-    test "is empty when no task is running, and for another shell" do
-      {tab_bar, _idle} =
-        Tab.new_file(1, "manual.ex") |> TabBar.new() |> TabBar.add_workspace("Idle")
-
-      shell = TraditionalState.install_tab_bar(%TraditionalState{}, tab_bar)
-
-      assert WorkspaceStatus.working(shell, UIState.new()) == []
-      assert WorkspaceStatus.working(:another_shell, UIState.new()) == []
-    end
-  end
-
-  describe "active/2 with a file in front" do
-    # The cache as a conversation leaves it: bound to its Session, with the status it had then.
-    defp left_working(session),
-      do: AgentState.apply_session_snapshot(%AgentState{}, session, :thinking, nil, nil, nil)
-
-    defp shell(tab_bar, %AgentState{} = live) do
-      %TraditionalState{}
-      |> TraditionalState.install_tab_bar(tab_bar)
-      |> TraditionalState.replace_agent(live)
-    end
-
-    defp file_in_front(session) do
-      {tab_bar, workspace} =
-        Tab.new_file(1, "manual.ex") |> TabBar.new() |> TabBar.add_workspace("Agent", session)
-
-      {tab_bar, workspace.id}
-    end
-
-    test "speaks the stored status of the conversation shown last, not the cache's copy of it" do
-      session = self()
-      {tab_bar, id} = file_in_front(session)
-      ui = UIState.new()
-
-      # What the conversation's Session reported after it left the front.
-      for stored <- [:thinking, :tool_executing, :approval_waiting, :stopped, :idle, :error] do
-        tab_bar = TabBar.set_workspace_agent_status(tab_bar, id, stored)
-
-        assert WorkspaceStatus.active(shell(tab_bar, left_working(session)), ui) == stored
+      for {live, expected} <- cases do
+        shown = Workflow.install_agent_state(state, %{live | session: self()})
+        assert WorkspaceStatus.active(shown) == expected
       end
     end
 
-    test "a turn that starts after the conversation left the front is spoken too" do
+    test "source speaks the remembered conversation's current stored status, not the old chat cache" do
       session = self()
-      {tab_bar, id} = file_in_front(session)
-      left_idle = AgentState.apply_session_snapshot(%AgentState{}, session, :idle, nil, nil, nil)
-      tab_bar = TabBar.set_workspace_agent_status(tab_bar, id, :thinking)
 
-      assert WorkspaceStatus.active(shell(tab_bar, left_idle), UIState.new()) == :thinking
-    end
+      source =
+        base_state([])
+        |> mount_conversation(session, "status-fixture")
+        |> Workflow.install_agent_state(
+          AgentState.apply_session_snapshot(%AgentState{}, session, :idle, nil, nil, nil)
+        )
+        |> MingaEditor.Agent.ConversationWorkflow.focus_source()
 
-    test "is idle once the conversation shown last has ended" do
-      session = self()
-      {tab_bar, _id} = file_in_front(session)
-      tab_bar = TabBar.session_ended(tab_bar, session, :idle)
+      refute Conversations.focused_id(source)
 
-      assert WorkspaceStatus.active(shell(tab_bar, left_working(session)), UIState.new()) == :idle
-    end
+      for status <- [:thinking, :tool_executing, :approval_waiting, :stopped, :idle, :error] do
+        state =
+          Conversations.update(source, "status-fixture", &Conversation.set_status(&1, status))
 
-    test "agrees with the row the Spaces bar shows for that conversation" do
-      session = self()
-      {tab_bar, id} = file_in_front(session)
-      tab_bar = TabBar.set_workspace_agent_status(tab_bar, id, :stopped)
-      live = left_working(session)
-      workspace = TabBar.get_workspace(tab_bar, id)
-
-      assert WorkspaceStatus.active(shell(tab_bar, live), UIState.new()) ==
-               WorkspaceStatus.resolve_in(workspace, 0, live, UIState.new())
-    end
-
-    test "a cache that presents no conversation is the only source" do
-      {tab_bar, _id} = file_in_front(self())
-      unbound = AgentState.set_status(%AgentState{}, :error)
-
-      assert WorkspaceStatus.active(shell(tab_bar, unbound), UIState.new()) == :error
-      assert WorkspaceStatus.active(shell(nil, left_working(self())), UIState.new()) == :thinking
-      assert WorkspaceStatus.active(:another_shell, UIState.new()) == :idle
-    end
-
-    test "spoken_session/1 names the conversation the status speaks for" do
-      session = self()
-      {tab_bar, id} = file_in_front(session)
-      copy = left_working(session)
-      unbound = AgentState.set_status(%AgentState{}, :error)
-      agent_tab = Tab.new_agent(2, "Agent") |> Tab.set_group(id)
-      conversation_in_front = %{tab_bar | tabs: [agent_tab | tab_bar.tabs], active_id: 2}
-      ended = TabBar.session_ended(tab_bar, session, :idle)
-
-      cases = [
-        {"the conversation in front", shell(conversation_in_front, unbound), session},
-        {"a file in front: the conversation shown last", shell(tab_bar, copy), session},
-        {"a file in front, and that conversation has ended", shell(ended, copy), nil},
-        {"a file in front, and no conversation was shown", shell(tab_bar, unbound), nil},
-        {"a shell without workspaces", shell(nil, copy), session},
-        {"another shell", :another_shell, nil}
-      ]
-
-      for {name, shell_state, expected} <- cases do
-        assert WorkspaceStatus.spoken_session(shell_state) == expected, name
+        assert WorkspaceStatus.active(state) == status
       end
+
+      ended = Conversations.ended(source, "status-fixture", :idle)
+      assert WorkspaceStatus.active(ended) == :idle
     end
 
-    test "a failed start in the file's own conversation needs the user" do
-      {tab_bar, _id} = file_in_front(self())
+    test "failed startup still needs the user after leaving the pane" do
+      state = base_state([]) |> mount_conversation(nil, "status-fixture")
       failed = UIState.fail_start(UIState.new(), StartFailure.timed_out(StartRequest.default()))
+      state = Workflow.install_agent_ui(state, failed)
+      assert WorkspaceStatus.active(state) == :needs_you
 
-      assert WorkspaceStatus.active(shell(tab_bar, left_working(self())), failed) == :needs_you
+      assert WorkspaceStatus.active(MingaEditor.Agent.ConversationWorkflow.focus_source(state)) ==
+               :needs_you
     end
+
+    test "ordinary source with no remembered conversation is idle" do
+      assert WorkspaceStatus.active(base_state([])) == :idle
+    end
+  end
+
+  test "working names running tasks without including a task awaiting an answer" do
+    fixing = start_supervised!({Minga.Test.StubServer, []}, id: :fixing)
+    waiting = start_supervised!({Minga.Test.StubServer, []}, id: :waiting)
+    running = start_supervised!({Minga.Test.StubServer, []}, id: :running)
+    state = base_state([])
+
+    connection =
+      Enum.reduce(
+        [
+          {fixing, "Fix the parser", :thinking},
+          {waiting, "Rename the module", :approval_waiting},
+          {running, "Write the docs", :tool_executing}
+        ],
+        state.agent_connection,
+        fn {session, title, status}, connection ->
+          connection
+          |> AgentConnection.follow_task(session, 0)
+          |> AgentConnection.observe_task_event(session, {:title_changed, title}, 0)
+          |> AgentConnection.observe_task_event(session, {:status_changed, status}, 0)
+        end
+      )
+
+    assert Enum.sort(WorkspaceStatus.working(%{state | agent_connection: connection})) ==
+             ["Fix the parser", "Write the docs"]
+
+    assert WorkspaceStatus.working(state) == []
   end
 
   defp approval_waiting do

@@ -24,8 +24,7 @@ defmodule MingaEditor.Input.SubStateHandlersTest do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias Minga.Test.ScopedInputHelpers
   alias MingaEditor.VimState
   alias MingaEditor.Input.MentionCompletion
   alias MingaEditor.Input.ToolApproval
@@ -51,20 +50,6 @@ defmodule MingaEditor.Input.SubStateHandlersTest do
       }
     }
 
-    agentic =
-      if Keyword.get(opts, :agentic_active, false),
-        do: UIState.activate(agentic, nil, nil),
-        else: agentic
-
-    agentic = UIState.set_focus(agentic, Keyword.get(opts, :focus, :chat))
-
-    tab_bar =
-      if Keyword.get(opts, :agentic_active, false) do
-        TabBar.new(Tab.new_agent(1, "Agent"))
-      else
-        TabBar.new(Tab.new_file(1, "[no file]"))
-      end
-
     %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: self()},
       workspace: %MingaEditor.Session.State{
@@ -77,15 +62,17 @@ defmodule MingaEditor.Input.SubStateHandlersTest do
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Traditional.State.replace_agent(
-              %MingaEditor.Shell.Traditional.State{},
-              agent
-            ),
-            tab_bar
+          MingaEditor.Shell.Traditional.State.replace_agent(
+            %MingaEditor.Shell.Traditional.State{},
+            agent
           )
         )
     }
+    |> then(fn state ->
+      if Keyword.get(opts, :agentic_active, false),
+        do: ScopedInputHelpers.mount_conversation(state, nil),
+        else: state
+    end)
   end
 
   # AgentSearch was removed in #631.

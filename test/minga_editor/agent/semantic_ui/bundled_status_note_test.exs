@@ -34,7 +34,7 @@ defmodule MingaEditor.Agent.SemanticUI.BundledStatusNoteTest do
     assert action.id == "open_agent"
     assert action.label == "Open agent panel"
     assert action.kind == :primary
-    assert action.editor_action == :toggle_agentic_view
+    assert action.editor_action == :toggle_agent_split
     assert action.payload == %{source: "agent-status-note"}
   end
 

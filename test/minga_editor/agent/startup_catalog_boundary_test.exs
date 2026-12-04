@@ -5,37 +5,25 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
   alias MingaAgent.ModelCatalog
   alias MingaEditor.Agent.UIState
   alias MingaEditor.RenderPipeline.TestHelpers
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations, Tab, TabBar, Windows}
+  alias MingaEditor.{Viewport, Window, WindowTree}
   alias MingaEditor.StatusBar.Data
 
   test "pre-ready readiness routing and status projection do not enter the catalog" do
     state = TestHelpers.base_state(rendering: :disabled)
     session = self()
-    tab_bar = TabBar.new(Tab.new_agent(1, "Agent"))
-    {tab_bar, workspace} = TabBar.add_workspace(tab_bar, "Startup")
-
-    tab_bar =
-      tab_bar
-      |> TabBar.move_tab_to_workspace(1, workspace.id)
-      |> TabBar.set_workspace_session(workspace.id, session)
-
-    shell_state = TraditionalState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
-
-    state = %{
-      state
-      | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
+    id = "fixture-agent"
+    ui = UIState.new()
+    state = Conversations.open(state, Conversation.new(id, ui) |> Conversation.attach(session))
+    state = Conversations.remember(state, id)
+    pane = Window.new_agent_chat(1, id, Viewport.new(24, 80), nil)
+    windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => pane})
+    state = %{state | workspace: %{state.workspace | windows: windows, agent_ui: ui}}
 
     refute state.session.session_started?
 
     {panel, calls} =
       trace_catalog(fn ->
-        ui = UIState.new()
-        state = %{state | workspace: %{state.workspace | agent_ui: ui}}
-
         state =
           Enum.reduce([:checking, :configured], state, fn readiness, state ->
             {:noreply, projected} =
@@ -60,17 +48,7 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
 
         assert ignored.workspace.agent_ui.panel == state.workspace.agent_ui.panel
         Data.from_state(ignored)
-        agent_window = MingaEditor.Window.new_agent_chat(1, 24, 80)
 
-        agent_state = %{
-          ignored
-          | workspace: %{
-              ignored.workspace
-              | windows: %{ignored.workspace.windows | map: %{1 => agent_window}, active: 1}
-            }
-        }
-
-        Data.from_state(agent_state)
         ignored.workspace.agent_ui.panel
       end)
 

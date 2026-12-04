@@ -32,8 +32,11 @@ defmodule MingaEditor.Agent.SubagentPeekComposer do
     case state.agent_connection.peek_composer.focused do
       {window_id, identity} = target ->
         case Windows.active_struct(state.workspace.windows) do
-          %Window{id: ^window_id, content: {:subagent_peek, {_, ^identity}}} -> target
-          _other -> nil
+          %Window{id: ^window_id, content: {:subagent_peek, {parent, ^identity}}} ->
+            if parent_conversation?(state.workspace.windows, parent, identity), do: target
+
+          _other ->
+            nil
         end
 
       nil ->
@@ -45,12 +48,25 @@ defmodule MingaEditor.Agent.SubagentPeekComposer do
   @spec focus(State.t(), target()) :: State.t()
   def focus(state, {window_id, identity} = target) do
     case Windows.active_struct(state.workspace.windows) do
-      %Window{id: ^window_id, content: {:subagent_peek, {_, ^identity}}} ->
-        composer = state.agent_connection.peek_composer
-        State.install_subagent_peek_composer(state, %{composer | focused: target})
+      %Window{id: ^window_id, content: {:subagent_peek, {parent, ^identity}}} ->
+        if parent_conversation?(state.workspace.windows, parent, identity) do
+          composer = state.agent_connection.peek_composer
+          State.install_subagent_peek_composer(state, %{composer | focused: target})
+        else
+          state
+        end
 
       _other ->
         state
+    end
+  end
+
+  @spec parent_conversation?(Windows.t(), Window.id(), SessionManager.foreground_identity()) ::
+          boolean()
+  defp parent_conversation?(windows, parent, {conversation_id, _invocation}) do
+    case Windows.fetch(windows, parent) do
+      {:ok, %Window{content: {:agent_chat, ^conversation_id}}} -> true
+      _not_parent -> false
     end
   end
 

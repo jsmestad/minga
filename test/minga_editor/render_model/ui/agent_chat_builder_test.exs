@@ -42,9 +42,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilderTest do
   alias MingaEditor.State.Appearance
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Windows
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias MingaEditor.Window
 
   @retry_remedy %StartRemedy{kind: :retry, label: "Retry", key_hint: "r"}
@@ -1033,10 +1031,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilderTest do
   defp maybe_set_panel_scroll(panel, scroll), do: Panel.set_scroll(panel, scroll)
 
   defp context(session, panel, opts \\ []) do
-    tab = Tab.new_agent(1, "Agent")
-    {tab_bar, workspace} = TabBar.add_workspace(TabBar.new(tab), "Agent", session)
-    tab_bar = TabBar.move_tab_to_workspace(tab_bar, tab.id, workspace.id)
-    window = Window.new_agent_chat(1, 24, 80)
+    window = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
     state = TestHelpers.base_state(port_manager: nil)
 
@@ -1061,7 +1056,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilderTest do
       |> SessionState.set_agent_ui(agent_ui)
       |> SessionState.set_keymap_scope(:agent)
 
-    shell = TraditionalState.install_tab_bar(state.shell_runtime.state, tab_bar)
+    shell = state.shell_runtime.state
     agent = Keyword.get(opts, :agent, TraditionalState.agent(shell))
     shell = TraditionalState.replace_agent(shell, agent)
 
@@ -1074,6 +1069,10 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilderTest do
             Keyword.get(opts, :theme, state.appearance.theme)
           )
     }
+
+    entry = Conversation.new("fixture-agent", agent_ui)
+    entry = if is_pid(session), do: Conversation.attach(entry, session), else: entry
+    state = Conversations.open(state, entry)
 
     # Capture live status before attaching the identity-only session for Content and emit.
     input = state |> Input.from_editor_state() |> Layout.put()

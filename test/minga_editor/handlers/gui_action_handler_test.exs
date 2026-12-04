@@ -395,10 +395,10 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
   test "execute_command switches workspaces by exact workspace id", %{sidebar_registry: table} do
     manual_tab = Tab.new_file(1, "main.ex")
-    agent_tab = Tab.new_agent(2, "Agent") |> Tab.set_group(7)
+    task_file_tab = Tab.new_file(2, "task.ex") |> Tab.set_group(7)
 
     tab_bar = %TabBar{
-      tabs: [manual_tab, agent_tab],
+      tabs: [manual_tab, task_file_tab],
       active_id: 1,
       next_id: 3,
       workspaces: [Workspace.new_manual(nil), Workspace.new_agent(7, "Agent")]
@@ -1266,7 +1266,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert Minga.Buffer.file_path(result.workspace.buffers.active) == path
 
     assert MingaEditor.Agent.EditTimeline.viewing_index(
-             result.workspace.agent_ui.view.edit_timeline,
+             result.workspace.agent_ui.edit_timeline,
              path
            ) == entry.index
 
@@ -1672,7 +1672,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
     send(ctx.editor, {:minga_input, {:gui_action, {:execute_command, "buffer_list"}}})
     await_picker_fetch(ctx)
 
-    if MingaEditor.UI.Picker.selected_item(picker_state(ctx)).id == {:file, target_path} do
+    if MingaEditor.UI.Picker.selected_item(picker_state(ctx)).label == "named.txt" do
       send_keys_sync(ctx, "<C-j>")
     end
 
@@ -1680,7 +1680,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerPublicTargetTest do
     offer = payload.picker_ui.activation_offer
 
     {id, index, _item} =
-      Enum.find(offer.items, fn {_id, _index, item} -> item.id == {:file, target_path} end)
+      Enum.find(offer.items, fn {_id, _index, item} -> item.label == "named.txt" end)
 
     refute index == payload.picker_ui.picker.selected
 

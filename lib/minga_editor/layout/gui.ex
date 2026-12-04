@@ -149,7 +149,7 @@ defmodule MingaEditor.Layout.GUI do
   defp timeline_rows(height, windows) do
     case Map.get(windows.map, windows.active) do
       %{content: content} ->
-        if Content.agent_body?(content), do: min(@timeline_rows, max(height - 1, 0)), else: 0
+        if Content.agent_chat?(content), do: min(@timeline_rows, max(height - 1, 0)), else: 0
 
       _absent ->
         0

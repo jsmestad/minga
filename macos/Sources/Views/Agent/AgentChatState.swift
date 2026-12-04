@@ -764,6 +764,16 @@ public final class AgentChatState {
         self.promptCompletion = promptCompletion
     }
     public var visible: Bool = false
+    public private(set) var title = ""
+
+    public func setTitle(_ title: String) {
+        if self.title != title { self.title = title }
+    }
+    public private(set) var conversationRect: GUICellRect?
+
+    public func placeConversation(_ rect: GUICellRect?) {
+        if conversationRect != rect { conversationRect = rect }
+    }
     public var status: AgentStatus = .idle
     public var model: String = ""
     public var thinkingLevel: String = "medium"
@@ -1069,6 +1079,8 @@ public final class AgentChatState {
 
     public func hide() {
         visible = false
+        setTitle("")
+        placeConversation(nil)
         promptFocused = false
         lifecycle = .conversation
         draftAttachmentCount = 0

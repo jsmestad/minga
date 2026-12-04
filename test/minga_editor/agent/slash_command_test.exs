@@ -12,8 +12,7 @@ defmodule MingaEditor.Agent.SlashCommandTest do
   alias MingaEditor.State, as: EditorState
   alias MingaAgent.RuntimeState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias Minga.Test.ScopedInputHelpers
   alias MingaEditor.VimState
 
   @moduletag :tmp_dir
@@ -290,34 +289,11 @@ defmodule MingaEditor.Agent.SlashCommandTest do
     defp mock_state(opts \\ []) do
       session = Keyword.get(opts, :session)
 
-      {tab_bar, workspace} =
-        1
-        |> Tab.new_agent("Agent")
-        |> TabBar.new()
-        |> TabBar.add_workspace("Agent", session)
-
-      tab_bar =
-        tab_bar
-        |> TabBar.move_tab_to_workspace(1, workspace.id)
-        |> Map.put(:active_id, 1)
-
       %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: nil},
         workspace: %MingaEditor.Session.State{editing: VimState.new(), agent_ui: UIState.new()}
       }
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tab_bar
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+      |> ScopedInputHelpers.mount_conversation(session, Keyword.get(opts, :id, "fixture-agent"))
       |> MingaEditor.Shell.Traditional.Workflow.install_agent_state(%AgentState{
         runtime: %RuntimeState{status: :idle},
         error: nil,
@@ -385,7 +361,7 @@ defmodule MingaEditor.Agent.SlashCommandTest do
     test "/model without a name loads choices from the owning connection", %{tmp_dir: dir} do
       session = start_session(dir)
       connection = Session.editor_snapshot(session).connection
-      state = mock_state(session: session)
+      state = mock_state(session: session, id: connection.target.session_id)
       ui = UIState.project_connection(state.workspace.agent_ui, connection)
       state = MingaEditor.Shell.Traditional.Workflow.install_agent_ui(state, ui)
 
@@ -443,7 +419,8 @@ defmodule MingaEditor.Agent.SlashCommandTest do
 
     test "/sessions opens the same agent session picker", %{tmp_dir: dir} do
       session = start_session(dir)
-      {:ok, state} = SlashCommand.execute(mock_state(session: session), "/sessions")
+      id = Session.session_id(session)
+      {:ok, state} = SlashCommand.execute(mock_state(session: session, id: id), "/sessions")
 
       assert {:picker, %{picker_ui: picker_ui}} = state.shell_runtime.state.modal
       assert picker_ui.source == MingaEditor.UI.Picker.AgentSessionSource
