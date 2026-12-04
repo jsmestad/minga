@@ -257,6 +257,14 @@ defmodule Minga.SessionTest do
                {:split, :vertical, {:pane, %Pane{file: "/a"}}, {:pane, %Pane{file: "/c"}}, 0}
     end
 
+    test "a transient split's adaptive size does not enter the saved layout" do
+      tree = {:split, :vertical, {:leaf, 1}, {:leaf, 2}, {:capped_half, 52}}
+      panes = %{1 => %Pane{file: "/a"}, 2 => %Pane{file: "/b"}}
+
+      assert Layout.build(tree, &Map.get(panes, &1)) ==
+               {:split, :vertical, {:pane, %Pane{file: "/a"}}, {:pane, %Pane{file: "/b"}}, 0}
+    end
+
     test "a tree with no file windows has no layout" do
       assert Layout.build({:split, :vertical, {:leaf, 1}, {:leaf, 2}, 0}, fn _id -> nil end) ==
                nil

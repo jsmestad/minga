@@ -24,18 +24,23 @@ defmodule MingaEditor.WindowTree do
   @typedoc "A screen rectangle: {row, col, width, height}."
   @type rect :: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}
 
+  @type size :: non_neg_integer() | {:capped_half, pos_integer()}
+
   @typedoc """
   The tree structure.
 
-  Split nodes carry a `size` — the number of columns (vertical) or rows
-  (horizontal) allocated to the first child. The second child gets the
-  remainder minus any separator. A size of 0 means "split evenly" and is
-  resolved during layout.
+  Split nodes carry a `size` for the first child: a fixed number of cells, `0` for an even
+  split, or `{:capped_half, cells}` for an even split that stops growing at a given width.
   """
-  @type t :: {:leaf, Window.id()} | {:split, direction(), t(), t(), non_neg_integer()}
+  @type t :: {:leaf, Window.id()} | {:split, direction(), t(), t(), size()}
 
   @typedoc "Navigation direction for focus movement."
   @type nav_direction :: :left | :right | :up | :down
+
+  @typep split_path :: [:first | :second]
+  @typep split_size_change :: :equal | {:pointer, integer(), integer()}
+  @typedoc "A divider picked from a specific window tree."
+  @opaque separator :: {t(), split_path()}
 
   # ── Construction ──────────────────────────────────────────────────────────
 
@@ -45,45 +50,48 @@ defmodule MingaEditor.WindowTree do
     {:leaf, id}
   end
 
+  defguardp valid_split_size(size)
+            when (is_integer(size) and size >= 0) or
+                   (is_tuple(size) and tuple_size(size) == 2 and elem(size, 0) == :capped_half and
+                      is_integer(elem(size, 1)) and elem(size, 1) > 0)
+
   @doc """
   Splits the leaf containing `window_id` in the given direction.
 
-  The new window follows the existing window by default. With `:before`, it takes the left/top child of this split, without reordering other panes.
-
-  `first_size` sizes only the inserted split's first pane in cells. Zero divides its available area evenly.
+  The new window follows the existing window by default. With `:before`, it takes the left/top
+  child of this split without reordering other panes. `size` controls the first child's allocation.
 
   Returns `{:ok, new_tree}` or `:error` if `window_id` is not found.
   """
-  @spec split(t(), Window.id(), direction(), Window.id(), :before | :after, non_neg_integer()) ::
+  @spec split(t(), Window.id(), direction(), Window.id(), :before | :after, size()) ::
           {:ok, t()} | :error
-  def split(tree, target_id, direction, new_id, order \\ :after, first_size \\ 0)
+  def split(tree, target_id, direction, new_id, order \\ :after, size \\ 0)
       when direction in [:vertical, :horizontal] and order in [:before, :after] and
-             is_integer(target_id) and is_integer(new_id) and is_integer(first_size) and
-             first_size >= 0 do
-    case do_split(tree, target_id, direction, new_id, order, first_size) do
+             is_integer(target_id) and is_integer(new_id) and valid_split_size(size) do
+    case do_split(tree, target_id, direction, new_id, order, size) do
       {:ok, _} = result -> result
       :not_found -> :error
     end
   end
 
-  defp do_split({:leaf, id}, id, direction, new_id, :before, first_size) do
-    {:ok, {:split, direction, {:leaf, new_id}, {:leaf, id}, first_size}}
+  defp do_split({:leaf, id}, id, direction, new_id, :before, size) do
+    {:ok, {:split, direction, {:leaf, new_id}, {:leaf, id}, size}}
   end
 
-  defp do_split({:leaf, id}, id, direction, new_id, :after, first_size) do
-    {:ok, {:split, direction, {:leaf, id}, {:leaf, new_id}, first_size}}
+  defp do_split({:leaf, id}, id, direction, new_id, :after, size) do
+    {:ok, {:split, direction, {:leaf, id}, {:leaf, new_id}, size}}
   end
 
-  defp do_split({:leaf, _other}, _target, _dir, _new_id, _order, _first_size), do: :not_found
+  defp do_split({:leaf, _other}, _target, _dir, _new_id, _order, _size), do: :not_found
 
-  defp do_split({:split, dir, left, right, ratio}, target, split_dir, new_id, order, first_size) do
-    case do_split(left, target, split_dir, new_id, order, first_size) do
+  defp do_split({:split, dir, left, right, size}, target, split_dir, new_id, order, new_size) do
+    case do_split(left, target, split_dir, new_id, order, new_size) do
       {:ok, new_left} ->
-        {:ok, {:split, dir, new_left, right, ratio}}
+        {:ok, {:split, dir, new_left, right, size}}
 
       :not_found ->
-        case do_split(right, target, split_dir, new_id, order, first_size) do
-          {:ok, new_right} -> {:ok, {:split, dir, left, new_right, ratio}}
+        case do_split(right, target, split_dir, new_id, order, new_size) do
+          {:ok, new_right} -> {:ok, {:split, dir, left, new_right, size}}
           :not_found -> :not_found
         end
     end
@@ -187,12 +195,14 @@ defmodule MingaEditor.WindowTree do
   end
 
   @doc """
-  Resolves a split size: 0 means "half", otherwise clamp to [1, total-1].
+  Resolves a fixed, even, or capped-even allocation. Fixed sizes are clamped to
+  the available space; capped-even keeps at least half for the second child.
 
   Used by layout and renderer to consistently compute child dimensions.
   """
-  @spec clamp_size(non_neg_integer(), pos_integer()) :: pos_integer()
+  @spec clamp_size(size(), pos_integer()) :: non_neg_integer()
   def clamp_size(0, total), do: div(total, 2)
+  def clamp_size({:capped_half, cap}, total), do: min(cap, div(total, 2))
   def clamp_size(size, total), do: max(min(size, total - 1), 1)
 
   # ── Navigation ────────────────────────────────────────────────────────────
@@ -279,89 +289,71 @@ defmodule MingaEditor.WindowTree do
   # ── Separator hit testing ──────────────────────────────────────────────────
 
   @doc """
-  Tests whether a screen coordinate is on a separator.
+  Picks the divider under the exact screen coordinate.
 
-  Returns `{:ok, :vertical | :horizontal, separator_position}` or `:error`.
-  For vertical splits, `separator_position` is the column; for horizontal,
-  it's the row. The position is used to identify which split node to resize.
+  The returned target identifies a split branch, not its current row or column.
+  Pass it to `resize_at/5` to continue dragging that branch.
   """
   @spec separator_at(t(), rect(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, {direction(), non_neg_integer()}} | :error
+          {:ok, separator()} | :error
   def separator_at(tree, screen_rect, row, col) do
     case find_separator(tree, screen_rect, row, col) do
       nil -> :error
-      result -> {:ok, result}
+      path -> {:ok, {tree, path}}
     end
   end
 
-  @spec find_separator(t(), rect(), non_neg_integer(), non_neg_integer()) ::
-          {direction(), non_neg_integer()} | nil
+  @spec find_separator(t(), rect(), non_neg_integer(), non_neg_integer()) :: split_path() | nil
   defp find_separator({:leaf, _}, _rect, _row, _col), do: nil
 
   defp find_separator(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
+         {:split, direction, first, second, size},
+         {rect_row, rect_col, width, height} = rect,
          row,
          col
        ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    sep_col = rect_col + left_width
+    position = split_position(direction, rect, size)
 
-    if col == sep_col and row >= rect_row and row < rect_row + height do
-      {:vertical, sep_col}
+    hit? =
+      case direction do
+        :vertical -> col == position and row >= rect_row and row < rect_row + height
+        :horizontal -> row == position and col >= rect_col and col < rect_col + width
+      end
+
+    if hit? do
+      []
     else
-      find_separator(left, {rect_row, rect_col, left_width, height}, row, col) ||
-        find_separator(
-          right,
-          {rect_row, sep_col + 1, max(usable - left_width, 1), height},
-          row,
-          col
+      prepend_side(
+        find_separator(first, child_rect(direction, rect, position, :first), row, col),
+        :first
+      ) ||
+        prepend_side(
+          find_separator(second, child_rect(direction, rect, position, :second), row, col),
+          :second
         )
     end
   end
 
-  defp find_separator(
-         {:split, :horizontal, top, bottom, size},
-         {rect_row, rect_col, width, height},
-         row,
-         col
-       ) do
-    top_height = clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-
-    # The top pane's modeline row is the drag handle for horizontal resize.
-    modeline_row = rect_row + top_height - 1
-
-    if row == modeline_row and col >= rect_col and col < rect_col + width do
-      {:horizontal, modeline_row}
-    else
-      find_separator(top, {rect_row, rect_col, width, top_height}, row, col) ||
-        find_separator(
-          bottom,
-          {rect_row + top_height, rect_col, width, bottom_height},
-          row,
-          col
-        )
-    end
-  end
+  @spec prepend_side(split_path() | nil, :first | :second) :: split_path() | nil
+  defp prepend_side(nil, _side), do: nil
+  defp prepend_side(path, side), do: [side | path]
 
   # ── Resize ─────────────────────────────────────────────────────────────────
 
   @doc """
-  Resizes the split that owns the separator at `separator_pos` to place
-  that separator at `new_pos`.
+  Moves the selected divider toward the pointer, clamped to leave both panes non-empty.
 
-  Returns `{:ok, new_tree}` or `:error` if no matching split is found.
+  On success, carry the returned target into the next drag event. If the tree
+  changed outside this drag, returns `:error` rather than looking up a new divider.
   """
-  @spec resize_at(t(), rect(), direction(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, t()} | :error
-  def resize_at(tree, screen_rect, direction, separator_pos, new_pos) do
-    case do_resize(tree, screen_rect, direction, separator_pos, new_pos) do
-      {:ok, _} = result -> result
-      :not_found -> :error
-    end
+  @spec resize_at(t() | nil, rect(), separator(), integer(), integer()) ::
+          {:ok, t(), separator()} | :error
+  def resize_at(tree, screen_rect, {expected_tree, path}, row, col) when tree === expected_tree do
+    new_tree = update_split_size(tree, screen_rect, path, {:pointer, row, col})
+    {:ok, new_tree, {new_tree, path}}
   end
+
+  def resize_at(_tree, _screen_rect, _target, _row, _col), do: :error
 
   @doc """
   Resets the split that owns `separator_pos` to equal halves.
@@ -384,9 +376,9 @@ defmodule MingaEditor.WindowTree do
   @spec reset_split_at_coordinate(t(), rect(), non_neg_integer(), non_neg_integer()) ::
           {:ok, t()} | :error
   def reset_split_at_coordinate(tree, screen_rect, row, col) do
-    case do_reset_split_at_coordinate(tree, screen_rect, row, col) do
-      {:ok, _} = result -> result
-      :not_found -> :error
+    case find_separator(tree, screen_rect, row, col) do
+      nil -> :error
+      path -> {:ok, update_split_size(tree, screen_rect, path, :equal)}
     end
   end
 
@@ -486,185 +478,60 @@ defmodule MingaEditor.WindowTree do
     left_matches ++ right_matches
   end
 
-  @spec do_reset_split_at_coordinate(t(), rect(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, t()} | :not_found
-  defp do_reset_split_at_coordinate({:leaf, _}, _rect, _row, _col), do: :not_found
-
-  defp do_reset_split_at_coordinate(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
-         row,
-         col
-       ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    sep_col = rect_col + left_width
-
-    if col == sep_col and row >= rect_row and row < rect_row + height do
-      {:ok, {:split, :vertical, left, right, 0}}
-    else
-      left_rect = {rect_row, rect_col, left_width, height}
-      right_rect = {rect_row, sep_col + 1, max(usable - left_width, 1), height}
-      node = {:split, :vertical, left, right, size}
-
-      reset_child_at_coordinate(node, left_rect, right_rect, row, col)
-    end
+  @spec update_split_size(t(), rect(), split_path(), split_size_change()) :: t()
+  defp update_split_size({:split, direction, first, second, _size}, rect, [], change) do
+    {:split, direction, first, second, split_size(direction, rect, change)}
   end
 
-  defp do_reset_split_at_coordinate(
-         {:split, :horizontal, top, bottom, size},
-         {rect_row, rect_col, width, height},
-         row,
-         col
+  defp update_split_size(
+         {:split, direction, first, second, size},
+         rect,
+         [:first | path],
+         change
        ) do
-    top_height = clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-    modeline_row = rect_row + top_height - 1
-
-    if row == modeline_row and col >= rect_col and col < rect_col + width do
-      {:ok, {:split, :horizontal, top, bottom, 0}}
-    else
-      top_rect = {rect_row, rect_col, width, top_height}
-      bottom_rect = {rect_row + top_height, rect_col, width, bottom_height}
-      node = {:split, :horizontal, top, bottom, size}
-
-      reset_child_at_coordinate(node, top_rect, bottom_rect, row, col)
-    end
+    first_rect = child_rect(direction, rect, split_position(direction, rect, size), :first)
+    {:split, direction, update_split_size(first, first_rect, path, change), second, size}
   end
 
-  @spec reset_child_at_coordinate(t(), rect(), rect(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, t()} | :not_found
-  defp reset_child_at_coordinate(
-         {:split, dir, left, right, size},
-         left_rect,
-         right_rect,
-         row,
-         col
+  defp update_split_size(
+         {:split, direction, first, second, size},
+         rect,
+         [:second | path],
+         change
        ) do
-    case do_reset_split_at_coordinate(left, left_rect, row, col) do
-      {:ok, new_left} ->
-        {:ok, {:split, dir, new_left, right, size}}
-
-      :not_found ->
-        case do_reset_split_at_coordinate(right, right_rect, row, col) do
-          {:ok, new_right} -> {:ok, {:split, dir, left, new_right, size}}
-          :not_found -> :not_found
-        end
-    end
+    second_rect = child_rect(direction, rect, split_position(direction, rect, size), :second)
+    {:split, direction, first, update_split_size(second, second_rect, path, change), size}
   end
 
-  @spec do_resize(t(), rect(), direction(), non_neg_integer(), non_neg_integer()) ::
-          {:ok, t()} | :not_found
-  defp do_resize({:leaf, _}, _rect, _dir, _sep, _new), do: :not_found
+  @spec split_size(direction(), rect(), split_size_change()) :: non_neg_integer()
+  defp split_size(_direction, _rect, :equal), do: 0
 
-  defp do_resize(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
-         :vertical,
-         separator_pos,
-         new_pos
-       ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    sep_col = rect_col + left_width
-
-    if sep_col == separator_pos do
-      # This is the split to resize — new_pos is the desired separator column
-      new_left_width = max(min(new_pos - rect_col, usable - 1), 1)
-      {:ok, {:split, :vertical, left, right, new_left_width}}
-    else
-      left_rect = {rect_row, rect_col, left_width, height}
-      right_rect = {rect_row, sep_col + 1, max(usable - left_width, 1), height}
-
-      node = {:split, :vertical, left, right, size}
-
-      recurse_resize_children(node, left_rect, right_rect, :vertical, separator_pos, new_pos)
-    end
+  defp split_size(:vertical, {_row, col, width, _height}, {:pointer, _pointer_row, pointer_col}) do
+    max(min(pointer_col - col, width - 2), 1)
   end
 
-  defp do_resize(
-         {:split, :horizontal, left, right, size},
-         {rect_row, rect_col, width, height},
-         :horizontal,
-         separator_pos,
-         new_pos
-       ) do
-    top_height = clamp_size(size, height)
-    modeline_row = rect_row + top_height - 1
-
-    if modeline_row == separator_pos do
-      # This is the split to resize — new_pos is the desired modeline row.
-      # The top pane height = (new_pos - rect_row + 1) to keep modeline at new_pos.
-      new_top_height = max(min(new_pos - rect_row + 1, height - 1), 1)
-      {:ok, {:split, :horizontal, left, right, new_top_height}}
-    else
-      bottom_height = max(height - top_height, 1)
-      top_rect = {rect_row, rect_col, width, top_height}
-      bottom_rect = {rect_row + top_height, rect_col, width, bottom_height}
-      node = {:split, :horizontal, left, right, size}
-
-      recurse_resize_children(node, top_rect, bottom_rect, :horizontal, separator_pos, new_pos)
-    end
+  defp split_size(:horizontal, {row, _col, _width, height}, {:pointer, pointer_row, _pointer_col}) do
+    # The top pane's modeline is the last row of the first child.
+    max(min(pointer_row - row + 1, height - 1), 1)
   end
 
-  defp do_resize(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
-         :horizontal,
-         separator_pos,
-         new_pos
-       ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    left_rect = {rect_row, rect_col, left_width, height}
-    right_rect = {rect_row, rect_col + left_width + 1, max(usable - left_width, 1), height}
-    node = {:split, :vertical, left, right, size}
+  @spec split_position(direction(), rect(), size()) :: integer()
+  defp split_position(:vertical, {_row, col, width, _height}, size),
+    do: col + clamp_size(size, width - 1)
 
-    recurse_resize_children(node, left_rect, right_rect, :horizontal, separator_pos, new_pos)
-  end
+  defp split_position(:horizontal, {row, _col, _width, height}, size),
+    do: row + clamp_size(size, height) - 1
 
-  defp do_resize(
-         {:split, :horizontal, left, right, size},
-         {rect_row, rect_col, width, height},
-         :vertical,
-         separator_pos,
-         new_pos
-       ) do
-    top_height = clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-    top_rect = {rect_row, rect_col, width, top_height}
-    bottom_rect = {rect_row + top_height, rect_col, width, bottom_height}
-    node = {:split, :horizontal, left, right, size}
+  @spec child_rect(direction(), rect(), integer(), :first | :second) :: rect()
+  defp child_rect(:vertical, {row, col, _width, height}, position, :first),
+    do: {row, col, position - col, height}
 
-    recurse_resize_children(node, top_rect, bottom_rect, :vertical, separator_pos, new_pos)
-  end
+  defp child_rect(:vertical, {row, col, width, height}, position, :second),
+    do: {row, position + 1, max(col + width - position - 1, 1), height}
 
-  # Recurse into both children of a split looking for the separator to resize.
-  @spec recurse_resize_children(
-          t(),
-          rect(),
-          rect(),
-          direction(),
-          non_neg_integer(),
-          non_neg_integer()
-        ) :: {:ok, t()} | :not_found
-  defp recurse_resize_children(
-         {:split, dir, left, right, size},
-         left_rect,
-         right_rect,
-         search_dir,
-         sep_pos,
-         new_pos
-       ) do
-    case do_resize(left, left_rect, search_dir, sep_pos, new_pos) do
-      {:ok, new_left} ->
-        {:ok, {:split, dir, new_left, right, size}}
+  defp child_rect(:horizontal, {row, col, width, _height}, position, :first),
+    do: {row, col, width, position - row + 1}
 
-      :not_found ->
-        case do_resize(right, right_rect, search_dir, sep_pos, new_pos) do
-          {:ok, new_right} -> {:ok, {:split, dir, left, new_right, size}}
-          :not_found -> :not_found
-        end
-    end
-  end
+  defp child_rect(:horizontal, {row, col, width, height}, position, :second),
+    do: {position + 1, col, width, max(row + height - position - 1, 1)}
 end

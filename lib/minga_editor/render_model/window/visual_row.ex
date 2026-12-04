@@ -257,6 +257,20 @@ defmodule MingaEditor.RenderModel.Window.VisualRow do
   def source_character_position(%__MODULE__{} = entry, row_local_utf16),
     do: source_position(entry, row_local_utf16)
 
+  @doc "Distinguishes hits on visible source text from indentation, decoration text, and row-end clamping."
+  @spec painted_source_hit?(t(), non_neg_integer()) :: boolean()
+  def painted_source_hit?(%__MODULE__{row: %Row{row_type: type}}, _offset)
+      when type in [:virtual_line, :block],
+      do: false
+
+  def painted_source_hit?(%__MODULE__{} = entry, offset) do
+    local = offset - entry.indent_width
+    composed = entry.composed_start_utf16 + local
+
+    local >= 0 and composed < entry.composed_end_utf16 and
+      SourceOffsetMap.source_text_at?(entry.source_offset_map, composed)
+  end
+
   @doc """
   Resolves a pointer offset only when it lands on displayed source text.
 

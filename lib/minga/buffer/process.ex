@@ -107,9 +107,10 @@ defmodule Minga.Buffer.Process do
   @typedoc "Why an undo, redo or `SPC a u` changed nothing: a patch failed, or the history reset after an internal error."
   @type history_error :: UndoPatch.apply_error() | :history_reset
   @opaque review_target :: {pid(), UndoHistory.review_target()}
+  @type task_review_detail :: {:snippet, String.t()} | :deletion | :unlocated
   @type task_review_entry ::
           {UndoHistory.review_location(), review_target(),
-           [{Document.position(), Document.position()}]}
+           [{Document.position(), Document.position()}], task_review_detail()}
   @type task_review_offer ::
           {[task_review_entry()], review_target() | nil, {non_neg_integer(), non_neg_integer()}}
   @type review_object_action :: :select | :range | :yank | :delete | :change
@@ -3444,7 +3445,7 @@ defmodule Minga.Buffer.Process do
              Position.from_point(state.document, last)}
           end
 
-        {unit, {self(), target}, positions}
+        {unit, {self(), target}, positions, task_review_detail(state.document, ranges)}
       end
 
     {:reply, {entries, if(all, do: {self(), all}), decisions}, state}
@@ -8571,6 +8572,18 @@ defmodule Minga.Buffer.Process do
       {:ok, offset} -> {:ok, Position.from_point(state.document, offset)}
       :unavailable -> :unavailable
     end
+  end
+
+  @spec task_review_detail(Document.t(), [{non_neg_integer(), non_neg_integer()}]) ::
+          task_review_detail()
+  defp task_review_detail(_document, []), do: :unlocated
+  defp task_review_detail(_document, [{point, point} | _]), do: :deletion
+
+  defp task_review_detail(document, [{first, last} | _]) do
+    # A small slice of the offered bytes, not of the surrounding line or a
+    # reconstructed file. The pane chooses a single visible excerpt from it.
+    sample = Document.slice_byte_range(document, first, min(last - first, 128))
+    {:snippet, String.replace_invalid(sample)}
   end
 
   @spec move_to_review_change_at_cursor(state(), :next | :previous, pos_integer()) ::

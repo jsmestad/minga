@@ -430,10 +430,15 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         start: review_start(),
         reach: "SPC a r",
         recognize: fn model ->
-          model.minibuffer_prompt == nil and review_text_has?(model, "  › Change at") and
-            not review_text_has?(model, "      @@ ")
+          model.minibuffer_prompt == nil and review_text_has?(model, "› L") and
+            not inline_review_diff?(model)
         end,
-        checks: [Check.new("the review has file changes and decisions", &check_task_review/1)]
+        checks: [
+          Check.new(
+            "the review presents its task title, position, and pending changes",
+            &check_task_review/1
+          )
+        ]
       ),
       Entry.built("minga.review.keep_all.confirm",
         start: review_start(true),
@@ -461,17 +466,26 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           ]
         ],
         reach: "esc esc SPC a r n Y y",
-        recognize: &review_text_has?(&1, "\nPasst.\n"),
+        recognize: &review_text_has?(&1, "\n  Passt. All changes reviewed.\n"),
         checks: [
           Check.new("the completed task shows both decisions and says Passt. once", fn model ->
             assert String.starts_with?(
                      model.review_text,
-                     @review_task[:title] <> "\nDone · 1 file\n"
+                     "  Task review\n  " <> @review_task[:title] <> "\n  1 file\n"
                    )
 
-            assert length(:binary.matches(model.review_text, "\nPasst.\n")) == 1
-            assert review_text_has?(model, "\nKept\n  #{@review_file} · 2 changes\n")
-            assert review_text_has?(model, "\nRejected\n  #{@review_file} · 1 change\n")
+            assert length(:binary.matches(model.review_text, "Passt.")) == 1
+
+            assert review_text_has?(
+                     model,
+                     "\n  Kept\n  #{@review_file} · 2 changes\n"
+                   )
+
+            assert review_text_has?(
+                     model,
+                     "\n  Rejected\n  #{@review_file} · 1 change\n"
+                   )
+
             model
           end)
         ]
@@ -486,12 +500,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       ),
       Entry.built("minga.review.diff_inline",
         start: review_start(true),
-        reach: "=",
+        reach: "] h y =",
         recognize: &inline_review_diff?/1,
         checks: [
           Check.new("the inline diff includes original and changed text", fn model ->
-            assert review_text_has?(model, "      - ")
-            assert review_text_has?(model, "      + ")
+            assert review_text_has?(model, "       - ")
+            assert review_text_has?(model, "       + ")
+            assert review_text_has?(model, "\n  Unreviewed\n")
+            assert review_text_has?(model, "\n  Kept\n")
             model
           end)
         ]
@@ -714,7 +730,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
     Enum.any?(lines, &match?(%{line_type: {:code_header, "diff"}}, &1))
   end
 
-  defp inline_review_diff?(%Model{} = model), do: review_text_has?(model, "      @@ ")
+  defp inline_review_diff?(%Model{} = model), do: review_text_has?(model, "\n       @@ ")
 
   @spec review_text_has?(Model.t(), String.t()) :: boolean()
   defp review_text_has?(%Model{review_text: text}, expected) when is_binary(text),
@@ -725,8 +741,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
   @spec check_task_review(Model.t()) :: Model.t()
   defp check_task_review(model) do
     assert review_text_has?(model, "Clarify the plan limit message")
-    assert review_text_has?(model, "\nUnreviewed\n")
-    assert review_text_has?(model, "\nKept\n")
+    assert review_text_has?(model, "\n  Change 1 of 3 · 1 file\n")
+    assert review_text_has?(model, "\n  Selected: #{Path.basename(@review_file)}\n")
+    assert review_text_has?(model, "\n  Unreviewed\n")
+    refute review_text_has?(model, "\n  Kept\n")
+    refute review_text_has?(model, "\n  Rejected\n")
     model |> assert_focus(:editor) |> assert_mode(:normal)
   end
 

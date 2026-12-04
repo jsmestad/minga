@@ -605,7 +605,12 @@ defmodule MingaEditor.Startup do
   def apply_config_options(state) do
     theme_name = Options.get(state.interaction.options_server, :theme)
     theme = MingaEditor.UI.Theme.get!(theme_name)
-    state = state |> EditorState.apply_theme(theme) |> AgentLifecycle.restyle_transcript()
+
+    state =
+      state
+      |> EditorState.apply_theme(theme)
+      |> AgentLifecycle.restyle_transcript()
+      |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.restyle()
 
     failure = Config.config_eval_failure()
     state = Notifications.report_config_load(state, failure)

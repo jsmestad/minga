@@ -48,7 +48,8 @@ defmodule MingaEditor.Mouse do
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
+  alias MingaEditor.Shell.Traditional.WhichKeyWorkflow
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Mouse, as: MouseState
   alias MingaEditor.State.Windows
@@ -267,12 +268,23 @@ defmodule MingaEditor.Mouse do
   @spec handle_text_left_press(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp handle_text_left_press(original, event, target) do
     case validate_target(target) do
-      {:ok, _position} -> continue_or_apply_text_press(original, event, target)
+      {:ok, _position} -> route_valid_text_press(original, event, target)
       {:error, _reason} -> original
     end
   catch
     :exit, _reason -> original
   end
+
+  @spec route_valid_text_press(state(), TextEvent.t(), TextTarget.t()) :: state()
+  defp route_valid_text_press(state, %TextEvent{mods: 0, click_count: count} = event, target) do
+    case TaskReviewWorkflow.press(state, target, count) do
+      {:handled, updated} -> updated
+      :passthrough -> continue_or_apply_text_press(state, event, target)
+    end
+  end
+
+  defp route_valid_text_press(state, event, target),
+    do: continue_or_apply_text_press(state, event, target)
 
   # Opening a fold from its capsule replaces the row under the pointer, so the rest of that click series lands on the
   # header's own text. It belongs to the capsule click and must not select a word or the line.
@@ -1044,27 +1056,15 @@ defmodule MingaEditor.Mouse do
   # ── Left drag ──
 
   def handle(
-        %{workspace: %{mouse: %MouseState{resize: {:active, {:vertical, sep_pos}}}}} = state,
-        _row,
+        %{workspace: %{mouse: %MouseState{resize: {:active, target}}}} = state,
+        row,
         col,
         :left,
         _mods,
         :drag,
         _cc
       ) do
-    handle_separator_drag(state, :vertical, sep_pos, col)
-  end
-
-  def handle(
-        %{workspace: %{mouse: %MouseState{resize: {:active, {:horizontal, sep_pos}}}}} = state,
-        row,
-        _col,
-        :left,
-        _mods,
-        :drag,
-        _cc
-      ) do
-    handle_separator_drag(state, :horizontal, sep_pos, row)
+    handle_separator_drag(state, target, row, col)
   end
 
   # ── Mouse motion (hover tracking + Cmd/Ctrl link preview) ──
@@ -1648,7 +1648,7 @@ defmodule MingaEditor.Mouse do
   @spec normalize_mode_for_plain_click(state(), text_target()) :: state()
   defp normalize_mode_for_plain_click(state, %TextTarget{window_id: 65_534}) do
     state
-    |> cancel_mode_for_mouse()
+    |> WhichKeyWorkflow.abandon_sequence()
     |> MingaEditor.Agent.PromptInput.settle_mode_after_click()
   end
 
@@ -1657,7 +1657,7 @@ defmodule MingaEditor.Mouse do
 
   @spec normalize_mode_for_targeted_gesture(state()) :: state()
   defp normalize_mode_for_targeted_gesture(state) do
-    state = cancel_mode_for_mouse(state)
+    state = WhichKeyWorkflow.abandon_sequence(state)
 
     %{
       state
@@ -1804,8 +1804,8 @@ defmodule MingaEditor.Mouse do
     screen = Layout.get(state).editor_area
 
     case WindowTree.separator_at(state.workspace.windows.tree, screen, row, col) do
-      {:ok, {dir, sep_pos}} ->
-        update_mouse(state, &MouseState.start_resize(&1, dir, sep_pos))
+      {:ok, target} ->
+        update_mouse(state, &MouseState.start_resize(&1, target))
 
       :error ->
         state
@@ -1829,9 +1829,7 @@ defmodule MingaEditor.Mouse do
   defp reset_split_at_separator(state, row, col) do
     screen = Layout.get(state).editor_area
 
-    with {:ok, {_dir, _sep_pos}} <-
-           WindowTree.separator_at(state.workspace.windows.tree, screen, row, col),
-         {:ok, new_tree} <-
+    with {:ok, new_tree} <-
            WindowTree.reset_split_at_coordinate(state.workspace.windows.tree, screen, row, col) do
       windows = Windows.set_tree(state.workspace.windows, new_tree)
 
@@ -1842,15 +1840,14 @@ defmodule MingaEditor.Mouse do
     end
   end
 
-  @spec handle_separator_drag(state(), WindowTree.direction(), non_neg_integer(), integer()) ::
-          state()
-  defp handle_separator_drag(state, dir, sep_pos, new_pos) do
+  @spec handle_separator_drag(state(), WindowTree.separator(), integer(), integer()) :: state()
+  defp handle_separator_drag(state, target, row, col) do
     screen = Layout.get(state).editor_area
 
-    case WindowTree.resize_at(state.workspace.windows.tree, screen, dir, sep_pos, new_pos) do
-      {:ok, new_tree} ->
+    case WindowTree.resize_at(state.workspace.windows.tree, screen, target, row, col) do
+      {:ok, new_tree, next_target} ->
         windows = Windows.set_tree(state.workspace.windows, new_tree)
-        mouse = MouseState.update_resize(state.workspace.mouse, dir, new_pos)
+        mouse = MouseState.update_resize(state.workspace.mouse, next_target)
 
         workspace =
           state.workspace
@@ -1860,7 +1857,7 @@ defmodule MingaEditor.Mouse do
         Layout.fit_windows(%{state | workspace: workspace})
 
       :error ->
-        state
+        update_mouse(state, &MouseState.stop_resize/1)
     end
   end
 
@@ -2248,20 +2245,6 @@ defmodule MingaEditor.Mouse do
           MingaEditor.Session.State.transition_mode(state.workspace, :visual, visual_state)
     }
   end
-
-  # A click abandons a pending leader sequence in every mode and editing model: close which-key and
-  # clear the mode's leader, so the next key is never read inside a group the user clicked away from.
-  @spec cancel_mode_for_mouse(state()) :: state()
-  defp cancel_mode_for_mouse(
-         %{shell_runtime: %{state: %TraditionalState{whichkey: %{node: node}}}} = state
-       )
-       when node != nil do
-    state
-    |> MingaEditor.Shell.Traditional.WhichKeyWorkflow.dismiss()
-    |> MingaEditor.Editing.update_mode_state(&Minga.Mode.cancel_leader/1)
-  end
-
-  defp cancel_mode_for_mouse(state), do: state
 
   # GUI frontends accumulate pixel deltas and emit one scroll event per
   # line height crossed, so each event = 1 line. TUI frontends send one

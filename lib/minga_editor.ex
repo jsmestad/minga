@@ -1960,6 +1960,7 @@ defmodule MingaEditor do
     state
     |> EditorState.apply_theme(theme)
     |> MingaEditor.AgentLifecycle.restyle_transcript()
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.restyle()
     |> Layout.invalidate()
   end
 

@@ -36,8 +36,7 @@ defmodule MingaEditor.State.Mouse do
                source: :legacy | {:text, pid(), non_neg_integer()},
                click_count: pos_integer()
              }}
-  @type resize ::
-          :idle | {:active, {WindowTree.direction() | :agent_separator, non_neg_integer()}}
+  @type resize :: :idle | {:active, WindowTree.separator()}
   @typedoc """
   Where a press landed. A text press names the presented row and offset. A fold capsule press names only the header's
   window, buffer and line: opening the fold replaces the row that the series' next press lands on.
@@ -47,6 +46,7 @@ defmodule MingaEditor.State.Mouse do
           | {:text, MingaEditor.Window.id(), pid(), non_neg_integer(), non_neg_integer(),
              non_neg_integer()}
           | {:fold_capsule, MingaEditor.Window.id(), pid(), non_neg_integer()}
+          | {:buffer_control, MingaEditor.Window.id(), pid(), term()}
   @typedoc "Whether a press starts a click series or continues one."
   @type series_press :: :first | :repeat
   @type clicks ::
@@ -151,17 +151,17 @@ defmodule MingaEditor.State.Mouse do
 
   def active_text_drag(%__MODULE__{}), do: :idle
 
-  @spec start_resize(t(), WindowTree.direction() | :agent_separator, non_neg_integer()) :: t()
-  def start_resize(%__MODULE__{} = mouse, direction, position) do
-    %{mouse | resize: {:active, {direction, position}}}
+  @spec start_resize(t(), WindowTree.separator()) :: t()
+  def start_resize(%__MODULE__{} = mouse, target) do
+    %{mouse | resize: {:active, target}}
   end
 
-  @spec update_resize(t(), WindowTree.direction() | :agent_separator, non_neg_integer()) :: t()
-  def update_resize(%__MODULE__{resize: {:active, _}} = mouse, direction, new_position) do
-    %{mouse | resize: {:active, {direction, new_position}}}
+  @spec update_resize(t(), WindowTree.separator()) :: t()
+  def update_resize(%__MODULE__{resize: {:active, _}} = mouse, target) do
+    %{mouse | resize: {:active, target}}
   end
 
-  def update_resize(%__MODULE__{resize: :idle} = mouse, _direction, _new_position), do: mouse
+  def update_resize(%__MODULE__{resize: :idle} = mouse, _target), do: mouse
 
   @spec stop_resize(t()) :: t()
   def stop_resize(%__MODULE__{} = mouse), do: %{mouse | resize: :idle}
@@ -222,6 +222,27 @@ defmodule MingaEditor.State.Mouse do
     )
   end
 
+  @doc "Admits only the first press on a control, even if activating it repaints the buffer."
+  @spec press_buffer_control(
+          t(),
+          MingaEditor.Window.id(),
+          pid(),
+          term(),
+          pos_integer(),
+          integer()
+        ) ::
+          {series_press(), t()}
+  def press_buffer_control(%__MODULE__{} = mouse, window, buffer, control, native_count, now) do
+    position = {:buffer_control, window, buffer, control}
+
+    press =
+      if native_count == 1 and not single_press_repeat?(mouse, position, 1, now),
+        do: :first,
+        else: :repeat
+
+    {press, record_single_press(mouse, position, now)}
+  end
+
   @doc """
   Records a plain press on a closed fold's capsule and says whether it starts a click series.
 
@@ -242,11 +263,11 @@ defmodule MingaEditor.State.Mouse do
     position = {:fold_capsule, window_id, buffer, line}
 
     press =
-      if native_click_count == 1 and not fold_capsule_repeat?(mouse, position, 1, now),
+      if native_click_count == 1 and not single_press_repeat?(mouse, position, 1, now),
         do: :first,
         else: :repeat
 
-    {press, record_fold_capsule_press(mouse, position, now)}
+    {press, record_single_press(mouse, position, now)}
   end
 
   @doc """
@@ -275,24 +296,24 @@ defmodule MingaEditor.State.Mouse do
       when is_integer(now) do
     position = {:fold_capsule, window_id, buffer, line}
 
-    if fold_capsule_repeat?(mouse, position, native_click_count, now),
-      do: {:repeat, record_fold_capsule_press(mouse, position, now)},
+    if single_press_repeat?(mouse, position, native_click_count, now),
+      do: {:repeat, record_single_press(mouse, position, now)},
       else: :new_press
   end
 
-  @spec fold_capsule_repeat?(t(), click_position(), pos_integer(), integer()) :: boolean()
-  defp fold_capsule_repeat?(
+  @spec single_press_repeat?(t(), click_position(), pos_integer(), integer()) :: boolean()
+  defp single_press_repeat?(
          %__MODULE__{clicks: {:pressed, %{time: previous_time, pos: position}}},
-         {:fold_capsule, _window_id, _buffer, _line} = position,
+         position,
          native_click_count,
          now
        ),
        do: native_click_count > 1 or now - previous_time <= @double_click_ms
 
-  defp fold_capsule_repeat?(%__MODULE__{}, _position, _native_click_count, _now), do: false
+  defp single_press_repeat?(%__MODULE__{}, _position, _native_click_count, _now), do: false
 
-  @spec record_fold_capsule_press(t(), click_position(), integer()) :: t()
-  defp record_fold_capsule_press(mouse, position, now),
+  @spec record_single_press(t(), click_position(), integer()) :: t()
+  defp record_single_press(mouse, position, now),
     do: %{mouse | clicks: {:pressed, %{time: now, pos: position, count: 1}}}
 
   @spec record_press_identity(t(), click_position(), pos_integer(), integer()) :: t()

@@ -1,10 +1,10 @@
 defmodule MingaEditor.Mouse.Target.Text do
-  @moduledoc "A source-backed text target resolved from an immutable frontend presentation."
+  @moduledoc "A presentation-resolved cursor target that can also identify a hit on painted source text."
 
   alias MingaEditor.Window
 
   @enforce_keys [:window_id, :buffer, :source_version, :line, :byte]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [painted_source?: false]
 
   @type position :: {line :: non_neg_integer(), byte :: non_neg_integer()}
   @type t :: %__MODULE__{
@@ -12,7 +12,8 @@ defmodule MingaEditor.Mouse.Target.Text do
           buffer: pid(),
           source_version: non_neg_integer(),
           line: non_neg_integer(),
-          byte: non_neg_integer()
+          byte: non_neg_integer(),
+          painted_source?: boolean()
         }
 
   @spec new(map()) :: t()

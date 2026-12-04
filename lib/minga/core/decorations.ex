@@ -92,6 +92,7 @@ defmodule Minga.Core.Decorations do
   - `fold_regions`: list of buffer-level fold regions (per-buffer, not per-window)
   - `block_decorations`: list of block decorations (custom-rendered lines between buffer lines)
   - `conceal_ranges`: list of conceal ranges (hidden buffer text with optional replacement)
+  - `generated_row_backgrounds`: paint for source rows installed with generated content
   - `pending`: list of pending operations during a batch (nil when not batching)
   - `version`: monotonically increasing version for change detection by the render pipeline
   """
@@ -102,6 +103,7 @@ defmodule Minga.Core.Decorations do
           fold_regions: [FoldRegion.t()],
           block_decorations: [BlockDecoration.t()],
           conceal_ranges: [ConcealRange.t()],
+          generated_row_backgrounds: %{non_neg_integer() => non_neg_integer()},
           pending:
             [{:add, highlight_range()} | {:remove, reference()} | {:remove_group, term()}] | nil,
           version: non_neg_integer(),
@@ -116,6 +118,7 @@ defmodule Minga.Core.Decorations do
             fold_regions: [],
             block_decorations: [],
             conceal_ranges: [],
+            generated_row_backgrounds: %{},
             pending: nil,
             version: 0,
             annotation_version: 0,
@@ -128,6 +131,21 @@ defmodule Minga.Core.Decorations do
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
+  @doc "Sets paint for whole source rows of a generated buffer, including empty space after the text."
+  @spec put_generated_row_backgrounds(t(), %{non_neg_integer() => non_neg_integer()}) :: t()
+  def put_generated_row_backgrounds(%__MODULE__{} = decs, backgrounds) when is_map(backgrounds),
+    do: %{decs | generated_row_backgrounds: backgrounds, version: decs.version + 1}
+
+  @doc "Returns the whole-row color, or nil for an ordinary row."
+  @spec generated_row_background(t(), non_neg_integer()) :: non_neg_integer() | nil
+  def generated_row_background(%__MODULE__{generated_row_backgrounds: backgrounds}, line),
+    do: Map.get(backgrounds, line)
+
+  @doc "Whether the generated rows' paint depends on the text aperture width."
+  @spec generated_row_backgrounds?(t()) :: boolean()
+  def generated_row_backgrounds?(%__MODULE__{generated_row_backgrounds: backgrounds}),
+    do: map_size(backgrounds) > 0
+
   @doc "Returns a copy with conceal ranges removed without changing the decoration version."
   @spec without_conceals(t()) :: t()
   def without_conceals(%__MODULE__{} = decs), do: %{decs | conceal_ranges: []}
@@ -136,7 +154,7 @@ defmodule Minga.Core.Decorations do
   @spec text_composition_key(t()) :: tuple()
   def text_composition_key(%__MODULE__{} = decs) do
     {decs.highlights, decs.virtual_texts, decs.fold_regions, decs.block_decorations,
-     decs.conceal_ranges}
+     decs.conceal_ranges, decs.generated_row_backgrounds}
   end
 
   @doc """
@@ -153,7 +171,8 @@ defmodule Minga.Core.Decorations do
           placement in [:inline, :eol],
           do: virtual_text
 
-    {decs.highlights, in_row, decs.block_decorations, decs.conceal_ranges}
+    {decs.highlights, in_row, decs.block_decorations, decs.conceal_ranges,
+     decs.generated_row_backgrounds}
   end
 
   # ── Highlight range API ──────────────────────────────────────────────────

@@ -36,7 +36,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewListedFilesTest do
 
     assert {:ok, {:opened, review}} = TaskReviewWorkflow.run(effect(ctx, "task"))
 
-    assert [{{buffer, _location}, ^unopened, _position, _target}] = review.pending
+    assert [{{buffer, _location}, ^unopened, _position, _target, _detail}] = review.pending
     assert_received {:task_review_source_opened, :tab, ^buffer}
     on_exit(fn -> stop_buffer(buffer) end)
 

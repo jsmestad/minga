@@ -58,6 +58,7 @@ defmodule MingaEditor.UI.Picker.ThemeSource do
     state
     |> EditorState.apply_theme(theme)
     |> MingaEditor.AgentLifecycle.restyle_transcript()
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.restyle()
     |> EditorState.reset_frontend_render_state()
   end
 

@@ -487,6 +487,67 @@ defmodule MingaEditor.MouseTest do
   end
 
   describe "split separators" do
+    test "dragging a capped divider leaves an aligned divider in another pane untouched" do
+      {state, _buffer} = start_mouse_state("hello world", width: 160, height: 24)
+
+      state =
+        state
+        |> Movement.execute(:split_horizontal)
+        |> Movement.execute(:split_vertical)
+        |> Movement.execute(:split_vertical)
+
+      [top_left, top_right, bottom_left, bottom_right] =
+        WindowTree.leaves(state.workspace.windows.tree)
+
+      tree =
+        {:split, :horizontal, {:split, :vertical, {:leaf, top_left}, {:leaf, top_right}, 52},
+         {:split, :vertical, {:leaf, bottom_left}, {:leaf, bottom_right}, {:capped_half, 52}}, 0}
+
+      state = set_window_tree(state, tree)
+      screen = Layout.get(state).editor_area
+      assert {row, col, 160, height} = screen
+      bottom_row = row + div(height, 2) + 1
+
+      state = mouse(state, bottom_row, col + 52, :left, :press)
+      state = mouse(state, row, col + 60, :left, :drag)
+
+      assert [{^top_left, {_, _, 52, _}}, _, {^bottom_left, {_, _, 60, _}}, _] =
+               WindowTree.layout(state.workspace.windows.tree, screen)
+
+      state = mouse(state, row, col + 159, :left, :drag)
+
+      assert [
+               {^top_left, {_, _, 52, _}},
+               _,
+               {^bottom_left, {_, _, 158, _}},
+               {^bottom_right, {_, _, 1, _}}
+             ] =
+               WindowTree.layout(state.workspace.windows.tree, screen)
+
+      state = mouse(state, row, col + 66, :left, :drag)
+
+      assert [{^top_left, {_, _, 52, _}}, _, {^bottom_left, {_, _, 66, _}}, _] =
+               WindowTree.layout(state.workspace.windows.tree, screen)
+    end
+
+    test "replacing the split tree cancels an in-progress divider drag" do
+      {state, _buffer} = start_mouse_state("hello world")
+      state = Movement.execute(state, :split_vertical)
+      {:split, :vertical, left, right, 0} = state.workspace.windows.tree
+      {row, col, width, _height} = Layout.get(state).editor_area
+      divider = col + div(width - 1, 2)
+
+      state = mouse(state, row, divider, :left, :press)
+      assert MouseState.resizing?(state.workspace.mouse)
+
+      replacement = {:split, :vertical, right, left, 0}
+      state = set_window_tree(state, replacement)
+      state = mouse(state, row, divider + 5, :left, :drag)
+
+      assert state.workspace.windows.tree == replacement
+      refute MouseState.resizing?(state.workspace.mouse)
+    end
+
     test "double-clicking a separator resets split size without entering visual mode" do
       {state, _buffer} = start_mouse_state("hello world")
       state = Movement.execute(state, :split_vertical)
@@ -495,24 +556,13 @@ defmodule MingaEditor.MouseTest do
       row = screen_row + div(screen_height, 2)
       initial_sep_col = screen_col + div(screen_width - 1, 2)
 
-      {:ok, {:vertical, sep_pos}} =
-        WindowTree.separator_at(state.workspace.windows.tree, screen, row, initial_sep_col)
+      state = mouse(state, row, initial_sep_col, :left, :press)
+      state = mouse(state, row, initial_sep_col - 5, :left, :drag)
+      state = mouse(state, row, initial_sep_col - 5, :left, :release)
+      assert {:split, :vertical, _, _, size} = state.workspace.windows.tree
+      assert size == div(screen_width - 1, 2) - 5
 
-      {:ok, resized_tree} =
-        WindowTree.resize_at(
-          state.workspace.windows.tree,
-          screen,
-          :vertical,
-          sep_pos,
-          sep_pos - 5
-        )
-
-      state = set_window_tree(state, resized_tree)
-
-      {:ok, {:vertical, resized_sep_pos}} =
-        WindowTree.separator_at(state.workspace.windows.tree, screen, row, sep_pos - 5)
-
-      state = mouse(state, row, resized_sep_pos, :left, :press, 0, 2)
+      state = mouse(state, row, initial_sep_col - 5, :left, :press, 0, 2)
 
       assert {:split, :vertical, _left, _right, 0} = state.workspace.windows.tree
       assert state.workspace.editing.mode == :normal
@@ -543,10 +593,11 @@ defmodule MingaEditor.MouseTest do
     test "resize release clears state even after the active buffer disappears" do
       {state, _buffer} = start_mouse_state("hello")
 
-      state =
-        state
-        |> install_mouse(MouseState.start_resize(state.workspace.mouse, :vertical, 10))
-        |> remove_active_buffer()
+      state = Movement.execute(state, :split_vertical)
+      {row, col, width, _height} = Layout.get(state).editor_area
+      state = mouse(state, row, col + div(width - 1, 2), :left, :press)
+      assert MouseState.resizing?(state.workspace.mouse)
+      state = remove_active_buffer(state)
 
       new_state = mouse(state, 0, 0, :left, :release)
 

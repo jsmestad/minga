@@ -835,6 +835,55 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert model.cursor_col == 12
     end
 
+    test "generated paint fills short, empty, and wrapped rows through the resized text edge" do
+      state = gui_state(cols: 20, content: "é\n\nabcdefghijABCDEFGHIJ\nplain")
+      buffer = state.workspace.buffers.active
+      assert {:ok, true} = Buffer.set_option(buffer, :wrap, true)
+      assert {:ok, false} = Buffer.set_option(buffer, :linebreak, false)
+      bg = 0xABBCCD
+
+      assert :ok =
+               Buffer.batch_decorations(buffer, fn decorations ->
+                 Decorations.put_generated_row_backgrounds(decorations, %{
+                   0 => bg,
+                   1 => bg,
+                   2 => bg
+                 })
+               end)
+
+      {[first], _cursor, state} = build_content(state)
+      initial = first.window_model
+
+      resized = %{
+        state
+        | intent: %{
+            state.intent
+            | frame: %{state.intent.frame | terminal_viewport: Viewport.new(24, 45)}
+          }
+      }
+
+      {[wider], _cursor, _state} = build_content(resized)
+      expanded = wider.window_model
+
+      for model <- [initial, expanded] do
+        {_, _, width, _} = model.geometry.text_rect
+        [short, empty | rest] = model.rows
+        assert short.text == "é"
+        assert empty.text == ""
+        assert [%{start_col: 0, end_col: ^width, bg: ^bg}] = empty.spans
+        assert %{start_col: 1, end_col: ^width, fg: 0, bg: ^bg} = List.last(short.spans)
+
+        assert Enum.all?(Enum.drop(rest, -1), fn row ->
+                 Enum.all?(row.spans, &(&1.bg == bg)) and List.last(row.spans).end_col == width
+               end)
+
+        refute Enum.any?(List.last(rest).spans, &(&1.bg == bg))
+      end
+
+      assert Enum.any?(initial.rows, &(&1.row_type == :wrap_continuation))
+      refute Enum.any?(expanded.rows, &(&1.row_type == :wrap_continuation))
+    end
+
     test "a large document's rows built in parallel chunks equal the rows one run builds" do
       lines =
         Enum.map(0..1199, fn n ->

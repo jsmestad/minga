@@ -130,6 +130,17 @@ defmodule MingaEditor.Shell.Traditional.WhichKeyWorkflow do
     update_shell_state(state, &ShellState.dismiss_whichkey/1)
   end
 
+  @doc "Abandons the pending key sequence when the pointer takes over."
+  @spec abandon_sequence(EditorState.t()) :: EditorState.t()
+  def abandon_sequence(%{shell_runtime: %{state: %ShellState{whichkey: %{node: node}}}} = state)
+      when node != nil do
+    state
+    |> dismiss()
+    |> MingaEditor.Editing.update_mode_state(&Minga.Mode.cancel_leader/1)
+  end
+
+  def abandon_sequence(state), do: state
+
   @doc "Reveals only a matching active which-key generation."
   @spec reveal(EditorState.t(), WhichKey.generation()) :: EditorState.t()
   def reveal(
