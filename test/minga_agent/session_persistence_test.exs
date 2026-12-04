@@ -13,8 +13,21 @@ defmodule MingaAgent.SessionPersistenceTest do
   alias MingaAgent.Tool.Output.Range
   alias MingaAgent.ToolApproval.Public
   alias MingaAgent.ToolApproval.Target
+  alias MingaEditor.Agent.UIState.TranscriptProjection.Index
 
   setup do: %{tmp_dir: Minga.Test.TempDir.create!()}
+
+  defp pinned_rows(session) do
+    {:snapshot, snapshot} = Session.transcript_since(session, :snapshot)
+
+    snapshot.entries
+    |> Index.new(snapshot.pinned_ids, snapshot.count)
+    |> Index.presentation_entries()
+    |> Enum.flat_map(fn
+      {{0, _ordinal}, {id, message, _style}} -> [{id, message}]
+      _entry -> []
+    end)
+  end
 
   # The session answers a read or a save inside the cast, after its store work on disk.
   # A call queued behind the cast returns only once that answer is in this mailbox.
@@ -566,6 +579,103 @@ defmodule MingaAgent.SessionPersistenceTest do
 
       assert File.read!(Path.join(sessions_dir, "legacy-session.json")) == source
       assert MingaAgent.Memory.read(dir) =~ "keep this memory"
+    end
+
+    test "picker imports keep shared pins but not pins on a different branch's message",
+         %{tmp_dir: dir} do
+      session =
+        start_test_session(
+          provider: Minga.Test.SessionMockProvider,
+          session_store_dir: dir
+        )
+
+      time = "2026-01-01T00:00:00Z"
+
+      shared = [
+        %{"type" => "user", "text" => "Start here"},
+        %{"type" => "assistant", "text" => "Shared reply"}
+      ]
+
+      branches =
+        Enum.map(["A", "B"], fn label ->
+          %{
+            "name" => "branch-#{label}",
+            "created_at" => time,
+            "messages" =>
+              shared ++
+                [
+                  %{"type" => "user", "text" => "Explore #{label}"},
+                  %{"type" => "assistant", "text" => "Answer #{label}"}
+                ]
+          }
+        end)
+
+      sessions_dir = SessionStore.sessions_dir(dir)
+      File.mkdir_p!(sessions_dir)
+
+      File.write!(
+        Path.join(sessions_dir, "legacy-branches.json"),
+        JSON.encode!(%{
+          "id" => "legacy-branches",
+          "timestamp" => time,
+          "model_name" => "test-model",
+          "messages" => shared,
+          "message_ids" => [1, 2],
+          "pinned_ids" => [1],
+          "branches" => branches
+        })
+      )
+
+      origin_id = Session.session_id(session)
+      request = Session.request_copy_legacy_session(session, "legacy-branches", origin_id)
+      assert {:reply, {:ok, copied_id}} = :gen_server.wait_response(request, @event_timeout)
+      assert :ok = Session.load_session(session, copied_id, origin_id)
+
+      assert [_, _, {notice_id, {:system, "Imported legacy display history." <> _, :info}}] =
+               Session.messages_with_ids(session)
+
+      assert :ok = Session.toggle_pin(session, notice_id)
+
+      assert [{1, {:user, "Start here"}}, {^notice_id, {:system, _, :info}}] =
+               pinned_rows(session)
+
+      assert :ok = Session.switch_branch(session, 1)
+      assert pinned_rows(session) == [{1, {:user, "Start here"}}]
+
+      assert [_, _, {prompt_a, {:user, "Explore A"}}, {answer_a, {:assistant, "Answer A"}}, _] =
+               Session.messages_with_ids(session)
+
+      assert :ok = Session.toggle_pin(session, answer_a)
+
+      assert pinned_rows(session) == [
+               {1, {:user, "Start here"}},
+               {answer_a, {:assistant, "Answer A"}}
+             ]
+
+      assert :ok = Session.switch_branch(session, 2)
+      assert pinned_rows(session) == [{1, {:user, "Start here"}}]
+
+      assert [_, _, {prompt_b, {:user, "Explore B"}}, {answer_b, {:assistant, "Answer B"}}, _] =
+               Session.messages_with_ids(session)
+
+      assert prompt_a != prompt_b
+      assert answer_a != answer_b
+      assert notice_id > Enum.max([prompt_a, answer_a, prompt_b, answer_b])
+
+      assert :ok = Session.toggle_pin(session, answer_b)
+      assert :ok = Session.switch_branch(session, 1)
+
+      assert pinned_rows(session) == [
+               {1, {:user, "Start here"}},
+               {answer_a, {:assistant, "Answer A"}}
+             ]
+
+      assert :ok = Session.add_system_message(session, "New after import")
+
+      assert {new_id, {:system, "New after import", :info}} =
+               List.last(Session.messages_with_ids(session))
+
+      assert new_id > notice_id
     end
 
     test "load_session saves the current dirty session before replacement", %{tmp_dir: dir} do

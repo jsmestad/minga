@@ -1532,13 +1532,15 @@ defmodule MingaAgent.SessionStore do
 
   defp load_versioned_record(_data, _session_id), do: {:error, :legacy_import_required}
 
-  @doc "Reads an unversioned or version-one display-only record for explicit one-way import."
-  @spec load_legacy(String.t(), String.t() | nil) :: {:ok, session_data()} | {:error, term()}
-  def load_legacy(session_id, config_dir \\ nil) when is_binary(session_id) do
+  @doc "Reads a legacy record for one-way import, optionally appending a display-only notice."
+  @spec load_legacy(String.t(), String.t() | nil, String.t() | nil) ::
+          {:ok, session_data()} | {:error, term()}
+  def load_legacy(session_id, config_dir \\ nil, notice \\ nil)
+      when is_binary(session_id) and (is_nil(notice) or is_binary(notice)) do
     with {:ok, data} <- read_record(session_id, config_dir) do
       case data["version"] do
         version when version in [nil, 1] ->
-          legacy = deserialize_legacy(data)
+          legacy = deserialize_legacy(data, notice)
           {:ok, Map.put(legacy, :continuation, Continuation.import_legacy(legacy.messages))}
 
         _version ->
@@ -2234,7 +2236,10 @@ defmodule MingaAgent.SessionStore do
     with {:ok, continuation} <- ContinuationCodec.decode(data["continuation"]),
          {:ok, continuation} <-
            Continuation.restore_tool_outcomes(continuation, data["version"], transcript),
-         session = data |> deserialize_legacy(transcript) |> Map.put(:continuation, continuation),
+         session =
+           data
+           |> deserialize_session(timestamp, transcript)
+           |> Map.put(:continuation, continuation),
          {:ok, session} <- restore_checklist(session, data),
          {:ok, session} <- restore_checklist_archive(session, data),
          {:ok, changes} <- decode_file_changes(data["file_changes"]),
@@ -2337,48 +2342,46 @@ defmodule MingaAgent.SessionStore do
     end
   end
 
-  @spec deserialize_legacy(map()) :: deserialized_transcript_session()
-  defp deserialize_legacy(data) do
+  @spec deserialize_legacy(map(), String.t() | nil) :: deserialized_transcript_session()
+  defp deserialize_legacy(data, notice \\ nil) do
     timestamp = string_or_default(data["timestamp"], "")
-    deserialize_legacy(data, deserialize_transcript(data, timestamp))
+    transcript = deserialize_transcript(data, timestamp, &Transcript.restore_legacy/7)
+
+    transcript =
+      case notice do
+        nil -> transcript
+        text -> Transcript.append(transcript, MingaAgent.Message.system(text))
+      end
+
+    deserialize_session(data, timestamp, transcript)
   end
 
-  @spec deserialize_legacy(map(), Transcript.t()) :: deserialized_transcript_session()
-  defp deserialize_legacy(data, transcript) do
-    timestamp = string_or_default(data["timestamp"], "")
-    session = deserialize_session(data, timestamp, transcript)
-
-    case Map.fetch(data, "memory") do
-      {:ok, memory} when is_binary(memory) -> Map.put(session, :memory, memory)
-      {:ok, nil} -> Map.put(session, :memory, nil)
-      _missing_or_invalid_memory -> session
-    end
-  end
-
-  @spec deserialize_transcript(map(), String.t()) :: Transcript.t()
-  defp deserialize_transcript(data, timestamp) do
+  @spec deserialize_transcript(map(), String.t(), function()) :: Transcript.t()
+  defp deserialize_transcript(data, timestamp, restore \\ &Transcript.restore/7) do
     messages = Enum.map(data["messages"] || [], &deserialize_message/1)
     message_ids = data["message_ids"]
     branches = Enum.map(data["branches"] || [], &deserialize_branch/1)
 
-    Transcript.new([], parse_datetime(timestamp), make_ref())
-    |> Transcript.restore(
+    changed_at = parse_datetime(timestamp)
+
+    restore.(
+      Transcript.new([], changed_at, make_ref()),
       messages,
       message_ids,
       branches,
       deserialize_turn_usage(data["usage"] || %{}),
       deserialize_pinned_ids(data["pinned_ids"]),
-      parse_datetime(timestamp)
+      changed_at
     )
   end
 
   @spec deserialize_session(map(), String.t(), Transcript.t()) ::
           deserialized_transcript_session()
   defp deserialize_session(data, timestamp, transcript) do
-    messages = Transcript.messages(transcript)
+    {messages, message_ids} = Transcript.messages_and_ids(transcript)
     custom_title = stored_custom_title(data)
 
-    %{
+    session = %{
       id: string_or_default(data["id"], "unknown"),
       timestamp: timestamp,
       last_message_at: string_or_default(data["last_message_at"], timestamp),
@@ -2388,11 +2391,16 @@ defmodule MingaAgent.SessionStore do
       model_name: string_or_default(data["model_name"], "unknown"),
       provider_name: string_or_default(data["provider_name"], "unknown"),
       messages: messages,
-      message_ids: Enum.map(Transcript.messages_with_ids(transcript), &elem(&1, 0)),
+      message_ids: message_ids,
       pinned_ids: Transcript.pinned_ids(transcript),
       usage: Transcript.usage(transcript),
       branches: Transcript.branches(transcript)
     }
+
+    case Map.fetch(data, "memory") do
+      {:ok, memory} when is_binary(memory) or is_nil(memory) -> Map.put(session, :memory, memory)
+      _missing_or_invalid_memory -> session
+    end
   end
 
   @spec string_or_default(term(), String.t()) :: String.t()

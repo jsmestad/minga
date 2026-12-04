@@ -4139,8 +4139,12 @@ defmodule MingaAgent.Session do
   @spec copy_legacy_session(state(), String.t()) ::
           {:ok, SessionStore.session_data()} | {:error, term()}
   defp copy_legacy_session(state, source_id) do
-    with {:ok, legacy_data} <- SessionStore.load_legacy(source_id, state.session_store_dir) do
-      imported = prepare_legacy_import(legacy_data, legacy_import_id(source_id))
+    notice =
+      "Imported legacy display history. Continuation is reconstructed and may omit provider signatures, tool groups, or attachments; the original record was preserved."
+
+    with {:ok, legacy_data} <-
+           SessionStore.load_legacy(source_id, state.session_store_dir, notice) do
+      imported = %{legacy_data | id: legacy_import_id(source_id)}
 
       case SessionStore.save(imported, state.session_store_dir, artifact_store_opts(state)) do
         :ok -> {:ok, imported}
@@ -12230,21 +12234,6 @@ defmodule MingaAgent.Session do
   defp legacy_import_id(source_id) do
     suffix = Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
     "#{source_id}-portable-#{suffix}"
-  end
-
-  @spec prepare_legacy_import(SessionStore.session_data(), String.t()) ::
-          SessionStore.session_data()
-  defp prepare_legacy_import(data, imported_id) do
-    imported_notice =
-      "Imported legacy display history. Continuation is reconstructed and may omit provider signatures, tool groups, or attachments; the original record was preserved."
-
-    message_ids = Map.fetch!(data, :message_ids)
-    next_message_id = Enum.reduce(message_ids, 0, &max/2) + 1
-
-    data
-    |> Map.put(:id, imported_id)
-    |> Map.put(:messages, Enum.concat(data.messages, [{:system, imported_notice, :info}]))
-    |> Map.put(:message_ids, Enum.concat(message_ids, [next_message_id]))
   end
 
   defp generate_session_id do
