@@ -8,6 +8,7 @@ defmodule MingaEditor.Renderer.ReceiptProjection do
   """
 
   alias MingaEditor.Renderer.RenderReceipt
+  alias MingaEditor.Renderer.WindowObservation
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Identity
   alias MingaEditor.Shell.Runtime
@@ -25,12 +26,14 @@ defmodule MingaEditor.Renderer.ReceiptProjection do
           Runtime.t(),
           Render.t(),
           RenderReceipt.t(),
-          RenderCorrelation.t()
+          RenderCorrelation.t(),
+          WindowObservation.revision_reads()
         ) :: result()
-  def project(workspace, runtime, render, %RenderReceipt{} = receipt, correlation) do
+  def project(workspace, runtime, render, %RenderReceipt{} = receipt, correlation, revisions) do
     workspace =
       Enum.reduce(receipt.window_observations, workspace, fn {id, observation}, acc ->
-        SessionState.observe_window(acc, id, observation)
+        revision = Map.get(revisions, observation.buffer, :unavailable)
+        SessionState.observe_window(acc, id, observation, revision)
       end)
 
     runtime = accept_click_regions(runtime, receipt)

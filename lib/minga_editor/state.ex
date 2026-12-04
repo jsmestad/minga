@@ -12,6 +12,7 @@ defmodule MingaEditor.State do
   alias MingaEditor.FeatureState
   alias MingaEditor.Renderer.ReceiptProjection
   alias MingaEditor.Renderer.RenderReceipt
+  alias MingaEditor.Renderer.WindowObservation
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Entry
   alias MingaEditor.Shell.Identity, as: ShellIdentity
@@ -373,8 +374,17 @@ defmodule MingaEditor.State do
   end
 
   @doc "Atomically integrates a synchronous focused renderer receipt."
-  @spec integrate_synchronous_renderer_receipt(t(), RenderReceipt.t()) :: t()
-  def integrate_synchronous_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt) do
+  @spec integrate_synchronous_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          WindowObservation.revision_reads()
+        ) ::
+          t()
+  def integrate_synchronous_renderer_receipt(
+        %__MODULE__{} = state,
+        %RenderReceipt{} = receipt,
+        revisions
+      ) do
     correlation =
       RenderCorrelation.accept_synchronous_receipt(
         state.render.render_correlation,
@@ -382,12 +392,13 @@ defmodule MingaEditor.State do
         receipt.frame_seq
       )
 
-    commit_renderer_receipt(state, receipt, correlation)
+    commit_renderer_receipt(state, receipt, correlation, revisions)
   end
 
   @doc "Atomically integrates a fresh asynchronous receipt or returns its stale reason."
-  @spec integrate_renderer_receipt(t(), RenderReceipt.t()) :: {t(), render_receipt_result()}
-  def integrate_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt) do
+  @spec integrate_renderer_receipt(t(), RenderReceipt.t(), WindowObservation.revision_reads()) ::
+          {t(), render_receipt_result()}
+  def integrate_renderer_receipt(%__MODULE__{} = state, %RenderReceipt{} = receipt, revisions) do
     case RenderCorrelation.classify_receipt(
            state.render.render_correlation,
            receipt.intent_revision,
@@ -397,7 +408,11 @@ defmodule MingaEditor.State do
         {state, {:stale, reason}}
 
       {:fresh, revision} ->
-        integrate_fresh_renderer_receipt(state, RenderReceipt.correlate(receipt, revision))
+        integrate_fresh_renderer_receipt(
+          state,
+          RenderReceipt.correlate(receipt, revision),
+          revisions
+        )
     end
   end
 
@@ -802,9 +817,13 @@ defmodule MingaEditor.State do
        ),
        do: {kind, operation_id}
 
-  @spec integrate_fresh_renderer_receipt(t(), RenderReceipt.t()) ::
+  @spec integrate_fresh_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          WindowObservation.revision_reads()
+        ) ::
           {t(), render_receipt_result()}
-  defp integrate_fresh_renderer_receipt(state, receipt) do
+  defp integrate_fresh_renderer_receipt(state, receipt, revisions) do
     if renderer_receipt_shell_current?(state, receipt) do
       correlation =
         RenderCorrelation.accept_receipt(
@@ -813,21 +832,27 @@ defmodule MingaEditor.State do
           receipt.frame_seq
         )
 
-      {commit_renderer_receipt(state, receipt, correlation), :applied}
+      {commit_renderer_receipt(state, receipt, correlation, revisions), :applied}
     else
       {state, {:stale, :shell_identity}}
     end
   end
 
-  @spec commit_renderer_receipt(t(), RenderReceipt.t(), RenderCorrelation.t()) :: t()
-  defp commit_renderer_receipt(state, receipt, correlation) do
+  @spec commit_renderer_receipt(
+          t(),
+          RenderReceipt.t(),
+          RenderCorrelation.t(),
+          WindowObservation.revision_reads()
+        ) :: t()
+  defp commit_renderer_receipt(state, receipt, correlation, revisions) do
     {workspace, runtime, render} =
       ReceiptProjection.project(
         state.workspace,
         state.shell_runtime,
         state.render,
         receipt,
-        correlation
+        correlation,
+        revisions
       )
 
     %{state | workspace: workspace, shell_runtime: runtime, render: render}

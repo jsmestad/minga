@@ -236,9 +236,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   defp handle_buffer_changed(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
     state = GuiSearchWorkflow.buffer_changed(state, event)
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
-    state =
-      MingaEditor.Session.State.observe_buffer_change(state.workspace, buffer, event.sequence)
-      |> then(&%{state | workspace: &1})
+
     {state, folds_moved?} = move_folds(state, event)
     {state, fold_ranges_moved?} = move_line_highlights(state, event)
 

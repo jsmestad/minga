@@ -408,6 +408,11 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   defp scroll_window(state, window, win_layout, is_active) do
     {_row_off, _col_off, content_width, content_height} = win_layout.content
 
+    # Qualify viewport resolution before reading the live cursor or refetching
+    # lines by content version (which can return to the same value after undo).
+    {expected_version, changed_snapshot, base_snapshot} = render_observation!(window)
+    window = Window.sync_line_identity(window, base_snapshot)
+
     # Cursor: active window reads live from buffer; inactive uses stored
     {cursor_line, cursor_byte_col} = window_cursor(window, is_active)
 
@@ -439,9 +444,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     follow_cursor =
       not is_active or Window.scroll_follow_cursor?(window, {cursor_line, cursor_byte_col}, now)
 
-    {expected_version, changed_snapshot, base_snapshot} = render_observation!(window)
-
-    window = Window.sync_line_identity(window, base_snapshot)
     line_count = base_snapshot.line_count
     total_visible_lines = FoldMap.visible_line_count(fold_map, line_count)
 

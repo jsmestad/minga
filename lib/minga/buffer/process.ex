@@ -1458,6 +1458,7 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:bounded_append, text, max_lines, max_bytes})
   end
 
+  alias Minga.Buffer.RenderRevision
   alias Minga.Buffer.RenderSnapshot
   alias Minga.Buffer.RendererConsume
   alias Minga.Buffer.SyncSnapshot
@@ -1972,6 +1973,7 @@ defmodule Minga.Buffer.Process do
         state = %BufState{
           document: document,
           undo_history: UndoHistory.new(document, history_options(opts)),
+          render_revision: RenderRevision.new(),
           file_path: path,
           filetype: filetype,
           options_server: options_server,
@@ -2035,15 +2037,16 @@ defmodule Minga.Buffer.Process do
 
           document = Document.new(text)
 
-          new_state = %{
-            BufState.open_saved_content(state, file_path, {mtime, size}, text)
-            | document: document,
-              filetype: filetype,
-              options: reseed_options(state, filetype),
-              decorations: Decorations.new(),
-              undo_history: UndoHistory.reset(state.undo_history, document),
-              change_log: ChangeLog.clear(state.change_log)
-          }
+          new_state =
+            %{
+              BufState.open_saved_content(state, file_path, {mtime, size}, text)
+              | document: document,
+                filetype: filetype,
+                options: reseed_options(state, filetype),
+                decorations: Decorations.new(),
+                undo_history: UndoHistory.reset(state.undo_history, document)
+            }
+            |> publish_change_log(ChangeLog.clear(state.change_log))
 
           new_state =
             new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
@@ -6411,7 +6414,7 @@ defmodule Minga.Buffer.Process do
           edit_wall_time(undo_source)
         )
       )
-      |> Map.put(:change_log, ChangeLog.record_changes(state.change_log, deltas))
+      |> publish_change_log(ChangeLog.record_changes(state.change_log, deltas))
 
     deltas
     |> Enum.with_index(first_sequence)
@@ -7046,13 +7049,14 @@ defmodule Minga.Buffer.Process do
   defp record_described(state, deltas, source) do
     first_sequence = ChangeLog.sequence(state.change_log) + 1
 
-    state = %{
-      state
-      | change_log: ChangeLog.record_changes(state.change_log, deltas),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.new(state.document)
-    }
+    state =
+      %{
+        state
+        | review_damage: nil,
+          review_position_index: nil,
+          conflict_index: ConflictIndex.new(state.document)
+      }
+      |> publish_change_log(ChangeLog.record_changes(state.change_log, deltas))
 
     deltas
     |> Enum.with_index(first_sequence)
@@ -8233,9 +8237,15 @@ defmodule Minga.Buffer.Process do
   defp record_review_edit(state, _previous, _deltas, _source),
     do: %{state | review_damage: nil, review_position_index: nil}
 
+  @spec publish_change_log(state(), ChangeLog.t()) :: state()
+  defp publish_change_log(state, change_log) do
+    :ok = RenderRevision.publish(state.render_revision, ChangeLog.sequence(change_log))
+    %{state | change_log: change_log}
+  end
+
   @spec record_edit(state(), EditDelta.t(), EditSource.t()) :: state()
   defp record_edit(state, delta, source) do
-    state = %{state | change_log: ChangeLog.record_change(state.change_log, delta)}
+    state = publish_change_log(state, ChangeLog.record_change(state.change_log, delta))
     track_edit(state, delta, source, ChangeLog.sequence(state.change_log))
   end
 
@@ -8276,13 +8286,14 @@ defmodule Minga.Buffer.Process do
   # review decision), and for any other change too large to describe.
   @spec clear_edits(state(), EditSource.t()) :: state()
   defp clear_edits(state, source) do
-    state = %{
-      state
-      | change_log: ChangeLog.clear(state.change_log),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.new(state.document)
-    }
+    state =
+      %{
+        state
+        | review_damage: nil,
+          review_position_index: nil,
+          conflict_index: ConflictIndex.new(state.document)
+      }
+      |> publish_change_log(ChangeLog.clear(state.change_log))
 
     defer_buffer_changed(state, nil, source)
     state
@@ -8389,6 +8400,7 @@ defmodule Minga.Buffer.Process do
       options: resolved_buffer_local_options(state),
       decorations: state.decorations,
       change_sequence: ChangeLog.sequence(state.change_log),
+      revision_handle: state.render_revision,
       ends_with_newline: Document.ends_with_newline?(document)
     }
   end

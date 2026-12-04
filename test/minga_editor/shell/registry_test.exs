@@ -1214,7 +1214,7 @@ defmodule MingaEditor.Shell.RegistryTest do
     }
 
     available = Workflow.ensure_available(state)
-    {result, _receipt_result} = EditorState.integrate_renderer_receipt(available, writeback)
+    {result, _receipt_result} = EditorState.integrate_renderer_receipt(available, writeback, %{})
 
     assert result.render.layout == nil
     assert result.render.focus_tree == nil

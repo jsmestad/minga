@@ -1603,7 +1603,11 @@ defmodule MingaEditor.Renderer.ServerTest do
                      @async_render_timeout
 
       assert {integrated_launchpad, :applied} =
-               MingaEditor.State.integrate_renderer_receipt(rendered_launchpad, receipt)
+               MingaEditor.State.integrate_renderer_receipt(
+                 rendered_launchpad,
+                 receipt,
+                 RenderReceipt.read_buffer_revisions(receipt)
+               )
 
       normal = %{state | render: integrated_launchpad.render}
       rendered_normal = MingaEditor.Renderer.render_or_async(normal)
@@ -1619,7 +1623,11 @@ defmodule MingaEditor.Renderer.ServerTest do
                      @async_render_timeout
 
       assert {_integrated_normal, :applied} =
-               MingaEditor.State.integrate_renderer_receipt(rendered_normal, normal_receipt)
+               MingaEditor.State.integrate_renderer_receipt(
+                 rendered_normal,
+                 normal_receipt,
+                 RenderReceipt.read_buffer_revisions(normal_receipt)
+               )
     end
 
     test "direct non-headless render keeps delta-base advancement behind frontend acknowledgement" do
@@ -1652,7 +1660,11 @@ defmodule MingaEditor.Renderer.ServerTest do
                      @async_render_timeout
 
       assert {integrated, :applied} =
-               MingaEditor.State.integrate_renderer_receipt(result, direct_receipt)
+               MingaEditor.State.integrate_renderer_receipt(
+                 result,
+                 direct_receipt,
+                 RenderReceipt.read_buffer_revisions(direct_receipt)
+               )
 
       next = MingaEditor.Renderer.render_or_async(integrated)
       assert_receive {:ack_pipeline, next_seq, 1, ^direct_seq, false}, @async_render_timeout
@@ -1663,7 +1675,11 @@ defmodule MingaEditor.Renderer.ServerTest do
                      @async_render_timeout
 
       assert {_integrated, :applied} =
-               MingaEditor.State.integrate_renderer_receipt(next, next_receipt)
+               MingaEditor.State.integrate_renderer_receipt(
+                 next,
+                 next_receipt,
+                 RenderReceipt.read_buffer_revisions(next_receipt)
+               )
 
       assert next.render.render_correlation.latest_intent_revision == 2
     end

@@ -24,6 +24,20 @@ defmodule MingaEditor.State.RenderCorrelationLaws do
     )
   end
 
+  laws "a viewport observation requires the exact document sequence" do
+    law(
+      observation_at_current_sequence_is_fresh(),
+      expects: SessionState.observation_sequence_classification(3, 3) === :fresh,
+      proof: ~LEAN"rfl"
+    )
+
+    law(
+      observation_ahead_of_current_sequence_is_stale(),
+      expects: SessionState.observation_sequence_classification(3, 4) === :stale,
+      proof: ~LEAN"rfl"
+    )
+  end
+
   @spec receipt_classification() ::
           {:fresh, non_neg_integer()} | {:stale, RenderCorrelation.freshness_reason()}
   def receipt_classification do

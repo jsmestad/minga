@@ -54,7 +54,8 @@
 (*                 |   (a new row count is a new layout generation),       *)
 (*                 |   window_encoder ScrollPresentation section           *)
 (* Coalesce        | the renderer rendering only the newest snapshot       *)
-(* Observe         | State.integrate_fresh_renderer_receipt ->             *)
+(* Observe         | RenderHandler.handle_render_done reads buffer revision *)
+(*                 |   State.integrate_fresh_renderer_receipt ->           *)
 (*                 |   RenderCorrelation.classify_receipt ->               *)
 (*                 |   Session.State.observe_window -> Window.observe_render*)
 (* Receive, Swift  | CommandDispatcher.shouldResetScrollPresentation,      *)
@@ -170,7 +171,7 @@ CONSTANTS
     GuardEditEchoNone, GuardSettleIgnoresEcho, GuardFrontendNoRebase, GuardBeamNoRebase
 
 NONE == -1
-NoObs == [top |-> NONE, fresh |-> FALSE]
+NoObs == [top |-> NONE, fresh |-> FALSE, ver |-> NONE]
 Deltas == {d \in -MaxDelta..MaxDelta : d # 0}
 FEs == {"swift", "go"}
 
@@ -542,11 +543,11 @@ BeamEdit ==
                    lastAnchor, lastAuth, seq, lgen, lastRows, inbox,
                    feVars, ug, wheelLog, checkVars>>
 
-\* A render receipt writes the resolved viewport back unless a newer render
-\* intent was submitted after it.
+\* A render receipt writes the resolved viewport back only at the current
+\* document sequence, and only if no newer render intent superseded it.
 Observe ==
     /\ obs # NoObs
-    /\ top' = IF obs.fresh THEN obs.top ELSE top
+    /\ top' = IF obs.fresh /\ obs.ver = Len(edits) THEN obs.top ELSE top
     /\ obs' = NoObs
     /\ UNCHANGED <<gj, edits, buf, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget,
                    snaps, lastAnchor, lastAuth, seq, lgen, lastRows,
@@ -569,7 +570,7 @@ Render ==
           /\ lgen' = lgen2 /\ lastRows' = s.rows
           /\ fq' = Append(fq, frame)
           \* Only the newest receipt can be fresh, so older ones need no queue.
-          /\ obs' = [top |-> t, fresh |-> Len(snaps) = 1]
+          /\ obs' = [top |-> t, fresh |-> Len(snaps) = 1, ver |-> s.ver]
           /\ snaps' = Tail(snaps)
     /\ UNCHANGED <<beamVars, inbox, com, shown, swiftVars, gOff, ackVars, userVars, checkVars>>
 

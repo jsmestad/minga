@@ -60,8 +60,7 @@ defmodule MingaEditor.Window do
       viewport_left: 0,
       cursor_line: 0,
       cursor_col: 0,
-      buffer_version: 0,
-      buffer_sequence: 0
+      buffer_version: 0
     },
     scroll_velocity: %ScrollVelocity{},
     scroll_detach_cursor: nil,
@@ -238,9 +237,9 @@ defmodule MingaEditor.Window do
     %{window | viewport: viewport}
   end
 
-  @doc "Commits bounded viewport/cursor input metadata from a synchronous render."
-  @spec observe_render(t(), Viewport.t(), non_neg_integer(), non_neg_integer()) :: t()
-  def observe_render(%__MODULE__{} = window, %Viewport{} = viewport, buffer_version, buffer_sequence) do
+  @doc "Commits bounded viewport/cursor input metadata from an accepted render."
+  @spec observe_render(t(), Viewport.t(), non_neg_integer()) :: t()
+  def observe_render(%__MODULE__{} = window, %Viewport{} = viewport, buffer_version) do
     {cursor_line, cursor_col} = window.cursor
 
     %{
@@ -252,21 +251,9 @@ defmodule MingaEditor.Window do
             viewport.left,
             cursor_line,
             cursor_col,
-            buffer_version,
-            buffer_sequence
+            buffer_version
           )
     }
-  end
-
-  @doc "Commits bounded viewport/cursor metadata without a renderer sequence."
-  @spec observe_render(t(), Viewport.t(), non_neg_integer()) :: t()
-  def observe_render(window, viewport, buffer_version),
-    do: observe_render(window, viewport, buffer_version, 0)
-  @doc "Advances the authoritative buffer sequence after an observed buffer change."
-  @spec observe_buffer_change(t(), non_neg_integer()) :: t()
-  def observe_buffer_change(%__MODULE__{} = window, sequence) when sequence >= 0 do
-    cache = window.render_cache
-    %{window | render_cache: %{cache | buffer_sequence: max(cache.buffer_sequence, sequence)}}
   end
 
   @doc """

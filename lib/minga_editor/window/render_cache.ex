@@ -13,16 +13,14 @@ defmodule MingaEditor.Window.RenderCache do
     :viewport_left,
     :cursor_line,
     :cursor_col,
-    :buffer_version,
-    :buffer_sequence
+    :buffer_version
   ]
   defstruct [
     :viewport_top,
     :viewport_left,
     :cursor_line,
     :cursor_col,
-    :buffer_version,
-    :buffer_sequence
+    :buffer_version
   ]
 
   @type t :: %__MODULE__{
@@ -30,8 +28,7 @@ defmodule MingaEditor.Window.RenderCache do
           viewport_left: non_neg_integer(),
           cursor_line: non_neg_integer(),
           cursor_col: non_neg_integer(),
-          buffer_version: non_neg_integer(),
-          buffer_sequence: non_neg_integer()
+          buffer_version: non_neg_integer()
         }
 
   @doc "Captures bounded editor input metadata for a render intent."
@@ -40,17 +37,15 @@ defmodule MingaEditor.Window.RenderCache do
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
-          non_neg_integer(),
           non_neg_integer()
         ) :: t()
-  def new(viewport_top, viewport_left, cursor_line, cursor_col, buffer_version, buffer_sequence \\ 0) do
+  def new(viewport_top, viewport_left, cursor_line, cursor_col, buffer_version) do
     %__MODULE__{
       viewport_top: viewport_top,
       viewport_left: viewport_left,
       cursor_line: cursor_line,
       cursor_col: cursor_col,
-      buffer_version: buffer_version,
-      buffer_sequence: buffer_sequence
+      buffer_version: buffer_version
     }
   end
 end
