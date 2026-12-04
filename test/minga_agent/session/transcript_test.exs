@@ -256,9 +256,44 @@ defmodule MingaAgent.Session.TranscriptTest do
     assert Transcript.append(transcript, {:assistant, "four"}) |> entry_ids() == [8, 9, 10, 11]
   end
 
+  test "restore keeps positional snapshot IDs without rewinding appends when no IDs are supplied" do
+    messages = [{:user, "one"}, {:assistant, "two"}]
+    archive = messages ++ [{:user, "three"}, {:assistant, "four"}]
+
+    for {message_ids, earlier_count} <- [{[], 2}, {nil, 6}, {:unavailable, 7}] do
+      earlier =
+        Transcript.new(List.duplicate({:user, "previous"}, earlier_count), @now, make_ref())
+
+      pins = MapSet.new([2, 4])
+
+      restored =
+        Transcript.restore(
+          earlier,
+          messages,
+          message_ids,
+          [{"snapshot", archive, [], @later}],
+          TurnUsage.new(),
+          pins,
+          @later
+        )
+
+      assert Transcript.messages_with_ids(restored) == Enum.with_index(messages, &{&2 + 1, &1})
+
+      assert {:reset, :reset_generation} =
+               Transcript.history_before(restored, Transcript.cursor(earlier), 1, 10)
+
+      assert {:ok, selected} = Transcript.switch_branch(restored, 1)
+      assert Transcript.messages_with_ids(selected) == Enum.with_index(archive, &{&2 + 1, &1})
+      assert Transcript.pinned_ids(selected) == pins
+
+      appended = Transcript.append(selected, {:user, "new"})
+      assert List.last(entry_ids(appended)) == max(earlier_count, 4) + 1
+    end
+  end
+
   test "restore infers structural identities for legacy active messages" do
     transcript =
-      Transcript.restore(
+      Transcript.restore_legacy(
         Transcript.new([], @now, make_ref()),
         [{:user, "one"}, {:assistant, "two"}],
         nil,
@@ -268,8 +303,10 @@ defmodule MingaAgent.Session.TranscriptTest do
         @now
       )
 
-    assert entry_ids(transcript) == [1, 2]
-    assert Transcript.pinned_ids(transcript) == MapSet.new([2])
+    assert [{_first, {:user, "one"}}, {answer_id, {:assistant, "two"}}] =
+             Transcript.messages_with_ids(transcript)
+
+    assert Transcript.pinned_ids(transcript) == MapSet.new([answer_id])
   end
 
   test "restore keeps branch identities in the allocation high-water mark" do
@@ -336,11 +373,11 @@ defmodule MingaAgent.Session.TranscriptTest do
     end
   end
 
-  test "legacy branch IDs restart at one without rewinding the active allocator" do
+  test "legacy branches preserve the shared prefix without rewinding the active allocator" do
     messages = [{:user, "one"}, {:assistant, "two"}]
 
     transcript =
-      Transcript.restore(
+      Transcript.restore_legacy(
         Transcript.new(List.duplicate({:user, "older"}, 19), @now, make_ref()),
         messages,
         nil,
@@ -350,11 +387,92 @@ defmodule MingaAgent.Session.TranscriptTest do
         @now
       )
 
-    assert entry_ids(transcript) == [1, 2]
+    assert [shared_user, shared_answer] = entry_ids(transcript)
     assert [legacy, empty] = Transcript.branches(transcript)
-    assert Branch.entry_ids(legacy) == [1, 2]
+    assert Branch.entry_ids(legacy) == [shared_user, shared_answer]
     assert Branch.entry_ids(empty) == []
-    assert transcript |> Transcript.append({:assistant, "new"}) |> entry_ids() == [1, 2, 20]
+
+    assert [^shared_user, ^shared_answer, appended] =
+             transcript |> Transcript.append({:assistant, "new"}) |> entry_ids()
+
+    assert shared_user > 19
+    assert appended > shared_answer
+  end
+
+  test "legacy repair separates reused IDs and keeps only unambiguous historical pins" do
+    shared = {:user, "shared"}
+    repeated = {:user, "same text after divergence"}
+    active = [shared, {:assistant, "active"}, repeated]
+    fork = [shared, {:assistant, "archived"}, repeated]
+
+    transcript =
+      Transcript.restore_legacy(
+        Transcript.new([], @now, make_ref()),
+        active,
+        [7, 8, 9],
+        [{"explicit", fork, [7, 8, 9], @later}, {"id-less", fork, [], @later}],
+        TurnUsage.new(),
+        MapSet.new([7, 8, 9, 4]),
+        @later
+      )
+
+    assert [shared_id, active_reply, active_repeated] = entry_ids(transcript)
+    assert [explicit, id_less] = Transcript.branches(transcript)
+    assert [^shared_id, reply_id, repeated_id] = Branch.entry_ids(explicit)
+
+    assert MapSet.size(
+             MapSet.new([shared_id, active_reply, active_repeated, reply_id, repeated_id])
+           ) ==
+             5
+
+    assert Branch.entry_ids(id_less) == [shared_id, reply_id, repeated_id]
+    assert Transcript.pinned_ids(transcript) == MapSet.new([shared_id])
+  end
+
+  test "an ID-less branch cannot select between different explicit IDs for the same prefix" do
+    same = [{:user, "same text"}]
+
+    transcript =
+      Transcript.restore_legacy(
+        Transcript.new([], @now, make_ref()),
+        same,
+        [7],
+        [{"unknown", same, [], @later}, {"identified", same, [20], @later}],
+        TurnUsage.new(),
+        MapSet.new([7, 20]),
+        @later
+      )
+
+    assert [active_id] = entry_ids(transcript)
+    assert [unknown, identified] = Transcript.branches(transcript)
+    assert [inferred_id] = Branch.entry_ids(unknown)
+    assert [identified_id] = Branch.entry_ids(identified)
+    assert MapSet.size(MapSet.new([active_id, inferred_id, identified_id])) == 3
+    assert Transcript.pinned_ids(transcript) == MapSet.new([active_id, identified_id])
+  end
+
+  test "native restore preserves explicit identity when a shared message's presentation differs" do
+    expanded = {:thinking, "reason", false}
+    collapsed = {:thinking, "reason", true}
+    transcript = Transcript.new([expanded], @now, make_ref())
+    assert {:ok, fork, snapshot} = Transcript.branch_at(transcript, 0, @later)
+    fork = Transcript.toggle_message_collapse(fork, 1)
+
+    restored =
+      Transcript.restore(
+        Transcript.new([], @now, make_ref()),
+        Transcript.messages(fork),
+        [1],
+        [snapshot],
+        TurnUsage.new(),
+        MapSet.new([1]),
+        @later
+      )
+
+    assert Transcript.messages_with_ids(restored) == [{1, collapsed}]
+    assert {:ok, switched} = Transcript.switch_branch(restored, 1)
+    assert Transcript.messages_with_ids(switched) == [{1, expanded}]
+    assert Transcript.pinned_ids(switched) == MapSet.new([1])
   end
 
   test "reset starts a fresh logical transcript" do

@@ -1416,14 +1416,15 @@ defmodule MingaAgent.SessionStoreTest do
       source = File.read!(Path.join(sessions_dir, "legacy-branch.json"))
       assert {:error, :legacy_import_required} = SessionStore.load("legacy-branch", dir)
 
-      assert {:ok, %{branches: [branch], message_ids: [1, 2], pinned_ids: pinned_ids}} =
+      assert {:ok,
+              %{branches: [branch], message_ids: [prompt_id, reply_id], pinned_ids: pinned_ids}} =
                SessionStore.load_legacy("legacy-branch", dir)
 
       assert File.read!(Path.join(sessions_dir, "legacy-branch.json")) == source
 
       assert Branch.messages(branch) == [{:user, "question"}, {:assistant, "answer"}]
-      assert Branch.entry_ids(branch) == [1, 2]
-      assert pinned_ids == MapSet.new([2])
+      assert Branch.entry_ids(branch) == [prompt_id, reply_id]
+      assert pinned_ids == MapSet.new([reply_id])
     end
 
     test "version-one records require explicit legacy import", %{tmp_dir: dir} do
@@ -1483,7 +1484,7 @@ defmodule MingaAgent.SessionStoreTest do
                SessionStore.list(dir)
     end
 
-    test "normalizes invalid persisted branch identity candidates without raising", %{
+    test "repairs invalid branch ID candidates without losing pins to known messages", %{
       tmp_dir: dir
     } do
       sessions_dir = SessionStore.sessions_dir(dir)
@@ -1497,6 +1498,7 @@ defmodule MingaAgent.SessionStoreTest do
           "model_name" => "test-model",
           "messages" => [%{"type" => "user", "text" => "active"}],
           "message_ids" => [10],
+          "pinned_ids" => [2, 10],
           "branches" => [
             %{
               "name" => "invalid-identities",
@@ -1513,10 +1515,12 @@ defmodule MingaAgent.SessionStoreTest do
         })
       )
 
-      assert {:ok, %{branches: [branch]}} =
+      assert {:ok, %{branches: [branch], message_ids: [active_id], pinned_ids: pins}} =
                SessionStore.load_legacy("invalid-branch-ids", dir)
 
-      assert Branch.entry_ids(branch) == [11, 12, 2]
+      assert [first, second, pinned_id] = Branch.entry_ids(branch)
+      assert MapSet.size(MapSet.new([active_id, first, second, pinned_id])) == 4
+      assert pins == MapSet.new([active_id, pinned_id])
       assert Branch.messages(branch) == [{:user, "one"}, {:assistant, "two"}, {:user, "three"}]
     end
 
