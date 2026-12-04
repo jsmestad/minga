@@ -1093,7 +1093,8 @@ defmodule MingaEditor.Commands.Editing do
         state
 
       text ->
-        Enum.each(1..count, fn _ -> paste_content(buf, text, reg_type, direction) end)
+        repeated_text = if count == 1, do: text, else: String.duplicate(text, count)
+        paste_content(buf, repeated_text, reg_type, direction)
         state
     end
   end

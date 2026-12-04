@@ -3,7 +3,7 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
   Regression coverage for counted register puts through the real editor key path.
   """
 
-  use Minga.Test.EditorCase, async: false, rendering: :disabled
+  use Minga.Test.EditorCase, async: true, rendering: :disabled
 
   test "counted named paste after uses the selected register for every copy" do
     ctx = start_editor("ALPHA\nBETA\nTARGET\n")
@@ -11,6 +11,24 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     send_keys_sync(ctx, ~S["ayyjyyj"a2p])
 
     assert buffer_content(ctx) == "ALPHA\nBETA\nTARGET\nALPHA\nALPHA\n"
+  end
+
+  test "counted named paste repeats a multiline payload without interleaving copies" do
+    ctx = start_editor("A\nB\nTARGET\n")
+
+    send_keys_sync(ctx, ~S[gg"ayyj"Ayyj"a2p])
+
+    assert buffer_content(ctx) == "A\nB\nTARGET\nA\nB\nA\nB\n"
+  end
+
+  test "counted charwise p and P keep adjacent text together" do
+    p_ctx = start_editor("X\nabc\n")
+    send_keys_sync(p_ctx, ~S[gg0"ay$j0"a2p])
+    assert buffer_content(p_ctx) == "X\naXXbc\n"
+
+    before_ctx = start_editor("X\nabc\n")
+    send_keys_sync(before_ctx, ~S[gg0"ay$j0"a2P])
+    assert buffer_content(before_ctx) == "X\nXXabc\n"
   end
 
   test "counted named paste before uses the selected register for every copy" do
