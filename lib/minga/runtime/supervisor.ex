@@ -22,7 +22,7 @@ defmodule Minga.Runtime.Supervisor do
   @type start_opt ::
           {:name, GenServer.name()}
           | {:backend, MingaEditor.Frontend.Manager.backend()}
-          | {:task_mcp, MingaEditor.TaskMCP.launch() | nil}
+          | {:task_mcp, Minga.CLI.task_mcp_launch() | nil}
 
   @spec start_link([start_opt()]) :: Supervisor.on_start()
   def start_link(opts \\ []) do

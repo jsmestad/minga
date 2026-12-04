@@ -287,8 +287,7 @@ defmodule MingaEditor.Commands.AgentSession do
   defp task_launch_allowed?(_state, _id, _ui, _view), do: true
 
   @spec manage_task_view(keyword(), state(), String.t(), ProjectView.t() | nil) :: keyword()
-  defp manage_task_view(opts, state, id, %ProjectView{launch_folder: launch} = view)
-       when not is_nil(launch) do
+  defp manage_task_view(opts, state, id, %ProjectView{launch_folder: {_, _}} = view) do
     Keyword.put(opts, :managed_task_view, {view, self(), id, TaskWorkflow.live_token(state, id)})
   end
 

@@ -110,19 +110,24 @@ defmodule MingaEditor.Agent.SessionStart do
   @spec task_view_released(EditorState.t(), String.t(), reference()) :: EditorState.t()
   def task_view_released(state, id, slot) do
     if TaskWorkflow.live_token(state, id) == slot do
-      case Enum.find(state.agent_connection.session_starts, fn {_token, start} ->
-             start.workspace == id and start.phase == :retiring
-           end) do
-        {token, _start} ->
-          state
-          |> EditorState.finish_agent_session_start(token)
-          |> TaskWorkflow.retire_refused_start(id)
-
-        nil ->
-          TaskWorkflow.release_live(state, id, slot)
-      end
+      release_task_view(state, id, slot)
     else
       state
+    end
+  end
+
+  @spec release_task_view(EditorState.t(), String.t(), reference()) :: EditorState.t()
+  defp release_task_view(state, id, slot) do
+    case Enum.find(state.agent_connection.session_starts, fn {_token, start} ->
+           start.workspace == id and start.phase == :retiring
+         end) do
+      {token, _start} ->
+        state
+        |> EditorState.finish_agent_session_start(token)
+        |> TaskWorkflow.retire_refused_start(id)
+
+      nil ->
+        TaskWorkflow.release_live(state, id, slot)
     end
   end
 

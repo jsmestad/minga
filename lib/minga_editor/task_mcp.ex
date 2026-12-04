@@ -3,55 +3,22 @@ defmodule MingaEditor.TaskMCP do
 
   use GenServer
 
-  alias Minga.Project.Root
+  alias Minga.RuntimeEntry
   alias MingaAgent.WorkingFolder
   alias MingaEditor.GenerationSupervisor
-  alias MingaEditor.NativeIPC.RuntimeEntry
 
   @max_frame 131_072
   @timeout 2_000
 
-  @type launch :: %{
-          root: String.t(),
-          selection: WorkingFolder.launch_selection(),
-          runtime: String.t(),
-          uid: non_neg_integer()
-        }
   @type state :: %{listener: port(), descriptor: String.t(), socket: String.t()}
   @type identity :: %{checkout: String.t(), generation: String.t(), token: String.t()}
 
-  @doc "Takes consent and scope from the source launcher, not project configuration or a client."
-  @spec source_launch() :: launch() | nil
-  def source_launch do
-    if System.get_env("MINGA_TASK_MCP") == "1", do: opted_in_launch(System.get_env())
-  end
-
-  @spec opted_in_launch(map()) :: launch() | nil
-  defp opted_in_launch(env) do
-    with %{
-           "MINGA_TASK_MCP" => "1",
-           "MINGA_TASK_MCP_RUNTIME" => runtime,
-           "MINGA_TASK_MCP_UID" => uid
-         } <- env,
-         true <- Minga.CLI.source_profile_env?(env),
-         {uid, ""} when uid >= 0 <- Integer.parse(uid),
-         :ok <- RuntimeEntry.validate_private(runtime, :directory, uid, 0o700),
-         root when is_binary(root) <- Minga.CLI.startup_project_root(),
-         {:ok, root} <- Root.canonical_path(root),
-         {:project, ^root} = folder <- WorkingFolder.at(root),
-         selection = WorkingFolder.pin_launch(folder),
-         {:ok, ^folder} <- WorkingFolder.validate_launch(selection) do
-      %{root: root, selection: selection, runtime: runtime, uid: uid}
-    else
-      _not_opted_in_or_unavailable -> nil
-    end
-  end
-
-  @spec start_link({pid(), launch()}) :: GenServer.on_start()
+  @spec start_link({pid(), Minga.CLI.task_mcp_launch()}) :: GenServer.on_start()
   def start_link(args), do: GenServer.start_link(__MODULE__, args)
 
   @impl true
-  @spec init({pid(), launch()}) :: {:ok, nil, {:continue, {pid(), launch()}}}
+  @spec init({pid(), Minga.CLI.task_mcp_launch()}) ::
+          {:ok, nil, {:continue, {pid(), Minga.CLI.task_mcp_launch()}}}
   def init(args) do
     Process.flag(:trap_exit, true)
     {:ok, nil, {:continue, args}}
@@ -60,7 +27,8 @@ defmodule MingaEditor.TaskMCP do
   # After the child has acknowledged startup, the parent can answer which_children.
   # Resolve the PID once from this supervisor; never resolve a registered/latest Editor.
   @impl true
-  @spec handle_continue({pid(), launch()}, nil) :: {:noreply, state()} | {:stop, :normal, nil}
+  @spec handle_continue({pid(), Minga.CLI.task_mcp_launch()}, nil) ::
+          {:noreply, state()} | {:stop, :normal, nil}
   def handle_continue({generation, launch}, nil) do
     with {:ok, editor} <- GenerationSupervisor.editor_owner(generation),
          {:ok, state, identity} <- open(launch) do
@@ -76,7 +44,7 @@ defmodule MingaEditor.TaskMCP do
   end
 
   @doc false
-  @spec child_spec({pid(), launch()}) :: Supervisor.child_spec()
+  @spec child_spec({pid(), Minga.CLI.task_mcp_launch()}) :: Supervisor.child_spec()
   def child_spec(args),
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, [args]}, restart: :transient}
 
@@ -96,7 +64,7 @@ defmodule MingaEditor.TaskMCP do
     :ok
   end
 
-  @spec open(launch()) :: {:ok, state(), identity()} | {:error, term()}
+  @spec open(Minga.CLI.task_mcp_launch()) :: {:ok, state(), identity()} | {:error, term()}
   defp open(launch) do
     generation = RuntimeEntry.random_secret(16)
     socket = Path.join(launch.runtime, generation <> ".sock")

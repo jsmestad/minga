@@ -34,6 +34,7 @@ defmodule MingaAgent.Tool.Output do
           | :capture_failed
   @type capture_status :: :complete | {:incomplete, incomplete_reason()}
   @type presentation_status :: :complete | {:truncated, pos_integer() | :unknown}
+  @type job_verdict :: {:completed | :failed | :timeout | :cancelled | :crashed, integer() | nil}
   @type t :: %__MODULE__{
           view: String.t(),
           capture: capture_status(),
@@ -41,7 +42,7 @@ defmodule MingaAgent.Tool.Output do
           presentation: presentation_status(),
           reference: Reference.t() | nil,
           revision: Revision.t() | nil,
-          job_verdict: MingaAgent.Tools.JobOwner.verdict() | nil,
+          job_verdict: job_verdict() | nil,
           attachments: [Attachment.t()]
         }
 
@@ -97,7 +98,7 @@ defmodule MingaAgent.Tool.Output do
   def result(%__MODULE__{capture: {:incomplete, _}} = output), do: {:error, output}
 
   @doc "Attaches the JobOwner's observed verdict without changing capture or presentation."
-  @spec with_job_verdict(t(), MingaAgent.Tools.JobOwner.verdict()) :: t()
+  @spec with_job_verdict(t(), job_verdict()) :: t()
   def with_job_verdict(%__MODULE__{} = output, verdict), do: %{output | job_verdict: verdict}
 
   @doc "Returns each durable reference reachable from this output, including retained image bytes."

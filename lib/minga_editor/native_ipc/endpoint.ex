@@ -1,8 +1,8 @@
 defmodule MingaEditor.NativeIPC.Endpoint do
   @moduledoc false
 
+  alias Minga.RuntimeEntry
   alias MingaEditor.NativeIPC.Identity
-  alias MingaEditor.NativeIPC.RuntimeEntry
 
   @max_frame 65_536
   @listen_backlog 64
@@ -67,14 +67,12 @@ defmodule MingaEditor.NativeIPC.Endpoint do
   defp publish_descriptor(path, identity, euid) do
     temp = path <> ".tmp-#{RuntimeEntry.random_secret(8)}"
 
-    with :ok <-
-           RuntimeEntry.stage_descriptor(
-             temp,
-             Identity.descriptor(identity, @descriptor_version),
-             euid
-           ) do
-      publish_current_descriptor(path, temp, identity, euid)
-    else
+    case RuntimeEntry.stage_descriptor(
+           temp,
+           Identity.descriptor(identity, @descriptor_version),
+           euid
+         ) do
+      :ok -> publish_current_descriptor(path, temp, identity, euid)
       {:error, _reason} = error -> remove_temp_descriptor(temp, error)
     end
   end

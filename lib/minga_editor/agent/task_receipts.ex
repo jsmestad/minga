@@ -20,11 +20,11 @@ defmodule MingaEditor.Agent.TaskReceipts do
   @type t :: %__MODULE__{
           records: %{handle() => receipt()},
           by_submission: %{String.t() => handle()},
-          settled: :queue.queue(handle()),
+          settled: :queue.queue(handle()) | nil,
           pending: non_neg_integer(),
           live: %{String.t() => reference()}
         }
-  defstruct records: %{}, by_submission: %{}, settled: {[], []}, pending: 0, live: %{}
+  defstruct records: %{}, by_submission: %{}, settled: nil, pending: 0, live: %{}
 
   @type reply :: %{
           required(:handle) => handle(),
@@ -41,9 +41,7 @@ defmodule MingaEditor.Agent.TaskReceipts do
 
       case Map.fetch(receipts.by_submission, id) do
         {:ok, handle} ->
-          if receipts.records[handle].digest == digest,
-            do: {:existing, handle},
-            else: {:error, :submission_conflict}
+          match_submission(receipts.records[handle], handle, digest)
 
         :error when receipts.pending >= @max_pending ->
           {:error, :pending_capacity}
@@ -73,6 +71,11 @@ defmodule MingaEditor.Agent.TaskReceipts do
       end
     end
   end
+
+  @spec match_submission(receipt(), handle(), binary()) ::
+          {:existing, handle()} | {:error, :submission_conflict}
+  defp match_submission(%{digest: digest}, handle, digest), do: {:existing, handle}
+  defp match_submission(_record, _handle, _digest), do: {:error, :submission_conflict}
 
   @spec reserve_live(t(), String.t()) :: {:ok, t()} | :already_reserved | {:error, :live_capacity}
   def reserve_live(%__MODULE__{live: live} = receipts, id) do
@@ -172,7 +175,7 @@ defmodule MingaEditor.Agent.TaskReceipts do
     if record.monitor, do: Process.demonitor(record.monitor, [:flush])
     record = %{record | session: nil, monitor: nil, request: nil, terminal: result}
     receipts = put(receipts, handle, record)
-    settled = :queue.in(handle, receipts.settled)
+    settled = :queue.in(handle, receipts.settled || :queue.new())
     receipts = %{receipts | settled: settled, pending: receipts.pending - 1}
 
     if :queue.len(settled) > @max_settled do

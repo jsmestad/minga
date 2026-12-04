@@ -86,8 +86,9 @@ defmodule MingaEditor.Agent.TaskWorkflow do
          root when is_binary(root) <- state.workspace.file_tree.project_root,
          {:ok, ^checkout} <- Minga.Project.Root.canonical_path(root) do
       case Conversations.fetch(state, Conversations.focused_id(state)) do
-        {:ok, %Conversation{remote_session: remote}} when not is_nil(remote) -> false
-        _local -> true
+        {:ok, %Conversation{remote_session: nil}} -> true
+        {:ok, %Conversation{}} -> false
+        :error -> true
       end
     else
       _unavailable -> false
@@ -99,21 +100,10 @@ defmodule MingaEditor.Agent.TaskWorkflow do
           {{:ok, TaskReceipts.reply()} | {:error, atom()}, EditorState.t()}
   def submit(state, launch, goal, submission_id, deadline) do
     with :ok <- before_deadline(deadline),
-         true <- in_launch_scope?(state, launch) do
+         :ok <- validate_launch_scope(state, launch) do
       case TaskReceipts.submit(state.agent_connection.task_receipts, goal, submission_id) do
         {:new, handle, receipts} ->
-          case before_deadline(deadline) do
-            :ok ->
-              {state, _row, _conversation} =
-                state
-                |> install_receipts(receipts)
-                |> admit(goal, receipt: {handle, launch})
-
-              {{:ok, %{handle: handle, state: :starting}}, state}
-
-            {:error, _reason} = error ->
-              {error, state}
-          end
+          admit_before_deadline(state, goal, {handle, launch}, receipts, deadline)
 
         {:existing, handle} ->
           {read(state, handle), state}
@@ -122,8 +112,35 @@ defmodule MingaEditor.Agent.TaskWorkflow do
           {error, state}
       end
     else
-      false -> {{:error, :project_mismatch}, state}
       {:error, _reason} = error -> {error, state}
+    end
+  end
+
+  @spec validate_launch_scope(EditorState.t(), WorkingFolder.launch_selection()) ::
+          :ok | {:error, :project_mismatch}
+  defp validate_launch_scope(state, launch) do
+    if in_launch_scope?(state, launch), do: :ok, else: {:error, :project_mismatch}
+  end
+
+  @spec admit_before_deadline(
+          EditorState.t(),
+          String.t(),
+          {TaskReceipts.handle(), WorkingFolder.launch_selection()},
+          TaskReceipts.t(),
+          integer()
+        ) :: {{:ok, TaskReceipts.reply()} | {:error, :submission_expired}, EditorState.t()}
+  defp admit_before_deadline(state, goal, {handle, _launch} = receipt, receipts, deadline) do
+    case before_deadline(deadline) do
+      :ok ->
+        {state, _row, _conversation} =
+          state
+          |> install_receipts(receipts)
+          |> admit(goal, receipt: receipt)
+
+        {{:ok, %{handle: handle, state: :starting}}, state}
+
+      {:error, :submission_expired} = error ->
+        {error, state}
     end
   end
 
@@ -202,34 +219,29 @@ defmodule MingaEditor.Agent.TaskWorkflow do
           {:ok, TaskReceipts.reply()} | {:error, :unknown_or_expired}
   def read(state, handle) do
     with {:ok, record} <- TaskReceipts.fetch(state.agent_connection.task_receipts, handle) do
-      result =
-        case record do
-          %{terminal: {:done, text, tools, checks, truncated}} ->
-            %{
-              state: :done,
-              result: text,
-              observed_tools: tools,
-              observed_checks: checks,
-              truncated: truncated
-            }
-
-          %{terminal: {status, text, truncated}} ->
-            %{state: status, reason: text, truncated: truncated}
-
-          %{request: nil} ->
-            %{state: :starting}
-
-          %{session: session} ->
-            status =
-              if Tasks.needs_you?(state.agent_connection.tasks, session),
-                do: :needs_you,
-                else: :working
-
-            %{state: status}
-        end
-
+      result = receipt_result(record, state.agent_connection.tasks)
       {:ok, Map.put(result, :handle, handle)}
     end
+  end
+
+  @spec receipt_result(TaskReceipts.receipt(), Tasks.t()) :: map()
+  defp receipt_result(%{terminal: {:done, text, tools, checks, truncated}}, _tasks) do
+    %{
+      state: :done,
+      result: text,
+      observed_tools: tools,
+      observed_checks: checks,
+      truncated: truncated
+    }
+  end
+
+  defp receipt_result(%{terminal: {status, text, truncated}}, _tasks),
+    do: %{state: status, reason: text, truncated: truncated}
+
+  defp receipt_result(%{request: nil}, _tasks), do: %{state: :starting}
+
+  defp receipt_result(%{session: session}, tasks) do
+    %{state: if(Tasks.needs_you?(tasks, session), do: :needs_you, else: :working)}
   end
 
   @spec watch_receipt(EditorState.t(), TaskReceipts.handle(), pid()) ::

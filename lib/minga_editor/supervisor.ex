@@ -35,7 +35,7 @@ defmodule MingaEditor.Supervisor do
   @type start_opt ::
           {:name, GenServer.name()}
           | {:backend, MingaEditor.Frontend.Manager.backend()}
-          | {:task_mcp, MingaEditor.TaskMCP.launch() | nil}
+          | {:task_mcp, Minga.CLI.task_mcp_launch() | nil}
 
   @spec start_link([start_opt()]) :: Supervisor.on_start()
   def start_link(opts \\ []) do
@@ -71,7 +71,7 @@ defmodule MingaEditor.Supervisor do
 
   @spec generation_children(
           MingaEditor.Frontend.Manager.backend(),
-          MingaEditor.TaskMCP.launch() | nil
+          Minga.CLI.task_mcp_launch() | nil
         ) ::
           [{module(), keyword()}]
   defp generation_children(backend, task_mcp) do

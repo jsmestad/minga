@@ -1,4 +1,4 @@
-defmodule MingaEditor.NativeIPC.RuntimeEntry do
+defmodule Minga.RuntimeEntry do
   @moduledoc "Security validation for native IPC runtime files and directories."
 
   import Bitwise

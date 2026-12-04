@@ -16,8 +16,11 @@ defmodule Minga.CLI do
   """
 
   alias Minga.Distribution.Cookie
-  alias Minga.Remote.ControlEndpoint
+  alias Minga.Project.Root
   alias Minga.Remote.CLI
+  alias Minga.Remote.ControlEndpoint
+  alias Minga.RuntimeEntry
+  alias MingaAgent.WorkingFolder
 
   @typedoc "Parsed CLI result."
   @type parsed ::
@@ -317,6 +320,52 @@ defmodule Minga.CLI do
     do: true
 
   defp source_profile_home?(env, profile), do: Map.get(env, "HOME") == Path.join(profile, "home")
+
+  @typedoc "Trusted scope and private runtime for one opted-in editor launch."
+  @type task_mcp_launch :: %{
+          root: String.t(),
+          selection: WorkingFolder.launch_selection(),
+          runtime: String.t(),
+          uid: non_neg_integer()
+        }
+
+  @doc "Pins the task scope from a source launch before project configuration starts."
+  @spec task_mcp_launch(atom(), boolean()) :: task_mcp_launch() | nil
+  def task_mcp_launch(backend, false) when backend in [:gui, :tui] do
+    if System.get_env("MINGA_TASK_MCP") == "1",
+      do: opted_in_task_mcp_launch(System.get_env())
+  end
+
+  def task_mcp_launch(_backend, _minimal), do: nil
+
+  @spec opted_in_task_mcp_launch(map()) :: task_mcp_launch() | nil
+  defp opted_in_task_mcp_launch(
+         %{
+           "MINGA_TASK_MCP" => "1",
+           "MINGA_TASK_MCP_RUNTIME" => runtime,
+           "MINGA_TASK_MCP_UID" => uid
+         } =
+           env
+       ) do
+    if source_profile_env?(env), do: pin_task_mcp_launch(runtime, uid)
+  end
+
+  defp opted_in_task_mcp_launch(_env), do: nil
+
+  @spec pin_task_mcp_launch(String.t(), String.t()) :: task_mcp_launch() | nil
+  defp pin_task_mcp_launch(runtime, raw_uid) do
+    with {uid, ""} when uid >= 0 <- Integer.parse(raw_uid),
+         :ok <- RuntimeEntry.validate_private(runtime, :directory, uid, 0o700),
+         root when is_binary(root) <- startup_project_root(),
+         {:ok, root} <- Root.canonical_path(root),
+         {:project, ^root} = folder <- WorkingFolder.at(root),
+         selection = WorkingFolder.pin_launch(folder),
+         {:ok, ^folder} <- WorkingFolder.validate_launch(selection) do
+      %{root: root, selection: selection, runtime: runtime, uid: uid}
+    else
+      _unavailable -> nil
+    end
+  end
 
   @doc "Returns the startup flags stored by the CLI, or defaults if none were set."
   @spec startup_flags() :: flags()

@@ -128,9 +128,8 @@ defmodule MingaAgent.ToolRouter.SourceCapture do
 
   @spec check_disk_capture_scope(Context.t()) :: :ok | {:error, :launch_folder_changed}
   defp check_disk_capture_scope(%Context{
-         project_view: %ProjectView{launch_folder: launch} = view
-       })
-       when not is_nil(launch) do
+         project_view: %ProjectView{launch_folder: {_, _}} = view
+       }) do
     if ProjectView.active?(view), do: :ok, else: {:error, :launch_folder_changed}
   end
 

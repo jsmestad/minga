@@ -6781,11 +6781,9 @@ defmodule MingaAgent.Session do
           {String.t() | nil, TaskTurn.target() | nil}
         ) :: {:reply, term(), state()}
   defp admit_new_turn(content, state, execution, draft_revision, {request_id, target}) do
-    with true <- task_turn_scope?(state, target) do
-      admit_scoped_turn(content, state, execution, draft_revision, request_id, target)
-    else
-      false -> {:reply, {:error, :project_mismatch}, state}
-    end
+    if task_turn_scope?(state, target),
+      do: admit_scoped_turn(content, state, execution, draft_revision, request_id, target),
+      else: {:reply, {:error, :project_mismatch}, state}
   end
 
   @spec task_turn_scope?(state(), TaskTurn.target() | nil) :: boolean()

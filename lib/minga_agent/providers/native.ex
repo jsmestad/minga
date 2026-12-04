@@ -428,7 +428,7 @@ defmodule MingaAgent.Providers.Native do
   end
 
   @spec launch_scope_changed?(ProjectView.t() | nil) :: boolean()
-  defp launch_scope_changed?(%ProjectView{launch_folder: launch} = view) when not is_nil(launch),
+  defp launch_scope_changed?(%ProjectView{launch_folder: {_, _}} = view),
     do: not ProjectView.active?(view)
 
   defp launch_scope_changed?(_ordinary_view), do: false

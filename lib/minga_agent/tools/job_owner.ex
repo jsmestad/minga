@@ -32,7 +32,6 @@ defmodule MingaAgent.Tools.JobOwner do
 
   @typedoc "Why the owner refused to run an admitted record."
   @type start_error :: :stale_epoch | :already_running | :cancelled | :session_terminated
-  @type verdict :: {Record.outcome(), integer() | nil}
 
   @typedoc "Message sent to the Session when a job's task is running."
   @type started_message :: {:job_started, Record.id(), Record.epoch()}
@@ -58,7 +57,7 @@ defmodule MingaAgent.Tools.JobOwner do
   Returns the shell result and observed job verdict; the Session also receives the settled report.
   """
   @spec start_foreground(GenServer.server(), Record.t(), start_opts()) ::
-          {:settled, Shell.result(), verdict()} | {:error, start_error()}
+          {:settled, Shell.result(), Output.job_verdict()} | {:error, start_error()}
   def start_foreground(owner, %Record{background?: false} = record, opts \\ []) do
     timeout_ms = (record.timeout_secs + 5) * 1_000
     GenServer.call(owner, {:start, record, opts}, timeout_ms)
@@ -229,14 +228,7 @@ defmodule MingaAgent.Tools.JobOwner do
             :ok
           end
 
-          {check, opts} = Keyword.pop(opts, :working_directory_check)
-
-          result =
-            with :ok <- if(check, do: check.(), else: :ok) do
-              command
-              |> run_shell(cwd, timeout_secs, Keyword.put(opts, :on_exit_status, report_exit))
-              |> retain_text_result(opts)
-            end
+          result = run_checked_shell(command, cwd, timeout_secs, opts, report_exit)
 
           send(owner, {:job_result, job_id, result, received_exit_status()})
         end,
@@ -308,6 +300,23 @@ defmodule MingaAgent.Tools.JobOwner do
     {backend, opts} = Keyword.pop(opts, :process_backend, SystemProcessBackend)
     backend.shell(command, cwd, timeout_secs, opts)
   end
+
+  @spec run_checked_shell(String.t(), String.t(), pos_integer(), start_opts(), (integer() -> :ok)) ::
+          Shell.result()
+  defp run_checked_shell(command, cwd, timeout_secs, opts, report_exit) do
+    {check, opts} = Keyword.pop(opts, :working_directory_check)
+
+    with :ok <- check_working_directory(check) do
+      command
+      |> run_shell(cwd, timeout_secs, Keyword.put(opts, :on_exit_status, report_exit))
+      |> retain_text_result(opts)
+    end
+  end
+
+  @spec check_working_directory((-> :ok | {:error, String.t()}) | nil) ::
+          :ok | {:error, String.t()}
+  defp check_working_directory(nil), do: :ok
+  defp check_working_directory(check), do: check.()
 
   @spec classify_result(Shell.result(), integer() | nil) ::
           {Record.outcome(), integer() | nil, Record.output()}

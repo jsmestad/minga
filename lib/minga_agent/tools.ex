@@ -850,9 +850,8 @@ defmodule MingaAgent.Tools do
 
   @spec put_pinned_shell_check(keyword(), Context.t()) :: keyword()
   defp put_pinned_shell_check(opts, %Context{
-         router_context: %{project_view: %ProjectView{} = view}
-       })
-       when not is_nil(view.launch_folder) do
+         router_context: %{project_view: %ProjectView{launch_folder: {_, _}} = view}
+       }) do
     Keyword.put(opts, :working_directory_check, fn ->
       if ProjectView.active?(view), do: :ok, else: {:error, "The launch folder changed."}
     end)
