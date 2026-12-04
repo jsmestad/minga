@@ -4552,9 +4552,34 @@ defmodule MingaAgent.Session do
       {:ready, lifecycle} ->
         state = %{state | provider: lifecycle}
         {state, _result} = refresh_credentials_state_result(state)
+
+        state =
+          if state.credentials_configured,
+            do: state,
+            else: put_provider_waiting_for_credentials(state)
+
         {:noreply, state}
 
       {:stale, _lifecycle} ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:timeout, timer_ref, :provider_health}, state) do
+    case ProviderLifecycle.health_check_due(state.provider, timer_ref) do
+      {:check, pid, lifecycle} ->
+        # A queued DOWN carries no uptime. The matching process must still be alive at the check.
+        lifecycle =
+          if Process.alive?(pid) do
+            {:reset, healthy, nil} = ProviderLifecycle.reset_retry(lifecycle)
+            healthy
+          else
+            lifecycle
+          end
+
+        {:noreply, %{state | provider: lifecycle}}
+
+      :stale ->
         {:noreply, state}
     end
   end
@@ -8320,7 +8345,7 @@ defmodule MingaAgent.Session do
   @spec restart_provider_workflow(state()) :: {:reply, term(), state()}
   defp restart_provider_workflow(state) do
     {:reset, lifecycle, retry_timer} = ProviderLifecycle.reset_retry(state.provider)
-    cancel_provider_retry_timer(retry_timer)
+    cancel_provider_timer(retry_timer)
     connection = Connection.provider_recovered(state.connection)
 
     {state, result} =
@@ -9942,8 +9967,7 @@ defmodule MingaAgent.Session do
       {:error, reason, state} ->
         state = report_provider_start_error(state, reason)
 
-        state =
-          maybe_schedule_provider_restart(state, reason, System.monotonic_time(:millisecond))
+        state = maybe_schedule_provider_restart(state)
 
         broadcast(state, {:error, TurnExecution.error(state.turn_execution)})
         {state, {:error, TurnExecution.error(state.turn_execution)}}
@@ -10033,13 +10057,17 @@ defmodule MingaAgent.Session do
     Process.unlink(pid)
     monitor_ref = Process.monitor(pid)
 
-    {:ok, lifecycle} =
-      ProviderLifecycle.attach(
-        state.provider,
-        pid,
-        monitor_ref,
-        System.monotonic_time(:millisecond)
-      )
+    {:ok, lifecycle} = ProviderLifecycle.attach(state.provider, pid, monitor_ref)
+
+    lifecycle =
+      case ProviderLifecycle.health_check_delay(lifecycle) do
+        nil ->
+          lifecycle
+
+        delay_ms ->
+          timer_ref = :erlang.start_timer(delay_ms, self(), :provider_health)
+          ProviderLifecycle.install_health_timer(lifecycle, timer_ref)
+      end
 
     %{state | provider: lifecycle}
   end
@@ -10101,7 +10129,7 @@ defmodule MingaAgent.Session do
 
   @spec handle_provider_death(state(), term()) :: state()
   defp handle_provider_death(state, reason) do
-    now_ms = System.monotonic_time(:millisecond)
+    cancel_provider_timer(ProviderLifecycle.health_timer(state.provider))
     Minga.Log.warning(:agent, "[Agent.Session] provider process died: #{inspect(reason)}")
     state = end_admission_without_provider(state)
     {:failed, lifecycle, lease} = ProviderLifecycle.failure(state.provider, reason)
@@ -10114,7 +10142,7 @@ defmodule MingaAgent.Session do
       |> mark_provider_failed("Agent provider crashed")
       |> recover_interrupted_request()
 
-    state = maybe_schedule_provider_restart(state, reason, now_ms)
+    state = maybe_schedule_provider_restart(state)
     broadcast(state, {:error, TurnExecution.error(state.turn_execution)})
     state
   end
@@ -10138,14 +10166,13 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec maybe_schedule_provider_restart(state(), term(), integer()) :: state()
-  defp maybe_schedule_provider_restart(state, reason, now_ms) do
-    case ProviderLifecycle.retry(state.provider, reason, now_ms) do
+  @spec maybe_schedule_provider_restart(state()) :: state()
+  defp maybe_schedule_provider_restart(state) do
+    case ProviderLifecycle.retry(state.provider) do
       {:retry, lifecycle, delay_ms} ->
-        state = %{state | provider: lifecycle}
         token = make_ref()
         timer_ref = Process.send_after(self(), {:start_provider, token}, delay_ms)
-        {:ok, lifecycle} = ProviderLifecycle.install_retry_timer(state.provider, timer_ref, token)
+        {:ok, lifecycle} = ProviderLifecycle.install_retry_timer(lifecycle, timer_ref, token)
 
         %{state | provider: lifecycle}
         |> put_provider_retrying_error(delay_ms)
@@ -10174,10 +10201,11 @@ defmodule MingaAgent.Session do
     end
   end
 
-  @spec cancel_provider_retry_timer(ProviderLifecycle.retry_timer() | nil) :: :ok
-  defp cancel_provider_retry_timer(nil), do: :ok
+  @spec cancel_provider_timer(ProviderLifecycle.retry_timer() | reference() | nil) :: :ok
+  defp cancel_provider_timer(nil), do: :ok
+  defp cancel_provider_timer({timer_ref, _token}), do: cancel_provider_timer(timer_ref)
 
-  defp cancel_provider_retry_timer({timer_ref, _token}) do
+  defp cancel_provider_timer(timer_ref) when is_reference(timer_ref) do
     _cancelled? = Process.cancel_timer(timer_ref)
     :ok
   end
@@ -10186,12 +10214,13 @@ defmodule MingaAgent.Session do
   defp stop_provider_lifecycle(state) do
     case ProviderLifecycle.stop(state.provider) do
       {:stop_provider, lifecycle, pid, monitor_ref, lease} ->
+        cancel_provider_timer(ProviderLifecycle.health_timer(state.provider))
         await_provider_stop(pid, monitor_ref)
         release_provider_lease(lease)
         %{state | provider: lifecycle}
 
       {:stop_detached, lifecycle, lease, retry_timer} ->
-        cancel_provider_retry_timer(retry_timer)
+        cancel_provider_timer(retry_timer)
         release_provider_lease(lease)
         %{state | provider: lifecycle}
     end
@@ -10209,6 +10238,14 @@ defmodule MingaAgent.Session do
 
     {:ok, execution} = TurnExecution.update_failure(state.turn_execution, message)
     %{state | turn_execution: execution}
+  end
+
+  @spec put_provider_waiting_for_credentials(state()) :: state()
+  defp put_provider_waiting_for_credentials(state) do
+    message = "Waiting for provider credentials before retrying."
+
+    execution = TurnExecution.fail(state.turn_execution, message)
+    broadcast(%{state | turn_execution: execution}, {:error, message})
   end
 
   @spec put_provider_restart_exhausted_error(state()) :: state()
@@ -11924,7 +11961,7 @@ defmodule MingaAgent.Session do
   defp finish_loaded_provider_attachment(state, previous)
        when ProviderLifecycle.is_detached(previous) do
     {:reset, _lifecycle, retry_timer} = ProviderLifecycle.reset_retry(previous)
-    cancel_provider_retry_timer(retry_timer)
+    cancel_provider_timer(retry_timer)
     finish_provider_attachment(state)
   end
 

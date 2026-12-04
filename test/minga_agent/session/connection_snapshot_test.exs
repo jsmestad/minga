@@ -17,7 +17,7 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
              ConnectionSnapshot.new(target, :configured, nil, starting, :idle, nil)
            ) == :connecting
 
-    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref(), 0)
+    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref())
     ready = ConnectionSnapshot.new(target, :configured, nil, running, :idle, nil)
     assert ConnectionSnapshot.status(ready) == :ready
     assert ready.credential_readiness == :configured
@@ -66,7 +66,7 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
     target = ConnectionTarget.new(self(), "session", nil, make_ref())
     {:start, starting} = ProviderLifecycle.start(provider())
     {:failed, failed, _lease} = ProviderLifecycle.failure(starting, :failure)
-    {:retry, retrying, _delay} = ProviderLifecycle.retry(failed, :failure, 0)
+    {:retry, retrying, _delay} = ProviderLifecycle.retry(failed)
 
     assert ConnectionSnapshot.status(
              ConnectionSnapshot.new(target, :configured, nil, retrying, :idle, nil)
@@ -75,7 +75,7 @@ defmodule MingaAgent.Session.ConnectionSnapshotTest do
     terminal_provider = provider(max_attempts: 0)
     {:start, starting} = ProviderLifecycle.start(terminal_provider)
     {:failed, failed, _lease} = ProviderLifecycle.failure(starting, :failure)
-    assert {:terminal_failure, terminal} = ProviderLifecycle.retry(failed, :failure, 0)
+    assert {:terminal_failure, terminal} = ProviderLifecycle.retry(failed)
 
     assert ConnectionSnapshot.status(
              ConnectionSnapshot.new(target, :configured, nil, terminal, :idle, nil)

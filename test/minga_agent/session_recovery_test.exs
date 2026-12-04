@@ -173,6 +173,35 @@ defmodule MingaAgent.SessionRecoveryTest do
     end
   end
 
+  defmodule PausedAttachmentProvider do
+    @behaviour MingaAgent.Provider
+
+    alias MingaAgent.SessionRecoveryTest.FlakyStartProvider
+
+    @impl MingaAgent.Provider
+    defdelegate start_link(opts), to: FlakyStartProvider
+    @impl MingaAgent.Provider
+    defdelegate send_prompt(pid, text), to: FlakyStartProvider
+    @impl MingaAgent.Provider
+    defdelegate abort(pid, request_id), to: FlakyStartProvider
+    @impl MingaAgent.Provider
+    defdelegate new_session(pid), to: FlakyStartProvider
+    @impl MingaAgent.Provider
+    defdelegate get_state(pid), to: FlakyStartProvider
+
+    @impl MingaAgent.Provider
+    def working_folder(pid) do
+      %{test_pid: test_pid} = :sys.get_state(pid)
+      send(test_pid, {:provider_attachment_paused, pid})
+
+      receive do
+        {:finish_provider_attachment, ^pid} -> {:unavailable, :not_recorded}
+      after
+        5_000 -> raise "test did not release the provider attachment"
+      end
+    end
+  end
+
   defp empty_credential_snapshot do
     CredentialSnapshot.new(%{}, nil)
   end
@@ -478,6 +507,126 @@ defmodule MingaAgent.SessionRecoveryTest do
     exhausted = Session.editor_snapshot(session)
     assert exhausted.connection.provider_phase == :terminal_failure
     assert exhausted.error =~ "Automatic restart stopped"
+  end
+
+  test "a provider that exits while Session is busy does not regain its retry budget" do
+    tracker = start_supervised!({Agent, fn -> %{attempts: 0, failures_remaining: 1} end})
+    window_ms = 50
+
+    session =
+      start_supervised!(
+        {Session,
+         provider: PausedAttachmentProvider,
+         provider_opts: [test_pid: self(), tracker: tracker],
+         subscribers: [{self(), []}],
+         persist?: false,
+         hooks_enabled?: false,
+         provider_restart_backoff_base_ms: 1,
+         provider_restart_backoff_max_ms: 1,
+         provider_restart_max_attempts: 1,
+         provider_restart_window_ms: window_ms}
+      )
+
+    assert_receive {:flaky_start_attempt, 1}, 1_000
+    assert_receive {:flaky_start_attempt, 2}, 1_000
+    assert_receive {:provider_attachment_paused, provider}, 1_000
+    monitor_ref = Process.monitor(provider)
+    Process.exit(provider, :kill)
+    assert_receive {:DOWN, ^monitor_ref, :process, ^provider, :killed}
+
+    # Session is still in the attachment callback. Cross the threshold with the
+    # provider already dead, so handling its queued DOWN cannot show liveness.
+    timer = :erlang.start_timer(window_ms + 1, self(), :past_health_window)
+    assert_receive {:timeout, ^timer, :past_health_window}, 1_000
+    send(session, {:finish_provider_attachment, provider})
+
+    assert_snapshot_error(session, "Automatic restart stopped")
+    assert Session.editor_snapshot(session).connection.provider_phase == :terminal_failure
+    refute_received {:flaky_start_attempt, 3}
+  end
+
+  test "a matching health check restores retries only if its provider is still alive" do
+    session =
+      start_supervised!(
+        {Session,
+         provider: CrashableProvider,
+         provider_opts: [test_pid: self()],
+         subscribers: [{self(), []}],
+         persist?: false,
+         hooks_enabled?: false,
+         provider_restart_backoff_base_ms: 1,
+         provider_restart_backoff_max_ms: 1,
+         provider_restart_max_attempts: 1,
+         provider_restart_window_ms: 30_000}
+      )
+
+    assert_receive {:crashable_provider_started, first}, 1_000
+    assert Session.get_provider(session) == first
+    Process.exit(first, :kill)
+    assert_receive {:crashable_provider_started, replacement}, 1_000
+
+    timer = ProviderLifecycle.health_timer(await_provider_startup(session).provider)
+    assert is_reference(timer)
+    send(session, {:timeout, timer, :provider_health})
+    assert Session.get_provider(session) == replacement
+    Process.exit(replacement, :kill)
+
+    assert_receive {:crashable_provider_started, recovered}, 1_000
+    assert Session.get_provider(session) == recovered
+
+    # The health message is ahead of DOWN in the suspended Session's mailbox,
+    # but the matching provider has already exited when the check is handled.
+    timer = ProviderLifecycle.health_timer(await_provider_startup(session).provider)
+    assert is_reference(timer)
+    monitor_ref = Process.monitor(recovered)
+    :ok = :sys.suspend(session)
+
+    try do
+      send(session, {:timeout, timer, :provider_health})
+      Process.exit(recovered, :kill)
+      assert_receive {:DOWN, ^monitor_ref, :process, ^recovered, :killed}
+    after
+      :ok = :sys.resume(session)
+    end
+
+    assert_snapshot_error(session, "Automatic restart stopped")
+    assert Session.editor_snapshot(session).connection.provider_phase == :terminal_failure
+  end
+
+  test "a due retry waits for missing credentials and starts on a later refresh" do
+    {session, checker} =
+      start_session(
+        [
+          provider: Native,
+          provider_opts: [model: "anthropic:claude-sonnet-4-20250514"],
+          persist?: false,
+          hooks_enabled?: false,
+          provider_restart_backoff_base_ms: 30_000,
+          provider_restart_backoff_max_ms: 30_000
+        ],
+        true
+      )
+
+    assert :ok = Session.subscribe(session)
+    provider = Session.get_provider(session)
+    Process.exit(provider, :kill)
+    assert_snapshot_error(session, "Retrying in 30.0s")
+    {_timer_ref, token} = ProviderLifecycle.retry_timer(await_provider_startup(session).provider)
+
+    Agent.update(checker, fn _ -> false end)
+    send(session, {:start_provider, token})
+    assert_snapshot_error(session, "Waiting for provider credentials")
+    snapshot = Session.editor_snapshot(session)
+    assert snapshot.credential_readiness == :unconfigured
+    assert snapshot.connection.provider_phase == :stopped
+    refute snapshot.error =~ "Retrying in"
+    assert Session.get_provider(session) == nil
+
+    Agent.update(checker, fn _ -> true end)
+    assert :ok = Session.refresh_credentials(session)
+    await_provider_startup(session)
+    assert is_pid(Session.get_provider(session))
+    assert Session.editor_snapshot(session).error == nil
   end
 
   test "restarting early cancels the installed provider retry timer" do

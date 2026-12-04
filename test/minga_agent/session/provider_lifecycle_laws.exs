@@ -20,12 +20,12 @@ defmodule MingaAgent.ProviderLifecycleLaws do
       proof: ~LEAN"rfl"
     )
 
-    law(late_startup_failure_still_exhausts(timer_ref, token),
+    law(replacement_startup_failure_still_exhausts(timer_ref, token),
       requires: is_reference(timer_ref) and is_reference(token),
-      expects: retry_after_late_failure(timer_ref, token) === {:terminal_failure, 1},
+      expects: retry_after_replacement_failure(timer_ref, token) === {:terminal_failure, 1},
       proof: ~LEAN"""
       cases timer_ref <;> cases token <;>
-        simp_all [«late_startup_failure_still_exhausts:requires/2»,
+        simp_all [«replacement_startup_failure_still_exhausts:requires/2»,
           Erlang.erlang.«is_reference/1», Lynx.Except.andAlso]
       rename_i _timer_id token_id
       cbv
@@ -41,30 +41,30 @@ defmodule MingaAgent.ProviderLifecycleLaws do
   end
 
   defp start_while_retrying do
-    {:retry, waiting, _delay_ms} = retry_startup_failure(new(1), 0)
+    {:retry, waiting, _delay_ms} = retry_startup_failure(new(1))
     ProviderLifecycle.start(waiting)
   end
 
   defp start_after_exhaustion do
-    {:terminal_failure, terminal} = retry_startup_failure(new(0), 0)
+    {:terminal_failure, terminal} = retry_startup_failure(new(0))
     ordinary = ProviderLifecycle.start(terminal)
     {:reset, reset, nil} = ProviderLifecycle.reset_retry(terminal)
     {:start, starting} = ProviderLifecycle.start(reset)
     {ordinary, ProviderLifecycle.phase(starting)}
   end
 
-  defp retry_after_late_failure(timer_ref, token) do
-    {:retry, waiting, _delay_ms} = retry_startup_failure(new(1), -60_000)
+  defp retry_after_replacement_failure(timer_ref, token) do
+    {:retry, waiting, _delay_ms} = retry_startup_failure(new(1))
     {:ok, waiting} = ProviderLifecycle.install_retry_timer(waiting, timer_ref, token)
     {:ready, ready} = ProviderLifecycle.retry_due(waiting, token)
-    {:terminal_failure, terminal} = retry_startup_failure(ready, 1)
+    {:terminal_failure, terminal} = retry_startup_failure(ready)
     {ProviderLifecycle.phase(terminal), ProviderLifecycle.retry_attempts(terminal)}
   end
 
-  defp retry_startup_failure(lifecycle, now_ms) do
+  defp retry_startup_failure(lifecycle) do
     {:start, starting} = ProviderLifecycle.start(lifecycle)
     {:failed, stopped, nil} = ProviderLifecycle.failure(starting, :startup_failed)
-    ProviderLifecycle.retry(stopped, :startup_failed, now_ms)
+    ProviderLifecycle.retry(stopped)
   end
 
   defp new(attempts) do

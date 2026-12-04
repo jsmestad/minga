@@ -10,7 +10,7 @@ defmodule MingaAgent.Session.ProviderLifecycleTest do
     lifecycle = lifecycle(lease: lease)
 
     assert {:start, starting} = ProviderLifecycle.start(lifecycle)
-    assert {:ok, running} = ProviderLifecycle.attach(starting, self(), monitor_ref, 0)
+    assert {:ok, running} = ProviderLifecycle.attach(starting, self(), monitor_ref)
 
     assert ProviderLifecycle.phase(running) == :running
     assert ProviderLifecycle.pid(running) == self()
@@ -58,14 +58,14 @@ defmodule MingaAgent.Session.ProviderLifecycleTest do
     assert ProviderLifecycle.lease(leased) == lease
 
     monitor_ref = make_ref()
-    assert {:ok, running} = ProviderLifecycle.attach(leased, self(), monitor_ref, 0)
+    assert {:ok, running} = ProviderLifecycle.attach(leased, self(), monitor_ref)
     assert ProviderLifecycle.monitor_ref(running) == monitor_ref
 
     for {_name, lifecycle} <- Map.drop(phases, [:starting]) do
       assert {:invalid_phase, ^lifecycle} = ProviderLifecycle.install_lease(lifecycle, lease)
 
       assert {:invalid_phase, ^lifecycle} =
-               ProviderLifecycle.attach(lifecycle, self(), make_ref(), 0)
+               ProviderLifecycle.attach(lifecycle, self(), make_ref())
     end
   end
 
@@ -88,46 +88,60 @@ defmodule MingaAgent.Session.ProviderLifecycleTest do
     end
   end
 
-  test "repeated startup failures exhaust retries even beyond the healthy window" do
+  test "repeated startup failures exhaust retries without an attachment" do
     phases = lifecycle_phases()
     stopped = failed_starting(phases.starting, :first)
 
-    assert {:retry, first_retry, 10} = ProviderLifecycle.retry(stopped, :first, 1_000)
+    assert {:retry, first_retry, 10} = ProviderLifecycle.retry(stopped)
     assert ProviderLifecycle.retry_attempts(first_retry) == 1
 
     starting_again = retry_due(first_retry)
     stopped_again = failed_starting(starting_again, :second)
-    assert {:retry, second_retry, 20} = ProviderLifecycle.retry(stopped_again, :second, 2_500)
+    assert {:retry, second_retry, 20} = ProviderLifecycle.retry(stopped_again)
     assert ProviderLifecycle.retry_attempts(second_retry) == 2
 
     starting_last = retry_due(second_retry)
     stopped_last = failed_starting(starting_last, :permanent)
 
     assert {:terminal_failure, terminal} =
-             ProviderLifecycle.retry(stopped_last, :permanent, 4_000)
+             ProviderLifecycle.retry(stopped_last)
 
     assert ProviderLifecycle.terminal_failure?(terminal)
     assert ProviderLifecycle.failure_reason(terminal) == :permanent
 
     for name <- [:starting, :running, :retrying, :terminal_failure] do
       lifecycle = Map.fetch!(phases, name)
-      assert {:invalid_phase, ^lifecycle} = ProviderLifecycle.retry(lifecycle, :failure, 1_000)
+      assert {:invalid_phase, ^lifecycle} = ProviderLifecycle.retry(lifecycle)
     end
   end
 
-  test "only a sustained attachment restores the budget and base delay" do
+  test "a health check belongs to one replacement and consumes its timer identity" do
     {:start, starting} = ProviderLifecycle.start(lifecycle())
     stopped = failed_starting(starting, :first)
-    assert {:retry, first_retry, 10} = ProviderLifecycle.retry(stopped, :first, 0)
+    assert {:retry, first_retry, 10} = ProviderLifecycle.retry(stopped)
 
     starting = retry_due(first_retry)
-    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref(), 10_000)
+    pid = self()
+    {:ok, running} = ProviderLifecycle.attach(starting, pid, make_ref())
+    assert ProviderLifecycle.health_check_delay(running) == 1_001
+    first_health_timer = make_ref()
+    running = ProviderLifecycle.install_health_timer(running, first_health_timer)
     {:failed, crashed, nil} = ProviderLifecycle.failure(running, :crashed)
+    assert {:retry, second_retry, 20} = ProviderLifecycle.retry(crashed)
 
-    assert {:retry, continued, 20} = ProviderLifecycle.retry(crashed, :crashed, 11_000)
-    assert ProviderLifecycle.retry_attempts(continued) == 2
+    {:ok, replacement} = second_retry |> retry_due() |> ProviderLifecycle.attach(pid, make_ref())
+    replacement_timer = make_ref()
+    replacement = ProviderLifecycle.install_health_timer(replacement, replacement_timer)
 
-    assert {:retry, reset, 10} = ProviderLifecycle.retry(crashed, :crashed, 11_001)
+    assert :stale = ProviderLifecycle.health_check_due(replacement, first_health_timer)
+
+    assert {:check, ^pid, due} =
+             ProviderLifecycle.health_check_due(replacement, replacement_timer)
+
+    assert :stale = ProviderLifecycle.health_check_due(due, replacement_timer)
+    {:reset, healthy, nil} = ProviderLifecycle.reset_retry(due)
+    {:failed, crashed, nil} = ProviderLifecycle.failure(healthy, :crashed)
+    assert {:retry, reset, 10} = ProviderLifecycle.retry(crashed)
     assert ProviderLifecycle.retry_attempts(reset) == 1
   end
 
@@ -135,18 +149,18 @@ defmodule MingaAgent.Session.ProviderLifecycleTest do
     lifecycle = lifecycle(restart: [base_delay_ms: 5, max_delay_ms: 7, max_attempts: 1_025])
     {:start, starting} = ProviderLifecycle.start(lifecycle)
     stopped = failed_starting(starting, :failure)
-    assert {:retry, first_retry, 5} = ProviderLifecycle.retry(stopped, :failure, 0)
+    assert {:retry, first_retry, 5} = ProviderLifecycle.retry(stopped)
 
     stopped =
-      Enum.reduce(2..1_025, first_retry, fn now_ms, waiting ->
+      Enum.reduce(2..1_025, first_retry, fn _, waiting ->
         stopped = waiting |> retry_due() |> failed_starting(:failure)
-        assert {:retry, next_retry, 7} = ProviderLifecycle.retry(stopped, :failure, now_ms)
+        assert {:retry, next_retry, 7} = ProviderLifecycle.retry(stopped)
         next_retry
       end)
       |> retry_due()
       |> failed_starting(:failure)
 
-    assert {:terminal_failure, terminal} = ProviderLifecycle.retry(stopped, :failure, 1_026)
+    assert {:terminal_failure, terminal} = ProviderLifecycle.retry(stopped)
     assert ProviderLifecycle.retry_attempts(terminal) == 1_025
   end
 
@@ -244,17 +258,17 @@ defmodule MingaAgent.Session.ProviderLifecycleTest do
   defp lifecycle_phases do
     initial = lifecycle(lease: lease())
     {:start, starting} = ProviderLifecycle.start(initial)
-    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref(), 0)
+    {:ok, running} = ProviderLifecycle.attach(starting, self(), make_ref())
     stopped = failed_starting(starting, :failure)
-    {:retry, retrying, _delay_ms} = ProviderLifecycle.retry(stopped, :failure, 1_000)
+    {:retry, retrying, _delay_ms} = ProviderLifecycle.retry(stopped)
     {:ok, retrying} = ProviderLifecycle.install_retry_timer(retrying, make_ref(), make_ref())
 
     starting_again = retry_due(retrying)
     stopped_again = failed_starting(starting_again, :failure)
-    {:retry, retrying_again, _delay_ms} = ProviderLifecycle.retry(stopped_again, :failure, 1_001)
+    {:retry, retrying_again, _delay_ms} = ProviderLifecycle.retry(stopped_again)
     starting_last = retry_due(retrying_again)
     stopped_last = failed_starting(starting_last, :failure)
-    {:terminal_failure, terminal} = ProviderLifecycle.retry(stopped_last, :failure, 1_002)
+    {:terminal_failure, terminal} = ProviderLifecycle.retry(stopped_last)
 
     %{
       stopped: initial,
