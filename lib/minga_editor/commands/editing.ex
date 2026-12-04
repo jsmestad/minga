@@ -1093,7 +1093,7 @@ defmodule MingaEditor.Commands.Editing do
         state
 
       text when reg_type == :linewise ->
-        paste_linewise_repeated(buf, text, direction, count)
+        paste_content(buf, text, reg_type, direction, count)
         state
 
       text ->
@@ -1103,10 +1103,43 @@ defmodule MingaEditor.Commands.Editing do
     end
   end
 
-  @spec paste_linewise_repeated(pid(), String.t(), :before | :after, pos_integer()) :: :ok
-  defp paste_linewise_repeated(buf, text, direction, count) do
+  # ── Paste helpers ──────────────────────────────────────────────────────────
+
+  # Pastes text into the buffer, handling linewise vs charwise differently.
+  # Linewise: opens a new line above/below and inserts the content there.
+  # Charwise: inserts inline at (or one past) the cursor position.
+  @spec paste_content(pid(), String.t(), Registers.reg_type(), :before | :after) :: :ok
+  defp paste_content(buf, text, :linewise, direction),
+    do: paste_content(buf, text, :linewise, direction, 1)
+
+  defp paste_content(buf, text, :charwise, :before) do
+    Buffer.insert_char(buf, text)
+    :ok
+  end
+
+  defp paste_content(buf, text, :charwise, :after) do
+    Buffer.move(buf, :right)
+    Buffer.insert_char(buf, text)
+    :ok
+  end
+
+  @spec paste_content(
+          pid(),
+          String.t(),
+          Registers.reg_type(),
+          :before | :after,
+          pos_integer()
+        ) :: :ok
+  defp paste_content(buf, text, :linewise, direction, count) do
     {line, _col} = Buffer.cursor(buf)
-    content = String.trim_trailing(text, "\n")
+    # Remove only the separator added after the final yanked line. Additional
+    # trailing newlines represent meaningful empty rows in the register.
+    content =
+      if String.ends_with?(text, "\n") do
+        binary_part(text, 0, byte_size(text) - 1)
+      else
+        text
+      end
 
     case direction do
       :after ->
@@ -1123,52 +1156,6 @@ defmodule MingaEditor.Commands.Editing do
         move_to_first_nonblank(buf)
     end
 
-    :ok
-  end
-
-  # ── Paste helpers ──────────────────────────────────────────────────────────
-
-  # Pastes text into the buffer, handling linewise vs charwise differently.
-  # Linewise: opens a new line above/below and inserts the content there.
-  # Charwise: inserts inline at (or one past) the cursor position.
-  @spec paste_content(pid(), String.t(), Registers.reg_type(), :before | :after) :: :ok
-  defp paste_content(buf, text, :linewise, direction) do
-    {line, _col} = Buffer.cursor(buf)
-    # Remove only the separator added after the final yanked line. Additional
-    # trailing newlines represent meaningful empty rows in the register.
-    content =
-      if String.ends_with?(text, "\n") do
-        binary_part(text, 0, byte_size(text) - 1)
-      else
-        text
-      end
-
-    case direction do
-      :after ->
-        line_text = Buffer.lines(buf, line, 1) |> List.first() |> then(&(&1 || ""))
-        Buffer.move_to(buf, {line, byte_size(line_text)})
-        Buffer.insert_char(buf, "\n" <> content)
-        Buffer.move_to(buf, {line + 1, 0})
-        move_to_first_nonblank(buf)
-
-      :before ->
-        Buffer.move_to(buf, {line, 0})
-        Buffer.insert_char(buf, content <> "\n")
-        Buffer.move_to(buf, {line, 0})
-        move_to_first_nonblank(buf)
-    end
-
-    :ok
-  end
-
-  defp paste_content(buf, text, :charwise, :before) do
-    Buffer.insert_char(buf, text)
-    :ok
-  end
-
-  defp paste_content(buf, text, :charwise, :after) do
-    Buffer.move(buf, :right)
-    Buffer.insert_char(buf, text)
     :ok
   end
 
