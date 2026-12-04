@@ -206,7 +206,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         include_forward?
       )
 
-    gutter_entries =
+    authorship_entries =
       if include_forward? and is_nil(resident_result),
         do:
           presentation_visual_entries(
@@ -491,7 +491,15 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       document_highlights: doc_highlights,
       annotations: annotations,
       gutter:
-        build_gutter(scroll, ctx, content_kind, gutter_entries, row_store_mode, state.frame_seq),
+        build_gutter(
+          scroll,
+          ctx,
+          content_kind,
+          resident_entries,
+          row_store_mode,
+          state.frame_seq,
+          authorship_entries
+        ),
       cursorline:
         build_cursorline(content_row, display_cursor_row, is_active, cursor_on_screen?, ctx),
       indent_guides: build_indent_guides(scroll, ctx, content_kind, visual_entries),
@@ -3682,7 +3690,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           RenderWindow.content_kind(),
           [visual_row_entry()],
           :windowed | {:resident, non_neg_integer()},
-          non_neg_integer() | nil
+          non_neg_integer() | nil,
+          [visual_row_entry()]
         ) :: Gutter.t() | nil
   defp build_gutter(
          %WindowScroll{} = scroll,
@@ -3690,7 +3699,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          content_kind,
          visual_entries,
          row_store_mode,
-         frame_seq
+         frame_seq,
+         authorship_entries
        )
        when content_kind in [:buffer, :agent_chat] do
     %WindowScroll{
@@ -3728,11 +3738,20 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       sign_col_width: sign_col_width,
       entries: build_gutter_entries(scroll, ctx, line_count, visual_entries, row_store_mode),
       authorship:
-        gutter_authorship(scroll, content_kind, visual_entries, row_store_mode, frame_seq)
+        gutter_authorship(scroll, content_kind, authorship_entries, row_store_mode, frame_seq)
     }
   end
 
-  defp build_gutter(_scroll, _ctx, _content_kind, _visual_entries, _mode, _frame_seq), do: nil
+  defp build_gutter(
+         _scroll,
+         _ctx,
+         _content_kind,
+         _visual_entries,
+         _mode,
+         _frame_seq,
+         _authorship_entries
+       ),
+       do: nil
 
   # Diagnostics stay out of the gutter's columns (docs/design/marks.md); the gutter
   # carries the whole document's marks only for the frontend's scrollbar overview.
