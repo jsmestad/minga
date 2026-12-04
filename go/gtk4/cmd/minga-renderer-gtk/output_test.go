@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestOutputViewportRemainsOnSecondHoldThroughEarlierReplies(t *testing.T) {

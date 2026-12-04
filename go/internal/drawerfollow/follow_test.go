@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/internal/generated"
 )
 
 func TestCommitWaitsForLatestHoldAndConsumesResumeOnlyOnRelease(t *testing.T) {

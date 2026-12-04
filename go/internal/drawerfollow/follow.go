@@ -1,7 +1,7 @@
 // Package drawerfollow reconciles local output drawer holds with committed updates.
 package drawerfollow
 
-import "github.com/getminga/minga/go/tui/internal/generated"
+import "github.com/getminga/minga/go/internal/generated"
 
 // State tracks one drawer offer and stream. Replace it when either identity changes.
 type State struct {
