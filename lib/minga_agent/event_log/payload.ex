@@ -10,7 +10,7 @@ defmodule MingaAgent.EventLog.Payload do
   alias MingaAgent.Tool.Output.Reference
 
   @max_event_bytes 256 * 1024
-  # A snapshot can hold 100 rows with 2,624 text bytes and a retained reference each. JSON may escape one text byte as six bytes.
+  # Budget for 100 fully populated rows, including retained references and up to 6× JSON text expansion.
   @max_checklist_event_bytes 2 * 1024 * 1024
   @max_depth 64
   @secret_keys MapSet.new(
@@ -120,7 +120,7 @@ defmodule MingaAgent.EventLog.Payload do
   defp sanitize_key(_key), do: {:error, :unsupported_map_key}
 
   @spec sanitize_value(String.t(), term(), non_neg_integer()) :: {:ok, term()} | {:error, term()}
-  # A typed artifact address identifies retained output; it does not authorize access. Untyped token fields still go through redaction.
+  # Typed artifact addresses are not credentials. Untyped token fields still go through redaction.
   defp sanitize_value("result_ref", %Reference{token: token} = reference, depth) do
     with {:ok, _, _} <- Reference.parse(token),
          {:ok, fields} <- sanitize(Codec.encode_reference(reference), depth + 1) do
