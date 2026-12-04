@@ -1098,8 +1098,14 @@ defmodule MingaEditor.Commands.Editing do
   @spec paste_content(pid(), String.t(), Registers.reg_type(), :before | :after) :: :ok
   defp paste_content(buf, text, :linewise, direction) do
     {line, _col} = Buffer.cursor(buf)
-    # Strip the trailing newline that linewise yanks append
-    content = String.trim_trailing(text, "\n")
+    # Remove only the separator added after the final yanked line. Additional
+    # trailing newlines represent meaningful empty rows in the register.
+    content =
+      if String.ends_with?(text, "\n") do
+        binary_part(text, 0, byte_size(text) - 1)
+      else
+        text
+      end
 
     case direction do
       :after ->
