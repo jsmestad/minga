@@ -264,9 +264,7 @@ defmodule Minga.Credo.ExplicitTargetCheckTest do
     code |> check() |> assert_issue()
 
     code
-    |> check(
-      identity_opcodes: [gui_action_test_target: "Stable target identity, not an index."]
-    )
+    |> check(identity_opcodes: [gui_action_test_target: "Stable target identity, not an index."])
     |> refute_issues()
 
     source = to_source_file(code, "lib/minga_editor/frontend/protocol/gui.ex")
