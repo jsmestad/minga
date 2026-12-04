@@ -360,7 +360,7 @@ defmodule MingaEditor.StatusBar.DataTest do
     assert %Data{common: agent_common, content: %StatusAgent{} = agent_data} =
              Data.from_state(state)
 
-    assert agent_common.status.file.name == "[no file]"
+    assert agent_common.status.file.name == ""
     assert agent_data.session_status == :thinking
 
     workspace = SessionState.focus_window(state.workspace, source_id, nil)
@@ -387,7 +387,7 @@ defmodule MingaEditor.StatusBar.DataTest do
     assert common.status.agent.agent_status == :needs_you
   end
 
-  test "agent no-buffer fallback stays explicit while the project home names itself" do
+  test "a conversation without a file omits the filename while project Home names itself" do
     buffer_state =
       put_in(
         state_with_tab_bar(TabBar.new(Tab.new_file(1, "main.ex"))).workspace.launchpad,
@@ -404,7 +404,7 @@ defmodule MingaEditor.StatusBar.DataTest do
     assert %Data{
              common: %Common{
                status: %SemanticStatusData{
-                 file: %StatusFile{name: "[no file]", filetype: :text},
+                 file: %StatusFile{name: "", filetype: :text},
                  cursor: %StatusCursor{line: 0, col: 0, line_count: 1}
                }
              },
@@ -414,6 +414,15 @@ defmodule MingaEditor.StatusBar.DataTest do
     assert agent_data.common.raw_diagnostic_counts == nil
     assert agent_data.common.status.diagnostics.counts == {0, 0, 0, 0}
     assert Data.to_modeline_data(agent_data).diagnostic_counts == nil
+
+    theme = MingaEditor.UI.Theme.get!(:doom_one)
+
+    %{left: left, right: right} =
+      Data.with_modeline_segments(agent_data, theme).common.status.modeline_segments
+
+    ids = Enum.map(left ++ right, & &1.id)
+    assert :mode in ids
+    refute :filename in ids
   end
 
   test "threads active_tool_name from state into modeline data and clears it on status changes" do

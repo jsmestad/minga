@@ -1321,6 +1321,7 @@ exits = [
   { key = "esc esc SPC a v", click = "close split", to = "edit.working" },
   { key = "q (Normal mode, outside the composer)", click = "", to = "edit.working" },
 ]
+notes = "With the conversation focused, the title bar and modeline do not show a missing-file placeholder."
 
 [[scenario]]
 id = "minga.queue"

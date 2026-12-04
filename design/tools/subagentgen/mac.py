@@ -80,7 +80,7 @@ right=f'''<div style="width:620px;flex:none;display:flex;flex-direction:column;b
 head=open(BOARDS+'/V41Talk.dc.html').read()
 pre=head[:head.index('</div><div style="flex:1;display:flex;min-height:0">')]
 pre=pre.replace("<title>V4.1: talking to Minga</title>","<title>V4.1: peeking at a subagent</title>")
-pre=pre.replace('<span style="font-weight:600">Show the plan limit instead of “rate limited”</span>  <span style="color:#8f8d88">with chrome_state.ex · main</span>','<span style="font-weight:600">Review the marketing site for unfair claims</span>  <span style="color:#8f8d88">with Editorial and Jargon Roaster · main</span>')
+pre+='  <div style="position:absolute;left:0;right:0;text-align:center;pointer-events:none"><span style="font-weight:600">Review the marketing site for unfair claims</span>  <span style="color:#8f8d88">with Editorial and Jargon Roaster · main</span></div>\n'
 mode=f'''<div style="height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 12px;background:#24252b;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#a5a39e">
   <span style="padding:1px 8px;border-radius:5px;background:rgba(108,184,245,0.22);color:#6cb8f5;font-weight:700;font-size:11px" class="mono">NORMAL</span>
   <span style="color:#ecebe8">*minga: Editorial and Jargon Roaster*</span>

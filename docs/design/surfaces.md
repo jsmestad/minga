@@ -8,6 +8,8 @@ Traffic lights, the small `minga` wordmark, and the centred file name followed b
 
 The title names the focused window, which is what macOS shows in the Window menu, Mission Control and ``⌘` `` switching. There is one modeline, and it follows focus as the title does: its file segment names the focused window's buffer ([ADR-0009](../adr/0009-one-modeline-and-window-labels.md)). While two or more buffer windows are visible, each one shows a one-row label at its top edge with its buffer's name, so a window you are not in is still named; with a single window there is no label. Terminal windows show the buffer and its working directory: `*terminal 2*  ~/code/minga`. The TUI has no title bar; the terminal tab title (OSC 2) carries `retry.ex · minga`.
 
+When the conversation has focus and no file of its own, leave the title bar's centre and the modeline's file slot empty. The wordmark, mode and task status stay.
+
 ## Modeline
 
 The modeline is the spine. It is the one place state is always visible.
