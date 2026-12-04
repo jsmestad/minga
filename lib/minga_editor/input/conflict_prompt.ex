@@ -31,13 +31,24 @@ defmodule MingaEditor.Input.ConflictPrompt do
         mods
       )
       when is_pid(buf) and band(mods, @chord_mods) == 0 do
-    Buffer.reload(buf)
     name = Path.basename(Buffer.file_path(buf) || "buffer")
 
-    {:handled,
-     state
-     |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
-     |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish("#{name} reloaded (changed on disk)")}
+    case Buffer.reload(buf) do
+      :ok ->
+        {:handled,
+         state
+         |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
+         |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+           "#{name} reloaded (changed on disk)"
+         )}
+
+      {:error, reason} ->
+        {:handled,
+         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+           state,
+           "#{name} reload failed: #{inspect(reason)}"
+         )}
+    end
   end
 
   def handle_key(

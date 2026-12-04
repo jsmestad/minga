@@ -674,6 +674,17 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :reload, @file_io_call_timeout)
   end
 
+  @doc "Reloads observed disk content when the file metadata still matches the observation."
+  @spec reload_with_content(
+          GenServer.server(),
+          String.t(),
+          {integer(), non_neg_integer()}
+        ) :: :ok | {:error, term()}
+  def reload_with_content(server, content, metadata)
+      when is_binary(content) and is_tuple(metadata) do
+    GenServer.call(server, {:reload_with_content, content, metadata}, @file_io_call_timeout)
+  end
+
   @doc "Saves the buffer content to a specific file path."
   @spec save_as(GenServer.server(), String.t()) :: :ok | {:error, term()}
   def save_as(server, file_path) do
@@ -810,6 +821,12 @@ defmodule Minga.Buffer.Process do
   @spec acknowledge_disk_change(GenServer.server()) :: :ok
   def acknowledge_disk_change(server) do
     GenServer.call(server, :acknowledge_disk_change, @file_io_call_timeout)
+  end
+
+  @doc "Acknowledges an observed disk metadata tuple without rereading the file."
+  @spec acknowledge_disk_metadata(GenServer.server(), {integer(), non_neg_integer()}) :: :ok
+  def acknowledge_disk_metadata(server, metadata) when is_tuple(metadata) do
+    GenServer.call(server, {:acknowledge_disk_metadata, metadata}, @file_io_call_timeout)
   end
 
   @doc "Returns the full text content of the buffer."
@@ -2551,6 +2568,20 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call({:reload_with_content, _content, _metadata}, _from, %{file_path: nil} = state) do
+    {:reply, {:error, :no_file_path}, state}
+  end
+
+  def handle_call({:reload_with_content, content, metadata}, _from, state) do
+    case Persistence.file_metadata(state, state.file_path) do
+      ^metadata ->
+        {:reply, :ok, reload_text(state, content, metadata), {:continue, :retry_minga_waits}}
+
+      _other ->
+        {:reply, {:error, :stale}, state}
+    end
+  end
+
   def handle_call({:prepare_save_as, file_path, overwrite}, _from, state) do
     target = Path.expand(file_path)
     {:reply, prepare_save_intent(state, target, overwrite), state}
@@ -2748,6 +2779,10 @@ defmodule Minga.Buffer.Process do
       {:error, _reason} ->
         {:reply, :ok, state}
     end
+  end
+
+  def handle_call({:acknowledge_disk_metadata, metadata}, _from, state) do
+    {:reply, :ok, BufState.acknowledge_disk_metadata(state, metadata)}
   end
 
   def handle_call(:content, _from, state) do
@@ -3870,7 +3905,10 @@ defmodule Minga.Buffer.Process do
   # Takes the file's text as the new saved text.
   # The difference is a history edit, never a reset (ADR-0012, decision 10).
   @spec reload_text(state(), binary()) :: state()
-  defp reload_text(state, text) do
+  defp reload_text(state, text), do: reload_text(state, text, nil)
+
+  @spec reload_text(state(), binary(), {integer(), non_neg_integer()} | nil) :: state()
+  defp reload_text(state, text, metadata) do
     {line, col} = Document.cursor(state.document)
     new_buf = Document.new(text)
     line_count = Document.line_count(new_buf)
@@ -3890,7 +3928,7 @@ defmodule Minga.Buffer.Process do
     first_line = text |> String.split("\n", parts: 2) |> List.first("")
     filetype = Language.detect_filetype_from_content(state.file_path, first_line)
 
-    {new_mtime, new_size} = Persistence.file_metadata(state, state.file_path)
+    {new_mtime, new_size} = metadata || Persistence.file_metadata(state, state.file_path)
 
     new_state = %{
       BufState.accept_saved_content(state, {new_mtime, new_size}, text)

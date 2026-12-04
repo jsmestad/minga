@@ -1058,21 +1058,29 @@ defmodule MingaEditor do
   end
 
   # ── File watcher notification ──
-  def handle_info({:file_changed_on_disk, path} = msg, state) do
-    new_state = FileWatcherHelpers.handle_file_change(state, path)
+  def handle_info({:file_changed_on_disk, path, :bulk}, state) do
+    handle_file_changed_on_disk(state, path, :bulk)
+  end
+
+  def handle_info({:file_changed_on_disk, path}, state) do
+    handle_file_changed_on_disk(state, path, :native)
+  end
+
+  defp handle_file_changed_on_disk(state, path, source) do
+    new_state = FileWatcherHelpers.handle_file_change(state, path, source)
     expanded = Path.expand(path)
-    source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
+    buffer_source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
 
     new_state =
       MessageLog.log_file(
         new_state,
         "External change detected",
         "External change detected: #{path}",
-        source
+        buffer_source
       )
 
-    new_state = FileEventHandler.dispatch(new_state, msg)
-    {:noreply, if(source, do: schedule_render(new_state, 16), else: new_state)}
+    new_state = FileEventHandler.dispatch(new_state, {:file_changed_on_disk, path})
+    {:noreply, if(buffer_source, do: schedule_render(new_state, 16), else: new_state)}
   end
 
   def handle_info(

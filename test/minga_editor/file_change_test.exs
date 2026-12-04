@@ -180,6 +180,40 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
+  test "missing baseline ignores external create and keeps ordinary save safe", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "created-later.txt")
+    ctx = start_editor("", file_path: path)
+    send_keys_sync(ctx, "ilocal<Esc>")
+
+    File.write!(path, "external")
+    notify_file_changed(ctx, path)
+
+    refute conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "local")
+    assert BufferProcess.save(ctx.buffer) == {:error, :file_changed}
+    assert File.read!(path) == "external"
+  end
+
+  @tag :tmp_dir
+  test "failed conflict reload keeps prompt active", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "vanished.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    send_keys_sync(ctx, "ix<Esc>")
+
+    File.write!(path, "external")
+    notify_file_changed(ctx, path)
+    File.rm!(path)
+    send_key_sync(ctx, ?r)
+
+    assert conflict_open?(ctx)
+    assert String.contains?(buffer_content(ctx), "x")
+    assert notice_message(ctx) =~ "reload failed"
+  end
+
+  @tag :tmp_dir
   test "other keys during conflict prompt leave the prompt active", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "ignore.txt")
     File.write!(path, "original")

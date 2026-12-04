@@ -20,6 +20,7 @@ defmodule MingaEditor.FileWatcherHelpers do
   alias MingaEditor.State.ModalOverlay.Conflict, as: ConflictPayload
 
   @type state :: EditorState.t()
+  @type change_source :: :native | :bulk
 
   @doc """
   Handles a file change notification from the file watcher.
@@ -28,7 +29,10 @@ defmodule MingaEditor.FileWatcherHelpers do
   dirty and whether the file actually changed on disk.
   """
   @spec handle_file_change(state(), String.t()) :: state()
-  def handle_file_change(state, path) do
+  def handle_file_change(state, path), do: handle_file_change(state, path, :native)
+
+  @spec handle_file_change(state(), String.t(), change_source()) :: state()
+  def handle_file_change(state, path, source) when source in [:native, :bulk] do
     case find_buffer_for_path(state, path) do
       nil ->
         state
@@ -36,8 +40,14 @@ defmodule MingaEditor.FileWatcherHelpers do
       buf ->
         case safe_buffer_state(buf) do
           {:ok, buf_state} ->
-            {disk_mtime, disk_size} = file_stat(path)
-            handle_change(state, buf, path, buf_state, disk_mtime, disk_size)
+            case BufState.mtime(buf_state) do
+              nil ->
+                state
+
+              _mtime ->
+                {disk_mtime, disk_size} = file_stat(path)
+                handle_change(state, buf, path, buf_state, disk_mtime, disk_size, source)
+            end
 
           :unavailable ->
             state
@@ -154,66 +164,107 @@ defmodule MingaEditor.FileWatcherHelpers do
           String.t(),
           BufState.t(),
           integer() | nil,
-          non_neg_integer() | nil
-        ) ::
-          state()
-  defp handle_change(state, _buf, _path, _buf_state, nil, _size), do: state
+          non_neg_integer() | nil,
+          change_source()
+        ) :: state()
+  defp handle_change(state, _buf, _path, _buf_state, nil, _size, _source), do: state
 
-  defp handle_change(state, buf, path, buf_state, disk_mtime, disk_size) do
-    disk_changed? = Persistence.changed_since_saved?(buf_state, disk_mtime, disk_size)
+  defp handle_change(state, buf, path, buf_state, disk_mtime, disk_size, source) do
+    observation = observe_change(buf_state, path, disk_mtime, disk_size, source)
+    dirty? = BufState.dirty?(buf_state)
 
-    if not disk_changed? and
-         {BufState.mtime(buf_state), BufState.file_size(buf_state)} != {disk_mtime, disk_size} do
-      Buffer.acknowledge_disk_change(buf)
+    case observation do
+      :unchanged ->
+        acknowledge_metadata(buf, buf_state, disk_mtime, disk_size)
+        state
+
+      {:changed, content} ->
+        handle_known_change(
+          state,
+          buf,
+          path,
+          content,
+          dirty?,
+          {disk_mtime, disk_size}
+        )
+
+      {:error, reason} ->
+        Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
+        state
     end
-
-    handle_known_change(
-      state,
-      buf,
-      path,
-      disk_changed?,
-      BufState.dirty?(buf_state)
-    )
   end
 
-  @spec handle_known_change(state(), pid(), String.t(), boolean(), boolean()) :: state()
-  defp handle_known_change(state, _buf, _path, false, _dirty), do: state
-
-  defp handle_known_change(
-         state,
-         buf,
-         path,
-         true,
-         false
-       ) do
-    Buffer.reload(buf)
-    name = Path.basename(path)
-
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "#{name} reloaded (changed on disk)"
-    )
+  defp observe_change(buf_state, _path, disk_mtime, disk_size, :bulk) do
+    metadata_observation(buf_state, disk_mtime, disk_size)
   end
 
-  defp handle_known_change(
-         state,
-         buf,
-         path,
-         true,
-         true
-       ) do
+  defp observe_change(buf_state, path, disk_mtime, disk_size, :native) do
+    case BufState.file_hash(buf_state) do
+      nil ->
+        metadata_observation(buf_state, disk_mtime, disk_size)
+
+      hash ->
+        case Persistence.read_content(buf_state, path) do
+          {:ok, content} ->
+            if Persistence.content_fingerprint(content) == hash do
+              :unchanged
+            else
+              {:changed, content}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+    end
+  end
+
+  defp metadata_observation(buf_state, disk_mtime, disk_size) do
+    if {BufState.mtime(buf_state), BufState.file_size(buf_state)} ==
+         {disk_mtime, disk_size} do
+      :unchanged
+    else
+      {:changed, nil}
+    end
+  end
+
+  defp acknowledge_metadata(buf, buf_state, disk_mtime, disk_size) do
+    if {BufState.mtime(buf_state), BufState.file_size(buf_state)} !=
+         {disk_mtime, disk_size} do
+      Buffer.acknowledge_disk_metadata(buf, {disk_mtime, disk_size})
+    end
+  end
+
+  defp handle_known_change(state, buf, path, _content, true, _metadata) do
     name = Path.basename(path)
 
-    state =
-      MingaEditor.Shell.Traditional.ModalWorkflow.open(
-        state,
-        {:conflict, ConflictPayload.new(buf, path)}
-      )
-
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
+    state
+    |> MingaEditor.Shell.Traditional.ModalWorkflow.open(
+      {:conflict, ConflictPayload.new(buf, path)}
+    )
+    |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
       "#{name} changed on disk. [r]eload / [k]eep"
     )
+  end
+
+  defp handle_known_change(state, buf, path, content, false, metadata) do
+    result =
+      if is_binary(content) do
+        Buffer.reload_with_content(buf, content, metadata)
+      else
+        Buffer.reload(buf)
+      end
+
+    case result do
+      :ok ->
+        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          state,
+          "#{Path.basename(path)} reloaded (changed on disk)"
+        )
+
+      {:error, reason} ->
+        Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
+        state
+    end
   end
 
   @spec safe_buffer_state(pid()) :: {:ok, BufState.t()} | :unavailable
