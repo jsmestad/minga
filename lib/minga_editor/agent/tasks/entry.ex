@@ -114,6 +114,12 @@ defmodule MingaEditor.Agent.Tasks.Entry do
 
   def name(%__MODULE__{} = entry, _title), do: entry
 
+  @spec bind_conversation(t(), String.t()) :: t()
+  def bind_conversation(%__MODULE__{task_id: nil} = entry, id) when is_binary(id),
+    do: %{entry | task_id: id}
+
+  def bind_conversation(%__MODULE__{} = entry, _id), do: entry
+
   @doc "Replaces the task's title, for an explicit rename."
   @spec rename(t(), String.t()) :: t()
   def rename(%__MODULE__{} = entry, title) when is_binary(title) do

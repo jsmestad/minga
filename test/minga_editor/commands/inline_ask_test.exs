@@ -165,7 +165,9 @@ defmodule MingaEditor.Commands.InlineAskTest do
     assert InlineAsk.agent_prompt(ask) =~ "Relevant text:\none\ntwo\nthree"
   end
 
-  test "promote creates an agent workspace with the file and seeded chat", %{tmp_dir: root} do
+  test "promoting opens an ordinary conversation beside the source and seeds its history", %{
+    tmp_dir: root
+  } do
     {state, buffer} = state_with_file(root, "lib/auth.ex")
     state = InlineAskCommand.open(state)
 
@@ -177,29 +179,33 @@ defmodule MingaEditor.Commands.InlineAskTest do
       |> InlineAsk.append_response("It authenticates users.")
       |> InlineAsk.answered()
 
-    parent = self()
+    source = state.workspace.windows.active
 
-    state =
-      InlineAskCommand.promote(state, ask,
-        session_starter: fn start_state, follow_up ->
-          send(parent, {:start_follow_up, follow_up})
-          fake_start_agent_session(start_state)
-        end
-      )
+    state = %{
+      state
+      | agent_connection: MingaEditor.State.AgentConnection.new(Minga.Test.StubProvider)
+    }
 
-    assert_receive {:start_follow_up,
-                    {:seed, [{:user, "What is this?"}, {:assistant, "It authenticates users."}]}}
+    promoted =
+      state
+      |> InlineAskCommand.promote(ask)
+      |> Minga.Test.AgentSessionStart.settle()
+      |> Minga.Test.AgentSessionStart.settle_follow_ups()
 
-    assert active_ask(state, buffer) == nil
-    assert %EditorState{shell_runtime: %Runtime{state: %{tab_bar: tb}}} = state
-    assert %{kind: :agent} = TabBar.active(tb)
-    assert workspace = TabBar.active_workspace(tb)
-    assert Enum.any?(workspace.files, &(&1.display_name == "auth.ex"))
+    id = MingaEditor.State.Conversations.focused_id(promoted)
+    session = MingaEditor.State.Conversations.session(promoted)
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
 
-    assert %{content: {:agent_chat, :semantic}} =
-             state.workspace.windows.map[state.workspace.windows.active]
+    assert MingaAgent.Session.session_id(session) == id
+    assert %{content: {:buffer, ^buffer}} = promoted.workspace.windows.map[source]
 
-    assert %{visible?: true, prompt: ""} = Minga.Test.AgentWorkflowDriver.chat_model(state)
+    assert [{:user, "What is this?"}, {:assistant, "It authenticates users."}] ==
+             Enum.filter(
+               MingaAgent.Session.messages(session),
+               &match?({kind, _} when kind in [:user, :assistant], &1)
+             )
+
+    assert active_ask(promoted, buffer) == nil
   end
 
   defp state_with_file(root, rel_path, content \\ "hello") do
@@ -248,33 +254,6 @@ defmodule MingaEditor.Commands.InlineAskTest do
     }
 
     %{state | workspace: workspace}
-  end
-
-  defp fake_start_agent_session(
-         %EditorState{shell_runtime: %Runtime{state: %{tab_bar: %TabBar{} = tb}}} = state
-       ) do
-    session_pid = self()
-    active_tab = TabBar.active(tb)
-    {tb, workspace} = TabBar.add_workspace(tb, "Inline Ask", session_pid)
-
-    tb =
-      tb
-      |> TabBar.move_tab_to_workspace(active_tab.id, workspace.id)
-      |> TabBar.set_workspace_session(workspace.id, session_pid)
-
-    then(state, fn root ->
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(root.shell_runtime),
-          tb
-        )
-
-      %{
-        root
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-      }
-    end)
   end
 
   defp put_visual_selection(state, anchor) do

@@ -70,6 +70,7 @@ defmodule MingaEditor.UI.Picker.Context do
     :options_server,
     :theme,
     :project_root,
+    conversations: %{},
     retained_files: MapSet.new(),
     project_server: Minga.Project,
     pins: %MingaEditor.State.Pins{root: nil},
@@ -89,6 +90,7 @@ defmodule MingaEditor.UI.Picker.Context do
           viewport: Viewport.t(),
           tab_bar: TabBar.t(),
           agent_session: pid() | nil,
+          conversations: MingaEditor.State.Conversations.t(),
           live_agent: AgentState.t() | nil,
           live_agent_ui: UIState.t() | nil,
           picker_ui: map(),
@@ -123,7 +125,7 @@ defmodule MingaEditor.UI.Picker.Context do
   """
   @spec from_editor_state(State.t(), map() | nil) :: t()
   def from_editor_state(%State{} = state, extra_context \\ nil) do
-    agent_session = MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+    agent_session = MingaEditor.State.Conversations.session(state)
     picker_ui = picker_ui_from_modal(state, extra_context)
 
     %__MODULE__{
@@ -135,6 +137,7 @@ defmodule MingaEditor.UI.Picker.Context do
       viewport: state.frontend.terminal_viewport,
       tab_bar: state.shell_runtime.state.tab_bar,
       agent_session: agent_session,
+      conversations: state.conversations,
       live_agent: WorkspaceStatus.live_agent(state.shell_runtime.state),
       live_agent_ui: state.workspace.agent_ui,
       picker_ui: picker_ui,

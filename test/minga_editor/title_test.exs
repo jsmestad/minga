@@ -151,7 +151,9 @@ defmodule MingaEditor.TitleTest do
   describe "format/2 with EditorState (content-aware)" do
     test "agent chat window shows Agent in title" do
       {:ok, file_buf} = BufferProcess.start_link(content: "code")
-      agent_window = Window.new_agent_chat(1, 24, 80)
+
+      agent_window =
+        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -174,7 +176,7 @@ defmodule MingaEditor.TitleTest do
     end
 
     test "the project home names itself, not a missing file" do
-      home_window = 1 |> Window.new_agent_chat(24, 80) |> Window.show_empty_state()
+      home_window = Window.new_empty_state(1, 24, 80)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -331,7 +333,9 @@ defmodule MingaEditor.TitleTest do
 
     test "agent chat window shows Agent" do
       {:ok, file_buf} = BufferProcess.start_link(content: "code")
-      agent_window = Window.new_agent_chat(1, 24, 80)
+
+      agent_window =
+        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},

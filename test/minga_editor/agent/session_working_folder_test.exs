@@ -14,8 +14,6 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
 
   @no_folder "Minga has no folder to work in. Open a file or a folder."
 
@@ -191,9 +189,6 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
   defp state(manager) do
     state = TestHelpers.base_state(rendering: :disabled)
 
-    state =
-      MingaEditor.WorkspaceWorkflow.install_tab_bar(state, TabBar.new(Tab.new_file(1, "f.ex")))
-
     connection = AgentConnection.new(Minga.Test.StubProvider)
     %{state | agent_connection: %{connection | session_manager: manager}}
   end
@@ -216,7 +211,7 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
       active_index: Enum.find_index(list, &(&1 == active))
     }
 
-    %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+    %{state | workspace: SessionState.activate_buffer(state.workspace, buffers)}
   end
 
   defp recording_manager do

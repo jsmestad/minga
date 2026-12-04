@@ -468,6 +468,7 @@ defmodule Minga.Integration.GUIProtocolTest do
         %{visible: true} = d ->
           %AgentChat{
             visible?: true,
+            title: Map.get(d, :title),
             lifecycle: Map.get(d, :lifecycle, :conversation),
             lifecycle_headline: Map.get(d, :lifecycle_headline, ""),
             draft_note: Map.get(d, :draft_note, ""),
@@ -568,6 +569,17 @@ defmodule Minga.Integration.GUIProtocolTest do
     test "a failed start's needs-you status decodes as its own status", %{harness: harness} do
       command = encode_gui_agent_chat(%{visible: true, status: :needs_you})
       assert %{"status" => 6} = round_trip(harness, command, "gui_agent_chat")
+    end
+
+    test "agent chat names its conversation independently of model or draft", %{harness: harness} do
+      chat = %{visible: true, model: "Human brain", title: "Investigate cache", prompt: "draft"}
+      command = encode_gui_agent_chat(chat)
+
+      assert %{"title" => "Investigate cache", "model" => "Human brain", "prompt" => "draft"} =
+               round_trip(harness, command, "gui_agent_chat")
+
+      assert %{"title" => ""} =
+               round_trip(harness, encode_gui_agent_chat(%{chat | title: nil}), "gui_agent_chat")
     end
 
     test "Started-row navigation distinguishes an unfocused prompt from a focused normal-mode prompt",

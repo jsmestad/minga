@@ -11,24 +11,15 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
   alias Minga.Buffer
   alias Minga.Log
   alias Minga.Distribution.ConnectionManager
-  alias Minga.Project.FileRef
   alias MingaEditor.Agent.Activity
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.FileChange
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Buffers
   alias MingaEditor.State.Remote
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.File
-  alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace
   alias MingaAgent.Session
 
   @typep reload_notice ::
@@ -43,9 +34,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
     |> record_file_activity(path)
     |> record_edit(change)
     |> track_active_shell_agent_file(path)
-    |> associate_file_with_agent_workspace(path)
     |> add_file_changed_message(change)
-    |> refresh_selected_preview(path)
     |> MingaEditor.schedule_render(16)
     |> log_reload_notices(notices)
   end
@@ -53,15 +42,8 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
   @spec record_edit(EditorState.t(), FileChange.t()) :: EditorState.t()
   defp record_edit(state, change) do
     ui = state.workspace.agent_ui
-    timeline = EditTimeline.record_edit(ui.view.edit_timeline, change)
+    timeline = EditTimeline.record_edit(ui.edit_timeline, change)
     TraditionalWorkflow.install_agent_ui(state, UIState.replace_edit_timeline(ui, timeline))
-  end
-
-  @spec refresh_selected_preview(EditorState.t(), String.t()) :: EditorState.t()
-  defp refresh_selected_preview(state, path) do
-    ui = state.workspace.agent_ui
-    preview = Preview.refresh_after_write(ui.view.preview, path)
-    TraditionalWorkflow.install_agent_ui(state, UIState.replace_preview(ui, preview))
   end
 
   @spec reload_remote_buffer_if_open(EditorState.t(), FileChange.t()) ::
@@ -85,7 +67,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
 
   @spec current_remote_target(EditorState.t()) :: {:ok, String.t(), node()} | :error
   defp current_remote_target(state) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       pid when is_pid(pid) and node(pid) != node() -> remote_target(node(pid))
       _session -> :error
     end
@@ -228,7 +210,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
 
   @spec add_file_changed_message(EditorState.t(), FileChange.t()) :: EditorState.t()
   defp add_file_changed_message(state, %FileChange{path: path, tool_name: tool_name}) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       pid when is_pid(pid) ->
         short_path = shorten_to_relative(state, path)
         Session.add_system_message(pid, "#{file_change_verb(tool_name)} #{short_path}")
@@ -261,7 +243,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
 
     activity =
       Activity.record_file(
-        ui.view.activity,
+        ui.activity,
         Activity.task_author(UIState.task_id(ui)),
         path,
         identity
@@ -273,7 +255,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
   @spec track_active_shell_agent_file(EditorState.t(), String.t()) :: EditorState.t()
   defp track_active_shell_agent_file(state, path) do
     state = Workflow.ensure_available(state)
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
     track_shell_agent_file(state, session, path)
   end
 
@@ -292,104 +274,6 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
     %{state | shell_runtime: runtime}
   end
 
-  @spec associate_file_with_agent_workspace(EditorState.t(), String.t()) :: EditorState.t()
-  defp associate_file_with_agent_workspace(state, path) do
-    tab_bar = traditional_tab_bar(state)
-    associate_file_with_agent_workspace(state, path, tab_bar)
-  end
-
-  @spec associate_file_with_agent_workspace(EditorState.t(), String.t(), TabBar.t() | nil) ::
-          EditorState.t()
-  defp associate_file_with_agent_workspace(state, _path, nil), do: state
-
-  defp associate_file_with_agent_workspace(state, path, tab_bar) do
-    session = Runtime.active_session(state.shell_runtime)
-
-    with pid when is_pid(pid) <- session,
-         {:ok, file_ref} <- file_ref_for_path(state, path),
-         %Workspace{id: workspace_id} <- TabBar.find_workspace_by_session(tab_bar, pid),
-         %Tab{id: tab_id} = tab <-
-           find_unassociated_file_tab(tab_bar, file_ref, workspace_id, state) do
-      # A task may own file membership without taking over its editor presentation.
-      tab_bar =
-        if retain_ordinary_presentation?(tab_bar, tab, state),
-          do: tab_bar,
-          else: TabBar.move_tab_to_workspace(tab_bar, tab_id, workspace_id)
-
-      install_tab_bar(state, TabBar.retarget_workspace_file(tab_bar, workspace_id, nil, file_ref))
-    else
-      _unavailable -> state
-    end
-  end
-
-  @spec retain_ordinary_presentation?(TabBar.t(), Tab.t(), EditorState.t()) :: boolean()
-  defp retain_ordinary_presentation?(
-         _tabs,
-         %Tab{group_id: 0, payload: %File{conversation_return: {_, _, _}}},
-         _state
-       ),
-       do: true
-
-  defp retain_ordinary_presentation?(%TabBar{active_id: id}, %Tab{id: id, group_id: 0}, state),
-    do: Windows.split?(state.workspace.windows)
-
-  defp retain_ordinary_presentation?(
-         _tabs,
-         %Tab{group_id: 0, context: %{windows: %Windows{} = windows}},
-         _state
-       ),
-       do: Windows.split?(windows)
-
-  defp retain_ordinary_presentation?(_tabs, _tab, _state), do: false
-
-  @spec traditional_tab_bar(EditorState.t()) :: TabBar.t() | nil
-  defp traditional_tab_bar(state), do: Runtime.traditional_tab_bar(state.shell_runtime)
-
-  @spec install_tab_bar(EditorState.t(), TabBar.t()) :: EditorState.t()
-  defp install_tab_bar(%EditorState{} = state, %TabBar{} = tab_bar) do
-    MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tab_bar)
-  end
-
-  @spec file_ref_for_path(EditorState.t(), String.t()) :: {:ok, FileRef.t()} | {:error, term()}
-  defp file_ref_for_path(state, path) do
-    case project_root(state) do
-      root when is_binary(root) -> FileRef.from_path(root, path)
-      _root -> {:error, :missing_project_root}
-    end
-  end
-
   @spec project_root(EditorState.t()) :: String.t() | nil
   defp project_root(state), do: state.workspace.file_tree.project_root
-
-  @spec find_unassociated_file_tab(TabBar.t(), FileRef.t(), non_neg_integer(), EditorState.t()) ::
-          Tab.t() | nil
-  defp find_unassociated_file_tab(tab_bar, %FileRef{} = file_ref, workspace_id, state) do
-    Enum.find(tab_bar.tabs, fn tab ->
-      tab.kind == :file and tab.group_id != workspace_id and
-        FileRef.equal?(tab_file_ref(tab, state), file_ref)
-    end)
-  end
-
-  @spec tab_file_ref(Tab.t(), EditorState.t()) :: FileRef.t() | nil
-  defp tab_file_ref(%Tab{kind: :file, payload: %File{file_ref: %FileRef{} = file_ref}}, _state),
-    do: file_ref
-
-  defp tab_file_ref(%Tab{context: context}, state) do
-    with %{buffers: %Buffers{active: buffer}} when is_pid(buffer) <-
-           TabContext.to_workspace_map(context),
-         path when is_binary(path) <- safe_buffer_path(buffer),
-         root when is_binary(root) <- project_root(state),
-         {:ok, file_ref} <- FileRef.from_path(root, path) do
-      file_ref
-    else
-      _unavailable -> nil
-    end
-  end
-
-  @spec safe_buffer_path(pid()) :: String.t() | nil
-  defp safe_buffer_path(buffer) when is_pid(buffer) do
-    Buffer.file_path(buffer)
-  catch
-    :exit, _reason -> nil
-  end
 end

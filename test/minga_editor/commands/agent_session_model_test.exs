@@ -25,7 +25,7 @@ defmodule MingaEditor.Commands.AgentSessionModelTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.Conversations
   alias MingaEditor.VimState
   alias MingaEditor.Window
 
@@ -43,18 +43,17 @@ defmodule MingaEditor.Commands.AgentSessionModelTest do
     assert Panel.ensure_configured_model(panel).model_name == ModelSelection.id(selection)
   end
 
-  test "a background start with :model starts its workspace on that route" do
+  test "an explicitly selected model starts the split on that route" do
     selection = ModelSelectionFixture.selection()
 
     state =
-      AgentSession.start_agent_session(editor_state(),
-        background: true,
+      AgentSession.start_conversation(editor_state(),
         session_start_hook_enabled?: false,
         recover_interrupted_work?: false,
         model: selection
       )
 
-    assert background_panel(state).model_name == ModelSelection.id(selection)
+    assert state.workspace.agent_ui.panel.model_name == ModelSelection.id(selection)
     stop_started(state)
   end
 
@@ -77,19 +76,18 @@ defmodule MingaEditor.Commands.AgentSessionModelTest do
 
     started = MingaEditor.UI.Prompt.NewTask.on_submit("Add tests", prompted)
 
-    assert background_panel(started).model_name == ModelSelection.id(selection)
+    assert started.workspace.agent_ui.panel.model_name == ModelSelection.id(selection)
     stop_started(started)
   end
 
-  test "a background start without :model keeps the configured default" do
+  test "a conversation without a model override keeps the configured default" do
     state =
-      AgentSession.start_agent_session(editor_state(),
-        background: true,
+      AgentSession.start_conversation(editor_state(),
         session_start_hook_enabled?: false,
         recover_interrupted_work?: false
       )
 
-    refute String.starts_with?(background_panel(state).model_name, "ms2_")
+    refute String.starts_with?(state.workspace.agent_ui.panel.model_name, "ms2_")
     stop_started(state)
   end
 
@@ -110,23 +108,12 @@ defmodule MingaEditor.Commands.AgentSessionModelTest do
     ConnectionSnapshot.new(target, :configured, selection, provider, :idle, nil)
   end
 
-  @spec background_panel(EditorState.t()) :: Panel.t()
-  defp background_panel(state) do
-    assert [%{payload: %WorkspaceAgent{agent_ui: %UIState{panel: panel}}}] =
-             Enum.filter(state.shell_runtime.state.tab_bar.workspaces, &(&1.kind == :agent))
-
-    panel
-  end
-
   @spec stop_started(EditorState.t()) :: :ok
   defp stop_started(state) do
     state = Minga.Test.AgentSessionStart.settle(state)
 
-    for %{kind: :agent, payload: %WorkspaceAgent{session: session}} <-
-          state.shell_runtime.state.tab_bar.workspaces,
-        is_pid(session) do
-      MingaAgent.SessionManager.stop_session_by_pid(session)
-    end
+    if session = Conversations.session(state),
+      do: MingaAgent.SessionManager.stop_session_by_pid(session)
 
     :ok
   end

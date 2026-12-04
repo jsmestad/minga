@@ -43,7 +43,10 @@ defmodule MingaEditor.RenderModel.UI.EmptyStateBuilderTest do
   end
 
   test "hidden when the active render window is agent chat" do
-    agent_window = render_window(Window.new_agent_chat(1, 24, 80))
+    agent_window =
+      render_window(
+        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      )
 
     assert %EmptyState{visible?: false} = EmptyStateBuilder.build(ctx(home([]), agent_window))
   end

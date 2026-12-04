@@ -788,7 +788,8 @@ func (m *Model) queueAgentWheelScroll(msg tea.MouseMsg, delta int) {
 		return
 	}
 	mouse := msg.Mouse()
-	if !m.layout.body.Contains(mouse.X, mouse.Y) {
+	x, y := m.layout.body.Translate(mouse.X, mouse.Y)
+	if !m.parentAgentBody().Contains(x, y) {
 		return
 	}
 	m.transcript.scrollBy(delta)
@@ -970,11 +971,13 @@ func (m Model) View() tea.View {
 	if m.outputDrawerFocused() {
 		return view
 	}
-	if chat, ok := m.agentChat(); ok && chat.Visible {
-		if _, focused := m.focusedSubagentPeek(); !focused {
-			view.Cursor = m.agentPromptCursor()
-		}
-	} else {
+	if _, focused := m.focusedSubagentPeek(); focused {
+		return view
+	}
+	if m.agentChatVisible() {
+		view.Cursor = m.agentPromptCursor()
+	}
+	if view.Cursor == nil {
 		view.Cursor = m.residentCursor()
 	}
 	return view
@@ -999,6 +1002,9 @@ func (m Model) residentCursor() *tea.Cursor {
 
 func (m Model) residentCursorPosition() (int, int, byte, bool) {
 	for _, id := range m.windowOrder {
+		if id == protocol.AgentPromptWindowID {
+			continue
+		}
 		window := m.windows[id]
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)

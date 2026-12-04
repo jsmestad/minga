@@ -447,7 +447,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   end
 
   defp dispatch_action(state, {:agent_tool_toggle, message_id}) do
-    session = MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     if session do
       try do
@@ -500,6 +500,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   # The header names its Agent surface even when another panel owns keyboard focus.
   defp dispatch_action(state, {:execute_command, "agent_toggle_help"}),
     do: AgentCommands.scope_toggle_help(state)
+
+  defp dispatch_action(state, {:execute_command, "agent_close"}),
+    do: AgentCommands.scope_close(state)
 
   defp dispatch_action(state, {:execute_command, "next_minga_change_at:" <> target}) do
     with [window_text, owner, version_text, review_text, point_text] <-
@@ -571,7 +574,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
         state
         |> WorkspaceWorkflow.persist_changes(transitioned)
-        |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+        |> MingaEditor.Agent.ConversationWorkflow.rejoin_focused()
         |> EditorState.prune_buffer_identities()
 
       {_refused, state} ->
@@ -624,9 +627,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:scroll_to_line, window_id, generation, line}) do
     with_target(state, {:window, window_id, generation}, fn
-      {:window, %Window{content: {:agent_review, :semantic}} = window} ->
-        MingaEditor.Mouse.scroll_review_to_line(state, window, max(line, 0))
-
       {:window, window} ->
         viewport = Viewport.put_top(window.viewport, scroll_target_top(window, max(line, 0)))
         updated = scroll_to_line_commit(window, viewport)
@@ -1111,18 +1111,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp apply_semantic_target(state, %Target{}, :review_file, {:timeline_file, _generation, path}),
     do: Commands.EditTimeline.review_file(state, path)
-
-  defp apply_semantic_target(state, %Target{}, :back_to_chat, {:review, _review}),
-    do: Commands.Agent.return_to_chat(state)
-
-  defp apply_semantic_target(state, %Target{}, :review_file, {:review, review}),
-    do: Commands.EditTimeline.review_file(state, review.path)
-
-  defp apply_semantic_target(state, %Target{}, :keep_mine, {:review, _review}),
-    do: Commands.AgentSubStates.reject_hunk(state)
-
-  defp apply_semantic_target(state, %Target{}, :use_agent_version, {:review, _review}),
-    do: Commands.AgentSubStates.accept_hunk(state)
 
   defp apply_semantic_target(state, %Target{}, intent, {:file_tree, tree, entry})
        when intent in [:new_file, :new_folder],

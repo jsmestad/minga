@@ -14,8 +14,6 @@ defmodule MingaEditor.Session.State do
 
   alias MingaEditor.Agent.QueueSurface
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
-  alias MingaEditor.Renderer.ReviewObservation
   alias MingaEditor.Renderer.WindowObservation
   alias MingaEditor.FeatureState
   alias MingaEditor.Session.HoverObservation
@@ -131,34 +129,6 @@ defmodule MingaEditor.Session.State do
     end
   end
 
-  @doc "Finds the semantic agent chat window, when one exists."
-  @spec find_agent_chat_window(t()) :: {Window.id(), Window.t()} | nil
-  def find_agent_chat_window(%__MODULE__{windows: windows}) do
-    Enum.find_value(windows.map, fn
-      {id, %Window{content: {:agent_chat, _}} = window} -> {id, window}
-      _other -> nil
-    end)
-  end
-
-  @doc "Finds an existing Agent pane, preferring the already active Agent window."
-  @spec find_agent_window(t()) :: {Window.id(), Window.t()} | nil
-  def find_agent_window(%__MODULE__{windows: windows} = workspace) do
-    case active_window_struct(workspace) do
-      %Window{content: {kind, :semantic}} = window when kind in [:agent_chat, :agent_review] ->
-        {window.id, window}
-
-      _human_or_absent ->
-        Enum.find_value(windows.map, fn
-          {id, %Window{content: {kind, :semantic}} = window}
-          when kind in [:agent_chat, :agent_review] ->
-            {id, window}
-
-          _human ->
-            nil
-        end)
-    end
-  end
-
   @doc "Returns true if the workspace has more than one window."
   @spec split?(t()) :: boolean()
   def split?(%__MODULE__{windows: ws}), do: Windows.split?(ws)
@@ -170,7 +140,7 @@ defmodule MingaEditor.Session.State do
   end
 
   @doc "Records one source-validated renderer observation through its value owners."
-  @spec observe_window(t(), Window.id(), WindowObservation.t() | ReviewObservation.t()) :: t()
+  @spec observe_window(t(), Window.id(), WindowObservation.t()) :: t()
   def observe_window(
         %__MODULE__{windows: windows} = workspace,
         id,
@@ -192,34 +162,6 @@ defmodule MingaEditor.Session.State do
     end
   end
 
-  def observe_window(
-        %__MODULE__{windows: windows, agent_ui: ui} = workspace,
-        id,
-        %ReviewObservation{
-          accessibility_generation: generation,
-          source: source,
-          viewport: %Viewport{} = viewport,
-          total_rows: total_rows
-        }
-      ) do
-    with {:ok,
-          %Window{content: {:agent_review, :semantic}, accessibility_generation: ^generation} =
-            window} <- Windows.fetch(windows, id),
-         {:ok, preview} <-
-           Preview.observe_review(
-             ui.view.preview,
-             source,
-             total_rows,
-             Viewport.content_rows(viewport)
-           ) do
-      workspace
-      |> replace_window(id, Window.set_viewport(window, viewport))
-      |> set_agent_ui(UIState.replace_preview(ui, preview))
-    else
-      _stale_or_missing -> workspace
-    end
-  end
-
   @doc "Replaces every window showing a buffer with concrete values."
   @spec replace_buffer_windows(t(), pid(), %{Window.id() => Window.t()}) :: t()
   def replace_buffer_windows(%__MODULE__{windows: windows} = workspace, buffer, replacements)
@@ -232,11 +174,18 @@ defmodule MingaEditor.Session.State do
   def retire_buffer(%__MODULE__{buffers: buffers, windows: windows} = workspace, buffer)
       when is_pid(buffer) do
     remaining = Buffers.remove(buffers, buffer)
+    windows = Windows.retire_buffer(windows, buffer, remaining.active)
+
+    remaining =
+      case Windows.active_struct(windows) do
+        %Window{} = focused -> buffers_for_focused_window(remaining, focused)
+        nil -> remaining
+      end
 
     %{
       workspace
       | buffers: remaining,
-        windows: Windows.retire_buffer(windows, buffer, remaining.active)
+        windows: windows
     }
   end
 
@@ -535,7 +484,6 @@ defmodule MingaEditor.Session.State do
   """
   @spec scope_for_content(Content.t(), Scope.scope_name()) :: Scope.scope_name()
   def scope_for_content({:agent_chat, _pid}, _current_scope), do: :agent
-  def scope_for_content({:agent_review, :semantic}, _current_scope), do: :agent
   def scope_for_content({:subagent_peek, _ref}, _current_scope), do: :subagent_peek
   def scope_for_content({:empty, :semantic}, _current_scope), do: :editor
 
@@ -727,13 +675,10 @@ defmodule MingaEditor.Session.State do
     %{wspace | feature_state: feature_state}
   end
 
-  @doc "Installs Agent UI and projects its body onto existing Agent panes without changing focus or human windows."
+  @doc "Installs the focused conversation's presentation without changing its window."
   @spec set_agent_ui(t(), UIState.t()) :: t()
-  def set_agent_ui(%__MODULE__{windows: windows} = wspace, %UIState{} = agent_ui) do
-    body = UIState.View.agent_body(agent_ui.view)
-    windows = Windows.show_agent_body(windows, body)
-
-    workspace = %{wspace | agent_ui: agent_ui, windows: windows}
+  def set_agent_ui(%__MODULE__{} = wspace, %UIState{} = agent_ui) do
+    workspace = %{wspace | agent_ui: agent_ui}
 
     case {workspace.keymap_scope, QueueSurface.focused?(agent_ui.queue)} do
       {:agent, true} -> %{workspace | keymap_scope: :queue}

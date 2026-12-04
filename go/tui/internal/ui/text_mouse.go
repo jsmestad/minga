@@ -125,14 +125,16 @@ func editorTextMouseParts(msg tea.MouseMsg) (button byte, eventType byte, suppor
 }
 
 func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16) (editorTextTarget, bool) {
-	if chat, ok := m.agentChat(); ok && chat.Visible && (capturedWindowID == 0 || capturedWindowID == protocol.AgentPromptWindowID) {
-		if capturedWindowID == 0 && m.editorTextOccluded(screenX, screenY) {
-			return editorTextTarget{}, false
-		}
-		return m.agentPromptTextTargetAt(screenX, screenY, capturedWindowID != 0)
-	}
 	if capturedWindowID == 0 && m.editorTextOccluded(screenX, screenY) {
 		return editorTextTarget{}, false
+	}
+	if capturedWindowID == protocol.AgentPromptWindowID {
+		return m.agentPromptTextTargetAt(screenX, screenY, true)
+	}
+	if capturedWindowID == 0 && m.agentChatVisible() {
+		if target, ok := m.agentPromptTextTargetAt(screenX, screenY, false); ok {
+			return target, true
+		}
 	}
 	bodyX, bodyY := m.layout.body.Translate(screenX, screenY)
 	windowID := capturedWindowID

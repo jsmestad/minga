@@ -1,6 +1,6 @@
 defmodule MingaEditor.Agent.Arrival do
   @moduledoc """
-  A local Agent tab arrival holds one Session request at a time. Both requests share the Editor's arrival budget (`MingaEditor.State.AgentConnection`). Only the final capture in the Session's ordinary event order can install live controls.
+  A local conversation arrival holds one Session request at a time. Both requests share the Editor's arrival budget (`MingaEditor.State.AgentConnection`). Only the final capture in the Session's ordinary event order can install live controls.
   A timely reply holds the previous committed frame until that ordered capture
   arrives or the same deadline expires.
   """
@@ -11,11 +11,10 @@ defmodule MingaEditor.Agent.Arrival do
   alias MingaEditor.Agent.StatusEventWorkflow
   alias MingaEditor.Agent.UIState
   alias MingaEditor.AgentLifecycle
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Tab
+  alias MingaEditor.State.Conversations
 
   @typep phase ::
            {:snapshot, :gen_server.request_id()}
@@ -24,20 +23,20 @@ defmodule MingaEditor.Agent.Arrival do
            | :forwarded
   @type t :: %__MODULE__{
           token: reference(),
-          tab: Tab.id(),
+          conversation: String.t(),
           session: pid(),
           phase: phase(),
           child_inspect: TasksDrawerWorkflow.child_inspect() | nil
         }
-  @enforce_keys [:token, :tab, :session, :phase]
+  @enforce_keys [:token, :conversation, :session, :phase]
   defstruct [{:child_inspect, nil} | @enforce_keys]
 
   @doc "Begins an exact local arrival with one shared deadline for Session I/O."
-  @spec start(EditorState.t(), Tab.id(), pid()) :: EditorState.t()
+  @spec start(EditorState.t(), String.t(), pid()) :: EditorState.t()
   def start(
         %EditorState{agent_connection: %{agent_ingest: subscriber, arrival_budget_ms: budget}} =
           state,
-        tab,
+        conversation,
         session
       )
       when is_pid(subscriber) and is_pid(session) and node(session) == node() do
@@ -47,7 +46,7 @@ defmodule MingaEditor.Agent.Arrival do
 
     pending = %__MODULE__{
       token: make_ref(),
-      tab: tab,
+      conversation: conversation,
       session: session,
       phase: {:snapshot, request}
     }
@@ -55,7 +54,7 @@ defmodule MingaEditor.Agent.Arrival do
     await(state, pending, deadline)
   end
 
-  def start(%EditorState{} = state, _tab, _session),
+  def start(%EditorState{} = state, _conversation, _session),
     do: state |> cancel() |> Workflow.install_agent_cache_reset() |> unavailable()
 
   @doc "Cancels interest in the outgoing arrival without cancelling Session work."
@@ -218,7 +217,7 @@ defmodule MingaEditor.Agent.Arrival do
     if current?(state, pending) do
       state
       |> cancel()
-      |> install_capture(session, capture)
+      |> install_capture(pending, capture)
       |> finish_child_inspect(pending, :ready)
     else
       cancel(state)
@@ -227,8 +226,12 @@ defmodule MingaEditor.Agent.Arrival do
 
   def ready(%EditorState{} = state, _session, _token, _capture), do: state
 
-  @spec install_capture(EditorState.t(), pid(), Session.editor_arrival()) :: EditorState.t()
-  defp install_capture(state, session, {snapshot, _transcript} = capture) do
+  @spec install_capture(EditorState.t(), t(), Session.editor_arrival()) :: EditorState.t()
+  defp install_capture(
+         state,
+         %__MODULE__{session: session},
+         {snapshot, _} = capture
+       ) do
     state
     |> AgentLifecycle.apply_editor_arrival(session, capture)
     |> StatusEventWorkflow.display_status_changed(session, snapshot.display_status)
@@ -242,10 +245,14 @@ defmodule MingaEditor.Agent.Arrival do
     do: TasksDrawerWorkflow.finish_child_inspect(state, target, outcome)
 
   @spec current?(EditorState.t(), t()) :: boolean()
-  defp current?(state, %__MODULE__{tab: tab, session: session}) do
-    match?(%Tab{id: ^tab, kind: :agent}, Runtime.active_tab(state.shell_runtime)) and
-      Runtime.active_session(state.shell_runtime) == session
-  end
+  defp current?(%EditorState{last_conversation: id} = state, %__MODULE__{
+         conversation: id,
+         session: session
+       })
+       when is_binary(id),
+       do: Conversations.session(state) == session
+
+  defp current?(_state, %__MODULE__{}), do: false
 
   @spec await(EditorState.t(), t(), integer()) :: EditorState.t()
   defp await(state, %__MODULE__{phase: {_, request}} = pending, deadline) do

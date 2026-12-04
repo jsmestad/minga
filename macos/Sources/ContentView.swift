@@ -893,8 +893,8 @@ public struct ContentView<EditorSurface: View>: View {
                 makeEditorSurface()
                     .anchorPreference(key: ActMenuEditorBoundsKey.self, value: .bounds) { $0 }
 
-                if input.agentChatState.visible {
-                    agentConversationSurface(input, geometry: geo)
+                if input.agentChatState.visible, let rect = input.agentChatState.conversationRect {
+                    agentConversationSurface(input, rect: rect, geometry: geo)
                 }
 
                 if input.emptyStateState.visible {
@@ -939,11 +939,11 @@ public struct ContentView<EditorSurface: View>: View {
             }
         }
     }
-    private func agentConversationSurface(_ input: EditorHostInput, geometry: EditorGeometry) -> some View {
+    private func agentConversationSurface(_ input: EditorHostInput, rect: GUICellRect, geometry: EditorGeometry) -> some View {
         let peek = input.subagentPeekState
         let pane = peek.metadata.pane
-        let pitch = max(geometry.cellHeight, input.agentChatState.promptRowPitch)
-        return GeometryReader { available in
+        let pitch = geometry.cellHeight
+        return GeometryReader { _ in
             ZStack(alignment: .topLeading) {
                 AgentChatView(
                     state: input.agentChatState,
@@ -953,20 +953,20 @@ public struct ContentView<EditorSurface: View>: View {
                     sendAction: translatedAction(FrontendActionComposition.outbound)
                 )
                 .frame(
-                    width: pane.map { min(available.size.width, CGFloat($0.parentRect.width) * geometry.cellWidth) } ?? available.size.width,
-                    height: pane.map { min(available.size.height, CGFloat($0.parentRect.height) * pitch) } ?? available.size.height
+                    width: CGFloat(rect.width) * geometry.cellWidth,
+                    height: CGFloat(rect.height) * pitch
                 )
                 .clipped()
                 .offset(
-                    x: CGFloat(pane?.parentRect.col ?? 0) * geometry.cellWidth,
-                    y: CGFloat(pane?.parentRect.row ?? 0) * pitch
+                    x: CGFloat(rect.col) * geometry.cellWidth,
+                    y: CGFloat(rect.row) * pitch
                 )
 
                 if let pane {
                     SubagentPeekView(pane: pane, transcript: peek.transcript, sendAction: translatedAction(FrontendActionComposition.outbound))
                         .frame(
                             width: CGFloat(pane.peekRect.width) * geometry.cellWidth,
-                            height: min(available.size.height, CGFloat(pane.peekRect.height) * pitch)
+                            height: CGFloat(pane.peekRect.height) * pitch
                         )
                         .clipped()
                         .offset(x: CGFloat(pane.peekRect.col) * geometry.cellWidth, y: CGFloat(pane.peekRect.row) * pitch)

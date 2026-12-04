@@ -6,7 +6,7 @@ defmodule MingaEditor.ProjectHomeTest do
   use Minga.Test.EditorCase, async: true
 
   alias MingaEditor.Input.EmptyState, as: HomeInput
-  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.State.Conversations
 
   setup do
     root = Path.join(Minga.Test.TempDir.create!(), "project")
@@ -282,8 +282,9 @@ defmodule MingaEditor.ProjectHomeTest do
     send(editor.editor, {:minga_input, {:gui_action, {:empty_state_activate, task_id}}})
 
     refute showing_home?(editor)
-    assert editor_state(editor).workspace.keymap_scope == :agent
-    assert Runtime.active_session(editor_state(editor).shell_runtime) == session
+    state = editor_state(editor)
+    assert Conversations.focused_id(state) == state.last_conversation
+    assert {:ok, %{session: ^session}} = Conversations.fetch(state, state.last_conversation)
   end
 
   test "the home's New task opens the New task prompt, and a task started there keeps the home in front",
@@ -386,8 +387,8 @@ defmodule MingaEditor.ProjectHomeTest do
     editor = home_with_two_files(ctx)
 
     send_keys_sync(editor, "<Space>aSn")
-    assert editor_state(editor).workspace.keymap_scope == :agent
-    send_keys_sync(editor, "<Esc><Esc><Esc>")
+    assert is_binary(Conversations.focused_id(editor_state(editor)))
+    send_keys_sync(editor, "q")
 
     assert showing_home?(editor)
     assert [_] = file_tab_ids(editor)
@@ -396,19 +397,25 @@ defmodule MingaEditor.ProjectHomeTest do
   defp start_task_and_return_home(ctx) do
     editor = open_home(ctx, agent_session_manager: self())
     send_keys_sync(editor, "<Space>aSn")
-    assert editor_state(editor).workspace.keymap_scope == :agent
-    assert_receive {:"$gen_call", from, {:start_session, _opts}}
+    id = Conversations.focused_id(editor_state(editor))
+    assert is_binary(id)
+    assert_receive {:"$gen_call", from, {:start_session, opts}}
+    assert Keyword.fetch!(opts, :session_id) == id
 
-    send_keys_sync(editor, "<Esc><Esc><Esc>")
+    send_keys_sync(editor, "q")
     assert showing_home?(editor)
     assert editor_state(editor).workspace.keymap_scope == :editor
 
-    # Only this reply can bind the workspace. Send the task's events from that same identity.
+    # The delayed start can bind only the named conversation that requested it.
     session =
       start_supervised!({Task, fn -> receive do: (:stop -> :ok) end}, id: :home_task_session)
 
-    GenServer.reply(from, {:ok, "home-task", session})
-    send(editor.editor, {:agent_event, session, {:credentials_status, true}})
+    GenServer.reply(from, {:ok, id, session})
+
+    wait_until(editor, fn state ->
+      match?({:ok, %{session: ^session}}, Conversations.fetch(state, id))
+    end)
+
     {editor, session}
   end
 
@@ -422,7 +429,7 @@ defmodule MingaEditor.ProjectHomeTest do
   end
 
   for which <- [:highlighted, :other] do
-    test "a click on a #{which} row of SPC , on the home opens its tab and closes the picker, as Return does",
+    test "a click on a #{which} row of SPC , on the home opens its file and closes the picker, as Return does",
          ctx do
       editor = home_with_two_files(ctx)
       send_keys_sync(editor, "<Space>,")
@@ -446,7 +453,12 @@ defmodule MingaEditor.ProjectHomeTest do
 
       state = editor_state(editor)
       refute showing_home?(editor)
-      assert Minga.Buffer.file_path(state.workspace.buffers.active) == path
+
+      assert {:ok, ^path} =
+               state.workspace.buffers.active
+               |> Minga.Buffer.file_path()
+               |> Minga.Project.Root.canonical_path()
+
       refute match?({:picker, _}, state.shell_runtime.state.modal)
     end
   end

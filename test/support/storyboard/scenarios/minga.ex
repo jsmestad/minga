@@ -459,13 +459,12 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
       Entry.built("minga.review.all_decided",
         start: [
           conversation: [
-            open?: true,
             prompt: @review_task[:title],
             turn: :completed,
             review_edits: &review_edits/1
           ]
         ],
-        reach: "esc esc SPC a r n Y y",
+        reach: "SPC a r n Y y",
         recognize: &review_text_has?(&1, "\n  Passt. All changes reviewed.\n"),
         checks: [
           Check.new("the completed task shows both decisions and says Passt. once", fn model ->
@@ -696,11 +695,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
 
   @spec act_menu_start(1 | 2) :: keyword()
   defp act_menu_start(1),
-    do: [review_edits: Enum.take(review_edits(), 1)]
+    do: [review_edits: Enum.take(review_edits(), 1), review_task: @review_task]
 
   defp act_menu_start(2) do
     [first, _unchanged_line, last] = review_edits()
-    [review_edits: [first, last]]
+    [review_edits: [first, last], review_task: @review_task]
   end
 
   @spec review_start(boolean()) :: keyword()

@@ -1,11 +1,5 @@
 defmodule MingaEditor.Agent.ConcurrentSessionsTest do
-  @moduledoc """
-  Verifies that two agent sessions can coexist in two tabs and that
-  switching tabs while one session is mid-stream does not interrupt
-  it or route its events to the wrong tab.
-
-  These tests exercise per-workspace session ownership: workspaces are the source of truth, while legacy tab session fields remain only as locators for event routing and migration paths. The active Traditional runtime state holds rendering caches only.
-  """
+  @moduledoc "Checks that opening another named conversation does not switch the ownership of live work or resident presentation."
 
   use ExUnit.Case, async: true
 
@@ -15,7 +9,6 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Agent.UIState.TranscriptProjection
-  alias MingaAgent.EventLog.EventRecord
   alias MingaAgent.Event.ToolStart
   alias MingaAgent.Session
   alias MingaAgent.Session.ConnectionSnapshot
@@ -28,21 +21,14 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
   alias MingaEditor.AgentLifecycle
   alias MingaEditor.FocusOwner
   alias MingaEditor.RenderModel.UI.TasksDrawerBuilder
-  alias MingaEditor.Shell.Registry
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.AgentConnection
-  alias MingaEditor.State.Buffers
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.ModalOverlay.Completion, as: ModalCompletion
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Windows
-  alias MingaEditor.Viewport
   alias MingaEditor.VimState
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
@@ -83,8 +69,8 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
     %{state | agent_connection: AgentConnection.connect_ingest(state.agent_connection, ingest)}
   end
 
-  defp arrive(state, tab, session) do
-    state = MingaEditor.TabWorkflow.switch(state, tab)
+  defp arrive(state, _slot, session) do
+    state = switch_conversation(state, session)
 
     assert_receive {:agent_event, ^session, {:editor_arrival_ready, _token, _capture}} = fence,
                    1000
@@ -107,7 +93,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
     incoming = start_supervised!({StubServer, messages: [{:user, "Inspect delegated work"}]})
 
     state =
-      [Tab.new_file(1, "main.ex"), agent_tab(2, "Review", incoming)]
+      [fixture_conversation(2, incoming, "inspect-parent")]
       |> base_state(1)
       |> connect_arrivals([incoming])
 
@@ -149,198 +135,76 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
     )
   end
 
-  defp base_state(tabs, active_id) do
-    tb = build_tab_bar(tabs, active_id)
+  defp base_state(conversations, active_slot) do
+    source = Window.new_empty_state(1, 24, 80)
+    windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => source})
 
-    %EditorState{
+    state = %EditorState{
       frontend: %MingaEditor.State.Frontend{rendering: :disabled},
       workspace: %MingaEditor.Session.State{
         editing: VimState.new(),
-        keymap_scope: :editor,
-        agent_ui: UIState.new()
-      },
-      shell_runtime:
-        Runtime.new(
-          Registry.get(:traditional),
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Traditional.State.replace_agent(
-              %MingaEditor.Shell.Traditional.State{},
-              %AgentState{}
-            ),
-            tb
-          )
-        )
+        windows: windows
+      }
     }
-  end
 
-  defp build_tab_bar([first | rest], active_id) do
-    tb = TabBar.new(first)
-
-    tb =
-      Enum.reduce(rest, tb, fn tab, acc ->
-        %{acc | tabs: Enum.concat(acc.tabs, [tab]), next_id: max(acc.next_id, tab.id + 1)}
+    state =
+      Enum.reduce(conversations, state, fn {_slot, id, session}, state ->
+        entry = Conversation.new(id, UIState.new())
+        entry = if is_pid(session), do: Conversation.attach(entry, session), else: entry
+        Conversations.open(state, entry)
       end)
 
-    tb
-    |> attach_agent_workspaces()
-    |> Map.put(:active_id, active_id)
-  end
+    case List.keyfind(conversations, active_slot, 0) do
+      {^active_slot, id, _session} ->
+        state |> Conversations.remember(id) |> Conversations.open_in_split(id)
 
-  defp attach_agent_workspaces(%TabBar{} = tb) do
-    Enum.reduce(tb.tabs, tb, fn
-      %Tab{kind: :agent, id: tab_id, label: label, payload: %TabAgent{session: session}}, acc
-      when is_pid(session) ->
-        {acc, workspace} = TabBar.add_workspace(acc, label, session)
-        TabBar.move_tab_to_workspace(acc, tab_id, workspace.id)
-
-      _tab, acc ->
-        acc
-    end)
-  end
-
-  defp agent_tab(id, label, session) do
-    workspace = MingaEditor.State.Workspace.new_agent(id, label, session)
-
-    id
-    |> Tab.new_agent(label)
-    |> Tab.project_agent_lifecycle(workspace)
-  end
-
-  defp agent_tab_context do
-    rows = 24
-    cols = 80
-    win_id = 1
-    agent_window = Window.new_agent_chat(win_id, rows, cols)
-
-    %{
-      keymap_scope: :agent,
-      buffers: %Buffers{active: nil, list: [], active_index: 0},
-      windows: %Windows{
-        tree: WindowTree.new(win_id),
-        map: %{win_id => agent_window},
-        active: win_id,
-        next_id: win_id + 1
-      },
-      viewport: Viewport.new(rows, cols)
-    }
-  end
-
-  describe "two concurrent sessions in two tabs" do
-    test "Shell.Runtime.active_session/1 resolves to the active tab's session" do
-      {:ok, session_a} = StubServer.start_link()
-      {:ok, session_b} = StubServer.start_link()
-
-      tabs = [
-        agent_tab(1, "Agent A", session_a),
-        agent_tab(2, "Agent B", session_b)
-      ]
-
-      state_a = base_state(tabs, 1)
-      state_b = base_state(tabs, 2)
-
-      assert MingaEditor.Shell.Runtime.active_session(state_a.shell_runtime) == session_a
-      assert MingaEditor.Shell.Runtime.active_session(state_b.shell_runtime) == session_b
-    end
-
-    test "switching tabs leaves both session pids alive" do
-      {:ok, session_a} = StubServer.start_link()
-      {:ok, session_b} = StubServer.start_link()
-
-      tabs = [
-        agent_tab(1, "Agent A", session_a),
-        agent_tab(2, "Agent B", session_b)
-      ]
-
-      state = base_state(tabs, 1)
-
-      # Sanity: both sessions respond before the switch.
-      assert GenServer.call(session_a, :status) == :idle
-      assert GenServer.call(session_b, :status) == :idle
-      assert MingaEditor.Shell.Runtime.active_session(state.shell_runtime) == session_a
-
-      # Switching tabs only repoints the active_id; it does not stop or
-      # restart either session process.
-      switched =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %{
-                state.shell_runtime.state.tab_bar
-                | active_id: 2
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      assert MingaEditor.Shell.Runtime.active_session(switched.shell_runtime) == session_b
-      assert GenServer.call(session_a, :status) == :idle
-      assert GenServer.call(session_b, :status) == :idle
-    end
-
-    test "two tabs with no session report nil regardless of which is active" do
-      tabs = [Tab.new_agent(1, "Agent A"), Tab.new_agent(2, "Agent B")]
-
-      assert MingaEditor.Shell.Runtime.active_session(base_state(tabs, 1).shell_runtime) == nil
-      assert MingaEditor.Shell.Runtime.active_session(base_state(tabs, 2).shell_runtime) == nil
+      nil ->
+        state
     end
   end
 
-  describe "tab switch via switch_tab/2" do
-    test "switch_tab leaves the outgoing session pid reachable on its tab" do
-      # Note: per-tab event *routing* (so an event for the streaming
-      # session lands on its tab's UI, not the active tab's) is
-      # implemented in #1430. This test covers the lifecycle invariant
-      # that #1428 owns: after switching away from a tab, its session
-      # pid is still alive and still attached to the original tab.
-      {:ok, streaming} = StubServer.start_link()
-      {:ok, idle} = StubServer.start_link()
+  defp fixture_conversation(slot, session, id), do: {slot, id, session}
 
-      tabs = [
-        agent_tab(1, "Streaming", streaming),
-        agent_tab(2, "Idle", idle)
-      ]
+  defp named_fixture(slot, _title, session),
+    do: fixture_conversation(slot, session, fixture_id(slot))
 
-      state = base_state(tabs, 1)
-      assert MingaEditor.Shell.Runtime.active_session(state.shell_runtime) == streaming
+  defp fixture_id(slot), do: "fixture-conversation-#{slot}"
 
-      # Use the public switch_tab/2 aggregate transition so presentation state
-      # refreshes from the target session as it does in production.
-      switched = MingaEditor.TabWorkflow.switch(state, 2)
+  defp switch_conversation(state, slot) when is_integer(slot),
+    do: Conversations.open_in_split(state, fixture_id(slot))
 
-      # Tab 2's session is now in scope; tab 1's session is still alive
-      # and still owned by tab 1.
-      assert MingaEditor.Shell.Runtime.active_session(switched.shell_runtime) == idle
-      assert GenServer.call(streaming, :status) == :idle
+  defp switch_conversation(state, session) when is_pid(session),
+    do: Conversations.open_in_split(state, Conversations.id_for_session(state, session))
 
-      tab_one = Enum.find(switched.shell_runtime.state.tab_bar.tabs, &(&1.id == 1))
-      assert tab_one.payload.session == streaming
+  describe "opening another named conversation" do
+    test "switching retains the outgoing Session and exactly reopens it" do
+      a = start_supervised!({StubServer, []}, id: :outgoing)
+      b = start_supervised!({StubServer, []}, id: :incoming)
+      {_, a_id, _} = first = named_fixture(1, "A", a)
+      {_, b_id, _} = second = named_fixture(2, "B", b)
 
-      # Switching back restores the streaming session as the active one.
-      back = MingaEditor.TabWorkflow.switch(switched, 1)
-      assert MingaEditor.Shell.Runtime.active_session(back.shell_runtime) == streaming
+      state = [first, second] |> base_state(1) |> connect_arrivals([a, b])
+      switched = arrive(state, 2, b)
+
+      assert Conversations.focused_id(switched) == b_id
+      assert {:ok, %Conversation{session: ^a}} = Conversations.fetch(switched, a_id)
+      assert GenServer.call(a, :status) == :idle
+      assert GenServer.call(b, :status) == :idle
+
+      returned = arrive(switched, 1, a)
+      assert Conversations.focused_id(returned) == a_id
+      assert Conversations.session(returned) == a
     end
 
-    test "switch_tab repopulates the rendering cache from the incoming tab's session" do
-      # The Traditional agent-surface presentation value is a rendering cache,
-      # not the source of truth. After switch_tab/2, status/error/
-      # pending_approval should reflect the *incoming* tab's session.
+    test "opening another conversation repopulates the rendering cache from its exact Session" do
       {:ok, session_a} = StubServer.start_link()
 
       {:ok, session_b} =
         StubServer.start_link(status: :tool_executing, active_tool_name: "read_file")
 
       tabs = [
-        agent_tab(1, "A", session_a),
-        agent_tab(2, "B", session_b)
+        named_fixture(1, "A", session_a),
+        named_fixture(2, "B", session_b)
       ]
 
       state = base_state(tabs, 1)
@@ -376,7 +240,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         start_supervised!({StubServer, messages: [{:user, "retained conversation B"}]}, id: :busy)
 
       pa = approval_for("session-a", "turn-a", "call-a")
-      tabs = [agent_tab(1, "A", a), agent_tab(2, "B", b)]
+      tabs = [named_fixture(1, "A", a), named_fixture(2, "B", b)]
       state = tabs |> base_state(1) |> connect_arrivals([a, b]) |> arrive(2, b) |> arrive(1, a)
       baseline = Minga.Test.AgentWorkflowDriver.chat_model(state)
       refute {1, {:user, "retained conversation B"}} in baseline.resident_messages
@@ -389,7 +253,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
       arrived =
         try do
-          MingaEditor.TabWorkflow.switch(state, 2)
+          switch_conversation(state, 2)
         after
           :ok = :sys.resume(b)
         end
@@ -430,32 +294,35 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
                arrived.workspace.agent_ui.panel.transcript
     end
 
-    test "a delayed Agent workspace capture keeps and then reattaches its exact child peek" do
+    test "a delayed conversation capture keeps and then reattaches its exact restored child" do
       incoming = start_supervised!({StubServer, messages: [{:user, "Inspect delegated work"}]})
       record = "retained-peek-parent"
       identity = {record, {"request", "batch", "child"}}
-      context = agent_tab_context()
-      viewport = context.viewport
-      peek = Window.new_subagent_peek(2, {1, identity}, viewport)
-      {:ok, tree} = WindowTree.split(context.windows.tree, 1, :vertical, 2)
-      windows = Windows.new(tree, 2, 3, Map.put(context.windows.map, 2, peek))
-      context = %{context | windows: windows, keymap_scope: :subagent_peek}
-      tab = agent_tab(2, "With child", incoming) |> Tab.set_context(context)
-      state = [Tab.new_file(1, "main.ex"), tab] |> base_state(1) |> connect_arrivals([incoming])
+      state = [fixture_conversation(2, incoming, record)] |> base_state(nil)
+      viewport = Windows.active_struct(state.workspace.windows).viewport
+      source = state.workspace.windows
+      parent = Window.new_agent_chat(2, record, viewport, 1)
+      peek = Window.new_subagent_peek(3, {2, identity}, viewport)
+      {:ok, tree} = WindowTree.split(source.tree, 1, :vertical, 2)
+      {:ok, tree} = WindowTree.split(tree, 2, :vertical, 3)
+      windows = Windows.new(tree, 3, 4, Map.merge(source.map, %{2 => parent, 3 => peek}))
+      state = put_in(state.workspace.windows, windows) |> connect_arrivals([incoming])
 
       :ok = :sys.suspend(incoming)
 
       waiting =
         try do
-          MingaEditor.TabWorkflow.switch(state, 2)
+          state
+          |> MingaEditor.Agent.ConversationWorkflow.rejoin_focused()
+          |> MingaEditor.Agent.SubagentPeekWorkflow.resume_in_workspace()
         after
           :ok = :sys.resume(incoming)
         end
 
-      assert {:ok, %{content: {:subagent_peek, {1, ^identity}}}} =
-               Windows.fetch(waiting.workspace.windows, 2)
+      assert {:ok, %{content: {:subagent_peek, {2, ^identity}}}} =
+               Windows.fetch(waiting.workspace.windows, 3)
 
-      assert waiting.workspace.windows.active == 1
+      assert waiting.workspace.windows.active == 2
 
       assert_receive {_, %{status: :idle}} = snapshot_reply, 1_000
       pending = handle(waiting, snapshot_reply)
@@ -481,17 +348,17 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
       assert recovered.agent_connection.peek_session.identity == identity
 
-      assert {:ok, %{content: {:subagent_peek, {1, ^identity}}}} =
-               Windows.fetch(recovered.workspace.windows, 2)
+      assert {:ok, %{content: {:subagent_peek, {2, ^identity}}}} =
+               Windows.fetch(recovered.workspace.windows, 3)
     end
 
     test "a queued click from a closed drawer does not navigate to a surviving child" do
       {state, child, _session, _connection} = drawer_with_inactive_parent()
       closed = TasksDrawerWorkflow.run(state, :tasks_back)
-      assert %{id: 1} = Runtime.active_tab(closed.shell_runtime)
+      assert Conversations.focused_id(closed) == nil
 
       next = TasksDrawerWorkflow.click(closed, child, "i")
-      assert %{id: 1} = Runtime.active_tab(next.shell_runtime)
+      assert Conversations.focused_id(next) == nil
       refute TasksDrawerWorkflow.focused?(next)
     end
 
@@ -523,8 +390,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
         assert %{surface: ^expected_surface} = FocusOwner.derive(recovered)
 
-        assert %{content: {:agent_chat, :semantic}} =
-                 Windows.active_struct(recovered.workspace.windows)
+        assert Conversations.focused_id(recovered) == "inspect-parent"
       end
     end
 
@@ -539,10 +405,12 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         )
 
       state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)] |> base_state(1) |> connect_arrivals([a, b])
+        [named_fixture(1, "A", a), named_fixture(2, "B", b)]
+        |> base_state(1)
+        |> connect_arrivals([a, b])
 
       observe_sync()
-      pending = MingaEditor.TabWorkflow.switch(state, 2)
+      pending = switch_conversation(state, 2)
       assert_receive {:agent_event, ^b, {:editor_arrival_ready, token, _}} = capture, 1_000
       assert_receive {:agent_arrival_deadline, ^token} = deadline, 1_000
 
@@ -560,17 +428,19 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       assert handle(recovered, deadline) === recovered
     end
 
-    test "a late capture cannot update another tab or a later visit to the same tab" do
+    test "a late capture cannot update another conversation or a later visit to the same one" do
       a = start_supervised!({StubServer, []}, id: :outgoing)
       b = start_supervised!({StubServer, arrival_observer: self()}, id: :busy)
       p = approval_for("session-b", "turn-b", "call-p")
       q = approval_for("session-b", "turn-b", "call-q")
 
       state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)] |> base_state(1) |> connect_arrivals([a, b])
+        [named_fixture(1, "A", a), named_fixture(2, "B", b)]
+        |> base_state(1)
+        |> connect_arrivals([a, b])
 
       observe_sync()
-      first_visit = MingaEditor.TabWorkflow.switch(state, 2)
+      first_visit = switch_conversation(state, 2)
       assert_receive {:capture_requested, ^b, old_token}
       assert_receive {:switch_calls, :unavailable, 2}
       assert %{lifecycle: :unavailable} = Minga.Test.AgentWorkflowDriver.chat_model(first_visit)
@@ -581,7 +451,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       assert_receive {:agent_event, ^b, {:editor_arrival_ready, ^old_token, _}} = old, 1000
       assert handle(away, old) === away
 
-      returning = MingaEditor.TabWorkflow.switch(away, 2)
+      returning = switch_conversation(away, 2)
       assert_receive {:capture_requested, ^b, new_token}
       refute new_token == old_token
       assert handle(returning, old) === returning
@@ -612,55 +482,12 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       assert TraditionalState.agent(retired.shell_runtime.state).pending_approval == nil
     end
 
-    test "shell preview keeps progress and completion while the arrival capture waits" do
-      a = start_supervised!({StubServer, []}, id: :outgoing)
-      b = start_supervised!({StubServer, arrival_observer: self()}, id: :busy)
-
-      state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)]
-        |> base_state(1)
-        |> connect_arrivals([a, b])
-        |> MingaEditor.TabWorkflow.switch(2)
-
-      assert_receive {:capture_requested, ^b, token}
-
-      start =
-        {:tool_started,
-         %MingaAgent.Event.ToolStart{
-           tool_call_id: "shell-1",
-           name: "shell",
-           args: %{"command" => "printf local"}
-         }}
-
-      output = {:tool_update, "shell-1", "shell", "working"}
-      state = handle(state, {:agent_event, b, start})
-      state = handle(state, {:agent_stream_batch, b, [output, {:text_delta, "already captured"}]})
-
-      assert state.workspace.agent_ui.view.preview.content ==
-               {:shell, "printf local", "working", :running}
-
-      ended = %MingaAgent.Event.ToolEnd{
-        tool_call_id: "shell-1",
-        name: "shell",
-        result: "complete",
-        outcome: :complete
-      }
-
-      state = handle(state, {:agent_event, b, {:tool_ended, ended}})
-      :ok = GenServer.call(b, {:release_capture, %{}, []})
-      assert_receive {:agent_event, ^b, {:editor_arrival_ready, ^token, _}} = fence, 1000
-      arrived = handle(state, fence)
-
-      assert arrived.workspace.agent_ui.view.preview.content ==
-               {:shell, "printf local", "complete", :done}
-    end
-
     test "a turn that finishes in the background shows idle on return and the next turn counts from zero" do
       a = start_supervised!({StubServer, []}, id: :foreground)
       b = start_supervised!({StubServer, []}, id: :background)
 
       state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)]
+        [named_fixture(1, "A", a), named_fixture(2, "B", b)]
         |> base_state(1)
         |> connect_arrivals([a, b])
         |> arrive(2, b)
@@ -671,7 +498,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         )
 
       assert %{active_action: "Reading", tool_count: 1} =
-               state.workspace.agent_ui.view.activity
+               state.workspace.agent_ui.activity
 
       returned =
         state
@@ -681,13 +508,13 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         |> arrive(2, b)
 
       assert %{active_action: "", running_tools: running} =
-               returned.workspace.agent_ui.view.activity
+               returned.workspace.agent_ui.activity
 
       assert map_size(running) == 0
 
       next = handle(returned, {:agent_event, b, {:status_changed, :thinking}})
 
-      assert %{active_action: "Thinking", tool_count: 0} = next.workspace.agent_ui.view.activity
+      assert %{active_action: "Thinking", tool_count: 0} = next.workspace.agent_ui.activity
     end
 
     test "error recall stays with the volatile conversation after leaving a busy arrival" do
@@ -706,7 +533,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       assert {:queued, :follow_up} = Session.queue_follow_up(b, "next turn")
 
       state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)]
+        [named_fixture(1, "A", a), fixture_conversation(2, b, Session.session_id(b))]
         |> base_state(1)
         |> connect_arrivals([a, b])
         |> arrive(2, b)
@@ -719,7 +546,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       away =
         try do
           state
-          |> MingaEditor.TabWorkflow.switch(2)
+          |> switch_conversation(b)
           |> handle({:agent_event, b, {:error, "provider unavailable"}})
           |> arrive(1, a)
         after
@@ -738,18 +565,21 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
     end
 
     test "a manual authorization offer survives an arrival and its canonical capture" do
-      a = start_supervised!({StubServer, []}, id: :outgoing)
+      id = "record-b"
       b = start_supervised!({StubServer, arrival_observer: self()}, id: :busy)
+      source = Window.new_empty_state(1, 24, 80)
+      windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => source})
 
       state =
-        [agent_tab(1, "A", a), agent_tab(2, "B", b)]
+        []
         |> base_state(1)
-        |> connect_arrivals([a, b])
-        |> MingaEditor.TabWorkflow.switch(2)
+        |> then(&put_in(&1.workspace.windows, windows))
+        |> connect_arrivals([b])
+        |> Conversations.open(Conversation.attach(Conversation.new(id, UIState.new()), b))
+        |> Conversations.open_in_split(id)
 
       assert_receive {:capture_requested, ^b, token}
-      workspace = Runtime.active_tab(state.shell_runtime).group_id
-      target = Session.ConnectionTarget.new(b, "record-b", nil, make_ref())
+      target = Session.ConnectionTarget.new(b, id, nil, make_ref())
       operation = make_ref()
 
       connection = %Session.ConnectionSnapshot{
@@ -771,7 +601,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       }
 
       state = handle(state, {:agent_event, b, {:connection_changed, connection}})
-      state = handle(state, {:agent_event, b, {:oauth_manual_requested, workspace, offer}})
+      state = handle(state, {:agent_event, b, {:oauth_manual_requested, id, offer}})
       assert %{lifecycle: :unavailable} = Minga.Test.AgentWorkflowDriver.chat_model(state)
 
       assert %{authorization_url: url, target: ^target} =
@@ -800,7 +630,11 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
           %{source | transcript: SourceTranscript.new(messages, DateTime.utc_now(), make_ref())}
         end)
 
-        tabs = [agent_tab(1, "A", session_a), agent_tab(2, "B", session_b)]
+        tabs = [
+          fixture_conversation(1, session_a, Session.session_id(session_a)),
+          fixture_conversation(2, session_b, Session.session_id(session_b))
+        ]
+
         observe_sync()
 
         state =
@@ -839,7 +673,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       :ok = Session.send_prompt(session, "Only in the original conversation")
       observe_sync()
 
-      state = base_state([agent_tab(1, "Agent", session)], 1)
+      state = base_state([named_fixture(1, "Agent", session)], 1)
       state = AgentLifecycle.sync_transcript(state) |> TranscriptSyncDriver.settle()
       assert_receive {:transcript_sync, :changed, count}
       original = state.workspace.agent_ui.panel.transcript
@@ -902,7 +736,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       assert_receive {:DOWN, ^ref, :process, ^dead_session, _}
 
       state =
-        [agent_tab(1, "A", session_a), agent_tab(2, "B", dead_session)]
+        [named_fixture(1, "A", session_a), named_fixture(2, "B", dead_session)]
         |> base_state(1)
         |> connect_arrivals([session_a])
 
@@ -921,7 +755,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         })
 
       assert TraditionalState.agent(state.shell_runtime.state).pending_approval != nil
-      arrived = MingaEditor.TabWorkflow.switch(state, 2)
+      arrived = switch_conversation(state, 2)
       displayed = TraditionalState.agent(arrived.shell_runtime.state)
 
       assert AgentState.status(displayed) == :idle
@@ -940,7 +774,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       stale_message = {:assistant, "keep visible until cleanup"}
 
       state =
-        [agent_tab(1, "Agent", pid)]
+        [named_fixture(1, "Agent", pid)]
         |> base_state(1)
         |> install_fixture(
           TranscriptFixture.projection([stale_message], message_ids: [{7, stale_message}])
@@ -954,7 +788,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
     test "an empty supplied remote transcript clears the prior display" do
       stale = TranscriptFixture.projection([{:assistant, "stale answer"}], display_start_index: 3)
-      state = base_state([Tab.new_agent(1, "Agent")], 1) |> install_fixture(stale)
+      state = base_state([named_fixture(1, "Agent", nil)], 1) |> install_fixture(stale)
       cleared = AgentLifecycle.cache_messages(state, [])
       projection = cleared.workspace.agent_ui.panel.transcript
 
@@ -964,10 +798,8 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
     test "an empty live remote attachment publishes setup guidance as credential readiness changes" do
       session = start_supervised!({StubServer, []})
-      file = Tab.new_file(1, "main.ex")
-      remote = agent_tab(2, "Remote", session)
-
-      state = [file, remote] |> base_state(1) |> connect_arrivals([session]) |> arrive(2, session)
+      remote = named_fixture(2, "Remote", session)
+      state = [remote] |> base_state(nil) |> connect_arrivals([session]) |> arrive(2, session)
       panel = state.workspace.agent_ui.panel
 
       state =
@@ -1002,7 +834,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       session = start_supervised!({StubServer, messages: [message]})
 
       state =
-        base_state([agent_tab(1, "Agent", session)], 1)
+        base_state([named_fixture(1, "Agent", session)], 1)
         |> AgentLifecycle.sync_transcript()
         |> TranscriptSyncDriver.settle()
 
@@ -1020,7 +852,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
     test "an empty assistant message keeps its semantic spacer" do
       {:ok, session} = StubServer.start_link(messages: [{:assistant, ""}])
-      state = base_state([agent_tab(1, "Agent", session)], 1)
+      state = base_state([named_fixture(1, "Agent", session)], 1)
 
       updated = AgentLifecycle.sync_transcript(state) |> TranscriptSyncDriver.settle()
 
@@ -1028,7 +860,7 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
                TranscriptProjection.presentation(updated.workspace.agent_ui.panel.transcript)
     end
 
-    test "tab workflow orders restored replay modal spinner and incoming session presentation" do
+    test "opening a conversation replaces the outgoing spinner and transcript presentation" do
       {:ok, incoming_session} =
         StubServer.start_link(
           status: :tool_executing,
@@ -1036,28 +868,12 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
           messages: [{:user, "incoming question"}, {:assistant, "incoming answer"}]
         )
 
-      stale_context_ui = bump_ui_message_version(UIState.new(), 42)
+      {_, id, _} = incoming = named_fixture(2, "Incoming", incoming_session)
 
-      tabs = [
-        Tab.new_file(1, "main.ex"),
-        agent_tab(2, "Incoming", incoming_session)
-        |> Tab.set_context(agent_tab_context(stale_context_ui))
-      ]
-
-      state = base_state(tabs, 1)
-
-      incoming_workspace =
-        TabBar.find_workspace_by_session(state.shell_runtime.state.tab_bar, incoming_session)
-
-      incoming_ui = bump_ui_message_version(UIState.new(), 7)
-      catchup = [EventRecord.new("incoming", :message_changed, %{})]
-
-      tab_bar =
-        state.shell_runtime.state.tab_bar
-        |> TabBar.set_workspace_agent_ui(incoming_workspace.id, incoming_ui)
-        |> TabBar.set_workspace_pending_catchup_events(incoming_workspace.id, catchup)
-
-      outgoing_ui = bump_ui_message_version(UIState.new(), 100)
+      state =
+        [incoming]
+        |> base_state(nil)
+        |> install_fixture(TranscriptFixture.projection([{:assistant, "Previous conversation"}]))
 
       outgoing_agent =
         %AgentState{}
@@ -1068,26 +884,16 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
 
       shell_state =
         state.shell_runtime.state
-        |> TraditionalState.install_tab_bar(tab_bar)
-        |> TraditionalState.open_modal({:completion, ModalCompletion.new(1)})
         |> TraditionalState.replace_agent(outgoing_agent)
 
       state = %{
         state
-        | workspace: MingaEditor.Session.State.set_agent_ui(state.workspace, outgoing_ui),
-          shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
+        | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
       }
 
       switched = state |> connect_arrivals([incoming_session]) |> arrive(2, incoming_session)
       agent = TraditionalState.agent(switched.shell_runtime.state)
-      drained = TabBar.get_workspace(switched.shell_runtime.state.tab_bar, incoming_workspace.id)
 
-      assert switched.workspace.agent_ui.panel.transcript.version > 7
-      assert switched.workspace.agent_ui.panel.transcript.version < 100
-      assert switched.workspace.agent_ui.panel.transcript.version != 42
-      assert %WorkspaceAgent{agent_ui: nil, pending_catchup_events: []} = drained.payload
-
-      assert TraditionalState.modal(switched.shell_runtime.state) == :none
       assert agent.spinner_timer != nil
       assert agent.spinner_timer != outgoing_spinner
       assert AgentState.status(agent) == :tool_executing
@@ -1104,16 +910,16 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       drain_spinner_ticks()
       refute_receive :agent_spinner_tick, 150
 
-      switched_away = MingaEditor.TabWorkflow.switch(switched, 1)
+      switched_away = MingaEditor.Agent.ConversationWorkflow.close_visible(switched)
+      assert {:ok, %Conversation{ui: stashed}} = Conversations.fetch(switched_away, id)
 
-      stashed =
-        TabBar.get_workspace(switched_away.shell_runtime.state.tab_bar, incoming_workspace.id)
-
-      assert stashed.payload.agent_ui.panel.transcript.version ==
-               switched.workspace.agent_ui.panel.transcript.version
+      assert TranscriptFixture.messages(stashed.panel.transcript) == [
+               {:user, "incoming question"},
+               {:assistant, "incoming answer"}
+             ]
     end
 
-    test "switch_tab rebuilds a background agent tab's semantic transcript cache" do
+    test "opening a background conversation rebuilds its semantic transcript cache" do
       {:ok, background_session} =
         StubServer.start_link(
           messages: [
@@ -1122,15 +928,11 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
           ]
         )
 
-      tabs = [
-        Tab.new_file(1, "main.ex"),
-        agent_tab(2, "Background", background_session)
-        |> Tab.set_context(agent_tab_context())
-      ]
+      {_, id, _} = background = named_fixture(2, "Background", background_session)
 
       state =
-        tabs
-        |> base_state(1)
+        [background]
+        |> base_state(nil)
         |> install_fixture(TranscriptFixture.projection([{:assistant, "stale answer"}]))
 
       switched = state |> connect_arrivals([background_session]) |> arrive(2, background_session)
@@ -1138,10 +940,8 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
       active_window =
         Map.fetch!(switched.workspace.windows.map, switched.workspace.windows.active)
 
-      assert MingaEditor.Shell.Runtime.active_session(switched.shell_runtime) ==
-               background_session
-
-      assert {:agent_chat, :semantic} = active_window.content
+      assert Conversations.session(switched) == background_session
+      assert {:agent_chat, ^id} = active_window.content
 
       assert TranscriptFixture.messages(switched.workspace.agent_ui.panel.transcript) == [
                {:user, "inspect background session"},
@@ -1165,19 +965,5 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
     after
       0 -> :ok
     end
-  end
-
-  @spec bump_ui_message_version(UIState.t(), non_neg_integer()) :: UIState.t()
-  defp bump_ui_message_version(%UIState{} = ui, count) do
-    panel =
-      Enum.reduce(1..count//1, ui.panel, fn _step, panel -> Panel.bump_message_version(panel) end)
-
-    UIState.replace_panel(ui, panel)
-  end
-
-  defp agent_tab_context(%UIState{} = agent_ui) do
-    agent_tab_context()
-    |> Map.put(:present_fields, [:keymap_scope, :buffers, :windows, :agent_ui])
-    |> Map.put(:agent_ui, agent_ui)
   end
 end

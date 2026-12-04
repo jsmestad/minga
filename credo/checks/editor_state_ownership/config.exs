@@ -72,6 +72,22 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       workflow: "the focused agent connection workflow"
     ],
     [
+      struct: "MingaEditor.State.Conversation",
+      owners: ["MingaEditor.State.Conversation"],
+      paths: [],
+      boundary: "MingaEditor.State.Conversation transition API",
+      workflow: "MingaEditor.State.Conversations and MingaEditor.Agent.ConversationWorkflow"
+    ],
+    [
+      struct: nil,
+      owners: ["MingaEditor.State.Conversations"],
+      paths: [[:conversations], [:last_conversation]],
+      # update/3 selects a conversation via its ID, not a field of EditorState.
+      generic_api: false,
+      boundary: "MingaEditor.State.Conversations transition API",
+      workflow: "MingaEditor.Agent.ConversationWorkflow"
+    ],
+    [
       struct: "MingaEditor.State.Interaction",
       owners: ["MingaEditor.State.Interaction"],
       paths: [[:interaction]],
@@ -292,10 +308,9 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
     ],
     [
       struct: "MingaEditor.Agent.UIState",
-      owners: ["MingaEditor.Agent.UIState", "MingaEditor.Agent.UIState.Presentation"],
+      owners: ["MingaEditor.Agent.UIState"],
       paths: [[:agent_ui]],
-      boundary:
-        "MingaEditor.Agent.UIState or MingaEditor.Agent.UIState.Presentation transition API",
+      boundary: "MingaEditor.Agent.UIState transition API",
       workflow: "a focused Editor agent workflow"
     ],
     [

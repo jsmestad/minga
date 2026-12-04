@@ -78,12 +78,13 @@ func (m Model) agentComposerBudget(chat protocol.AgentChat, budget int) int {
 func (m *Model) refreshAgentQueueViewport() {
 	queue := m.agentQueue()
 	chat, ok := m.agentChat()
-	limit := m.bodyHeight()
+	body := m.parentAgentBody()
+	limit := body.Height
 	if queue.Visible == 0 || !ok || !chat.Visible || chat.Lifecycle != protocol.AgentChatConversation || limit == 0 {
 		m.queueViewport = agentQueueViewport{}
 		return
 	}
-	width := agentMainWidth(chat, max(m.layout.body.Width-2, 1), limit)
+	width := max(body.Width-2, 1)
 	budget := limit - agentPanelHeaderRows(limit)
 	composer := agentComposerAllocation(chat, width, m.agentComposerBudget(chat, budget))
 	available := min(budget-composer.height, max(budget/2, 2))
@@ -97,11 +98,11 @@ func (m *Model) refreshAgentQueueViewport() {
 		m.queueScroll.dirty = false
 	}
 	v := &m.queueViewport
-	v.box.X = m.layout.body.X
-	if m.layout.body.Width > 1 {
-		v.box.X++ // the same inset as renderAgentChatBody
+	v.box.X = m.layout.body.X + body.X
+	if body.Width > 1 {
+		v.box.X++ // The conversation body has one cell of inset.
 	}
-	v.box.Y = m.layout.body.Y + limit - composer.height - v.box.Height
+	v.box.Y = m.layout.body.Y + body.Y + limit - composer.height - v.box.Height
 
 	rows := v.bodyRows()
 	first := m.queueScroll.first

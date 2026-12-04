@@ -160,25 +160,6 @@ defmodule MingaEditor.State.Tab.Context do
     )
   end
 
-  @doc "Builds the initial context for a semantic agent tab."
-  @spec new_agent(Viewport.t(), String.t() | nil) :: t()
-  def new_agent(%Viewport{} = viewport, project_root)
-      when is_binary(project_root) or is_nil(project_root) do
-    rows = max(viewport.rows, 1)
-    cols = max(viewport.cols, 1)
-    window_id = 1
-    window = Window.new_agent_chat(window_id, rows, cols)
-
-    windows = %Windows{
-      tree: WindowTree.new(window_id),
-      map: %{window_id => window},
-      active: window_id,
-      next_id: window_id + 1
-    }
-
-    from_workspace_values(:agent, %Buffers{}, windows, project_root)
-  end
-
   @doc "Returns the active buffer pid represented by this context, when present."
   @spec active_buffer_pid(t() | legacy()) :: pid() | nil
   def active_buffer_pid(context) when is_map(context) do

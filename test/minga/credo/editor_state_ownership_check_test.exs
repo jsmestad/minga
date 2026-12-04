@@ -376,18 +376,18 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
     end)
   end
 
-  test "enforces purity for every designated UIState owner" do
+  test "rejects external storage calls from the Agent UI state owner" do
     """
-    defmodule MingaEditor.Agent.UIState.Presentation do
+    defmodule MingaEditor.Agent.UIState do
       def persist(value) do
         MingaEditor.Extension.Storage.save(value)
         value
       end
     end
     """
-    |> check("lib/minga_editor/agent/ui_state/presentation.ex")
+    |> check("lib/minga_editor/agent/ui_state.ex")
     |> assert_issue(fn issue ->
-      assert issue.message =~ "Pure owner MingaEditor.Agent.UIState.Presentation"
+      assert issue.message =~ "Pure owner MingaEditor.Agent.UIState"
       assert issue.trigger == "MingaEditor.Extension.Storage.save"
     end)
   end

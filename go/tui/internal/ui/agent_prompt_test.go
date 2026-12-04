@@ -127,6 +127,7 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 	}
 	commands = append(commands, command,
 		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiAgentChat, AgentChat: chat}},
+		conversationPlacementCommand(model, model.layout.body),
 		decode(identity), decode(commit),
 	)
 	updated, _ := model.Update(port.PacketMsg{Commands: commands})
@@ -138,6 +139,16 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 		t.Fatal("wrapped prompt falsely marked unwrapped resident")
 	}
 	return model
+}
+
+func conversationPlacementCommand(model Model, box uiRect) protocol.Command {
+	return protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode: generated.OPGuiSurfaceLayout,
+		Placements: []generated.SurfacePlacement{{SurfaceID: surfaceIDConversation, Rect: generated.Rect{
+			Row: uint16(box.Y - model.layout.grid.Y), Col: uint16(box.X - model.layout.grid.X),
+			Width: uint16(box.Width), Height: uint16(box.Height),
+		}}},
+	}}
 }
 
 func promptRows(texts ...string) []protocol.WindowRow {
@@ -535,6 +546,7 @@ func TestPromptExactWidthCaretUsesCanonicalEmptyContinuation(t *testing.T) {
 	model := New(80, 20, nil)
 	chat := protocol.AgentChat{Visible: true, Prompt: "metadata", PromptVisibleRows: 2}
 	model.chrome[generated.OPGuiAgentChat] = protocol.ChromePayload{AgentChat: chat}
+	model.surfacePlacements = conversationPlacementCommand(model, model.layout.body).Chrome.Placements
 	p, _ := model.agentPromptPlacement()
 	rows := promptRows(strings.Repeat("x", p.width), "")
 	model = commitPrompt(t, model, chat, decodedPromptCommand(t, rows, 1, 0, 0, 0, protocol.Selection{}), 811)
@@ -584,17 +596,16 @@ func TestPromptDragCaptureKeepsSourceAtEdgesAndReleasesStaleTargets(t *testing.T
 	}
 }
 
-func TestPromptFitUsesActualSidebarAndDetailsAllocation(t *testing.T) {
+func TestPromptFitUsesCommittedConversationWidthBesideSource(t *testing.T) {
 	out := make(chan []byte, 64)
 	model := New(160, 24, out)
 	model.chrome[generated.OPGuiFileTree] = protocol.ChromePayload{Tree: protocol.FileTree{Visible: true, Width: 24}}
 	chat := protocol.AgentChat{Visible: true, Prompt: "metadata", PromptVisibleRows: 1}
 	model = commitPrompt(t, model, chat, decodedPromptCommand(t, promptRows("one"), 0, 0, 0, 0, protocol.Selection{}), 815)
 	p, _ := model.agentPromptPlacement()
-	panelWidth := model.layout.body.Width - 2
-	mainWidth := panelWidth - agentDetailsWidth(panelWidth) - agentColumnGap()
-	if model.layout.body.X == 0 || p.width != mainWidth-2-p.prefix-1 {
-		t.Fatalf("fit ignored sidebar, details rail, border, prefix or padding: p=%+v body=%+v", p, model.layout.body)
+	rect := model.parentAgentBody()
+	if model.layout.body.X == 0 || p.width != rect.Width-4-p.prefix-1 {
+		t.Fatalf("fit ignored sidebar, pane bounds, border, prefix or padding: p=%+v body=%+v", p, rect)
 	}
 	cursor := model.View().Cursor
 	if cursor == nil || cursor.X != model.layout.body.X+p.col {
@@ -640,6 +651,40 @@ func TestChatDoesNotRouteTranscriptWheelThroughHiddenSemanticCanvas(t *testing.T
 	model.putWindow(textMouseWindow(7, 0, "hidden editor", 700))
 	if id, ok := model.presentationScrollWindowAt(model.layout.body.X, model.layout.body.Y); ok {
 		t.Fatalf("chat transcript was claimed by hidden semantic window %d", id)
+	}
+}
+
+func TestConversationSplitKeepsSourcePointerAndCursor(t *testing.T) {
+	model := New(80, 24, nil)
+	chat := protocol.AgentChat{Visible: true, Prompt: "draft", PromptVisibleRows: 1}
+	prompt := decodedPromptCommand(t, promptRows("draft"), 0, 0, 0, 0, protocol.Selection{})
+	model = commitPrompt(t, model, chat, prompt, 818)
+	body := model.layout.body
+	model.surfacePlacements = conversationPlacementCommand(model, uiRect{X: body.X + 40, Y: body.Y, Width: 40, Height: body.Height}).Chrome.Placements
+
+	source := textMouseWindow(7, 0, "source", 700)
+	source.CursorVisible = true
+	model.putWindow(source)
+	model.textPresentations[7] = 123
+	promptWindow := model.windows[protocol.AgentPromptWindowID]
+	promptWindow.CursorVisible = false
+	model.putWindow(promptWindow)
+
+	x, y := model.layout.body.X, model.layout.body.Y
+	if target, ok := model.editorTextTargetAt(x, y, 0); !ok || target.windowID != 7 || target.rowID != 700 {
+		t.Fatalf("source click did not resolve to its resident text: %+v, %t", target, ok)
+	}
+	if cursor := model.View().Cursor; cursor == nil || cursor.X != x || cursor.Y != y {
+		t.Fatalf("source cursor was hidden or misplaced: %+v", cursor)
+	}
+
+	model.queueAgentWheelScroll(tea.MouseWheelMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseWheelUp}), -3)
+	if got := model.transcript.pendingScroll; got != 0 {
+		t.Fatalf("wheel over source queued %d transcript rows", got)
+	}
+	model.queueAgentWheelScroll(tea.MouseWheelMsg(tea.Mouse{X: x + 40, Y: y, Button: tea.MouseWheelUp}), -3)
+	if got := model.transcript.pendingScroll; got != -3 {
+		t.Fatalf("wheel over conversation queued %d transcript rows, want -3", got)
 	}
 }
 

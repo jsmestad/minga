@@ -74,7 +74,7 @@ defmodule MingaEditor.Agent.ViewContext do
     agent = MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state)
 
     %__MODULE__{
-      session: MingaEditor.Shell.Runtime.active_session(state.shell_runtime),
+      session: MingaEditor.State.Conversations.session(state),
       ui_state: state.workspace.agent_ui,
       capabilities: state.frontend.capabilities,
       theme: state.appearance.theme,

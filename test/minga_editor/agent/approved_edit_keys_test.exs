@@ -100,12 +100,12 @@ defmodule MingaEditor.Agent.ApprovedEditKeysTest do
     send_keys_sync(ctx, "<SPC>av")
 
     state =
-      wait_until(ctx, &is_pid(Runtime.active_session(&1.shell_runtime)),
+      wait_until(ctx, &is_pid(MingaEditor.State.Conversations.session(&1)),
         max_attempts: 500,
         message: "the Agent session did not start"
       )
 
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
     Session.subscribe(session)
 
     # The composer opens in Insert; Normal-mode Enter sends.

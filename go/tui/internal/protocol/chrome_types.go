@@ -521,6 +521,7 @@ type AgentLifecycleNotice struct {
 
 type AgentChat struct {
 	Visible           bool
+	Title             string
 	Status            byte
 	Lifecycle         AgentChatLifecycle
 	LifecycleReason   string

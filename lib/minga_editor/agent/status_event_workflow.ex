@@ -15,14 +15,12 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
+  alias MingaEditor.State.{Conversation, Conversations}
 
   @typep compaction_action :: :none | {:compact_session, pid()}
 
   @doc "Synchronizes a foreground agent status and its dependent UI state."
-  @spec status_changed(EditorState.t(), Tab.agent_status()) :: EditorState.t()
+  @spec status_changed(EditorState.t(), AgentState.display_status()) :: EditorState.t()
   def status_changed(%EditorState{} = state, status) do
     {state, compaction_action} = transition_status(state, status)
     state = MingaEditor.schedule_render(state, 16)
@@ -31,10 +29,12 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   end
 
   @doc "Updates presentation caches without changing execution status."
-  @spec display_status_changed(EditorState.t(), pid(), Tab.agent_status()) :: EditorState.t()
+  @spec display_status_changed(EditorState.t(), pid(), AgentState.display_status()) ::
+          EditorState.t()
   def display_status_changed(%EditorState{} = state, session, status) when is_pid(session) do
     state = sync_shell_agent_status(state, session, status)
-    state = update_tab_agent_status(state, status, session, traditional_tab_bar(state))
+    id = Conversations.id_for_session(state, session)
+    state = Conversations.update(state, id, &Conversation.set_status(&1, status))
 
     state
     |> apply_spinner_status(status)
@@ -45,7 +45,7 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   @spec queue_target_changed(EditorState.t(), pid(), MingaAgent.Session.queue_target() | nil) ::
           EditorState.t()
   def queue_target_changed(%EditorState{} = state, session, target) do
-    with ^session <- Runtime.active_session(state.shell_runtime),
+    with ^session <- MingaEditor.State.Conversations.session(state),
          agent = TraditionalState.agent(state.shell_runtime.state),
          updated when updated != agent <- AgentState.project_queue_target(agent, session, target) do
       state
@@ -60,7 +60,7 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   @spec stop_target_changed(EditorState.t(), pid(), {String.t(), String.t()} | nil) ::
           EditorState.t()
   def stop_target_changed(%EditorState{} = state, session, target) do
-    with ^session <- Runtime.active_session(state.shell_runtime),
+    with ^session <- MingaEditor.State.Conversations.session(state),
          agent = TraditionalState.agent(state.shell_runtime.state),
          updated when updated != agent <- AgentState.project_stop_target(agent, session, target) do
       state
@@ -75,7 +75,7 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   @spec continue_target_changed(EditorState.t(), pid(), {String.t(), String.t()} | nil) ::
           EditorState.t()
   def continue_target_changed(%EditorState{} = state, session, target) do
-    with ^session <- Runtime.active_session(state.shell_runtime),
+    with ^session <- MingaEditor.State.Conversations.session(state),
          agent = TraditionalState.agent(state.shell_runtime.state),
          updated when updated != agent <-
            AgentState.project_continue_target(agent, session, target) do
@@ -88,7 +88,8 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   end
 
   @doc "Projects replayed raw status using the current live approval attachment."
-  @spec replay_status_changed(EditorState.t(), pid(), Tab.agent_status()) :: EditorState.t()
+  @spec replay_status_changed(EditorState.t(), pid(), AgentState.display_status()) ::
+          EditorState.t()
   def replay_status_changed(%EditorState{} = state, session, status) when is_pid(session) do
     state = status_changed(state, status)
     display_status_changed(state, session, project_display_status(state, status))
@@ -99,9 +100,9 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
           EditorState.t()
   def context_usage(%EditorState{} = state, estimated_tokens, context_limit) do
     state =
-      TraditionalWorkflow.install_agent_view(
+      TraditionalWorkflow.install_agent_ui(
         state,
-        UIState.View.record_context_estimate(state.workspace.agent_ui.view, estimated_tokens)
+        UIState.record_context_estimate(state.workspace.agent_ui, estimated_tokens)
       )
 
     {state, compaction_action} = maybe_auto_compact(state, estimated_tokens, context_limit)
@@ -111,7 +112,7 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
     |> apply_compaction_action(compaction_action)
   end
 
-  @spec transition_status(EditorState.t(), Tab.agent_status()) ::
+  @spec transition_status(EditorState.t(), AgentState.display_status()) ::
           {EditorState.t(), compaction_action()}
   defp transition_status(state, status) do
     state = TraditionalWorkflow.install_agent_status(state, status)
@@ -121,15 +122,16 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
     apply_status_compaction(state, status)
   end
 
-  @spec update_turn_activity(EditorState.t(), Tab.agent_status()) :: EditorState.t()
+  @spec update_turn_activity(EditorState.t(), AgentState.display_status()) :: EditorState.t()
   defp update_turn_activity(state, status),
     do: update_activity(state, &Activity.apply_status(&1, status))
 
-  @spec update_spinner(EditorState.t(), Tab.agent_status()) :: EditorState.t()
+  @spec update_spinner(EditorState.t(), AgentState.display_status()) :: EditorState.t()
   defp update_spinner(state, status),
     do: apply_spinner_status(state, project_display_status(state, status))
 
-  @spec project_display_status(EditorState.t(), Tab.agent_status()) :: Tab.agent_status()
+  @spec project_display_status(EditorState.t(), AgentState.display_status()) ::
+          AgentState.display_status()
   defp project_display_status(
          %EditorState{shell_runtime: %Runtime{state: %TraditionalState{} = shell_state}},
          _fallback
@@ -138,21 +140,21 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
 
   defp project_display_status(_state, fallback), do: fallback
 
-  @spec apply_spinner_status(EditorState.t(), Tab.agent_status()) :: EditorState.t()
+  @spec apply_spinner_status(EditorState.t(), AgentState.display_status()) :: EditorState.t()
   defp apply_spinner_status(state, status) when status in [:thinking, :tool_executing],
     do: TraditionalWorkflow.install_agent_spinner_start(state)
 
   defp apply_spinner_status(state, _status),
     do: TraditionalWorkflow.install_agent_spinner_stop(state)
 
-  @spec apply_status_compaction(EditorState.t(), Tab.agent_status()) ::
+  @spec apply_status_compaction(EditorState.t(), AgentState.display_status()) ::
           {EditorState.t(), compaction_action()}
   defp apply_status_compaction(state, status) do
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     {compaction, action} =
       Compaction.status_changed(
-        state.workspace.agent_ui.view.compaction,
+        state.workspace.agent_ui.compaction,
         status,
         compact_warn_threshold(),
         compact_auto_threshold(),
@@ -162,7 +164,7 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
     {install_compaction_action(state, compaction, action), map_compaction_action(action, session)}
   end
 
-  @spec log_status(EditorState.t(), Tab.agent_status()) :: EditorState.t()
+  @spec log_status(EditorState.t(), AgentState.display_status()) :: EditorState.t()
   defp log_status(state, :error) do
     Minga.Log.info(:editor, "Agent: error")
     state
@@ -183,11 +185,11 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
     fill_pct = min(round(estimated_tokens / context_limit * 100), 100)
     agent_status = TraditionalState.agent(shell_state).runtime.status
 
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
 
     {compaction, action} =
       Compaction.record_context_usage(
-        state.workspace.agent_ui.view.compaction,
+        state.workspace.agent_ui.compaction,
         fill_pct,
         agent_status,
         compact_warn_threshold(),
@@ -251,13 +253,11 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
   defp update_activity(state, fun) when is_function(fun, 1) do
     TraditionalWorkflow.install_agent_ui(
       state,
-      (fn ui -> UIState.replace_activity(ui, fun.(ui.view.activity)) end).(
-        state.workspace.agent_ui
-      )
+      (fn ui -> UIState.replace_activity(ui, fun.(ui.activity)) end).(state.workspace.agent_ui)
     )
   end
 
-  @spec sync_shell_agent_status(EditorState.t(), pid(), Tab.agent_status()) ::
+  @spec sync_shell_agent_status(EditorState.t(), pid(), AgentState.display_status()) ::
           EditorState.t()
   defp sync_shell_agent_status(state, session, status) do
     runtime =
@@ -269,34 +269,5 @@ defmodule MingaEditor.Agent.StatusEventWorkflow do
       )
 
     %{state | shell_runtime: runtime}
-  end
-
-  @spec update_tab_agent_status(
-          EditorState.t(),
-          Tab.agent_status(),
-          pid(),
-          TabBar.t() | nil
-        ) :: EditorState.t()
-  defp update_tab_agent_status(state, _status, _session, nil), do: state
-
-  defp update_tab_agent_status(state, status, session, tab_bar) do
-    tab_bar =
-      case TabBar.find_workspace_by_session(tab_bar, session) do
-        %Workspace{id: workspace_id} ->
-          TabBar.set_workspace_agent_status(tab_bar, workspace_id, status)
-
-        nil ->
-          tab_bar
-      end
-
-    install_tab_bar(state, tab_bar)
-  end
-
-  @spec traditional_tab_bar(EditorState.t()) :: TabBar.t() | nil
-  defp traditional_tab_bar(state), do: Runtime.traditional_tab_bar(state.shell_runtime)
-
-  @spec install_tab_bar(EditorState.t(), TabBar.t()) :: EditorState.t()
-  defp install_tab_bar(%EditorState{} = state, %TabBar{} = tab_bar) do
-    MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tab_bar)
   end
 end

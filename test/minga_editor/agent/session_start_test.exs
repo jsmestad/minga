@@ -15,26 +15,24 @@ defmodule MingaEditor.Agent.SessionStartTest do
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.RenderPipeline.TestHelpers
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.Agent.UIState
+  alias MingaEditor.State.Conversations
 
   describe "opening the Agent" do
     test "shows the starting composer without waiting for the session manager" do
       manager = silent_manager()
-      opened = state(manager) |> AgentCommands.new_agent_session()
+      opened = state(manager) |> AgentCommands.toggle_agent_split()
 
       assert_receive {:start_requested, ^manager, opts}
       assert [{subscriber, [questions?: true]}] = opts[:subscribers]
       assert subscriber == self()
       assert is_reference(opts[:start_token])
 
-      assert Runtime.active_tab_kind(opened.shell_runtime) == :agent
-      assert Runtime.active_session(opened.shell_runtime) == nil
+      assert Conversations.focused_id(opened) == opts[:session_id]
+      refute Conversations.session(opened)
       assert opened.workspace.agent_ui.chat_lifecycle == :starting
 
       assert %{visible?: true, lifecycle: :starting} =
@@ -43,10 +41,10 @@ defmodule MingaEditor.Agent.SessionStartTest do
 
     test "a second open while the first start is in flight sends no second request" do
       manager = silent_manager()
-      opened = state(manager) |> AgentCommands.new_agent_session()
+      opened = state(manager) |> AgentCommands.toggle_agent_split()
       assert_receive {:start_requested, ^manager, _opts}
 
-      again = MingaEditor.Commands.AgentSession.start_agent_session(opened)
+      again = opened |> AgentCommands.toggle_agent_split() |> AgentCommands.toggle_agent_split()
       refute_receive {:start_requested, ^manager, _opts}, 50
       assert map_size(again.agent_connection.session_starts) == 1
     end
@@ -57,7 +55,7 @@ defmodule MingaEditor.Agent.SessionStartTest do
       before = MingaEditor.Input.Router.route_key(before, ?x, 0)
       assert Minga.Buffer.content(file) == "ine one\nline two\nline three"
 
-      opened = AgentCommands.new_agent_session(before)
+      opened = AgentCommands.toggle_agent_split(before)
 
       typed =
         Enum.reduce(~c"hi", opened, fn key, state ->
@@ -70,104 +68,50 @@ defmodule MingaEditor.Agent.SessionStartTest do
     end
   end
 
-  describe "a start from a file tab with no Agent tab" do
-    test "two starts create one Agent workspace and send one request" do
-      manager = silent_manager()
-      first = state(manager) |> AgentSession.start_agent_session()
-      assert_receive {:start_requested, ^manager, _opts}
+  test "a failed start reports in its own conversation, leaving the next split focused" do
+    owner = self()
 
-      second = AgentSession.start_agent_session(first)
-      refute_receive {:start_requested, ^manager, _opts}, 50
+    manager =
+      spawn_link(fn ->
+        for _ <- 1..2 do
+          receive do
+            {:"$gen_call", from, {:start_session, opts}} ->
+              send(owner, {:start_request, from, opts})
+          end
+        end
 
-      tabs = second.shell_runtime.state.tab_bar
-      assert [%{id: workspace_id}] = Enum.filter(tabs.workspaces, &(&1.kind == :agent))
-      assert TabBar.active_workspace_id(tabs) == 0
-      assert [%{workspace: ^workspace_id}] = Map.values(second.agent_connection.session_starts)
-      assert [%Tab{kind: :agent}] = TabBar.tabs_in_workspace(tabs, workspace_id)
-    end
+        for _ <- 1..2 do
+          receive do
+            {:reject, from} -> GenServer.reply(from, {:error, :no_capacity})
+          end
+        end
+      end)
 
-    test "the boot start ends its starting state when the user switches to the workspace" do
-      _catalog = LLMDB.providers()
-      ingest = start_supervised!({MingaEditor.Agent.Ingest, editor: self()})
+    alpha = state(manager) |> AgentSession.start_conversation([])
+    alpha_id = Conversations.focused_id(alpha)
+    assert_receive {:start_request, alpha_request, opts}
+    assert opts[:session_id] == alpha_id
 
-      booted =
-        state(MingaAgent.SessionManager)
-        |> with_agent_chat_window()
-        |> then(fn state ->
-          %{
-            state
-            | agent_connection: AgentConnection.connect_ingest(state.agent_connection, ingest)
-          }
-        end)
-        |> MingaEditor.AgentLifecycle.maybe_start_session()
-        |> AgentSessionStart.settle()
+    beta = alpha |> AgentSession.start_conversation([])
+    beta_id = Conversations.focused_id(beta)
+    assert_receive {:start_request, beta_request, opts}
+    assert opts[:session_id] == beta_id
+    refute beta_id == alpha_id
 
-      tabs = booted.shell_runtime.state.tab_bar
+    send(manager, {:reject, alpha_request})
+    assert {:handled, with_failure} = SessionStart.response(beta, receive_reply())
+    assert Conversations.focused_id(with_failure) == beta_id
 
-      assert [%{id: workspace_id, payload: %{session: session}}] =
-               Enum.filter(tabs.workspaces, &(&1.kind == :agent))
+    assert {:ok, %{ui: %{chat_lifecycle: {:failed, %StartFailure{}}}}} =
+             Conversations.fetch(with_failure, alpha_id)
 
-      on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
-      assert is_pid(session)
-      assert TabBar.active_workspace_id(tabs) == 0
-      assert [%Tab{id: agent_tab}] = TabBar.tabs_in_workspace(tabs, workspace_id)
-
-      arrived = booted |> MingaEditor.TabWorkflow.switch(agent_tab) |> collect_arrival(session)
-      assert Runtime.active_session(arrived.shell_runtime) == session
-      assert {:conversation, ^session} = arrived.workspace.agent_ui.chat_lifecycle
-    end
-  end
-
-  describe "a boot start beside restored workspaces" do
-    test "goes to a fresh local workspace and leaves restored remote and local ones unavailable" do
-      _catalog = LLMDB.providers()
-      unavailable = UIState.transition_chat(UIState.new(), :unavailable)
-
-      remote =
-        Workspace.new_agent(1, "Remote")
-        |> Workspace.put_remote_session("build host", "remote-session", :disconnected)
-        |> Workspace.set_agent_ui(unavailable)
-
-      saved = Workspace.new_agent(2, "Saved") |> Workspace.set_agent_ui(unavailable)
-
-      state = state(MingaAgent.SessionManager)
-
-      tabs =
-        TabBar.restore_workspaces(state.shell_runtime.state.tab_bar, [remote, saved], nil)
-
-      assert TabBar.active_workspace_id(tabs) == 0
-
-      booted =
-        state
-        |> MingaEditor.WorkspaceWorkflow.install_tab_bar(tabs)
-        |> with_agent_chat_window()
-        |> MingaEditor.AgentLifecycle.maybe_start_session()
-        |> AgentSessionStart.settle()
-
-      tabs = booted.shell_runtime.state.tab_bar
-
-      for id <- [1, 2] do
-        assert %Workspace{
-                 payload: %{session: nil, agent_ui: %UIState{chat_lifecycle: :unavailable}}
-               } =
-                 TabBar.get_workspace(tabs, id)
-      end
-
-      assert %Workspace{payload: %{remote_session: %{session_id: "remote-session"}}} =
-               TabBar.get_workspace(tabs, 1)
-
-      assert [%Workspace{id: fresh, payload: %{session: session, remote_session: nil}}] =
-               Enum.filter(tabs.workspaces, &(&1.kind == :agent and &1.id not in [1, 2]))
-
-      on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
-      assert is_pid(session)
-      assert [%Tab{kind: :agent}] = TabBar.tabs_in_workspace(tabs, fresh)
-    end
+    send(manager, {:reject, beta_request})
+    assert {:handled, _settled} = SessionStart.response(with_failure, receive_reply())
   end
 
   describe "failures keep the draft" do
-    test "a start that does not reply before the deadline fails in its own tab" do
-      opened = state(silent_manager()) |> AgentCommands.new_agent_session() |> draft("kept")
+    test "a start that does not reply before the deadline fails in its own split" do
+      opened = state(silent_manager()) |> AgentCommands.toggle_agent_split() |> draft("kept")
       [token] = Map.keys(opened.agent_connection.session_starts)
 
       failed = SessionStart.timeout(opened, token)
@@ -180,9 +124,9 @@ defmodule MingaEditor.Agent.SessionStartTest do
       assert PromptBuffer.prompt_text(failed.workspace.agent_ui) == "kept"
     end
 
-    test "a manager error reply fails the starting tab and keeps the draft" do
+    test "a manager error reply fails the starting split and keeps the draft" do
       manager = spawn_link(fn -> reply_once({:error, :no_capacity}) end)
-      opened = state(manager) |> AgentCommands.new_agent_session() |> draft("kept")
+      opened = state(manager) |> AgentCommands.toggle_agent_split() |> draft("kept")
 
       failed = AgentSessionStart.settle(opened)
 
@@ -194,9 +138,9 @@ defmodule MingaEditor.Agent.SessionStartTest do
       assert failed.agent_connection.session_starts == %{}
     end
 
-    test "a manager that exits during the start fails the starting tab and keeps the draft" do
+    test "a manager that exits during the start fails the starting split and keeps the draft" do
       manager = spawn(fn -> receive(do: ({:"$gen_call", _from, _request} -> exit(:crashed))) end)
-      opened = state(manager) |> AgentCommands.new_agent_session() |> draft("kept")
+      opened = state(manager) |> AgentCommands.toggle_agent_split() |> draft("kept")
 
       assert_receive {:DOWN, _ref, :process, ^manager, :crashed} = down, 1_000
       assert {:handled, failed} = SessionStart.response(opened, down)
@@ -210,7 +154,7 @@ defmodule MingaEditor.Agent.SessionStartTest do
 
     test "a session that starts after its deadline is stopped, not shown" do
       _catalog = LLMDB.providers()
-      opened = state(MingaAgent.SessionManager) |> AgentCommands.new_agent_session()
+      opened = state(MingaAgent.SessionManager) |> AgentCommands.toggle_agent_split()
       [token] = Map.keys(opened.agent_connection.session_starts)
       failed = SessionStart.timeout(opened, token)
 
@@ -220,7 +164,7 @@ defmodule MingaEditor.Agent.SessionStartTest do
       {:handled, settled} = SessionStart.response(failed, late)
 
       assert_receive {:DOWN, ^monitor, :process, ^session, _reason}, 2_000
-      assert Runtime.active_session(settled.shell_runtime) == nil
+      refute Conversations.session(settled)
       assert settled.agent_connection.session_starts == %{}
     end
   end
@@ -228,9 +172,9 @@ defmodule MingaEditor.Agent.SessionStartTest do
   describe "readiness" do
     test "Send stays blocked with the starting status until the provider-ready broadcast" do
       _catalog = LLMDB.providers()
-      opened = state(MingaAgent.SessionManager) |> AgentCommands.new_agent_session()
+      opened = state(MingaAgent.SessionManager) |> AgentCommands.toggle_agent_split()
       bound = opened |> AgentSessionStart.settle() |> draft("hello")
-      session = Runtime.active_session(bound.shell_runtime)
+      session = Conversations.session(bound)
       on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
       assert is_pid(session)
       assert bound.workspace.agent_ui.chat_lifecycle == :starting
@@ -253,31 +197,6 @@ defmodule MingaEditor.Agent.SessionStartTest do
 
     connection = AgentConnection.new(Minga.Test.StubProvider)
     %{state | agent_connection: %{connection | session_manager: manager}}
-  end
-
-  # A file tab whose layout already shows the Agent chat beside the file, as
-  # when the editor boots into a saved Agent split.
-  @spec with_agent_chat_window(MingaEditor.State.t()) :: MingaEditor.State.t()
-  defp with_agent_chat_window(state) do
-    windows = state.workspace.windows
-    chat = MingaEditor.Window.new_agent_chat(windows.next_id, 24, 80)
-    windows = %{windows | map: Map.put(windows.map, chat.id, chat), next_id: chat.id + 1}
-    %{state | workspace: %{state.workspace | windows: windows}}
-  end
-
-  # Waits through the arrival's ordered capture, as the Editor does.
-  @spec collect_arrival(MingaEditor.State.t(), pid()) :: MingaEditor.State.t()
-  defp collect_arrival(state, session) do
-    receive do
-      {:agent_event, ^session, {:editor_arrival_ready, _, _}} = capture ->
-        {:noreply, state} = MingaEditor.handle_info(capture, state)
-        state
-
-      {:agent_event, ^session, _earlier} ->
-        collect_arrival(state, session)
-    after
-      5_000 -> flunk("expected the Agent arrival capture")
-    end
   end
 
   @spec draft(MingaEditor.State.t(), String.t()) :: MingaEditor.State.t()

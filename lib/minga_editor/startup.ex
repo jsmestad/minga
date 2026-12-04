@@ -39,7 +39,7 @@ defmodule MingaEditor.Startup do
   alias MingaEditor.WindowTree
   alias Minga.Config.Options
 
-  @doc "Runs the one-time startup work (swap recovery, agent session, save timer) exactly once per session."
+  @doc "Runs the one-time startup work (swap recovery and save timer) once per editor session."
   @spec ensure_session_started(EditorState.t()) :: EditorState.t()
   def ensure_session_started(
         %EditorState{session: %EditorSessionState{session_started?: true}} = state
@@ -50,7 +50,6 @@ defmodule MingaEditor.Startup do
     SessionRestore.maybe_check_swap_recovery(state)
     state = announce_legacy_drafts(state)
 
-    state = AgentLifecycle.maybe_start_session(state)
     :ok = MingaEditor.LaunchWarmup.start()
     state = MingaEditor.Agent.CatalogStartup.preload(state)
 

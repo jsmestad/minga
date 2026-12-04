@@ -28,10 +28,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.TabWorkflow
+  alias MingaEditor.State.Conversations
 
   @typedoc "How an approval is answered."
   @type decision :: TaskWorkflow.decision()
@@ -612,7 +609,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   defp stop(state, row, target) do
     case entry(state, row) do
       %Entry{pid: pid} when node(pid) == node() ->
-        if Runtime.active_session(state.shell_runtime) == pid,
+        if MingaEditor.State.Conversations.session(state) == pid,
           do: MingaEditor.Commands.Agent.stop_displayed_turn(state, target),
           else: stopped(state, Session.stop_turn(pid, target))
 
@@ -657,21 +654,18 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   end
 
   @spec inspect_child(EditorState.t(), child_inspect()) :: EditorState.t()
-  defp inspect_child(state, {_row, session, _child} = target) do
-    with %TabBar{} = tabs <- state.shell_runtime.state.tab_bar,
-         %Tab{id: id} <- TabBar.find_by_session(tabs, session) do
-      next =
-        case Runtime.active_tab(state.shell_runtime) do
-          %Tab{id: ^id} -> state
-          _other -> state |> TabWorkflow.switch(id) |> focus()
+  defp inspect_child(state, {_row, session, {id, _invocation}} = target) do
+    case Conversations.fetch(state, id) do
+      {:ok, %{session: ^session}} ->
+        next = state |> Conversations.open_in_split(id) |> focus()
+
+        case Arrival.defer_child_inspect(next, target) do
+          {:ok, waiting} -> waiting
+          :not_waiting -> finish_child_inspect(next, target, :ready)
         end
 
-      case Arrival.defer_child_inspect(next, target) do
-        {:ok, waiting} -> waiting
-        :not_waiting -> finish_child_inspect(next, target, :ready)
-      end
-    else
-      nil -> child_parent_unavailable(state)
+      _unavailable ->
+        child_parent_unavailable(state)
     end
   end
 
@@ -716,7 +710,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   @doc "Opens the exact task's conversation workspace and reviews its changes."
   @spec review(EditorState.t(), Entry.t()) :: EditorState.t()
   def review(%EditorState{} = state, %Entry{pid: pid, task_id: task} = entry) do
-    if workspace_for(state, pid) do
+    if Conversations.id_for_session(state, pid) do
       focused = open_conversation(state, entry)
 
       case focused.workspace.agent_ui.connection do
@@ -731,32 +725,24 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     end
   end
 
-  @doc "Opens a task's conversation: the drawer closes and its workspace comes to the front."
+  @doc "Closes the drawer and opens the task's exact conversation split."
   @spec open_conversation(EditorState.t(), Entry.t()) :: EditorState.t()
-  def open_conversation(%EditorState{} = state, %Entry{pid: pid}) do
-    case workspace_for(state, pid) do
-      # The drawer this one hid comes back on screen without the keyboard: you went to the conversation.
-      %Workspace{id: id} ->
+  def open_conversation(%EditorState{} = state, %Entry{pid: pid, task_id: task}) do
+    case Conversations.fetch(state, task) do
+      {:ok, %{session: session, remote_session: remote}}
+      when session == pid or (is_nil(remote) and is_pid(pid) and node(pid) == node()) ->
         state
         |> close()
         |> update(&TraditionalState.blur_drawer/1)
-        |> MingaEditor.Commands.Workspace.workspace_goto_by_id(id)
+        |> MingaEditor.Commands.Agent.open_session(task)
 
-      nil ->
-        NoticeWorkflow.publish(state, "That task has no conversation in this window")
+      :error when is_binary(task) and is_pid(pid) and node(pid) == node() ->
+        state |> close() |> MingaEditor.Commands.Agent.open_session(task)
+
+      _unavailable ->
+        NoticeWorkflow.publish(state, "That task's conversation is unavailable")
     end
   end
-
-  @spec workspace_for(EditorState.t(), pid()) :: Workspace.t() | nil
-  defp workspace_for(
-         %EditorState{
-           shell_runtime: %Runtime{state: %TraditionalState{tab_bar: %TabBar{} = tabs}}
-         },
-         pid
-       ),
-       do: TabBar.find_workspace_by_session(tabs, pid)
-
-  defp workspace_for(%EditorState{}, _pid), do: nil
 
   # ── Helpers ──────────────────────────────────────────────────────────────
 

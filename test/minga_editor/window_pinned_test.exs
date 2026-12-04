@@ -12,12 +12,12 @@ defmodule MingaEditor.WindowPinnedTest do
     end
 
     test "agent chat window is pinned by default" do
-      win = Window.new_agent_chat(1, 10, 80)
+      win = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(10, 80), nil)
       assert win.pinned == true
     end
 
     test "pinned can be set to false" do
-      win = Window.new_agent_chat(1, 10, 80)
+      win = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(10, 80), nil)
       win = %{win | pinned: false}
       assert win.pinned == false
     end
@@ -55,7 +55,7 @@ defmodule MingaEditor.WindowPinnedTest do
     end
 
     test "scroll up unpins" do
-      win = Window.new_agent_chat(1, 10, 80)
+      win = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(10, 80), nil)
       assert win.pinned == true
 
       win = Window.scroll_viewport(win, -3, 100)
@@ -76,7 +76,7 @@ defmodule MingaEditor.WindowPinnedTest do
     end
 
     test "delta of 0 preserves current state" do
-      win = Window.new_agent_chat(1, 10, 80)
+      win = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(10, 80), nil)
       original_pinned = win.pinned
       original_top = win.viewport.top
 

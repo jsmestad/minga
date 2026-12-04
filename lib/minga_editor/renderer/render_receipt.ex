@@ -11,12 +11,11 @@ defmodule MingaEditor.Renderer.RenderReceipt do
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Renderer.WindowObservation
   alias MingaEditor.Renderer.RenderWindow
-  alias MingaEditor.Renderer.ReviewObservation
   alias MingaEditor.Shell.Traditional.ClickRegions
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State.Windows
 
-  @type observation :: WindowObservation.t() | ReviewObservation.t()
+  @type observation :: WindowObservation.t()
   @enforce_keys [
     :layout,
     :focus_tree,
@@ -95,9 +94,6 @@ defmodule MingaEditor.Renderer.RenderReceipt do
   end
 
   @spec window_observation(RenderWindow.t()) :: observation() | nil
-  defp window_observation(%RenderWindow{content: {:agent_review, :semantic}} = window),
-    do: ReviewObservation.from_window(window)
-
   defp window_observation(%RenderWindow{} = window), do: WindowObservation.from_window(window)
 
   @spec click_regions(term(), term()) :: ClickRegions.t() | nil

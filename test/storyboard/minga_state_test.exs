@@ -13,6 +13,7 @@ defmodule Minga.Storyboard.MingaStateTest do
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.Storyboard.Registry
   alias Minga.Test.Storyboard.Session
+  alias MingaEditor.State.Windows
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
 
   @moduletag :storyboard
@@ -92,6 +93,38 @@ defmodule Minga.Storyboard.MingaStateTest do
         for check <- entry.checks do
           assert Check.run(check, model) == :ok, check.name
         end
+      after
+        Session.stop(session)
+      end
+    end
+  end
+
+  test "attribution and both act-menu paths open the exact conversation beside their source" do
+    for {scenario, key} <- [
+          {"minga.hover.attribution", "↩"},
+          {"minga.act_menu", "o"},
+          {"minga.act_menu.filtered", "↩"}
+        ] do
+      session = Registry.drive(scenario)
+
+      try do
+        ctx = session.ctx
+        source = EditorCase.active_window_id(ctx)
+        buffer = EditorCase.active_window_buffer(ctx)
+        cursor = Minga.Buffer.cursor(buffer)
+
+        opened = Session.press(session, key)
+        windows = EditorCase.editor_state(opened.ctx).workspace.windows
+
+        assert %{content: {:agent_chat, "plan-limit"}, launched_from: ^source} =
+                 Windows.active_struct(windows)
+
+        assert {:ok, %{content: {:buffer, ^buffer}, cursor: ^cursor}} =
+                 Windows.fetch(windows, source)
+
+        Session.press(opened, "q")
+        assert EditorCase.active_window_id(ctx) == source
+        assert Minga.Buffer.cursor(buffer) == cursor
       after
         Session.stop(session)
       end

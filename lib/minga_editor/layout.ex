@@ -251,7 +251,7 @@ defmodule MingaEditor.Layout do
     %{total: rect, content: rect, sidebar: nil}
   end
 
-  @doc false
+  @doc "Reserves the leading row for the file label in a split window."
   @spec reserve_file_label(window_layout()) :: window_layout()
   def reserve_file_label(%{total: {row, col, width, height}} = layout)
       when width > 0 and height > 1 do

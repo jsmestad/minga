@@ -2335,41 +2335,22 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
 
   defp read_other, do: {"read_file", %{"path" => "lib/other.ex"}, "prefix-call"}
 
-  # An Editor state whose active Agent workspace is `session`, as the slash commands find it.
+  # Present the exact Session through the ordinary named conversation window.
   defp editor_state_showing(session) do
-    alias MingaEditor.State.Tab
-    alias MingaEditor.State.TabBar
+    alias MingaEditor.State.{Conversation, Conversations, Windows}
+    alias MingaEditor.{Viewport, Window, WindowTree}
 
-    {tab_bar, workspace} =
-      1
-      |> Tab.new_agent("Agent")
-      |> TabBar.new()
-      |> TabBar.add_workspace("Agent", session)
+    id = Session.session_id(session)
+    ui = MingaEditor.Agent.UIState.new()
+    window = Window.new_agent_chat(1, id, Viewport.new(24, 80), nil)
+    windows = Windows.new(WindowTree.new(1), 1, 2, %{1 => window})
 
-    tab_bar =
-      tab_bar
-      |> TabBar.move_tab_to_workspace(1, workspace.id)
-      |> Map.put(:active_id, 1)
-
-    root = %MingaEditor.State{
+    %MingaEditor.State{
       frontend: %MingaEditor.State.Frontend{port_manager: nil},
-      workspace: %MingaEditor.Session.State{
-        editing: MingaEditor.VimState.new(),
-        agent_ui: MingaEditor.Agent.UIState.new()
-      }
+      workspace: %MingaEditor.Session.State{windows: windows, agent_ui: ui}
     }
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(root.shell_runtime),
-        tab_bar
-      )
-
-    %{
-      root
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-    }
+    |> Conversations.open(Conversation.new(id, ui) |> Conversation.attach(session))
+    |> Conversations.open_in_split(id)
   end
 
   defp record_path(context, record),

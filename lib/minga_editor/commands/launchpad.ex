@@ -189,7 +189,23 @@ defmodule MingaEditor.Commands.Launchpad do
 
   defp run_activation(state, {:open_project, root}), do: open_project(state, root)
 
-  defp run_activation(state, {:workspace, id}), do: Commands.execute(state, {:workspace_goto, id})
+  defp run_activation(state, {:conversation, id}) do
+    %{
+      agent_connection: %{tasks: tasks},
+      conversations: conversations,
+      workspace: %{launchpad: home}
+    } =
+      state
+
+    if Enum.any?(Launchpad.tasks(tasks, conversations, home), &match?({^id, _entry}, &1)),
+      do: MingaEditor.State.Conversations.open_in_split(state, id),
+      else: state
+  end
+
+  defp run_activation(state, {:command, :agent_new_task}) do
+    MingaEditor.PromptUI.open(state, MingaEditor.UI.Prompt.NewTask, context: %{background: true})
+  end
+
   defp run_activation(state, {:command, command}), do: Commands.execute(state, command)
   defp run_activation(state, nil), do: state
 

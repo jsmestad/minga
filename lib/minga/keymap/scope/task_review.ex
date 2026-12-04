@@ -18,6 +18,7 @@ defmodule Minga.Keymap.Scope.TaskReview do
     {~k(] q), :quickfix_next, "Next quickfix location"},
     {~k([ q), :quickfix_previous, "Previous quickfix location"},
     {~k(RET), :task_review_jump, "Go to change"},
+    {~k(TAB), :task_review_conversation, "Focus conversation"},
     {~k(q), :task_review_close, "Close review"},
     {~k(ESC), :task_review_escape, "Dismiss review or preview"}
   ]
@@ -47,6 +48,7 @@ defmodule Minga.Keymap.Scope.TaskReview do
          {"Y", "Keep all changes"},
          {"]h / [h", "Move between changes"},
          {"↩", "Go to change"},
+         {"Tab", "Focus conversation"},
          {"q", "Close review"}
        ]}
     ]

@@ -35,7 +35,7 @@ defmodule MingaEditor.Commands.AgentSubStates do
   @doc "Jumps to the next search match."
   @spec next_match(state()) :: state()
   def next_match(state) do
-    if state.workspace.agent_ui.view.search.input_active do
+    if state.workspace.agent_ui.panel.search.input_active do
       state
     else
       state = update_agent_ui(state, &UIState.next_search_match/1)
@@ -46,7 +46,7 @@ defmodule MingaEditor.Commands.AgentSubStates do
   @doc "Jumps to the previous search match."
   @spec prev_match(state()) :: state()
   def prev_match(state) do
-    if state.workspace.agent_ui.view.search.input_active do
+    if state.workspace.agent_ui.panel.search.input_active do
       state
     else
       state = update_agent_ui(state, &UIState.prev_search_match/1)
@@ -130,24 +130,6 @@ defmodule MingaEditor.Commands.AgentSubStates do
     end
   end
 
-  # ── Diff review commands ───────────────────────────────────────────────────
-
-  @doc "Accepts the current diff hunk during review."
-  @spec accept_hunk(state()) :: state()
-  def accept_hunk(state), do: resolve_diff_review(state, :accept_current)
-
-  @doc "Rejects the current diff hunk during review."
-  @spec reject_hunk(state()) :: state()
-  def reject_hunk(state), do: resolve_diff_review(state, :reject_current)
-
-  @doc "Accepts all remaining diff hunks."
-  @spec accept_all_hunks(state()) :: state()
-  def accept_all_hunks(state), do: resolve_diff_review(state, :accept_all)
-
-  @doc "Rejects all remaining diff hunks."
-  @spec reject_all_hunks(state()) :: state()
-  def reject_all_hunks(state), do: resolve_diff_review(state, :reject_all)
-
   # ── Tool approval commands ─────────────────────────────────────────────────
 
   @doc "Approves the pending tool execution."
@@ -174,7 +156,7 @@ defmodule MingaEditor.Commands.AgentSubStates do
 
     case AgentState.approval_for(agent, target) do
       {:ok, %PendingApproval{session_pid: session_pid} = binding} ->
-        result = AgentSession.respond_to_approval_pid(session_pid, target, decision)
+        result = AgentSession.respond_to_approval_pid(state, session_pid, target, decision)
         apply_approval_response(state, binding, result)
 
       {:error, reason} ->
@@ -490,7 +472,7 @@ defmodule MingaEditor.Commands.AgentSubStates do
 
   @spec scroll_to_current_match(state()) :: state()
   defp scroll_to_current_match(state) do
-    case state.workspace.agent_ui.view.search do
+    case state.workspace.agent_ui.panel.search do
       nil ->
         state
 
@@ -507,26 +489,6 @@ defmodule MingaEditor.Commands.AgentSubStates do
     case TranscriptProjection.start_line(state.workspace.agent_ui.panel.transcript, id) do
       nil -> state
       line_idx -> update_agent_ui(state, &UIState.set_scroll(&1, line_idx))
-    end
-  end
-
-  @spec resolve_diff_review(
-          state(),
-          MingaEditor.Agent.UIState.View.diff_resolution_action()
-        ) :: state()
-  defp resolve_diff_review(state, action) do
-    case MingaEditor.Agent.UIState.View.resolve_diff_review(state.workspace.agent_ui.view, action) do
-      {:ok, view, :no_write} ->
-        MingaEditor.Shell.Traditional.Workflow.install_agent_view(state, view)
-
-      {:ok, _view, {:resolve_fork, path, revision, decisions}} ->
-        MingaEditor.Effects.AgentReview.resolve_fork(state, path, revision, decisions)
-
-      :no_diff ->
-        state
-
-      :no_hunk ->
-        state
     end
   end
 

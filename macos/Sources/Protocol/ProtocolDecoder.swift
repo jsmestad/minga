@@ -113,7 +113,7 @@ enum RenderCommand: Sendable {
     case guiPickerSelection(generation: UInt32, selectedItemID: UInt32)
     case guiActMenu(Wire.ActMenu?)
     case guiPickerPreview(visible: Bool, lines: [Wire.PickerPreviewLine])
-    case guiAgentChat(visible: Bool, status: AgentStatus, model: String, thinkingLevel: String, prompt: String, promptLineCount: UInt8, promptCursorLine: UInt16, promptCursorCol: UInt16, promptMode: EditorMode, promptVisibleRows: UInt8, promptCompletion: Wire.PromptCompletion?, pendingToolName: String?, pendingToolSummary: String, draftAttachmentCount: UInt8 = 0, draftAttachmentOffer: UInt64 = 0, question: AgentQuestionOffer? = nil, stopTarget: AgentStopTarget? = nil, promptPresentation: UInt64 = 0, queueTarget: AgentQueueTarget? = nil, lifecycle: AgentChatLifecycle = .conversation, composerHints: [AgentComposerHint] = [], continueTarget: AgentStopTarget? = nil, promptFocused: Bool = false)
+    case guiAgentChat(visible: Bool, status: AgentStatus, model: String, thinkingLevel: String, prompt: String, promptLineCount: UInt8, promptCursorLine: UInt16, promptCursorCol: UInt16, promptMode: EditorMode, promptVisibleRows: UInt8, promptCompletion: Wire.PromptCompletion?, pendingToolName: String?, pendingToolSummary: String, draftAttachmentCount: UInt8 = 0, draftAttachmentOffer: UInt64 = 0, question: AgentQuestionOffer? = nil, stopTarget: AgentStopTarget? = nil, promptPresentation: UInt64 = 0, queueTarget: AgentQueueTarget? = nil, lifecycle: AgentChatLifecycle = .conversation, composerHints: [AgentComposerHint] = [], continueTarget: AgentStopTarget? = nil, promptFocused: Bool = false, title: String = "")
     case guiAgentQueue(Wire.AgentQueue?)
     case guiAgentHelp(visible: Bool, groups: [Wire.HelpGroup])
     case guiTasksDrawer(Wire.TasksDrawer)
@@ -130,6 +130,7 @@ enum RenderCommand: Sendable {
     case guiAgentTranscript(mode: UInt8, epoch: UInt32, truncated: Bool, trimFront: UInt32, baseCount: UInt32, messages: [Wire.ChatMessage])
     case guiSubagentPeek(Wire.SubagentPeek)
     case guiSubagentPeekTranscript(mode: UInt8, epoch: UInt32, truncated: Bool, trimFront: UInt32, baseCount: UInt32, messages: [Wire.ChatMessage])
+    case guiConversationRect(GUICellRect?)
     case guiGutterSeparator(col: UInt16, r: UInt8, g: UInt8, b: UInt8)
     case guiCursorline(row: UInt16, r: UInt8, g: UInt8, b: UInt8)
     case guiGutter(data: Wire.WindowGutterUpdate)
@@ -1684,6 +1685,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var chatVisible = false
         var chatStatus: UInt8 = 0
         var chatModel = ""
+        var chatTitle = ""
         var chatThinkingLevel = ""
         var chatPrompt = ""
         var promptLineCount: UInt8 = 1
@@ -1881,13 +1883,18 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 default: break
                 }
 
+            case 0x12:
+                let (value, end) = try GeneratedProtocol.decodeGuiAgentChatConversationTitle(data, csStart, csStart + csLen)
+                guard end == csStart + csLen else { throw ProtocolDecodeError.malformed }
+                chatTitle = value.title
+
             default: break
             }
 
             chatPos = csStart + csLen
         }
 
-        return (.guiAgentChat(visible: chatVisible, status: AgentStatus(rawValue: chatStatus), model: chatModel, thinkingLevel: chatThinkingLevel, prompt: chatPrompt, promptLineCount: promptLineCount, promptCursorLine: promptCursorLine, promptCursorCol: promptCursorCol, promptMode: EditorMode(rawValue: promptVimMode), promptVisibleRows: promptVisibleRows, promptCompletion: promptCompletion, pendingToolName: pendingToolName, pendingToolSummary: pendingToolSummary, draftAttachmentCount: draftAttachmentCount, draftAttachmentOffer: draftAttachmentOffer, question: question, stopTarget: stopTarget, promptPresentation: promptPresentation ?? 0, queueTarget: queueTarget, lifecycle: lifecycle, composerHints: composerHints, continueTarget: continueTarget, promptFocused: promptFocused), chatPos - offset)
+        return (.guiAgentChat(visible: chatVisible, status: AgentStatus(rawValue: chatStatus), model: chatModel, thinkingLevel: chatThinkingLevel, prompt: chatPrompt, promptLineCount: promptLineCount, promptCursorLine: promptCursorLine, promptCursorCol: promptCursorCol, promptMode: EditorMode(rawValue: promptVimMode), promptVisibleRows: promptVisibleRows, promptCompletion: promptCompletion, pendingToolName: pendingToolName, pendingToolSummary: pendingToolSummary, draftAttachmentCount: draftAttachmentCount, draftAttachmentOffer: draftAttachmentOffer, question: question, stopTarget: stopTarget, promptPresentation: promptPresentation ?? 0, queueTarget: queueTarget, lifecycle: lifecycle, composerHints: composerHints, continueTarget: continueTarget, promptFocused: promptFocused, title: chatTitle), chatPos - offset)
 
     case .guiAgentHelp:
         guard rest + 4 <= data.endIndex else { throw ProtocolDecodeError.malformed }
@@ -1924,6 +1931,29 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         }
         guard helpPos == helpEnd else { throw ProtocolDecodeError.malformed }
         return (.guiAgentHelp(visible: visible, groups: groups), 5 + payloadLength)
+
+    case .guiSurfaceLayout:
+        guard data.count > rest else { throw ProtocolDecodeError.malformed }
+        var position = rest + 1
+        var conversation: GUICellRect?
+        // The shared surface registry assigns 4 to the conversation content.
+        let conversationSurface: UInt16 = 4
+        for _ in 0..<Int(data[rest]) {
+            guard data.count - position >= 3 else { throw ProtocolDecodeError.malformed }
+            let section = data[position]
+            let start = position + 3
+            let end = start + Int(try readU16(data, position + 1))
+            guard end <= data.endIndex else { throw ProtocolDecodeError.malformed }
+            if section == 1 {
+                let (placements, next) = try GeneratedProtocol.decodeGuiSurfaceLayoutPlacements(data, start, end)
+                guard next == end else { throw ProtocolDecodeError.malformed }
+                if let rect = placements.last(where: { $0.surfaceID == conversationSurface })?.rect {
+                    conversation = .init(row: rect.row, col: rect.col, width: rect.width, height: rect.height)
+                }
+            }
+            position = end
+        }
+        return (.guiConversationRect(conversation), position - offset)
 
     case .guiSubagentPeek:
         let count = Int(try readU32(data, rest))

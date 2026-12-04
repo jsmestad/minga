@@ -4,7 +4,7 @@ defmodule MingaEditor.Agent.TurnRequest do
 
   A Session admits a send only after its provider has prepared the request, which can take seconds, and it handles a stop only between its other work. The Editor therefore never calls the Session for either (#4296). It sends one `:gen_server.send_request/2` and keeps this record until the reply arrives. The request monitors the Session, so a Session that exits answers with its exit. A Session on another node is asked by a worker under the effect scheduler, which the record monitors in the same way.
 
-  A send belongs to the composer it was pressed in. While it is out, that composer counts the pressed text as taken (`MingaEditor.Agent.DraftWorkflow.begin_send/3`), so a second press never sends the same text again. The answer is applied to that composer whether or not its workspace is still in front; `MingaEditor.Commands.Agent.settle_turn_request/3` says what each answer means. A send that never got an answer keeps its text.
+  A send belongs to the composer it was pressed in. While it is out, that composer counts the pressed text as taken (`MingaEditor.Agent.DraftWorkflow.begin_send/3`), so a second press never sends the same text again. The answer is applied to that conversation's composer whether or not it is still in front; `MingaEditor.Commands.Agent.settle_turn_request/3` says what each answer means. A send that never got an answer keeps its text.
   """
 
   alias MingaAgent.Session
@@ -33,12 +33,12 @@ defmodule MingaEditor.Agent.TurnRequest do
   @type t :: %__MODULE__{
           token: reference(),
           transport: transport(),
-          workspace: non_neg_integer() | nil,
+          conversation: String.t() | nil,
           session: pid(),
           work: work()
         }
 
-  @enforce_keys [:token, :transport, :workspace, :session, :work]
+  @enforce_keys [:token, :transport, :conversation, :session, :work]
   defstruct @enforce_keys
 
   @doc """
@@ -56,14 +56,14 @@ defmodule MingaEditor.Agent.TurnRequest do
   def deliver(%EditorState{} = state, session, send, content, raw) when is_pid(session) do
     owner = DraftWorkflow.front_owner(state)
 
-    if is_integer(owner) and not sending_from?(state, owner),
+    if is_binary(owner) and not sending_from?(state, owner),
       do: begin_send(state, owner, session, {send, content}, raw),
       else: refuse_second_send(state)
   end
 
   @spec begin_send(
           EditorState.t(),
-          non_neg_integer(),
+          String.t(),
           pid(),
           {Session.composer_send(), TurnExecution.content()},
           String.t() | :all
@@ -76,7 +76,7 @@ defmodule MingaEditor.Agent.TurnRequest do
         ask(marked, %__MODULE__{
           token: token,
           transport: :unsent,
-          workspace: owner,
+          conversation: owner,
           session: session,
           work: {:send, send, content, raw}
         })
@@ -100,7 +100,7 @@ defmodule MingaEditor.Agent.TurnRequest do
     ask(state, %__MODULE__{
       token: make_ref(),
       transport: :unsent,
-      workspace: DraftWorkflow.front_owner(state),
+      conversation: DraftWorkflow.front_owner(state),
       session: session,
       work: {:stop, target}
     })
@@ -112,7 +112,7 @@ defmodule MingaEditor.Agent.TurnRequest do
     ask(state, %__MODULE__{
       token: make_ref(),
       transport: :unsent,
-      workspace: DraftWorkflow.front_owner(state),
+      conversation: DraftWorkflow.front_owner(state),
       session: session,
       work: {:continue, target}
     })
@@ -173,10 +173,10 @@ defmodule MingaEditor.Agent.TurnRequest do
 
   defp answer(%__MODULE__{}, _message), do: :no_reply
 
-  @spec sending_from?(EditorState.t(), non_neg_integer()) :: boolean()
+  @spec sending_from?(EditorState.t(), String.t()) :: boolean()
   defp sending_from?(%EditorState{agent_connection: %{turn_requests: requests}}, owner) do
     Enum.any?(requests, fn {_token, request} ->
-      request.workspace == owner and match?({:send, _, _, _}, request.work)
+      request.conversation == owner and match?({:send, _, _, _}, request.work)
     end)
   end
 
@@ -196,14 +196,10 @@ defmodule MingaEditor.Agent.TurnRequest do
   defp start(%EditorState{effect_scheduler: scheduler} = state, token, session, work) do
     editor = self()
 
-    authority =
-      case work do
-        {:continue, _} -> QuestionResponse.remote_authority(state, session, editor)
-        _other -> editor
-      end
+    driver = SessionClient.driver(state, session)
 
     case Task.Supervisor.start_child(EffectScheduler.task_supervisor(scheduler), fn ->
-           send(editor, {:turn_request_result, token, ask_remote(session, work, authority)})
+           send(editor, {:turn_request_result, token, ask_remote(session, work, driver)})
          end) do
       {:ok, worker} -> {:ok, {:worker, worker, Process.monitor(worker)}}
       _not_started -> :error
@@ -214,24 +210,15 @@ defmodule MingaEditor.Agent.TurnRequest do
 
   # A Session on another node has no saved composer for this Editor.
   @spec ask_remote(pid(), work(), QuestionResponse.authority()) :: answer()
-  defp ask_remote(session, {:send, :prompt, content, _raw}, editor),
-    do: SessionClient.send_prompt(session, content, editor)
+  defp ask_remote(_session, {:send, :prompt, content, _raw}, driver),
+    do: SessionClient.drive(driver, {:prompt, content})
 
-  defp ask_remote(session, {:send, :follow_up, content, _raw}, _editor) do
-    Session.queue_follow_up(session, content)
-  catch
-    :exit, _reason -> :session_down
-  end
+  defp ask_remote(_session, {:send, :follow_up, content, _raw}, driver),
+    do: SessionClient.drive(driver, {:volatile_follow_up, content})
 
-  defp ask_remote(session, {:stop, target}, _editor) do
-    Session.stop_turn(session, target)
-  catch
-    :exit, _reason -> :session_down
-  end
+  defp ask_remote(_session, {:stop, target}, driver),
+    do: SessionClient.drive(driver, {:stop, target})
 
-  defp ask_remote(session, {:continue, target}, {_driver, _receipt} = authority),
-    do: SessionClient.continue_stopped(session, target, authority)
-
-  defp ask_remote(_session, {:continue, _target}, editor) when is_pid(editor),
-    do: {:error, :not_driver}
+  defp ask_remote(_session, {:continue, target}, driver),
+    do: SessionClient.drive(driver, {:continue, target})
 end

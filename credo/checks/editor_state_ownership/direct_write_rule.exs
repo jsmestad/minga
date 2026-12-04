@@ -33,7 +33,7 @@ defmodule Minga.Credo.EditorStateOwnership.DirectWriteRule do
       [
         %{
           violation: "direct_write",
-          target: ownership.struct,
+          target: Ownership.subject(ownership),
           receiver: Macro.to_string(receiver),
           ownership: ownership,
           module: env.module,
@@ -142,8 +142,11 @@ defmodule Minga.Credo.EditorStateOwnership.DirectWriteRule do
         ) :: boolean()
   defp owner_produced_root_field?({field, value}, flow, env, policy) when is_atom(field) do
     case Policy.ownership_for_path(policy, [field]) do
-      nil -> false
-      ownership -> owner_call?(value, ownership.owners, flow, env)
+      nil ->
+        false
+
+      ownership ->
+        env.module in ownership.owners or owner_call?(value, ownership.owners, flow, env)
     end
   end
 

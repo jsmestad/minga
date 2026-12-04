@@ -91,7 +91,7 @@ defmodule Minga.Credo.EditorStateOwnership.Validator do
     required = [:struct, :owners, :paths, :boundary, :workflow]
 
     if Keyword.keyword?(ownership) and Enum.all?(required, &Keyword.has_key?(ownership, &1)) and
-         exact_module?(Keyword.get(ownership, :struct)) and
+         valid_subject?(Keyword.get(ownership, :struct), Keyword.get(ownership, :paths)) and
          valid_owner_list?(Keyword.get(ownership, :owners)) and
          valid_paths?(Keyword.get(ownership, :paths)) and
          Keyword.get(ownership, :pure, true) == true and
@@ -101,12 +101,16 @@ defmodule Minga.Credo.EditorStateOwnership.Validator do
       []
     else
       [
-        "ownership entries require an exact struct, non-empty owners, bounded atom paths, boundary, and workflow; owner purity cannot be disabled"
+        "ownership entries require an exact struct or a non-empty path list, non-empty owners, bounded atom paths, boundary, and workflow; owner purity cannot be disabled"
       ]
     end
   end
 
   defp validate_ownership(_ownership), do: ["ownership entries must be keyword lists"]
+
+  @spec valid_subject?(term(), term()) :: boolean()
+  defp valid_subject?(nil, [_ | _]), do: true
+  defp valid_subject?(struct, _paths), do: exact_module?(struct)
 
   @spec duplicate_errors([term()]) :: [error()]
   defp duplicate_errors(ownerships) do

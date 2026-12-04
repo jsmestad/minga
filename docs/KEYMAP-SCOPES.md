@@ -15,7 +15,7 @@ Minga ships these scopes:
 | Scope | Active when | Purpose |
 |-------|-------------|---------|
 | `:editor` | Editing files (default) | All normal vim editing. No scope-specific bindings; the full mode system (normal, insert, visual, etc.) handles everything. |
-| `:agent` | The agent view (`SPC a v`) | Agent chat navigation, fold/collapse, copy, search, panel management. The [Key reference](AGENTIC-KEYMAP.md#in-the-agent-view) lists its keys. |
+| `:agent` | The conversation split (`SPC a v`) | Transcript navigation, fold and expand, copy, search, and composer editing. The [Key reference](AGENTIC-KEYMAP.md#in-the-conversation-split) lists its keys. |
 | `:tasks` | The tasks drawer has the keyboard (`SPC a a`) | Single letters act on the selected task: `j`/`k` move, `y` `a` `t` `n` answer its approval, `c` starts a new task. The [Key reference](AGENTIC-KEYMAP.md#in-the-tasks-drawer) lists its keys. Leader sequences pass through. |
 | `:file_tree` | File tree panel is focused | Tree-specific keys (Enter, h/l, H, r). Unmatched keys delegate to vim motions for navigation. |
 | `:git_status` | Git status panel is focused | Staging, committing and navigation keys for the panel. The panel itself comes from the optional GitExtended extension. |

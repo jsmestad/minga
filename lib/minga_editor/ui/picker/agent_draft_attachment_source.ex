@@ -6,16 +6,15 @@ defmodule MingaEditor.UI.Picker.AgentDraftAttachmentSource do
   alias Minga.Core.Unicode
   alias MingaAgent.{DraftAttachment, DraftSnapshot, Session}
   alias MingaAgent.Tool.Output.Reference
-  alias MingaEditor.Agent.{DraftSave, DraftWorkflow, QuestionResponse}
+  alias MingaEditor.Agent.{DraftSave, DraftWorkflow}
   alias MingaEditor.PickerUI
   alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
   alias MingaEditor.UI.Picker.{Context, Item, Source}
 
-  @typep origin :: {non_neg_integer(), DraftSave.target()}
+  @typep origin :: {Conversation.id(), DraftSave.target()}
   @typep page :: {DraftAttachment.identity(), non_neg_integer(), [non_neg_integer()]}
   # Keep the whole page visible in the stacked terminal picker's one-row preview.
   @row_cells 16
@@ -219,11 +218,10 @@ defmodule MingaEditor.UI.Picker.AgentDraftAttachmentSource do
     {:ok, fn -> Session.read_draft_attachment(session, record, identity) end}
   end
 
-  defp attachment_fetch(state, {session, _record} = target, identity) do
-    case QuestionResponse.remote_authority(state, session, self()) do
-      {_driver, _receipt} = authority ->
-        {:ok,
-         fn -> SessionClient.composer(target, authority, {:inspect_attachment, identity}) end}
+  defp attachment_fetch(state, {session, _record}, identity) do
+    case SessionClient.driver(state, session) do
+      %SessionClient.Attachment{} = driver ->
+        {:ok, fn -> SessionClient.drive(driver, {:composer, {:inspect_attachment, identity}}) end}
 
       _without_receipt ->
         :unavailable
@@ -231,16 +229,18 @@ defmodule MingaEditor.UI.Picker.AgentDraftAttachmentSource do
   end
 
   @spec current_origin(State.t()) :: {origin(), [DraftSnapshot.attachment()]} | nil
-  defp current_origin(%State{
-         shell_runtime: %{state: %TraditionalState{} = shell},
-         workspace: %{
-           agent_ui: %{draft_save: %DraftSave{target: target, attachments: attachments}}
-         }
-       }) do
-    case TraditionalState.tab_bar(shell) do
-      %TabBar{} = tabs -> {{TabBar.active_workspace_id(tabs), target}, attachments}
-      nil -> nil
-    end
+  defp current_origin(
+         %State{
+           last_conversation: id,
+           workspace: %{
+             agent_ui: %{
+               draft_save: %DraftSave{target: {session, id} = target, attachments: attachments}
+             }
+           }
+         } = state
+       )
+       when is_binary(id) do
+    if Conversations.session(state) == session, do: {{id, target}, attachments}
   end
 
   defp current_origin(_state), do: nil

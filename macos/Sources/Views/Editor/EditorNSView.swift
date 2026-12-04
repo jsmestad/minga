@@ -359,14 +359,6 @@ final class EditorNSView: MTKView {
     }
 
     override var acceptsFirstResponder: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if agentChatVisible || agentPromptPlacement != nil {
-            let local = convert(point, from: superview)
-            guard let pane = editorPresentation?.textLayout?.panes.first(where: { $0.windowID == 65534 }),
-                  pane.rect.contains(local) else { return nil }
-        }
-        return super.hitTest(point)
-    }
     override var isFlipped: Bool { true }
 
     // MARK: - Cursor blink control
@@ -798,7 +790,6 @@ final class EditorNSView: MTKView {
             foldMotion: foldMotion,
             foldCapsuleHoverPoint: hoveredFoldCapsule.map { CGPoint(x: $0.midX, y: $0.midY) },
             promptPlacement: promptPlacement,
-            agentPromptVisible: agentChatVisible,
             presentationInputSeq: presentationInputSeq,
             latencyRecorder: dispatcher.latency,
             connectionID: connectionID,
@@ -2066,7 +2057,7 @@ final class EditorNSView: MTKView {
         guard let hit else {
             if eventType == MOUSE_MOTION, layout != nil { clearCommandHoverOnLeave() }
             guard let capturedWindow else {
-                return agentChatVisible || editorPresentation?.textLayout?.promptTransform != nil
+                return layout?.promptTransform?.clip.contains(point) ?? false
             }
             if eventType == MOUSE_RELEASE {
                 let target = EditorTextTarget(windowID: capturedWindow, presentationID: 0, rowIndex: 0, rowID: 0, utf16Offset: 0)
@@ -2140,11 +2131,11 @@ final class EditorNSView: MTKView {
             encoder.send(.focusWindow(windowID: label.windowID, generation: label.generation))
             return
         }
-        if editorPresentation?.textLayout?.promptTransform == nil, beginScrollIndicatorDrag(at: point) {
+        if beginScrollIndicatorDrag(at: point) {
             return
         }
 
-        if editorPresentation?.textLayout?.promptTransform == nil, handleFoldChevronClick(at: point) {
+        if handleFoldChevronClick(at: point) {
             consumeLeftGestureTail = true
             return
         }
@@ -2152,7 +2143,7 @@ final class EditorNSView: MTKView {
         resetCursorBlink()
         leftMouseDownPoint = point
         leftMouseDragStarted = false
-        dividerDragState = editorPresentation?.textLayout?.promptTransform == nil ? dividerHitState(at: point) : .none
+        dividerDragState = dividerHitState(at: point)
         if dividerDragState != .none {
             setDividerCursorState(dividerDragState)
         }
@@ -2347,18 +2338,16 @@ final class EditorNSView: MTKView {
             clearFileLabelPointerState()
             return
         }
-        if editorPresentation?.textLayout?.promptTransform == nil {
-            let divider = dividerHitState(at: point)
-            let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
-            let pointerOnChrome = divider != .none || capsule != nil
-            if pointerOnChrome { clearCommandHoverOnLeave() }
-            // Cursors are a stack: pop the hand before the divider pushes its cursor, and push it only after the divider popped.
-            if capsule == nil { setFoldCapsuleHover(nil) }
-            setDividerCursorState(divider)
-            if capsule != nil { setFoldCapsuleHover(capsule) }
-            updateGutterHover(at: point)
-            if pointerOnChrome { return }
-        }
+        let divider = dividerHitState(at: point)
+        let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
+        let pointerOnChrome = divider != .none || capsule != nil
+        if pointerOnChrome { clearCommandHoverOnLeave() }
+        // Pop the hand before the divider pushes its cursor; push it only after the divider popped.
+        if capsule == nil { setFoldCapsuleHover(nil) }
+        setDividerCursorState(divider)
+        if capsule != nil { setFoldCapsuleHover(capsule) }
+        updateGutterHover(at: point)
+        if pointerOnChrome { return }
         let (row, col) = cellPosition(from: event)
         if sendPresentedText(event: event, button: MOUSE_BUTTON_NONE, eventType: MOUSE_MOTION, clickCount: 1) { return }
         lastTextHover = nil
@@ -3923,8 +3912,7 @@ final class EditorNSView: MTKView {
     }
 
     private func foldChevronTarget(at point: NSPoint) -> (windowID: UInt16, generation: UInt64, line: UInt32)? {
-        guard editorPresentation?.textLayout?.promptTransform == nil,
-              let (gutter, entry) = foldChevronEntry(at: point),
+        guard let (gutter, entry) = foldChevronEntry(at: point),
               let content = editorPresentationSnapshot?.content(for: gutter.windowId) else { return nil }
         return (gutter.windowId, content.accessibilityGeneration, entry.bufLine)
     }
@@ -4026,7 +4014,7 @@ final class EditorNSView: MTKView {
 
     /// Sends a press on a line number or sign, while a fold moves in that pane, as a text press at the start of the row drawn under the pointer; the BEAM would place a raw gutter press on the committed layout's row instead (the terminal does the same).
     private func sendFoldMotionGutterPress(at point: NSPoint, button: UInt8, modifiers: UInt8, clickCount: UInt8) -> FoldMotionGutterPress {
-        guard let layout = editorPresentation?.textLayout, layout.promptTransform == nil,
+        guard let layout = editorPresentation?.textLayout,
               let (surface, gutter) = gutterHit(at: point),
               layout.panes.contains(where: { $0.windowID == gutter.windowId && $0.foldInMotion }) else { return .outsideMovingGutter }
         guard let target = layout.rowStartTarget(windowID: gutter.windowId, atY: point.y),
@@ -4249,7 +4237,7 @@ final class EditorNSView: MTKView {
 
     private func visibleFileLabel(for surface: PresentedWindowSurface, presentation: VisibleEditorPresentation)
         -> (PresentedFileLabel, CGRect)? {
-        guard !agentChatVisible, presentation.textLayout?.promptTransform == nil,
+        guard
               presentation.textLayout?.renderedWindowIDs.contains(surface.windowId) ?? true,
               let label = surface.fileLabel else { return nil }
         let rect = label.rect(cellWidth: cellWidth, rowPitch: effectiveCellHeight).intersection(bounds)
@@ -4746,7 +4734,7 @@ extension EditorNSView {
                     localTransform: presentation.localTransform,
                     cellWidth: cellWidth,
                     cellHeight: effectiveCellHeight,
-                    promptTransform: presentation.textLayout?.promptTransform
+                    promptTransform: surface.windowId == 65534 ? presentation.textLayout?.promptTransform : nil
                 )
             }
     }

@@ -14,19 +14,24 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Events.LogMessageEvent
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias Minga.Test.EditorCase
+  alias Minga.Test.FakeTaskSession
   alias Minga.Test.Storyboard.Keys
   alias Minga.Test.Storyboard.Model
+  alias Minga.Test.StubServer
   alias MingaEditor.Agent.{Activity, UIState}
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.Tasks
   alias MingaEditor.Agent.Tasks.Entry, as: TaskEntry
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaAgent.ToolApproval.{Public, Target}
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Effects.ActMenuReviewDiff
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.MinibufferData
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.RenderCorrelation
+  alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.RenderModel.UI.Builder, as: UIBuilder
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
@@ -99,7 +104,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   Every session runs the real tree-sitter parser, and `settle/1` returns only once an open file's highlights are applied, so parser-dependent keys (structural motions, text objects, folds) behave as in the app and every frame is highlighted. The parser is the suite's shared one (`shared_parser/0`) unless `:parser_manager` names another running `Minga.Parser.Pool` or `Minga.Parser.Worker`.
 
-  `:minga` puts Minga in an Agent status before the first key, for example `:thinking` for "Minga is working". Use `{:thinking, :in_file}` to make the fixture file the task's last edited file. The status goes into the editor's live presentation cache, so every surface reads the same value.
+  `:minga` seeds a named background conversation and reports its status through normal editor events before the first key. Use `{:thinking, :in_file}` to make the fixture file the task's last edited file.
 
   `:conversation` starts a real Agent session before the first key. It takes `messages:`, `notices:`, `prompt:`, `turn:` (`:idle`, `:working`, `:stopped` or `:completed`), and `queue:` (follow-up messages queued while Minga works). Its held fixture provider finishes only when explicitly released. By default the fixture returns to the file before the first key, so `SPC a v` opens the seeded conversation. Set `open?: true` when the scenario begins inside that conversation.
 
@@ -222,7 +227,7 @@ defmodule Minga.Test.Storyboard.Session do
       seed_review(session, Keyword.get(opts, :review_edits, []), opts[:save_review_edits?])
 
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
-    session = %{session | home_window: window_id(session)}
+    session = %{session | home_window: home_window(ctx)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
     install_minga_status(ctx, file, Keyword.get(opts, :minga))
 
@@ -233,6 +238,19 @@ defmodule Minga.Test.Storyboard.Session do
     |> seed_file_picker(project_opts[:project_server], inventory)
     |> seed_log_messages(Keyword.get(opts, :log_messages, []))
     |> open_start_file(Keyword.get(opts, :open, false))
+  end
+
+  @spec home_window(EditorCase.editor_ctx()) :: MingaEditor.Window.id()
+  defp home_window(ctx) do
+    state = EditorCase.editor_state(ctx)
+
+    case Windows.active_struct(state.workspace.windows) do
+      %{content: {:agent_chat, _id}, launched_from: launcher} when is_integer(launcher) ->
+        launcher
+
+      %{id: window} ->
+        window
+    end
   end
 
   @spec seed_log_messages(t(), [LogMessageEvent.t()]) :: t()
@@ -562,9 +580,13 @@ defmodule Minga.Test.Storyboard.Session do
       await_queue_contents!(ctx, conversation[:queue])
       seed_conversation_draft(ctx, conversation[:draft], paste_draft?)
     else
-      EditorCase.send_keys_sync(ctx, "<Esc><Esc><SPC>av")
+      EditorCase.send_keys_sync(ctx, "<Esc><Esc>q")
 
-      EditorCase.wait_until(ctx, &(not &1.workspace.agent_ui.panel.visible),
+      EditorCase.wait_until(
+        ctx,
+        fn state ->
+          is_nil(Windows.find_conversation(state.workspace.windows, state.last_conversation))
+        end,
         max_attempts: 500,
         message: "expected the storyboard conversation's split to close before the first key"
       )
@@ -600,13 +622,17 @@ defmodule Minga.Test.Storyboard.Session do
         )
       end)
 
-    %{active_buffer: buffer} = UIState.View.return_target(state.workspace.agent_ui.view)
+    id = UIState.task_id(state.workspace.agent_ui)
+    {_, %{launched_from: launching}} = Windows.find_conversation(state.workspace.windows, id)
+    %{content: {:buffer, buffer}} = Map.fetch!(state.workspace.windows.map, launching)
     ^file = Buffer.file_path(buffer)
 
-    apply_review_edits(buffer, edits.(UIState.task_id(state.workspace.agent_ui)))
+    apply_review_edits(buffer, edits.(id))
   end
 
   @spec await_queue_contents!(EditorCase.editor_ctx(), [String.t()]) :: :ok
+  defp await_queue_contents!(_ctx, []), do: :ok
+
   defp await_queue_contents!(ctx, expected) do
     EditorCase.wait_until(
       ctx,
@@ -773,22 +799,16 @@ defmodule Minga.Test.Storyboard.Session do
     session = %{session | home_window: window_id(session)}
     task = Keyword.fetch!(options, :id)
     title = Keyword.fetch!(options, :title)
-    pid = self()
-
-    connection = %ConnectionSnapshot{
-      target: ConnectionTarget.new(pid, task, nil, make_ref()),
-      credential_readiness: :configured,
-      model_selection: nil,
-      provider_phase: :running,
-      operation: :idle,
-      problem: nil
-    }
+    pid = start_fixture_session()
+    connection = fixture_connection(pid, task)
+    :sys.replace_state(pid, &Map.put(&1, :connection, connection))
 
     :sys.replace_state(ctx.editor, fn state ->
       ui = UIState.project_connection(state.workspace.agent_ui, connection)
 
       state
-      |> TaskWorkflow.follow(pid, title: title)
+      |> Conversations.open(Conversation.new(task, ui) |> Conversation.attach(pid))
+      |> TaskWorkflow.follow(pid, session_id: task, title: title)
       |> TaskWorkflow.observe(pid, {:connection_changed, connection})
       |> Workflow.install_agent_ui(ui)
     end)
@@ -804,6 +824,23 @@ defmodule Minga.Test.Storyboard.Session do
     else
       session
     end
+  end
+
+  @spec fixture_connection(pid(), String.t()) :: ConnectionSnapshot.t()
+  defp fixture_connection(pid, id) do
+    %ConnectionSnapshot{
+      target: ConnectionTarget.new(pid, id, nil, make_ref()),
+      credential_readiness: :configured,
+      model_selection: nil,
+      provider_phase: :running,
+      operation: :idle,
+      problem: nil
+    }
+  end
+
+  @spec start_fixture_session() :: pid()
+  defp start_fixture_session do
+    ExUnit.Callbacks.start_supervised!({StubServer, []}, id: make_ref())
   end
 
   # The project home's reads are fixed so every machine shows the same home: the start file is recent file 1.
@@ -1011,7 +1048,7 @@ defmodule Minga.Test.Storyboard.Session do
       EditorCase.wait_until(
         ctx,
         fn state ->
-          session = MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+          session = MingaEditor.State.Conversations.session(state)
 
           is_pid(session) and
             match?(
@@ -1024,7 +1061,7 @@ defmodule Minga.Test.Storyboard.Session do
         message: "expected SPC a v to start the storyboard conversation's session"
       )
 
-    MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+    MingaEditor.State.Conversations.session(state)
   end
 
   @spec agent_status(map()) :: atom()
@@ -1040,26 +1077,79 @@ defmodule Minga.Test.Storyboard.Session do
         ) :: :ok
   defp install_minga_status(_ctx, _file, nil), do: :ok
 
-  defp install_minga_status(%{editor: editor}, file, {status, :in_file}) do
-    identity = Buffer.file_identity(file)
+  defp install_minga_status(%{editor: editor} = ctx, file, minga) do
+    {status, changed_file} =
+      case minga do
+        {status, :in_file} -> {status, file}
+        status -> {status, nil}
+      end
 
-    :sys.replace_state(editor, fn state ->
-      ui = state.workspace.agent_ui
-      author = Activity.task_author(UIState.task_id(ui))
-      activity = Activity.record_file(ui.view.activity, author, file, identity)
+    connection =
+      case EditorCase.editor_state(ctx).workspace.agent_ui.connection do
+        %ConnectionSnapshot{} = connection ->
+          connection
 
-      state
-      |> Workflow.install_agent_ui(UIState.replace_activity(ui, activity))
-      |> Workflow.install_agent_status(status)
+        nil ->
+          pid = start_fixture_session()
+          fixture_connection(pid, FakeTaskSession.approval(pid).target.session_id)
+      end
+
+    %ConnectionTarget{session: pid, session_id: id} = connection.target
+    {raw_status, display_status, pending} = fixture_status(status, pid, id)
+
+    :sys.replace_state(pid, fn snapshot ->
+      Map.merge(snapshot, %{
+        connection: connection,
+        status: raw_status,
+        display_status: display_status,
+        pending_approval: pending
+      })
     end)
 
+    :sys.replace_state(editor, fn state ->
+      ui = UIState.project_connection(state.workspace.agent_ui, connection)
+      ui = record_fixture_file(ui, id, changed_file)
+
+      state
+      |> Conversations.open(Conversation.new(id, ui) |> Conversation.attach(pid))
+      |> Conversations.remember(id)
+      |> TaskWorkflow.follow(pid, session_id: id)
+      |> Workflow.install_agent_ui(ui)
+    end)
+
+    send(editor, {:agent_event, pid, {:status_changed, raw_status}})
+    if pending, do: send(editor, {:agent_event, pid, {:approval_pending, pending}})
+    send(editor, {:agent_event, pid, {:display_status_changed, display_status}})
+
+    _ = EditorCase.editor_state(ctx)
     :ok
   end
 
-  defp install_minga_status(%{editor: editor}, _file, status) do
-    :sys.replace_state(editor, &Workflow.install_agent_status(&1, status))
-    :ok
+  @spec record_fixture_file(UIState.t(), String.t(), String.t() | nil) :: UIState.t()
+  defp record_fixture_file(ui, _id, nil), do: ui
+
+  defp record_fixture_file(ui, id, file) do
+    activity =
+      Activity.record_file(
+        ui.activity,
+        Activity.task_author(id),
+        file,
+        Buffer.file_identity(file)
+      )
+
+    UIState.replace_activity(ui, activity)
   end
+
+  @spec fixture_status(atom(), pid(), String.t()) :: {atom(), atom(), Public.t() | nil}
+  defp fixture_status(status, pid, id) when status in [:approval_waiting, :needs_you] do
+    %Public{target: target, name: name, args: args, preview: preview} =
+      FakeTaskSession.approval(pid)
+
+    target = Target.new(id, target.request_id, target.tool_call_id)
+    {:tool_executing, :approval_waiting, Public.new(target, name, args, preview)}
+  end
+
+  defp fixture_status(status, _pid, _id), do: {status, status, nil}
 
   # Git Status comes from an extension (GitExtended), so a scenario installs the core panel with the repository facts it needs.
   @spec install_git_status(EditorCase.editor_ctx(), Path.t(), map() | nil) :: :ok
@@ -1114,7 +1204,7 @@ defmodule Minga.Test.Storyboard.Session do
         await_picker_load!(ctx, state)
         state = step(ctx, key_step)
 
-        if action_pending?(state) do
+        if action_pending?(ctx) do
           await_action!(ctx)
         else
           state
@@ -1145,17 +1235,34 @@ defmodule Minga.Test.Storyboard.Session do
   defp await_action!(ctx) do
     EditorCase.wait_until(
       ctx,
-      &(not action_pending?(&1)),
+      fn _state -> not action_pending?(ctx) end,
       max_attempts: 500,
       message: "expected the storyboard action to settle"
     )
   end
 
-  @spec action_pending?(MingaEditor.State.t()) :: boolean()
-  defp action_pending?(%{effect_scheduler: scheduler}) do
-    EffectScheduler.active?(scheduler, TaskReviewWorkflow) or
-      EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
-      EffectScheduler.active?(scheduler, MatchEffect)
+  @spec action_pending?(EditorCase.editor_ctx()) :: boolean()
+  defp action_pending?(%{editor: editor}) do
+    owner = self()
+    ref = make_ref()
+
+    # Inspect at the editor owner: a state snapshot can predate a deferred
+    # refresh even when a subsequent scheduler query reports its lane idle.
+    :sys.replace_state(editor, fn state ->
+      scheduler = state.effect_scheduler
+
+      pending? =
+        TaskReviewWorkflow.pending?(state) or
+          EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
+          EffectScheduler.active?(scheduler, MatchEffect)
+
+      send(owner, {ref, pending?})
+      state
+    end)
+
+    receive do
+      {^ref, pending?} -> pending?
+    end
   end
 
   @spec await_drawer_task_turn!(EditorCase.editor_ctx(), String.t()) :: map()

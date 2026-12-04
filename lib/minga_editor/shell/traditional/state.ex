@@ -11,7 +11,6 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.HoverPopup
   alias MingaEditor.SignatureHelp
   alias MingaEditor.Shell.Traditional.AgentSurfaces
-  alias MingaEditor.Agent.ConnectionPrompt
   alias MingaEditor.Shell.Traditional.ClickRegions
   alias MingaEditor.Shell.Traditional.DiagnosticsDrawer
   alias MingaEditor.Shell.Traditional.Drawers
@@ -30,7 +29,6 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.State.InlineAsk
   alias MingaEditor.State.InlineEdit
   alias MingaEditor.State.ModalOverlay
-  alias MingaEditor.State.Prompt
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.WhichKey
@@ -88,18 +86,12 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   @doc "Returns presentation state safe to retain outside the input owner."
   @spec render_snapshot(t()) :: t()
-  def render_snapshot(%__MODULE__{modal: modal, tab_bar: tab_bar} = state) do
+  def render_snapshot(%__MODULE__{modal: modal} = state) do
     state = if state.act_menu == nil, do: state, else: %{state | act_menu: nil}
 
-    state =
-      case ModalOverlay.render_snapshot(modal) do
-        ^modal -> state
-        snapshot -> %{state | modal: snapshot}
-      end
-
-    case tab_bar && TabBar.render_snapshot(tab_bar) do
-      ^tab_bar -> state
-      snapshot -> %{state | tab_bar: snapshot}
+    case ModalOverlay.render_snapshot(modal) do
+      ^modal -> state
+      snapshot -> %{state | modal: snapshot}
     end
   end
 
@@ -629,20 +621,8 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec tab_bar(t()) :: TabBar.t() | nil
   def tab_bar(%__MODULE__{tab_bar: tab_bar}), do: tab_bar
 
-  @doc "Installs a tab bar and discards credential input when its owning workspace leaves."
+  @doc "Installs the ordinary tab bar."
   @spec install_tab_bar(t(), TabBar.t() | nil) :: t()
-  def install_tab_bar(
-        %__MODULE__{
-          modal: {:prompt, %{prompt_ui: %Prompt{context: %ConnectionPrompt{workspace_id: id}}}}
-        } = state,
-        tab_bar
-      )
-      when is_nil(tab_bar) or is_struct(tab_bar, TabBar) do
-    active_id = if tab_bar, do: TabBar.active_workspace_id(tab_bar)
-    state = if active_id == id, do: state, else: close_modal(state)
-    %{state | tab_bar: tab_bar}
-  end
-
   def install_tab_bar(%__MODULE__{} = state, %TabBar{} = tab_bar), do: %{state | tab_bar: tab_bar}
   def install_tab_bar(%__MODULE__{} = state, nil), do: %{state | tab_bar: nil}
 

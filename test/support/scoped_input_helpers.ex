@@ -10,14 +10,15 @@ defmodule Minga.Test.ScopedInputHelpers do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias MingaEditor.State.ExtensionSurfaces
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Frontend
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
   alias MingaEditor.VimState
   alias MingaEditor.Input.Scoped
+  alias MingaEditor.{Viewport, Window, WindowTree}
   alias Minga.Mode
   alias Minga.Project.FileTree
   alias Minga.Project.FileTree.BufferSync
@@ -41,25 +42,6 @@ defmodule Minga.Test.ScopedInputHelpers do
       }
     }
 
-    agentic =
-      if Keyword.get(opts, :agentic_active, false) do
-        agentic
-        |> UIState.activate(nil, nil)
-        |> UIState.set_focus(Keyword.get(opts, :focus, :chat))
-      else
-        agentic
-      end
-
-    tab_bar =
-      if Keyword.get(opts, :agentic_active, false) do
-        # Agent mode: file tab + agent tab, agent tab active
-        tb = TabBar.new(Tab.new_file(1, "[no file]"))
-        {tb, _} = TabBar.add(tb, :agent, "Agent")
-        tb
-      else
-        TabBar.new(Tab.new_file(1, "[no file]"))
-      end
-
     mode = if(Keyword.get(opts, :input_focused, false), do: :insert, else: :normal)
 
     %EditorState{
@@ -77,9 +59,14 @@ defmodule Minga.Test.ScopedInputHelpers do
           Runtime.default_entry(),
           %TraditionalState{}
           |> TraditionalState.replace_agent(agent)
-          |> TraditionalState.install_tab_bar(tab_bar)
+          |> TraditionalState.install_tab_bar(TabBar.new(Tab.new_file(1, "[no file]")))
         )
     }
+    |> maybe_mount_conversation(opts)
+  end
+
+  defp maybe_mount_conversation(state, opts) do
+    if Keyword.get(opts, :agentic_active, false), do: mount_conversation(state, nil), else: state
   end
 
   @spec activated_agent_state() :: {EditorState.t(), pid(), pid()}
@@ -88,49 +75,37 @@ defmodule Minga.Test.ScopedInputHelpers do
     file_buffer = state.workspace.buffers.active
     {:ok, session} = StubServer.start_link()
 
-    return_target =
-      UIState.return_target(
-        1,
-        file_buffer,
-        state.workspace.windows,
-        state.workspace.file_tree,
-        :editor,
-        false
-      )
-
-    agent_ui =
-      UIState.activate(
-        state.workspace.agent_ui,
-        state.workspace.windows,
-        state.workspace.file_tree,
-        return_target
-      )
-
-    {tab_bar, agent_tab} = TabBar.add(state.shell_runtime.state.tab_bar, :agent, "Agent")
-    {tab_bar, workspace} = TabBar.add_workspace(tab_bar, "Agent", session)
-    workspace = Workspace.set_agent_ui(workspace, agent_ui)
-
-    tab_bar =
-      tab_bar
-      |> TabBar.accept_workspace(workspace)
-      |> TabBar.move_tab_to_workspace(agent_tab.id, workspace.id)
-
-    workspace_state = %{state.workspace | agent_ui: agent_ui, keymap_scope: :agent}
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tab_bar
-      )
-
-    state = %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state),
-        workspace: workspace_state
-    }
+    state = mount_conversation(state, session)
 
     {state, session, file_buffer}
+  end
+
+  @doc "Mounts a named conversation beside the fixture's ordinary source pane."
+  @spec mount_conversation(EditorState.t(), pid() | nil, String.t()) :: EditorState.t()
+  def mount_conversation(state, session, id \\ "fixture-agent") do
+    source =
+      case state.workspace.buffers.active do
+        buffer when is_pid(buffer) -> Window.new(1, buffer, 24, 80, {0, 0})
+        nil -> Window.new_empty_state(1, 24, 80)
+      end
+
+    chat = Window.new_agent_chat(2, id, Viewport.new(24, 80), 1)
+    {:ok, tree} = WindowTree.split(WindowTree.new(1), 1, :vertical, 2)
+    windows = Windows.new(tree, 1, 3, %{1 => source, 2 => chat})
+
+    workspace =
+      state.workspace
+      |> MingaEditor.Session.State.set_windows(windows)
+      |> MingaEditor.Session.State.focus_window(2, nil)
+
+    ui = state.workspace.agent_ui
+    entry = Conversation.new(id, ui)
+    entry = if is_pid(session), do: Conversation.attach(entry, session), else: entry
+
+    state
+    |> Map.put(:workspace, workspace)
+    |> Conversations.open(entry)
+    |> Conversations.remember(id)
   end
 
   @spec focus_prompt(EditorState.t(), String.t()) :: EditorState.t()

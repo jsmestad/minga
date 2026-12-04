@@ -3,11 +3,9 @@ defmodule MingaEditor.Layout.GUITest do
 
   alias MingaEditor.Layout
   alias MingaEditor.Layout.GUI, as: LayoutGUI
-  alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.FileChange
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Layout.SurfaceRegistry
   alias MingaEditor.Session.State, as: SessionState
@@ -92,8 +90,8 @@ defmodule MingaEditor.Layout.GUITest do
   end
 
   test "Agent timeline reservation stays separate from content and footer across background bursts" do
-    for {cols, rows} <- [{140, 40}, {60, 24}], body <- [:chat, :review], count <- [0, 1, 100] do
-      state = agent_state(body, count, :tui, cols, rows)
+    for {cols, rows} <- [{140, 40}, {60, 24}], count <- [0, 1, 100] do
+      state = agent_state(count, :tui, cols, rows)
       layout = LayoutGUI.compute(state)
       assert layout.edit_timeline == {rows - 4, 0, cols, 3}
       assert layout.editor_area == {0, 0, cols, rows - 4}
@@ -103,7 +101,7 @@ defmodule MingaEditor.Layout.GUITest do
   end
 
   test "a visible minibuffer has its own row below the timeline and status" do
-    state = agent_state(:chat, 0, :tui, 140, 40)
+    state = agent_state(0, :tui, 140, 40)
 
     workspace =
       SessionState.transition_mode(
@@ -123,15 +121,15 @@ defmodule MingaEditor.Layout.GUITest do
   end
 
   test "native Agent chrome never subtracts timeline rows from the already fitted editor" do
-    for body <- [:chat, :review], count <- [0, 1, 100] do
-      state = agent_state(body, count, :native_gui, 80, 24)
+    for count <- [0, 1, 100] do
+      state = agent_state(count, :native_gui, 80, 24)
       layout = LayoutGUI.compute(state)
       assert layout.editor_area == {0, 0, 80, 24}
       assert layout.edit_timeline == nil
     end
   end
 
-  defp agent_state(body, count, frontend_type, cols, rows) do
+  defp agent_state(count, frontend_type, cols, rows) do
     state = base_state(rows: rows, cols: cols)
 
     frontend =
@@ -141,7 +139,7 @@ defmodule MingaEditor.Layout.GUITest do
       })
 
     id = state.workspace.windows.active
-    window = Window.new_agent_chat(id, rows, cols)
+    window = Window.new_agent_chat(id, "fixture-agent", MingaEditor.Viewport.new(rows, cols), nil)
     windows = Windows.replace_window(state.workspace.windows, id, window)
 
     timeline =
@@ -156,17 +154,6 @@ defmodule MingaEditor.Layout.GUITest do
       end)
 
     ui = UIState.replace_edit_timeline(UIState.new(), timeline)
-
-    ui =
-      if body == :review do
-        ui
-        |> UIState.replace_preview(
-          Preview.set_diff(Preview.new(), DiffReview.new("selected.ex", "before", "after"))
-        )
-        |> UIState.set_focus(:file_viewer)
-      else
-        ui
-      end
 
     workspace =
       state.workspace |> SessionState.set_windows(windows) |> SessionState.set_agent_ui(ui)

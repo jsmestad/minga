@@ -51,7 +51,7 @@ defmodule Minga.Credo.EditorStateOwnership.Reporter do
 
     formatter.(issue_meta,
       message:
-        "Direct update: receiver #{finding.receiver} resolves to #{ownership.struct} and is outside its owner #{owners}; " <>
+        "Direct update: receiver #{finding.receiver} resolves to #{Ownership.subject(ownership)} and is outside its owner #{owners}; " <>
           "expected owner #{owners}. Use #{ownership.boundary}; cross-owner coordination belongs in #{ownership.workflow}.",
       trigger: finding.target,
       line_no: finding.line
@@ -83,7 +83,7 @@ defmodule Minga.Credo.EditorStateOwnership.Reporter do
 
     formatter.(issue_meta,
       message:
-        "Generic mutation API receiver #{finding.receiver} exposes arbitrary changes to #{ownership.struct}; expected " <>
+        "Generic mutation API receiver #{finding.receiver} exposes arbitrary changes to #{Ownership.subject(ownership)}; expected " <>
           "owner #{owners}. Add a domain transition that encodes its invariant at #{ownership.boundary}.",
       trigger: finding.target,
       line_no: finding.line

@@ -4,7 +4,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
   alias Minga.Test.TranscriptSyncDriver
   alias MingaEditor.Agent.Compaction
   alias Minga.Git
-  alias MingaEditor.Agent.DiffReview
+  alias Minga.Test.{ScopedInputHelpers, TranscriptFixture}
   alias MingaEditor.Agent.EditTimeline
   alias MingaEditor.Agent.FileChange
   alias MingaEditor.Agent.FileEventWorkflow
@@ -16,7 +16,6 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
   alias MingaEditor.Agent.ToolEventWorkflow
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Compaction, as: CompactionState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Shell.Entry
   alias MingaEditor.Shell.Registry, as: ShellRegistry
   alias MingaEditor.Shell.Runtime
@@ -26,10 +25,6 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.RenderCorrelation
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.WorkspaceWorkflow
   alias MingaEditor.Session.State, as: SessionState
   alias MingaAgent.Session
   alias MingaAgent.ToolApproval.Public, as: PublicApproval
@@ -45,7 +40,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     assert TraditionalState.agent(state.shell_runtime.state).runtime.status == :thinking
     refute state.workspace.agent_ui.panel.scroll.pinned
     assert state.workspace.agent_ui.panel.scroll.offset == 7
-    assert state.workspace.agent_ui.view.activity.active_action == "Thinking"
+    assert state.workspace.agent_ui.activity.active_action == "Thinking"
     assert RenderCorrelation.scheduled?(state.render.render_correlation)
   end
 
@@ -56,7 +51,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
 
     updated = StatusEventWorkflow.context_usage(state, 90, 100)
 
-    assert updated.workspace.agent_ui.view.context_estimate == 90
+    assert updated.workspace.agent_ui.panel.context_estimate == 90
     assert RenderCorrelation.scheduled?(updated.render.render_correlation)
     assert Runtime.state(updated.shell_runtime) == shell_state
   end
@@ -92,7 +87,7 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     assert RenderCorrelation.scheduled?(state.render.render_correlation)
   end
 
-  test "changed transcript names the Agent tab and workspace without another Session read" do
+  test "changed transcript reaches the conversation without another Session read" do
     {:ok, session} = start_supervised({Session, provider_opts: []})
 
     :ok =
@@ -108,74 +103,29 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     assert_receive {:trace_delivered, ^session, ^trace_barrier}
     refute_received {:trace, ^session, :receive, {:"$gen_call", _from, :messages}}
 
-    tabs = TraditionalState.tab_bar(state.shell_runtime.state)
-    assert %Tab{label: "Find the first failing check"} = TabBar.active(tabs)
-
-    assert %Workspace{label: "Summarize focused workflows", id: workspace_id} =
-             TabBar.find_workspace_by_session(tabs, session)
-
-    # An unchanged sync leaves names added independently of transcript updates alone.
-    state = WorkspaceWorkflow.install_tab_bar(state, TabBar.update_label(tabs, 1, "Agent"))
-    state = WorkspaceWorkflow.install_auto_named_workspace(state, workspace_id, "Queued next")
-    state = state |> StreamEventWorkflow.messages_changed() |> TranscriptSyncDriver.settle()
-    tabs = TraditionalState.tab_bar(state.shell_runtime.state)
-    assert %Tab{label: "Agent"} = TabBar.active(tabs)
-    assert %Workspace{label: "Queued next"} = TabBar.find_workspace_by_session(tabs, session)
+    assert {:assistant, "Summarize focused workflows\nMore detail"} in TranscriptFixture.messages(
+             state.workspace.agent_ui.panel.transcript
+           )
   end
 
-  test "a queued prompt never renames the task" do
+  test "queue changes schedule the updated conversation presentation" do
     {:ok, session} = start_supervised({Session, provider_opts: []})
     state = event_state(session)
-
-    workspace_before =
-      state.shell_runtime.state
-      |> TraditionalState.tab_bar()
-      |> TabBar.find_workspace_by_session(session)
 
     for kind <- [:steering, :follow_up] do
       updated = SessionEventWorkflow.prompt_queued(state, session, "q3\nMore detail", kind)
 
-      workspace =
-        updated.shell_runtime.state
-        |> TraditionalState.tab_bar()
-        |> TabBar.find_workspace_by_session(session)
-
-      assert workspace.label == workspace_before.label
       assert RenderCorrelation.scheduled?(updated.render.render_correlation)
     end
   end
 
-  test "workspace auto-name transition no-ops when its target is unavailable" do
-    missing_tab_bar =
-      %{event_state() | shell_runtime: Runtime.new(Runtime.default_entry(), %TraditionalState{})}
-
-    missing_workspace = event_state()
-    fake_entry = Entry.builtin!(:fake, FakeShell, "Fake", "Fake shell", false)
-
-    non_traditional = %{
-      event_state()
-      | shell_runtime: Runtime.new(fake_entry, FakeShell.init([]))
-    }
-
-    assert WorkspaceWorkflow.install_auto_named_workspace(missing_tab_bar, 1, "Name") ===
-             missing_tab_bar
-
-    assert WorkspaceWorkflow.install_auto_named_workspace(missing_workspace, 999, "Name") ===
-             missing_workspace
-
-    assert WorkspaceWorkflow.install_auto_named_workspace(non_traditional, 1, "Name") ===
-             non_traditional
-  end
-
-  test "tool preview shows the completed read result while running activity clears" do
+  test "a completed read clears its running activity" do
     state = event_state()
 
     state = ToolEventWorkflow.started(state, "tc1", "read_file", %{"path" => "lib/a.ex"})
 
     assert AgentState.active_tool_name(TraditionalState.agent(state.shell_runtime.state)) ==
              "read_file"
-
-    assert state.workspace.agent_ui.view.preview.content == {:file, "lib/a.ex", ""}
 
     state =
       ToolEventWorkflow.ended(state, %MingaAgent.Event.ToolEnd{
@@ -186,10 +136,9 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
       })
 
     assert AgentState.active_tool_name(TraditionalState.agent(state.shell_runtime.state)) == nil
-    assert state.workspace.agent_ui.view.preview.content == {:file, "lib/a.ex", "contents"}
   end
 
-  test "unsuccessful file and directory tools do not replace previews with failure text" do
+  test "unsuccessful file and directory tools clear their running activity" do
     for {name, args} <- [
           {"read_file", %{"path" => "lib/a.ex"}},
           {"list_directory", %{"path" => "lib"}}
@@ -206,108 +155,73 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
           is_error: true
         })
 
-      assert finished.workspace.agent_ui.view.preview == started.workspace.agent_ui.view.preview
-
       assert AgentState.active_tool_name(TraditionalState.agent(finished.shell_runtime.state)) ==
                nil
     end
   end
 
-  test "tool workflow preserves batched shell output before interruption clears live activity" do
+  test "interruption clears the running shell action" do
     state = ToolEventWorkflow.started(event_state(), "tc1", "shell", %{"command" => "mix test"})
 
-    state = StreamEventWorkflow.batch(state, [{:tool_update, "tc1", "shell", "3 tests"}])
-
-    assert state.workspace.agent_ui.view.preview.content ==
-             {:shell, "mix test", "3 tests", :running}
-
-    assert state.workspace.agent_ui.view.activity.active_action == "Running `mix test`"
+    assert state.workspace.agent_ui.activity.active_action == "Running `mix test`"
 
     state = ToolEventWorkflow.interrupted(state, "tc1")
 
-    assert state.workspace.agent_ui.view.preview.content == :empty
-    assert state.workspace.agent_ui.view.activity.active_action == "Thinking"
+    assert state.workspace.agent_ui.activity.active_action == "Thinking"
     assert AgentState.active_tool_name(TraditionalState.agent(state.shell_runtime.state)) == nil
     assert RenderCorrelation.scheduled?(state.render.render_correlation)
   end
 
-  test "background tools keep a selected current or stale review while activity still advances" do
-    preview = Preview.set_diff(Preview.new(), DiffReview.new("selected.ex", "before", "after"))
-    stale = Preview.refresh_after_write(preview, "selected.ex")
-
-    for preview <- [preview, stale],
-        {tool, args, result} <- [
+  test "tools update activity until completion" do
+    for {tool, args, result} <- [
           {"shell", %{"command" => "mix test"}, "3 tests"},
           {"read_file", %{"path" => "other.ex"}, "other contents"},
           {"list_directory", %{"path" => "."}, "a.ex\nb.ex"}
         ] do
       state = event_state()
-      ui = UIState.replace_preview(state.workspace.agent_ui, preview)
-      state = TraditionalWorkflow.install_agent_ui(state, ui)
       started = ToolEventWorkflow.started(state, "tc1", tool, args)
-      assert started.workspace.agent_ui.view.preview == preview
 
       assert AgentState.active_tool_name(TraditionalState.agent(started.shell_runtime.state)) ==
                tool
 
-      updated = ToolEventWorkflow.updated(started, "tc1", tool, "partial output")
-      assert updated.workspace.agent_ui.view.preview == preview
-
       ended =
-        ToolEventWorkflow.ended(updated, %MingaAgent.Event.ToolEnd{
+        ToolEventWorkflow.ended(started, %MingaAgent.Event.ToolEnd{
           tool_call_id: "tc1",
           name: tool,
           result: result,
           outcome: :complete
         })
 
-      assert ended.workspace.agent_ui.view.preview == preview
       assert AgentState.active_tool_name(TraditionalState.agent(ended.shell_runtime.state)) == nil
-      interrupted = ToolEventWorkflow.interrupted(ended, "tc1")
-      assert interrupted.workspace.agent_ui.view.preview == preview
     end
   end
 
-  test "file workflow records cumulative hunks and timeline without selecting a preview" do
+  test "file workflow records cumulative hunks and schedules a render" do
     state = event_state()
 
     state = FileEventWorkflow.changed(state, file_change("/tmp/a.ex", "before", "after", "tc1"))
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
 
     assert EditTimeline.cumulative_hunks(timeline, "/tmp/a.ex") ==
              Git.diff_lines(["before"], ["after"])
 
     assert [entry] = timeline.entries["/tmp/a.ex"]
     assert entry.tool_call_id == "tc1"
-    assert diff_review(state) == nil
-    assert state.workspace.agent_ui.view.preview.content == :empty
-    assert state.workspace.agent_ui.view.presentation.focus == :chat
     assert RenderCorrelation.scheduled?(state.render.render_correlation)
   end
 
-  test "a selected file keeps its stale reading revision and explicit Review acquires all cumulative writes" do
+  test "successive writes to one file retain all revisions despite another file's write" do
     state =
       event_state()
       |> FileEventWorkflow.changed(file_change("/tmp/a.ex", "a0", "a1", "tc1"))
-      |> select_review("/tmp/a.ex")
       |> FileEventWorkflow.changed(file_change("/tmp/b.ex", "b0", "b1", "tc2"))
       |> FileEventWorkflow.changed(file_change("/tmp/a.ex", "a1", "a2", "tc3"))
 
-    assert state.workspace.agent_ui.view.preview.freshness == :stale
-    assert diff_review(state) == nil
-
-    assert {:diff, %DiffReview{after_lines: ["a1"]}} =
-             state.workspace.agent_ui.view.preview.content
-
-    state = select_review(state, "/tmp/a.ex")
-
-    assert %DiffReview{path: "/tmp/a.ex"} = review = diff_review(state)
-
-    display_lines = DiffReview.to_display_lines(review)
-    assert Enum.any?(display_lines, &match?(%{text: "a0", kind: :removed}, &1))
-    assert Enum.any?(display_lines, &match?(%{text: "a2", kind: :added}, &1))
-    refute Enum.any?(display_lines, &match?(%{text: "a1", kind: :removed}, &1))
-    refute Map.has_key?(Map.from_struct(state.workspace.agent_ui.view), :diff_baselines)
+    timeline = state.workspace.agent_ui.edit_timeline
+    assert {:ok, "a1"} = EditTimeline.content_at(timeline, "/tmp/a.ex", 0)
+    assert {:ok, "a2"} = EditTimeline.content_at(timeline, "/tmp/a.ex", 1)
+    assert EditTimeline.cumulative_hunks(timeline, "/tmp/a.ex") == Git.diff_lines(["a0"], ["a2"])
+    assert {:ok, "b1"} = EditTimeline.content_at(timeline, "/tmp/b.ex", 0)
   end
 
   test "spinner ticks advance only while the foreground agent is busy" do
@@ -518,13 +432,13 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     state = StatusEventWorkflow.status_changed(state, :thinking)
     state = StatusEventWorkflow.context_usage(state, 95, 100)
 
-    assert state.workspace.agent_ui.view.compaction.execution == {:deferred, 95}
-    refute CompactionState.requested?(state.workspace.agent_ui.view.compaction)
+    assert state.workspace.agent_ui.compaction.execution == {:deferred, 95}
+    refute CompactionState.requested?(state.workspace.agent_ui.compaction)
 
     state = StatusEventWorkflow.status_changed(state, :idle)
 
-    assert state.workspace.agent_ui.view.compaction.execution == :requested
-    assert state.workspace.agent_ui.view.compaction.threshold == :triggered
+    assert state.workspace.agent_ui.compaction.execution == :requested
+    assert state.workspace.agent_ui.compaction.threshold == :triggered
     assert EffectScheduler.active?(effect_scheduler, Compaction)
   end
 
@@ -562,8 +476,8 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     state = StatusEventWorkflow.status_changed(state, :idle)
 
     assert Runtime.active_session(state.shell_runtime) == nil
-    assert state.workspace.agent_ui.view.compaction.execution == :idle
-    assert state.workspace.agent_ui.view.compaction.threshold == :fresh
+    assert state.workspace.agent_ui.compaction.execution == :idle
+    assert state.workspace.agent_ui.compaction.threshold == :fresh
     refute EffectScheduler.active?(effect_scheduler, Compaction)
   end
 
@@ -577,17 +491,17 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     state = event_state(session, effect_scheduler)
     state = StatusEventWorkflow.context_usage(state, 80, 100)
 
-    assert state.workspace.agent_ui.view.compaction.threshold == :warned
+    assert state.workspace.agent_ui.compaction.threshold == :warned
 
-    assert state.workspace.agent_ui.view.toast.message ==
+    assert state.workspace.agent_ui.toast.message ==
              "Context at 80%. Run /compact to free space."
 
     refute EffectScheduler.active?(effect_scheduler, Compaction)
 
     state = StatusEventWorkflow.context_usage(state, 85, 100)
 
-    assert state.workspace.agent_ui.view.compaction.threshold == :warned
-    assert state.workspace.agent_ui.view.toast_queue == :queue.new()
+    assert state.workspace.agent_ui.compaction.threshold == :warned
+    refute state.workspace.agent_ui |> UIState.dismiss_toast() |> UIState.toast_visible?()
     refute EffectScheduler.active?(effect_scheduler, Compaction)
   end
 
@@ -650,30 +564,8 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
     }
   end
 
-  @spec select_review(EditorState.t(), String.t()) :: EditorState.t()
-  defp select_review(state, path) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
-    index = EditTimeline.entry_count(timeline, path) - 1
-    {:ok, content} = EditTimeline.content_at(timeline, path, index)
-    review = DiffReview.from_hunks(path, content, EditTimeline.cumulative_hunks(timeline, path))
-
-    preview = Preview.set_diff(Preview.new(), review)
-
-    TraditionalWorkflow.install_agent_ui(
-      state,
-      UIState.replace_preview(state.workspace.agent_ui, preview)
-    )
-  end
-
-  @spec diff_review(EditorState.t()) :: DiffReview.t() | nil
-  defp diff_review(state) do
-    MingaEditor.Agent.View.Preview.diff_review(state.workspace.agent_ui.view.preview)
-  end
-
   @spec event_state(pid() | nil, EffectScheduler.server() | nil) :: EditorState.t()
   defp event_state(session \\ nil, effect_scheduler \\ nil) do
-    tab_bar = tab_bar(session)
-
     %EditorState{
       frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: nil},
       workspace: %SessionState{agent_ui: UIState.new()},
@@ -681,21 +573,9 @@ defmodule MingaEditor.Agent.FocusedEventWorkflowsTest do
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
-          TraditionalState.install_tab_bar(
-            TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-            tab_bar
-          )
+          TraditionalState.replace_agent(%TraditionalState{}, %AgentState{})
         )
     }
-  end
-
-  @spec tab_bar(pid() | nil) :: TabBar.t()
-  defp tab_bar(nil), do: TabBar.new(Tab.new_agent(1, "Agent"))
-
-  defp tab_bar(session) do
-    {tab_bar, workspace} =
-      TabBar.add_workspace(TabBar.new(Tab.new_agent(1, "Agent")), "Agent", session)
-
-    TabBar.move_tab_to_workspace(tab_bar, 1, workspace.id)
+    |> ScopedInputHelpers.mount_conversation(session)
   end
 end

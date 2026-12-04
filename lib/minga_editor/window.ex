@@ -29,6 +29,7 @@ defmodule MingaEditor.Window do
           viewport: Viewport.t(),
           cursor: Buffer.position(),
           pinned: boolean(),
+          launched_from: id() | nil,
           fold_map: FoldMap.t(),
           extension_fold_ranges: [FoldRange.t()],
           suspended_folds: [FoldRange.t()],
@@ -46,6 +47,7 @@ defmodule MingaEditor.Window do
     :id,
     :content,
     :viewport,
+    :launched_from,
     accessibility_generation: 0,
     cursor: {0, 0},
     pinned: false,
@@ -80,18 +82,16 @@ defmodule MingaEditor.Window do
     }
   end
 
-  @doc """
-  Creates a new semantic agent chat window.
-  """
-  @spec new_agent_chat(id(), pos_integer(), pos_integer()) :: t()
-  def new_agent_chat(id, rows, cols)
-      when is_integer(id) and id > 0 and is_integer(rows) and rows > 0 and is_integer(cols) and
-             cols > 0 do
+  @doc "Creates a pane showing an exact conversation, beside its launching pane."
+  @spec new_agent_chat(id(), String.t(), Viewport.t(), id() | nil) :: t()
+  def new_agent_chat(id, session_id, %Viewport{} = viewport, launching_id)
+      when is_binary(session_id) do
     %__MODULE__{
       id: id,
       accessibility_generation: new_accessibility_generation(),
-      content: Content.agent_chat(),
-      viewport: Viewport.new(rows, cols),
+      content: Content.agent_chat(session_id),
+      viewport: Viewport.new(viewport.rows, viewport.cols),
+      launched_from: launching_id,
       pinned: true
     }
   end
@@ -164,41 +164,6 @@ defmodule MingaEditor.Window do
         suspended_folds: []
     }
   end
-
-  @doc "Changes an existing Agent pane without converting a human buffer or empty window."
-  @spec show_agent_body(t(), :chat | :review) :: t()
-  def show_agent_body(%__MODULE__{content: {:agent_chat, :semantic}} = window, :chat), do: window
-
-  def show_agent_body(%__MODULE__{content: {:agent_review, :semantic}} = window, :review),
-    do: window
-
-  def show_agent_body(%__MODULE__{content: {:agent_chat, :semantic}} = window, :review) do
-    %{
-      window
-      | content: Content.agent_review(),
-        accessibility_generation: new_accessibility_generation()
-    }
-  end
-
-  def show_agent_body(%__MODULE__{content: {:agent_review, :semantic}} = window, :chat) do
-    %{
-      window
-      | content: Content.agent_chat(),
-        accessibility_generation: new_accessibility_generation()
-    }
-  end
-
-  def show_agent_body(%__MODULE__{content: {:buffer, _buffer}} = window, body)
-      when body in [:chat, :review],
-      do: window
-
-  def show_agent_body(%__MODULE__{content: {:empty, :semantic}} = window, body)
-      when body in [:chat, :review],
-      do: window
-
-  def show_agent_body(%__MODULE__{content: {:subagent_peek, _ref}} = window, body)
-      when body in [:chat, :review],
-      do: window
 
   @doc "Creates a new window with the given id, buffer, viewport dimensions, and cursor position."
   @spec new(id(), pid(), pos_integer(), pos_integer(), Buffer.position()) :: t()

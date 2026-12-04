@@ -39,7 +39,6 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
       {mac, [:tasks_drawer], {181, 32}},
-      {mac, [:tasks_drawer, :agent_chat], {183, 31}},
       {mac, [:output_drawer], {181, 36}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
       {mac, [:task_review], {181, 45}},
@@ -119,21 +118,44 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     end
   end
 
-  test "the conversation carries the composer's fit on macOS, and only there" do
-    fitted =
-      Render.fitted_target(target(:macos, "1440"), %Model{ui: nil, surfaces: [:agent_chat]})
+  test "the composer carries its own chrome profile on macOS, and only there" do
+    mac = target(:macos, "1440")
 
-    assert fitted.prompt_fit == {177, 8}
+    # Distinct fits detect choosing a parent-only profile for the child or drawer.
+    # PreviewHost checks the actual profile numbers independently.
+    profiles = %{
+      "agent_chat" => %{"cols" => 181, "rows" => 43, "prompt" => %{"cols" => 83, "rows" => 8}},
+      "agent_chat+subagent_peek" => %{
+        "cols" => 181,
+        "rows" => 41,
+        "prompt" => %{"cols" => 37, "rows" => 7}
+      },
+      "tasks_drawer+agent_chat" => %{
+        "cols" => 181,
+        "rows" => 30,
+        "prompt" => %{"cols" => 73, "rows" => 6}
+      }
+    }
 
-    assert Render.transcript("s", Map.put(fitted, :theme, :astrodark), [])["prompt"] == %{
-             "cols" => 177,
-             "rows" => 8
-           }
+    mac = %{mac | chrome_grid: Map.merge(mac.chrome_grid, profiles)}
+
+    for {surfaces, rows, {cols, prompt_rows}} <- [
+          {[:agent_chat], 43, {83, 8}},
+          {[:agent_chat, :subagent_peek], 41, {37, 7}},
+          {[:agent_chat, :tasks_drawer], 30, {73, 6}}
+        ] do
+      fitted = Render.fitted_target(mac, %Model{ui: nil, surfaces: surfaces})
+      assert %{grid_cols: 181, grid_rows: ^rows, prompt_fit: {^cols, ^prompt_rows}} = fitted
+
+      assert Render.transcript("s", fitted, [])["prompt"] == %{
+               "cols" => cols,
+               "rows" => prompt_rows
+             }
+    end
 
     tui = target(:tui, "120x40")
     assert Render.fitted_target(tui, %Model{ui: nil, surfaces: [:agent_chat]}).prompt_fit == nil
 
-    mac = target(:macos, "1440")
     assert Render.fitted_target(mac, %Model{ui: nil, surfaces: [:file_tree]}).prompt_fit == nil
   end
 

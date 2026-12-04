@@ -49,9 +49,6 @@ defmodule MingaEditor.Agent.Events do
       ),
       do: ToolEventWorkflow.started(state, event.tool_call_id, event.name, event.args)
 
-  def dispatch(%EditorState{} = state, _session_pid, {:tool_update, tool_call_id, name, partial}),
-    do: ToolEventWorkflow.updated(state, tool_call_id, name, partial)
-
   def dispatch(
         %EditorState{} = state,
         _session_pid,

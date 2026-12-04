@@ -13,8 +13,6 @@ defmodule MingaEditor.RenderPipeline.Content do
   alias MingaEditor.Agent.View.PromptProjection
   alias MingaEditor.Agent.PromptInput
   alias Minga.Core.Decorations
-  alias Minga.Core.WidthOracle.Monospace
-  alias Minga.Config
   alias Minga.RenderModel.Cursor
   alias Minga.RenderModel.Window.RowSlotExhaustedError
   alias MingaEditor.FoldMap
@@ -29,10 +27,6 @@ defmodule MingaEditor.RenderPipeline.Content do
   alias MingaEditor.RenderModel.Window.Builder, as: WindowModelBuilder
   alias MingaEditor.RenderModel.Window.BuildResult
   alias MingaEditor.RenderModel.Window.ResidentBuild
-  alias MingaEditor.Agent.ReviewHighlights
-  alias MingaEditor.RenderModel.Window.ReviewBuilder
-  alias MingaEditor.RenderModel.Window.ReviewLayout
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.RenderPipeline.WindowContent
   alias MingaEditor.Viewport
@@ -377,63 +371,8 @@ defmodule MingaEditor.RenderPipeline.Content do
       {frames, cursor, warn_unavailable_prompt(st, window, win_id, :unavailable)}
   end
 
-  defp maybe_render_agent_window(
-         %Window{content: {:agent_review, :semantic}},
-         _win_id,
-         %{content: {_row, _col, width, height}},
-         frames,
-         cursor,
-         st
-       )
-       when width == 0 or height == 0 do
-    {frames, cursor, st}
-  end
-
-  defp maybe_render_agent_window(
-         %Window{content: {:agent_review, :semantic}} = window,
-         win_id,
-         win_layout,
-         frames,
-         cursor,
-         st
-       ) do
-    {_row, _col, width, _height} = win_layout.content
-    frame = st.intent.frame
-    view = st.workspace.agent_ui.view
-    syntax = ReviewHighlights.sides(view.review_highlights)
-    layout = ReviewLayout.new(width, %Monospace{}, frame.theme, Config.get(:tab_width), syntax)
-    scope = Runtime.review_scope(frame.shell, frame.shell_state)
-
-    result =
-      Telemetry.span([:minga, :render, :window_model_build], %{window_id: win_id}, fn ->
-        ReviewBuilder.build(window, view.preview, win_layout, layout, scope, review_keys(frame))
-      end)
-
-    case result do
-      {:ok, model, window} ->
-        content = WindowContent.new(model, [], nil)
-        {[content | frames], cursor, Input.record_render_window(st, win_id, window)}
-
-      :not_visible ->
-        {frames, cursor, st}
-
-      {:error, reason} ->
-        raise "Could not render read-only agent review: #{inspect(reason)}"
-    end
-  end
-
   defp maybe_render_agent_window(_window, _win_id, _win_layout, frames, cursor, st) do
     {frames, cursor, st}
-  end
-
-  # The review names the keys of the active editing model, spelled for this frontend.
-  @spec review_keys(MingaEditor.RenderPipeline.FrameIntent.t()) ::
-          Minga.Keymap.Scope.Agent.diff_review_key_set()
-  defp review_keys(frame) do
-    Minga.Keymap.Scope.Agent.diff_review_key_set(
-      frame.editing_model,
-      MingaEditor.Frontend.Capabilities.gui?(frame.capabilities)
-    )
   end
 
   @spec warn_unavailable_prompt(state(), Window.t(), Window.id(), :missing | :unavailable) ::
@@ -461,14 +400,15 @@ defmodule MingaEditor.RenderPipeline.Content do
           Window.id(),
           Layout.window_layout()
         ) :: {WindowContent.t(), Cursor.t() | nil, state()}
-  defp render_agent_chat_window(state, window, win_id, win_layout) do
+  defp render_agent_chat_window(
+         state,
+         %Window{content: {:agent_chat, id}} = window,
+         win_id,
+         win_layout
+       ) do
     # Build ViewContext once for the prompt geometry and the semantic prompt model.
     ctx = ViewContext.from_editor_state(state)
 
-    # Split the content rect to carve out a sidebar when wide enough. The
-    # carved rect still drives layout (chat width, cursor math); the sidebar
-    # itself is a semantic surface (AgentChatBuilder), not a cell-era sidebar.
-    win_layout = Layout.add_sidebar(win_layout)
     {row_off, col_off, chat_width, height} = win_layout.content
 
     inner_width = PromptRenderer.input_inner_width(PromptRenderer.input_box_width(chat_width))
@@ -488,7 +428,7 @@ defmodule MingaEditor.RenderPipeline.Content do
     render_semantic_agent_chat_window(
       state,
       ctx,
-      chat_width,
+      id,
       chat_height,
       prompt_rect,
       projection
@@ -498,7 +438,7 @@ defmodule MingaEditor.RenderPipeline.Content do
   @spec render_semantic_agent_chat_window(
           state(),
           ViewContext.t(),
-          pos_integer(),
+          String.t(),
           pos_integer(),
           {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()},
           PromptProjection.t()
@@ -506,7 +446,7 @@ defmodule MingaEditor.RenderPipeline.Content do
   defp render_semantic_agent_chat_window(
          state,
          ctx,
-         _chat_width,
+         id,
          chat_height,
          prompt_rect,
          projection
@@ -516,13 +456,7 @@ defmodule MingaEditor.RenderPipeline.Content do
         do: state.frame_seq + 1,
         else: System.unique_integer([:positive, :monotonic])
 
-    frame = state.intent.frame
-
-    owner =
-      PromptInput.submission_owner(
-        Runtime.review_scope(frame.shell, frame.shell_state),
-        ctx.ui_state
-      )
+    owner = PromptInput.rendered_owner(id, ctx.ui_state)
 
     {prompt_window, lease} =
       PromptRenderWindow.build_presented(ctx, projection.columns, prompt_rect,

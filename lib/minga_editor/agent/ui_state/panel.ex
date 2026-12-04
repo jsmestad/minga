@@ -2,10 +2,7 @@ defmodule MingaEditor.Agent.UIState.Panel do
   @moduledoc """
   Prompt editing and chat display state.
 
-  Holds the data for the agent prompt (buffer, history, cursor, paste blocks)
-  and chat display (scroll, spinner, model config, display offset). This is
-  the "panel" half of the agent UI, separated from layout/search/preview
-  concerns in `UIState.View`.
+  Owns the conversation's transcript and composer presentation: focus, pending keys, help, context estimate and prompt editing. It stays with the conversation when its window closes. Legacy auxiliary layout and Preview are separate in `UIState.View`.
 
   Most callers interact through `UIState` functions rather than accessing
   this struct directly.
@@ -20,6 +17,19 @@ defmodule MingaEditor.Agent.UIState.Panel do
 
   @typedoc "A collapsed paste block. Stores the original text and whether the block is currently expanded for editing."
   @type paste_block :: %{text: String.t(), expanded: boolean()}
+  @typedoc "A search match: message index, byte start, byte end."
+  @type search_match ::
+          {msg_index :: non_neg_integer(), col_start :: non_neg_integer(),
+           col_end :: non_neg_integer()}
+
+  @typedoc "Search state for the chat panel."
+  @type search_state :: %{
+          query: String.t(),
+          matches: [search_match()],
+          current: non_neg_integer(),
+          saved_scroll: non_neg_integer(),
+          input_active: boolean()
+        }
 
   @typedoc "Prompt editing and chat display state."
   @type t :: %__MODULE__{
@@ -36,6 +46,10 @@ defmodule MingaEditor.Agent.UIState.Panel do
           model_problem: String.t() | nil,
           thinking_level: String.t() | nil,
           input_focused: boolean(),
+          pending_prefix: Minga.Keymap.Bindings.Node.t() | nil,
+          help_visible: boolean(),
+          context_estimate: non_neg_integer(),
+          search: search_state() | nil,
           transcript: TranscriptProjection.t(),
           mention_completion: MingaAgent.FileMention.completion() | nil,
           pasted_blocks: [paste_block()],
@@ -56,11 +70,107 @@ defmodule MingaEditor.Agent.UIState.Panel do
             model_problem: nil,
             thinking_level: nil,
             input_focused: false,
+            pending_prefix: nil,
+            help_visible: false,
+            context_estimate: 0,
+            search: nil,
             transcript: TranscriptProjection.new(),
             mention_completion: nil,
             pasted_blocks: [],
             credentials_configured: false,
             credential_readiness: :unconfigured
+
+  # ── Search ──────────────────────────────────────────────────────────────────
+
+  @doc "Starts a search, saving the current scroll position."
+  @spec start_search(t(), non_neg_integer()) :: t()
+  def start_search(%__MODULE__{} = view, current_scroll) do
+    %{
+      view
+      | search: %{
+          query: "",
+          matches: [],
+          current: 0,
+          saved_scroll: current_scroll,
+          input_active: true
+        }
+    }
+  end
+
+  @doc "Returns true if search is active (either inputting or confirmed with matches)."
+  @spec searching?(t()) :: boolean()
+  def searching?(%__MODULE__{search: nil}), do: false
+  def searching?(%__MODULE__{search: %{}}), do: true
+
+  @doc "Returns true if search input is being typed (vs confirmed)."
+  @spec search_input_active?(t()) :: boolean()
+  def search_input_active?(%__MODULE__{search: nil}), do: false
+  def search_input_active?(%__MODULE__{search: %{input_active: active}}), do: active
+
+  @doc "Updates the search query string."
+  @spec update_search_query(t(), String.t()) :: t()
+  def update_search_query(%__MODULE__{search: nil} = view, _query), do: view
+
+  def update_search_query(%__MODULE__{search: search} = view, query) do
+    %{view | search: %{search | query: query}}
+  end
+
+  @doc "Sets search matches and resets current to 0."
+  @spec set_search_matches(t(), [search_match()]) :: t()
+  def set_search_matches(%__MODULE__{search: nil} = view, _matches), do: view
+
+  def set_search_matches(%__MODULE__{search: search} = view, matches) do
+    %{view | search: %{search | matches: matches, current: 0}}
+  end
+
+  @doc "Moves to the next search match."
+  @spec next_search_match(t()) :: t()
+  def next_search_match(%__MODULE__{search: nil} = view), do: view
+  def next_search_match(%__MODULE__{search: %{matches: []}} = view), do: view
+
+  def next_search_match(%__MODULE__{search: search} = view) do
+    next = rem(search.current + 1, Enum.count(search.matches))
+    %{view | search: %{search | current: next}}
+  end
+
+  @doc "Moves to the previous search match."
+  @spec prev_search_match(t()) :: t()
+  def prev_search_match(%__MODULE__{search: nil} = view), do: view
+  def prev_search_match(%__MODULE__{search: %{matches: []}} = view), do: view
+
+  def prev_search_match(%__MODULE__{search: search} = view) do
+    count = Enum.count(search.matches)
+    prev = rem(search.current - 1 + count, count)
+    %{view | search: %{search | current: prev}}
+  end
+
+  @doc "Cancels search and returns nil (caller restores scroll)."
+  @spec cancel_search(t()) :: t()
+  def cancel_search(%__MODULE__{} = view) do
+    %{view | search: nil}
+  end
+
+  @doc "Confirms search (keeps matches for n/N navigation, disables input)."
+  @spec confirm_search(t()) :: t()
+  def confirm_search(%__MODULE__{search: nil} = view), do: view
+
+  def confirm_search(%__MODULE__{search: %{matches: []}} = view) do
+    cancel_search(view)
+  end
+
+  def confirm_search(%__MODULE__{search: search} = view) do
+    %{view | search: %{search | input_active: false}}
+  end
+
+  @doc "Returns the saved scroll position from before search started."
+  @spec search_saved_scroll(t()) :: non_neg_integer() | nil
+  def search_saved_scroll(%__MODULE__{search: nil}), do: nil
+  def search_saved_scroll(%__MODULE__{search: search}), do: search.saved_scroll
+
+  @doc "Returns the search query, or nil if not searching."
+  @spec search_query(t()) :: String.t() | nil
+  def search_query(%__MODULE__{search: nil}), do: nil
+  def search_query(%__MODULE__{search: search}), do: search.query
 
   @doc "Records physical fit without changing the prompt draft or its reading anchor."
   @spec fit_prompt(t(), pos_integer(), pos_integer()) :: t()

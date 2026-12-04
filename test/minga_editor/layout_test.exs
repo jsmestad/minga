@@ -6,9 +6,9 @@ defmodule MingaEditor.LayoutTest do
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Layout
+  alias MingaEditor.LayoutPreset
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Windows
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
@@ -91,42 +91,12 @@ defmodule MingaEditor.LayoutTest do
     end)
   end
 
-  defp with_agent_panel(state) do
-    agent = %AgentState{}
-    base = UIState.new()
-    agentic = %{base | panel: %{base.panel | visible: true}}
-    agent_ctx = %{keymap_scope: :agent}
-
-    file_tab = MingaEditor.State.Tab.new_file(1, "scratch")
-    tb = state.shell_runtime.state.tab_bar || TabBar.new(file_tab)
-    {tb, agent_tab} = TabBar.add(tb, :agent, "Agent")
-    tb = TabBar.update_context(tb, agent_tab.id, agent_ctx)
-    tb = TabBar.switch_to(tb, file_tab.id)
+  defp with_conversation_split(state) do
+    id = "layout-test"
 
     state
-    |> then(fn state ->
-      %{
-        state
-        | workspace:
-            then(state.workspace, fn workspace ->
-              MingaEditor.Session.State.set_agent_ui(workspace, agentic)
-            end)
-      }
-    end)
-    |> then(fn root ->
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(root.shell_runtime),
-          tb
-        )
-
-      %{
-        root
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-      }
-    end)
-    |> MingaEditor.Shell.Traditional.Workflow.install_agent_state(agent)
+    |> Conversations.open(Conversation.new(id, UIState.new()))
+    |> LayoutPreset.apply(:agent_right, id)
   end
 
   defp with_vsplit(state) do
@@ -217,14 +187,6 @@ defmodule MingaEditor.LayoutTest do
       {_row, col, width, _h} = layout.editor_area
       assert col == 0
       assert width == 80
-    end
-
-    test "agent panel does not reserve BEAM rows" do
-      state = new_state(24, 80) |> with_window() |> with_agent_panel()
-      layout = Layout.compute(state)
-
-      assert layout.agent_panel == nil
-      assert layout.editor_area == {0, 0, 80, 24}
     end
   end
 
@@ -508,14 +470,22 @@ defmodule MingaEditor.LayoutTest do
       assert height == 40
     end
 
-    test "tab bar, status bar, file tree, and agent panel rects are nil" do
-      state = new_state(40, 120) |> with_window() |> with_file_tree(30) |> with_agent_panel()
+    test "a conversation splits the content grid without reserving rows for native chrome" do
+      state =
+        new_state(40, 120) |> with_window() |> with_file_tree(30) |> with_conversation_split()
+
       layout = Layout.compute(state)
 
       assert layout.tab_bar == nil
       assert layout.status_bar == nil
       assert layout.file_tree == nil
       assert layout.agent_panel == nil
+      assert layout.editor_area == {0, 0, 120, 40}
+      assert %{1 => source, 2 => chat} = layout.window_layouts
+      assert {0, 0, source_width, 40} = source.total
+      assert {0, chat_col, chat_width, 40} = chat.total
+      assert chat_col == source_width + 1
+      assert chat_col + chat_width == 120
     end
 
     test "single-window mode has no per-window modeline (status bar handles it)" do

@@ -8,9 +8,8 @@ defmodule MingaEditor.UI.Picker.SelectionAttachmentTargetSource do
   alias MingaEditor.PickerUI
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.{Agent, RemoteSession}
+  alias MingaEditor.State.Conversation
+  alias MingaEditor.State.Conversation.RemoteSession
   alias MingaEditor.UI.Picker.{Context, Item}
 
   @doc "Captures the selected bytes before the user starts choosing a destination."
@@ -63,18 +62,21 @@ defmodule MingaEditor.UI.Picker.SelectionAttachmentTargetSource do
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
   def candidates(%Context{
-        tab_bar: %TabBar{workspaces: workspaces},
+        conversations: conversations,
+        tasks: tasks,
         picker_ui: %{context: %{source: {kind, _, _, _} = source}}
       }) do
-    for %Workspace{
-          id: id,
-          label: label,
-          payload: %Agent{
-            remote_session: remote,
-            agent_ui: %UIState{draft_save: %DraftSave{target: target, request: {:ready, _, _}}}
-          }
-        } <- workspaces,
-        label = destination_label(label, remote, target),
+    names = Map.new(tasks, fn task -> {task.id, task.title} end)
+
+    for {id,
+         %Conversation{
+           session: session,
+           remote_session: remote,
+           ui: %UIState{
+             draft_save: %DraftSave{target: {session, id} = target, request: {:ready, _, _}}
+           }
+         }} <- conversations,
+        label = destination_label(names[id] || id, remote, target),
         is_binary(label) do
       %Item{
         id: {id, target},

@@ -23,8 +23,7 @@ defmodule MingaEditor.Agent.TranscriptSyncTest do
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias Minga.Test.ScopedInputHelpers
 
   # Twenty batches together; one that waited on the suspended Session would take its 5 s call timeout.
   @batch_budget_us 1_000_000
@@ -110,7 +109,7 @@ defmodule MingaEditor.Agent.TranscriptSyncTest do
     arriving =
       EditorState.install_agent_arrival(state, %Arrival{
         token: make_ref(),
-        tab: 1,
+        conversation: MingaEditor.State.Conversations.focused_id(state),
         session: session,
         phase: :forwarded
       })
@@ -208,22 +207,15 @@ defmodule MingaEditor.Agent.TranscriptSyncTest do
 
   @spec event_state(pid()) :: EditorState.t()
   defp event_state(session) do
-    {tab_bar, workspace} =
-      TabBar.add_workspace(TabBar.new(Tab.new_agent(1, "Agent")), "Agent", session)
-
-    tab_bar = TabBar.move_tab_to_workspace(tab_bar, 1, workspace.id)
-
     %EditorState{
       frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: nil},
       workspace: %SessionState{agent_ui: UIState.new()},
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
-          TraditionalState.install_tab_bar(
-            TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-            tab_bar
-          )
+          TraditionalState.replace_agent(%TraditionalState{}, %AgentState{})
         )
     }
+    |> ScopedInputHelpers.mount_conversation(session)
   end
 end

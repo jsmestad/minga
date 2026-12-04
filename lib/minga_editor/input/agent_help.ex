@@ -7,9 +7,9 @@ defmodule MingaEditor.Input.AgentHelp do
 
   @type state :: MingaEditor.Input.Handler.handler_state()
 
-  @doc "Reports whether the committed workspace Help presentation covers input."
+  @doc "Reports whether the conversation's Help overlay covers input."
   @spec active?(state() | MingaEditor.RenderPipeline.Input.t()) :: boolean()
-  def active?(%{workspace: %{agent_ui: %{view: %{help_visible: true}}}}), do: true
+  def active?(%{workspace: %{agent_ui: %{panel: %{help_visible: true}}}}), do: true
   def active?(_state), do: false
 
   @impl true

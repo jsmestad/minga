@@ -14,9 +14,12 @@ defmodule MingaEditor.State.SnapshotTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Windows
   alias MingaEditor.UI.Highlight
   alias MingaEditor.Viewport
   alias MingaEditor.VimState
+  alias MingaEditor.Window
+  alias MingaEditor.WindowTree
   alias Minga.Mode
 
   defp make_state(opts \\ []) do
@@ -142,18 +145,29 @@ defmodule MingaEditor.State.SnapshotTest do
       assert restored.workspace.buffers.active == buf_b
     end
 
-    test "restores agent scope context correctly" do
-      {:ok, buf_a} = BufferProcess.start_link(content: "a")
-      {:ok, buf_b} = BufferProcess.start_link(content: "b")
+    test "restores the focused named conversation beside its source in an ordinary tab" do
+      {:ok, source} = BufferProcess.start_link(content: "source")
+      tab_bar = TabBar.new(Tab.new_file(1, "source.ex"))
+      state = make_state(buffer: source, tab_bar: tab_bar)
+      saved = make_state(buffer: source, keymap_scope: :agent)
+      {:ok, tree} = WindowTree.split(WindowTree.new(1), 1, :vertical, 2)
 
-      state = make_state(buffer: buf_a)
+      windows =
+        Windows.new(tree, 2, 3, %{
+          1 => Window.new(1, source, 24, 40),
+          2 => Window.new_agent_chat(2, "saved-task", Viewport.new(24, 40), nil)
+        })
 
-      state_b = make_state(buffer: buf_b, keymap_scope: :agent)
-      ctx = MingaEditor.State.Tab.Context.snapshot(state_b.workspace)
-
+      ctx = saved.workspace |> SessionState.set_windows(windows) |> Context.snapshot()
       restored = EditorState.restore_tab_context(state, ctx)
+
       assert restored.workspace.keymap_scope == :agent
-      assert restored.workspace.buffers.active == buf_b
+
+      assert %Window{content: {:agent_chat, "saved-task"}} =
+               Windows.active_struct(restored.workspace.windows)
+
+      assert {:ok, %Window{content: {:buffer, ^source}}} =
+               Windows.fetch(restored.workspace.windows, 1)
     end
 
     test "does not restore stale agent UI from tab context" do
@@ -274,7 +288,7 @@ defmodule MingaEditor.State.SnapshotTest do
       assert restored.workspace.keymap_scope == :editor
     end
 
-    test "synthesized file and agent tab defaults keep direct file_tree state" do
+    test "synthesized file tab defaults keep direct file_tree state" do
       file_tree = %FileTreeState{project_root: "/tmp/project"}
 
       file_state =
@@ -290,20 +304,6 @@ defmodule MingaEditor.State.SnapshotTest do
       assert FileTreeState.tree(file_ctx.file_tree) == nil
       refute FileTreeState.focused?(file_ctx.file_tree)
       assert FeatureState.empty?(file_ctx.feature_state)
-
-      agent_state =
-        make_state(
-          tab_bar: TabBar.new(Tab.new_agent(1, "Agent")),
-          file_tree: file_tree
-        )
-
-      agent_restored = EditorState.restore_tab_context(agent_state, %{})
-      agent_ctx = TabBar.active(agent_restored.shell_runtime.state.tab_bar).context
-
-      assert agent_ctx.file_tree.project_root == file_tree.project_root
-      assert FileTreeState.tree(agent_ctx.file_tree) == nil
-      refute FileTreeState.focused?(agent_ctx.file_tree)
-      assert FeatureState.empty?(agent_ctx.feature_state)
     end
 
     test "writes synthesized defaults back into the active tab on empty context" do
@@ -596,21 +596,6 @@ defmodule MingaEditor.State.SnapshotTest do
 
       assert ctx.editing.mode == :normal
       assert match?(%Mode.State{}, ctx.editing.mode_state)
-    end
-  end
-
-  describe "shell runtime active tab queries" do
-    test "returns the active tab" do
-      tb = TabBar.new(Tab.new_file(1, "a"))
-      state = make_state(tab_bar: tb)
-      assert MingaEditor.Shell.Runtime.active_tab(state.shell_runtime).label == "a"
-      assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :file
-    end
-
-    test "returns nil / :file for nil tab_bar" do
-      state = make_state(tab_bar: nil)
-      assert MingaEditor.Shell.Runtime.active_tab(state.shell_runtime) == nil
-      assert MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :file
     end
   end
 

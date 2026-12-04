@@ -11,8 +11,7 @@ defmodule MingaEditor.Journeys.SendWhileSessionBusyTest do
   alias MingaAgent.Session
   alias MingaEditor.Agent.TurnRequest
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Conversations
 
   @moduletag :tmp_dir
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
@@ -36,12 +35,14 @@ defmodule MingaEditor.Journeys.SendWhileSessionBusyTest do
     send_keys_sync(ctx, "<SPC>av")
     session = await_session(ctx)
     configure_model(ctx)
+    Minga.Test.AgentWorkflowDriver.focus_prompt(ctx)
     %{editor_ctx: ctx, session: session}
   end
 
   test "a send pressed while the Session is busy returns, typing goes on, and one message is sent",
        %{editor_ctx: ctx, session: session} do
     send_keys_sync(ctx, "hello<Esc>")
+    assert prompt(ctx) == "hello"
     :ok = :sys.suspend(session)
 
     send_keys_sync(ctx, "<CR>")
@@ -84,26 +85,26 @@ defmodule MingaEditor.Journeys.SendWhileSessionBusyTest do
     refute minibuffer(ctx) =~ "not sent"
   end
 
-  test "an answer that arrives while the conversation is in a background tab clears only that composer",
+  test "an answer after switching conversations clears only the original composer",
        %{editor_ctx: ctx, session: session} do
     send_keys_sync(ctx, "hello<Esc>")
-    agent_workspace = front_workspace(ctx)
+    origin = focused_conversation(ctx)
     :ok = :sys.suspend(session)
     send_keys_sync(ctx, "<CR>")
-    assert [%TurnRequest{workspace: ^agent_workspace}] = sends(ctx)
+    assert [%TurnRequest{conversation: ^origin}] = sends(ctx)
 
     # A new conversation takes the front before the Session answers, so the answer is
     # handled with the pressed conversation in the background.
     send_keys_async(ctx, "<SPC>aSn")
 
-    wait_until(ctx, fn _state -> front_workspace(ctx) != agent_workspace end,
+    wait_until(ctx, fn _state -> focused_conversation(ctx) not in [nil, origin] end,
       message: "expected the new conversation in front"
     )
 
     :ok = :sys.resume(session)
     assert user_messages(session) == ["hello"]
     assert sends(ctx) == []
-    assert background_prompt(ctx, agent_workspace) == ""
+    assert background_prompt(ctx, origin) == ""
   end
 
   test "a Session that exits before it answers keeps the message in the composer", %{
@@ -126,24 +127,22 @@ defmodule MingaEditor.Journeys.SendWhileSessionBusyTest do
     assert prompt(ctx) == "hello"
   end
 
-  defp background_prompt(ctx, workspace) do
-    %{payload: %{agent_ui: ui}} =
-      TabBar.get_workspace(editor_state(ctx).shell_runtime.state.tab_bar, workspace)
+  defp background_prompt(ctx, conversation) do
+    {:ok, %{ui: ui}} = Conversations.fetch(editor_state(ctx), conversation)
 
     MingaEditor.Agent.PromptBuffer.input_text(ui)
   end
 
   defp sends(ctx), do: Map.values(editor_state(ctx).agent_connection.turn_requests)
 
-  defp front_workspace(ctx),
-    do: TabBar.active_workspace_id(editor_state(ctx).shell_runtime.state.tab_bar)
+  defp focused_conversation(ctx), do: ctx |> editor_state() |> Conversations.focused_id()
 
   defp await_session(ctx) do
     state =
       wait_until(
         ctx,
         fn state ->
-          session = Runtime.active_session(state.shell_runtime)
+          session = MingaEditor.State.Conversations.session(state)
 
           # The composer sends through its saved draft, so wait for that draft to load too.
           is_pid(session) and
@@ -160,7 +159,7 @@ defmodule MingaEditor.Journeys.SendWhileSessionBusyTest do
         message: "expected SPC a v to attach a running session with its draft loaded"
       )
 
-    Runtime.active_session(state.shell_runtime)
+    MingaEditor.State.Conversations.session(state)
   end
 
   # The mock provider reports no model selection, so the panel would block sends as

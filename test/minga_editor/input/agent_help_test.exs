@@ -1,9 +1,7 @@
 defmodule MingaEditor.Input.AgentHelpTest do
   use ExUnit.Case, async: true
 
-  alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.FocusTree
   alias MingaEditor.Frontend.Emit.Context
@@ -30,8 +28,8 @@ defmodule MingaEditor.Input.AgentHelpTest do
       {state, prompt} = help_state(mode)
       updated = Router.route_key(state, key, 0)
 
-      refute updated.workspace.agent_ui.view.help_visible
-      assert updated.workspace.agent_ui.panel == state.workspace.agent_ui.panel
+      refute MingaEditor.Input.AgentHelp.active?(updated)
+      assert updated.workspace.agent_ui.panel.input_focused
       assert updated.workspace.editing == state.workspace.editing
       assert updated.workspace.windows == state.workspace.windows
       assert Minga.Buffer.content(prompt) == @draft
@@ -56,34 +54,18 @@ defmodule MingaEditor.Input.AgentHelpTest do
     assert {:passthrough, ^hidden} = AgentHelp.handle_paste(hidden, "text")
   end
 
-  test "named Help controls work over Review without replacing its source, position or draft" do
+  test "named Help controls preserve the covered conversation and draft" do
     {state, prompt} = help_state(:insert)
 
-    review =
-      DiffReview.from_fork_snapshot("selected.ex", {self(), 2, 1}, [
-        {:conflict, ["agent"], ["human"], []}
-      ])
-
-    preview = Preview.set_diff(Preview.new(), review)
-
-    ui =
-      state.workspace.agent_ui
-      |> UIState.replace_preview(preview)
-      |> UIState.set_focus(:file_viewer)
-      |> UIState.dismiss_help()
+    ui = UIState.dismiss_help(state.workspace.agent_ui)
 
     state = Workflow.install_agent_ui(state, ui)
     opened = GuiActionHandler.dispatch(state, {:execute_command, "agent_toggle_help"})
 
-    # Help over a review leads with its keys in the active editing model.
-    assert %{visible?: true, groups: [{"Diff Review", review_keys} | _]} =
+    assert %{visible?: true, groups: [_ | _]} =
              AgentHelpBuilder.build(Context.from_editor_state(opened))
 
-    assert {"y", "Accept hunk (Use Agent version)"} in review_keys
-    assert {"x", "Reject hunk (Keep mine)"} in review_keys
-
     assert opened.workspace.windows == state.workspace.windows
-    assert opened.workspace.agent_ui.view.preview == preview
 
     closed = GuiActionHandler.dispatch(opened, {:execute_command, "agent_dismiss_help"})
     assert closed.workspace.agent_ui == state.workspace.agent_ui
@@ -121,15 +103,18 @@ defmodule MingaEditor.Input.AgentHelpTest do
     prompt = start_supervised!({Minga.Buffer, content: @draft}, id: {:help_prompt, make_ref()})
 
     ui = %UIState{
-      panel: %UIState.Panel{input_focused: true, prompt_buffer: prompt},
-      view: %UIState.View{help_visible: true}
+      panel: %UIState.Panel{input_focused: true, prompt_buffer: prompt, help_visible: true}
     }
 
     state = TestHelpers.base_state(backend: :gui) |> Workflow.install_agent_ui(ui)
     id = state.workspace.windows.active
 
     windows =
-      Windows.replace_window(state.workspace.windows, id, Window.new_agent_chat(id, 24, 80))
+      Windows.replace_window(
+        state.workspace.windows,
+        id,
+        Window.new_agent_chat(id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      )
 
     workspace =
       state.workspace

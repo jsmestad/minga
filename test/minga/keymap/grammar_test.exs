@@ -83,15 +83,6 @@ defmodule Minga.Keymap.GrammarTest do
     assert unmatched == @pending_conventions
   end
 
-  test "the inventory covers a focused staged Diff Review in Vim and in CUA", %{
-    inventory: inventory
-  } do
-    overlaid =
-      for %{overlay: :diff_review} = b <- inventory, into: MapSet.new(), do: {b.scope, b.state}
-
-    assert overlaid == MapSet.new([{:agent, :normal}, {:agent, :cua}])
-  end
-
   test "the inventory covers the composer's start remedy", %{
     inventory: inventory
   } do
@@ -102,22 +93,7 @@ defmodule Minga.Keymap.GrammarTest do
              )
   end
 
-  test "overlay allow-list entries match real bindings in their overlay", %{inventory: inventory} do
-    unmatched =
-      for {{overlay, state}, conventions} <- KeyGrammar.overlay_conventions(),
-          {key, commands, _why} <- conventions,
-          not Enum.any?(inventory, fn binding ->
-            binding.overlay == overlay and binding.state == state and binding.keys == [key] and
-              binding.command in commands
-          end),
-          do: {overlay, state, key}
-
-    assert unmatched == []
-  end
-
-  test "no keymap context binds a forbidden chord, including a focused staged Diff Review", %{
-    violations: violations
-  } do
+  test "no keymap context binds a forbidden chord", %{violations: violations} do
     forbidden = Enum.filter(violations, &(&1.rule == :forbidden_chord))
 
     assert forbidden == [], """
@@ -222,69 +198,6 @@ defmodule Minga.Keymap.GrammarTest do
              :editing_collision}
           ] do
         assert rules_for(scope, state, keys, command) == [rule], label
-      end
-    end
-  end
-
-  describe "a focused staged Diff Review" do
-    test "a key the review rebinds is not a second meaning underneath it" do
-      assert rules_for([
-               {:agent, :normal, :none, [{?y, 0}], :agent_copy_code_block},
-               {:agent, :normal, :diff_review, [{?y, 0}], :agent_accept_hunk}
-             ]) == []
-    end
-
-    test "a key with two meanings inside the review is a duplicate" do
-      assert rules_for([
-               {:agent, :normal, :diff_review, [{?y, 0}], :agent_accept_hunk},
-               {:agent, :normal, :diff_review, [{?y, 0}], :agent_copy_code_block}
-             ]) == [:duplicate_key]
-    end
-
-    test "a duplicate the review inherits reports once, with the reason from underneath" do
-      bindings =
-        for overlay <- [:diff_review, :none],
-            command <- [:agent_input_down, :move_down],
-            do: %{
-              scope: :agent,
-              state: :cua,
-              overlay: overlay,
-              keys: [{0xF701, 0}],
-              command: command,
-              origin: :effective
-            }
-
-      assert [%{rule: :duplicate_key, reason: "2 meanings for one key"}] =
-               KeyGrammar.violations(bindings, [], %{{:agent, :cua} => :typing})
-    end
-
-    test "listed review chords pass in the CUA review" do
-      for {keys, command} <- [
-            {[{13, @cmd}], :agent_accept_hunk},
-            {[{13, @ctrl}], :agent_accept_hunk},
-            {[{127, @cmd ||| @shift}], :agent_reject_all_hunks},
-            {[{57_353, @alt}], :agent_next_code_block}
-          ] do
-        assert rules_for([{:agent, :cua, :diff_review, keys, command}]) == [], inspect(keys)
-      end
-    end
-
-    test "review chords the allow-list does not cover still fail" do
-      for {label, state, overlay, keys, command, rule} <- [
-            {"listed chord outside the review", :cua, :none, [{13, @cmd}], :agent_accept_hunk,
-             :platform_key},
-            {"listed ⌃ chord outside the review", :cua, :none, [{13, @ctrl}], :agent_accept_hunk,
-             :unconventional_modifier},
-            {"listed chord with another meaning", :cua, :diff_review, [{13, @cmd}],
-             :agent_copy_message, :platform_key},
-            {"listed chord in the Vim review", :normal, :diff_review, [{13, @ctrl}],
-             :agent_accept_hunk, :normal_mode_modifier},
-            {"unlisted chord in the review", :cua, :diff_review, [{?g, @ctrl}],
-             :agent_accept_hunk, :unconventional_modifier},
-            {"function key in the review", :cua, :diff_review, [{0xF70A, 0}],
-             :agent_next_code_block, :forbidden_chord}
-          ] do
-        assert rules_for([{:agent, state, overlay, keys, command}]) == [rule], label
       end
     end
   end

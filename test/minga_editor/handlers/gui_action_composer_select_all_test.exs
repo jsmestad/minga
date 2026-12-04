@@ -54,7 +54,11 @@ defmodule MingaEditor.Handlers.GuiActionComposerSelectAllTest do
     id = state.workspace.windows.active
 
     windows =
-      Windows.replace_window(state.workspace.windows, id, Window.new_agent_chat(id, 24, 80))
+      Windows.replace_window(
+        state.workspace.windows,
+        id,
+        Window.new_agent_chat(id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      )
 
     workspace =
       state.workspace

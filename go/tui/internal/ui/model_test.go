@@ -1521,35 +1521,49 @@ func TestSemanticWindowRendersGutterCursorlineTildesAndModeline(t *testing.T) {
 	}
 }
 
-func TestAgentChatPanelRendersStructuredTranscript(t *testing.T) {
+func TestConversationRendersStructuredTranscript(t *testing.T) {
 	model := New(120, 34, nil)
 	chat := protocol.AgentChat{
-		Visible:           true,
-		Status:            2,
-		ModelName:         "anthropic:claude-sonnet-4",
-		ThinkingLevel:     "medium",
-		Prompt:            "fix the renderer",
-		PromptVisibleRows: 1,
+		Visible:            true,
+		Status:             2,
+		ModelName:          "anthropic:claude-sonnet-4",
+		ThinkingLevel:      "medium",
+		Prompt:             "fix the renderer",
+		PromptVisibleRows:  1,
+		PromptPresentation: 700,
 	}
-	model = commitPrompt(t, model, chat, decodedPromptCommand(t, promptRows(chat.Prompt), 0, 0, 0, 0, protocol.Selection{}), 700)
-	model.transcript.apply(protocol.AgentTranscript{Present: true, Mode: 0, Epoch: 1, Messages: []protocol.AgentChatMessage{
-		{Kind: 0x01, Text: "please fix the agent view"},
-		{Kind: 0x02, Text: "I will make the agent surface semantic."},
-		{Kind: 0x04, Name: "read_file", Summary: "go/tui/internal/ui/render_surfaces.go", Step: "Read go/tui/internal/ui/render_surfaces.go", State: 6, Status: 1, DurationMS: 25, Collapsed: true},
-		{Kind: 0x09, Name: "edit_file", Summary: "Edit go/tui/internal/ui/agent_chat_panel.go?", PreviewLines: []string{"+ semantic panel"}},
-		{Kind: 0x06, Usage: protocol.AgentUsage{Input: 1200, Output: 300, CostMicros: 500}},
-		{Kind: 0x01, Text: "now explain the renderer"},
-		{Kind: 0x02, Text: "This turn reported no usage."},
-	}})
+	const nextTurn = "now explain the renderer"
+	model = applyTo(t, model, frame(
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiAgentChat, AgentChat: chat}},
+		conversationPlacementCommand(model, model.layout.body),
+		decodedPromptCommand(t, promptRows(chat.Prompt), 0, 0, 0, 0, protocol.Selection{}),
+		protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: chat.PromptPresentation}},
+		transcriptCommand(replaceFrame(1,
+			protocol.AgentChatMessage{ID: 1, Kind: agentKindUser, Text: "please fix the agent view"},
+			protocol.AgentChatMessage{ID: 2, Kind: agentKindAssistant, Text: "I will make the agent surface semantic."},
+			protocol.AgentChatMessage{ID: 3, Kind: agentKindTool, Name: "read_file", Summary: "go/tui/internal/ui/render_surfaces.go", Step: "Read go/tui/internal/ui/render_surfaces.go", State: 6, Status: 1, DurationMS: 25, Collapsed: true},
+			protocol.AgentChatMessage{ID: 4, Kind: agentKindApprovalTool, Name: "edit_file", Summary: "Edit go/tui/internal/ui/agent_chat_panel.go?", PreviewLines: []string{"+ semantic panel"}},
+			protocol.AgentChatMessage{ID: 5, Kind: agentKindUsage, Usage: protocol.AgentUsage{Input: 1200, Output: 300, CostMicros: 500}},
+			protocol.AgentChatMessage{ID: 6, Kind: agentKindUser, Text: nextTurn},
+			protocol.AgentChatMessage{ID: 7, Kind: agentKindAssistant, Text: "This turn reported no usage."},
+		)),
+	)...)
 
-	view := ansi.Strip(strings.Join(model.renderAgentChatPanelWithLimit(chat, 120, 28), "\n"))
-	for _, want := range []string{"󰚩 Agent", "anthropic / claude-sonnet-4", "◌ medium", "● Read go/tui/internal/ui/render_surfaces.go", "◉ Edit go/tui/internal/ui/agent_chat_panel.go?", "This turn reported no usage.", "Usage", "NORMAL", "fix the renderer", "◇ Session", "Provider", "Model", "Latest usage", "Input    1.2K", "Output   300", "Hints", "╰"} {
+	view := renderedBody(model)
+	const usage = "◌ Usage · in 1.2K · out 300 · $0.0005"
+	for _, want := range []string{
+		"󰚩 Agent", "anthropic / claude-sonnet-4", "◌ medium",
+		"please fix the agent view", "I will make the agent surface semantic.",
+		"● Read go/tui/internal/ui/render_surfaces.go", "◉ Edit go/tui/internal/ui/agent_chat_panel.go?", "+ semantic panel",
+		usage, nextTurn, "This turn reported no usage.",
+		"NORMAL", "fix the renderer", "╰",
+	} {
 		if !strings.Contains(view, want) {
-			t.Fatalf("agent chat panel missing %q in %q", want, view)
+			t.Fatalf("conversation missing %q in %q", want, view)
 		}
 	}
-	if strings.Count(view, "$0.0005") != 2 || strings.Contains(view, "Context") || strings.Contains(view, "Last turn") {
-		t.Fatalf("usage should retain the latest reported sub-cent cost without attributing it to the turn that reported no usage: %q", view)
+	if strings.Count(view, "$0.0005") != 1 || strings.Index(view, usage) >= strings.Index(view, nextTurn) {
+		t.Fatalf("usage should show the sub-cent cost only in the turn that reported it: %q", view)
 	}
 }
 
@@ -1832,43 +1846,65 @@ func TestAgentAnimationRequiresAnimatedTranscriptContent(t *testing.T) {
 	}
 }
 
-func TestAgentChatVisibleRendersAsMainBody(t *testing.T) {
+func TestConversationRendersBesideSource(t *testing.T) {
 	model := New(120, 24, nil)
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiAgentChat: {AgentChat: protocol.AgentChat{
-		Visible:       true,
-		Status:        0,
-		ModelName:     "anthropic:claude-sonnet-4",
-		ThinkingLevel: "medium",
-		Prompt:        "",
-	}}}
-	model.transcript.apply(protocol.AgentTranscript{Present: true, Mode: 0, Epoch: 1, Messages: []protocol.AgentChatMessage{
-		{Kind: 0x05, Text: "Session started · 14:57:49 UTC"},
-	}})
-	model.putWindow(protocol.WindowContent{ID: 7, Rows: []protocol.WindowRow{{Text: ""}}})
-	model.putWindow(protocol.WindowContent{ID: protocol.AgentPromptWindowID, Rows: []protocol.WindowRow{{ID: 1, Text: ""}}})
-	model.viewport.SetContent(model.content())
+	const sourceWidth = 37
+	const sourceText = "source stays visible"
+	const taskTitle = "Fix renderer"
+	body := model.layout.body
+	conversation := uiRect{X: body.X + sourceWidth + 1, Y: body.Y, Width: body.Width - sourceWidth - 1, Height: body.Height}
+	source := protocol.Rect{Width: sourceWidth, Height: uint16(body.Height)}
+	chat := protocol.AgentChat{
+		Visible: true, Title: taskTitle, ModelName: "anthropic:claude-sonnet-4",
+		ThinkingLevel: "medium", PromptVisibleRows: 1, PromptPresentation: 700,
+	}
+	model = applyTo(t, model, frame(
+		protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
+			ID: 7, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: source, TextRect: source},
+			Rows: []protocol.WindowRow{{ID: 7, ContentHash: 1, SourceLines: 1, Text: sourceText}},
+		}},
+		protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 701}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiSplitSeparators, Splits: protocol.SplitSeparators{
+			Verticals: []protocol.VerticalSeparator{{Col: sourceWidth, EndRow: source.Height - 1}},
+		}}},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiAgentChat, AgentChat: chat}},
+		conversationPlacementCommand(model, conversation),
+		decodedPromptCommand(t, promptRows(""), 0, 0, 0, 0, protocol.Selection{}),
+		protocol.Command{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: chat.PromptPresentation}},
+		transcriptCommand(replaceFrame(1, protocol.AgentChatMessage{ID: 1, Kind: agentKindSystem, Text: "Session started"})),
+	)...)
 
-	bodyLines := strings.Split(ansi.Strip(model.content()), "\n")
-	body := strings.Join(bodyLines, "\n")
-	if !strings.Contains(body, "󰚩 Agent") || !strings.Contains(body, "Session") || !strings.Contains(body, "Ask Minga") || !strings.Contains(body, "Minga is ready") || !strings.Contains(body, "/explain") || !strings.Contains(body, "Explain this file") {
-		t.Fatalf("agent chat should render in main body: %q", body)
+	screen := renderedBody(model)
+	lines := strings.Split(screen, "\n")
+	if len(lines) < body.Y+body.Height {
+		t.Fatalf("terminal view is missing body rows: %q", screen)
 	}
-	if strings.Contains(bodyLines[0], "Idle") || !strings.Contains(bodyLines[0], "History") {
-		t.Fatalf("conversation header should keep its controls without repeating status: %q", bodyLines[0])
+	if got := ansi.Cut(lines[body.Y], body.X, body.X+sourceWidth); !strings.HasPrefix(got, sourceText) {
+		t.Fatalf("source pane should remain visible beside the conversation: %q", lines[body.Y])
 	}
-	if strings.Contains(body, "~") {
-		t.Fatalf("agent chat body should not show editor tilde filler: %q", body)
+	conversationLines := make([]string, conversation.Height)
+	for row := range conversationLines {
+		conversationLines[row] = ansi.Cut(lines[conversation.Y+row], conversation.X, conversation.X+conversation.Width)
 	}
-	if strings.Contains(body, "Messages1") || strings.Contains(body, "Provideranthropic") {
-		t.Fatalf("agent details labels and values should not be smashed together: %q", body)
+	header := conversationLines[0]
+	if !strings.Contains(header, taskTitle) || !strings.Contains(header, "[History]") || strings.Contains(header, "Idle") {
+		t.Fatalf("conversation header should show the task and its controls without repeating status: %q", header)
 	}
-	bottomComposer := strings.Join(bodyLines[max(len(bodyLines)-3, 0):], "\n")
+	chatBody := strings.Join(conversationLines, "\n")
+	for _, want := range []string{"Session started", "Minga is ready", "/explain", "Explain this file"} {
+		if !strings.Contains(chatBody, want) {
+			t.Fatalf("conversation pane missing %q in %q", want, chatBody)
+		}
+	}
+	if strings.Contains(chatBody, "~") {
+		t.Fatalf("conversation pane should not show editor tilde filler: %q", chatBody)
+	}
+	bottomComposer := strings.Join(conversationLines[len(conversationLines)-3:], "\n")
 	if !strings.Contains(bottomComposer, "NORMAL") || !strings.Contains(bottomComposer, "Ask Minga") {
-		t.Fatalf("agent composer should be pinned to bottom body rows: %+v", bodyLines)
+		t.Fatalf("composer should be pinned to the bottom of the conversation pane: %q", chatBody)
 	}
-	footer := ansi.Strip(strings.Join(model.footerLines(), "\n"))
-	if strings.Contains(footer, "◇ Agent") || strings.Contains(footer, "Ask Minga") {
-		t.Fatalf("agent chat should not be duplicated in footer overlay: %q", footer)
+	if strings.Count(screen, "Ask Minga") != 1 {
+		t.Fatalf("composer should only appear in the conversation pane: %q", screen)
 	}
 }
 

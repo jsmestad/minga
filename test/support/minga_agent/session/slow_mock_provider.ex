@@ -33,7 +33,15 @@ defmodule Minga.Test.SessionSlowMockProvider do
   @impl GenServer
   def init(opts) do
     subscriber = Keyword.fetch!(opts, :subscriber)
-    {:ok, %{subscriber: subscriber, test_pid: Keyword.get(opts, :test_pid), pending: nil}}
+    monitor = Process.monitor(subscriber)
+
+    {:ok,
+     %{
+       subscriber: subscriber,
+       monitor: monitor,
+       test_pid: Keyword.get(opts, :test_pid),
+       pending: nil
+     }}
   end
 
   @impl GenServer
@@ -69,4 +77,14 @@ defmodule Minga.Test.SessionSlowMockProvider do
   end
 
   def handle_cast(:new_session, state), do: {:noreply, state}
+
+  @impl GenServer
+  def handle_info(
+        {:DOWN, monitor, :process, subscriber, _reason},
+        %{
+          monitor: monitor,
+          subscriber: subscriber
+        } = state
+      ),
+      do: {:stop, :normal, state}
 end

@@ -1,4 +1,3 @@
-󰚩 Agent  anthropic / claude-sonnet-4   ◌ medium [Tasks] [History] [Help] [Queue]
+󰚩 Agent  anthropic / claude-sonnet-4 ◌ medium [Tasks] [History] [Help] [Queue] ×
 
 Queued  next prompt waits
-│ Enter  send                          │

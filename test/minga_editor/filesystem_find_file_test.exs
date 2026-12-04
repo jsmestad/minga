@@ -12,16 +12,18 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias Minga.Project.Root
   alias Minga.Project.WorkspaceSnapshot
   alias Minga.Protocol.Opcodes
+  alias Minga.Test.ScopedInputHelpers
   alias Minga.Test.SessionCase
   alias MingaAgent.DraftSnapshot
   alias MingaAgent.EventLog.EventRecord
   alias MingaAgent.ProjectView
   alias MingaAgent.Session
+  alias MingaAgent.SessionManager
   alias MingaAgent.Session.Continuation
   alias MingaAgent.SessionStore
-  alias MingaEditor.Agent.DraftWorkflow
+  alias MingaEditor.Agent.ConversationRestore
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Commands.BufferManagement
+  alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.Project, as: ProjectCommands
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Effect.Outcome
@@ -33,23 +35,21 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias MingaEditor.Input.Router
   alias MingaEditor.PickerUI
   alias MingaEditor.RenderPipeline.TestHelpers
+  alias MingaEditor.Remote.SessionClient.Attachment
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ModalWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations}
+  alias MingaEditor.State.Conversation.RemoteSession
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.ModalOverlay.Picker, as: PickerPayload
   alias MingaEditor.State.Interaction
   alias MingaEditor.State.Picker, as: PickerState
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Remote
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.TabWorkflow
   alias MingaEditor.Target
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.Context
@@ -64,7 +64,6 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias MingaEditor.UI.Picker.ProjectFileCandidate
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
-  alias MingaEditor.WorkspaceWorkflow
 
   @op_gui_action Opcodes.gui_action()
   @gui_action_picker_query_changed Opcodes.gui_action_picker_query_changed()
@@ -522,10 +521,11 @@ defmodule MingaEditor.FilesystemFindFileTest do
       api = project_file!(dir, "apps/api/config/settings.txt", "identical")
       web = project_file!(dir, "apps/web/config/settings.txt", "identical")
       home = project_home(dir)
-      assert active_tab(home) == nil
+      assert %Window{id: source, content: {:empty, :semantic}} = active_window(home)
 
-      {first, a, draft_a} = add_conversation(home, "Draft for A")
-      {second, b, draft_b} = add_conversation(first, "Draft for B")
+      {first, b, draft_b} = add_conversation(home, "Draft for B")
+      {newest, a, draft_a} = add_conversation(first, "Draft for A")
+      second = AgentCommands.open_session(newest, b)
       :ok = Events.subscribe(:buffer_opened, second.extension_surfaces.events_registry)
 
       selected =
@@ -534,7 +534,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       buffer = selected.workspace.buffers.active
       on_exit(fn -> stop_added_buffers(selected, home) end)
 
-      assert %Tab{id: file_tab, kind: :file, group_id: 0} = active_tab(selected)
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(selected)
       assert Buffer.file_path(buffer) == web
 
       assert_received {:minga_event, :buffer_opened,
@@ -542,29 +542,23 @@ defmodule MingaEditor.FilesystemFindFileTest do
 
       refute_received {:minga_event, :buffer_opened, %Events.BufferEvent{path: ^web}}
 
-      assert %Window{content: {:buffer, ^buffer}} =
-               SessionState.active_window_struct(selected.workspace)
-
-      assert TabBar.count(tab_bar(selected)) == 3
       assert :ok = Buffer.insert_text(buffer, "web ")
       assert :ok = Buffer.save(buffer)
       assert File.read!(api) == "identical"
       assert File.read!(web) == "web identical"
 
       returned = keys(selected, " av")
-      assert %Tab{id: ^b, kind: :agent} = active_tab(returned)
+      assert Conversations.focused_id(returned) == b
       assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
       assert Buffer.content(draft_b) == "Draft for B"
       assert Buffer.content(draft_a) == "Draft for A"
-      assert TabBar.get(tab_bar(returned), a) == TabBar.get(tab_bar(selected), a)
-      assert Runtime.active_session(returned.shell_runtime) == nil
-      assert TabBar.count(tab_bar(returned)) == 3
+      assert {:ok, %{ui: %{panel: %{prompt_buffer: ^draft_a}}}} = Conversations.fetch(returned, a)
 
-      # The existing reveal command also makes the file the return leg from B.
-      assert %Tab{id: ^file_tab} = returned |> keys("\e av") |> active_tab()
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} =
+               returned |> keys("\e\eq") |> active_window()
     end
 
-    test "Enter prefers the dirty file's split even when its standalone tab comes first",
+    test "Enter focuses the existing dirty source pane without replacing its sibling",
          %{tmp_dir: dir} do
       web = project_file!(dir, "web/settings.txt", "web on disk")
       api = project_file!(dir, "api/settings.txt", "api on disk")
@@ -572,20 +566,8 @@ defmodule MingaEditor.FilesystemFindFileTest do
       sibling = start_supervised!({BufferProcess, file_path: api}, id: :api)
       assert :ok = Buffer.insert_text(dirty, "unsaved ")
 
-      home = project_home(dir)
-      standalone = BufferRegistry.add_buffer(home, dirty)
-      standalone_id = active_tab(standalone).id
-
-      tabs =
-        TabBar.update_context(
-          tab_bar(standalone),
-          standalone_id,
-          SessionState.to_tab_context(standalone.workspace)
-        )
-
-      standalone = WorkspaceWorkflow.install_tab_bar(standalone, tabs)
-      manual = manual_split(standalone, sibling, dirty)
-      split_id = active_tab(manual).id
+      assert :ok = Buffer.move_to(dirty, {0, 2})
+      manual = dir |> project_home() |> manual_split(sibling, dirty)
       {second, b, draft_b} = add_conversation(manual, "Keep the work")
 
       selected =
@@ -594,24 +576,17 @@ defmodule MingaEditor.FilesystemFindFileTest do
         |> select_project_file("web/settings.txt")
         |> keys("\r")
 
-      assert %Tab{id: ^split_id, kind: :file, group_id: 0} = active_tab(selected)
-      assert selected.workspace.keymap_scope == :editor
-      assert selected.workspace.buffers.active == dirty
+      assert %Window{id: 2, content: {:buffer, ^dirty}} = active_window(selected)
       assert Buffer.content(dirty) == "unsaved web on disk"
       assert Buffer.dirty?(dirty)
       assert File.read!(web) == "web on disk"
-      assert selected.workspace.windows.tree == manual.workspace.windows.tree
-      assert %{active: 2, map: windows} = selected.workspace.windows
-      assert %Window{content: {:buffer, ^sibling}} = Map.fetch!(windows, 1)
-      assert %Window{content: {:buffer, ^dirty}} = Map.fetch!(windows, 2)
+      assert Buffer.cursor(dirty) == {0, 2}
+      assert %Window{content: {:buffer, ^sibling}} = selected.workspace.windows.map[1]
+      assert Windows.find_conversation(selected.workspace.windows, b)
       assert Buffer.content(sibling) == "api on disk"
-      assert TabBar.count(tab_bar(selected)) == 3
-
-      assert %{context: %{buffers: %Buffers{active: ^dirty}}} =
-               TabBar.get(tab_bar(selected), standalone_id)
 
       returned = keys(selected, " av")
-      assert %Tab{id: ^b} = active_tab(returned)
+      assert Conversations.focused_id(returned) == b
       assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
       assert Buffer.content(draft_b) == "Keep the work"
     end
@@ -621,14 +596,15 @@ defmodule MingaEditor.FilesystemFindFileTest do
       path = project_file!(dir, "replace.txt", "kept in memory")
       buffer = start_supervised!({BufferProcess, file_path: path})
       assert :ok = Buffer.insert_text(buffer, "dirty ")
-      {conversation, b, draft} = dir |> project_home() |> add_conversation("Hold this draft")
-      ready = open_project_picker(conversation)
+      state = dir |> project_home() |> BufferRegistry.retain_open_file(buffer)
+      {conversation, b, draft} = add_conversation(state, "Hold this draft")
+      ready = conversation |> open_project_picker() |> select_project_file("replace.txt")
       history = Project.recent_files()
       File.rm!(path)
       File.mkdir!(path)
 
       refused = keys(ready, "\r")
-      assert active_tab(refused).id == b
+      assert Conversations.focused_id(refused) == b
       assert refused.workspace.agent_ui.panel.prompt_buffer == draft
       assert NoticeWorkflow.message(refused) == "Could not open replace.txt"
       assert Buffer.content(buffer) == "dirty kept in memory"
@@ -647,18 +623,13 @@ defmodule MingaEditor.FilesystemFindFileTest do
         {conversation, b, draft} = add_conversation(manual, "Stay here")
         ready = conversation |> open_project_picker() |> select_project_file("target.txt")
         history = Project.recent_files()
-        ref = pause_buffer_call(sibling, :cursor)
 
-        # During focus preparation the editor asks the outgoing sibling for
-        # its cursor. The selected buffer changes before that call completes.
-        task = Task.async(fn -> keys(ready, "\r") end)
-        assert_receive {:before_focus_commit, ^ref}, 1_000
+        refused =
+          confirm_during_final_project_check(ready, target, target_path, fn ->
+            change_target(unquote(change), target, dir)
+          end)
 
-        change_target(unquote(change), target, dir)
-
-        send(sibling, {:resume_focus, ref})
-        refused = Task.await(task)
-        assert active_tab(refused).id == b
+        assert Conversations.focused_id(refused) == b
         assert refused.workspace.agent_ui.panel.prompt_buffer == draft
         assert NoticeWorkflow.message(refused) == "Could not open target.txt"
         assert Project.recent_files() == history
@@ -687,7 +658,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       send(target, {:resume_focus, ref})
       refused = Task.await(task)
 
-      assert active_tab(refused).id == b
+      assert Conversations.focused_id(refused) == b
       assert refused.workspace.agent_ui.panel.prompt_buffer == draft
       assert NoticeWorkflow.message(refused) =~ "Project changed"
       assert Buffer.cursor(target) == {0, 3}
@@ -711,28 +682,12 @@ defmodule MingaEditor.FilesystemFindFileTest do
         events = ready.extension_surfaces.events_registry
         :ok = Events.subscribe(:buffer_opened, events)
 
-        gate = :atomics.new(1, [])
-
-        {proxy, snapshot_ref} =
-          proxy_project_snapshot(self(), fn ->
-            if :atomics.get(gate, 1) == 1, do: {:ok, target}, else: :not_found
+        refused =
+          confirm_during_final_project_check(ready, target, path, fn ->
+            assert :ok = change_on_disk.(target)
           end)
 
-        # Pass the picker's earlier project checks before pausing the final snapshot.
-        buffer_ref = pause_buffer_call(target, {:validate_local_file_navigation, path})
-        state = %{ready | interaction: %{ready.interaction | project_server: proxy}}
-        task = Task.async(fn -> keys(state, "\r") end)
-        assert_receive {:before_focus_commit, ^buffer_ref}, 1_000
-        :atomics.put(gate, 1, 1)
-        send(target, {:resume_focus, buffer_ref})
-        assert_receive {:staged_file, ^snapshot_ref, ^target}, 1_000
-
-        assert :ok = change_on_disk.(target)
-        :atomics.put(gate, 1, 0)
-        send(proxy, {:resume_focus, snapshot_ref})
-        refused = Task.await(task)
-
-        assert active_tab(refused).id == b
+        assert Conversations.focused_id(refused) == b
         assert refused.workspace.agent_ui.panel.prompt_buffer == draft
         assert Buffer.content(draft) == "Stay here"
         assert NoticeWorkflow.message(refused) == "Could not open target.txt"
@@ -769,7 +724,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
         send(proxy, {:resume_focus, ref})
         refused = Task.await(task)
 
-        assert active_tab(refused).id == b
+        assert Conversations.focused_id(refused) == b
         assert refused.workspace.agent_ui.panel.prompt_buffer == draft
         assert NoticeWorkflow.message(refused) =~ "Project changed"
         assert Project.recent_files() == history
@@ -788,22 +743,22 @@ defmodule MingaEditor.FilesystemFindFileTest do
 
       preview = Router.dispatch(ready, ?j, 2)
       assert picker_state(preview).picker.selected != picker_state(ready).picker.selected
-      assert active_tab(preview).id == b
+      assert Conversations.focused_id(preview) == b
       assert preview.workspace.windows == conversation.workspace.windows
       assert preview.workspace.buffers == conversation.workspace.buffers
       canceled = keys(preview, "\e")
       assert canceled.shell_runtime.state.modal == :none
-      assert active_tab(canceled).id == b
+      assert Conversations.focused_id(canceled) == b
 
       binary = ready |> select_project_file("binary.dat") |> keys("\r")
       assert NoticeWorkflow.message(binary) == "Could not open binary.dat"
-      assert active_tab(binary).id == b
+      assert Conversations.focused_id(binary) == b
       assert binary.workspace.buffers == conversation.workspace.buffers
 
       File.rm!(path)
       missing = ready |> select_project_file("will-vanish.txt") |> keys("\r")
       assert NoticeWorkflow.message(missing) == "Could not open will-vanish.txt"
-      assert active_tab(missing).id == b
+      assert Conversations.focused_id(missing) == b
       assert missing.workspace.buffers == conversation.workspace.buffers
 
       other = Path.join(dir, "other-project")
@@ -812,7 +767,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       _snapshot = activate_project!(other_root)
       stale = ready |> select_project_file("will-vanish.txt") |> keys("\r")
       assert NoticeWorkflow.message(stale) =~ "Project changed"
-      assert active_tab(stale).id == b
+      assert Conversations.focused_id(stale) == b
       assert stale.workspace.agent_ui.panel.prompt_buffer == draft
       assert Buffer.content(draft) == "Do not lose this"
     end
@@ -829,7 +784,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       empty = PickerUI.replace_query(ready, generation, 1, "new-file.txt")
       assert picker_state(empty).picker.filtered == []
       canceled = keys(empty, "\r")
-      assert active_tab(canceled).id == b
+      assert Conversations.focused_id(canceled) == b
       refute File.exists?(Path.join(old, "new-file.txt"))
 
       {:ok, other_root} = Root.directory(new)
@@ -849,7 +804,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert {:error, "Directory workspace is no longer active"} =
                picker_state(wrong_root).load_status
 
-      assert active_tab(wrong_root).id == b
+      assert Conversations.focused_id(wrong_root) == b
       assert Buffer.content(draft) == "Keep this"
       refute File.exists?(Path.join(new, "new-file.txt"))
     end
@@ -869,15 +824,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.pid_for_path(path) == :not_found
       assert Buffer.pid_for_file(path) == :not_found
 
-      # This is a real unpublished overlay for the same logical project path,
-      # and the remote namesake is in B's buffer inventory.
-      tabs = TabBar.set_workspace_project_view(tab_bar(state), active_tab(state).group_id, view)
-      shell = ShellState.install_tab_bar(Runtime.state(state.shell_runtime), tabs)
-      runtime = Runtime.install_traditional_state(state.shell_runtime, shell)
-
-      conversation =
-        %{state | shell_runtime: runtime}
-        |> MingaEditor.Handlers.BufferRegistry.retain_open_file(remote)
+      conversation = BufferRegistry.retain_open_file(state, remote)
 
       opened =
         conversation |> open_project_picker() |> select_project_file("shared.txt") |> keys("\r")
@@ -888,7 +835,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.storage(local) == :local
       assert Buffer.file_path(local) == path
       assert Buffer.content(local) == "local bytes"
-      assert %Tab{group_id: 0, kind: :file} = active_tab(opened)
+      assert %Window{content: {:buffer, ^local}} = active_window(opened)
       assert Buffer.content(remote) == "remote local bytes"
       assert {:ok, "unpublished bytes"} = ProjectView.read_file(view, "shared.txt")
 
@@ -906,8 +853,8 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.content(local) == "dirty local bytes"
 
       returned = keys(opened, " av")
-      assert active_tab(returned).id == b
-      reopened = returned |> keys("\e") |> open_project_picker() |> keys("\r")
+      assert Conversations.focused_id(returned) == b
+      reopened = returned |> keys("\e\e") |> open_project_picker() |> keys("\r")
       assert reopened.workspace.buffers.active == local
     end
 
@@ -926,17 +873,13 @@ defmodule MingaEditor.FilesystemFindFileTest do
         })
 
       state = BufferRegistry.add_buffer(home, remote)
-      {runtime, workspace} = Runtime.route_buffer_switched(state.shell_runtime, state.workspace)
-      state = %{state | shell_runtime: runtime, workspace: workspace}
-      remote_tab = active_tab(state).id
 
       assert :ok = Buffer.insert_text(remote, "saved ")
       assert :ok = Buffer.save(remote)
       assert_receive {:minga_event, :buffer_saved, %Events.BufferEvent{buffer: ^remote}} = saved
       {state, _effects} = FileEventHandler.handle(state, saved)
 
-      assert %Tab{payload: %Tab.File{file_ref: %{kind: :buffer, buffer_pid: ^remote}}} =
-               TabBar.get(tab_bar(state), remote_tab)
+      assert %Window{content: {:buffer, ^remote}} = active_window(state)
 
       assert :ok = Buffer.insert_text(remote, "unsaved ")
       assert {:ok, opened} = BufferRegistry.open_file_by_path_result(state, path)
@@ -952,7 +895,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.dirty?(remote)
     end
 
-    test "a removed conversation refuses the return once and does not open A on that press",
+    test "a removed named conversation is unavailable without opening A",
          %{tmp_dir: dir} do
       _path = project_file!(dir, "return.txt", "file content")
       home = project_home(dir)
@@ -960,57 +903,31 @@ defmodule MingaEditor.FilesystemFindFileTest do
       {second, b, _draft_b} = add_conversation(first, "This destination will change")
       opened = second |> open_project_picker() |> keys("\r")
       on_exit(fn -> stop_added_buffers(opened, home) end)
-      %Tab{id: file, group_id: 0} = active_tab(opened)
-      tabs = tab_bar(opened)
-      {:ok, removed} = TabBar.remove(tabs, b)
-      refused = opened |> WorkspaceWorkflow.install_tab_bar(removed) |> keys(" av")
-      assert %Tab{id: ^file, payload: %Tab.File{conversation_return: nil}} = active_tab(refused)
-      assert NoticeWorkflow.message(refused) =~ "Conversation is no longer available"
-      assert TabBar.count(tab_bar(refused)) == TabBar.count(removed)
-      assert TabBar.get(tab_bar(refused), a) == TabBar.get(tabs, a)
+      %Window{id: source, content: {:buffer, buffer}} = active_window(opened)
+      refused = opened |> Conversations.close(b) |> AgentCommands.open_session(b)
+      refused = finish_conversation_restore(refused)
+
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(refused)
+      assert NoticeWorkflow.message(refused) == "That conversation is unavailable"
+      refute Windows.find_conversation(refused.workspace.windows, a)
       assert Buffer.content(draft_a) == "Leave A alone"
     end
 
-    test "a pending restart keeps B's receipt until continuity or terminal stop is known",
+    test "a managed restart while source has focus retains the exact return and draft",
          %{tmp_dir: dir} do
       _path = project_file!(dir, "return.txt", "file content")
       home = project_home(dir)
       {first, a, draft_a} = add_conversation(home, "Draft for A")
-      {conversation, b, draft} = add_conversation(first, "Draft through bind")
-      ready = open_project_picker(conversation)
       store = Path.join(dir, "records")
+      id = "restart-return"
 
       session =
-        SessionCase.start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          persist?: true,
-          session_store_dir: store,
-          hooks_enabled?: false
-        )
+        start_conversation_session(session_id: id, persist?: true, session_store_dir: store)
 
-      %{connection: connection} = Session.editor_snapshot(session)
-      assert is_reference(connection.conversation)
-      owner = active_tab(conversation).group_id
-      tabs = TabBar.set_workspace_session(tab_bar(ready), owner, session)
-      ui = UIState.project_connection(ready.workspace.agent_ui, connection)
-
-      opened =
-        ready
-        |> WorkspaceWorkflow.install_tab_bar(tabs)
-        |> TraditionalWorkflow.install_agent_ui(ui)
-        |> keys("\r")
-
-      on_exit(fn -> stop_added_buffers(opened, home) end)
-      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
-      back = keys(opened, " av")
-      assert %Tab{id: ^b} = active_tab(back)
-      assert Runtime.active_session(back.shell_runtime) == session
-      assert Buffer.content(draft) == "Draft through bind"
-
-      file = back |> keys("\e") |> open_project_picker() |> keys("\r")
-      %Tab{id: file_id, payload: %Tab.File{conversation_return: receipt}} = active_tab(file)
-      refute is_nil(receipt)
-      id = Session.session_id(session)
+      {conversation, ^id, draft} = add_conversation(first, "Draft through restart", session)
+      file = conversation |> open_project_picker() |> keys("\r")
+      on_exit(fn -> stop_added_buffers(file, home) end)
+      %Window{id: source, content: {:buffer, buffer}} = active_window(file)
 
       assert :ok =
                SessionStore.save(
@@ -1025,98 +942,50 @@ defmodule MingaEditor.FilesystemFindFileTest do
                  store
                )
 
+      manager = start_conversation_manager()
       assert :ok = GenServer.stop(session)
 
-      waiting = keys(file, " av")
-
-      assert %Tab{id: ^file_id, payload: %Tab.File{conversation_return: ^receipt}} =
-               active_tab(waiting)
-
-      assert NoticeWorkflow.message(waiting) ==
-               "Conversation temporarily unavailable. Try SPC a v again."
-
-      assert Runtime.active_session(waiting.shell_runtime) == nil
-      assert Buffer.content(draft) == "Draft through bind"
-
-      stopped =
-        waiting
-        |> BufferManagement.handle_agent_session_down(session, :normal)
-        |> keys(" av")
-
-      assert %Tab{id: ^file_id, payload: %Tab.File{conversation_return: nil}} =
-               active_tab(stopped)
-
-      assert NoticeWorkflow.message(stopped) =~ "Conversation is no longer available"
-      assert Runtime.active_session(stopped.shell_runtime) == nil
-
-      restarted =
-        SessionCase.start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          persist?: true,
-          session_store_dir: store,
-          hooks_enabled?: false
-        )
+      assert {:ok, ^id, restarted} =
+               SessionManager.start_session(manager,
+                 session_id: id,
+                 provider: Minga.Test.SessionMockProvider,
+                 persist?: true,
+                 session_store_dir: store,
+                 hooks_enabled?: false
+               )
 
       assert :ok = Session.load_session(restarted, id)
-      %{connection: restarted_connection} = Session.editor_snapshot(restarted)
-      assert restarted_connection.target.session_id == id
-      assert restarted_connection.conversation != connection.conversation
+      file = put_in(file.agent_connection.session_manager, manager)
 
-      resumed =
-        waiting
-        |> BufferManagement.handle_agent_session_restarted(id, session, restarted, :killed)
-        |> keys(" av")
+      event = %SessionManager.SessionRestartedEvent{
+        session_id: id,
+        old_pid: session,
+        new_pid: restarted,
+        reason: :killed
+      }
 
-      assert active_tab(resumed).id == b
-      assert Runtime.active_session(resumed.shell_runtime) == restarted
-      assert resumed.workspace.agent_ui.panel.prompt_buffer == draft
-      assert Buffer.content(draft) == "Draft through bind"
+      assert {:noreply, replaced} =
+               MingaEditor.handle_info({:minga_event, :agent_session_restarted, event}, file)
+
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(replaced)
+      returned = keys(replaced, " av")
+      assert Conversations.focused_id(returned) == id
+      assert Conversations.session(returned) == restarted
+      assert returned.workspace.agent_ui.panel.prompt_buffer == draft
+      assert Buffer.content(draft) == "Draft through restart"
       assert Session.messages(restarted) == []
-      assert TabBar.get(tab_bar(resumed), a) == TabBar.get(tab_bar(file), a)
+      assert {:ok, %{ui: %{panel: %{prompt_buffer: ^draft_a}}}} = Conversations.fetch(returned, a)
       assert Buffer.content(draft_a) == "Draft for A"
-
-      file = resumed |> keys("\e") |> open_project_picker() |> keys("\r")
-      assert active_tab(file).id == file_id
-
-      assert :ok = Session.load_session(restarted, id)
-      %{connection: replacement} = Session.editor_snapshot(restarted)
-      assert replacement.target.session_id == id
-      assert replacement.conversation != restarted_connection.conversation
-
-      {runtime, workspace, _persistence} =
-        Runtime.route_agent_event(
-          file.shell_runtime,
-          file.workspace,
-          restarted,
-          {:connection_changed, replacement}
-        )
-
-      refused = keys(%{file | shell_runtime: runtime, workspace: workspace}, " av")
-
-      assert %Tab{id: ^file_id, payload: %Tab.File{conversation_return: nil}} =
-               active_tab(refused)
-
-      assert NoticeWorkflow.message(refused) =~ "Conversation is no longer available"
     end
 
     test "a saved-draft hydration while the file is in front keeps the exact return",
          %{tmp_dir: dir} do
       _path = project_file!(dir, "return.txt", "file content")
       home = project_home(dir)
-      {conversation, b, empty_prompt} = add_conversation(home, "")
-      owner = active_tab(conversation).group_id
-      ready = open_project_picker(conversation)
       store = Path.join(dir, "records")
-
-      session =
-        SessionCase.start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          persist?: true,
-          session_store_dir: store,
-          hooks_enabled?: false
-        )
-
+      session = start_conversation_session(persist?: true, session_store_dir: store)
       id = Session.session_id(session)
+      {conversation, ^id, empty_prompt} = add_conversation(home, "", session)
       messages = Session.messages(session)
 
       draft = %DraftSnapshot{
@@ -1128,29 +997,29 @@ defmodule MingaEditor.FilesystemFindFileTest do
 
       assert {:ok, 1} = SessionStore.save_presentation(id, 0, draft, store)
       %{connection: connection} = Session.editor_snapshot(session)
-      tabs = TabBar.set_workspace_session(tab_bar(ready), owner, session)
-      ui = UIState.project_connection(ready.workspace.agent_ui, connection)
+      monitor = Process.monitor(empty_prompt)
 
-      file =
-        ready
-        |> WorkspaceWorkflow.install_tab_bar(tabs)
-        |> TraditionalWorkflow.install_agent_ui(ui)
-        |> keys("\r")
+      focused =
+        TraditionalWorkflow.install_agent_ui(
+          conversation,
+          UIState.project_connection(conversation.workspace.agent_ui, connection)
+        )
 
+      file = focused |> open_project_picker() |> keys("\r")
       on_exit(fn -> stop_added_buffers(file, home) end)
-      assert %Tab{kind: :file, group_id: 0} = active_tab(file)
+      %Window{id: source, content: {:buffer, buffer}} = active_window(file)
 
-      assert_receive {:composer_draft_result, ^session, ^id, {^owner, ref},
-                      {:ok, 1, ^draft} = result}
+      assert_receive {:composer_draft_result, ^session, ^id, {^id, _ref}, {:ok, 1, ^draft}} =
+                       result
 
-      hydrated = DraftWorkflow.handle_result(file, session, id, owner, ref, result)
-      refute Process.alive?(empty_prompt)
+      assert {:noreply, hydrated} = MingaEditor.handle_info(result, file)
+      assert_receive {:DOWN, ^monitor, :process, ^empty_prompt, :normal}
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(hydrated)
 
       back = keys(hydrated, " av")
-      assert active_tab(back).id == b
-      assert Runtime.active_session(back.shell_runtime) == session
+      assert Conversations.focused_id(back) == id
+      assert Conversations.session(back) == session
       prompt = back.workspace.agent_ui.panel.prompt_buffer
-      assert prompt != empty_prompt
       on_exit(fn -> if Process.alive?(prompt), do: GenServer.stop(prompt) end)
       assert Buffer.content(prompt) == "Hydrated draft"
       assert Buffer.cursor(prompt) == {0, 4}
@@ -1161,24 +1030,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
          %{tmp_dir: dir} do
       _path = project_file!(dir, "return.txt", "file content")
       home = project_home(dir)
-      {conversation, b, _draft} = add_conversation(home, "Remote draft")
-      owner = active_tab(conversation).group_id
-      tabs = tab_bar(conversation)
       record = "remote-return"
-
-      remote_workspace =
-        tabs
-        |> TabBar.get_workspace(owner)
-        |> Workspace.put_remote_session("home", record, :disconnected, 41)
-
-      opened =
-        conversation
-        |> WorkspaceWorkflow.install_tab_bar(TabBar.accept_workspace(tabs, remote_workspace))
-        |> open_project_picker()
-        |> keys("\r")
-
-      on_exit(fn -> stop_added_buffers(opened, home) end)
-      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
 
       fixture = MingaAgent.Test.ModelSelectionFixture
 
@@ -1197,27 +1049,87 @@ defmodule MingaEditor.FilesystemFindFileTest do
           ]
         )
 
+      {conversation, ^record, draft} = add_conversation(home, "Remote draft", session)
+      opened = conversation |> open_project_picker() |> keys("\r")
+      on_exit(fn -> stop_added_buffers(opened, home) end)
+      %Window{id: source, content: {:buffer, buffer}} = active_window(opened)
+
+      remote = RemoteSession.new("home", record, :disconnected, 41)
+
+      disconnected =
+        Conversations.update(opened, record, &Conversation.set_remote_session(&1, remote))
+
       assert :ok = Session.add_system_message(session, "Remote work available after reconnect")
       event = %{EventRecord.new(record, :message_changed, %{}) | id: 42}
 
-      tabs =
-        opened
-        |> tab_bar()
-        |> TabBar.set_workspace_session(owner, session)
-        |> TabBar.set_workspace_remote_connection_status(owner, :connected)
-        |> TabBar.set_workspace_pending_catchup_events(owner, [event])
+      receipt = %{
+        messages: Session.messages(session),
+        snapshot: Session.editor_snapshot(session),
+        events: [event],
+        latest_event_id: 42
+      }
 
-      back =
-        opened
-        |> WorkspaceWorkflow.install_tab_bar(tabs)
-        |> keys(" av")
-        |> Minga.Test.TranscriptSyncDriver.settle()
+      attached =
+        record
+        |> Conversation.new(UIState.new())
+        |> Conversation.attach(session)
+        |> Conversation.set_remote_session(RemoteSession.new("home", record, :connected, 41))
 
-      assert active_tab(back).id == b
-      assert Runtime.active_session(back.shell_runtime) == session
+      attachment = {attached, receipt}
+      registered = ConversationRestore.register(disconnected, attachment)
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(registered)
 
-      assert %{pending_catchup_events: [], remote_session: %{last_seen_event_id: 42}} =
-               TabBar.get_workspace(tab_bar(back), owner).payload
+      assert {:ok, %{pending_catchup_events: [^event], remote_session: %{last_seen_event_id: 41}}} =
+               Conversations.fetch(registered, record)
+
+      connected = %{
+        registered
+        | remote: Remote.put_server_status(registered.remote, "home", :connected)
+      }
+
+      back = keys(connected, " av")
+      assert Conversations.focused_id(back) == record
+
+      # Complete the actual refresh request at the transport boundary. The remote broker
+      # is not part of this fixture; the attached Session provides the replay payload.
+      key = {record, "home"}
+      scheduler = back.effect_scheduler
+
+      assert_receive {:effect_result, ^scheduler,
+                      %Outcome{
+                        request:
+                          %{effect: %ConversationRestore{key: ^key, last_seen: 41}} = request
+                      } = transport_result},
+                     1_000
+
+      assert {:ok, driver} = Attachment.start(self(), record, session)
+      assert :ok = Attachment.bind(driver, session, nil)
+
+      assert {:ok, remote} =
+               Remote.stage_attach(
+                 back.remote,
+                 {request.resource, request.id},
+                 {"home", record, session, driver}
+               )
+
+      result =
+        Outcome.completed(request, {Conversation.set_remote_driver(attached, driver), receipt})
+
+      assert :ok = EffectScheduler.claim(scheduler, transport_result)
+      {back, _outcome} = ConversationRestore.apply(%{back | remote: remote}, result)
+      assert :ok = EffectScheduler.finalize(scheduler, transport_result)
+      back = Minga.Test.TranscriptSyncDriver.settle(back)
+
+      assert Conversations.focused_id(back) == record
+      assert Conversations.session(back) == session
+      assert back.workspace.agent_ui.panel.prompt_buffer == draft
+      assert Buffer.content(draft) == "Remote draft"
+
+      assert {:ok, %{pending_catchup_events: [], remote_session: remote}} =
+               Conversations.fetch(back, record)
+
+      assert %RemoteSession{server_name: "home", session_id: ^record, last_seen_event_id: 42} =
+               remote
 
       messages = Minga.Test.TranscriptFixture.messages(back.workspace.agent_ui.panel.transcript)
       assert {:system, "Remote work available after reconnect", :info} in messages
@@ -1225,30 +1137,22 @@ defmodule MingaEditor.FilesystemFindFileTest do
   end
 
   describe "any file opened from a conversation" do
-    test "`:e` opens one of two same-name files in the ordinary editor; SPC a v returns to B, not A",
+    test "absolute opens and picker confirmations reach the exact file; SPC a v returns to B",
          %{tmp_dir: dir} do
       api = project_file!(dir, "apps/api/config/settings.txt", "identical")
       web = project_file!(dir, "apps/web/config/settings.txt", "identical")
       home = project_home(dir)
       {first, a, draft_a} = add_conversation(home, "Draft for A")
       {second, b, draft_b} = add_conversation(first, "Draft for B")
-      b_group = active_tab(second).group_id
 
       assert {:ok, opened} = BufferRegistry.open_file_by_path_result(second, web)
       buffer = opened.workspace.buffers.active
       on_exit(fn -> stop_added_buffers(opened, home) end)
 
-      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
-      assert opened.workspace.keymap_scope == :editor
       assert Buffer.file_path(buffer) == web
 
       assert %Window{content: {:buffer, ^buffer}} =
                SessionState.active_window_struct(opened.workspace)
-
-      refute Enum.any?(
-               TabBar.get_workspace(tab_bar(opened), b_group).files,
-               &(&1.relative_path =~ "settings")
-             )
 
       assert :ok = Buffer.insert_text(buffer, "web ")
       assert :ok = Buffer.save(buffer)
@@ -1256,12 +1160,18 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert File.read!(web) == "web identical"
 
       returned = keys(opened, " av")
-      assert %Tab{id: ^b, kind: :agent} = active_tab(returned)
+      assert Conversations.focused_id(returned) == b
       assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
       assert Buffer.content(draft_b) == "Draft for B"
       assert Buffer.content(draft_a) == "Draft for A"
-      assert TabBar.get(tab_bar(returned), a) == TabBar.get(tab_bar(second), a)
-      assert Runtime.active_session(returned.shell_runtime) == nil
+      assert {:ok, %{ui: %{panel: %{prompt_buffer: ^draft_a}}}} = Conversations.fetch(returned, a)
+
+      picked = returned |> keys("\e\e") |> ready_for_file(api, dir) |> keys("\r")
+      assert %Window{content: {:buffer, other}} = active_window(picked)
+      on_exit(fn -> stop_added_buffers(picked, opened) end)
+      assert Buffer.file_path(other) == api
+      assert Buffer.content(other) == "identical"
+      assert picked |> keys(" av") |> Conversations.focused_id() == b
     end
 
     test "a path open focuses the dirty file's existing split and keeps its sibling",
@@ -1273,23 +1183,19 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert :ok = Buffer.insert_text(dirty, "unsaved ")
 
       manual = dir |> project_home() |> manual_split(sibling, dirty)
-      split_id = active_tab(manual).id
       {second, b, draft_b} = add_conversation(manual, "Keep the work")
 
       assert {:ok, opened, ^dirty, _status} = BufferRegistry.open_or_activate_path(second, web)
 
-      assert %Tab{id: ^split_id, kind: :file, group_id: 0} = active_tab(opened)
-      assert opened.workspace.buffers.active == dirty
-      assert opened.workspace.windows.tree == manual.workspace.windows.tree
-      assert %{active: 2, map: windows} = opened.workspace.windows
-      assert %Window{content: {:buffer, ^sibling}} = Map.fetch!(windows, 1)
-      assert %Window{content: {:buffer, ^dirty}} = Map.fetch!(windows, 2)
+      assert %Window{id: 2, content: {:buffer, ^dirty}} = active_window(opened)
+      assert %Window{content: {:buffer, ^sibling}} = opened.workspace.windows.map[1]
+      assert Windows.find_conversation(opened.workspace.windows, b)
       assert Buffer.content(dirty) == "unsaved web on disk"
       assert Buffer.dirty?(dirty)
-      assert TabBar.count(tab_bar(opened)) == TabBar.count(tab_bar(second))
+      assert File.read!(web) == "web on disk"
 
       returned = keys(opened, " av")
-      assert %Tab{id: ^b} = active_tab(returned)
+      assert Conversations.focused_id(returned) == b
       assert Buffer.content(draft_b) == "Keep the work"
     end
 
@@ -1311,9 +1217,8 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert local != remote
       assert Buffer.storage(local) == :local
       assert Buffer.content(local) == "local bytes"
-      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
-      assert opened.workspace.buffers.active == local
-      assert %Tab{id: ^b} = opened |> keys(" av") |> active_tab()
+      assert %Window{content: {:buffer, ^local}} = active_window(opened)
+      assert opened |> keys(" av") |> Conversations.focused_id() == b
     end
 
     test "confirming a file in the buffer picker from a conversation opens it in the ordinary editor",
@@ -1329,11 +1234,10 @@ defmodule MingaEditor.FilesystemFindFileTest do
           conversation
         )
 
-      assert %Tab{kind: :file, group_id: 0} = active_tab(opened)
-      assert opened.workspace.buffers.active == file
+      assert %Window{content: {:buffer, ^file}} = active_window(opened)
 
       returned = keys(opened, " av")
-      assert %Tab{id: ^b} = active_tab(returned)
+      assert Conversations.focused_id(returned) == b
       assert Buffer.content(draft) == "Picker draft"
     end
 
@@ -1342,38 +1246,24 @@ defmodule MingaEditor.FilesystemFindFileTest do
       path = project_file!(dir, "stopped.txt", "stopped")
       home = project_home(dir)
       {first, a, draft_a} = add_conversation(home, "Draft for A")
-      {conversation, b, _draft_b} = add_conversation(first, "Draft for B")
-      owner = active_tab(conversation).group_id
+      session = start_conversation_session()
+      {conversation, b, draft_b} = add_conversation(first, "Draft for B", session)
 
-      session =
-        SessionCase.start_test_session(
-          provider: Minga.Test.SessionMockProvider,
-          hooks_enabled?: false
-        )
-
-      %{connection: connection} = Session.editor_snapshot(session)
-      tabs = TabBar.set_workspace_session(tab_bar(conversation), owner, session)
-      ui = UIState.project_connection(conversation.workspace.agent_ui, connection)
-
-      bound =
-        conversation
-        |> WorkspaceWorkflow.install_tab_bar(tabs)
-        |> TraditionalWorkflow.install_agent_ui(ui)
-
-      monitor = Process.monitor(session)
-      GenServer.stop(session)
-      assert_receive {:DOWN, ^monitor, :process, ^session, _reason}
-
-      assert {:ok, opened} = BufferRegistry.open_file_by_path_result(bound, path)
+      assert {:ok, opened} = BufferRegistry.open_file_by_path_result(conversation, path)
       on_exit(fn -> stop_added_buffers(opened, home) end)
+      %Window{id: source, content: {:buffer, buffer}} = active_window(opened)
 
-      assert %Tab{id: file, group_id: 0, payload: %Tab.File{conversation_return: {^b, _, _}}} =
-               active_tab(opened)
+      assert :ok = GenServer.stop(session)
+      event = %SessionManager.SessionStoppedEvent{session_id: b, pid: session, reason: :normal}
 
-      pressed = keys(opened, " av")
-      assert active_tab(pressed).id == file
-      assert NoticeWorkflow.message(pressed) =~ "temporarily unavailable"
-      refute active_tab(pressed).id == a
+      assert {:noreply, stopped} =
+               MingaEditor.handle_info({:minga_event, :agent_session_stopped, event}, opened)
+
+      refused = stopped |> keys(" av") |> finish_conversation_restore()
+      assert %Window{id: ^source, content: {:buffer, ^buffer}} = active_window(refused)
+      assert NoticeWorkflow.message(refused) == "That conversation is unavailable"
+      refute Windows.find_conversation(refused.workspace.windows, a)
+      assert Buffer.content(draft_b) == "Draft for B"
       assert Buffer.content(draft_a) == "Draft for A"
     end
 
@@ -1391,7 +1281,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
                BufferRegistry.open_or_activate_path(preview, path)
 
       on_exit(fn -> if Process.alive?(buffer), do: GenServer.stop(buffer) end)
-      assert %Tab{id: ^b, kind: :agent} = active_tab(previewed)
+      assert Conversations.focused_id(previewed) == b
     end
   end
 
@@ -1408,9 +1298,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
     file_tree = FileTreeState.set_project_root(initial.workspace.file_tree, root.path)
     initial = %{initial | workspace: SessionState.set_file_tree(initial.workspace, file_tree)}
 
-    initial
-    |> WorkspaceWorkflow.install_tab_bar(TabBar.new_empty())
-    |> EditorState.enter_empty_state()
+    EditorState.enter_empty_state(initial)
   end
 
   defp project_file!(dir, relative, contents) do
@@ -1420,48 +1308,90 @@ defmodule MingaEditor.FilesystemFindFileTest do
     Buffer.file_identity(path)
   end
 
-  defp add_conversation(state, text) do
-    {tabs, workspace} = TabBar.add_workspace(tab_bar(state), "Agent")
+  defp add_conversation(state, text, session \\ nil) do
+    session = session || start_conversation_session()
+    id = Session.session_id(session)
+    prompt = start_supervised!({BufferProcess, content: ""}, id: {:draft, id})
+    ui = UIState.new() |> UIState.attach_prompt_buffer(prompt)
 
-    {tabs, tab} =
-      TabWorkflow.insert_agent(
-        tabs,
-        "Agent",
-        state.frontend.terminal_viewport,
-        state.workspace.file_tree.project_root
-      )
+    entry =
+      id
+      |> Conversation.new(ui, state.workspace.file_tree.project_root)
+      |> Conversation.attach(session)
 
-    tabs = TabBar.move_tab_to_workspace(tabs, tab.id, workspace.id)
-    active = state |> WorkspaceWorkflow.install_tab_bar(tabs) |> TabWorkflow.switch(tab.id)
-    prompt = active.workspace.agent_ui.panel.prompt_buffer
-    assert is_pid(prompt)
-    on_exit(fn -> if Process.alive?(prompt), do: GenServer.stop(prompt) end)
-    assert :ok = Buffer.insert_text(prompt, text)
-    {active, tab.id, prompt}
+    active =
+      state
+      |> Conversations.open(entry)
+      |> Conversations.open_in_split(id)
+      |> ScopedInputHelpers.focus_prompt(text)
+      |> AgentCommands.scope_unfocus_input()
+
+    assert Conversations.focused_id(active) == id
+    {active, id, prompt}
+  end
+
+  defp start_conversation_session(opts \\ []) do
+    SessionCase.start_test_session(
+      Keyword.merge([provider: Minga.Test.SessionMockProvider, hooks_enabled?: false], opts)
+    )
+  end
+
+  defp start_conversation_manager do
+    supervisor = start_supervised!({DynamicSupervisor, strategy: :one_for_one})
+    name = :"find_file_session_manager_#{System.unique_integer([:positive])}"
+    start_supervised!({SessionManager, name: name, session_supervisor: supervisor})
+  end
+
+  defp finish_conversation_restore(state) do
+    scheduler = state.effect_scheduler
+
+    assert_receive {:effect_result, ^scheduler,
+                    %Outcome{request: %{effect: %ConversationRestore{}}}} = result,
+                   1_000
+
+    assert {:noreply, restored} = MingaEditor.handle_info(result, state)
+    restored
   end
 
   defp manual_split(state, sibling, dirty) do
     viewport = state.frontend.terminal_viewport
     {:ok, tree} = WindowTree.split(WindowTree.new(1), 1, :vertical, 2)
 
-    windows = %Windows{
-      tree: tree,
-      map: %{
+    windows =
+      Windows.new(tree, 1, 3, %{
         1 => Window.new(1, sibling, viewport.rows, viewport.cols),
-        2 => Window.new(2, dirty, viewport.rows, viewport.cols)
-      },
-      active: 1,
-      next_id: 3
-    }
+        2 => Window.new(2, dirty, viewport.rows, viewport.cols, Buffer.cursor(dirty))
+      })
 
     workspace =
       state.workspace
       |> SessionState.set_windows(windows)
       |> SessionState.activate_buffer(%Buffers{active: sibling, list: [sibling, dirty]})
-      |> SessionState.set_keymap_scope(:file_tree)
 
-    {tabs, _tab} = TabBar.add(tab_bar(state), :file, "settings.txt")
-    WorkspaceWorkflow.install_tab_bar(%{state | workspace: workspace}, tabs)
+    %{state | workspace: workspace}
+  end
+
+  defp confirm_during_final_project_check(ready, target, path, change) do
+    gate = :atomics.new(1, [])
+
+    {proxy, snapshot_ref} =
+      proxy_project_snapshot(self(), fn ->
+        if :atomics.get(gate, 1) == 1, do: {:ok, target}, else: :not_found
+      end)
+
+    # Pass the earlier picker checks, then change the target while final admission waits.
+    buffer_ref = pause_buffer_call(target, {:validate_local_file_navigation, path})
+    state = %{ready | interaction: %{ready.interaction | project_server: proxy}}
+    task = Task.async(fn -> keys(state, "\r") end)
+    assert_receive {:before_focus_commit, ^buffer_ref}, 1_000
+    :atomics.put(gate, 1, 1)
+    send(target, {:resume_focus, buffer_ref})
+    assert_receive {:staged_file, ^snapshot_ref, ^target}, 1_000
+
+    change.()
+    :atomics.put(gate, 1, 0)
+    send(proxy, {:resume_focus, snapshot_ref})
+    Task.await(task)
   end
 
   defp open_project_picker(state), do: state |> keys(" pf") |> finish_project_fetch()
@@ -1621,8 +1551,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
   defp keys(state, sequence),
     do: sequence |> String.to_charlist() |> Enum.reduce(state, &Router.dispatch(&2, &1, 0))
 
-  defp tab_bar(state), do: Runtime.traditional_tab_bar(state.shell_runtime)
-  defp active_tab(state), do: Runtime.active_tab(state.shell_runtime)
+  defp active_window(state), do: Windows.active_struct(state.workspace.windows)
 
   @spec project_picker_state(FindFileSession.t()) :: MingaEditor.State.t()
   defp project_picker_state(session) do

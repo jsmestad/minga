@@ -16,8 +16,7 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
   alias MingaAgent.Session
   alias MingaAgent.Test.ModelSelectionFixture
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Conversations
 
   @uncounted_rule "A rule nobody has counted"
   @capabilities %Capabilities{frontend_type: :native_gui, semantic_ui: true}
@@ -96,6 +95,7 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     # model is picked the way the model picker picks it.
     assert :ok = Session.set_model(session, "apple:system")
     await_model(ctx)
+    Minga.Test.AgentWorkflowDriver.focus_prompt(ctx)
 
     %{editor_ctx: ctx, session: session, root: root}
   end
@@ -242,7 +242,7 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
     state = editor_state(ctx)
 
     if token = state.workspace.agent_ui.draft_save.timer do
-      owner = TabBar.active_workspace_id(Runtime.state(state.shell_runtime).tab_bar)
+      owner = Conversations.focused_id(state)
       send(ctx.editor, {:composer_draft_due, owner, token})
     end
 
@@ -285,7 +285,7 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
       wait_until(
         ctx,
         fn state ->
-          session = Runtime.active_session(state.shell_runtime)
+          session = MingaEditor.State.Conversations.session(state)
 
           # The composer sends through its saved draft, so wait for that draft to load too.
           is_pid(session) and
@@ -302,7 +302,7 @@ defmodule MingaEditor.Journeys.SendDuringAdmissionTest do
         message: "expected SPC a v to attach a session with its draft loaded"
       )
 
-    Runtime.active_session(state.shell_runtime)
+    MingaEditor.State.Conversations.session(state)
   end
 
   defp await_model(ctx) do

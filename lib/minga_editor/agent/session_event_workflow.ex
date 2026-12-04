@@ -14,12 +14,9 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
-  alias MingaEditor.WorkspaceWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaAgent.Question
   alias MingaAgent.Question.Target, as: QuestionTarget
   alias MingaAgent.Session
@@ -118,7 +115,7 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
 
     state
     |> AgentLifecycle.restyle_transcript()
-    |> ConnectionSetup.retire_prompt(connection)
+    |> ConnectionSetup.retire_prompt()
     |> AgentRetainedOutputSource.dismiss_if_stale()
     |> AgentDraftAttachmentSource.dismiss_if_stale()
     |> QueueWorkflow.refresh(session_pid)
@@ -134,28 +131,21 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
           :unavailable | {:failed, MingaEditor.Agent.StartFailure.t()}
         ) ::
           EditorState.t()
-  def session_unreachable(
-        %EditorState{shell_runtime: %Runtime{state: %TraditionalState{tab_bar: %TabBar{} = tabs}}} =
-          state,
-        session,
-        lifecycle
-      )
-      when is_pid(session) do
-    case {Runtime.active_session(state.shell_runtime),
-          TabBar.find_workspace_by_session(tabs, session)} do
-      {^session, _owner} ->
+  def session_unreachable(%EditorState{} = state, session, lifecycle) when is_pid(session) do
+    id = Conversations.id_for_session(state, session)
+
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{ui: ui}} when state.last_conversation == id ->
         state
         |> TraditionalWorkflow.install_agent_cache_reset()
-        |> TraditionalWorkflow.install_agent_ui(
-          UIState.restore_chat(state.workspace.agent_ui, lifecycle)
-        )
+        |> TraditionalWorkflow.install_agent_ui(UIState.restore_chat(ui, lifecycle))
+        |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
         |> MingaEditor.Agent.SubagentPeekWorkflow.resume_in_workspace()
 
-      {_active, %Workspace{id: id, payload: %WorkspaceAgent{agent_ui: %UIState{} = ui}}} ->
-        tabs = TabBar.set_workspace_agent_ui(tabs, id, UIState.restore_chat(ui, lifecycle))
-        WorkspaceWorkflow.install_tab_bar(state, tabs)
+      {:ok, %Conversation{ui: ui}} ->
+        Conversations.put_ui(state, id, UIState.restore_chat(ui, lifecycle))
 
-      _no_owner ->
+      :error ->
         state
     end
   end
@@ -220,7 +210,7 @@ defmodule MingaEditor.Agent.SessionEventWorkflow do
   @spec restore_queued_prompts_after_error(EditorState.t(), :regular | :arrival) ::
           EditorState.t()
   defp restore_queued_prompts_after_error(state, mode) do
-    case Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       session when is_pid(session) ->
         case DraftWorkflow.recall(state, session) do
           {:saved, updated} ->

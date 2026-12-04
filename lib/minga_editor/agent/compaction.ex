@@ -1,6 +1,4 @@
 defmodule MingaEditor.Agent.Compaction do
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-
   @moduledoc """
   Typed agent-session compaction owned by the agent presentation domain.
 
@@ -10,9 +8,8 @@ defmodule MingaEditor.Agent.Compaction do
   scheduler runs `run/1` under its generation-owned `Task.Supervisor`; no raw
   task or compact-result mailbox protocol is involved.
 
-  Outcomes are correlated against the workspace that owns the session before
-  state changes. Background results update that workspace without touching the
-  active UI; removed sessions are reclassified stale. Cancellation clears only
+  Outcomes are correlated against the conversation attached to the session.
+  Background results update only its retained UI; removed sessions are stale. Cancellation clears
   the matching session's transient progress, and worker/admission
   failures clear progress and surface the existing terminal error toast.
   Successful application adds the system transcript message, synchronizes the
@@ -28,8 +25,7 @@ defmodule MingaEditor.Agent.Compaction do
   alias MingaEditor.Effect.Request
   alias MingaEditor.EffectScheduler
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaAgent.Session
 
   @enforce_keys [:session]
@@ -74,10 +70,15 @@ defmodule MingaEditor.Agent.Compaction do
         %EditorState{} = state,
         %Outcome{request: %{effect: %__MODULE__{} = effect}} = outcome
       ) do
-    if MingaEditor.Shell.Runtime.active_session(state.shell_runtime) == effect.session do
-      apply_active(state, outcome)
-    else
-      apply_background(state, outcome, effect.session)
+    case Conversations.id_for_session(state, effect.session) do
+      nil ->
+        {state, Outcome.stale(outcome, :agent_session_changed)}
+
+      id when id == state.last_conversation ->
+        apply_active(state, outcome)
+
+      id ->
+        {apply_background_outcome(state, id, effect.session, outcome), outcome}
     end
   end
 
@@ -133,19 +134,7 @@ defmodule MingaEditor.Agent.Compaction do
 
   defp apply_active(state, %Outcome{} = outcome), do: {state, outcome}
 
-  @spec apply_background(EditorState.t(), Outcome.t(), pid()) ::
-          {EditorState.t(), Outcome.t()}
-  defp apply_background(state, outcome, session) do
-    case background_workspace(state, session) do
-      %Workspace{id: workspace_id} ->
-        {apply_background_outcome(state, workspace_id, session, outcome), outcome}
-
-      nil ->
-        {state, Outcome.stale(outcome, :agent_session_changed)}
-    end
-  end
-
-  @spec apply_background_outcome(EditorState.t(), non_neg_integer(), pid(), Outcome.t()) ::
+  @spec apply_background_outcome(EditorState.t(), Conversation.id(), pid(), Outcome.t()) ::
           EditorState.t()
   defp apply_background_outcome(
          state,
@@ -194,40 +183,10 @@ defmodule MingaEditor.Agent.Compaction do
         fun.(state.workspace.agent_ui)
       )
 
-  @spec update_background_ui(EditorState.t(), non_neg_integer(), (UIState.t() -> UIState.t())) ::
+  @spec update_background_ui(EditorState.t(), Conversation.id(), (UIState.t() -> UIState.t())) ::
           EditorState.t()
-  defp update_background_ui(state, workspace_id, fun) do
-    tab_bar = state.shell_runtime.state.tab_bar
-
-    workspace = TabBar.get_workspace(tab_bar, workspace_id)
-    workspace = Workspace.set_agent_ui(workspace, fun.(background_agent_ui(workspace)))
-    tab_bar = TabBar.accept_workspace(tab_bar, workspace)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tab_bar
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  @spec background_agent_ui(Workspace.t() | nil) :: UIState.t()
-  defp background_agent_ui(%Workspace{payload: %WorkspaceAgent{agent_ui: %UIState{} = agent_ui}}),
-    do: agent_ui
-
-  defp background_agent_ui(_workspace), do: UIState.new()
-
-  @spec background_workspace(EditorState.t(), pid()) :: Workspace.t() | nil
-  defp background_workspace(state, session) do
-    case state.shell_runtime.state.tab_bar do
-      %TabBar{} = tab_bar -> TabBar.find_workspace_by_session(tab_bar, session)
-      nil -> nil
-    end
+  defp update_background_ui(state, id, fun) do
+    Conversations.update(state, id, &Conversation.set_ui(&1, fun.(&1.ui)))
   end
 
   @spec clear_ui_progress(UIState.t()) :: UIState.t()

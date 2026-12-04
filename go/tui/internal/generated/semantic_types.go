@@ -936,6 +936,10 @@ type GuiAgentChatContinueTarget struct {
 	RequestID string
 }
 
+type GuiAgentChatConversationTitle struct {
+	Title string
+}
+
 type GuiPickerPreviewHeader struct {
 	Visible uint8
 	Kind    uint8

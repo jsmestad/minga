@@ -14,8 +14,6 @@ defmodule MingaEditor.Commands.InlineAsk do
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.InlineAsk
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
 
   @type state :: EditorState.t()
 
@@ -75,7 +73,7 @@ defmodule MingaEditor.Commands.InlineAsk do
     |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish("Inline ask: type a question")
   end
 
-  @doc "Promotes an answered inline ask into a normal agent workspace."
+  @doc "Promotes an answered inline ask into an ordinary conversation split."
   @spec promote(state(), InlineAsk.t(), keyword()) :: state()
   def promote(state, ask, opts \\ [])
 
@@ -96,52 +94,23 @@ defmodule MingaEditor.Commands.InlineAsk do
     history = [{:user, ask.prompt}, {:assistant, InlineAsk.response(ask)}]
 
     state = dismiss_without_stop(state, ask.buffer_pid)
-    state = create_agent_tab(state)
     state = session_starter.(state, {:seed, history})
-    state = add_file_to_active_workspace(state, ask.file_ref)
 
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
       state,
-      "Promoted inline ask to workspace"
+      "Promoted inline ask to conversation"
     )
   end
 
-  # The session starts without blocking the Editor; the answered history is
-  # seeded once the session is bound to the new workspace.
+  # Seed the answered history once the new conversation's session is bound.
   @spec start_promoted_agent_session(state(), MingaEditor.Agent.SessionStart.follow_up()) ::
           state()
   defp start_promoted_agent_session(state, follow_up) do
-    AgentSession.start_agent_session(state,
+    AgentSession.start_conversation(state,
       session_start_hook_enabled?: false,
       follow_up: follow_up
     )
   end
-
-  @spec create_agent_tab(state()) :: state()
-  defp create_agent_tab(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state) do
-    {tb, tab} =
-      MingaEditor.TabWorkflow.insert_agent(
-        tb,
-        "Inline Ask",
-        state.frontend.terminal_viewport,
-        state.workspace.file_tree.project_root
-      )
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        tb
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-    |> MingaEditor.TabWorkflow.switch(tab.id)
-  end
-
-  defp create_agent_tab(state), do: state
 
   @doc """
   Shows a promoted Inline Ask's history once the session that started for it has seeded it.
@@ -150,7 +119,7 @@ defmodule MingaEditor.Commands.InlineAsk do
   """
   @spec show_seeded_session(state(), pid()) :: state()
   def show_seeded_session(state, session) when is_pid(session) do
-    if MingaEditor.Shell.Runtime.active_session(state.shell_runtime) == session,
+    if MingaEditor.State.Conversations.session(state) == session,
       do: AgentLifecycle.sync_transcript(state, :messages_changed),
       else: state
   end
@@ -159,32 +128,6 @@ defmodule MingaEditor.Commands.InlineAsk do
   @spec seed_failure_message(term()) :: String.t()
   def seed_failure_message(reason),
     do: "Inline Ask history could not be added to the agent session: #{inspect(reason)}"
-
-  @spec add_file_to_active_workspace(state(), FileRef.t()) :: state()
-  defp add_file_to_active_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tb}}} = state,
-         %FileRef{} = file_ref
-       ) do
-    case TabBar.active_workspace(tb) do
-      %Workspace{} = workspace ->
-        workspace = Workspace.add_file(workspace, file_ref)
-
-        install_tab_bar(
-          state,
-          MingaEditor.State.TabBar.accept_workspace(tb, workspace)
-        )
-
-      nil ->
-        state
-    end
-  end
-
-  defp add_file_to_active_workspace(state, _file_ref), do: state
-
-  @spec install_tab_bar(state(), TabBar.t()) :: state()
-  defp install_tab_bar(state, tab_bar) do
-    MingaEditor.WorkspaceWorkflow.install_tab_bar(state, tab_bar)
-  end
 
   @spec dismiss_without_stop(state(), pid()) :: state()
   defp dismiss_without_stop(state, buffer_pid) when is_pid(buffer_pid) do

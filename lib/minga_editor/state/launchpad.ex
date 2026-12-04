@@ -113,14 +113,14 @@ defmodule MingaEditor.State.Launchpad do
   @spec project_id(pos_integer()) :: String.t()
   def project_id(i) when is_integer(i) and i > 0, do: "project-#{i}"
 
-  @doc "The item id for a Minga task, by its workspace id."
-  @spec task_id(non_neg_integer()) :: String.t()
-  def task_id(workspace_id) when is_integer(workspace_id), do: "task-#{workspace_id}"
+  @doc "The item id for a Minga task, by its exact conversation id."
+  @spec task_id(String.t()) :: String.t()
+  def task_id(id) when is_binary(id), do: "task-" <> id
 
   @type activation ::
           {:edit, String.t()}
           | {:open_project, String.t()}
-          | {:workspace, integer()}
+          | {:conversation, String.t()}
           | {:command, atom()}
 
   @doc "Resolves the number key's recent file or recent project on this home."
@@ -139,12 +139,8 @@ defmodule MingaEditor.State.Launchpad do
   def activation(%__MODULE__{} = home, "project-" <> idx),
     do: resolve_row(home, :project, idx)
 
-  def activation(%__MODULE__{}, "task-" <> id) do
-    case Integer.parse(id) do
-      {workspace_id, ""} -> {:workspace, workspace_id}
-      _other -> nil
-    end
-  end
+  def activation(%__MODULE__{}, "task-" <> id) when byte_size(id) > 0,
+    do: {:conversation, id}
 
   def activation(%__MODULE__{} = home, "action-" <> _ = id) do
     Enum.find_value(actions(home), fn {command, _label} ->
@@ -220,27 +216,14 @@ defmodule MingaEditor.State.Launchpad do
 
   def accept_git(%__MODULE__{} = home, _event), do: home
 
-  @typedoc "A task the home lists: the Agent workspace that shows it, and the task as `MingaEditor.Agent.Tasks` knows it."
-  @type task :: {workspace_id :: pos_integer(), MingaEditor.Agent.Tasks.Entry.t()}
+  @type task :: {String.t(), MingaEditor.Agent.Tasks.Entry.t()}
 
-  @doc """
-  Minga's tasks the home lists, from the shared task model (`MingaEditor.Agent.Tasks.tree/1`) in its order: each top-level task whose session an Agent workspace shows.
-
-  On a project's home, only that project's tasks (and tasks of workspaces tied to no project); outside a project, every task. A task no workspace shows cannot be opened from the home, so it is left out.
-  """
-  @spec tasks(MingaEditor.Agent.Tasks.t(), MingaEditor.State.TabBar.t() | nil, t()) :: [task()]
-  def tasks(_tasks, nil, _home), do: []
-
-  def tasks(
-        %MingaEditor.Agent.Tasks{} = tasks,
-        %MingaEditor.State.TabBar{} = tab_bar,
-        %__MODULE__{root: root}
-      ) do
-    for %{item: %MingaEditor.Agent.Tasks.Entry{pid: pid} = entry, depth: 0} <-
+  @doc "Lists the project's tracked tasks whose exact conversation can open from Home."
+  @spec tasks(MingaEditor.Agent.Tasks.t(), MingaEditor.State.Conversations.t(), t()) :: [task()]
+  def tasks(%MingaEditor.Agent.Tasks{} = tasks, conversations, %__MODULE__{root: root}) do
+    for %{item: %MingaEditor.Agent.Tasks.Entry{pid: pid, task_id: id} = entry, depth: 0} <-
           MingaEditor.Agent.Tasks.tree(tasks),
-        %{id: id, project_root: task_root} <- [
-          MingaEditor.State.TabBar.find_workspace_by_session(tab_bar, pid)
-        ],
+        %{session: ^pid, project_root: task_root} <- [Map.get(conversations, id)],
         in_project?(task_root, root),
         do: {id, entry}
   end
@@ -251,11 +234,11 @@ defmodule MingaEditor.State.Launchpad do
   defp in_project?(task_root, root), do: Path.expand(task_root) == Path.expand(root)
 
   @doc "The item ids of the tasks the home lists, for the focus functions."
-  @spec task_ids(MingaEditor.Agent.Tasks.t(), MingaEditor.State.TabBar.t() | nil, t()) :: [
+  @spec task_ids(MingaEditor.Agent.Tasks.t(), MingaEditor.State.Conversations.t(), t()) :: [
           String.t()
         ]
-  def task_ids(tasks, tab_bar, home),
-    do: tasks |> tasks(tab_bar, home) |> Enum.map(fn {id, _entry} -> task_id(id) end)
+  def task_ids(tasks, conversations, home),
+    do: tasks |> tasks(conversations, home) |> Enum.map(fn {id, _entry} -> task_id(id) end)
 
   @doc "Moves focus by one step or to an edge, over the rows and the current tasks."
   @spec move_focus(t(), :next | :prev | :first | :last, [String.t()]) :: t()

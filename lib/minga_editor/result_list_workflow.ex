@@ -443,7 +443,7 @@ defmodule MingaEditor.ResultListWorkflow do
         # A preview can show a real buffer on the home without creating a file tab.
         case Runtime.traditional_tab_bar(state.shell_runtime) do
           %TabBar{active_id: nil} -> false
-          _ -> Runtime.active_tab_kind(state.shell_runtime) != :agent
+          _ -> true
         end
 
       _not_a_file ->

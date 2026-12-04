@@ -7,45 +7,58 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   alias MingaAgent.OAuth.Flow
   alias MingaAgent.Credentials.Secret
   alias MingaAgent.Session
-  alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaAgent.Session.ConnectionTarget
   alias MingaEditor.Agent.{ConnectionAction, ConnectionInput, ConnectionPrompt, UIState}
   alias MingaEditor.Effect.{Outcome, Policy, Request}
   alias MingaEditor.EffectScheduler
   alias MingaEditor.PromptUI
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.{NoticeWorkflow, Workflow}
-  alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.{Prompt, TabBar, Workspace}
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.{Conversation, Conversations}
+  alias MingaEditor.State.Prompt
   @typep setup_method :: {:api_key, String.t()} | :oauth_browser | :oauth_manual
   @typep intent ::
            {:begin, setup_method(), pid(), pid()}
            | {:submit, ConnectionPrompt.t(), pid(), ConnectionInput.receipt()}
            | {:authorization_url, :open | :copy, ConnectionPrompt.t()}
   @type t :: %__MODULE__{
-          workspace_id: non_neg_integer(),
           target: ConnectionTarget.t(),
           intent: intent()
         }
-  @enforce_keys [:workspace_id, :target, :intent]
-  defstruct [:workspace_id, :target, :intent]
+  @enforce_keys [:target, :intent]
+  defstruct [:target, :intent]
 
-  @doc "Begins local credential setup for the workspace that offered the action."
-  @spec start(EditorState.t(), non_neg_integer(), ConnectionTarget.t(), setup_method()) ::
-          EditorState.t()
-  def start(
-        state,
-        workspace_id,
-        %ConnectionTarget{session: session} = target,
-        {:api_key, provider} = kind
-      )
-      when node(session) == node() do
+  @doc "Begins local credential setup for the exact conversation that offered the action."
+  @spec start(EditorState.t(), ConnectionTarget.t(), setup_method()) :: EditorState.t()
+  def start(state, %ConnectionTarget{} = target, method) do
+    cond do
+      not ConnectionAction.offered?(state, target) ->
+        NoticeWorkflow.publish(
+          state,
+          "The conversation or model changed. Reopen the connection menu."
+        )
+
+      not local_attachment?(state, target) ->
+        NoticeWorkflow.publish(
+          state,
+          "Set up credentials on the host running this agent session."
+        )
+
+      true ->
+        start_offered(state, target, method)
+    end
+  end
+
+  @spec start_offered(EditorState.t(), ConnectionTarget.t(), setup_method()) :: EditorState.t()
+  defp start_offered(
+         state,
+         %ConnectionTarget{session: session} = target,
+         {:api_key, provider} = kind
+       ) do
     if Credentials.env_var_for(provider) do
       subscriber = state.agent_connection.agent_ingest || self()
 
       effect = %__MODULE__{
-        workspace_id: workspace_id,
         target: target,
         intent: {:begin, kind, self(), subscriber}
       }
@@ -56,12 +69,11 @@ defmodule MingaEditor.Agent.ConnectionSetup do
     end
   end
 
-  def start(state, workspace_id, %ConnectionTarget{session: session} = target, method)
-      when node(session) == node() and method in [:oauth_browser, :oauth_manual] do
+  defp start_offered(state, %ConnectionTarget{session: session} = target, method)
+       when method in [:oauth_browser, :oauth_manual] do
     subscriber = state.agent_connection.agent_ingest || self()
 
     effect = %__MODULE__{
-      workspace_id: workspace_id,
       target: target,
       intent: {:begin, method, self(), subscriber}
     }
@@ -69,11 +81,7 @@ defmodule MingaEditor.Agent.ConnectionSetup do
     admit(state, Request.new(effect, {:agent_connection, session}, Policy.fifo(0)))
   end
 
-  def start(state, _workspace_id, %ConnectionTarget{}, {:api_key, _provider}) do
-    NoticeWorkflow.publish(state, "Add API keys on the host running this agent session.")
-  end
-
-  @doc "Captures the original workspace for an explicit credential setup command."
+  @doc "Begins local credential setup for the focused conversation."
   @spec start_current(EditorState.t(), String.t() | setup_method()) ::
           EditorState.t()
   def start_current(state, provider) when is_binary(provider),
@@ -81,8 +89,8 @@ defmodule MingaEditor.Agent.ConnectionSetup do
 
   def start_current(state, method) do
     case ConnectionAction.origin(state) do
-      {:ok, workspace_id, %{target: target}} ->
-        start(state, workspace_id, target, method)
+      {:ok, _id, %{target: target}} ->
+        start(state, target, method)
 
       {:error, _reason} ->
         NoticeWorkflow.publish(state, "Open an agent session before configuring a connection.")
@@ -95,7 +103,6 @@ defmodule MingaEditor.Agent.ConnectionSetup do
       when is_binary(url) do
     if current_input?(state, prompt) do
       effect = %__MODULE__{
-        workspace_id: prompt.workspace_id,
         target: prompt.target,
         intent: {:authorization_url, action, prompt}
       }
@@ -118,12 +125,17 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   @doc "Cancels only the original prompt and discards its local input request."
   @spec cancel(EditorState.t(), ConnectionPrompt.t()) :: EditorState.t()
   def cancel(state, %ConnectionPrompt{} = prompt) do
-    request_cancel(prompt)
-    clear_prompt(state, prompt)
+    if local_attachment?(state, prompt.target) and
+         ConnectionInput.local?(prompt.target, prompt.kind) do
+      request_cancel(prompt)
+      clear_prompt(state, prompt)
+    else
+      state
+    end
   end
 
-  @doc "Closes an obsolete credential modal after the canonical connection changes."
-  @spec retire_prompt(EditorState.t(), ConnectionSnapshot.t()) :: EditorState.t()
+  @doc "Closes a sensitive input that no longer belongs to the focused operation."
+  @spec retire_prompt(EditorState.t()) :: EditorState.t()
   def retire_prompt(
         %{
           shell_runtime: %{
@@ -138,30 +150,53 @@ defmodule MingaEditor.Agent.ConnectionSetup do
                  }}
             }
           }
-        } = state,
-        connection
+        } = state
       ) do
-    if ConnectionPrompt.current?(prompt, connection), do: state, else: PromptUI.close(state)
+    if current_input?(state, prompt), do: state, else: PromptUI.close(state)
   end
 
-  def retire_prompt(state, _connection), do: state
+  def retire_prompt(state), do: state
 
-  @doc "Offers input to the original workspace after its canonical operation event arrives."
+  @doc "Offers input to the exact conversation after its canonical operation event arrives."
   @spec offer(
           EditorState.t(),
-          non_neg_integer(),
           ConnectionTarget.t(),
           reference(),
           setup_method()
         ) ::
           EditorState.t()
-  def offer(state, id, %ConnectionTarget{} = target, ref, method)
+  def offer(state, %ConnectionTarget{} = target, ref, method)
       when method in [:oauth_browser, :oauth_manual] do
+    if local_attachment?(state, target) do
+      case ConnectionAction.owner(state, target) do
+        {:ok, %{connection: %{operation: {:connecting, ^ref}}}} ->
+          begin_oauth_acquisition(state, target, ref, method)
+
+        _unavailable ->
+          state
+      end
+    else
+      state
+    end
+  end
+
+  def offer(state, %ConnectionTarget{} = target, ref, {:api_key, _provider} = kind) do
+    offer_prompt(state, %ConnectionPrompt{target: target, operation_ref: ref, kind: kind})
+  end
+
+  @spec begin_oauth_acquisition(
+          EditorState.t(),
+          ConnectionTarget.t(),
+          reference(),
+          setup_method()
+        ) ::
+          EditorState.t()
+  defp begin_oauth_acquisition(state, target, ref, method) do
     owner = self()
     session = target.session
 
     notify = fn notice ->
-      send(owner, {:agent_event, session, {:oauth_manual_requested, id, notice}})
+      send(owner, {:agent_event, session, {:oauth_manual_requested, target.session_id, notice}})
     end
 
     acquire = fn ->
@@ -185,30 +220,19 @@ defmodule MingaEditor.Agent.ConnectionSetup do
     end
   end
 
-  def offer(state, id, %ConnectionTarget{} = target, ref, {:api_key, _provider} = kind) do
-    offer_prompt(state, %ConnectionPrompt{
-      workspace_id: id,
-      target: target,
-      operation_ref: ref,
-      kind: kind
-    })
-  end
-
   @doc "Offers the masked fallback for the exact local acquisition worker."
-  @spec offer_oauth(EditorState.t(), non_neg_integer(), MingaAgent.OAuth.ManualReady.t()) ::
-          EditorState.t()
-  def offer_oauth(state, id, %MingaAgent.OAuth.ManualReady{} = ready) do
+  @spec offer_oauth(EditorState.t(), MingaAgent.OAuth.ManualReady.t()) :: EditorState.t()
+  def offer_oauth(state, %MingaAgent.OAuth.ManualReady{} = ready) do
     target = ready.target
 
     prompt = %ConnectionPrompt{
-      workspace_id: id,
       target: target,
       operation_ref: ready.operation_ref,
       kind: {:oauth_manual, ready.worker, ready.flow_ref},
       authorization_url: ready.url
     }
 
-    case project_workspace(state, id, target, &UIState.offer_connection_prompt(&1, prompt)) do
+    case project_offered_prompt(state, prompt) do
       {:active, updated} ->
         if current_input?(updated, prompt) do
           NoticeWorkflow.publish(
@@ -223,36 +247,35 @@ defmodule MingaEditor.Agent.ConnectionSetup do
         updated
 
       :unowned ->
-        request_cancel(prompt)
         state
     end
   end
 
-  @doc "Projects an OAuth failure only to the original workspace."
-  @spec oauth_failed(EditorState.t(), non_neg_integer(), ConnectionTarget.t(), atom()) ::
+  @doc "Projects an OAuth failure only to the original conversation."
+  @spec oauth_failed(EditorState.t(), ConnectionTarget.t(), reference(), atom()) ::
           EditorState.t()
-  def oauth_failed(state, id, target, reason) do
-    message =
-      case reason do
-        :account_mismatch ->
-          "OpenAI sign-in used a different account. Sign in with the original account."
+  def oauth_failed(state, target, ref, reason) do
+    case ConnectionAction.owner(state, target) do
+      {:ok, %{connection: %{operation: {:connecting, ^ref}}}} ->
+        message =
+          case reason do
+            :account_mismatch ->
+              "OpenAI sign-in used a different account. Sign in with the original account."
 
-        _other ->
-          "Could not complete OpenAI sign-in. Open Models and connections to retry."
-      end
+            _other ->
+              "Could not complete OpenAI sign-in. Open Models and connections to retry."
+          end
 
-    project_notice(
-      state,
-      id,
-      target,
-      message,
-      :error
-    )
+        ConnectionAction.report_result(state, target, message, :error)
+
+      _stale ->
+        state
+    end
   end
 
   @spec offer_prompt(EditorState.t(), ConnectionPrompt.t()) :: EditorState.t()
-  defp offer_prompt(state, %ConnectionPrompt{workspace_id: id, target: target} = prompt) do
-    case project_workspace(state, id, target, &UIState.offer_connection_prompt(&1, prompt)) do
+  defp offer_prompt(state, %ConnectionPrompt{} = prompt) do
+    case project_offered_prompt(state, prompt) do
       {:active, updated} ->
         maybe_open_prompt(updated, prompt)
 
@@ -260,22 +283,50 @@ defmodule MingaEditor.Agent.ConnectionSetup do
         updated
 
       :unowned ->
-        request_cancel(prompt)
         state
     end
   end
 
+  @spec project_offered_prompt(EditorState.t(), ConnectionPrompt.t()) ::
+          {:active | :background, EditorState.t()} | :unowned
+  defp project_offered_prompt(state, %ConnectionPrompt{target: target, kind: kind} = prompt) do
+    if local_attachment?(state, target) and ConnectionInput.local?(target, kind),
+      do: ConnectionAction.project(state, target, &UIState.offer_connection_prompt(&1, prompt)),
+      else: :unowned
+  end
+
+  @spec local_attachment?(EditorState.t(), ConnectionTarget.t()) :: boolean()
+  defp local_attachment?(state, %ConnectionTarget{session_id: id, session: session})
+       when is_pid(session) and node(session) == node() do
+    match?(
+      {:ok, %Conversation{session: ^session, remote_session: nil}},
+      Conversations.fetch(state, id)
+    )
+  end
+
+  defp local_attachment?(_state, _target), do: false
+
   @doc "Displays a saved credential only in the exact post-commit conversation."
-  @spec saved(EditorState.t(), non_neg_integer(), ConnectionTarget.t(), reference()) ::
-          EditorState.t()
-  def saved(state, workspace_id, %ConnectionTarget{} = target, ref) when is_reference(ref) do
-    project_notice(state, workspace_id, target, "API key saved.", :info)
+  @spec saved(EditorState.t(), ConnectionTarget.t(), reference()) :: EditorState.t()
+  def saved(state, %ConnectionTarget{} = target, ref) when is_reference(ref) do
+    saved_result(state, target, "API key saved.")
   end
 
   @doc "Projects the post-commit OpenAI result to its original conversation."
-  @spec oauth_saved(EditorState.t(), non_neg_integer(), ConnectionTarget.t()) :: EditorState.t()
-  def oauth_saved(state, workspace_id, target) do
-    project_notice(state, workspace_id, target, "OpenAI sign-in saved.", :info)
+  @spec oauth_saved(EditorState.t(), ConnectionTarget.t()) :: EditorState.t()
+  def oauth_saved(state, target) do
+    saved_result(state, target, "OpenAI sign-in saved.")
+  end
+
+  @spec saved_result(EditorState.t(), ConnectionTarget.t(), String.t()) :: EditorState.t()
+  defp saved_result(state, target, message) do
+    case ConnectionAction.owner(state, target) do
+      {:ok, %{connection: %{operation: :idle}}} ->
+        ConnectionAction.report_result(state, target, message, :info)
+
+      _stale ->
+        state
+    end
   end
 
   @doc "Passes sealed input directly to its private worker, then admits a secret-free join."
@@ -291,14 +342,16 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   @impl true
   @spec run(t()) :: {:ok, reference() | :saved | :open | :copy} | {:error, term()}
   def run(%__MODULE__{
-        workspace_id: id,
-        target: target,
+        target: %ConnectionTarget{session: session} = target,
         intent: {:begin, kind, owner, subscriber}
-      }) do
-    Session.begin_connection(target.session, target, kind, owner, {subscriber, id})
+      })
+      when is_pid(session) and node(session) == node() do
+    Session.begin_connection(target.session, target, kind, owner, {subscriber, target.session_id})
   catch
     :exit, _reason -> {:error, :session_unavailable}
   end
+
+  def run(%__MODULE__{intent: {:begin, _, _, _}}), do: {:error, :local_credentials_only}
 
   def run(%__MODULE__{intent: {:submit, _prompt, worker, receipt}}) do
     with {:ok, _receipt} <- ConnectionInput.await(worker, receipt), do: {:ok, :saved}
@@ -318,7 +371,14 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   @impl true
   @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
   def apply(state, %Outcome{request: %{effect: %__MODULE__{} = effect}, value: value} = outcome) do
-    {apply_result(state, effect, value), outcome}
+    case ConnectionAction.owner(state, effect.target) do
+      {:ok, _ui} ->
+        {apply_result(state, effect, value), outcome}
+
+      :stale ->
+        retire_submission(effect)
+        {state, Outcome.stale(outcome, :connection_origin_removed)}
+    end
   end
 
   @impl true
@@ -364,7 +424,7 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   defp apply_result(state, %__MODULE__{intent: {:authorization_url, _, prompt}}, {status, reason})
        when status in [:failed, :canceled, :stale] do
     if current_input?(state, prompt) do
-      project_notice(state, prompt.workspace_id, prompt.target, result_message(reason), :error)
+      ConnectionAction.report_result(state, prompt.target, result_message(reason), :error)
     else
       state
     end
@@ -373,7 +433,7 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   defp apply_result(state, effect, {status, reason})
        when status in [:failed, :canceled, :stale] do
     retire_submission(effect)
-    project_notice(state, effect.workspace_id, effect.target, result_message(reason), :error)
+    ConnectionAction.report_result(state, effect.target, result_message(reason), :error)
   end
 
   defp apply_result(state, _effect, _progress), do: state
@@ -403,9 +463,8 @@ defmodule MingaEditor.Agent.ConnectionSetup do
 
   @spec clear_prompt(EditorState.t(), ConnectionPrompt.t()) :: EditorState.t()
   defp clear_prompt(state, prompt) do
-    case project_workspace(
+    case ConnectionAction.project(
            state,
-           prompt.workspace_id,
            prompt.target,
            &UIState.retire_connection_prompt(&1, prompt)
          ) do
@@ -415,17 +474,17 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   end
 
   @spec current_input?(EditorState.t(), ConnectionPrompt.t()) :: boolean()
-  defp current_input?(
-         %{workspace: %{agent_ui: %{connection_prompt: prompt}}} = state,
-         %ConnectionPrompt{workspace_id: id} = prompt
-       ) do
-    case ConnectionAction.origin(state) do
-      {:ok, ^id, connection} -> ConnectionPrompt.current?(prompt, connection)
-      _other -> false
-    end
-  end
+  defp current_input?(state, %ConnectionPrompt{target: target, kind: kind} = prompt) do
+    local_attachment?(state, target) and ConnectionInput.local?(target, kind) and
+      ConnectionAction.offered?(state, target) and
+      case ConnectionAction.owner(state, target) do
+        {:ok, %{connection: connection, connection_prompt: ^prompt}} ->
+          ConnectionPrompt.current?(prompt, connection)
 
-  defp current_input?(_state, _prompt), do: false
+        _stale ->
+          false
+      end
+  end
 
   @spec schedule_submission(EditorState.t(), ConnectionPrompt.t(), Secret.t()) :: EditorState.t()
   defp schedule_submission(state, prompt, secret) do
@@ -440,7 +499,6 @@ defmodule MingaEditor.Agent.ConnectionSetup do
              secret
            ) do
       effect = %__MODULE__{
-        workspace_id: prompt.workspace_id,
         target: prompt.target,
         intent: {:submit, prompt, worker, receipt}
       }
@@ -500,94 +558,6 @@ defmodule MingaEditor.Agent.ConnectionSetup do
   defp request_cancel(%ConnectionPrompt{target: target, operation_ref: ref}) do
     Session.request_connection_cancel(target.session, target, ref)
   end
-
-  @spec project_notice(
-          EditorState.t(),
-          non_neg_integer(),
-          ConnectionTarget.t(),
-          String.t(),
-          :info | :error
-        ) :: EditorState.t()
-  defp project_notice(state, workspace_id, target, message, kind) do
-    case project_workspace(
-           state,
-           workspace_id,
-           target,
-           &UIState.push_toast(&1, message, kind)
-         ) do
-      {:active, updated} -> NoticeWorkflow.publish(updated, message)
-      {:background, updated} -> updated
-      :unowned -> state
-    end
-  end
-
-  @spec project_workspace(
-          EditorState.t(),
-          non_neg_integer(),
-          ConnectionTarget.t(),
-          (UIState.t() -> UIState.t())
-        ) ::
-          {:active | :background, EditorState.t()} | :unowned
-  defp project_workspace(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state,
-         id,
-         target,
-         update
-       ) do
-    case TabBar.get_workspace(tab_bar, id) do
-      %Workspace{payload: %WorkspaceAgent{session: session, agent_ui: ui}} = workspace
-      when session == target.session ->
-        if TabBar.active_workspace_id(tab_bar) == id do
-          project_active_ui(state, target, update)
-        else
-          project_background_ui(state, workspace, ui, tab_bar, target, update)
-        end
-
-      _other ->
-        :unowned
-    end
-  end
-
-  defp project_workspace(_state, _id, _target, _update), do: :unowned
-
-  @spec project_active_ui(
-          EditorState.t(),
-          ConnectionTarget.t(),
-          (UIState.t() -> UIState.t())
-        ) ::
-          {:active, EditorState.t()} | :unowned
-  defp project_active_ui(state, target, update) do
-    ui = state.workspace.agent_ui
-
-    if target_matches?(ui, target),
-      do: {:active, Workflow.install_agent_ui(state, update.(ui))},
-      else: :unowned
-  end
-
-  @spec project_background_ui(
-          EditorState.t(),
-          Workspace.t(),
-          UIState.t(),
-          TabBar.t(),
-          ConnectionTarget.t(),
-          (UIState.t() -> UIState.t())
-        ) ::
-          {:background, EditorState.t()} | :unowned
-  defp project_background_ui(state, workspace, ui, tab_bar, target, update) do
-    if target_matches?(ui, target) do
-      tab_bar = TabBar.accept_workspace(tab_bar, Workspace.set_agent_ui(workspace, update.(ui)))
-      shell = ShellState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
-
-      {:background,
-       %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}}
-    else
-      :unowned
-    end
-  end
-
-  @spec target_matches?(UIState.t() | nil, ConnectionTarget.t()) :: boolean()
-  defp target_matches?(%UIState{connection: %{target: target}}, target), do: true
-  defp target_matches?(_ui, _target), do: false
 
   @spec result_message(term()) :: String.t()
   defp result_message(:invalid_secret), do: "Enter a non-empty API key with no line breaks."

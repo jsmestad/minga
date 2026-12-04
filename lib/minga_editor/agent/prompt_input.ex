@@ -12,29 +12,47 @@ defmodule MingaEditor.Agent.PromptInput do
   alias MingaEditor.Mouse.Target.Text
   alias MingaEditor.Renderer.TextInteractionIndex.Reader
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Frontend
   alias MingaEditor.State.Windows
   alias MingaEditor.WindowFocus
 
   @type state :: State.t()
-  @type submission_owner :: {non_neg_integer(), pid(), String.t()}
+  @type submission_owner :: {Conversation.id(), pid(), Conversation.id()}
 
-  @doc "Names the workspace and conversation that own a displayed or live composer."
-  @spec submission_owner({non_neg_integer(), pid()} | nil, UIState.t()) ::
+  @doc "Names the exact conversation that owns a displayed or live composer."
+  @spec submission_owner({Conversation.id(), pid()} | nil, UIState.t()) ::
           submission_owner() | nil
-  def submission_owner({workspace, session}, %UIState{
+  def submission_owner({id, session}, %UIState{
         connection: %{target: %{session: session, session_id: record}}
       })
-      when is_pid(session) and is_binary(record),
-      do: {workspace, session, record}
+      when is_pid(session) and is_binary(id) and id == record,
+      do: {id, session, id}
 
   def submission_owner(_scope, _ui), do: nil
+
+  @doc "Names the composer owner's rendered receipt only on the mounted conversation."
+  @spec rendered_owner(Conversation.id(), UIState.t()) :: submission_owner() | nil
+  def rendered_owner(id, %UIState{chat_lifecycle: {:conversation, session}} = ui),
+    do: submission_owner({id, session}, ui)
+
+  def rendered_owner(_id, %UIState{}), do: nil
+
+  @doc "Checks that the mounted composer still presents the exact attached conversation."
+  @spec current_owner(State.t()) :: submission_owner() | nil
+  def current_owner(%State{workspace: %{windows: windows, agent_ui: ui}} = state) do
+    with id when is_binary(id) <- Conversations.window_id(windows, windows.active),
+         {:ok, %Conversation{session: session}} <- Conversations.fetch(state, id) do
+      submission_owner({id, session}, ui)
+    else
+      _not_attached -> nil
+    end
+  end
 
   @doc "Supplies one input's displayed attachment offer to the existing command path."
   @spec with_offer(state(), pos_integer() | nil, (state() -> state())) :: state()
@@ -75,12 +93,12 @@ defmodule MingaEditor.Agent.PromptInput do
 
     with %{responder: :editor_view, surface: :agent} <- FocusOwner.derive(state),
          %Panel{input_focused: true, prompt_buffer: buffer} <- ui.panel,
-         %MingaEditor.Window{content: {:agent_chat, :semantic}} <-
+         %MingaEditor.Window{content: {:agent_chat, _conversation_id}} <-
            Windows.active_struct(state.workspace.windows),
          reader when reader != nil <- state.render.text_interaction_reader,
-         {:ok, {^buffer, _version, owner}} when owner != nil <-
+         {:ok, {^buffer, _version, owner}} <-
            Reader.prompt_source(reader, 65_534, generation),
-         ^owner <- submission_owner(Runtime.review_scope(state.shell_runtime), ui) do
+         ^owner <- current_owner(state) do
       Workflow.install_agent_ui(state, PromptBuffer.insert_char(ui, text))
     else
       _stale -> state
@@ -94,9 +112,9 @@ defmodule MingaEditor.Agent.PromptInput do
          {:ok, {buffer, version, owner}} <-
            Reader.prompt_source(reader, 65_534, generation),
          ^buffer <- state.workspace.agent_ui.panel.prompt_buffer,
-         ^owner <-
-           submission_owner(Runtime.review_scope(state.shell_runtime), state.workspace.agent_ui),
-         %{content: {:agent_chat, :semantic}} <- Windows.active_struct(state.workspace.windows),
+         ^owner <- current_owner(state),
+         %{content: {:agent_chat, _conversation_id}} <-
+           Windows.active_struct(state.workspace.windows),
          ^offer <- DraftSave.attachment_offer(state.workspace.agent_ui.draft_save),
          {:ok, ^version} <- prompt_version(buffer) do
       dispatch.(state)
@@ -258,12 +276,15 @@ defmodule MingaEditor.Agent.PromptInput do
     do: Reader.source(reader, 65_534, generation)
 
   @spec agent_window(state()) :: {:ok, pos_integer()} | {:error, :target_mismatch}
-  defp agent_window(state) do
-    case MingaEditor.Session.State.find_agent_chat_window(state.workspace) do
-      {id, %{content: {:agent_chat, _session}}} -> {:ok, id}
-      _other_surface -> {:error, :target_mismatch}
+  defp agent_window(%State{last_conversation: id, workspace: %{windows: windows}})
+       when is_binary(id) do
+    case Windows.find_conversation(windows, id) do
+      {window, _} -> {:ok, window}
+      nil -> {:error, :target_mismatch}
     end
   end
+
+  defp agent_window(%State{}), do: {:error, :target_mismatch}
 
   @spec install_panel(state(), Panel.t()) :: state()
   defp install_panel(state, panel),

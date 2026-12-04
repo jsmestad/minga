@@ -45,8 +45,6 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.RouteUsage
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
   alias MingaEditor.StatusBar.Data.Agent, as: StatusAgent
   alias MingaEditor.StatusBar.Data.Buffer, as: StatusBuffer
   alias MingaEditor.StatusBar.Data.Common
@@ -82,7 +80,7 @@ defmodule MingaEditor.StatusBar.Data do
   @spec from_state(EditorState.t() | map(), WorkspaceIntent.file_identities() | nil) :: t()
   def from_state(state, file_identities \\ nil) do
     case Map.get(state.workspace.windows.map, state.workspace.windows.active) do
-      %{content: {:agent_chat, :semantic}} ->
+      %{content: {:agent_chat, _conversation_id}} ->
         build_agent_data(state)
 
       # Name the project home, not an inventory buffer hidden under it.
@@ -235,7 +233,7 @@ defmodule MingaEditor.StatusBar.Data do
   # The plan of the active workspace's Minga, read from the Editor's own projection.
   @spec minga_progress(EditorState.t() | map()) :: {non_neg_integer(), pos_integer()} | nil
   defp minga_progress(%{
-         workspace: %{agent_ui: %UIState{view: %{activity: %Activity{} = activity}}}
+         workspace: %{agent_ui: %UIState{activity: %Activity{} = activity}}
        }),
        do: Activity.progress(activity)
 
@@ -245,7 +243,7 @@ defmodule MingaEditor.StatusBar.Data do
   # Both sides are file identities, so a symlinked or differently spelled path is still "here".
   @spec minga_file(EditorState.t() | map(), pid() | nil) :: {String.t() | nil, boolean()}
   defp minga_file(
-         %{workspace: %{agent_ui: %UIState{view: %{activity: %Activity{} = activity}} = ui}},
+         %{workspace: %{agent_ui: %UIState{activity: %Activity{} = activity} = ui}},
          buf
        ) do
     case Activity.current_file(activity, Activity.task_author(UIState.task_id(ui))) do
@@ -340,7 +338,7 @@ defmodule MingaEditor.StatusBar.Data do
 
   @spec agent_session(EditorState.t() | map()) :: pid() | nil
   defp agent_session(%EditorState{} = state),
-    do: MingaEditor.Shell.Runtime.active_session(state.shell_runtime)
+    do: MingaEditor.State.Conversations.session(state)
 
   defp agent_session(%{shell: shell, shell_state: shell_state}) when is_atom(shell),
     do: shell.active_session(shell_state)
@@ -520,18 +518,11 @@ defmodule MingaEditor.StatusBar.Data do
 
   defp apply_queue_modeline_name(common, false), do: common
 
-  # The status bar shows the same Agent status as the workspace pill.
   @spec agent_session_status(EditorState.t() | map()) :: WorkspaceStatus.t()
-  defp agent_session_status(state) do
-    state
-    |> shell_state()
-    |> WorkspaceStatus.active(state.workspace.agent_ui)
-  end
+  defp agent_session_status(%EditorState{} = state), do: WorkspaceStatus.active(state)
 
-  @spec shell_state(EditorState.t() | map()) :: term()
-  defp shell_state(%EditorState{shell_runtime: %{state: shell_state}}), do: shell_state
-  defp shell_state(%{shell_state: shell_state}), do: shell_state
-  defp shell_state(_state), do: nil
+  defp agent_session_status(state),
+    do: WorkspaceStatus.live_status(agent_state(state), state.workspace.agent_ui)
 
   @spec apply_agent_modeline_theme(Common.t(), EditorState.t() | map()) :: Common.t()
   defp apply_agent_modeline_theme(%Common{} = common, state) do
@@ -779,43 +770,16 @@ defmodule MingaEditor.StatusBar.Data do
           count: non_neg_integer(),
           label: String.t() | nil
         }
-  defp background_subagent_summary(%EditorState{shell_runtime: %{state: %{tab_bar: tb}}}) do
-    background_subagent_summary(tb)
-  end
+  defp background_subagent_summary(%EditorState{agent_connection: %{tasks: tasks}}) do
+    running =
+      for %{item: %MingaEditor.Agent.Tasks.Entry{parent: parent} = entry} <-
+            MingaEditor.Agent.Tasks.tree(tasks),
+          is_pid(parent),
+          MingaEditor.Agent.Tasks.Entry.state(entry) == :working,
+          do: entry
 
-  defp background_subagent_summary(%{shell_state: %{tab_bar: tb}}) do
-    background_subagent_summary(tb)
-  end
-
-  @spec background_subagent_summary(MingaEditor.State.TabBar.t()) :: %{
-          count: non_neg_integer(),
-          label: String.t() | nil
-        }
-  defp background_subagent_summary(%MingaEditor.State.TabBar{} = tb) do
-    tabs = Enum.filter(tb.tabs, &Tab.background_subagent?/1)
-    running = Enum.filter(tabs, &background_subagent_running?/1)
-    active = Enum.find(tabs, &(&1.id == tb.active_id))
-    selected = active || List.first(running) || List.first(tabs)
-
-    %{
-      count: Enum.count(running),
-      label: background_subagent_label(selected)
-    }
+    %{count: length(running), label: Enum.find_value(running, & &1.title)}
   end
 
   defp background_subagent_summary(_state), do: %{count: 0, label: nil}
-
-  defp background_subagent_label(%Tab{
-         payload: %TabAgent{background_subagent: %MingaAgent.Subagent.Handle{} = handle}
-       }) do
-    MingaAgent.Subagent.Handle.label(handle)
-  end
-
-  defp background_subagent_label(_tab), do: nil
-
-  @spec background_subagent_running?(Tab.t()) :: boolean()
-  defp background_subagent_running?(%Tab{payload: %TabAgent{agent_status: status}}),
-    do: status in [:thinking, :tool_executing]
-
-  defp background_subagent_running?(%Tab{}), do: false
 end

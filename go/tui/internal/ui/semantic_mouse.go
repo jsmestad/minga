@@ -238,11 +238,13 @@ func (m Model) presentationScrollWindowAtBody(x int, y int) (uint16, bool) {
 	if x < 0 || x >= m.layout.body.Width || y < 0 || y >= m.layout.body.Height {
 		return 0, false
 	}
-	// Chat replaces the ordinary semantic canvas. Its transcript and source-backed prompt aperture have dedicated wheel routes; hidden editor geometry must not claim those physical cells.
-	if m.agentChatVisible() {
+	if m.agentChatVisible() && m.parentAgentBody().Contains(x, y) {
 		return 0, false
 	}
 	for _, id := range m.windowOrder {
+		if id == protocol.AgentPromptWindowID {
+			continue
+		}
 		placement, ok := m.semanticWindowPlacement(m.windows[id])
 		if !ok {
 			continue

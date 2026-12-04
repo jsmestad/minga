@@ -2,7 +2,9 @@ defmodule MingaEditor.Session.Capture do
   @moduledoc """
   Builds a `Minga.Session.Snapshot` from editor state: what the window holds right now.
 
-  The snapshot names the project root, every open file with its cursor, the window splits with each window's file, cursor and scroll, which window has focus, and the active file. Buffers without a file (scratch, `*Messages*`) and windows that show no file (a conversation, the home view) are left out, so a restore reopens only what it can.
+  File leaves keep cursor and scroll. Conversation leaves retain session
+  identity and their optional launcher in the saved layout. Scratch, child
+  peeks and Home are not restorable leaves.
   """
 
   alias Minga.Buffer
@@ -13,6 +15,7 @@ defmodule MingaEditor.Session.Capture do
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
@@ -24,7 +27,8 @@ defmodule MingaEditor.Session.Capture do
     inventory = BufferRegistry.buffer_inventory(state)
     paths = buffer_paths(inventory)
     {windows, active_buffer} = presented(state)
-    layout = layout(windows, paths)
+    indices = saved_pane_indices(windows, paths, state)
+    layout = layout(windows, paths, state, indices)
 
     %Snapshot{
       version: Snapshot.current_version(),
@@ -32,7 +36,7 @@ defmodule MingaEditor.Session.Capture do
       buffers: inventory |> Enum.map(&entry(&1, paths)) |> Enum.reject(&is_nil/1),
       active_file: Map.get(paths, active_buffer),
       layout: layout,
-      active_pane: active_pane(windows, paths),
+      active_pane: Map.get(indices, windows.active, 0),
       pins: MingaEditor.State.Pins.paths(EditorState.pins(state)),
       clean_shutdown: false
     }
@@ -73,15 +77,52 @@ defmodule MingaEditor.Session.Capture do
     end
   end
 
-  @spec layout(MingaEditor.State.Windows.t(), %{pid() => String.t()}) :: Layout.t() | nil
-  defp layout(%{tree: nil}, _paths), do: nil
+  @spec layout(Windows.t(), %{pid() => String.t()}, EditorState.t(), map()) :: Layout.t() | nil
+  defp layout(%{tree: nil}, _paths, _state, _indices), do: nil
 
-  defp layout(%{tree: tree, map: map, active: active}, paths) do
-    Layout.build(tree, fn id -> pane(Map.get(map, id), paths, id == active) end)
+  defp layout(%{tree: tree, map: map, active: active}, paths, state, indices) do
+    Layout.build(tree, fn id ->
+      window = Map.get(map, id)
+
+      launcher =
+        with %Window{launched_from: source} when is_integer(source) <- window,
+             %Window{content: {:buffer, _}, popup_meta: nil} <- Map.get(map, source) do
+          Map.get(indices, source)
+        else
+          _unsaved -> nil
+        end
+
+      pane(window, paths, id == active, state, launcher)
+    end)
   end
 
-  @spec pane(Window.t() | nil, %{pid() => String.t()}, boolean()) :: Pane.t() | nil
-  defp pane(window, paths, active?) do
+  @spec pane(
+          Window.t() | nil,
+          %{pid() => String.t()},
+          boolean(),
+          EditorState.t(),
+          non_neg_integer() | nil
+        ) :: Pane.t() | nil
+  defp pane(%Window{content: {:agent_chat, id}}, _paths, _active?, state, launcher)
+       when is_binary(id) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{remote_session: %{server_name: server, last_seen_event_id: cursor}}} ->
+        %Pane{
+          session_id: id,
+          server_name: server,
+          last_seen_event_id: cursor,
+          launcher_pane: launcher
+        }
+
+      {:ok, %Conversation{}} ->
+        %Pane{session_id: id, launcher_pane: launcher}
+
+      :error ->
+        nil
+    end
+  end
+
+  defp pane(window, paths, active?, _state, _launcher) do
     case file_path(window, paths) do
       nil ->
         nil
@@ -101,16 +142,25 @@ defmodule MingaEditor.Session.Capture do
   defp pane_cursor(%Window{content: {:buffer, pid}}, true), do: cursor(pid)
   defp pane_cursor(%Window{cursor: cursor}, false), do: cursor
 
-  # The focused window's position among the saved panes, in leaf order.
-  @spec active_pane(MingaEditor.State.Windows.t(), %{pid() => String.t()}) :: non_neg_integer()
-  defp active_pane(%{tree: nil}, _paths), do: 0
+  # Indices refer to the saved leaves, not transient windows omitted by Layout.build/2.
+  @spec saved_pane_indices(Windows.t(), %{pid() => String.t()}, EditorState.t()) ::
+          %{Window.id() => non_neg_integer()}
+  defp saved_pane_indices(%{tree: nil}, _paths, _state), do: %{}
 
-  defp active_pane(%{tree: tree, map: map, active: active}, paths) do
+  defp saved_pane_indices(%{tree: tree, map: map}, paths, state) do
     tree
     |> MingaEditor.WindowTree.leaves()
-    |> Enum.filter(&file_path(Map.get(map, &1), paths))
-    |> Enum.find_index(&(&1 == active))
-    |> Kernel.||(0)
+    |> Enum.filter(fn id ->
+      case Map.get(map, id) do
+        %Window{content: {:agent_chat, session_id}} ->
+          match?({:ok, _}, Conversations.fetch(state, session_id))
+
+        window ->
+          file_path(window, paths) != nil
+      end
+    end)
+    |> Enum.with_index()
+    |> Map.new()
   end
 
   @spec cursor(pid()) :: {non_neg_integer(), non_neg_integer()}

@@ -2,6 +2,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
   @moduledoc "Opaque read capability for one renderer-owned interaction-index generation."
 
   alias Minga.Buffer.RendererConsume
+  alias MingaEditor.Agent.PromptInput
   alias MingaEditor.Mouse.Target.Text, as: TextTarget
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.RenderModel.Window.ResidentStore
@@ -94,7 +95,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
 
   @doc "Resolves the owner and revision of the exact active composer presentation."
   @spec prompt_source(t(), pos_integer(), pos_integer()) ::
-          {:ok, {pid(), non_neg_integer(), {non_neg_integer(), pid(), String.t()}}}
+          {:ok, {pid(), non_neg_integer(), PromptInput.submission_owner()}}
           | {:error, :inactive | :unavailable}
   def prompt_source(%__MODULE__{table: table} = reader, window_id, presentation_id) do
     with {:ok, owner} <- read(table, {:prompt_owner, window_id, presentation_id}),

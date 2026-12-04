@@ -743,23 +743,31 @@ struct ProtocolDecoderTests {
         #expect(size == 2)
     }
 
-    @Test("Skip known sized command without renderer handler")
-    func skipKnownSizedCommandWithoutRendererHandler() throws {
-        let data = Data([OP_GUI_SURFACE_LAYOUT, 0x01, 0x01, 0x00, 0x00, OP_COMMIT_FRAME, 0, 0, 0, 7, 0, 0, 0, 0])
-
-        let (ignored, size) = try decodeCommand(data: data, offset: 0)
-        guard case nil = ignored else {
-            Issue.record("Expected gui_surface_layout to be skipped, got \(String(describing: ignored))")
-            return
+    @Test("Surface layout frames place, resize and clear the conversation")
+    func decodeConversationPlacement() throws {
+        let trailing: [UInt8] = [OP_COMMIT_FRAME, 0, 0, 0, 7, 0, 0, 0, 0]
+        func decode(_ layout: [UInt8]) throws -> GUICellRect? {
+            let data = Data(layout + trailing)
+            let (command, size) = try decodeCommand(data: data, offset: 0)
+            guard case .guiConversationRect(let rect) = command else {
+                Issue.record("Expected a committed conversation placement")
+                return nil
+            }
+            #expect(size == layout.count)
+            let (next, _) = try decodeCommand(data: data, offset: size)
+            guard case .commitFrame(let seq, _) = next else {
+                Issue.record("Expected trailing commit")
+                return nil
+            }
+            #expect(seq == 7)
+            return rect
         }
-        #expect(size == 5)
-
-        let (next, _) = try decodeCommand(data: data, offset: size)
-        guard case .commitFrame(let frameSeq, _) = next else {
-            Issue.record("Expected trailing .commitFrame, got \(String(describing: next))")
-            return
+        for width: UInt8 in [30, 49] {
+            let rect = try decode([OP_GUI_SURFACE_LAYOUT, 1, 1, 0, 15, 0, 1,
+                                   0, 4, 0, 2, 0, 45, 0, width, 0, 20, 0, 1, 0])
+            #expect(rect == GUICellRect(row: 2, col: 45, width: UInt16(width), height: 20))
         }
-        #expect(frameSeq == 7)
+        #expect(try decode([OP_GUI_SURFACE_LAYOUT, 1, 1, 0, 2, 0, 0]) == nil)
     }
 
     // Per-frontend framing contract (generalized from PR #2347).

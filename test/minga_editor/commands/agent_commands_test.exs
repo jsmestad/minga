@@ -28,7 +28,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
   alias MingaEditor.Agent.TurnRequest
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
-  alias MingaEditor.Agent.UIState.View
+  alias Minga.Test.ScopedInputHelpers
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef
   alias MingaEditor.Commands.Agent, as: AgentCommands
@@ -42,19 +42,16 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
   alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.State.Frontend
   alias MingaEditor.State.Interaction
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
-  alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.Session.State, as: WorkspaceState
   alias MingaEditor.UI.Picker.AgentHistorySource
   alias MingaEditor.VimState
   alias MingaEditor.Window
-  alias MingaEditor.WindowTree
   alias Minga.Test.SessionSlowMockProvider
   alias Minga.Test.StubServer
 
@@ -94,23 +91,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
         do: {:reply, {:error, message}, message}
   end
 
-  defmodule RestorableModelSession do
-    use GenServer
-
-    @spec start_link(MingaAgent.ModelSelection.t()) :: GenServer.on_start()
-    def start_link(selection), do: GenServer.start_link(__MODULE__, selection)
-
-    @impl GenServer
-    def init(selection), do: {:ok, selection}
-
-    @impl GenServer
-    def handle_call({:load_session, _session_id, nil}, _from, selection),
-      do: {:reply, :ok, selection}
-
-    def handle_call(:model_selection, _from, selection),
-      do: {:reply, selection, selection}
-  end
-
   # ── Helpers ──────────────────────────────────────────────────────────────
 
   defp command!(name) do
@@ -140,14 +120,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       }
     }
 
-    agent_tab = Tab.new_agent(1, "Agent")
-    {tb, workspace} = agent_tab |> TabBar.new() |> TabBar.add_workspace("Agent", default_session)
-
-    tb =
-      tb
-      |> TabBar.move_tab_to_workspace(agent_tab.id, workspace.id)
-      |> TabBar.set_workspace_agent_ui(workspace.id, agentic)
-
     %EditorState{
       frontend: %Frontend{port_manager: nil},
       workspace: %MingaEditor.Session.State{
@@ -168,29 +140,26 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Traditional.State.replace_agent(
-              %MingaEditor.Shell.Traditional.State{},
-              agent
-            ),
-            tb
+          MingaEditor.Shell.Traditional.State.replace_agent(
+            %MingaEditor.Shell.Traditional.State{},
+            agent
           )
         ),
       interaction: %Interaction{}
     }
+    |> then(fn state ->
+      id = Keyword.get(opts, :id, "fixture-agent")
+
+      if is_pid(default_session),
+        do: ScopedInputHelpers.mount_conversation(state, default_session, id),
+        else: state
+    end)
   end
 
   defp private_sidebar_registry do
     table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
     start_supervised!({MingaEditor.Extension.Sidebar, name: table, notify: false}, id: table)
     table
-  end
-
-  @spec stop_owned_prompt(pid()) :: :ok
-  defp stop_owned_prompt(pid) when is_pid(pid) do
-    GenServer.stop(pid)
-  catch
-    :exit, {:noproc, {GenServer, :stop, [^pid, :normal, :infinity]}} -> :ok
   end
 
   defp with_model_name(state, model_name) do
@@ -220,41 +189,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       |> TabBar.add_workspace_file(0, source_ref)
 
     install_tab_bar(state, tab_bar)
-  end
-
-  defp source_workspace_with_background_agent_tab do
-    state = source_workspace_state()
-    {tab_bar, _agent_tab} = TabBar.insert(state.shell_runtime.state.tab_bar, :agent, "Agent")
-
-    install_tab_bar(state, tab_bar)
-  end
-
-  defp active_agent_workspace_state do
-    state = base_state()
-    windows = agent_windows()
-
-    workspace =
-      state.workspace
-      |> MingaEditor.Session.State.set_buffers(%Buffers{
-        active: nil,
-        list: [],
-        active_index: 0
-      })
-      |> MingaEditor.Session.State.set_windows(windows)
-      |> MingaEditor.Session.State.set_agent_ui(UIState.new())
-
-    %{state | workspace: workspace}
-  end
-
-  defp agent_windows do
-    win_id = 1
-
-    %Windows{
-      tree: WindowTree.new(win_id),
-      map: %{win_id => Window.new_agent_chat(win_id, 24, 80)},
-      active: win_id,
-      next_id: win_id + 1
-    }
   end
 
   defmodule PromptRejectingProvider do
@@ -325,7 +259,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     selection = ModelSelectionFixture.selection()
 
     connection = %ConnectionSnapshot{
-      target: ConnectionTarget.new(owner, "prompt-readiness-test", selection, make_ref()),
+      target: ConnectionTarget.new(owner, Conversations.focused_id(state), selection, make_ref()),
       credential_readiness: readiness,
       model_selection: selection,
       provider_phase: phase,
@@ -647,7 +581,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
 
       assert [%{path: "first-turn.ex"}] =
                MingaEditor.Agent.EditTimeline.file_summaries(
-                 new_state.workspace.agent_ui.view.edit_timeline
+                 new_state.workspace.agent_ui.edit_timeline
                )
     end
 
@@ -1347,19 +1281,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       }
     end
 
-    # A file in the manual workspace takes the front; the conversation keeps its own workspace.
-    defp file_in_front(state) do
-      shell = state.shell_runtime.state
-      {tab_bar, file} = TabBar.add(shell.tab_bar, :file, "notes.txt")
-
-      shell =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          shell,
-          TabBar.switch_to(tab_bar, file.id)
-        )
-
-      %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
-    end
+    defp file_in_front(state), do: MingaEditor.Agent.ConversationWorkflow.focus_source(state)
 
     test "a stop the modeline does not show names the stopped task; a stop it shows says nothing" do
       target = {"record", "turn"}
@@ -1372,6 +1294,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       # Rule 3 again, with another conversation shown last: the modeline speaks for that one.
       other = spawn_link(fn -> Process.sleep(:infinity) end)
       {only_b, elsewhere} = working(base_state(session: other), target)
+      assert AgentCommands.abort_agent(elsewhere) == elsewhere
 
       elsewhere =
         elsewhere
@@ -1569,7 +1492,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
           reasoning: %{effort: "low", options: ["off", "low", "high"]}
         )
 
-      session = start_supervised!({RestorableModelSession, selection})
+      session = start_supervised!({StubServer, model_selection: selection})
       state = base_state(session: session)
 
       state =
@@ -1619,41 +1542,47 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
           reasoning: %{effort: "low", options: ["off", "low", "high"]}
         )
 
-      {:ok, session} = RestorableModelSession.start_link(selection)
+      {:ok, session} = StubServer.start_link(arrival_observer: self())
+      id = "saved-session"
 
-      original = base_state(session: session)
-      ui = original.workspace.agent_ui
+      source =
+        source_workspace_state() |> with_agent_ingest() |> with_model_name("Previous Model")
 
-      timeline =
-        MingaEditor.Agent.EditTimeline.recover_files(ui.view.edit_timeline, %{"old.ex" => 1})
+      previous_ui =
+        source.workspace.agent_ui
+        |> UIState.replace_edit_timeline(
+          MingaEditor.Agent.EditTimeline.recover_files(source.workspace.agent_ui.edit_timeline, %{
+            "old.ex" => 1
+          })
+        )
 
-      review = MingaEditor.Agent.DiffReview.new("old.ex", "before", "after")
-      preview = MingaEditor.Agent.View.Preview.set_diff(ui.view.preview, review)
+      source = Workflow.install_agent_ui(source, previous_ui)
 
-      ui =
-        ui
-        |> MingaEditor.Agent.UIState.replace_edit_timeline(timeline)
-        |> MingaEditor.Agent.UIState.replace_preview(preview)
+      resumed =
+        Conversation.new(id, UIState.new() |> UIState.toggle()) |> Conversation.attach(session)
 
-      original = MingaEditor.Shell.Traditional.Workflow.install_agent_ui(original, ui)
+      connection = %ConnectionSnapshot{
+        target: ConnectionTarget.new(session, id, selection, make_ref()),
+        credential_readiness: :configured,
+        model_selection: selection,
+        provider_phase: :running,
+        operation: :idle,
+        problem: nil
+      }
 
-      state =
-        original
-        |> with_model_name("Previous Model")
-        |> AgentCommands.open_session("saved-session")
-        |> AgentSessionStart.settle_follow_ups()
+      state = source |> Conversations.open(resumed) |> AgentCommands.open_session(id)
+      assert_receive {:capture_requested, ^session, _}
+      :ok = GenServer.call(session, {:release_capture, %{connection: connection}, []})
+      state = collect_arrival(state, session)
 
       assert state.workspace.agent_ui.panel.model_name == "Restored Model"
       assert state.workspace.agent_ui.panel.provider_name == "anthropic"
       assert state.workspace.agent_ui.panel.thinking_level == "low"
 
       refute MingaEditor.Agent.EditTimeline.changed_file?(
-               state.workspace.agent_ui.view.edit_timeline,
+               state.workspace.agent_ui.edit_timeline,
                "old.ex"
              )
-
-      assert MingaEditor.Agent.View.Preview.diff_review(state.workspace.agent_ui.view.preview) ==
-               nil
     end
   end
 
@@ -1674,7 +1603,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
         problem: nil
       }
 
-      state = base_state(session: session)
+      state = base_state(session: session, id: "model-command-test")
 
       ui =
         state.workspace.agent_ui
@@ -1721,43 +1650,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
   end
 
-  describe "scope_switch_focus/1" do
-    test "switches from chat to the retained review" do
-      state = base_state(panel_visible: true)
-
-      preview =
-        MingaEditor.Agent.View.Preview.set_diff(
-          MingaEditor.Agent.View.Preview.new(),
-          MingaEditor.Agent.DiffReview.new("selected.ex", "before", "after")
-        )
-
-      view =
-        state.workspace.agent_ui.view
-        |> View.activate(nil, nil)
-        |> View.replace_preview(preview)
-        |> View.set_focus(:chat)
-
-      state = MingaEditor.Shell.Traditional.Workflow.install_agent_view(state, view)
-
-      new_state = AgentCommands.scope_switch_focus(state)
-
-      assert new_state.workspace.agent_ui.view |> View.focus() == :file_viewer
-    end
-
-    test "switches from non-chat back to chat" do
-      state = base_state(panel_visible: true)
-
-      view =
-        state.workspace.agent_ui.view |> View.activate(nil, nil) |> View.set_focus(:file_viewer)
-
-      state = MingaEditor.Shell.Traditional.Workflow.install_agent_view(state, view)
-
-      new_state = AgentCommands.scope_switch_focus(state)
-
-      assert new_state.workspace.agent_ui.view |> View.focus() == :chat
-    end
-  end
-
   # ── toggle_paste_expand ──────────────────────────────────────────────────
 
   describe "toggle_paste_expand/1" do
@@ -1774,7 +1666,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
 
   describe "new_agent_session/1" do
     test "resets agent state for a fresh session" do
-      state = base_state()
+      state = source_workspace_state() |> with_agent_ingest()
       # Set some agent state
       state =
         MingaEditor.Shell.Traditional.Workflow.install_agent_state(
@@ -1784,248 +1676,68 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
           )
         )
 
-      new_state = AgentCommands.new_agent_session(state)
-
-      # Error should be cleared
-      assert MingaEditor.Shell.Traditional.State.agent(new_state.shell_runtime.state).error == nil
-    end
-
-    test "creates a fresh semantic agent workspace for the new session" do
-      state = base_state()
-
-      new_state = AgentCommands.new_agent_session(state)
-
-      {_win_id, agent_window} =
-        MingaEditor.Session.State.find_agent_chat_window(new_state.workspace)
-
-      assert agent_window.content == {:agent_chat, :semantic}
-      assert new_state.workspace.buffers.active == nil
-      assert new_state.workspace.keymap_scope == :agent
-      assert new_state.workspace.editing.mode == :insert
-      assert new_state.workspace.agent_ui.panel.visible
-      assert new_state.workspace.agent_ui.panel.input_focused
-      prompt = new_state.workspace.agent_ui.panel.prompt_buffer
-      assert is_pid(prompt)
-      original = state.workspace.buffers.active
-      original_text = Minga.Buffer.content(original)
-
-      assert {:handled, typed} = MingaEditor.Input.AgentPanel.handle_key(new_state, ?X, 0)
-      assert Minga.Buffer.content(prompt) == "X"
-      assert typed.workspace.buffers.active == nil
-      assert Minga.Buffer.content(original) == original_text
-    end
-
-    test "creates an active agent workspace with no file context" do
-      state = source_workspace_state()
-      source_workspace = TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0)
-
       new_state = state |> AgentCommands.new_agent_session() |> AgentSessionStart.settle()
-      tab_bar = new_state.shell_runtime.state.tab_bar
-      active_workspace = TabBar.active_workspace(tab_bar)
 
-      assert active_workspace.kind == :agent
-      assert active_workspace.files == []
-      assert %WorkspaceAgent{session: session} = active_workspace.payload
-      assert is_pid(session)
-      assert MingaEditor.Shell.Runtime.active_tab_kind(new_state.shell_runtime) == :agent
-      assert new_state.workspace.buffers.active == nil
-      manual_workspace = TabBar.get_workspace(tab_bar, 0)
-      assert manual_workspace.files == source_workspace.files
-      assert manual_workspace.payload == source_workspace.payload
-      assert %TabAgent{session: ^session} = TabBar.active(tab_bar).payload
+      refute Conversations.focused_id(new_state) == Conversations.focused_id(state)
+
+      refute MingaEditor.Shell.Traditional.State.agent(new_state.shell_runtime.state).error ==
+               "old error"
     end
 
-    test "creating sessions beside restored workspaces preserves unique ownership and independent drafts" do
-      registry = :"#{__MODULE__}.draft_options.#{System.unique_integer([:positive])}"
-      start_supervised!({Registry, keys: :duplicate, name: registry})
-
-      options =
-        start_supervised!({Minga.Config.Options, name: nil, events_registry: registry})
-
-      assert {:ok, "test:test-model"} =
-               Minga.Config.Options.set(options, :agent_model, "test:test-model")
-
-      restored_workspaces =
-        for id <- 1..2 do
-          id
-          |> MingaEditor.State.Workspace.new_agent("Restored #{id}")
-          |> MingaEditor.State.Workspace.set_agent_ui(UIState.new())
-        end
-
-      tab_bar = TabBar.restore_workspaces(TabBar.new_empty(nil), restored_workspaces, nil)
+    test "input resumes in the exact draft and a late history result cannot replace another conversation" do
+      a = "alpha"
+      b = "beta"
+      state = source_workspace_state() |> with_agent_ingest()
+      {:ok, session_a} = StubServer.start_link()
+      {:ok, session_b} = StubServer.start_link()
 
       state =
-        %EditorState{
-          frontend: %Frontend{port_manager: nil},
-          workspace:
-            %WorkspaceState{}
-            |> WorkspaceState.set_windows(
-              Windows.add_window(%Windows{}, Window.new_agent_chat(1, 24, 80))
-            )
-            |> WorkspaceState.enter_empty_state(),
-          interaction: Interaction.new(options_server: options),
-          # Keys in this test go through the input handlers too: a sidebar table of its own (#4271).
-          extension_surfaces:
-            MingaEditor.State.ExtensionSurfaces.new(sidebar_registry: private_sidebar_registry()),
-          shell_runtime:
-            Runtime.new(Runtime.default_entry(), %MingaEditor.Shell.Traditional.State{})
-        }
-        |> install_tab_bar(tab_bar)
-        |> with_agent_ingest()
+        Enum.reduce([{a, session_a, "alpha draft"}, {b, session_b, "beta draft"}], state, fn
+          {id, session, text}, state ->
+            ui =
+              UIState.new()
+              |> UIState.toggle()
+              |> MingaEditor.Agent.PromptBuffer.ensure()
+              |> MingaEditor.Agent.PromptBuffer.set_prompt_text(text)
 
-      state_a =
-        state |> MingaEditor.Commands.execute(:agent_new_session) |> AgentSessionStart.settle()
-
-      tab_a = Runtime.active_tab(state_a.shell_runtime)
-      session_a = Runtime.active_session(state_a.shell_runtime)
-      prompt_a = state_a.workspace.agent_ui.panel.prompt_buffer
-
-      on_exit(fn ->
-        stop_owned_prompt(prompt_a)
-        MingaAgent.SessionManager.stop_session_by_pid(session_a)
-      end)
-
-      owning_workspaces = fn state, session ->
-        state.shell_runtime.state.tab_bar.workspaces
-        |> Enum.filter(&match?(%{payload: %WorkspaceAgent{session: ^session}}, &1))
-        |> Enum.map(& &1.id)
-      end
-
-      assert owning_workspaces.(state_a, session_a) == [tab_a.group_id]
-
-      assert :ok =
-               Session.seed_messages(session_a, [
-                 {:user, "Focus question"},
-                 {:assistant, "Focus answer"}
-               ])
-
-      assert {:handled, state_a} =
-               MingaEditor.Input.AgentPanel.handle_paste(state_a, "keyboard draft")
-
-      state_a = MingaEditor.Input.Router.route_key(state_a, 27, 0)
-
-      # With no file to return to, closing the conversation shows the project home; the task keeps its draft.
-      state_a = MingaEditor.Commands.execute(state_a, :agent_close)
-      assert state_a.workspace.keymap_scope == :editor
-      assert MingaEditor.Input.EmptyState.showing_home?(state_a)
-      state_a = MingaEditor.TabWorkflow.switch(state_a, tab_a.id)
-      state_a = collect_arrival(state_a, session_a)
-      assert state_a.workspace.keymap_scope == :agent
-      assert View.active?(state_a.workspace.agent_ui.view)
-
-      assert MingaEditor.Agent.PromptBuffer.prompt_text(state_a.workspace.agent_ui) ==
-               "keyboard draft"
-
-      {:links, links_before} = Process.info(self(), :links)
-
-      state_b =
-        state_a
-        |> MingaEditor.Commands.execute(:agent_new_session)
-        |> AgentSessionStart.settle()
-
-      tab_b = Runtime.active_tab(state_b.shell_runtime)
-      session_b = Runtime.active_session(state_b.shell_runtime)
-      prompt_b = state_b.workspace.agent_ui.panel.prompt_buffer
-
-      on_exit(fn ->
-        stop_owned_prompt(prompt_b)
-        MingaAgent.SessionManager.stop_session_by_pid(session_b)
-      end)
-
-      {:links, links_after} = Process.info(self(), :links)
-
-      new_buffers =
-        Enum.filter(links_after -- links_before, fn pid ->
-          match?({BufferProcess, :init, _}, :proc_lib.translate_initial_call(pid))
+            Conversations.open(state, Conversation.new(id, ui) |> Conversation.attach(session))
         end)
 
-      assert new_buffers == [prompt_b]
-      assert Minga.Buffer.content(prompt_a) == "keyboard draft"
-
-      refute session_a == session_b
-      assert owning_workspaces.(state_b, session_a) == [tab_a.group_id]
-      assert owning_workspaces.(state_b, session_b) == [tab_b.group_id]
-
-      for restored <- restored_workspaces do
-        workspace = TabBar.get_workspace(state_b.shell_runtime.state.tab_bar, restored.id)
-        assert workspace.payload.session == nil
-      end
-
-      assert :ok =
-               Session.seed_messages(session_b, [
-                 {:user, "Draft question"},
-                 {:assistant, "Draft answer"}
-               ])
-
-      assert {:handled, state_b} =
-               MingaEditor.Input.AgentPanel.handle_paste(state_b, "preserved beta draft")
-
-      state_b = MingaEditor.Input.Router.route_key(state_b, 27, 0)
-
-      placeholder = MingaEditor.Commands.Workspace.workspace_next(state_b)
-      assert Runtime.active_session(placeholder.shell_runtime) == nil
-
-      active_a = MingaEditor.TabWorkflow.switch(placeholder, tab_a.id)
-      assert Runtime.active_session(active_a.shell_runtime) == session_a
-      active_a = collect_arrival(active_a, session_a)
-
-      assert MingaEditor.Agent.PromptBuffer.prompt_text(active_a.workspace.agent_ui) ==
-               "keyboard draft"
-
-      assert active_a.workspace.keymap_scope == :agent
-      assert active_a.workspace.agent_ui.panel.visible
-      assert View.active?(active_a.workspace.agent_ui.view)
-      messages = TranscriptFixture.messages(active_a.workspace.agent_ui.panel.transcript)
-      assert {:assistant, "Focus answer"} in messages
-      refute {:assistant, "Draft answer"} in messages
-
-      assert WorkspaceState.active_window_struct(active_a.workspace).content ==
-               {:agent_chat, :semantic}
-
-      assert Minga.Editing.mode(active_a) == :normal
-      {0, input_col} = MingaEditor.Agent.PromptBuffer.input_cursor(active_a.workspace.agent_ui)
-      {before_cursor, after_cursor} = String.split_at("keyboard draft", input_col)
+      active_a = state |> Conversations.open_in_split(a) |> collect_arrival(session_a)
+      {0, cursor} = MingaEditor.Agent.PromptBuffer.input_cursor(active_a.workspace.agent_ui)
+      {left, right} = String.split_at("alpha draft", cursor)
 
       active_a =
         active_a
-        |> MingaEditor.Input.Router.route_key(?i, 0)
-        |> MingaEditor.Input.Router.route_key(?!, 0)
+        |> AgentCommands.scope_focus_input()
+        |> AgentCommands.input_char("!")
 
-      assert Runtime.active_tab(active_a.shell_runtime).id == tab_a.id
-      assert Minga.Editing.mode(active_a) == :insert
+      assert Conversations.focused_id(active_a) == a
 
       assert MingaEditor.Agent.PromptBuffer.prompt_text(active_a.workspace.agent_ui) ==
-               before_cursor <> "!" <> after_cursor
+               left <> "!" <> right
 
-      %{connection: %{target: history_target}} = Session.editor_snapshot(session_a)
+      history_target = ConnectionTarget.new(session_a, a, nil, make_ref())
 
       {active_a, revision} =
         PickerUI.open_loading(active_a, AgentHistorySource, %{
-          origin: {tab_a.group_id, history_target},
+          origin: {a, history_target},
           source: history_target,
           anchor: :tail
         })
 
-      active_b = MingaEditor.TabWorkflow.switch(active_a, tab_b.id)
-      assert Runtime.active_session(active_b.shell_runtime) == session_b
-      active_b = collect_arrival(active_b, session_b)
+      active_b = active_a |> Conversations.open_in_split(b) |> collect_arrival(session_b)
 
       assert :stale =
                PickerUI.apply_fetch_result(
                  active_b,
                  AgentHistorySource,
                  revision,
-                 {:error, "Late history result for the previous workspace"}
+                 {:error, "Late history result for the previous conversation"}
                )
 
       assert MingaEditor.Agent.PromptBuffer.prompt_text(active_b.workspace.agent_ui) ==
-               "preserved beta draft"
-
-      assert active_b.workspace.agent_ui.panel.visible
-      assert View.active?(active_b.workspace.agent_ui.view)
-      messages = TranscriptFixture.messages(active_b.workspace.agent_ui.panel.transcript)
-      assert {:assistant, "Draft answer"} in messages
-      refute {:assistant, "Focus answer"} in messages
+               "beta draft"
     end
 
     defp with_catalog_scheduler(state) do
@@ -2035,44 +1747,10 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       %{state | effect_scheduler: scheduler}
     end
 
-    test "a completed cold action does not activate Agent after switching away" do
-      state = with_catalog_scheduler(source_workspace_state())
-      pending = CatalogStartup.defer(state, :new)
-
-      assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, :ready}} = outcome},
-                     2_000
-
-      other = pending |> AgentCommands.new_agent_session() |> AgentSessionStart.settle()
-      session = Runtime.active_session(other.shell_runtime)
-      assert :ok = EffectScheduler.claim(scheduler, outcome)
-
-      {finished, %Outcome{value: {:stale, :agent_origin_changed}} = stale} =
-        CatalogStartup.apply(other, outcome)
-
-      EffectScheduler.finalize(scheduler, stale)
-      assert is_pid(session)
-      assert Runtime.active_session(finished.shell_runtime) == session
-    end
-
-    test "a deferred Agent start finishes in its departed workspace without taking focus" do
+    test "a deferred start finishes in its exact conversation without taking source focus" do
       state = source_workspace_state() |> with_catalog_scheduler() |> with_agent_ingest()
-      tabs = state.shell_runtime.state.tab_bar
-      source_id = tabs.active_id
-
-      {tabs, tab} =
-        MingaEditor.TabWorkflow.insert_agent(
-          tabs,
-          "Starting",
-          state.frontend.terminal_viewport,
-          nil
-        )
-
-      {tabs, workspace} = TabBar.add_workspace(tabs, "Starting")
-
-      pending =
-        state
-        |> install_tab_bar(TabBar.move_tab_to_workspace(tabs, tab.id, workspace.id))
-        |> MingaEditor.TabWorkflow.switch(tab.id)
+      source_id = state.workspace.windows.active
+      {pending, _window, conversation} = with_starting_conversation(state)
 
       pending =
         MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
@@ -2082,9 +1760,9 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
             "draft before leaving"
           )
         )
-        |> CatalogStartup.defer({:start, workspace.id, false, false, nil})
+        |> CatalogStartup.defer({:start, conversation, false, false, nil})
 
-      departed = MingaEditor.TabWorkflow.switch(pending, source_id)
+      departed = AgentCommands.return_to_editor(pending)
 
       assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, :ready}} = outcome},
                      20_000
@@ -2101,9 +1779,9 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       assert_received {:applied, {failed, ^failure}}
       # The tab shows a plain sentence; the raw reason stays in the log.
       assert log =~ "Model catalog load failed: {:catalog_probe, :disk_full}"
-      assert Runtime.active_tab(failed.shell_runtime).id == source_id
+      assert failed.workspace.windows.active == source_id
 
-      failed = MingaEditor.TabWorkflow.switch(failed, tab.id)
+      failed = Conversations.open_in_split(failed, conversation)
 
       assert %{
                visible?: true,
@@ -2114,57 +1792,47 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
 
       {started, ^outcome} = CatalogStartup.apply(departed, outcome)
       EffectScheduler.finalize(scheduler, outcome)
-      assert Runtime.active_tab(started.shell_runtime).id == source_id
+      assert started.workspace.windows.active == source_id
 
       {^started, %Outcome{value: {:stale, :agent_origin_changed}}} =
         CatalogStartup.apply(started, outcome)
 
       started = AgentSessionStart.settle(started)
-      assert Runtime.active_tab(started.shell_runtime).id == source_id
-      returned = MingaEditor.TabWorkflow.switch(started, tab.id)
-      session = Runtime.active_session(returned.shell_runtime)
+      assert started.workspace.windows.active == source_id
+      returned = Conversations.open_in_split(started, conversation)
+      session = Conversations.session(returned)
       assert is_pid(session)
       on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
-      returned = collect_arrival(returned, session)
+
+      assert_receive {:agent_event, ^session, {:connection_changed, %{provider_phase: :running}}} =
+                       connection
+
+      {:noreply, returned} = MingaEditor.handle_info(connection, returned)
 
       assert %{visible?: true, lifecycle: :conversation, prompt: "draft before leaving"} =
                Minga.Test.AgentWorkflowDriver.chat_model(returned)
     end
 
-    defp with_active_agent_workspace(state) do
-      tabs = state.shell_runtime.state.tab_bar
-
-      {tabs, tab} =
-        MingaEditor.TabWorkflow.insert_agent(
-          tabs,
-          "Starting",
-          state.frontend.terminal_viewport,
-          nil
-        )
-
-      {tabs, workspace} = TabBar.add_workspace(tabs, "Starting")
-
-      state =
-        state
-        |> install_tab_bar(TabBar.move_tab_to_workspace(tabs, tab.id, workspace.id))
-        |> MingaEditor.TabWorkflow.switch(tab.id)
-
-      {state, tab, workspace}
+    defp with_starting_conversation(state) do
+      id = "session-test-#{System.unique_integer([:positive])}"
+      entry = Conversation.new(id, UIState.new() |> UIState.toggle())
+      state = state |> Conversations.open(entry) |> Conversations.open_in_split(id)
+      {state, state.workspace.windows.active, id}
     end
 
     test "a deferred Agent start ignores catalog progress and replaced starts until the load settles" do
-      {pending, _tab, workspace} =
+      {pending, _window, conversation} =
         source_workspace_state()
         |> with_catalog_scheduler()
         |> with_agent_ingest()
-        |> with_active_agent_workspace()
+        |> with_starting_conversation()
 
       pending =
         MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
           pending,
           MingaEditor.Agent.PromptBuffer.set_prompt_text(pending.workspace.agent_ui, "keep me")
         )
-        |> CatalogStartup.defer({:start, workspace.id, false, false, nil})
+        |> CatalogStartup.defer({:start, conversation, false, false, nil})
 
       assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, :ready}} = outcome},
                      20_000
@@ -2193,7 +1861,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       {started, ^outcome} = CatalogStartup.apply(still_starting, outcome)
       EffectScheduler.finalize(scheduler, outcome)
       started = AgentSessionStart.settle(started)
-      session = Runtime.active_session(started.shell_runtime)
+      session = Conversations.session(started)
       assert is_pid(session)
       on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
 
@@ -2203,12 +1871,12 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       refute match?({:failed, _}, started_lifecycle)
     end
 
-    test "Retry runs a failed start again in the same tab and keeps the draft" do
-      {pending, tab, workspace} =
+    test "Retry runs a failed start again in the same split and keeps the draft" do
+      {pending, window, conversation} =
         source_workspace_state()
         |> with_catalog_scheduler()
         |> with_agent_ingest()
-        |> with_active_agent_workspace()
+        |> with_starting_conversation()
 
       pending =
         MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
@@ -2218,7 +1886,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
             "draft to keep"
           )
         )
-        |> CatalogStartup.defer({:start, workspace.id, false, false, nil})
+        |> CatalogStartup.defer({:start, conversation, false, false, nil})
 
       assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, :ready}} = outcome},
                      20_000
@@ -2236,13 +1904,13 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
 
       retried = MingaEditor.Commands.execute(failed, :agent_retry_start)
       assert retried.workspace.agent_ui.chat_lifecycle == :starting
-      assert Runtime.active_tab(retried.shell_runtime).id == tab.id
+      assert retried.workspace.windows.active == window
 
       assert MingaEditor.Agent.PromptBuffer.prompt_text(retried.workspace.agent_ui) ==
                "draft to keep"
 
       started = AgentSessionStart.settle(retried)
-      session = Runtime.active_session(started.shell_runtime)
+      session = Conversations.session(started)
       assert is_pid(session)
       on_exit(fn -> MingaAgent.SessionManager.stop_session_by_pid(session) end)
 
@@ -2302,7 +1970,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
 
     test "Enter in the composer's Insert adds a newline and does not retry a failed start" do
-      {state, _tab, _workspace} = with_active_agent_workspace(source_workspace_state())
+      {state, _window, _conversation} = with_starting_conversation(source_workspace_state())
       failure = StartFailure.timed_out(StartRequest.new(false, false, nil))
       composer = failed_composer(state, failure, "draft to keep")
       assert Minga.Editing.inserting?(composer)
@@ -2314,11 +1982,11 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
 
     test "Enter in the composer's Normal mode retries a failed start and keeps the draft" do
-      {state, tab, _workspace} =
+      {state, window, _conversation} =
         source_workspace_state()
         |> with_catalog_scheduler()
         |> with_agent_ingest()
-        |> with_active_agent_workspace()
+        |> with_starting_conversation()
 
       for visible? <- [true, false] do
         failure = StartFailure.timed_out(StartRequest.new(false, false, nil))
@@ -2339,14 +2007,14 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
           flunk(retry_diagnosis(composer, retried, visible?: visible?))
         end
 
-        assert Runtime.active_tab(retried.shell_runtime).id == tab.id
+        assert retried.workspace.windows.active == window
 
         assert MingaEditor.Agent.PromptBuffer.prompt_text(retried.workspace.agent_ui) ==
                  "draft to keep"
 
         started = AgentSessionStart.settle(retried)
 
-        if session = Runtime.active_session(started.shell_runtime) do
+        if session = Conversations.session(started) do
           MingaAgent.SessionManager.stop_session_by_pid(session)
         end
 
@@ -2357,7 +2025,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
 
     test "Enter in the composer opens provider setup when setup is the remedy" do
-      {state, _tab, _workspace} = with_active_agent_workspace(source_workspace_state())
+      {state, _window, _conversation} = with_starting_conversation(source_workspace_state())
 
       composer =
         state
@@ -2367,8 +2035,8 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       opened = press_enter(composer)
 
       # Without a session the model picker reports why it cannot open.
-      assert %{message: "Connection details are unavailable." <> _} =
-               opened.workspace.agent_ui.view.toast
+      assert "Connection details are unavailable. Reopen the conversation." ==
+               opened.shell_runtime.state.notice.message
 
       assert opened.workspace.agent_ui.chat_lifecycle ==
                composer.workspace.agent_ui.chat_lifecycle
@@ -2378,7 +2046,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
 
     test "a remote session crash offers no remedy and Enter is not taken over" do
-      {state, _tab, _workspace} = with_active_agent_workspace(source_workspace_state())
+      {state, _window, _conversation} = with_starting_conversation(source_workspace_state())
       node = "remote@host"
 
       remote =
@@ -2399,7 +2067,7 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     end
 
     test "Retry does nothing unless the active tab shows a retryable failed start" do
-      {state, _tab, _workspace} = with_active_agent_workspace(source_workspace_state())
+      {state, _window, _conversation} = with_starting_conversation(source_workspace_state())
 
       for lifecycle <- [
             :starting,
@@ -2414,279 +2082,19 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       end
     end
 
-    test "a pending file-to-Agent toggle keeps the file editable and can retry after failure" do
-      state = with_catalog_scheduler(source_workspace_state())
-      file = state.workspace.buffers.active
-      action = {:toggle, AgentCommands.catalog_destination(state)}
-      pending = CatalogStartup.defer(state, action)
-      assert Runtime.active_tab_kind(pending.shell_runtime) == :file
-      assert AgentCommands.catalog_destination(pending) == :absent
-      :ok = BufferProcess.insert_text(file, "edit while loading")
+    test "a conversation admitted in the background prepares a usable draft before first focus" do
+      state = source_workspace_state() |> with_agent_ingest()
+      source = state.workspace.windows.active
 
-      assert_receive {:effect_result, scheduler, %Outcome{request: request} = outcome}, 2_000
-      assert request.effect.action == action
-      assert :ok = EffectScheduler.claim(scheduler, outcome)
-      failed = Outcome.failed(request, :model_catalog_unavailable)
-      {state, ^failed} = CatalogStartup.apply(pending, failed)
-      EffectScheduler.finalize(scheduler, failed)
-      assert Runtime.active_tab_kind(state.shell_runtime) == :file
-      assert BufferProcess.content(file) =~ "edit while loading"
+      started =
+        AgentSession.start_conversation(state, background: true) |> AgentSessionStart.settle()
 
-      state = CatalogStartup.defer(state, action)
+      assert started.workspace.windows.active == source
 
-      assert_receive {:effect_result, ^scheduler, %Outcome{value: {:completed, :ready}} = retry},
-                     2_000
-
-      assert :ok = EffectScheduler.claim(scheduler, retry)
-      {opened, ^retry} = CatalogStartup.apply(state, retry)
-      EffectScheduler.finalize(scheduler, retry)
-      assert Runtime.active_tab_kind(opened.shell_runtime) == :agent
-    end
-
-    test "a cold restore does not replace an Agent destination created after admission" do
-      state = with_catalog_scheduler(source_workspace_state())
-      source_id = state.shell_runtime.state.tab_bar.active_id
-      pending = CatalogStartup.defer(state, {:restore, :absent, "original-saved-id", nil, nil})
-
-      assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, :ready}} = outcome},
-                     2_000
-
-      opened = pending |> AgentCommands.new_agent_session() |> AgentSessionStart.settle()
-      session = Runtime.active_session(opened.shell_runtime)
-      assert is_pid(session)
-      returned = MingaEditor.TabWorkflow.switch(opened, source_id)
-
-      assert :ok = EffectScheduler.claim(scheduler, outcome)
-
-      {finished, %Outcome{value: {:stale, :agent_origin_changed}} = stale} =
-        CatalogStartup.apply(returned, outcome)
-
-      EffectScheduler.finalize(scheduler, stale)
-      assert Runtime.active_tab_kind(finished.shell_runtime) == :file
-      assert {_tab, _owner, ^session} = AgentCommands.catalog_destination(finished)
-    end
-
-    test "new_agent_session from empty tab bar activates first real tab through workflow" do
-      state = base_state()
-      tab_bar = TabBar.new_empty("/tmp/minga-empty-launchpad")
-
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          Runtime.state(state.shell_runtime),
-          tab_bar
-        )
-
-      state = %{
-        state
-        | workspace: WorkspaceState.enter_empty_state(state.workspace),
-          shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-      }
-
-      new_state = state |> AgentCommands.new_agent_session() |> AgentSessionStart.settle()
-      tab_bar = new_state.shell_runtime.state.tab_bar
-      active_tab = TabBar.active(tab_bar)
-      {_window_id, active_window} = WorkspaceState.find_agent_chat_window(new_state.workspace)
-      active_workspace = TabBar.active_workspace(tab_bar)
-
-      assert tab_bar.active_id == 1
-      assert tab_bar.next_id == 2
-      assert active_tab.kind == :agent
-      assert Runtime.active_tab_kind(new_state.shell_runtime) == :agent
-      assert new_state.workspace.buffers.active == nil
-      assert MingaEditor.Window.Content.agent_chat?(active_window.content)
-      assert %WorkspaceAgent{session: session} = active_workspace.payload
-      assert is_pid(session)
-      assert %TabAgent{session: ^session} = active_tab.payload
-    end
-
-    test "switching back to the source file tab restores file content" do
-      state = source_workspace_state()
-      file_tab_id = state.shell_runtime.state.tab_bar.active_id
-
-      new_state = AgentCommands.new_agent_session(state)
-      switched = MingaEditor.TabWorkflow.switch(new_state, file_tab_id)
-      active_window = switched.workspace.windows.map[switched.workspace.windows.active]
-
-      assert MingaEditor.Shell.Runtime.active_tab_kind(switched.shell_runtime) == :file
-      assert active_window.content == {:buffer, switched.workspace.buffers.active}
-      refute MingaEditor.Window.Content.agent_chat?(active_window.content)
-    end
-
-    test "switching to a file tab inside an agent workspace restores file content" do
-      state = source_workspace_state()
-      file_tab_id = state.shell_runtime.state.tab_bar.active_id
-      file_tab = TabBar.get(state.shell_runtime.state.tab_bar, file_tab_id)
-
-      new_state = AgentCommands.new_agent_session(state)
-      agent_workspace_id = TabBar.active_workspace_id(new_state.shell_runtime.state.tab_bar)
-
-      tab_bar =
-        new_state.shell_runtime.state.tab_bar
-        |> TabBar.move_tab_to_workspace(file_tab_id, agent_workspace_id)
-        |> TabBar.update_context(file_tab_id, file_tab.context)
-
-      switched =
-        new_state
-        |> then(fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              tab_bar
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-        |> MingaEditor.TabWorkflow.switch(file_tab_id)
-
-      active_window = switched.workspace.windows.map[switched.workspace.windows.active]
-
-      assert TabBar.active_workspace_id(switched.shell_runtime.state.tab_bar) ==
-               agent_workspace_id
-
-      assert MingaEditor.Shell.Runtime.active_tab_kind(switched.shell_runtime) == :file
-      assert active_window.content == {:buffer, switched.workspace.buffers.active}
-      refute MingaEditor.Window.Content.agent_chat?(active_window.content)
-    end
-
-    test "creating from an existing agent workspace preserves the source tab context" do
-      state = active_agent_workspace_state()
-      old_tab = TabBar.active(state.shell_runtime.state.tab_bar)
-      old_session = old_tab.payload.session
-
-      new_state = AgentCommands.new_agent_session(state)
-      tab_bar = new_state.shell_runtime.state.tab_bar
-      updated_old_tab = TabBar.get(tab_bar, old_tab.id)
-      old_context = TabContext.to_workspace_map(updated_old_tab.context)
-      new_session = TabBar.active(tab_bar).payload.session
-
-      assert old_context.buffers.active == nil
-      assert old_session != nil
-      assert new_session != old_session
-      assert new_state.workspace.buffers.active == nil
-
-      {_win_id, agent_window} =
-        MingaEditor.Session.State.find_agent_chat_window(new_state.workspace)
-
-      assert agent_window.content == {:agent_chat, :semantic}
-    end
-
-    test "background agent session creation does not switch active workspace" do
-      state = source_workspace_with_background_agent_tab()
-      source_active_id = state.shell_runtime.state.tab_bar.active_id
-      source_workspace = TabBar.get_workspace(state.shell_runtime.state.tab_bar, 0)
-
-      new_state = state |> AgentSession.start_agent_session() |> AgentSessionStart.settle()
-      tab_bar = new_state.shell_runtime.state.tab_bar
-      agent_workspaces = Enum.filter(tab_bar.workspaces, &(&1.kind == :agent))
-
-      assert tab_bar.active_id == source_active_id
-      assert TabBar.active_workspace_id(tab_bar) == 0
-      manual_workspace = TabBar.get_workspace(tab_bar, 0)
-      assert manual_workspace.files == source_workspace.files
-      assert manual_workspace.payload == source_workspace.payload
-      assert [%{files: [], payload: %WorkspaceAgent{session: session}}] = agent_workspaces
-      assert is_pid(session)
-    end
-
-    test "starting from an active agent workspace preserves session UI and clears the active workspace payload" do
-      state = active_agent_workspace_state()
-
-      state =
-        MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-          state,
-          state.workspace.agent_ui
-          |> MingaEditor.Agent.PromptBuffer.ensure()
-          |> MingaEditor.Agent.PromptBuffer.set_prompt_text("active draft")
-        )
-
-      new_state = state |> AgentSession.start_agent_session() |> AgentSessionStart.settle()
-      active_workspace = TabBar.active_workspace(new_state.shell_runtime.state.tab_bar)
-
-      assert MingaEditor.Agent.PromptBuffer.input_text(new_state.workspace.agent_ui.panel) ==
-               "active draft"
-
-      assert %WorkspaceAgent{agent_ui: nil, session: session} = active_workspace.payload
-      assert is_pid(session)
-    end
-
-    test "an admitted agent workspace has a usable draft before its first focus" do
-      state = active_agent_workspace_state()
-      refute state.workspace.agent_ui.panel.input_focused
-      state = MingaEditor.AgentLifecycle.maybe_start_session(state)
-      prompt = state.workspace.agent_ui.panel.prompt_buffer
-      assert Minga.Buffer.content(prompt) == ""
-      assert state.workspace.editing.mode == :normal
-      refute state.workspace.agent_ui.panel.input_focused
-
-      Minga.Buffer.insert_text(prompt, "unfinished draft")
-      cursor = Minga.Buffer.cursor(prompt)
-      state = MingaEditor.AgentLifecycle.maybe_start_session(state)
-
-      assert Minga.Buffer.content(state.workspace.agent_ui.panel.prompt_buffer) ==
-               "unfinished draft"
-
-      assert Minga.Buffer.cursor(state.workspace.agent_ui.panel.prompt_buffer) == cursor
-    end
-  end
-
-  test "detach remote session command disconnects workspace payload and agent tab payload" do
-    test_pid = self()
-
-    Process.put(:minga_editor_remote_detach, fn remote_node, session_id ->
-      send(test_pid, {:detach, remote_node, session_id})
-      :ok
-    end)
-
-    on_exit(fn -> Process.delete(:minga_editor_remote_detach) end)
-
-    state = base_state(session: nil)
-    session_id = "session-1"
-
-    remote_pid =
-      :erlang.binary_to_term(<<131, 103, 100, 0, 11, "remote@stub", 0, 0, 0, 1, 0, 0, 0, 0, 1>>)
-
-    tab_bar = state.shell_runtime.state.tab_bar
-    workspace_id = TabBar.active_workspace_id(tab_bar)
-
-    workspace =
-      tab_bar
-      |> TabBar.get_workspace(workspace_id)
-      |> MingaEditor.State.Workspace.set_session(remote_pid)
-      |> MingaEditor.State.Workspace.set_remote_session(
-        MingaEditor.State.Workspace.RemoteSession.new("remote", session_id, :connected, 0)
-      )
-
-    state =
-      install_tab_bar(
-        state,
-        TabBar.accept_workspace(tab_bar, workspace)
-      )
-
-    result = MingaEditor.Commands.execute(state, :detach_remote_session)
-
-    assert_receive {:detach, :remote@stub, ^session_id}
-    tab_bar = result.shell_runtime.state.tab_bar
-    workspace = TabBar.get_workspace(tab_bar, workspace_id)
-    assert workspace.payload.remote_session.connection_status == :disconnected
-    assert TabBar.get(tab_bar, 1).payload.connection_status == :disconnected
-  end
-
-  # ── cycle_agent_tabs ─────────────────────────────────────────────────────
-
-  describe "cycle_agent_tabs/1" do
-    test "creates an agent tab when none exist" do
-      state = base_state()
-      new_state = AgentCommands.cycle_agent_tabs(state)
-
-      agent_tabs = TabBar.filter_by_kind(new_state.shell_runtime.state.tab_bar, :agent)
-      assert agent_tabs != []
+      [id] = Map.keys(started.conversations)
+      assert {:ok, %Conversation{ui: ui}} = Conversations.fetch(started, id)
+      assert MingaEditor.Agent.PromptBuffer.prompt_text(ui) == ""
+      refute ui.panel.input_focused
     end
   end
 

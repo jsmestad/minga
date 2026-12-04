@@ -113,9 +113,7 @@ defmodule MingaEditor do
           | {:pane_generation_allocator, (-> pos_integer())}
 
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.{TabBar, Workspace}
   alias MingaEditor.State.Mouse, as: MouseState
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
 
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
@@ -464,6 +462,29 @@ defmodule MingaEditor do
 
   @impl true
   @spec handle_call(term(), GenServer.from(), state()) :: {:reply, term(), state()}
+  def handle_call(
+        {:stage_remote_attachment, request,
+         {server, id, session,
+          %MingaEditor.Remote.SessionClient.Attachment{pid: endpoint, id: id, session: session}} =
+           handle, fenced},
+        {worker, _tag},
+        state
+      )
+      when node(worker) == node() and node(endpoint) == node() do
+    if Map.get(state.remote.server_status, server) != :disconnected and
+         MingaEditor.Agent.ConversationRestore.accepts_identity?(state, {id, server}) do
+      case MingaEditor.State.Remote.stage_attach(state.remote, request, handle, fenced) do
+        {:ok, remote} -> {:reply, :ok, %{state | remote: remote}}
+        :stale -> {:reply, {:error, :stale_attachment}, state}
+      end
+    else
+      {:reply, {:error, :stale_attachment}, state}
+    end
+  end
+
+  def handle_call({:stage_remote_attachment, _request, _handle, _fenced}, _from, state),
+    do: {:reply, {:error, :stale_attachment}, state}
+
   def handle_call({:open_file, file_path}, _from, state) do
     case BufferRegistry.open_file_by_path_result(state, file_path) do
       {:ok, new_state} ->
@@ -1341,15 +1362,6 @@ defmodule MingaEditor do
     end
   end
 
-  # A Diff Review parse finished off the Editor process. Install it and render
-  # only when the current review still wants that text.
-  def handle_info({:agent_review_highlight, key, result}, state) do
-    case MingaEditor.Agent.ReviewHighlightWorkflow.complete(state, key, result) do
-      {:accepted, new_state} -> {:noreply, Renderer.render_or_async(new_state)}
-      :stale -> {:noreply, state}
-    end
-  end
-
   # ── Handler-delegated bare atom events ─────────────────────────────────────
   # Bare atom messages routed to HighlightHandler or SessionHandler via a module
   # attribute map (guard-safe via is_map_key/2).
@@ -1553,21 +1565,60 @@ defmodule MingaEditor do
      )}
   end
 
-  def handle_info({:agent_event, session_pid, event}, state) do
+  def handle_info({:agent_event, session_pid, event}, state) when node(session_pid) == node() do
     Log.debug(:agent, "[event] #{inspect(event)}")
     route_agent_event(state, session_pid, event)
   end
 
-  def handle_info({:agent_question_attachment, session, receipt}, state)
-      when is_pid(session) and node(session) != node() and is_binary(receipt) and
-             byte_size(receipt) == 32 do
+  def handle_info({:remote_agent_event, endpoint, session, event}, state) do
+    case MingaEditor.Remote.SessionClient.driver(state, session) do
+      %{pid: ^endpoint} -> route_agent_event(state, session, event)
+      _retired -> {:noreply, state}
+    end
+  end
+
+  def handle_info({:remote_agent_authority_ready, endpoint, session}, state) do
     state =
-      state
-      |> MingaEditor.Agent.QuestionResponse.bind_remote_attachment(session, receipt)
-      |> MingaEditor.Agent.DraftWorkflow.driver_reattached(session)
-      |> MingaEditor.Agent.QueueWorkflow.refresh(session)
+      case MingaEditor.Remote.SessionClient.driver(state, session) do
+        %{pid: ^endpoint} ->
+          state
+          |> MingaEditor.Agent.DraftWorkflow.driver_reattached(session)
+          |> MingaEditor.Agent.QueueWorkflow.refresh(session)
+
+        _retired ->
+          state
+      end
 
     {:noreply, state}
+  end
+
+  def handle_info({:remote_agent_released, key, endpoint, completion, result}, state)
+      when result in [:detached, :uncertain] do
+    case MingaEditor.State.Remote.released(state.remote, key, endpoint, completion, result) do
+      {:ok, remote} ->
+        Process.demonitor(completion, [:flush])
+        {:noreply, %{state | remote: remote}}
+
+      :stale ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:remote_agent_down, endpoint, session, reason}, state) do
+    case MingaEditor.Remote.SessionClient.driver(state, session) do
+      %{pid: ^endpoint, id: id} ->
+        event = %MingaAgent.SessionManager.SessionStoppedEvent{
+          session_id: id,
+          pid: session,
+          reason: reason
+        }
+
+        {:noreply,
+         MingaEditor.Handlers.EventDispatcher.dispatch(state, :agent_session_stopped, event, nil)}
+
+      _retired ->
+        {:noreply, state}
+    end
   end
 
   def handle_info({:agent_question_response_failed, offer, reason}, state) do
@@ -1601,8 +1652,14 @@ defmodule MingaEditor do
   # Agent session deaths are handled via :agent_session_stopped events from SessionManager.
   def handle_info({:DOWN, ref, :process, pid, reason} = message, state) do
     case local_request_response(state, message) do
-      {:handled, updated} -> {:noreply, updated}
-      :unrelated -> handle_dependency_down(state, ref, pid, reason)
+      {:handled, updated} ->
+        {:noreply, updated}
+
+      :unrelated ->
+        case MingaEditor.State.Remote.release_down(state.remote, pid, ref) do
+          {:ok, remote} -> {:noreply, %{state | remote: remote}}
+          :unrelated -> handle_dependency_down(state, ref, pid, reason)
+        end
     end
   end
 
@@ -2005,18 +2062,19 @@ defmodule MingaEditor do
   defp route_agent_event(
          state,
          session,
-         {:connection_input_requested, workspace_id, %{session: session} = target, ref, method}
+         {:connection_input_requested, id, %{session: session, session_id: id} = target, ref,
+          method}
        ) do
-    state = MingaEditor.Agent.ConnectionSetup.offer(state, workspace_id, target, ref, method)
+    state = MingaEditor.Agent.ConnectionSetup.offer(state, target, ref, method)
     {:noreply, schedule_render(state, 16)}
   end
 
   defp route_agent_event(
          state,
          session,
-         {:connection_api_key_saved, workspace_id, %{session: session} = target, ref}
+         {:connection_api_key_saved, id, %{session: session, session_id: id} = target, ref}
        ) do
-    state = MingaEditor.Agent.ConnectionSetup.saved(state, workspace_id, target, ref)
+    state = MingaEditor.Agent.ConnectionSetup.saved(state, target, ref)
     {:noreply, schedule_render(state, 16)}
   end
 
@@ -2024,10 +2082,9 @@ defmodule MingaEditor do
          state,
          session,
          {:oauth_manual_requested, id,
-          %MingaAgent.OAuth.ManualReady{target: %{session: session}} = ready}
+          %MingaAgent.OAuth.ManualReady{target: %{session: session, session_id: id}} = ready}
        ) do
-    state =
-      MingaEditor.Agent.ConnectionSetup.offer_oauth(state, id, ready)
+    state = MingaEditor.Agent.ConnectionSetup.offer_oauth(state, ready)
 
     {:noreply, schedule_render(state, 16)}
   end
@@ -2035,18 +2092,19 @@ defmodule MingaEditor do
   defp route_agent_event(
          state,
          session,
-         {:oauth_acquisition_failed, id, %{session: session} = target, _operation_ref, reason}
+         {:oauth_acquisition_failed, id, %{session: session, session_id: id} = target, ref,
+          reason}
        ) do
-    state = MingaEditor.Agent.ConnectionSetup.oauth_failed(state, id, target, reason)
+    state = MingaEditor.Agent.ConnectionSetup.oauth_failed(state, target, ref, reason)
     {:noreply, schedule_render(state, 16)}
   end
 
   defp route_agent_event(
          state,
          session,
-         {:connection_oauth_saved, id, %{session: session} = target, _ref}
+         {:connection_oauth_saved, id, %{session: session, session_id: id} = target, _ref}
        ) do
-    state = MingaEditor.Agent.ConnectionSetup.oauth_saved(state, id, target)
+    state = MingaEditor.Agent.ConnectionSetup.oauth_saved(state, target)
     {:noreply, schedule_render(state, 16)}
   end
 
@@ -2056,7 +2114,8 @@ defmodule MingaEditor do
   end
 
   # Every session the editor follows is a task, whichever tab shows it; inline sessions are not.
-  @spec observe_task(EditorState.t(), pid(), term(), atom()) :: EditorState.t()
+  @spec observe_task(EditorState.t(), pid(), term(), atom() | {:conversation, String.t()}) ::
+          EditorState.t()
   defp observe_task(state, _session_pid, _event, owner) when owner in [:inline_edit, :inline_ask],
     do: state
 
@@ -2075,7 +2134,12 @@ defmodule MingaEditor do
     route_agent_stream_batch(state, session_pid, batch, owner)
   end
 
-  @spec route_agent_stream_batch(EditorState.t(), pid(), [term()], atom()) ::
+  @spec route_agent_stream_batch(
+          EditorState.t(),
+          pid(),
+          [term()],
+          atom() | {:conversation, String.t()}
+        ) ::
           {:noreply, EditorState.t()}
   defp route_agent_stream_batch(state, _session_pid, batch, :active_agent) do
     {:noreply, Events.dispatch_batch(state, batch)}
@@ -2087,7 +2151,8 @@ defmodule MingaEditor do
     {:noreply, schedule_render(state, 16)}
   end
 
-  @spec route_agent_event(EditorState.t(), pid(), term(), atom()) :: {:noreply, EditorState.t()}
+  @spec route_agent_event(EditorState.t(), pid(), term(), atom() | {:conversation, String.t()}) ::
+          {:noreply, EditorState.t()}
   defp route_agent_event(state, session_pid, event, :inline_edit) do
     state = InlineEditEvents.handle_event(state, session_pid, event)
     {:noreply, schedule_render(state, 16)}
@@ -2105,6 +2170,11 @@ defmodule MingaEditor do
   end
 
   defp route_agent_event(state, _session_pid, _event, :unreachable), do: {:noreply, state}
+
+  defp route_agent_event(state, _session_pid, event, {:conversation, id}) do
+    state = MingaEditor.Handlers.EventDispatcher.background_conversation_event(state, id, event)
+    {:noreply, schedule_render(state, 16)}
+  end
 
   defp route_agent_event(state, session_pid, event, :background) do
     state = MingaEditor.Shell.Workflow.ensure_available(state)
@@ -2164,7 +2234,12 @@ defmodule MingaEditor do
   end
 
   @spec agent_event_owner(EditorState.t(), pid()) ::
-          :inline_edit | :inline_ask | :active_agent | :background | :unreachable
+          :inline_edit
+          | :inline_ask
+          | :active_agent
+          | :background
+          | :unreachable
+          | {:conversation, String.t()}
   defp agent_event_owner(state, session_pid) do
     if InlineEditEvents.session?(state, session_pid) do
       :inline_edit
@@ -2174,7 +2249,7 @@ defmodule MingaEditor do
   end
 
   @spec agent_event_owner_without_inline_edit(EditorState.t(), pid()) ::
-          :inline_ask | :active_agent | :background | :unreachable
+          :inline_ask | :active_agent | :background | :unreachable | {:conversation, String.t()}
   defp agent_event_owner_without_inline_edit(state, session_pid) do
     if InlineAskEvents.session?(state, session_pid) do
       :inline_ask
@@ -2184,33 +2259,9 @@ defmodule MingaEditor do
   end
 
   @spec active_or_background_agent_event(EditorState.t(), pid()) ::
-          :active_agent | :background | :unreachable
-  defp active_or_background_agent_event(
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}}},
-         session_pid
-       ) do
-    case TabBar.active_workspace(tabs) do
-      %Workspace{
-        payload: %WorkspaceAgent{
-          session: ^session_pid,
-          remote_session: %{connection_status: status}
-        }
-      }
-      when status != :connected ->
-        :unreachable
-
-      %Workspace{payload: %WorkspaceAgent{session: ^session_pid}} ->
-        :active_agent
-
-      _other ->
-        :background
-    end
-  end
-
+          :active_agent | :background | :unreachable | {:conversation, String.t()}
   defp active_or_background_agent_event(state, session_pid) do
-    if MingaEditor.Shell.Runtime.active_session(state.shell_runtime) == session_pid,
-      do: :active_agent,
-      else: :background
+    MingaEditor.Handlers.EventDispatcher.conversation_event_owner(state, session_pid)
   end
 
   # ── Agent lifecycle ──────────────────────────────────────────────────────

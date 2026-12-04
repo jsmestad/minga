@@ -21,26 +21,14 @@ defmodule MingaEditor.Shell.Traditional do
 
   @behaviour MingaEditor.Shell
 
-  alias MingaEditor.Agent.Activity
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Commands.AgentSession
   alias MingaEditor.GitStatus.TUIState
   alias Minga.Buffer
   alias Minga.Project.FileRef
   alias MingaEditor.BufferFileIdentity
-  alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Workspace
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
   alias MingaEditor.State.Tab.Context, as: TabContext
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.TabBar
-  alias MingaAgent.Subagent.Handle
-  alias MingaEditor.State.Windows
-  alias MingaEditor.Window
-  alias MingaEditor.WindowTree
-  alias MingaEditor.Viewport
   alias MingaEditor.Shell.BufferMetadata
   alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.RenderPipeline.Input, as: RenderInput
@@ -65,33 +53,6 @@ defmodule MingaEditor.Shell.Traditional do
 
   def handle_event(%ShellState{tab_bar: nil} = shell_state, workspace, _event) do
     {shell_state, workspace}
-  end
-
-  def handle_event(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        {:background_subagent_started, %MingaAgent.Subagent.Handle{} = handle,
-         %Viewport{} = viewport}
-      ) do
-    if TabBar.find_by_session(tb, handle.pid) do
-      {shell_state, workspace}
-    else
-      label = MingaAgent.Subagent.Handle.label(handle)
-      context = background_agent_context(workspace, viewport)
-      {tb, tab} = MingaEditor.TabWorkflow.insert_agent(tb, label, context)
-
-      tab = Tab.mark_background_subagent(tab, handle)
-      {tb, agent_workspace} = TabBar.add_workspace(tb, label, handle.pid)
-      agent_workspace = Workspace.set_agent_status(agent_workspace, :thinking)
-
-      tb =
-        tb
-        |> TabBar.accept_tab(tab)
-        |> TabBar.move_tab_to_workspace(tab.id, agent_workspace.id)
-        |> TabBar.accept_workspace(agent_workspace)
-
-      {ShellState.install_tab_bar(shell_state, tb), workspace}
-    end
   end
 
   def handle_event(shell_state, workspace, _event) do
@@ -119,9 +80,7 @@ defmodule MingaEditor.Shell.Traditional do
         workspace,
         {:workspace_close, ws_id}
       ) do
-    stop_workspace_session(TabBar.get_workspace(tb, ws_id))
     tab_bar = TabBar.remove_workspace(tb, ws_id)
-    {tab_bar, workspace} = sync_workspace_agent_ui(tab_bar, workspace)
     shell_state = ShellState.install_tab_bar(shell_state, tab_bar)
     {shell_state, workspace}
   end
@@ -269,9 +228,6 @@ defmodule MingaEditor.Shell.Traditional do
       {_, %Tab{kind: :file}} ->
         show_in_focused_window(shell_state, workspace)
 
-      {_, %Tab{kind: :agent}} ->
-        open_buffer_from_agent_tab(shell_state, prev_workspace, workspace, metadata)
-
       # The project home is showing: the file goes back into the project's editor, or starts it.
       {_, nil} ->
         case TabBar.editor_tab(tb, 0) do
@@ -322,10 +278,6 @@ defmodule MingaEditor.Shell.Traditional do
 
         {ShellState.install_tab_bar(shell_state, tb), workspace}
 
-      %Tab{} ->
-        tb = TabBar.update_context(tb, tb.active_id, SessionState.to_tab_context(workspace))
-        {ShellState.install_tab_bar(shell_state, tb), workspace}
-
       nil ->
         {shell_state, workspace}
     end
@@ -346,221 +298,11 @@ defmodule MingaEditor.Shell.Traditional do
   @impl true
   @spec on_agent_event(ShellState.t(), SessionState.t(), pid(), term()) ::
           {ShellState.t(), SessionState.t()}
-  def on_agent_event(%ShellState{tab_bar: nil} = shell_state, workspace, _session_pid, _event) do
-    {shell_state, workspace}
-  end
-
-  def on_agent_event(
-        %ShellState{tab_bar: %TabBar{} = tab_bar} = shell_state,
-        workspace,
-        session_pid,
-        {:connection_changed,
-         %MingaAgent.Session.ConnectionSnapshot{target: %{session: session_pid}} = connection}
-      ) do
-    tab_bar =
-      case TabBar.find_workspace_by_session(tab_bar, session_pid) do
-        %Workspace{payload: %WorkspaceAgent{remote_session: %{connection_status: status}}}
-        when status != :connected ->
-          tab_bar
-
-        %Workspace{payload: %WorkspaceAgent{agent_ui: %UIState{} = ui}} = owner ->
-          updated = Workspace.set_agent_ui(owner, UIState.project_connection(ui, connection))
-          TabBar.accept_workspace(tab_bar, updated)
-
-        _unowned ->
-          tab_bar
-      end
-
-    {ShellState.install_tab_bar(shell_state, tab_bar), workspace}
-  end
-
-  def on_agent_event(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        session_pid,
-        {:display_status_changed, status}
-      ) do
-    tb =
-      case TabBar.find_workspace_by_session(tb, session_pid) do
-        %Workspace{id: id} -> TabBar.set_workspace_agent_status(tb, id, status)
-        nil -> tb
-      end
-
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
-  end
-
-  def on_agent_event(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        session_pid,
-        {:status_changed, status}
-      ) do
-    # Set attention flag when agent needs user input
-    tb =
-      if status in [:idle, :stopped, :error] do
-        TabBar.set_attention_by_session(tb, session_pid, true)
-      else
-        tb
-      end
-
-    {ShellState.install_tab_bar(shell_state, record_turn_status(tb, session_pid, status)),
-     workspace}
-  end
-
-  def on_agent_event(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        session_pid,
-        {:approval_pending, _}
-      ) do
-    tb = TabBar.set_attention_by_session(tb, session_pid, true)
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
-  end
-
-  # A direct :error event raises attention so a background tab whose session
-  # crashes mid-stream still surfaces in the tab bar (the broader status_changed
-  # path also raises attention on :error, but a session can emit :error without
-  # a preceding :status_changed transition).
-  def on_agent_event(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        workspace,
-        session_pid,
-        {:error, _message}
-      ) do
-    tb = TabBar.set_attention_by_session(tb, session_pid, true)
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
-  end
-
-  def on_agent_event(shell_state, workspace, _session_pid, _event) do
-    {shell_state, workspace}
-  end
-
-  # A background workspace keeps its Agent UI on the workspace, so its turn starts and finishes are recorded there.
-  # Without this, a return shows the finished turn as running and the next turn counts the old turn's tools.
-  @spec record_turn_status(TabBar.t(), pid(), Tab.agent_status()) :: TabBar.t()
-  defp record_turn_status(tab_bar, session_pid, status) do
-    case TabBar.find_workspace_by_session(tab_bar, session_pid) do
-      %Workspace{payload: %WorkspaceAgent{agent_ui: %UIState{} = ui}} = owner ->
-        ui = UIState.replace_activity(ui, Activity.apply_status(ui.view.activity, status))
-        TabBar.accept_workspace(tab_bar, Workspace.set_agent_ui(owner, ui))
-
-      _unowned_or_active ->
-        tab_bar
-    end
-  end
+  def on_agent_event(shell_state, workspace, _session_pid, _event), do: {shell_state, workspace}
 
   @impl true
   @spec owns_agent_session?(ShellState.t(), pid()) :: boolean()
-  def owns_agent_session?(%ShellState{tab_bar: nil}, _session_pid), do: false
-
-  def owns_agent_session?(%ShellState{tab_bar: %TabBar{} = tab_bar}, session_pid) do
-    not is_nil(TabBar.find_by_session(tab_bar, session_pid)) or
-      not is_nil(TabBar.find_workspace_by_session(tab_bar, session_pid))
-  end
-
-  @impl true
-  @spec handle_agent_session_restarted(ShellState.t(), pid(), pid(), term()) ::
-          {ShellState.t(), boolean()}
-  def handle_agent_session_restarted(
-        %ShellState{tab_bar: nil} = shell_state,
-        _old_pid,
-        _new_pid,
-        _reason
-      ) do
-    {shell_state, false}
-  end
-
-  def handle_agent_session_restarted(
-        %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
-        old_pid,
-        new_pid,
-        _reason
-      ) do
-    {status, connection} = restarted_session_snapshot(new_pid)
-    updated_tb = update_restarted_session_tab_bar(tb, old_pid, new_pid, status, connection)
-    {ShellState.install_tab_bar(shell_state, updated_tb), updated_tb != tb}
-  end
-
-  @spec update_restarted_session_tab_bar(
-          TabBar.t(),
-          pid(),
-          pid(),
-          Tab.agent_status(),
-          MingaAgent.Session.ConnectionSnapshot.t() | nil
-        ) :: TabBar.t()
-  defp update_restarted_session_tab_bar(%TabBar{} = tb, old_pid, new_pid, status, connection) do
-    tb
-    |> update_restarted_session_tabs(old_pid, new_pid, status)
-    |> update_restarted_session_workspaces(old_pid, new_pid, status, connection)
-  end
-
-  @spec update_restarted_session_tabs(TabBar.t(), pid(), pid(), Tab.agent_status()) :: TabBar.t()
-  defp update_restarted_session_tabs(%TabBar{} = tb, old_pid, new_pid, _status) do
-    Enum.reduce(tb.tabs, tb, fn
-      %Tab{payload: %TabAgent{background_subagent: %Handle{pid: ^old_pid}}} = tab, acc ->
-        TabBar.accept_tab(acc, Tab.refresh_session_pid(tab, old_pid, new_pid))
-
-      %Tab{payload: %TabAgent{background_subagent: %Handle{parent_pid: ^old_pid}}} = tab, acc ->
-        TabBar.accept_tab(acc, Tab.refresh_session_pid(tab, old_pid, new_pid))
-
-      _tab, acc ->
-        acc
-    end)
-  end
-
-  @spec update_restarted_session_workspaces(
-          TabBar.t(),
-          pid(),
-          pid(),
-          Tab.agent_status(),
-          MingaAgent.Session.ConnectionSnapshot.t() | nil
-        ) :: TabBar.t()
-  defp update_restarted_session_workspaces(%TabBar{} = tb, old_pid, new_pid, status, connection) do
-    Enum.reduce(tb.workspaces, tb, fn
-      %Workspace{payload: %WorkspaceAgent{session: ^old_pid, agent_ui: ui}} = workspace, acc ->
-        workspace =
-          workspace
-          |> Workspace.refresh_session_pid(old_pid, new_pid)
-          |> maybe_set_workspace_agent_status(status)
-          |> preserve_workspace_conversation(ui, old_pid, connection)
-
-        TabBar.accept_workspace(acc, workspace)
-
-      _workspace, acc ->
-        acc
-    end)
-  end
-
-  @spec preserve_workspace_conversation(
-          Workspace.t(),
-          UIState.t() | nil,
-          pid(),
-          MingaAgent.Session.ConnectionSnapshot.t() | nil
-        ) :: Workspace.t()
-  defp preserve_workspace_conversation(workspace, %UIState{} = ui, old, connection) do
-    Workspace.set_agent_ui(
-      workspace,
-      UIState.confirm_managed_conversation_restart(ui, old, connection)
-    )
-  end
-
-  defp preserve_workspace_conversation(workspace, nil, _old, _connection), do: workspace
-
-  @spec restarted_session_snapshot(pid()) ::
-          {Tab.agent_status(), MingaAgent.Session.ConnectionSnapshot.t() | nil}
-  defp restarted_session_snapshot(new_pid) do
-    # minga:allow-blocking — Editor, once per agent session restart event to restore the tab status
-    %{display_status: status} = snapshot = MingaAgent.Session.editor_snapshot(new_pid)
-    {status, Map.get(snapshot, :connection)}
-  catch
-    :exit, _reason -> {nil, nil}
-  end
-
-  @spec maybe_set_workspace_agent_status(Workspace.t(), Tab.agent_status()) :: Workspace.t()
-  defp maybe_set_workspace_agent_status(workspace, nil), do: workspace
-
-  defp maybe_set_workspace_agent_status(workspace, status),
-    do: Workspace.set_agent_status(workspace, status)
+  def owns_agent_session?(%ShellState{}, _session_pid), do: false
 
   @impl true
   @spec drop_feature_state_source(ShellState.t(), MingaEditor.FeatureState.source()) ::
@@ -620,65 +362,15 @@ defmodule MingaEditor.Shell.Traditional do
 
   @impl true
   @spec set_tab_session(ShellState.t(), Tab.id(), pid() | nil) :: ShellState.t()
-  def set_tab_session(%ShellState{tab_bar: nil} = shell_state, _tab_id, _session_pid) do
-    shell_state
-  end
-
-  def set_tab_session(%ShellState{tab_bar: tb} = shell_state, tab_id, session_pid) do
-    tb =
-      case TabBar.get(tb, tab_id) do
-        %Tab{group_id: workspace_id} ->
-          TabBar.set_workspace_session(tb, workspace_id, session_pid)
-
-        nil ->
-          tb
-      end
-
-    ShellState.install_tab_bar(shell_state, tb)
-  end
+  def set_tab_session(%ShellState{} = shell_state, _tab_id, _session_pid), do: shell_state
 
   @impl true
   @spec active_session(ShellState.t()) :: pid() | nil
-  def active_session(%ShellState{tab_bar: nil}), do: nil
-
-  def active_session(%ShellState{tab_bar: tb}) do
-    case TabBar.active_workspace(tb) do
-      %Workspace{payload: %WorkspaceAgent{session: pid}} when is_pid(pid) -> pid
-      _ -> nil
-    end
-  end
+  def active_session(%ShellState{}), do: nil
 
   # -------------------------------------------------------------------
   # Buffer lifecycle helpers
   # -------------------------------------------------------------------
-
-  @spec background_agent_context(SessionState.t(), Viewport.t()) :: Tab.context()
-  defp background_agent_context(workspace, %Viewport{} = viewport) do
-    rows = max(viewport.rows, 1)
-    cols = max(viewport.cols, 1)
-
-    workspace
-    |> SessionState.to_tab_context()
-    |> TabContext.put_fields(%{
-      keymap_scope: :agent,
-      agent_ui: UIState.new(),
-      buffers: %Buffers{active: nil, list: [], active_index: 0},
-      windows: background_agent_windows(rows, cols)
-    })
-  end
-
-  @spec background_agent_windows(pos_integer(), pos_integer()) :: Windows.t()
-  defp background_agent_windows(rows, cols) do
-    win_id = 1
-    agent_window = Window.new_agent_chat(win_id, rows, cols)
-
-    %Windows{
-      tree: WindowTree.new(win_id),
-      map: %{win_id => agent_window},
-      active: win_id,
-      next_id: win_id + 1
-    }
-  end
 
   @spec switch_to_tab(ShellState.t(), SessionState.t(), SessionState.t(), Tab.id()) ::
           {ShellState.t(), SessionState.t()}
@@ -702,89 +394,8 @@ defmodule MingaEditor.Shell.Traditional do
       target = TabBar.active(tb)
       workspace = SessionState.restore_tab_context(workspace, target.context)
 
-      # Clear attention flag on the tab we're switching to
-      tb = TabBar.clear_attention(tb, target_id)
-
       {ShellState.install_tab_bar(shell_state, tb), workspace}
     end
-  end
-
-  # Opens a buffer while a conversation is in front. The file shows in the focused window of the workspace's editor,
-  # which is created the first time. Stops the outgoing spinner through its owner API in the Editor process.
-  @spec open_buffer_from_agent_tab(
-          ShellState.t(),
-          SessionState.t(),
-          SessionState.t(),
-          BufferMetadata.t()
-        ) :: {ShellState.t(), SessionState.t()}
-  defp open_buffer_from_agent_tab(
-         %ShellState{tab_bar: tb} = shell_state,
-         prev_workspace,
-         workspace,
-         %BufferMetadata{} = metadata
-       ) do
-    workspace_id = TabBar.active_workspace_id(tb)
-
-    {shell_state, workspace} =
-      case TabBar.editor_tab(tb, workspace_id) do
-        %Tab{id: editor_id} ->
-          enter_editor(shell_state, prev_workspace, workspace, editor_id)
-
-        nil ->
-          start_editor_from_agent_tab(shell_state, prev_workspace, workspace, metadata)
-      end
-
-    shell_state =
-      ShellState.replace_agent(
-        shell_state,
-        shell_state |> ShellState.agent() |> AgentState.stop_spinner_timer()
-      )
-
-    {shell_state, workspace}
-  end
-
-  # The workspace has no editor yet, so the conversation's windows become its first editor tab.
-  @spec start_editor_from_agent_tab(
-          ShellState.t(),
-          SessionState.t(),
-          SessionState.t(),
-          BufferMetadata.t()
-        ) :: {ShellState.t(), SessionState.t()}
-  defp start_editor_from_agent_tab(
-         %ShellState{tab_bar: tb} = shell_state,
-         prev_workspace,
-         workspace,
-         %BufferMetadata{} = metadata
-       ) do
-    # Snapshot current agent tab before leaving
-    context = SessionState.to_tab_context(prev_workspace)
-    tb = TabBar.update_context(tb, tb.active_id, context)
-
-    workspace_id = TabBar.active_workspace_id(tb)
-
-    # Create file tab (TabBar.add auto-activates it)
-    {tb, new_tab} = TabBar.add(tb, :file, metadata.label)
-
-    tb = TabBar.move_tab_to_workspace(tb, new_tab.id, workspace_id)
-
-    # Leave agent view: switch to editor scope and window content type while
-    # keeping the active Session-owned agent UI available for same-workspace return.
-    workspace = SessionState.set_keymap_scope(workspace, :editor)
-
-    workspace =
-      workspace
-      |> SessionState.activate_buffer(workspace.buffers, replace_window_content?: true)
-      |> SessionState.clear_keep_input()
-
-    # Snapshot the new tab's context
-    new_context = SessionState.to_tab_context(workspace)
-
-    tb =
-      tb
-      |> TabBar.retarget_tab_file(new_tab.id, metadata.file_ref)
-      |> TabBar.update_context(new_tab.id, new_context)
-
-    {ShellState.install_tab_bar(shell_state, tb), workspace}
   end
 
   # Brings an editor tab to the front and shows the opened buffer in its focused window, keeping its other windows.
@@ -864,30 +475,6 @@ defmodule MingaEditor.Shell.Traditional do
   end
 
   defp buffer_label(_), do: "[unknown]"
-
-  @spec sync_workspace_agent_ui(TabBar.t(), SessionState.t()) :: {TabBar.t(), SessionState.t()}
-  defp sync_workspace_agent_ui(%TabBar{} = tab_bar, %SessionState{} = workspace) do
-    case TabBar.active_workspace(tab_bar) do
-      %Workspace{id: workspace_id, payload: %WorkspaceAgent{agent_ui: %UIState{} = agent_ui}} ->
-        tab_bar = TabBar.set_workspace_agent_ui(tab_bar, workspace_id, nil)
-        {tab_bar, SessionState.set_agent_ui(workspace, agent_ui)}
-
-      %Workspace{payload: %WorkspaceAgent{agent_ui: nil}} ->
-        {tab_bar, workspace}
-
-      _workspace ->
-        {tab_bar, SessionState.set_agent_ui(workspace, UIState.new())}
-    end
-  end
-
-  @spec stop_workspace_session(Workspace.t() | nil) :: :ok
-  defp stop_workspace_session(%Workspace{payload: %WorkspaceAgent{session: session}})
-       when is_pid(session) do
-    AgentSession.stop_session_pid(session)
-    :ok
-  end
-
-  defp stop_workspace_session(_workspace), do: :ok
 
   @spec tab_has_active_buffer?(Tab.t(), pid()) :: boolean()
   defp tab_has_active_buffer?(%Tab{context: context}, pid) do

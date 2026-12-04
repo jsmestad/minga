@@ -4,25 +4,22 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
   alias Minga.Buffer
   alias Minga.RenderModel.UI.EditTimeline
   alias MingaEditor.Agent.EditTimeline, as: EditTimelineState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.Window.Content
 
   @spec build(Context.t()) :: EditTimeline.t()
   def build(ctx) do
     timeline = get_timeline(ctx)
-    path = active_buffer_path(ctx)
 
     if timeline != nil and mounted?(ctx) do
-      build_visible(timeline, path, Preview.selected_path(ctx.workspace.agent_ui.view.preview))
+      build_visible(timeline, active_buffer_path(ctx))
     else
       build_hidden()
     end
   end
 
-  @spec build_visible(EditTimelineState.t(), String.t() | nil, String.t() | nil) ::
-          EditTimeline.t()
-  defp build_visible(timeline, path, selected_path) do
+  @spec build_visible(EditTimelineState.t(), String.t() | nil) :: EditTimeline.t()
+  defp build_visible(timeline, path) do
     entries = active_entries(timeline, path)
     viewing = active_viewing_index(timeline, path)
 
@@ -39,7 +36,7 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
       generation: timeline.generation,
       viewing_index: viewing,
       entries: timeline_entries,
-      files: file_entries(timeline, selected_path, timeline_entries)
+      files: file_entries(timeline, timeline_entries)
     }
   end
 
@@ -77,8 +74,16 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
   end
 
   @spec get_timeline(Context.t()) :: EditTimelineState.t() | nil
-  defp get_timeline(%Context{workspace: %{agent_ui: %{view: %{edit_timeline: timeline}}}}),
-    do: timeline
+  defp get_timeline(%Context{
+         workspace: %{
+           agent_ui: %{
+             edit_timeline:
+               %EditTimelineState{entries: entries, recovered_files: recovered} = timeline
+           }
+         }
+       })
+       when map_size(entries) > 0 or map_size(recovered) > 0,
+       do: timeline
 
   defp get_timeline(_ctx), do: nil
 
@@ -94,7 +99,7 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
   @spec mounted?(Context.t()) :: boolean()
   defp mounted?(%Context{windows: windows}) do
     case Map.get(windows.map, windows.active) do
-      %{content: content} -> Content.agent_body?(content)
+      %{content: content} -> Content.agent_chat?(content)
       _ -> false
     end
   end
@@ -107,9 +112,10 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
   defp active_viewing_index(_timeline, nil), do: nil
   defp active_viewing_index(timeline, path), do: EditTimelineState.viewing_index(timeline, path)
 
-  @spec file_entries(EditTimelineState.t(), String.t() | nil, [EditTimeline.Entry.t()]) ::
-          [EditTimeline.FileEntry.t()]
-  defp file_entries(timeline, active_path, entries) do
+  @spec file_entries(EditTimelineState.t(), [EditTimeline.Entry.t()]) :: [
+          EditTimeline.FileEntry.t()
+        ]
+  defp file_entries(timeline, entries) do
     # The strip shares a 16-bit payload with entry history. The searchable
     # Changes picker retains access to paths that do not fit this frame.
     budget =
@@ -128,7 +134,7 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
           size = 12 + byte_size(summary.path)
 
           if size <= bytes and summary.entry_count <= 255 do
-            {:cont, {[file_entry(summary, active_path) | files], bytes - size, count + 1}}
+            {:cont, {[file_entry(summary) | files], bytes - size, count + 1}}
           else
             {:cont, acc}
           end
@@ -137,26 +143,14 @@ defmodule MingaEditor.RenderModel.UI.EditTimelineBuilder do
     Enum.reverse(files)
   end
 
-  @spec file_entry(EditTimelineState.file_summary(), String.t() | nil) ::
-          EditTimeline.FileEntry.t()
-  defp file_entry(summary, active_path) do
+  @spec file_entry(EditTimelineState.file_summary()) :: EditTimeline.FileEntry.t()
+  defp file_entry(summary) do
     %EditTimeline.FileEntry{
       path: summary.path,
       entry_count: summary.entry_count,
       lines_added: summary.lines_added,
       lines_removed: summary.lines_removed,
-      review_status: file_review_status(summary, active_path)
+      review_status: summary.review_status
     }
   end
-
-  @spec file_review_status(EditTimelineState.file_summary(), String.t() | nil) ::
-          EditTimeline.FileEntry.review_status()
-  defp file_review_status(%{path: path, review_status: :counts_unavailable}, path),
-    do: :reviewing_counts_unavailable
-
-  defp file_review_status(%{review_status: :counts_unavailable}, _selected_path),
-    do: :counts_unavailable
-
-  defp file_review_status(%{path: path}, path), do: :reviewing
-  defp file_review_status(_summary, _selected_path), do: :pending
 end

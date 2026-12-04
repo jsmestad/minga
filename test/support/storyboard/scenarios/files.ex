@@ -57,8 +57,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
               assert switcher_sections(model) == [
                        {"Pinned", nil, "retry_two.ex", "SPC 1"},
                        {"Changed", nil, "root.ex", "unsaved"},
-                       {"Changed", "Minga · Update the usage limit", "project_search.ex",
-                        "1 change · unsaved"},
+                       {"Changed", "Minga · Update the usage limit · Working",
+                        "project_search.ex", "1 change · unsaved"},
                        {"Recent", nil, "retry_one.ex", "now"}
                      ]
 

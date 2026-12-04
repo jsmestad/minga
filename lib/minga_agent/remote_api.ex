@@ -28,6 +28,9 @@ defmodule MingaAgent.RemoteAPI do
   @typedoc "Attach result returned by the broker."
   @type attach_result :: AttachResult.t()
 
+  @type exact_session :: {String.t(), pid()}
+  @type detach_authority :: pid() | {pid(), binary()} | {:editor_reservation, pid(), reference()}
+
   @doc "Starts a new session through the broker."
   @spec start_session(keyword()) :: {:ok, session_info()} | {:error, term()}
   def start_session(opts \\ []) do
@@ -60,6 +63,17 @@ defmodule MingaAgent.RemoteAPI do
     |> Enum.flat_map(&session_info_if_live/1)
   end
 
+  @doc "Prepares a monitored editor endpoint without attaching it or granting driver authority."
+  @spec prepare_editor_attachment(exact_session(), String.t(), pid()) ::
+          {:ok, reference()} | {:error, term()}
+  def prepare_editor_attachment({id, session}, token, endpoint)
+      when is_binary(id) and is_pid(session) and is_binary(token) and is_pid(endpoint) do
+    with :ok <- authorize(id, token),
+         {:ok, ^session} <- exact_session(id, session) do
+      Session.broker_reserve_editor(session, endpoint)
+    end
+  end
+
   @doc """
   Attaches a client. Catch-up includes only the newest complete checklist snapshot instead of every superseded snapshot. A capable driver receives its private question receipt directly on the subscriber PID.
   """
@@ -74,7 +88,14 @@ defmodule MingaAgent.RemoteAPI do
     with :ok <- validate_attach_role(role),
          :ok <- authorize(session_id, token),
          {:ok, pid} <- SessionManager.get_session(session_id),
-         {:ok, attachment} <- Session.broker_attach(pid, subscriber_pid, role, questions?) do
+         {:ok, attachment} <-
+           subscribe(
+             pid,
+             subscriber_pid,
+             role,
+             questions?,
+             Keyword.get(opts, :editor_reservation)
+           ) do
       attach_after_subscribe(
         pid,
         session_id,
@@ -90,13 +111,43 @@ defmodule MingaAgent.RemoteAPI do
   defp validate_attach_role(role) when role in [:driver, :viewer], do: :ok
   defp validate_attach_role(_role), do: {:error, :invalid_role}
 
+  @spec subscribe(pid(), pid(), role(), boolean(), {pid(), reference()} | nil) ::
+          {:ok, Session.broker_attachment()} | {:error, term()}
+  defp subscribe(pid, endpoint, role, questions?, nil),
+    do: Session.broker_attach(pid, endpoint, role, questions?)
+
+  defp subscribe(pid, endpoint, :driver, true, {pid, reservation}) when is_reference(reservation),
+    do: Session.broker_commit_editor(pid, endpoint, reservation)
+
+  defp subscribe(_pid, _endpoint, _role, _questions?, _reservation),
+    do: {:error, :stale_attachment}
+
   @doc "Detaches a client. A protected driver must provide its current private receipt."
-  @spec detach(String.t(), String.t(), pid() | {pid(), binary()}) :: :ok | {:error, term()}
+  @spec detach(String.t() | exact_session(), String.t(), detach_authority()) ::
+          :ok | {:error, term()}
   def detach(session_id, token, authority)
       when is_binary(session_id) and is_binary(token) do
     with :ok <- authorize(session_id, token),
          {:ok, pid} <- SessionManager.get_session(session_id) do
       Session.broker_detach(pid, authority)
+    end
+  end
+
+  def detach({id, session}, token, {:editor_reservation, endpoint, reservation})
+      when is_binary(id) and is_pid(session) and is_binary(token) and is_pid(endpoint) and
+             is_reference(reservation) do
+    with :ok <- authorize(id, token),
+         {:ok, ^session} <- exact_session(id, session) do
+      Session.broker_retire_editor(session, endpoint, reservation)
+    end
+  end
+
+  @spec exact_session(String.t(), pid()) :: {:ok, pid()} | {:error, term()}
+  defp exact_session(id, expected) do
+    case SessionManager.get_session(id) do
+      {:ok, ^expected} = current -> current
+      {:ok, _replaced} -> {:error, :stale_attachment}
+      {:error, _reason} = error -> error
     end
   end
 

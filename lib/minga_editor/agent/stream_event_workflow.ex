@@ -2,10 +2,9 @@ defmodule MingaEditor.Agent.StreamEventWorkflow do
   @moduledoc """
   Applies transcript and coalesced stream events in mailbox order.
 
-  A batch folds preview updates in arrival order, requests one render, and synchronizes the transcript at most once.
+  A batch requests one render and synchronizes the transcript at most once.
   """
 
-  alias MingaEditor.Agent.ToolEventWorkflow
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.AgentLifecycle
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
@@ -34,7 +33,6 @@ defmodule MingaEditor.Agent.StreamEventWorkflow do
   def batch(%EditorState{} = state, []), do: state
 
   def batch(%EditorState{} = state, events) when is_list(events) do
-    state = Enum.reduce(events, state, &replay_delta/2)
     sync_transcript? = transcript_affecting_batch?(events)
 
     state = maybe_bump_message_version(state, sync_transcript?)
@@ -51,12 +49,6 @@ defmodule MingaEditor.Agent.StreamEventWorkflow do
   end
 
   defp maybe_bump_message_version(state, false), do: state
-
-  @spec replay_delta(term(), EditorState.t()) :: EditorState.t()
-  defp replay_delta({:tool_update, _tool_call_id, _name, _partial} = event, state),
-    do: ToolEventWorkflow.replay(state, event)
-
-  defp replay_delta(_event, state), do: state
 
   @spec transcript_affecting_batch?([term()]) :: boolean()
   defp transcript_affecting_batch?(events) do

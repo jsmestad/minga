@@ -89,7 +89,7 @@ defmodule MingaEditor.Commands.Movement do
     {:split_vertical, "Split window vertically", true},
     {:split_horizontal, "Split window horizontally", true},
     {:window_close, "Close window", true},
-    {:describe_key, "Describe key binding", true}
+    {:describe_key, "Describe key binding", false}
   ]
 
   @spec execute(
@@ -763,7 +763,10 @@ defmodule MingaEditor.Commands.Movement do
       %Window{content: {:subagent_peek, _identity}} ->
         SubagentPeekWorkflow.close(state)
 
-      %Window{id: parent, content: {:agent_chat, :semantic}} ->
+      %Window{content: {:agent_chat, id}} when is_binary(id) ->
+        MingaEditor.Agent.ConversationWorkflow.close_visible(state)
+
+      %Window{id: parent, content: {:agent_chat, _conversation_id}} ->
         state |> SubagentPeekWorkflow.close_for_parent(parent) |> remove_active_window()
 
       %Window{id: parent} ->

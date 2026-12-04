@@ -217,6 +217,7 @@ func TestAgentHeaderHelpUsesNamedCommandWithoutChangingDraft(t *testing.T) {
 	model := New(80, 24, nil)
 	chat := protocol.AgentChat{Visible: true, ModelName: "provider/model", Prompt: "unchanged draft", PromptCursorCol: 4, PromptVimMode: 1}
 	model.chrome[generated.OPGuiAgentChat] = protocol.ChromePayload{AgentChat: chat}
+	model.applyMutation(conversationPlacementCommand(model, model.layout.body))
 	model.viewport.SetContent(model.content())
 	_ = model.View()
 	zone := waitForZone(t, model, zoneIDAgentHeaderHelp)

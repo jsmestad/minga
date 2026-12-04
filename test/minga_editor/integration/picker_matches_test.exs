@@ -209,8 +209,7 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert [%{content: {:buffer, ^origin}}] =
              windows.map |> Map.delete(focused) |> Map.values()
 
-    assert [_editor] =
-             TabBar.filter_by_kind(state.shell_runtime.state.tab_bar, :file)
+    assert TabBar.count(state.shell_runtime.state.tab_bar) == 1
   end
 
   test "an explicit path query exports and sends only file matches to Quickfix", %{tmp_dir: dir} do

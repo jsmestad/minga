@@ -91,7 +91,7 @@ defmodule MingaEditor.Commands.RemoteFiles do
 
   @spec remote_target(state()) :: {:ok, String.t(), node()} | {:error, String.t()}
   defp remote_target(state) do
-    case MingaEditor.Shell.Runtime.active_session(state.shell_runtime) do
+    case MingaEditor.State.Conversations.session(state) do
       pid when is_pid(pid) and node(pid) != node() -> target_for_remote_pid(pid)
       _ -> target_for_connected_servers()
     end

@@ -1,21 +1,9 @@
 defmodule MingaEditor.Agent.EventRoutingTest do
-  @moduledoc """
-  Verifies the foreground/background split for agent events.
-
-  The runtime split lives in `MingaEditor.handle_info/2` for `:agent_event`
-  messages: events whose `session_pid` matches `Shell.Runtime.active_session/1` go
-  through `Agent.Events.dispatch/3` (rendering cache + tab status); the
-  rest go through `Shell.on_agent_event/4` (presentation only — never
-  the active tab's rendering cache).
-
-  These tests pin the shell callbacks directly so the routing contract
-  is exercised without booting the editor GenServer.
-  """
+  @moduledoc "Verifies named conversation event ownership and active input under concurrent agent edits."
 
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Project.FileRef
   alias MingaEditor.Agent.Activity
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.EditTimeline
@@ -23,7 +11,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
   alias MingaEditor.Agent.Events
   alias MingaEditor.Agent.PendingApproval
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Input.Router
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaAgent.Event
@@ -33,20 +20,12 @@ defmodule MingaEditor.Agent.EventRoutingTest do
   alias MingaAgent.ToolApproval.Public, as: PublicApproval
   alias MingaAgent.ToolApproval.Target, as: ApprovalTarget
   alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional
+  alias MingaEditor.State.{Conversation, Conversations, Remote}
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
-  alias MingaEditor.State.Buffers
-  alias MingaEditor.State.FileTree, as: FileTreeState
-  alias MingaEditor.State.Remote
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.VimState
+  alias Minga.Test.ScopedInputHelpers
   alias MingaEditor.Session.State, as: SessionState
-
-  defp workspace, do: %SessionState{editing: VimState.new()}
 
   defp event_state(agent) do
     %EditorState{
@@ -61,23 +40,8 @@ defmodule MingaEditor.Agent.EventRoutingTest do
   end
 
   defp tool_event_state(session) do
-    {tab_bar, workspace} =
-      TabBar.add_workspace(TabBar.new(Tab.new_agent(1, "Agent")), "Agent", session)
-
-    tab_bar = TabBar.move_tab_to_workspace(tab_bar, 1, workspace.id)
-
-    %EditorState{
-      frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: nil},
-      workspace: workspace(),
-      shell_runtime:
-        Runtime.new(
-          Runtime.default_entry(),
-          TraditionalState.install_tab_bar(
-            TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-            tab_bar
-          )
-        )
-    }
+    event_state(%AgentState{})
+    |> ScopedInputHelpers.mount_conversation(session, "A")
   end
 
   defp fake_session_pid do
@@ -92,189 +56,43 @@ defmodule MingaEditor.Agent.EventRoutingTest do
     pid
   end
 
-  defp tab(%TabBar{tabs: tabs}, id), do: Enum.find(tabs, &(&1.id == id))
+  test "background status and approval retirement do not touch the foreground conversation" do
+    session_a = fake_session_pid()
+    session_b = fake_session_pid()
+    target = ApprovalTarget.new("A", "request", "tool")
 
-  defp tab_bar(tabs, active_id) do
-    [first | rest] = tabs
-    tb = TabBar.new(first)
+    public =
+      PublicApproval.new(target, "shell", %{}, ApprovalPreview.new(:command, "Check", ["pwd"]))
 
-    tb =
-      Enum.reduce(rest, tb, fn tab, acc ->
-        %{acc | tabs: Enum.concat(acc.tabs, [tab]), next_id: max(acc.next_id, tab.id + 1)}
-      end)
+    approval = PendingApproval.new(session_a, public)
 
-    %{tb | active_id: active_id}
-  end
+    state =
+      %AgentState{}
+      |> AgentState.set_pending_approval(approval)
+      |> event_state()
+      |> ScopedInputHelpers.mount_conversation(session_a, "A")
+      |> Conversations.open(
+        Conversation.new("B", UIState.new())
+        |> Conversation.attach(session_b)
+      )
 
-  # ── Traditional shell ──────────────────────────────────────────────────
+    assert {:noreply, updated} =
+             MingaEditor.handle_info(
+               {:agent_event, session_b, {:display_status_changed, :thinking}},
+               state
+             )
 
-  describe "Traditional.on_agent_event/4" do
-    setup do
-      session_a = fake_session_pid()
-      session_b = fake_session_pid()
+    assert {:ok, %Conversation{status: :thinking}} = Conversations.fetch(updated, "B")
+    assert Conversations.fetch(updated, "A") == Conversations.fetch(state, "A")
+    assert Conversations.focused_id(updated) == "A"
 
-      tb = tab_bar([Tab.new_agent(1, "A"), Tab.new_agent(2, "B")], 1)
-      {tb, workspace_a} = TabBar.add_workspace(tb, "A")
-      {tb, workspace_b} = TabBar.add_workspace(tb, "B")
+    assert {:noreply, updated} =
+             MingaEditor.handle_info(
+               {:agent_event, session_b, {:approval_resolved, target, :approve}},
+               updated
+             )
 
-      tb =
-        tb
-        |> TabBar.move_tab_to_workspace(1, workspace_a.id)
-        |> TabBar.move_tab_to_workspace(2, workspace_b.id)
-        |> TabBar.set_workspace_session(workspace_a.id, session_a)
-        |> TabBar.set_workspace_session(workspace_b.id, session_b)
-
-      shell_state =
-        TraditionalState.install_tab_bar(
-          TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-          tb
-        )
-
-      %{shell_state: shell_state, session_a: session_a, session_b: session_b}
-    end
-
-    test "background display status owns the badge without changing the active rendering cache",
-         %{shell_state: ss, session_b: session_b} do
-      {ss2, ws2} =
-        Traditional.on_agent_event(
-          ss,
-          workspace(),
-          session_b,
-          {:display_status_changed, :thinking}
-        )
-
-      # Background tab's badge updates...
-      assert tab(ss2.tab_bar, 2).payload.agent_status == :thinking
-
-      # ...but the active rendering cache is untouched (it routes through
-      # Agent.Events for the foreground path, not through this callback).
-      assert TraditionalState.agent(ss2) == TraditionalState.agent(ss)
-
-      # Workspace is also untouched: background events must not nudge the
-      # active tab's editing surface.
-      assert ws2 == workspace()
-
-      {waiting, _ws} =
-        Traditional.on_agent_event(
-          ss2,
-          workspace(),
-          session_b,
-          {:display_status_changed, :approval_waiting}
-        )
-
-      {unchanged, _ws} =
-        Traditional.on_agent_event(waiting, workspace(), session_b, {:status_changed, :thinking})
-
-      assert tab(unchanged.tab_bar, 2).payload.agent_status == :approval_waiting
-      assert TraditionalState.agent(unchanged) == TraditionalState.agent(ss)
-    end
-
-    test "background :status_changed -> :idle raises attention on the owning tab", %{
-      shell_state: ss,
-      session_b: session_b
-    } do
-      {ss2, _ws} =
-        Traditional.on_agent_event(ss, workspace(), session_b, {:status_changed, :idle})
-
-      assert tab(ss2.tab_bar, 2).payload.attention == true
-      assert tab(ss2.tab_bar, 1).payload.attention == false
-    end
-
-    test "background approval raises its tab's attention without replacing the foreground attachment",
-         %{
-           shell_state: ss,
-           session_a: session_a,
-           session_b: session_b
-         } do
-      preview = ApprovalPreview.new(:command, "echo hello", ["echo hello"])
-
-      foreground =
-        PublicApproval.new(
-          ApprovalTarget.new("session-A", "request-A", "reused-tool-id"),
-          "shell",
-          %{"command" => "echo hello"},
-          preview
-        )
-
-      background =
-        PublicApproval.new(
-          ApprovalTarget.new("session-B", "request-B", "reused-tool-id"),
-          "shell",
-          %{"command" => "echo hello"},
-          preview
-        )
-
-      agent =
-        AgentState.set_pending_approval(
-          TraditionalState.agent(ss),
-          PendingApproval.new(session_a, foreground)
-        )
-
-      ss = TraditionalState.replace_agent(ss, agent)
-
-      {ss2, ws2} =
-        Traditional.on_agent_event(ss, workspace(), session_b, {:approval_pending, background})
-
-      assert tab(ss2.tab_bar, 2).payload.attention == true
-      assert tab(ss2.tab_bar, 1).payload.attention == false
-      assert TraditionalState.agent(ss2) == agent
-      assert ws2 == workspace()
-
-      # A background resolution cannot clear the active presentation, even with its exact target.
-      for target <- [background.target, foreground.target] do
-        assert Traditional.on_agent_event(
-                 ss2,
-                 workspace(),
-                 session_b,
-                 {:approval_resolved, target, :approve}
-               ) == {ss2, workspace()}
-      end
-    end
-
-    test "background :error raises attention on the owning tab", %{
-      shell_state: ss,
-      session_b: session_b
-    } do
-      {ss2, _ws} = Traditional.on_agent_event(ss, workspace(), session_b, {:error, "boom"})
-
-      assert tab(ss2.tab_bar, 2).payload.attention == true
-      assert tab(ss2.tab_bar, 1).payload.attention == false
-    end
-
-    test "background :text_delta does not mutate state at all", %{
-      shell_state: ss,
-      session_b: session_b
-    } do
-      # Streaming text from a background session must not reach this callback's
-      # mutation path — the delta is purely a no-op so the active tab's UI
-      # never re-renders for unrelated streaming.
-      {ss2, ws2} = Traditional.on_agent_event(ss, workspace(), session_b, {:text_delta, "hello"})
-
-      assert ss2 == ss
-      assert ws2 == workspace()
-    end
-
-    test "events from a session that no longer maps to any tab are silently dropped", %{
-      shell_state: ss
-    } do
-      ghost = spawn(fn -> :ok end)
-
-      approval =
-        PublicApproval.new(
-          ApprovalTarget.new("detached-session", "detached-request", "tc-detached"),
-          "shell",
-          %{"command" => "echo detached"},
-          ApprovalPreview.new(:command, "echo detached", ["echo detached"])
-        )
-
-      for event <- [
-            {:status_changed, :error},
-            {:approval_pending, approval},
-            {:approval_resolved, approval.target, :reject}
-          ] do
-        assert Traditional.on_agent_event(ss, workspace(), ghost, event) == {ss, workspace()}
-      end
-    end
+    assert TraditionalState.agent(updated.shell_runtime.state).pending_approval == approval
   end
 
   describe "Agent.Events.dispatch/3 model selection" do
@@ -296,7 +114,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       assert state.workspace.agent_ui.panel.provider_name == "openai"
       assert state.workspace.agent_ui.panel.thinking_level == "high"
 
-      assert state.workspace.agent_ui.view.toast == %{
+      assert state.workspace.agent_ui.toast == %{
                message:
                  "Model activated: Accepted Model via openai/#{selection.route.execution.wire_protocol}",
                icon: "✓",
@@ -320,7 +138,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
 
       assert state.workspace.agent_ui.panel.model_name == "Active Model"
 
-      assert state.workspace.agent_ui.view.toast == %{
+      assert state.workspace.agent_ui.toast == %{
                message: "The model is unavailable",
                icon: "✗",
                level: :error
@@ -362,7 +180,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       assert_receive {:agent_event, ^session, {:error, _message} = error}, 5_000
 
       state = state |> Events.dispatch(session, status) |> Events.dispatch(session, error)
-      assert state.workspace.agent_ui.view.activity.active_action == "Running alpha"
+      assert state.workspace.agent_ui.activity.active_action == "Running alpha"
 
       Minga.Test.SessionCase.send_provider_event(
         session,
@@ -397,7 +215,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       assert AgentState.active_tool_name(TraditionalState.agent(state.shell_runtime.state)) ==
                "alpha"
 
-      assert state.workspace.agent_ui.view.activity.active_action == "Running alpha"
+      assert state.workspace.agent_ui.activity.active_action == "Running alpha"
 
       alpha_end = %Event.ToolEnd{
         tool_call_id: "tc1",
@@ -439,7 +257,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
                      5_000
 
       state = Events.dispatch(tool_event_state(session), session, started)
-      assert state.workspace.agent_ui.view.activity.active_action == "Running alpha"
+      assert state.workspace.agent_ui.activity.active_action == "Running alpha"
 
       Process.exit(provider, :kill)
 
@@ -452,7 +270,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       interrupted = {event, payload}
       assert_receive {:agent_event, ^session, {:status_changed, :error} = status}, 5_000
       state = state |> Events.dispatch(session, interrupted) |> Events.dispatch(session, status)
-      assert state.workspace.agent_ui.view.activity.active_action == ""
+      assert state.workspace.agent_ui.activity.active_action == ""
       assert AgentState.active_tool_name(TraditionalState.agent(state.shell_runtime.state)) == nil
 
       trace_barrier = :erlang.trace_delivered(session)
@@ -505,27 +323,11 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       session = fake_session_pid()
       agent = %AgentState{} |> AgentState.set_status(:thinking)
 
-      {tab_bar, workspace} =
-        TabBar.add_workspace(TabBar.new(Tab.new_agent(1, "Agent")), "Agent", session)
-
-      tab_bar = TabBar.move_tab_to_workspace(tab_bar, 1, workspace.id)
-
-      state = %EditorState{
-        frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: self()},
-        workspace: %SessionState{agent_ui: UIState.new()},
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            TraditionalState.install_tab_bar(
-              TraditionalState.replace_agent(%TraditionalState{}, agent),
-              tab_bar
-            )
-          )
-      }
+      state = event_state(agent) |> ScopedInputHelpers.mount_conversation(session, "A")
 
       state = Events.dispatch(state, session, {:context_usage, 95, 100, nil, :estimated})
-      assert state.workspace.agent_ui.view.compaction.execution == {:deferred, 95}
-      assert state.workspace.agent_ui.view.compaction.threshold == :fresh
+      assert state.workspace.agent_ui.compaction.execution == {:deferred, 95}
+      assert state.workspace.agent_ui.compaction.threshold == :fresh
     end
   end
 
@@ -565,7 +367,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
           )
 
         prompt = state.workspace.agent_ui.panel.prompt_buffer
-        buffer = state.workspace.buffers.active
+        [buffer] = state.workspace.buffers.list
         BufferProcess.insert_text(prompt, "draft ")
         state = Events.dispatch(state, self(), {:status_changed, status})
         ui = UIState.scroll_down(state.workspace.agent_ui, 7)
@@ -579,7 +381,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
           )
 
         assert PromptBuffer.input_cursor(state.workspace.agent_ui) == {0, 6}
-        assert state.workspace.agent_ui.view.presentation.focus == :chat
         assert state.workspace.agent_ui.panel.scroll == ui.panel.scroll
         state = Router.route_key(state, ?x, 0)
         assert PromptBuffer.prompt_text(state.workspace.agent_ui) == "draft x"
@@ -611,7 +412,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
         |> Events.dispatch(pid, {:file_changed, "/tmp/agent-b.ex", "b0", "b1", "t2", "edit"})
 
       task = Minga.Buffer.Author.minga("task-7")
-      activity = state.workspace.agent_ui.view.activity
+      activity = state.workspace.agent_ui.activity
       identity = Minga.Buffer.file_identity("/tmp/agent-b.ex")
       assert Activity.current_file(activity, task) == {identity, "/tmp/agent-b.ex"}
       assert activity.task_files.author == task
@@ -654,7 +455,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
         state
         |> TraditionalWorkflow.install_agent_ui(ui)
         |> Events.dispatch(pid, stale)
-        |> select_retained_review(path)
 
       assert_retained_review(state, path, "a0", "a1")
 
@@ -666,33 +466,27 @@ defmodule MingaEditor.Agent.EventRoutingTest do
 
       ui = UIState.project_connection(state.workspace.agent_ui, restored)
       state = state |> TraditionalWorkflow.install_agent_ui(ui) |> Events.dispatch(pid, stale)
-      assert EditTimeline.file_summaries(state.workspace.agent_ui.view.edit_timeline) == []
-      assert Preview.diff_review(state.workspace.agent_ui.view.preview) == nil
+      assert EditTimeline.file_summaries(state.workspace.agent_ui.edit_timeline) == []
     end
 
-    test "another file's revisions leave the selected diff and its reading anchor intact" do
+    test "another file's revisions keep the retained changes while navigation stays in chat" do
       state =
         background_input_state(
           keymap_scope: :agent,
           agentic_active: true
         )
         |> Events.dispatch(self(), {:file_changed, "/tmp/agent-a.ex", "a0", "a1", "a1", "edit"})
-        |> select_retained_review("/tmp/agent-a.ex")
-
-      preview = state.workspace.agent_ui.view.preview |> Preview.scroll_down(4)
-      state = install_preview(state, preview)
 
       state =
         state
         |> Events.dispatch(self(), {:file_changed, "/tmp/agent-b.ex", "b0", "b1", "b1", "edit"})
         |> Events.dispatch(self(), {:file_changed, "/tmp/agent-b.ex", "b1", "b2", "b2", "edit"})
 
-      assert state.workspace.agent_ui.view.preview == preview
       assert_retained_review(state, "/tmp/agent-a.ex", "a0", "a1")
       assert_retained_review(state, "/tmp/agent-b.ex", "b0", "b2")
 
       assert EditTimeline.content_at(
-               state.workspace.agent_ui.view.edit_timeline,
+               state.workspace.agent_ui.edit_timeline,
                "/tmp/agent-b.ex",
                0
              ) ==
@@ -702,21 +496,13 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       offset = state.workspace.agent_ui.panel.scroll.offset
       state = Router.route_key(state, ?j, 0)
       assert state.workspace.agent_ui.panel.scroll.offset == offset + 1
-      assert state.workspace.agent_ui.view.preview == preview
     end
 
-    test "a selected same-file revision invalidates stale decisions without redirecting input" do
+    test "a newer same-file revision is retained without redirecting input" do
       state =
         background_input_state(keymap_scope: :editor)
         |> Events.dispatch(self(), {:file_changed, "/tmp/agent-a.ex", "a0", "a1", "a1", "edit"})
-        |> select_retained_review("/tmp/agent-a.ex")
 
-      preview =
-        state.workspace.agent_ui.view.preview
-        |> Preview.update_diff(&DiffReview.accept_all/1)
-        |> Preview.scroll_down(4)
-
-      state = install_preview(state, preview)
       workspace = SessionState.transition_mode(state.workspace, :insert)
       state = %{state | workspace: workspace}
 
@@ -727,14 +513,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
           {:file_changed, "/tmp/agent-a.ex", "a1", "a2", "a2", "edit"}
         )
 
-      updated = state.workspace.agent_ui.view.preview
-      assert Preview.diff_review(updated) == nil
-      assert updated.content == preview.content
-      assert updated.scroll == preview.scroll
-      assert updated.freshness == :stale
-      assert Preview.update_diff(updated, &DiffReview.reject_all/1) == updated
-      assert state.workspace.agent_ui.view.presentation.focus == :chat
-
       state = Router.route_key(state, ?x, 0)
       assert BufferProcess.content(state.workspace.buffers.active) == "xhello world"
       assert_retained_review(state, "/tmp/agent-a.ex", "a0", "a2")
@@ -744,11 +522,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       state = background_input_state(keymap_scope: :editor)
       workspace = SessionState.transition_mode(state.workspace, :insert)
       state = %{state | workspace: workspace}
-
-      preview =
-        Preview.new() |> Preview.set_file("/tmp/human.ex", "reading") |> Preview.scroll_down(9)
-
-      state = install_preview(state, preview)
 
       state =
         Enum.reduce(1..100, state, fn index, state ->
@@ -768,15 +541,13 @@ defmodule MingaEditor.Agent.EventRoutingTest do
                "edit"}
             )
 
-          assert state.workspace.agent_ui.view.presentation.focus == :chat
-          assert state.workspace.agent_ui.view.preview == preview
           Router.route_key(state, ?x, 0)
         end)
 
       assert BufferProcess.content(state.workspace.buffers.active) ==
                String.duplicate("x", 100) <> "hello world"
 
-      timeline = state.workspace.agent_ui.view.edit_timeline
+      timeline = state.workspace.agent_ui.edit_timeline
       assert length(EditTimeline.file_summaries(timeline)) == 100
 
       for index <- 1..100 do
@@ -816,7 +587,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       state = Router.route_key(state, ?x, 0)
       assert BufferProcess.content(buffer) == "human xhello world"
       assert BufferProcess.dirty?(buffer)
-      assert state.workspace.agent_ui.view.presentation.focus == :chat
+      refute Conversations.focused_id(state)
     end
 
     test "approval arrival preserves the draft and intervening writes retain the bound approval" do
@@ -893,7 +664,7 @@ defmodule MingaEditor.Agent.EventRoutingTest do
   # Materialize the retained review through its public consumer contract, without
   # relying on background arrival to select it. Explicit Review UI is covered separately.
   defp retained_review(state, path) do
-    timeline = state.workspace.agent_ui.view.edit_timeline
+    timeline = state.workspace.agent_ui.edit_timeline
     index = EditTimeline.entry_count(timeline, path) - 1
     assert {:ok, content} = EditTimeline.content_at(timeline, path, index)
     DiffReview.from_hunks(path, content, EditTimeline.cumulative_hunks(timeline, path))
@@ -906,210 +677,10 @@ defmodule MingaEditor.Agent.EventRoutingTest do
     assert DiffReview.materialized_lines(review) == String.split(after_content, "\n")
   end
 
-  defp select_retained_review(state, path) do
-    install_preview(state, Preview.set_diff(Preview.new(), retained_review(state, path)))
-  end
-
   defp background_input_state(opts) do
     state = Minga.Test.ScopedInputHelpers.base_state(opts)
     # This suite drives the public input/event owners, not a live frontend.
     # The generic input fixture's self() port cannot answer renderer calls.
     %{state | frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: nil}}
-  end
-
-  defp install_preview(state, preview) do
-    TraditionalWorkflow.install_agent_ui(
-      state,
-      UIState.replace_preview(state.workspace.agent_ui, preview)
-    )
-  end
-
-  describe "Agent.Events.dispatch/3 file association" do
-    test "file_changed associates by exact file ref, not duplicate basename" do
-      root = Path.join(System.tmp_dir!(), "minga-event-routing")
-      lib_path = Path.join([root, "lib", "user.ex"])
-      test_path = Path.join([root, "test", "user.ex"])
-      assert {:ok, lib_ref} = FileRef.from_path(root, lib_path)
-      assert {:ok, test_ref} = FileRef.from_path(root, test_path)
-
-      session = fake_session_pid()
-      tab1 = Tab.new_file(1, "user.ex") |> Tab.set_file_ref(lib_ref)
-      tab2 = Tab.new_file(2, "user.ex") |> Tab.set_file_ref(test_ref)
-      agent_tab = Tab.new_agent(3, "Agent")
-
-      tb = TabBar.new(tab1, root)
-      tb = %{tb | tabs: [tab1, tab2, agent_tab], active_id: 3, next_id: 4}
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent", session)
-      tb = TabBar.move_tab_to_workspace(tb, agent_tab.id, workspace.id)
-
-      state = %EditorState{
-        frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: self()},
-        workspace:
-          %SessionState{}
-          |> SessionState.set_file_tree(%FileTreeState{project_root: root}),
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            TraditionalState.install_tab_bar(
-              TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-              tb
-            )
-          )
-      }
-
-      state =
-        Events.dispatch(
-          state,
-          session,
-          {:file_changed, test_path, "before", "after", "tc_test", "edit_file"}
-        )
-
-      tb = state.shell_runtime.state.tab_bar
-      assert TabBar.get(tb, tab1.id).group_id == 0
-      assert TabBar.get(tb, tab2.id).group_id == workspace.id
-      assert Workspace.has_file?(TabBar.get_workspace(tb, workspace.id), test_ref)
-      refute Workspace.has_file?(TabBar.get_workspace(tb, workspace.id), lib_ref)
-    end
-
-    test "file_changed keeps an existing active file when associating a background file" do
-      root = Path.join(System.tmp_dir!(), "minga-event-routing-active-file")
-      lib_path = Path.join([root, "lib", "user.ex"])
-      test_path = Path.join([root, "test", "user.ex"])
-      active_path = Path.join([root, "lib", "active.ex"])
-      assert {:ok, lib_ref} = FileRef.from_path(root, lib_path)
-      assert {:ok, test_ref} = FileRef.from_path(root, test_path)
-      assert {:ok, active_ref} = FileRef.from_path(root, active_path)
-
-      session = fake_session_pid()
-      tab1 = Tab.new_file(1, "user.ex") |> Tab.set_file_ref(lib_ref)
-      tab2 = Tab.new_file(2, "user.ex") |> Tab.set_file_ref(test_ref)
-      agent_tab = Tab.new_agent(3, "Agent")
-
-      tb = TabBar.new(tab1, root)
-      tb = %{tb | tabs: [tab1, tab2, agent_tab], active_id: 3, next_id: 4}
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent", session)
-      tb = TabBar.move_tab_to_workspace(tb, agent_tab.id, workspace.id)
-
-      tb =
-        tb
-        |> TabBar.add_workspace_file(workspace.id, active_ref)
-
-      state = %EditorState{
-        frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: self()},
-        workspace:
-          %SessionState{}
-          |> SessionState.set_file_tree(%FileTreeState{project_root: root}),
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            TraditionalState.install_tab_bar(
-              TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-              tb
-            )
-          )
-      }
-
-      state =
-        Events.dispatch(
-          state,
-          session,
-          {:file_changed, test_path, "before", "after", "tc_test", "edit_file"}
-        )
-
-      tb = state.shell_runtime.state.tab_bar
-      agent_workspace = TabBar.get_workspace(tb, workspace.id)
-      assert TabBar.get(tb, tab2.id).group_id == workspace.id
-      assert Workspace.has_file?(agent_workspace, test_ref)
-      assert Workspace.has_file?(agent_workspace, active_ref)
-    end
-
-    test "file_changed derives missing tab file ref from snapshotted buffer context" do
-      root = Path.join(System.tmp_dir!(), "minga-event-routing")
-      path = Path.join([root, "lib", "initial.ex"])
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, "before")
-      {:ok, buffer} = start_supervised({BufferProcess, content: "before", file_path: path})
-      assert {:ok, expected_ref} = FileRef.from_path(root, path)
-
-      session = fake_session_pid()
-
-      file_tab =
-        Tab.new_file(1, "initial.ex")
-        |> Tab.set_context(%{buffers: %Buffers{active: buffer, list: [buffer], active_index: 0}})
-
-      agent_tab = Tab.new_agent(2, "Agent")
-
-      tb = TabBar.new(file_tab, root)
-      tb = %{tb | tabs: [file_tab, agent_tab], active_id: 2, next_id: 3}
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent", session)
-      tb = TabBar.move_tab_to_workspace(tb, agent_tab.id, workspace.id)
-
-      state = %EditorState{
-        frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: self()},
-        workspace:
-          %SessionState{}
-          |> SessionState.set_file_tree(%FileTreeState{project_root: root}),
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            TraditionalState.install_tab_bar(
-              TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-              tb
-            )
-          )
-      }
-
-      state =
-        Events.dispatch(
-          state,
-          session,
-          {:file_changed, path, "before", "after", "tc_test", "edit_file"}
-        )
-
-      tb = state.shell_runtime.state.tab_bar
-      assert TabBar.get(tb, file_tab.id).group_id == workspace.id
-      assert Workspace.has_file?(TabBar.get_workspace(tb, workspace.id), expected_ref)
-    end
-
-    test "file_changed outside the project root leaves workspace associations untouched" do
-      root = Path.join(System.tmp_dir!(), "minga-event-routing-root")
-      path = Path.join(System.tmp_dir!(), "minga-event-routing-outside.ex")
-      session = fake_session_pid()
-
-      file_tab = Tab.new_file(1, "initial.ex")
-      agent_tab = Tab.new_agent(2, "Agent")
-
-      tb = TabBar.new(file_tab, root)
-      tb = %{tb | tabs: [file_tab, agent_tab], active_id: 2, next_id: 3}
-      {tb, workspace} = TabBar.add_workspace(tb, "Agent", session)
-      tb = TabBar.move_tab_to_workspace(tb, agent_tab.id, workspace.id)
-
-      state = %EditorState{
-        frontend: %MingaEditor.State.Frontend{backend: :gui, port_manager: self()},
-        workspace:
-          %SessionState{}
-          |> SessionState.set_file_tree(%FileTreeState{project_root: root}),
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            TraditionalState.install_tab_bar(
-              TraditionalState.replace_agent(%TraditionalState{}, %AgentState{}),
-              tb
-            )
-          )
-      }
-
-      state =
-        Events.dispatch(
-          state,
-          session,
-          {:file_changed, path, "before", "after", "tc_test", "edit_file"}
-        )
-
-      tb = state.shell_runtime.state.tab_bar
-      assert TabBar.get(tb, file_tab.id).group_id == 0
-      assert TabBar.get(tb, agent_tab.id).group_id == workspace.id
-      assert TabBar.get_workspace(tb, workspace.id).files == []
-    end
   end
 end

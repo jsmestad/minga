@@ -6,12 +6,12 @@ defmodule MingaEditor.Shell.Traditional.Workflow do
 
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
-  alias MingaEditor.Agent.UIState.View
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.Conversations
   alias MingaEditor.State.InlineAsk
   alias MingaEditor.State.InlineEdit
 
@@ -27,8 +27,10 @@ defmodule MingaEditor.Shell.Traditional.Workflow do
   @doc "Installs the active Traditional agent presentation."
   @spec install_agent_ui(EditorState.t(), UIState.t()) :: EditorState.t()
   def install_agent_ui(%EditorState{} = state, %UIState{} = agent_ui) do
-    state = %{state | workspace: SessionState.set_agent_ui(state.workspace, agent_ui)}
-    MingaEditor.Agent.DraftWorkflow.bind(state)
+    state
+    |> Conversations.put_ui(state.last_conversation, agent_ui)
+    |> then(&%{&1 | workspace: SessionState.set_agent_ui(&1.workspace, agent_ui)})
+    |> MingaEditor.Agent.DraftWorkflow.bind()
   end
 
   @doc "Sets the active agent status through its owning shell state."
@@ -112,12 +114,6 @@ defmodule MingaEditor.Shell.Traditional.Workflow do
   @spec install_agent_panel(EditorState.t(), Panel.t()) :: EditorState.t()
   def install_agent_panel(%EditorState{} = state, %Panel{} = panel) do
     install_agent_ui(state, UIState.replace_panel(state.workspace.agent_ui, panel))
-  end
-
-  @doc "Installs a changed active agent view."
-  @spec install_agent_view(EditorState.t(), View.t()) :: EditorState.t()
-  def install_agent_view(%EditorState{} = state, %View{} = view) do
-    install_agent_ui(state, UIState.replace_view(state.workspace.agent_ui, view))
   end
 
   @doc "Installs an inline ask on the active Traditional shell."

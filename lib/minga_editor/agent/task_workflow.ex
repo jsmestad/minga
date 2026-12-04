@@ -51,7 +51,8 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   @doc "Follows a background subagent beneath the task that started it."
   @spec follow_subagent(EditorState.t(), Handle.t()) :: EditorState.t()
   def follow_subagent(%EditorState{} = state, %Handle{} = handle) do
-    opts = [title: handle.task, parent: handle.parent_pid] |> Enum.reject(&is_nil(elem(&1, 1)))
+    opts = [session_id: handle.session_id, title: handle.task]
+    opts = if handle.parent_pid, do: [{:parent, handle.parent_pid} | opts], else: opts
     follow(state, handle.pid, opts)
   end
 
@@ -101,8 +102,8 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   def answer(%EditorState{} = state, session, decision) when is_pid(session) do
     case Tasks.approval(state.agent_connection.tasks, session) do
       %PendingApproval{approval: %PublicApproval{target: target}} ->
-        session
-        |> AgentSession.respond_to_approval_pid(target, decision)
+        state
+        |> AgentSession.respond_to_approval_pid(session, target, decision)
         |> answered(state, session, target)
 
       nil ->
@@ -116,8 +117,8 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   def answer_presented(%EditorState{} = state, session, target, decision) do
     case Tasks.approval(state.agent_connection.tasks, session) do
       %PendingApproval{approval: %PublicApproval{target: ^target}} ->
-        session
-        |> AgentSession.respond_to_approval_pid(target, decision)
+        state
+        |> AgentSession.respond_to_approval_pid(session, target, decision)
         |> answered(state, session, target)
 
       _changed ->

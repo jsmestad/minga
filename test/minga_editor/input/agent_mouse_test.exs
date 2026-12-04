@@ -15,12 +15,14 @@ defmodule MingaEditor.Input.AgentMouseTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Windows
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
   alias MingaEditor.VimState
   alias MingaEditor.Window
   alias MingaEditor.Window.Content
   alias MingaEditor.Input.Router
   alias Minga.Mode
+
+  @chat "mouse-conversation"
 
   setup do
     table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
@@ -77,7 +79,8 @@ defmodule MingaEditor.Input.AgentMouseTest do
 
   defp with_agent_split(state, agent_content \\ "") do
     state
-    |> LayoutPreset.apply(:agent_right, nil)
+    |> Conversations.open(Conversation.new(@chat, state.workspace.agent_ui))
+    |> LayoutPreset.apply(:agent_right, @chat)
     |> seed_agent_transcript(agent_content)
   end
 
@@ -151,11 +154,8 @@ defmodule MingaEditor.Input.AgentMouseTest do
 
       new_state = Router.dispatch_mouse(state, row + 2, col + 2, :wheel_down, 0, :press, 1)
 
-      # Window should be unpinned so viewport follows cursor
-      case MingaEditor.Session.State.find_agent_chat_window(new_state.workspace) do
-        nil -> :ok
-        {_win_id, window} -> refute window.pinned
-      end
+      {_id, window} = Windows.find_conversation(new_state.workspace.windows, @chat)
+      refute window.pinned
     end
 
     test "scroll up over agent chat window scrolls semantic transcript and unpins", %{
@@ -166,8 +166,7 @@ defmodule MingaEditor.Input.AgentMouseTest do
 
       down_state = Router.dispatch_mouse(state, row + 2, col + 2, :wheel_down, 0, :press, 1)
 
-      {agent_win_id, _window} =
-        MingaEditor.Session.State.find_agent_chat_window(down_state.workspace)
+      {agent_win_id, _window} = Windows.find_conversation(down_state.workspace.windows, @chat)
 
       before_top = Map.fetch!(down_state.workspace.windows.map, agent_win_id).viewport.top
 
@@ -196,18 +195,15 @@ defmodule MingaEditor.Input.AgentMouseTest do
       assert Map.fetch!(new_state.workspace.windows.map, agent_win_id).viewport.top > before_top
     end
 
-    test "scroll over file viewer sidebar scrolls preview", %{state: state, rect: rect} do
-      {row, _col, _w, _h} = rect
-      # The file viewer sidebar is to the right of the chat area.
-      # chat_width_pct defaults to 65, so sidebar starts at ~65% of the window width.
-      # Use a column well to the right of the chat area.
-      sidebar_col = state.frontend.terminal_viewport.cols - 5
+    test "scrolling near the right edge still scrolls the whole conversation", %{
+      state: state,
+      rect: rect
+    } do
+      {row, col, width, _height} = rect
+      {id, window} = Windows.find_conversation(state.workspace.windows, @chat)
+      scrolled = Router.dispatch_mouse(state, row + 2, col + width - 2, :wheel_down, 0, :press, 1)
 
-      before_offset = state.workspace.agent_ui.view.preview.scroll.offset
-
-      new_state = Router.dispatch_mouse(state, row + 2, sidebar_col, :wheel_down, 0, :press, 1)
-
-      assert new_state.workspace.agent_ui.view.preview.scroll.offset > before_offset
+      assert scrolled.workspace.windows.map[id].viewport.top > window.viewport.top
     end
   end
 
@@ -402,11 +398,8 @@ defmodule MingaEditor.Input.AgentMouseTest do
 
       new_state = Router.dispatch_mouse(state, row + 2, col + 2, :wheel_down, 0, :press, 1)
 
-      # Window should be unpinned
-      case MingaEditor.Session.State.find_agent_chat_window(new_state.workspace) do
-        nil -> :ok
-        {_win_id, window} -> refute window.pinned
-      end
+      {_id, window} = Windows.find_conversation(new_state.workspace.windows, @chat)
+      refute window.pinned
     end
 
     test "click in agent window works from editor scope" do

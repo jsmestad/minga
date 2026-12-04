@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
   @moduledoc """
   Picker source for agent sessions.
 
-  Select a live session to switch tabs or reopen a saved conversation. Archived saved sessions have a separate view. Open tabs remain visible so archiving cannot hide active work.
+  Select a live or saved conversation by its session ID. Archived saved conversations have a separate view. Live conversations remain visible in recents.
   """
 
   @behaviour MingaEditor.UI.Picker.Source
@@ -20,16 +20,14 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
   alias MingaEditor.PickerUI
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State
-  alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
-  alias MingaEditor.State.TabBar
+  alias MingaEditor.State.{Conversation, Conversations}
   alias MingaEditor.Commands.Agent
   alias MingaEditor.Agent.DraftWorkflow
   alias MingaEditor.Agent.SessionFollowUp
 
   @typedoc "How a saved record reopens: a conversation, an unsent draft, or a legacy import."
   @type saved_kind :: :disk | :draft_only | :legacy_import
-  @typep saved_origin :: {non_neg_integer(), pid(), String.t()}
+  @typep saved_origin :: {String.t(), pid()}
 
   @doc "Opens Sessions with the exact displayed conversation for organization actions."
   @spec open(State.t(), map()) :: State.t()
@@ -44,7 +42,7 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
 
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
-  def candidates(%Context{tab_bar: %TabBar{} = tabs} = ctx) do
+  def candidates(%Context{} = ctx) do
     {archived, recent} =
       ctx
       |> session_store_dir()
@@ -56,17 +54,15 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
     if archive_view?(ctx) do
       [
         archive_navigation(ctx, :recent)
-        | merge_candidates(local_candidates(ctx, tabs, :archived), archived, origin)
+        | merge_candidates(local_candidates(ctx, :archived), archived, origin)
       ]
     else
-      local_candidates(ctx, tabs, :recent)
+      local_candidates(ctx, :recent)
       |> merge_candidates(recent, origin)
       |> maybe_add_archive_navigation(archived, ctx)
       |> maybe_add_archive_action(ctx, recent, archived)
     end
   end
-
-  def candidates(_state), do: []
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
@@ -82,107 +78,50 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
     end
   end
 
-  def on_select(
-        %Item{id: {id, {:tab, tab_id, session}}},
-        %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state
-      ) do
-    with %Tab{kind: :agent, payload: %TabAgent{session: ^session}} <- TabBar.get(tab_bar, tab_id),
-         true <- current_tab_session?(id, tab_id, session) do
-      state
-      |> MingaEditor.TabWorkflow.switch(tab_id)
-      |> MingaEditor.Shell.Traditional.TasksDrawerWorkflow.release()
-      |> DraftWorkflow.recover_recall_conflict(session, id)
-    else
-      _changed -> NoticeWorkflow.publish(state, "Session changed. Reopen Sessions.")
+  def on_select(%Item{id: {id, {:live, session}}}, state) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{session: ^session}} ->
+        state
+        |> Agent.open_session(id)
+        |> MingaEditor.Shell.Traditional.TasksDrawerWorkflow.release()
+        |> DraftWorkflow.recover_recall_conflict(session, id)
+
+      _changed ->
+        NoticeWorkflow.publish(state, "Session changed. Reopen Sessions.")
     end
   end
-
-  def on_select(%Item{id: {_id, {:tab, _tab_id, _session}}}, state), do: state
 
   def on_select(%Item{id: {_id, {:remote, server_name, session_id, remote_pid, token}}}, state) do
     Agent.connect_remote_session(state, server_name, session_id, remote_pid, token)
   end
 
-  # Chosen from a file, the conversation has no Agent tab on screen to reopen into; it opens in one and takes the
-  # keyboard, so a tasks drawer it was chosen from stays on screen without it.
-  def on_select(%Item{id: {session_id, {:disk, _origin}}} = item, state) do
-    if MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) == :agent,
-      do: reopen(item, state),
-      else:
-        state
-        |> Agent.open_session(session_id)
-        |> MingaEditor.Shell.Traditional.TasksDrawerWorkflow.release()
+  def on_select(%Item{id: {session_id, {kind, _origin}}}, state)
+      when kind in [:disk, :draft_only] do
+    state
+    |> Agent.open_session(session_id)
+    |> MingaEditor.Shell.Traditional.TasksDrawerWorkflow.release()
   end
 
-  def on_select(%Item{id: {_id, {kind, _origin}}} = item, state)
-      when kind in [:draft_only, :legacy_import],
-      do: reopen(item, state)
-
-  @doc """
-  Finishes a Sessions picker reopen once `session` answered it.
-
-  `MingaEditor.Agent.SessionFollowUp` sends the reopen without waiting and runs this with the answer, while the workspace is in front or when the reopen failed.
-  """
-  @spec reopened(State.t(), pid(), String.t(), saved_kind(), :ok | {:error, term()}) :: State.t()
-  def reopened(state, session, id, kind, result) do
-    case result do
-      :ok ->
-        ui = MingaEditor.Agent.UIState.reset_edit_timeline(state.workspace.agent_ui)
-
-        state
-        |> MingaEditor.Agent.Arrival.retire(session)
-        |> MingaEditor.Shell.Traditional.Workflow.install_agent_ui(ui)
-        |> DraftWorkflow.after_reopen(session, id)
-
-      {:error, :stale_session} ->
-        NoticeWorkflow.publish(state, "Session changed. Reopen Sessions.")
-
-      {:error, reason} when kind == :legacy_import ->
-        Minga.Log.warning(
-          :agent,
-          "[Agent.SessionSource] legacy import failed for #{id}: #{inspect(reason)}"
-        )
-
-        NoticeWorkflow.publish(state, legacy_import_failure_message(reason))
-
-      {:error, _reason} ->
-        NoticeWorkflow.publish(state, "Could not open saved Agent session.")
-    end
-  end
-
-  # ── Private ─────────────────────────────────────────────────────────────────
-
-  # Reopens a saved record into the Agent tab on screen, the conversation the picker showed.
-  @spec reopen(Item.t(), State.t()) :: State.t()
-  defp reopen(
-         %Item{id: {session_id, {kind, {owner, session, origin_id}}}},
-         %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state
-       ) do
-    # The session itself rejects the reopen when it no longer shows `origin_id`.
-    with ^owner <- TabBar.active_workspace_id(tab_bar),
-         ^session <- MingaEditor.Shell.Runtime.active_session(state.shell_runtime),
-         :ok <- DraftWorkflow.before_reopen(state, session_id) do
-      SessionFollowUp.run(state, owner, session, {:reopen, session_id, origin_id, kind})
+  def on_select(%Item{id: {source, {:legacy_import, {id, session}}}}, state) do
+    with ^id <- Conversations.focused_id(state),
+         {:ok, %Conversation{session: ^session, remote_session: nil}} <-
+           Conversations.fetch(state, id) do
+      SessionFollowUp.run(state, id, session, {:import, source})
     else
-      {:error, updated} -> updated
-      _changed -> NoticeWorkflow.publish(state, "Session changed. Reopen Sessions.")
+      _changed -> NoticeWorkflow.publish(state, "Conversation changed. Reopen Sessions.")
     end
   end
 
-  defp reopen(%Item{id: {_id, {_kind, nil}}}, state),
-    do: NoticeWorkflow.publish(state, "Open an Agent workspace, then reopen Sessions.")
+  def on_select(%Item{id: {_id, {:legacy_import, nil}}}, state),
+    do: NoticeWorkflow.publish(state, "Open a local conversation, then reopen Sessions.")
 
-  @spec current_tab_session?(String.t() | Tab.id(), Tab.id(), pid() | nil) :: boolean()
-  defp current_tab_session?(tab_id, tab_id, nil), do: true
+  @doc "Reports a rejected explicit legacy copy."
+  @spec imported(State.t(), {:error, term()}) :: State.t()
+  def imported(state, {:error, :stale_session}),
+    do: NoticeWorkflow.publish(state, "Conversation changed. Reopen Sessions.")
 
-  defp current_tab_session?(id, _tab_id, pid) when is_binary(id) and is_pid(pid) do
-    # minga:allow-blocking — Editor, Sessions picker selection; confirms the tab still holds the chosen session
-    Session.session_id(pid) == id
-  catch
-    :exit, _reason -> false
-  end
-
-  defp current_tab_session?(_id, _tab_id, _session), do: false
+  def imported(state, {:error, reason}),
+    do: NoticeWorkflow.publish(state, legacy_import_failure_message(reason))
 
   @spec legacy_import_failure_message(term()) :: String.t()
   defp legacy_import_failure_message({:legacy_import_persistence_failed, _reason}),
@@ -195,43 +134,26 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
   defp legacy_import_failure_message(_reason),
     do: "Could not import legacy agent history. The original record remains unchanged."
 
-  @spec tab_candidates(TabBar.t(), :recent | :archived) :: [Item.t()]
-  defp tab_candidates(tabs, view) do
-    tabs
-    |> TabBar.filter_by_kind(:agent)
-    |> Enum.flat_map(&tab_candidate(&1, &1.id == tabs.active_id, view))
-  end
-
-  @spec tab_candidate(Tab.agent(), boolean(), :recent | :archived) :: [Item.t()]
-  defp tab_candidate(%Tab{payload: %TabAgent{session: session}} = tab, active?, view) do
-    case session_metadata(session) do
-      {:ok, meta} when view == :recent or meta.archived? ->
-        [
-          %Item{
-            id: {meta.id, {:tab, tab.id, session}},
-            label: format_label(meta, active?),
-            description: format_desc(meta),
-            search_text: meta.first_prompt || "",
-            annotation: archive_annotation(meta)
-          }
-        ]
-
-      :error when view == :recent ->
-        label = if active?, do: "\u{2022} #{tab.label}", else: tab.label
-        description = if is_nil(session), do: "No session", else: "Session identity unavailable"
-        [%Item{id: {tab.id, {:tab, tab.id, session}}, label: label, description: description}]
-
-      _outside_view ->
-        []
+  @spec conversation_candidates(Context.t(), :recent | :archived) :: [Item.t()]
+  defp conversation_candidates(ctx, view) do
+    for {id, %Conversation{session: session}} <- ctx.conversations,
+        is_pid(session),
+        {:ok, %{id: ^id} = meta} <- [session_metadata(session)],
+        view == :recent or meta.archived? do
+      %Item{
+        id: {id, {:live, session}},
+        label: format_label(meta, session == ctx.agent_session),
+        description: format_desc(meta),
+        search_text: meta.first_prompt || "",
+        annotation: archive_annotation(meta)
+      }
     end
   end
 
-  @spec session_metadata(pid() | nil) :: {:ok, Session.metadata()} | :error
-  defp session_metadata(nil), do: :error
-
+  @spec session_metadata(pid()) :: {:ok, Session.metadata()} | :error
   defp session_metadata(pid) do
     # An attached daemon can predate the archive field in SessionMetadata.
-    # minga:allow-blocking — Editor, sync Sessions candidates, one read per Agent tab (#2450)
+    # minga:allow-blocking — Editor, sync Sessions candidates, one metadata read per attached conversation
     {:ok, Map.put_new(Session.metadata(pid), :archived?, false)}
   catch
     :exit, _ -> :error
@@ -383,14 +305,15 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
   defp insert_control([], control), do: [control]
   defp insert_control([first | rest], control), do: [first, control | rest]
 
-  @spec local_candidates(Context.t(), TabBar.t(), :recent | :archived) :: [Item.t()]
-  defp local_candidates(ctx, tabs, view) do
-    if persisted_only?(ctx), do: [], else: live_candidates(tabs, view)
+  @spec local_candidates(Context.t(), :recent | :archived) :: [Item.t()]
+  defp local_candidates(ctx, view) do
+    if persisted_only?(ctx) do
+      []
+    else
+      conversations = conversation_candidates(ctx, view)
+      if view == :recent, do: conversations ++ remote_candidates(), else: conversations
+    end
   end
-
-  @spec live_candidates(TabBar.t(), :recent | :archived) :: [Item.t()]
-  defp live_candidates(tabs, :recent), do: tab_candidates(tabs, :recent) ++ remote_candidates()
-  defp live_candidates(tabs, :archived), do: tab_candidates(tabs, :archived)
 
   @spec merge_candidates([Item.t()], [SessionStore.recovery_entry()], saved_origin() | nil) ::
           [Item.t()]
@@ -415,12 +338,12 @@ defmodule MingaEditor.UI.Picker.AgentSessionSource do
   defp recovery_id({:draft_only, id, _timestamp}), do: id
 
   @spec saved_origin(Context.t()) :: saved_origin() | nil
-  defp saved_origin(%Context{tab_bar: %TabBar{} = tab_bar, agent_session: session})
-       when is_pid(session) do
-    # minga:allow-blocking — Editor, Sessions picker candidates run synchronously on open (#2450 inventory)
-    {TabBar.active_workspace_id(tab_bar), session, Session.session_id(session)}
-  catch
-    :exit, _reason -> nil
+  defp saved_origin(%Context{conversations: conversations, agent_session: session})
+       when is_pid(session) and node(session) == node() do
+    Enum.find_value(conversations, fn
+      {id, %Conversation{session: ^session, remote_session: nil}} -> {id, session}
+      _other -> nil
+    end)
   end
 
   defp saved_origin(_context), do: nil

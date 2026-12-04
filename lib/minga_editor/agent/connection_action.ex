@@ -2,7 +2,7 @@ defmodule MingaEditor.Agent.ConnectionAction do
   @moduledoc """
   Executes model selection, connection retry, exact cancellation, model route checks, and sign-out outside the Editor.
 
-  Every request retains the offered workspace and Session target. Session validates the target at the mutation boundary; canonical connection events update presentation. Results never optimistically install a model or restore focus to a workspace the user left.
+  Every request retains the exact target offered by a named conversation. Session validates that target at the mutation boundary; canonical connection events update presentation. Completions cannot change focus or update a replacement attachment.
   """
 
   @behaviour MingaEditor.Effect
@@ -10,19 +10,16 @@ defmodule MingaEditor.Agent.ConnectionAction do
   alias MingaAgent.Credentials
   alias MingaAgent.ModelSelection
   alias MingaAgent.Session
-  alias MingaAgent.Session.ConnectionTarget
+  alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.Policy
   alias MingaEditor.Effect.Request
   alias MingaEditor.EffectScheduler
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
-  alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
+  alias MingaEditor.State.{Conversation, Conversations}
 
   @type intent ::
           {:model, String.t() | ModelSelection.t()}
@@ -31,41 +28,85 @@ defmodule MingaEditor.Agent.ConnectionAction do
           | {:check_route, route_id :: String.t(), short_name :: String.t()}
           | {:sign_out, provider :: String.t()}
   @type t :: %__MODULE__{
-          workspace_id: non_neg_integer(),
           target: ConnectionTarget.t(),
           intent: intent()
         }
 
-  @enforce_keys [:workspace_id, :target, :intent]
-  defstruct [:workspace_id, :target, :intent]
-  @doc "Captures the current owning workspace and canonical connection without querying Session."
-  @spec origin(EditorState.t()) ::
-          {:ok, non_neg_integer(), MingaAgent.Session.ConnectionSnapshot.t()}
-          | {:error, :connection_unavailable}
-  def origin(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state) do
-    case {TabBar.active_workspace(tab_bar), state.workspace.agent_ui.connection} do
-      {%Workspace{id: id, payload: %WorkspaceAgent{session: session}},
-       %MingaAgent.Session.ConnectionSnapshot{target: %{session: session}} = snapshot} ->
-        {:ok, id, snapshot}
+  @enforce_keys [:target, :intent]
+  defstruct [:target, :intent]
 
-      _unavailable ->
-        {:error, :connection_unavailable}
+  @doc "Captures the focused named conversation's connection without querying Session."
+  @spec origin(EditorState.t()) ::
+          {:ok, Conversation.id(), ConnectionSnapshot.t()} | {:error, :connection_unavailable}
+  def origin(%EditorState{} = state) do
+    with id when is_binary(id) <- focused_conversation(state),
+         {:ok,
+          %Conversation{
+            session: session,
+            ui: %{
+              connection:
+                %ConnectionSnapshot{target: %{session: session, session_id: id}} = snapshot
+            }
+          }} <- Conversations.fetch(state, id) do
+      {:ok, id, snapshot}
+    else
+      _unavailable -> {:error, :connection_unavailable}
     end
   end
 
-  def origin(_state), do: {:error, :connection_unavailable}
+  @doc "Reads the exact attached presentation; a reused ID or changed route is not the same target."
+  @spec owner(EditorState.t(), ConnectionTarget.t()) :: {:ok, UIState.t()} | :stale
+  def owner(%EditorState{} = state, %ConnectionTarget{session_id: id, session: pid} = target) do
+    case Conversations.fetch(state, id) do
+      {:ok, %Conversation{session: ^pid, ui: %UIState{connection: %{target: ^target}} = ui}} ->
+        {:ok, ui}
+
+      _unavailable ->
+        :stale
+    end
+  end
+
+  @doc "Projects a result into its owning conversation and reports whether it has focus."
+  @spec project(EditorState.t(), ConnectionTarget.t(), (UIState.t() -> UIState.t())) ::
+          {:active | :background, EditorState.t()} | :unowned
+  def project(%EditorState{} = state, %ConnectionTarget{session_id: id} = target, update) do
+    case owner(state, target) do
+      {:ok, ui} ->
+        updated = update.(ui)
+
+        next =
+          if state.last_conversation == id,
+            do: Workflow.install_agent_ui(state, updated),
+            else: Conversations.put_ui(state, id, updated)
+
+        if focused_conversation(state) == id, do: {:active, next}, else: {:background, next}
+
+      :stale ->
+        :unowned
+    end
+  end
+
+  @spec focused_conversation(EditorState.t()) :: Conversation.id() | nil
+  defp focused_conversation(%EditorState{workspace: %{windows: windows}}),
+    do: Conversations.window_id(windows, windows.active)
+
+  @doc "Checks that an offered action still belongs to the focused connection."
+  @spec offered?(EditorState.t(), ConnectionTarget.t()) :: boolean()
+  def offered?(%EditorState{} = state, %ConnectionTarget{} = target) do
+    match?({:ok, _, %{target: ^target}}, origin(state))
+  end
 
   @doc "Captures a command's origin before scheduling its requested mutation."
   @spec schedule_current(EditorState.t(), intent()) :: EditorState.t()
   def schedule_current(state, intent) do
     case origin(state) do
-      {:ok, workspace_id, snapshot} ->
-        schedule(state, workspace_id, snapshot.target, intent)
+      {:ok, _id, snapshot} ->
+        schedule(state, snapshot.target, intent)
 
       {:error, :connection_unavailable} ->
         NoticeWorkflow.publish(
           state,
-          unavailable_message(Runtime.active_session(state.shell_runtime))
+          unavailable_message(MingaEditor.State.Conversations.session(state))
         )
     end
   end
@@ -74,24 +115,40 @@ defmodule MingaEditor.Agent.ConnectionAction do
   defp unavailable_message(nil), do: "No agent session; model selection was not changed."
 
   defp unavailable_message(_session),
-    do: "Connection details are unavailable. Reopen the agent workspace."
+    do: "Connection details are unavailable. Reopen the conversation."
 
   @doc "Schedules one explicitly targeted mutation without queuing stale user actions."
-  @spec schedule(EditorState.t(), non_neg_integer(), ConnectionTarget.t(), intent()) ::
-          EditorState.t()
-  def schedule(state, _workspace_id, %ConnectionTarget{session: session} = target, {:cancel, ref})
-      when node(session) == node() do
+  @spec schedule(EditorState.t(), ConnectionTarget.t(), intent()) :: EditorState.t()
+  def schedule(%EditorState{} = state, %ConnectionTarget{} = target, intent) do
+    if offered?(state, target),
+      do: schedule_offered(state, target, intent),
+      else:
+        NoticeWorkflow.publish(
+          state,
+          "The conversation or model changed. Reopen the connection menu."
+        )
+  end
+
+  @spec schedule_offered(EditorState.t(), ConnectionTarget.t(), intent()) :: EditorState.t()
+  defp schedule_offered(state, %ConnectionTarget{session: session} = target, {:cancel, ref})
+       when node(session) == node() do
     :ok = Session.request_connection_cancel(session, target, ref)
     state
   end
 
-  def schedule(state, _workspace_id, %ConnectionTarget{session: session}, intent)
-      when node(session) != node() and (intent == :retry or elem(intent, 0) == :cancel) do
+  defp schedule_offered(state, %ConnectionTarget{session: session}, intent)
+       when node(session) != node() and (intent == :retry or elem(intent, 0) == :cancel) do
     NoticeWorkflow.publish(state, "Manage the connection on the host running this agent session.")
   end
 
-  def schedule(state, workspace_id, %ConnectionTarget{} = target, intent) do
-    effect = %__MODULE__{workspace_id: workspace_id, target: target, intent: intent}
+  defp schedule_offered(state, %ConnectionTarget{} = target, intent) do
+    state =
+      case intent do
+        {:check_route, _route, name} -> NoticeWorkflow.publish(state, "Checking #{name}…")
+        _ -> state
+      end
+
+    effect = %__MODULE__{target: target, intent: intent}
     request = Request.new(effect, resource(effect), Policy.fifo(0))
     admit(state, request, state.effect_scheduler)
   end
@@ -111,9 +168,9 @@ defmodule MingaEditor.Agent.ConnectionAction do
   @impl true
   @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
   def apply(state, %Outcome{request: %{effect: %__MODULE__{} = effect}} = outcome) do
-    case owned_workspace(state, effect) do
-      %Workspace{} = workspace -> apply_owned(state, workspace, outcome)
-      nil -> {state, Outcome.stale(outcome, :connection_origin_removed)}
+    case owner(state, effect.target) do
+      {:ok, _ui} -> {apply_owned(state, effect.target, outcome.value), outcome}
+      :stale -> {state, Outcome.stale(outcome, :connection_origin_removed)}
     end
   end
 
@@ -194,75 +251,25 @@ defmodule MingaEditor.Agent.ConnectionAction do
     MingaEditor.schedule_render(state, 16)
   end
 
-  @spec owned_workspace(EditorState.t(), t()) :: Workspace.t() | nil
-  defp owned_workspace(%{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}}, effect) do
-    case TabBar.get_workspace(tab_bar, effect.workspace_id) do
-      %Workspace{payload: %WorkspaceAgent{session: session}} = workspace
-      when session == effect.target.session ->
-        workspace
+  @spec apply_owned(EditorState.t(), ConnectionTarget.t(), Outcome.value()) :: EditorState.t()
+  defp apply_owned(state, target, {:failed, reason}),
+    do: report_result(state, target, failure_message(reason), :error)
 
-      _unowned ->
-        nil
+  defp apply_owned(state, target, {:completed, {:notice, message}}),
+    do: report_result(state, target, message, :info)
+
+  defp apply_owned(state, _target, _value), do: state
+
+  @doc "Shows a connection result without publishing an inactive conversation's notice."
+  @spec report_result(EditorState.t(), ConnectionTarget.t(), String.t(), :error | :info) ::
+          EditorState.t()
+  def report_result(state, target, message, kind) do
+    case project(state, target, &UIState.push_toast(&1, message, kind)) do
+      {:active, updated} -> NoticeWorkflow.publish(updated, message)
+      {:background, updated} -> updated
+      :unowned -> state
     end
   end
-
-  defp owned_workspace(_state, _effect), do: nil
-
-  @spec apply_owned(EditorState.t(), Workspace.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
-  defp apply_owned(state, workspace, %Outcome{value: {:failed, reason}} = outcome) do
-    effect = outcome.request.effect
-    tab_bar = state.shell_runtime.state.tab_bar
-
-    if TabBar.active_workspace_id(tab_bar) == workspace.id do
-      {publish_failure(state, effect.target, reason), outcome}
-    else
-      ui = workspace.payload.agent_ui
-      workspace = Workspace.set_agent_ui(workspace, failure_notice(ui, effect.target, reason))
-      tab_bar = TabBar.accept_workspace(tab_bar, workspace)
-      shell_state = ShellState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
-
-      {%{
-         state
-         | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-       }, outcome}
-    end
-  end
-
-  defp apply_owned(state, workspace, %Outcome{value: {:completed, {:notice, message}}} = outcome) do
-    tab_bar = state.shell_runtime.state.tab_bar
-
-    if TabBar.active_workspace_id(tab_bar) == workspace.id do
-      {NoticeWorkflow.publish(state, message), outcome}
-    else
-      ui = UIState.push_toast(workspace.payload.agent_ui, message, :info)
-      workspace = Workspace.set_agent_ui(workspace, ui)
-      tab_bar = TabBar.accept_workspace(tab_bar, workspace)
-      shell_state = ShellState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
-
-      {%{
-         state
-         | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-       }, outcome}
-    end
-  end
-
-  defp apply_owned(state, _workspace, outcome), do: {state, outcome}
-
-  @spec publish_failure(EditorState.t(), ConnectionTarget.t(), term()) :: EditorState.t()
-  defp publish_failure(
-         %{workspace: %{agent_ui: %{connection: %{target: target}}}} = state,
-         target,
-         reason
-       ),
-       do: NoticeWorkflow.publish(state, failure_message(reason))
-
-  defp publish_failure(state, _target, _reason), do: state
-
-  @spec failure_notice(UIState.t(), ConnectionTarget.t(), term()) :: UIState.t()
-  defp failure_notice(%UIState{connection: %{target: target}} = ui, target, reason),
-    do: UIState.push_toast(ui, failure_message(reason), :error)
-
-  defp failure_notice(ui, _target, _reason), do: ui
 
   @spec failure_message(term()) :: String.t()
   defp failure_message(:scheduler_unavailable),

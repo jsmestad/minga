@@ -7,15 +7,11 @@ defmodule MingaEditor.Session.ChromeState do
 
   alias Minga.Buffer
   alias Minga.Language
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.Agent.WorkspaceStatus
-  alias MingaEditor.State.Agent, as: AgentState
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Workspace
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
-  alias MingaEditor.State.Tab.Agent, as: TabAgent
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
   alias Minga.Language.Devicon
@@ -101,37 +97,18 @@ defmodule MingaEditor.Session.ChromeState do
   defp active_tab_id(nil), do: nil
 
   @spec workspace_summaries(map(), TabBar.t() | nil, non_neg_integer()) :: [WorkspaceSummary.t()]
-  defp workspace_summaries(state, %TabBar{} = tb, active_workspace_id) do
+  defp workspace_summaries(state, %TabBar{} = tb, _active_workspace_id) do
     [
       manual_workspace_summary(state, tb)
-      | agent_workspace_summaries(
-          tb,
-          live_agent_ui(state),
-          live_agent(state),
-          active_workspace_id
+      | for(
+          %Workspace{kind: :agent} = workspace <- tb.workspaces,
+          do: agent_workspace_summary(tb, workspace)
         )
     ]
   end
 
   defp workspace_summaries(state, nil, _active_workspace_id),
     do: [manual_workspace_summary(state, nil)]
-
-  # The active workspace's Agent UI lives on the editor workspace; others keep
-  # theirs on the workspace payload.
-  @spec live_agent_ui(map()) :: UIState.t() | nil
-  defp live_agent_ui(%{workspace: %{agent_ui: %UIState{} = ui}}), do: ui
-  defp live_agent_ui(_state), do: nil
-
-  # The live Agent presentation cache belongs to the active workspace only.
-  # Renderer builders pass it explicitly; a full editor state carries it on
-  # the shell runtime.
-  @spec live_agent(map()) :: AgentState.t() | nil
-  defp live_agent(%{agent: %AgentState{} = agent}), do: agent
-
-  defp live_agent(%{shell_runtime: %{state: shell_state}}),
-    do: WorkspaceStatus.live_agent(shell_state)
-
-  defp live_agent(_state), do: nil
 
   @spec manual_workspace_summary(map(), TabBar.t() | nil) :: WorkspaceSummary.t()
   defp manual_workspace_summary(state, tb) do
@@ -145,7 +122,7 @@ defmodule MingaEditor.Session.ChromeState do
       icon: manual_workspace_icon(manual_workspace),
       color: manual_workspace_color(manual_workspace),
       status: :idle,
-      attention?: Enum.any?(manual_tabs, &tab_attention?/1),
+      attention?: false,
       tab_count: Enum.count(manual_tabs),
       running_background_count: 0,
       closeable?: false
@@ -213,25 +190,8 @@ defmodule MingaEditor.Session.ChromeState do
 
   defp project_label(_root), do: "Files"
 
-  @spec agent_workspace_summaries(
-          TabBar.t(),
-          UIState.t() | nil,
-          AgentState.t() | nil,
-          non_neg_integer()
-        ) :: [WorkspaceSummary.t()]
-  defp agent_workspace_summaries(%TabBar{} = tb, live_ui, live_agent, active_workspace_id) do
-    tb.workspaces
-    |> Enum.filter(&(&1.kind == :agent))
-    |> Enum.map(fn workspace ->
-      status = WorkspaceStatus.resolve_in(workspace, active_workspace_id, live_agent, live_ui)
-
-      agent_workspace_summary(tb, workspace, status)
-    end)
-  end
-
-  @spec agent_workspace_summary(TabBar.t(), Workspace.t(), WorkspaceStatus.t()) ::
-          WorkspaceSummary.t()
-  defp agent_workspace_summary(%TabBar{} = tb, %Workspace{} = group, status) do
+  @spec agent_workspace_summary(TabBar.t(), Workspace.t()) :: WorkspaceSummary.t()
+  defp agent_workspace_summary(%TabBar{} = tb, %Workspace{} = group) do
     tabs = workspace_tabs(tb, group.id)
 
     WorkspaceSummary.new(
@@ -240,17 +200,13 @@ defmodule MingaEditor.Session.ChromeState do
       label: group.label,
       icon: group.icon || "cpu",
       color: group.color,
-      status: status,
-      attention?: Enum.any?(tabs, &tab_attention?/1),
+      status: :stopped,
+      attention?: false,
       tab_count: Enum.count(tabs),
-      running_background_count: running_background_count(status),
+      running_background_count: 0,
       closeable?: true
     )
   end
-
-  @spec running_background_count(WorkspaceStatus.t()) :: non_neg_integer()
-  defp running_background_count(status) when status in [:thinking, :tool_executing], do: 1
-  defp running_background_count(_status), do: 0
 
   @spec visible_tabs(map(), TabBar.t() | nil, non_neg_integer()) :: [TabSummary.t()]
   defp visible_tabs(_state, nil, _active_workspace_id), do: []
@@ -283,16 +239,12 @@ defmodule MingaEditor.Session.ChromeState do
       icon: tab_icon(tab, path),
       dirty?: buffer_dirty?(buffer),
       draft_state: :none,
-      attention?: tab_attention?(tab),
+      attention?: false,
       pinned?: tab.pinned?,
       ephemeral?: ephemeral_tab?(tab, buffer, path),
       tint_color: tab_tint_color(tab, workspace)
     )
   end
-
-  @spec tab_attention?(Tab.t()) :: boolean()
-  defp tab_attention?(%Tab{kind: :agent, payload: %TabAgent{attention: attention}}), do: attention
-  defp tab_attention?(%Tab{}), do: false
 
   # A file tab whose buffer is a normal editable buffer with no backing file
   # (e.g. Untitled-1). Non-file buffer types (:nofile, :nowrite, :prompt,
@@ -366,8 +318,6 @@ defmodule MingaEditor.Session.ChromeState do
   defp tab_tint_color(%Tab{}, _workspace), do: 0
 
   @spec tab_icon(Tab.t(), String.t() | nil) :: String.t()
-  defp tab_icon(%Tab{kind: :agent}, _path), do: Devicon.icon(:agent)
-
   defp tab_icon(%Tab{kind: :file, label: label}, path) do
     source = path || label
     Devicon.icon(Language.detect_filetype(source))

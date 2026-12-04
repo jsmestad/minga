@@ -34,7 +34,7 @@ defmodule MingaEditor.Agent.SemanticUI.BundledStatusNote do
             id: "open_agent",
             label: "Open agent panel",
             kind: :primary,
-            editor_action: :toggle_agentic_view,
+            editor_action: :toggle_agent_split,
             payload: %{source: @entry_id}
           }
         ]

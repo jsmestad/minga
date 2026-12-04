@@ -51,7 +51,7 @@ defmodule MingaEditor.Session.StateTest do
       win_id = ws.windows.active
 
       window = Map.get(ws.windows.map, win_id)
-      agent_window = %{window | content: Content.agent_chat()}
+      agent_window = %{window | content: Content.agent_chat("fixture-agent")}
       ws = %{ws | windows: %{ws.windows | map: Map.put(ws.windows.map, win_id, agent_window)}}
 
       # Change the active buffer to something different
@@ -62,7 +62,7 @@ defmodule MingaEditor.Session.StateTest do
       ws = SessionState.activate_buffer(ws, ws.buffers)
 
       result_window = Map.get(ws.windows.map, win_id)
-      assert result_window.content == {:agent_chat, :semantic}
+      assert result_window.content == {:agent_chat, "fixture-agent"}
       assert Content.buffer_pid(result_window.content) == nil
     end
 
@@ -110,7 +110,9 @@ defmodule MingaEditor.Session.StateTest do
       windows =
         workspace.windows
         |> Windows.add_window(Window.new(2, second_buffer, 24, 80, {1, 2}))
-        |> Windows.add_window(Window.new_agent_chat(3, 24, 80))
+        |> Windows.add_window(
+          Window.new_agent_chat(3, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+        )
 
       workspace =
         workspace
@@ -157,7 +159,10 @@ defmodule MingaEditor.Session.StateTest do
 
       dismissed =
         ws
-        |> SessionState.replace_window(window_id, Window.new_agent_chat(window_id, 24, 80))
+        |> SessionState.replace_window(
+          window_id,
+          Window.new_agent_chat(window_id, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+        )
         |> SessionState.activate_buffer(%Buffers{})
 
       context = SessionState.to_tab_context(dismissed)

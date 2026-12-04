@@ -17,12 +17,10 @@ defmodule MingaEditor.Commands.Workspace do
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias Minga.Project.FileRef
   alias MingaEditor.Agent.DraftWorkflow
-  alias MingaEditor.Commands.AgentSession
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Tab.File, as: TabFile
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace, as: WorkspaceModel
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.WorkspaceWorkflow
 
   @type state :: EditorState.t()
@@ -203,54 +201,23 @@ defmodule MingaEditor.Commands.Workspace do
     workspace_id = TabBar.active_workspace_id(tb)
 
     case TabBar.get_workspace(tb, workspace_id) do
-      %WorkspaceModel{kind: :agent} = workspace ->
-        close_agent_workspace(state, tb, workspace, workspace_id)
+      %WorkspaceModel{kind: :agent} ->
+        remove_workspace(state, tb, workspace_id)
 
       _manual_or_missing ->
         state
     end
   end
 
-  @spec close_agent_workspace(state(), TabBar.t(), WorkspaceModel.agent(), non_neg_integer()) ::
-          state()
-  defp close_agent_workspace(state, tb, workspace, workspace_id) do
-    if workspace_session_alive?(workspace) and not WorkspaceModel.remote?(workspace) do
-      NoticeWorkflow.publish(
-        state,
-        "Stop the agent session before closing this workspace"
-      )
-    else
-      stop_workspace_session(workspace)
-      remove_workspace_and_sync_agent_ui(state, tb, workspace_id)
-    end
-  end
-
-  @spec remove_workspace_and_sync_agent_ui(state(), TabBar.t(), non_neg_integer()) :: state()
-  defp remove_workspace_and_sync_agent_ui(state, tb, workspace_id) do
+  @spec remove_workspace(state(), TabBar.t(), non_neg_integer()) :: state()
+  defp remove_workspace(state, tb, workspace_id) do
     state
     |> WorkspaceWorkflow.install_tab_bar(
       MingaEditor.State.TabBar.remove_workspace(tb, workspace_id)
     )
-    |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+    |> MingaEditor.Agent.ConversationWorkflow.rejoin_focused()
     |> EditorState.prune_buffer_identities()
   end
-
-  @spec workspace_session_alive?(WorkspaceModel.t()) :: boolean()
-  defp workspace_session_alive?(%WorkspaceModel{payload: %WorkspaceAgent{session: session}})
-       when is_pid(session) do
-    Process.alive?(session)
-  end
-
-  defp workspace_session_alive?(_workspace), do: false
-
-  @spec stop_workspace_session(WorkspaceModel.t() | nil) :: :ok
-  defp stop_workspace_session(%WorkspaceModel{payload: %WorkspaceAgent{session: session}})
-       when is_pid(session) do
-    AgentSession.stop_session_pid(session)
-    :ok
-  end
-
-  defp stop_workspace_session(_workspace), do: :ok
 
   # Takes a TabBar with a potentially new active_id from a workspace switch.
   # Routes through EditorState.switch_tab so snapshots and restores happen properly.
@@ -308,6 +275,11 @@ defmodule MingaEditor.Commands.Workspace do
   )
 
   command(:task_review_jump, "Go to change", execute: &TaskReviewWorkflow.jump/1)
+
+  command(:task_review_conversation, "Focus conversation",
+    execute: &TaskReviewWorkflow.focus_conversation/1
+  )
+
   command(:task_review_close, "Close review", execute: &TaskReviewWorkflow.close/1)
   command(:task_review_escape, "Dismiss review or preview", execute: &TaskReviewWorkflow.escape/1)
 

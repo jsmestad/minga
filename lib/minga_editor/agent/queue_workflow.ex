@@ -10,23 +10,21 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   alias MingaEditor.Agent.{
     DraftWorkflow,
     PromptInput,
-    QuestionResponse,
     QueuedInputEdit,
     QueueSurface,
     UIState
   }
 
-  alias MingaEditor.Agent.UIState.View
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.FileTree, as: FileTreeCommands
   alias MingaEditor.Effect.{Outcome, Policy, Request}
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.State
-  alias MingaEditor.Window.Content
+  alias MingaEditor.State.{Conversations, Windows}
   alias MingaEditor.WindowFocus
 
   @typep origin :: PromptInput.submission_owner()
@@ -34,7 +32,7 @@ defmodule MingaEditor.Agent.QueueWorkflow do
            {:withdraw_queued_input, QueuedInputSummary.identity()}
            | {:place_queued_input, QueuedInputSummary.identity(), TurnExecution.queue_placement()}
   @typep operation :: :read_queue_contents | mutation()
-  @typep authority :: :local | {pid(), binary()}
+  @typep authority :: :local | SessionClient.Attachment.t()
   @type key_action ::
           :queue_next
           | :queue_previous
@@ -48,7 +46,7 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   @enforce_keys [:origin, :authority, :operation]
   defstruct @enforce_keys
 
-  @doc "Identifies the exact saved conversation from the active workspace and attached connection."
+  @doc "Identifies the exact saved conversation and attached connection."
   @spec current_origin(State.t()) :: origin() | nil
   def current_origin(
         %State{
@@ -60,10 +58,8 @@ defmodule MingaEditor.Agent.QueueWorkflow do
           }
         } = state
       ) do
-    PromptInput.submission_owner(
-      Runtime.review_scope(state.shell_runtime),
-      state.workspace.agent_ui
-    )
+    id = state.last_conversation
+    PromptInput.submission_owner({id, Conversations.session(state)}, state.workspace.agent_ui)
   end
 
   def current_origin(%State{}), do: nil
@@ -86,17 +82,16 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   @spec focus_conversation(State.t()) :: {:ok, State.t()} | {:error, term()}
   defp focus_conversation(state) do
     state = FileTreeCommands.leave_focus(state)
-    %{active: active, map: windows} = state.workspace.windows
 
-    case Map.get(windows, active) do
-      %{content: {:agent_chat, :semantic}} ->
-        {:ok, state}
-
-      _other ->
-        case Enum.find(windows, fn {_id, window} -> Content.agent_chat?(window.content) end) do
-          {id, _window} -> WindowFocus.focus_result(state, id)
+    case state.last_conversation do
+      id when is_binary(id) ->
+        case Windows.find_conversation(state.workspace.windows, id) do
+          {window, _} -> WindowFocus.focus_result(state, window)
           nil -> {:error, :queue_not_visible}
         end
+
+      nil ->
+        {:error, :queue_not_visible}
     end
   end
 
@@ -111,20 +106,13 @@ defmodule MingaEditor.Agent.QueueWorkflow do
       |> QueueSurface.open(return)
       |> QueueSurface.cancel_removal()
 
-    view = ui.view |> View.set_focus(:chat) |> View.clear_prefix()
-
     next_ui =
       ui
       |> UIState.set_input_focused(false)
-      |> UIState.replace_view(view)
       |> UIState.install_queue(queue)
 
-    workspace =
-      state.workspace
-      |> SessionState.set_agent_ui(next_ui)
-      |> SessionState.transition_mode(:normal)
-
-    %{state | workspace: workspace}
+    state = Workflow.install_agent_ui(state, next_ui)
+    %{state | workspace: SessionState.transition_mode(state.workspace, :normal)}
   end
 
   @doc "Runs a focused queue key against the current revision, never against a list position."
@@ -174,8 +162,9 @@ defmodule MingaEditor.Agent.QueueWorkflow do
           QueuedInputSummary.identity() | nil,
           QueuedInputSummary.identity() | nil
         ) :: State.t()
-  def click(state, {workspace, record}, action, row, source) do
-    with {^workspace, _session, ^record} = origin <- current_origin(state),
+  def click(state, presented, action, row, source) do
+    with {_, _, _} = origin <- current_origin(state),
+         ^presented <- QueueSurface.control_origin(origin),
          %QueueSurface{origin: ^origin} = queue <- state.workspace.agent_ui.queue do
       apply_click(state, queue, action, row, source)
     else
@@ -251,7 +240,7 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   @spec blur(State.t()) :: State.t()
   def blur(%State{workspace: %{keymap_scope: :queue}} = state) do
     ui = UIState.blur_queue(state.workspace.agent_ui)
-    %{state | workspace: SessionState.set_agent_ui(state.workspace, ui)}
+    Workflow.install_agent_ui(state, ui)
   end
 
   def blur(%State{} = state), do: state
@@ -328,19 +317,15 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   defp edit_message(state, {_, session, _} = origin, identity) when node(session) == node(),
     do: DraftWorkflow.recall_one(state, origin, identity)
 
-  defp edit_message(state, {_, session, record} = origin, identity) do
+  defp edit_message(state, {_, session, _record} = origin, identity) do
     case authority(state, session) do
       {:ok, authority} ->
         QueuedInputEdit.open(state, origin, identity, fn
           shown, :read ->
-            SessionClient.composer({session, record}, authority, {:read_queued_input_text, shown})
+            SessionClient.drive(authority, {:composer, {:read_queued_input_text, shown}})
 
           shown, {:save, text} ->
-            SessionClient.composer(
-              {session, record},
-              authority,
-              {:edit_queued_input, shown, text}
-            )
+            SessionClient.drive(authority, {:composer, {:edit_queued_input, shown, text}})
         end)
 
       {:error, reason} ->
@@ -394,7 +379,7 @@ defmodule MingaEditor.Agent.QueueWorkflow do
 
   def install(%State{} = state, %QueueSurface{} = queue) do
     ui = UIState.install_queue(state.workspace.agent_ui, queue)
-    %{state | workspace: SessionState.set_agent_ui(state.workspace, ui)}
+    Workflow.install_agent_ui(state, ui)
   end
 
   @doc "Explains why an exact action did not complete without claiming an uncertain operation was rolled back."
@@ -511,8 +496,8 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   defp authority(_state, session) when node(session) == node(), do: {:ok, :local}
 
   defp authority(state, session) do
-    case QuestionResponse.remote_authority(state, session, self()) do
-      {_, _} = authority -> {:ok, authority}
+    case SessionClient.driver(state, session) do
+      %SessionClient.Attachment{} = driver -> {:ok, driver}
       _not_driver -> {:error, :not_driver}
     end
   end
@@ -527,8 +512,8 @@ defmodule MingaEditor.Agent.QueueWorkflow do
   defp call(session, record, :local, {:place_queued_input, identity, placement}),
     do: Session.place_queued_input(session, record, identity, placement)
 
-  defp call(session, record, authority, operation),
-    do: SessionClient.composer({session, record}, authority, operation)
+  defp call(_session, _record, driver, operation),
+    do: SessionClient.drive(driver, {:composer, operation})
 
   @spec refusal(term()) :: String.t()
   defp refusal(:not_persistent), do: "Open a saved Agent conversation to manage its queue."

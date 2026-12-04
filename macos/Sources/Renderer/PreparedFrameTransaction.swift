@@ -26,7 +26,7 @@ extension GUIFrameImpact {
              .guiSplitSeparators, .guiAgentTranscript:
             return .editor
 
-        case .guiAgentHelp, .guiAgentQueue, .guiSubagentPeek, .guiSubagentPeekTranscript:
+        case .guiAgentHelp, .guiAgentQueue, .guiSubagentPeek, .guiSubagentPeekTranscript, .guiConversationRect:
             return .editor
 
         case .guiCompletion, .guiCompletionSelection, .guiHoverPopup, .guiHoverAction,
@@ -591,7 +591,7 @@ struct PreparedFrameTransactionBuilder {
 
         case .setTitle, .setWindowBg, .presentationTarget, .guiGutterSeparator, .guiCursorline,
              .guiLineSpacing, .guiCursorAnimation, .guiSplitSeparators,
-             .guiStatusBar, .clipboardWrite:
+             .guiStatusBar, .clipboardWrite, .guiConversationRect:
             stageReplacing(
                 command, key: .command(command.preparedUpdateKey),
                 weight: resourceWeight, domain: .metadata
@@ -1171,6 +1171,7 @@ private extension RenderCommand {
         case .guiFileLocationAction: 73
         case .guiDiagnosticsDrawer: 74
         case .guiQuickfixDrawer: 75
+        case .guiConversationRect: 76
         }
     }
 }

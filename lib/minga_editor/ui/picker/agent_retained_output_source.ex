@@ -20,7 +20,7 @@ defmodule MingaEditor.UI.Picker.AgentRetainedOutputSource do
   @transfer_size 65_536
   @clipboard_limit 16 * 1_024 * 1_024
   @preview_lines 32
-  @typep origin :: {non_neg_integer(), ConnectionTarget.t()}
+  @typep origin :: {String.t(), ConnectionTarget.t()}
   @typep selection :: {:page, non_neg_integer()} | :copy_all
   @typep reader :: (Range.t() -> {:ok, Fetched.t()} | {:error, term()})
   @typep source :: %{
@@ -31,11 +31,11 @@ defmodule MingaEditor.UI.Picker.AgentRetainedOutputSource do
          }
 
   @doc "Opens a bounded detail for the retained output already resolved from the displayed tool card."
-  @spec open(State.t(), non_neg_integer(), ConnectionTarget.t(), pos_integer(), Reference.t()) ::
+  @spec open(State.t(), String.t(), ConnectionTarget.t(), pos_integer(), Reference.t()) ::
           State.t()
-  def open(state, workspace_id, target, message_id, reference) do
+  def open(state, conversation, target, message_id, reference) do
     reopen(state, %{
-      origin: {workspace_id, target},
+      origin: {conversation, target},
       message_id: message_id,
       reference: reference,
       selection: {:page, 0}

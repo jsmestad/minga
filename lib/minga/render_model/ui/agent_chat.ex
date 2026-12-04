@@ -107,6 +107,7 @@ defmodule Minga.RenderModel.UI.AgentChat do
 
   @type t :: %__MODULE__{
           visible?: boolean(),
+          title: String.t() | nil,
           lifecycle: lifecycle(),
           lifecycle_headline: String.t(),
           draft_note: String.t(),
@@ -139,6 +140,7 @@ defmodule Minga.RenderModel.UI.AgentChat do
         }
 
   defstruct visible?: false,
+            title: nil,
             lifecycle: :conversation,
             lifecycle_headline: "",
             draft_note: "",

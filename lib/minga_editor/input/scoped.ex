@@ -95,7 +95,7 @@ defmodule MingaEditor.Input.Scoped do
 
   # Dismiss toast on any key (then re-process)
   defp handle_agent_key(state, cp, mods) do
-    if state.workspace.agent_ui.view.toast != nil do
+    if state.workspace.agent_ui.toast != nil do
       state =
         TraditionalWorkflow.install_agent_ui(
           state,
@@ -202,13 +202,12 @@ defmodule MingaEditor.Input.Scoped do
     key = {cp, mods}
 
     # Check if we're continuing a prefix sequence
-    case state.workspace.agent_ui.view |> UIState.View.pending_prefix() do
+    case UIState.pending_prefix(state.workspace.agent_ui) do
       nil ->
         # Fresh lookup
         resolve_scope_key(state, :agent, vim_state, key, cp, mods)
 
-      prefix_node when is_map(prefix_node) ->
-        # Continuing a prefix sequence stored as a trie node
+      %Keymap.Bindings.Node{} = prefix_node ->
         state =
           TraditionalWorkflow.install_agent_ui(
             state,
@@ -224,23 +223,13 @@ defmodule MingaEditor.Input.Scoped do
             {:handled,
              TraditionalWorkflow.install_agent_ui(
                state,
-               (&UIState.set_prefix(&1, sub_node)).(state.workspace.agent_ui)
+               UIState.set_prefix(state.workspace.agent_ui, sub_node)
              )}
 
           :not_found ->
             # Invalid prefix continuation, re-process the key normally
             resolve_scope_key(state, :agent, vim_state, key, cp, mods)
         end
-
-      _atom_prefix ->
-        # Legacy atom prefix (shouldn't happen in new system, but handle gracefully)
-        state =
-          TraditionalWorkflow.install_agent_ui(
-            state,
-            UIState.clear_prefix(state.workspace.agent_ui)
-          )
-
-        resolve_scope_key(state, :agent, vim_state, key, cp, mods)
     end
   end
 
@@ -278,7 +267,7 @@ defmodule MingaEditor.Input.Scoped do
         {:handled,
          TraditionalWorkflow.install_agent_ui(
            state,
-           (&UIState.set_prefix(&1, prefix_node)).(state.workspace.agent_ui)
+           UIState.set_prefix(state.workspace.agent_ui, prefix_node)
          )}
 
       :not_found ->
@@ -312,15 +301,14 @@ defmodule MingaEditor.Input.Scoped do
     end
   end
 
-  # The Agent scope binds a failed start's remedy key only while the active tab
-  # offers that remedy, and the Diff Review keys only while a staged review has
-  # focus, so the bindings follow from what the tab shows.
+  # The Agent scope binds the displayed start remedy.
   @spec agent_keymap_context(EditorState.t()) :: keyword()
   defp agent_keymap_context(state) do
+    ui = state.workspace.agent_ui
+
     [
       keymap_server: state.interaction.keymap_server,
-      agent_start_remedy: UIState.start_remedy(state.workspace.agent_ui),
-      agent_diff_review: UIState.diff_review_focused?(state.workspace.agent_ui)
+      agent_start_remedy: UIState.start_remedy(ui)
     ]
   end
 

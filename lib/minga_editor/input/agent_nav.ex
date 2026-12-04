@@ -10,19 +10,13 @@ defmodule MingaEditor.Input.AgentNav do
   are handled by the agent scope trie in `Scoped`, which runs earlier
   in the handler chain.
 
-  ## File viewer navigation
-
-  When `agent_ui.focus == :file_viewer`, navigation keys scroll the preview pane.
-
   ## Unclaimed keys
 
-  The chat and the file viewer apply one rule. Keys not claimed by earlier scope handlers stop here so the read-only surface cannot edit an underlying human buffer. The mode entry keys (SPC, `:`, `/`, `n`, `N`) pass through to the mode FSM (eval opens from the leader, `SPC ;`), and every key passes through while a key sequence is pending or a command line, search, or eval prompt is open.
+  Unclaimed keys stop on the transcript instead of editing the source behind it. The leader, command line, and search keys pass through to the mode FSM, as do all keys while a sequence or prompt owns input.
 
   ## Side panel usage
 
-  `AgentPanel` calls `handle_chat_nav/3` for side panel chat navigation,
-  so both full agent workspaces and editor side panels share one
-  semantic navigation path.
+  `AgentPanel` uses the same transcript navigation while handling panel input.
   """
 
   @behaviour MingaEditor.Input.Handler
@@ -51,7 +45,7 @@ defmodule MingaEditor.Input.AgentNav do
     if panel.input_focused or Minga.Editing.owns_next_key?(state) do
       {:passthrough, state}
     else
-      handle_surface_key(state, UIState.View.focus(state.workspace.agent_ui.view), cp, mods)
+      handle_transcript_key(state, cp, mods)
     end
   end
 
@@ -68,42 +62,18 @@ defmodule MingaEditor.Input.AgentNav do
     end
   end
 
-  # The agent chat and file viewer own no editable buffer. A key that neither
-  # scrolls the surface nor enters the mode FSM (leader, command line, eval,
-  # search) stops here, so it cannot edit or refocus the human buffer behind it.
-  @spec handle_surface_key(
-          EditorState.t(),
-          :chat | :file_viewer,
-          non_neg_integer(),
-          non_neg_integer()
-        ) ::
+  @spec handle_transcript_key(EditorState.t(), non_neg_integer(), non_neg_integer()) ::
           MingaEditor.Input.Handler.result()
-  defp handle_surface_key(state, surface, cp, mods) do
+  defp handle_transcript_key(state, cp, mods) do
     binding_state = Minga.Editing.binding_state(state)
 
-    case nav_command(surface, cp, mods) do
+    case chat_nav_command(cp, mods) do
       # Visual and insert input belong to the mode FSM.
       _command when binding_state not in [:normal, :cua] -> {:passthrough, state}
-      {:scroll, fun} -> {:handled, scroll(state, surface, fun)}
+      {:scroll, fun} -> {:handled, scroll_chat(state, fun)}
       :passthrough -> unclaimed_key(state, binding_state, {cp, mods})
     end
   end
-
-  @spec nav_command(:chat | :file_viewer, non_neg_integer(), non_neg_integer()) ::
-          {:scroll, (UIState.t() -> UIState.t())} | :passthrough
-  defp nav_command(:chat, cp, mods), do: chat_nav_command(cp, mods)
-  defp nav_command(:file_viewer, cp, mods), do: viewer_nav_command(cp, mods)
-
-  @spec scroll(EditorState.t(), :chat | :file_viewer, (UIState.t() -> UIState.t())) ::
-          EditorState.t()
-  defp scroll(state, :chat, fun), do: scroll_chat(state, fun)
-
-  defp scroll(state, :file_viewer, fun),
-    do:
-      MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-        state,
-        fun.(state.workspace.agent_ui)
-      )
 
   @spec unclaimed_key(EditorState.t(), :normal | :cua, {non_neg_integer(), non_neg_integer()}) ::
           MingaEditor.Input.Handler.result()
@@ -121,22 +91,6 @@ defmodule MingaEditor.Input.AgentNav do
     |> unpin_agent_chat_window()
   end
 
-  # ── File viewer navigation ─────────────────────────────────────────────
-
-  @spec viewer_nav_command(non_neg_integer(), non_neg_integer()) ::
-          {:scroll, (UIState.t() -> UIState.t())} | :passthrough
-  defp viewer_nav_command(?j, 0), do: {:scroll, &UIState.scroll_viewer_down(&1, 1)}
-  defp viewer_nav_command(?k, 0), do: {:scroll, &UIState.scroll_viewer_up(&1, 1)}
-
-  defp viewer_nav_command(?d, mods) when band(mods, @ctrl) != 0,
-    do: {:scroll, &UIState.scroll_viewer_down(&1, 10)}
-
-  defp viewer_nav_command(?u, mods) when band(mods, @ctrl) != 0,
-    do: {:scroll, &UIState.scroll_viewer_up(&1, 10)}
-
-  defp viewer_nav_command(?G, 0), do: {:scroll, &UIState.scroll_viewer_to_bottom/1}
-  defp viewer_nav_command(_cp, _mods), do: :passthrough
-
   @spec chat_nav_command(non_neg_integer(), non_neg_integer()) ::
           {:scroll, (UIState.t() -> UIState.t())} | :passthrough
   defp chat_nav_command(?j, 0), do: {:scroll, &UIState.scroll_down(&1, 1)}
@@ -153,11 +107,8 @@ defmodule MingaEditor.Input.AgentNav do
 
   @spec unpin_agent_chat_window(EditorState.t()) :: EditorState.t()
   defp unpin_agent_chat_window(state) do
-    case MingaEditor.Session.State.find_agent_chat_window(state.workspace) do
-      nil ->
-        state
-
-      {win_id, _window} ->
+    case MingaEditor.State.Windows.active_struct(state.workspace.windows) do
+      %{id: win_id, content: {:agent_chat, _id}} ->
         %{
           state
           | workspace:
@@ -166,6 +117,9 @@ defmodule MingaEditor.Input.AgentNav do
                 MingaEditor.State.Windows.set_pinned(state.workspace.windows, win_id, false)
               )
         }
+
+      _other ->
+        state
     end
   end
 end

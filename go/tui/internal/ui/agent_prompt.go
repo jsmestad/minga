@@ -64,7 +64,7 @@ func (m Model) agentPromptPlacement() (agentComposerPlacement, bool) {
 		return agentComposerPlacement{}, false
 	}
 	limit := body.Height
-	width := agentMainWidth(chat, max(body.Width-2, 1), limit)
+	width := max(body.Width-2, 1)
 	p := agentComposerAllocation(chat, width, m.agentComposerBudget(chat, limit-agentPanelHeaderRows(limit)))
 	if p.height == 0 {
 		return p, false

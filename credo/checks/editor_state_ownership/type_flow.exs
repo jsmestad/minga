@@ -16,6 +16,7 @@ defmodule Minga.Credo.EditorStateOwnership.TypeFlow do
 
   @type binding :: %{
           optional(:struct) => String.t(),
+          optional(:ownership) => Ownership.t(),
           optional(:module) => String.t(),
           optional(:call) => {String.t(), atom(), non_neg_integer()}
         }
@@ -67,6 +68,7 @@ defmodule Minga.Credo.EditorStateOwnership.TypeFlow do
       ) do
     case expression_binding(receiver, flow, env, policy) do
       %{struct: struct} -> Policy.ownership_by_struct(policy, struct)
+      %{ownership: ownership} -> ownership
       _unknown -> Policy.ownership_for_path(policy, field_path(receiver))
     end
   end
@@ -296,6 +298,7 @@ defmodule Minga.Credo.EditorStateOwnership.TypeFlow do
 
   @spec ownership_binding(Ownership.t() | nil) :: binding() | nil
   defp ownership_binding(nil), do: nil
+  defp ownership_binding(%Ownership{struct: nil} = ownership), do: %{ownership: ownership}
   defp ownership_binding(%Ownership{struct: struct}), do: %{struct: struct}
 
   @spec ownership_preserving_pipeline?(Macro.t(), SourceEnvironment.t()) :: boolean()

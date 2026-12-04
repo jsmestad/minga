@@ -50,6 +50,7 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatEncoder do
   # The focused composer's key hints, as the BEAM authors them; omitted when empty.
   @section_chat_composer_hints 0x10
   @section_chat_continue_target 0x11
+  @section_chat_conversation_title 0x12
 
   @spec encode(AgentChat.t(), Caches.t()) :: {binary() | nil, Caches.t()}
   def encode(%AgentChat{} = model, %Caches{} = caches) do
@@ -129,6 +130,7 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatEncoder do
       |> add_queue_target_section(model.queue_target)
       |> add_lifecycle_section(model)
       |> add_composer_hints_section(model.composer_hints)
+      |> add_conversation_title_section(model.title)
 
     sections =
       case model.prompt_presentation do
@@ -149,6 +151,18 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatEncoder do
     |> Writer.uint8(:section_count, Enum.count(sections))
     |> Writer.append(sections)
     |> Writer.finish()
+  end
+
+  @spec add_conversation_title_section([binary()], String.t() | nil) :: [binary()]
+  defp add_conversation_title_section(sections, title) when title in [nil, ""], do: sections
+
+  defp add_conversation_title_section(sections, title) do
+    payload =
+      %{title: title}
+      |> Minga.Protocol.Encode.encode_gui_agent_chat_conversation_title()
+      |> IO.iodata_to_binary()
+
+    [encode_section(@section_chat_conversation_title, payload) | sections]
   end
 
   @spec add_composer_hints_section([binary()], [AgentChat.composer_hint()]) :: [binary()]

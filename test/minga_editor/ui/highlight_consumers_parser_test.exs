@@ -8,17 +8,10 @@ defmodule MingaEditor.UI.HighlightConsumersParserTest do
   # async: false: the tests open the real minga-parser OS process through the parser manager's Port.
   use ExUnit.Case, async: false
 
-  alias Minga.Core.WidthOracle.Monospace
   alias Minga.Parser.Manager
-  alias Minga.RenderModel.Window.RowSlotAllocator
   alias MingaAgent.Markdown
-  alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.MarkdownHighlight
-  alias MingaEditor.Agent.ReviewHighlights
-  alias MingaEditor.Agent.View.Preview
   alias MingaEditor.HoverPopup.SyntaxHighlight
-  alias MingaEditor.RenderModel.Window.ReviewLayout
-  alias MingaEditor.RenderModel.Window.ReviewProjection
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.PrettifySymbols
   alias MingaEditor.UI.Theme
@@ -83,47 +76,6 @@ defmodule MingaEditor.UI.HighlightConsumersParserTest do
     assert {"defmodule", fg(theme, "keyword.function")} in runs
     assert {"# note", fg(theme, "comment")} in runs
     assert {"\"s\"", fg(theme, "string")} in runs
-  end
-
-  test "both sides of a diff review are colored from their own text", %{
-    server: server,
-    theme: theme
-  } do
-    before = "defmodule Demo do\n  def old, do: :old\n  # kept\nend\n"
-    after_content = "defmodule Demo do\n  def new, do: \"new\"\n  # kept\nend\n"
-    review = DiffReview.new("lib/demo.ex", before, after_content)
-    {:planned, store, requests} = ReviewHighlights.plan(ReviewHighlights.new(), review)
-
-    store =
-      Enum.reduce(requests, store, fn {key, language, source}, store ->
-        result =
-          language
-          |> Manager.highlight_source(source, server: server, timeout: @timeout)
-          |> ReviewHighlights.pack_result()
-
-        {:accepted, store} = ReviewHighlights.complete(store, key, result)
-        store
-      end)
-
-    layout = ReviewLayout.new(80, %Monospace{}, theme, 4, ReviewHighlights.sides(store))
-    preview = Preview.set_diff(Preview.new(), review)
-
-    {:ok, projection, _allocator, nil} =
-      ReviewProjection.refresh(nil, preview, :scope, layout, RowSlotAllocator.new(), 1)
-
-    color_at = fn row_text, col ->
-      row = Enum.find(projection.rows, &(&1.text == row_text))
-      Enum.find_value(row.spans, &(&1.start_col <= col and col < &1.end_col and &1.fg))
-    end
-
-    assert color_at.("-   def old, do: :old", byte_size("-   def old, do: ")) ==
-             fg(theme, "string.special.symbol")
-
-    assert color_at.("+   def new, do: \"new\"", byte_size("+   def new, do: ")) ==
-             fg(theme, "string")
-
-    assert color_at.("    # kept", 4) == fg(theme, "comment")
-    assert color_at.("+   def new, do: \"new\"", 4) == fg(theme, "keyword.function")
   end
 
   test "scope reads a block comment from its start lines above, and an injected region's own captures",

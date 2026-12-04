@@ -106,6 +106,36 @@ defmodule MingaEditor.Commands.Help do
     show_in_buffer(state, "*Help*", content, default_help_options(opts))
   end
 
+  @doc "Shows a complete read-only comparison in the ordinary popup pane."
+  @spec show_comparison(state(), String.t(), String.t(), String.t()) :: state()
+  def show_comparison(state, label, before, comparison) do
+    name = "*Comparison*"
+    %{text: text, line_metadata: metadata} = Minga.Core.DiffView.build(before, comparison)
+    buffer = find_buffer_by_name(state.workspace.buffers.list, name)
+    result = if buffer, do: {:ok, buffer}, else: start_special_buffer(state, name)
+
+    case result do
+      {:ok, buffer} ->
+        lines =
+          text
+          |> String.split("\n")
+          |> Enum.zip_with(metadata, fn
+            line, %{type: :removed} -> ["-", line]
+            line, %{type: :added} -> ["+", line]
+            line, _ -> line
+          end)
+
+        signed = IO.iodata_to_binary([label, "\n\n", Enum.intersperse(lines, "\n")])
+        show_generated_pane(state, name, buffer, signed, filetype: :diff)
+
+      {:error, reason} ->
+        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          state,
+          "Could not open comparison: #{inspect(reason)}"
+        )
+    end
+  end
+
   @doc "Shows the option help page for `name`."
   @spec describe_option(state(), atom()) :: state()
   def describe_option(state, name) when is_atom(name) do
@@ -839,17 +869,7 @@ defmodule MingaEditor.Commands.Help do
 
   defp show_in_buffer(state, "*Help*", content, opts) do
     {state, help_buf} = ensure_help_buffer(state)
-    :ok = Buffer.replace_generated_content(help_buf, content)
-    apply_help_options(help_buf, opts)
-
-    state = MingaEditor.Commands.BufferManagement.show_special_buffer(state, "*Help*", help_buf)
-
-    # Refocusing an existing pane restores its saved cursor. Reset the new page after that transition.
-    if state.workspace.buffers.active == help_buf, do: Buffer.move_to(help_buf, {0, 0})
-
-    state
-    |> MingaEditor.Shell.Traditional.NoticeWorkflow.dismiss()
-    |> setup_highlight_or_defer()
+    show_generated_pane(state, "*Help*", help_buf, content, opts)
   end
 
   defp show_in_buffer(state, buffer_name, content, opts) do
@@ -859,6 +879,19 @@ defmodule MingaEditor.Commands.Help do
 
     state
     |> switch_to_buffer(buffer)
+    |> setup_highlight_or_defer()
+  end
+
+  @spec show_generated_pane(state(), String.t(), pid(), String.t(), keyword()) :: state()
+  defp show_generated_pane(state, name, buffer, content, opts) do
+    :ok = Buffer.replace_generated_content(buffer, content)
+    apply_help_options(buffer, opts)
+    state = MingaEditor.Commands.BufferManagement.show_special_buffer(state, name, buffer)
+
+    if state.workspace.buffers.active == buffer, do: Buffer.move_to(buffer, {0, 0})
+
+    state
+    |> MingaEditor.Shell.Traditional.NoticeWorkflow.dismiss()
     |> setup_highlight_or_defer()
   end
 

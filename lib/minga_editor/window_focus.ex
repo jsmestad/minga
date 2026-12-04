@@ -19,24 +19,28 @@ defmodule MingaEditor.WindowFocus do
   @opaque prepared_buffer_focus :: {EditorState.t(), pid() | nil}
 
   @doc "Focuses a window after saving and restoring its buffer cursor state."
-  @spec focus(state(), Window.id()) :: state()
-  def focus(%EditorState{} = state, target_id) do
-    case focus_result(state, target_id) do
+  @spec focus(state(), Window.id(), MingaEditor.Agent.ConversationWorkflow.arrival()) :: state()
+  def focus(%EditorState{} = state, target_id, arrival \\ :fetch) do
+    case focus_result(state, target_id, arrival) do
       {:ok, focused} -> focused
       {:error, _reason} -> state
     end
   end
 
   @doc "Focuses a window and reports why an ownership-safe transition was rejected."
-  @spec focus_result(state(), Window.id()) :: focus_result()
+  @spec focus_result(state(), Window.id(), MingaEditor.Agent.ConversationWorkflow.arrival()) ::
+          focus_result()
+  def focus_result(state, target_id, arrival \\ :fetch)
+
   def focus_result(
         %EditorState{workspace: %{windows: %{active: active}}} = state,
-        target_id
+        target_id,
+        _arrival
       )
       when target_id == active,
       do: {:ok, blur_drawer(state)}
 
-  def focus_result(%EditorState{} = state, target_id) do
+  def focus_result(%EditorState{} = state, target_id, arrival) do
     windows = state.workspace.windows
     old_buffer = state.workspace.buffers.active
 
@@ -46,9 +50,39 @@ defmodule MingaEditor.WindowFocus do
          :ok <- restore_target_cursor(target_window) do
       focused = apply_workspace_focus(state, target_id, target_window.content, outgoing_cursor)
 
-      {:ok, blur_drawer(focused) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
+      {:ok,
+       focused
+       |> commit_conversation_focus(old_window.content, target_window.content, arrival)
+       |> blur_drawer()
+       |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
     end
   end
+
+  @spec commit_conversation_focus(
+          state(),
+          Window.Content.t(),
+          Window.Content.t(),
+          MingaEditor.Agent.ConversationWorkflow.arrival()
+        ) :: state()
+  defp commit_conversation_focus(state, _previous, {:agent_chat, id}, arrival)
+       when is_binary(id) do
+    # An inactive refresh may have queued replay behind a file while this chat remained
+    # remembered. Reacquire from its applied cursor when it actually takes focus.
+    case {arrival, state.last_conversation, MingaEditor.State.Conversations.fetch(state, id)} do
+      {:fetch, ^id, {:ok, %{remote_session: remote, pending_catchup_events: [_ | _]}}}
+      when remote != nil ->
+        MingaEditor.Agent.ConversationRestore.refresh(state, remote)
+
+      _not_pending ->
+        MingaEditor.Agent.ConversationWorkflow.activate(state, id, arrival)
+    end
+  end
+
+  defp commit_conversation_focus(state, {:agent_chat, id}, {kind, _}, _arrival)
+       when is_binary(id) and kind in [:buffer, :empty],
+       do: MingaEditor.Commands.Agent.scope_unfocus_input(state)
+
+  defp commit_conversation_focus(state, _previous, _target, _arrival), do: state
 
   @doc "Focuses a window only while it still presents the expected buffer."
   @spec focus_buffer_result(state(), Window.id(), pid()) :: focus_result()
@@ -340,6 +374,12 @@ defmodule MingaEditor.WindowFocus do
   end
 
   @spec blur_drawer(state()) :: state()
-  defp blur_drawer(%EditorState{} = state),
-    do: %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)}
+  defp blur_drawer(%EditorState{} = state) do
+    state = %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)}
+
+    state
+    |> MingaEditor.Agent.ConnectionSetup.retire_prompt()
+    |> MingaEditor.UI.Picker.AgentRetainedOutputSource.dismiss_if_stale()
+    |> MingaEditor.UI.Picker.AgentHistorySource.dismiss_if_stale()
+  end
 end

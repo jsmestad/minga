@@ -11,7 +11,6 @@ defmodule MingaEditor.Agent.StandInAgentTest do
   alias MingaAgent.InferenceRouteRegistry
   alias MingaAgent.ProviderPacks.StandIn
   alias MingaAgent.Session
-  alias MingaEditor.Shell.Runtime
 
   @moduletag :tmp_dir
   @event_timeout 10_000
@@ -89,12 +88,12 @@ defmodule MingaEditor.Agent.StandInAgentTest do
     send_keys_sync(ctx, "<SPC>av")
 
     state =
-      wait_until(ctx, &is_pid(Runtime.active_session(&1.shell_runtime)),
+      wait_until(ctx, &is_pid(MingaEditor.State.Conversations.session(&1)),
         max_attempts: 500,
         message: "the Agent session did not start"
       )
 
-    session = Runtime.active_session(state.shell_runtime)
+    session = MingaEditor.State.Conversations.session(state)
     Session.subscribe(session)
 
     send_keys_sync(ctx, "Title the notes<Esc><CR>")
@@ -131,8 +130,11 @@ defmodule MingaEditor.Agent.StandInAgentTest do
   } do
     :ok = Minga.Buffer.replace_content(ctx.buffer, "TODO: fill in the title\nMy draft\n", :user)
     send_keys_sync(ctx, "<SPC>av")
-    state = wait_until(ctx, &is_pid(Runtime.active_session(&1.shell_runtime)), max_attempts: 500)
-    session = Runtime.active_session(state.shell_runtime)
+
+    state =
+      wait_until(ctx, &is_pid(MingaEditor.State.Conversations.session(&1)), max_attempts: 500)
+
+    session = MingaEditor.State.Conversations.session(state)
     Session.subscribe(session)
     send_keys_sync(ctx, "Title the notes<Esc><CR>")
 

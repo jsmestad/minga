@@ -2,26 +2,17 @@ defmodule MingaEditor.State.TabTest do
   use ExUnit.Case, async: true
 
   alias Minga.Project.FileRef
-  alias MingaEditor.State.Workspace.RemoteSession
-  alias MingaAgent.Subagent.Handle
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context
-  alias MingaEditor.State.Tab.Agent
   alias MingaEditor.State.Tab.File
-  alias MingaEditor.State.Workspace
   alias MingaEditor.VimState
 
   describe "constructors" do
-    test "create typed file and agent tabs" do
+    test "creates a typed file tab with no context" do
       file = Tab.new_file(1)
-      agent = Tab.new_agent(2, "Fix the bug")
-
       assert {file.id, file.kind, file.label, file.payload} == {1, :file, "", %File{}}
       assert Context.empty?(file.context)
-
-      assert {agent.id, agent.kind, agent.label, agent.payload} ==
-               {2, :agent, "Fix the bug", %Agent{}}
     end
   end
 
@@ -75,78 +66,15 @@ defmodule MingaEditor.State.TabTest do
     end
   end
 
-  describe "file?/1 and agent?/1" do
-    test "identify only the matching payload variant" do
-      assert Tab.file?(Tab.new_file(1))
-      refute Tab.agent?(Tab.new_file(1))
-      assert Tab.agent?(Tab.new_agent(2))
-      refute Tab.file?(Tab.new_agent(2))
-    end
-  end
-
-  describe "variant-only transitions" do
-    test "change only their owner variant" do
+  describe "file identity" do
+    test "stores the exact file reference without changing the tab's context" do
       {:ok, file_ref} = FileRef.from_path("/tmp/minga", "lib/user.ex")
-      remote = RemoteSession.new("srv", "session-1", :connected)
+      tab = Tab.new_file(1)
 
-      workspace =
-        Workspace.new_agent(2, "Agent", self()) |> Workspace.set_remote_session(remote)
+      assert %Tab{payload: %File{file_ref: ^file_ref}, context: context} =
+               Tab.set_file_ref(tab, file_ref)
 
-      projected_agent = Tab.project_agent_lifecycle(Tab.new_agent(2), workspace)
-      orphan_remote = Tab.mark_orphan_remote_disconnected(projected_agent)
-      orphan_down = Tab.mark_orphan_session_down(projected_agent, :error)
-      handle = Handle.new(session_id: "sub-1", pid: self(), task: "work")
-
-      cases = [
-        {:agent, &Tab.refresh_session_pid(&1, self(), self()), &match?(%Agent{}, &1.payload)},
-        {:agent,
-         fn
-           %Tab{payload: %Agent{}} -> projected_agent
-           tab -> tab
-         end,
-         &match?(
-           %Agent{
-             server_name: "srv",
-             remote_session_id: "session-1",
-             session: pid,
-             agent_status: :idle
-           }
-           when pid == self(),
-           &1.payload
-         )},
-        {:agent,
-         fn
-           %Tab{payload: %Agent{}} -> orphan_remote
-           tab -> tab
-         end, &match?(%Agent{connection_status: :disconnected}, &1.payload)},
-        {:agent,
-         fn
-           %Tab{payload: %Agent{}} -> orphan_down
-           tab -> tab
-         end, &match?(%Agent{session: nil, agent_status: :error}, &1.payload)},
-        {:agent,
-         fn
-           %Tab{payload: %Agent{} = payload} = tab ->
-             tab = %Tab{tab | payload: %Agent{payload | session: self(), agent_status: :thinking}}
-             Tab.clear_agent_projection(Tab.set_attention(tab, true))
-
-           tab ->
-             tab
-         end, &match?(%Agent{session: nil, agent_status: nil, attention: false}, &1.payload)},
-        {:agent, &Tab.set_attention(&1, true), &match?(%Agent{attention: true}, &1.payload)},
-        {:agent, &Tab.mark_background_subagent(&1, handle),
-         &match?(%Agent{background_subagent: ^handle}, &1.payload)},
-        {:file, &Tab.set_file_ref(&1, file_ref), &match?(%File{file_ref: ^file_ref}, &1.payload)}
-      ]
-
-      for {owner, transition, changed?} <- cases do
-        file = Tab.new_file(1)
-        agent = Tab.new_agent(2)
-        assert changed?.(transition.(if owner == :file, do: file, else: agent))
-
-        assert transition.(if owner == :file, do: agent, else: file) ==
-                 if(owner == :file, do: agent, else: file)
-      end
+      assert context == tab.context
     end
   end
 

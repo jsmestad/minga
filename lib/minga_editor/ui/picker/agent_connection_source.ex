@@ -21,7 +21,6 @@ defmodule MingaEditor.UI.Picker.AgentConnectionSource do
   alias MingaEditor.Agent.ConnectionAction
   alias MingaEditor.Agent.ConnectionPrompt
   alias MingaEditor.Agent.ConnectionSetup
-  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
@@ -63,7 +62,7 @@ defmodule MingaEditor.UI.Picker.AgentConnectionSource do
       do: {:ok, setup_items(origin, connected), %{}}
 
   def async_fetch(_context),
-    do: {:error, "The original connection is unavailable. Reopen the agent workspace."}
+    do: {:error, "The original connection is unavailable. Reopen the conversation."}
 
   @doc """
   Rows that start or check a connection: route setup checks, ChatGPT sign-in, API keys, and retry.
@@ -97,10 +96,10 @@ defmodule MingaEditor.UI.Picker.AgentConnectionSource do
   @impl true
   @spec on_select(Item.t(), EditorState.t()) :: EditorState.t()
   def on_select(
-        %Item{meta: %{workspace_id: id, target: target, intent: {:connect, method}}},
+        %Item{meta: %{target: target, intent: {:connect, method}}},
         state
       ),
-      do: ConnectionSetup.start(state, id, target, method)
+      do: ConnectionSetup.start(state, target, method)
 
   def on_select(
         %Item{meta: %{intent: {:authorization_url, action, %ConnectionPrompt{} = prompt}}},
@@ -111,24 +110,8 @@ defmodule MingaEditor.UI.Picker.AgentConnectionSource do
   def on_select(%Item{meta: %{intent: {:resume, %ConnectionPrompt{} = prompt}}}, state),
     do: ConnectionSetup.resume(state, prompt)
 
-  # The route check runs on the connection effect worker; the notice shows it is in progress.
-  def on_select(
-        %Item{
-          meta: %{
-            workspace_id: id,
-            target: target,
-            intent: {:check_route, _route_id, name} = intent
-          }
-        },
-        state
-      ) do
-    state
-    |> NoticeWorkflow.publish("Checking #{name}…")
-    |> ConnectionAction.schedule(id, target, intent)
-  end
-
-  def on_select(%Item{meta: %{workspace_id: id, target: target, intent: intent}}, state),
-    do: ConnectionAction.schedule(state, id, target, intent)
+  def on_select(%Item{meta: %{target: target, intent: intent}}, state),
+    do: ConnectionAction.schedule(state, target, intent)
 
   @doc "Describes a route's readiness for its setup row, using the route's own account and remedy text."
   @spec setup_readiness(InferenceRouteStatus.t()) :: String.t()
@@ -296,6 +279,6 @@ defmodule MingaEditor.UI.Picker.AgentConnectionSource do
 
   @spec with_origin(Item.t(), map(), term()) :: Item.t()
   defp with_origin(item, origin, intent) do
-    %{item | meta: %{workspace_id: origin.workspace_id, target: origin.target, intent: intent}}
+    %{item | meta: %{target: origin.target, intent: intent}}
   end
 end

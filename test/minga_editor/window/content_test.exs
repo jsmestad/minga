@@ -26,10 +26,10 @@ defmodule MingaEditor.Window.ContentTest do
     end
   end
 
-  describe "Content.agent_chat/0" do
-    test "creates a semantic agent chat content reference" do
-      content = Content.agent_chat()
-      assert content == {:agent_chat, :semantic}
+  describe "Content.agent_chat/1" do
+    test "creates a reference to the named conversation" do
+      content = Content.agent_chat("conversation-1")
+      assert content == {:agent_chat, "conversation-1"}
     end
   end
 
@@ -39,26 +39,26 @@ defmodule MingaEditor.Window.ContentTest do
       assert Content.pid({:buffer, pid}) == pid
     end
 
-    test "returns nil for semantic agent chat content" do
-      assert Content.pid({:agent_chat, :semantic}) == nil
+    test "returns nil for conversation content" do
+      assert Content.pid({:agent_chat, "conversation-1"}) == nil
     end
   end
 
   describe "Content.buffer_pid/1 with agent_chat" do
     test "returns nil for agent chat content" do
-      assert Content.buffer_pid({:agent_chat, :semantic}) == nil
+      assert Content.buffer_pid({:agent_chat, "conversation-1"}) == nil
     end
   end
 
   describe "Content.buffer?/1 with agent_chat" do
     test "returns false for agent chat content" do
-      assert Content.buffer?({:agent_chat, :semantic}) == false
+      assert Content.buffer?({:agent_chat, "conversation-1"}) == false
     end
   end
 
   describe "Content.agent_chat?/1" do
     test "returns true for agent chat content" do
-      assert Content.agent_chat?({:agent_chat, :semantic}) == true
+      assert Content.agent_chat?({:agent_chat, "conversation-1"}) == true
     end
 
     test "returns false for buffer content" do
@@ -72,7 +72,7 @@ defmodule MingaEditor.Window.ContentTest do
     end
 
     test "agent chat is not editable" do
-      assert Content.editable?({:agent_chat, :semantic}) == false
+      assert Content.editable?({:agent_chat, "conversation-1"}) == false
     end
   end
 
@@ -92,9 +92,9 @@ defmodule MingaEditor.Window.ContentTest do
       assert window.cursor == {5, 10}
     end
 
-    test "new_agent_chat/3 stores semantic agent chat content without a buffer field" do
-      window = Window.new_agent_chat(1, 24, 80)
-      assert window.content == {:agent_chat, :semantic}
+    test "stores the conversation identity without a buffer field" do
+      window = Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
+      assert window.content == {:agent_chat, "fixture-agent"}
       refute Map.has_key?(window, :buffer)
       assert Content.agent_chat?(window.content)
       refute Content.buffer?(window.content)

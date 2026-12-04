@@ -24,10 +24,11 @@ defmodule MingaEditor.Session.Recovery do
   alias Minga.Session
   alias Minga.Session.ReviewIndex
   alias Minga.Session.Snapshot
+  alias Minga.Session.Pane
+  alias MingaEditor.Agent.ConversationRestore
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.Policy
   alias MingaEditor.Effect.Request
-  alias MingaEditor.EffectScheduler
   alias MingaEditor.Handlers.SessionHandler
   alias MingaEditor.Handlers.SessionRestore
   alias MingaEditor.Shell.Runtime
@@ -35,6 +36,7 @@ defmodule MingaEditor.Session.Recovery do
   alias MingaEditor.State.Session, as: SessionState
   alias MingaEditor.Session.State, as: WorkspaceState
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Workspace
 
   @type recovered_entry :: SessionRestore.recovered_entry()
   @type resume :: SessionRestore.resume()
@@ -67,7 +69,9 @@ defmodule MingaEditor.Session.Recovery do
     :swap_scope,
     :startup_identity,
     project_root: nil,
-    events_registry: Minga.Events.default_registry()
+    events_registry: Minga.Events.default_registry(),
+    legacy_remote_cursors: %{},
+    conversation_context: nil
   ]
 
   @type t :: %__MODULE__{
@@ -78,7 +82,9 @@ defmodule MingaEditor.Session.Recovery do
           swap_scope: swap_scope(),
           startup_identity: startup_identity(),
           project_root: String.t() | nil,
-          events_registry: Minga.Events.registry()
+          events_registry: Minga.Events.registry(),
+          legacy_remote_cursors: %{ConversationRestore.reference_key() => non_neg_integer()},
+          conversation_context: ConversationRestore.context() | nil
         }
 
   @doc "Builds a bounded latest-wins request for the configured recovery files."
@@ -94,7 +100,9 @@ defmodule MingaEditor.Session.Recovery do
       swap_scope: swap_scope(state),
       startup_identity: startup_identity(state),
       project_root: WorkspaceState.project_root(state.workspace),
-      events_registry: state.extension_surfaces.events_registry
+      events_registry: state.extension_surfaces.events_registry,
+      legacy_remote_cursors: legacy_remote_cursors(state.shell_runtime.state.tab_bar),
+      conversation_context: ConversationRestore.context(state)
     }
 
     Request.new(effect, resource(effect), Policy.latest_wins())
@@ -116,8 +124,12 @@ defmodule MingaEditor.Session.Recovery do
   def schedule(state, swap_opts, session_opts, swap_enabled?, session_enabled?) do
     request = request(state, swap_opts, session_opts, swap_enabled?, session_enabled?)
 
-    case EffectScheduler.schedule(state.effect_scheduler, request) do
-      {:ok, _request_id, _disposition} -> state
+    case MingaEditor.Remote.SessionClient.schedule_attachment(
+           state,
+           request,
+           :conversation_context
+         ) do
+      {:ok, scheduled} -> scheduled
       {:error, reason} -> admission_failed(state, reason)
     end
   catch
@@ -140,6 +152,8 @@ defmodule MingaEditor.Session.Recovery do
 
     resume = %{
       snapshot: snapshot,
+      conversations:
+        recover_conversations(effect.conversation_context, snapshot, effect.legacy_remote_cursors),
       recovered: read_entries(fresh),
       held_back: held_back,
       waiting_elsewhere: count_files(waiting),
@@ -162,23 +176,59 @@ defmodule MingaEditor.Session.Recovery do
     end
   end
 
+  @spec recover_conversations(ConversationRestore.context() | nil, Snapshot.t() | nil, map()) ::
+          %{ConversationRestore.reference_key() => ConversationRestore.attachment()}
+  defp recover_conversations(context, %Snapshot{layout: layout}, legacy_cursors)
+       when layout != nil and context != nil do
+    for %Pane{session_id: id, server_name: server, last_seen_event_id: recorded} <-
+          Minga.Session.Layout.panes(layout),
+        is_binary(id),
+        key = {id, server},
+        cursor = recorded || Map.get(legacy_cursors, key, 0),
+        {:ok, attachment} <- [ConversationRestore.acquire(context, key, cursor)],
+        into: %{},
+        do: {key, attachment}
+  end
+
+  defp recover_conversations(_context, _snapshot, _legacy_cursors), do: %{}
+
+  @spec legacy_remote_cursors(TabBar.t() | nil) ::
+          %{ConversationRestore.reference_key() => non_neg_integer()}
+  defp legacy_remote_cursors(%TabBar{workspaces: workspaces}) do
+    Enum.reduce(workspaces, %{}, fn
+      %Workspace{
+        legacy_remote: %{session_id: id, server_name: server, last_seen_event_id: cursor}
+      },
+      cursors ->
+        Map.update(cursors, {id, server}, cursor, &min(&1, cursor))
+
+      _workspace, cursors ->
+        cursors
+    end)
+  end
+
+  defp legacy_remote_cursors(nil), do: %{}
+
   @impl true
   @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
   def apply(
         %EditorState{} = state,
         %Outcome{request: %{effect: %__MODULE__{} = effect}} = outcome
       ) do
-    case current_request?(state, effect) do
-      :current ->
-        apply_current(state, outcome)
+    {updated, result} =
+      case current_request?(state, effect) do
+        :current ->
+          apply_current(state, outcome)
 
-      {:session_stale, reason} ->
-        apply_unsaved_text(state, outcome, reason)
+        {:session_stale, reason} ->
+          apply_unsaved_text(state, outcome, reason)
 
-      {:stale, reason} ->
-        :ok = announce_lost_review_marks(outcome)
-        {state, Outcome.stale(outcome, reason)}
-    end
+        {:stale, reason} ->
+          :ok = announce_lost_review_marks(outcome)
+          {state, Outcome.stale(outcome, reason)}
+      end
+
+    {MingaEditor.Remote.SessionClient.finish_attachment(updated, result), result}
   end
 
   @impl true
@@ -396,8 +446,14 @@ defmodule MingaEditor.Session.Recovery do
   defp apply_current(state, %Outcome{value: {:completed, :none}} = outcome),
     do: {state, outcome}
 
-  defp apply_current(state, %Outcome{value: {:completed, {:resume, resume}}} = outcome),
-    do: {SessionRestore.resume(state, resume), outcome}
+  defp apply_current(state, %Outcome{value: {:completed, {:resume, resume}}} = outcome) do
+    conversations =
+      Map.filter(resume.conversations, fn {_key, attachment} ->
+        ConversationRestore.current_attachment?(state, outcome.request, attachment)
+      end)
+
+    {SessionRestore.resume(state, %{resume | conversations: conversations}), outcome}
+  end
 
   defp apply_current(state, %Outcome{value: {:failed, reason}} = outcome) do
     Minga.Log.warning(:editor, "Session recovery failed: #{inspect(reason)}")

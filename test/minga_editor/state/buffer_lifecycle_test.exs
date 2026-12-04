@@ -18,7 +18,6 @@ defmodule MingaEditor.State.BufferLifecycleTest do
   alias MingaEditor.State.Parser, as: ParserState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.File, as: TabFile
-  alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace
@@ -78,45 +77,6 @@ defmodule MingaEditor.State.BufferLifecycleTest do
              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
        }
      end), buf}
-  end
-
-  @spec state_with_agent_tab() :: EditorState.t()
-  defp state_with_agent_tab do
-    agent_window = Window.new_agent_chat(1, 24, 80)
-
-    state = %EditorState{
-      frontend: %MingaEditor.State.Frontend{port_manager: self()},
-      shell_runtime: resolved_traditional_runtime(),
-      workspace: %SessionState{
-        editing: VimState.new(),
-        keymap_scope: :agent,
-        buffers: %Buffers{active: nil, list: [], active_index: 0},
-        windows: %Windows{
-          tree: WindowTree.new(1),
-          map: %{1 => agent_window},
-          active: 1,
-          next_id: 2
-        }
-      }
-    }
-
-    tb =
-      TabBar.new(Tab.new_agent(1, "Agent"))
-      |> TabBar.update_context(1, MingaEditor.State.Tab.Context.snapshot(state.workspace))
-
-    then(state, fn root ->
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(root.shell_runtime),
-          tb
-        )
-
-      %{
-        root
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-      }
-    end)
   end
 
   @spec start_buffer(String.t()) :: pid()
@@ -188,29 +148,32 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       assert buffer in registered.workspace.buffers.list
     end
 
-    test "opening from an agent tab snapshots agent state, creates a file tab, switches scope, and stops the spinner" do
-      state = state_with_agent_tab()
+    test "opening a file in the focused source pane keeps its neighboring conversation" do
+      state = state_with_file_tab()
+      source_id = state.workspace.windows.active
+      chat_id = state.workspace.windows.next_id
+      chat = Window.new_agent_chat(chat_id, "fixture-agent", Viewport.new(24, 40), nil)
+      {:ok, tree} = WindowTree.split(state.workspace.windows.tree, source_id, :vertical, chat_id)
+
+      windows =
+        Windows.new(
+          tree,
+          source_id,
+          chat_id + 1,
+          Map.put(state.workspace.windows.map, chat_id, chat)
+        )
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
       file_buf = start_buffer("file content")
 
-      {new_state, {:monitor, ^file_buf}} =
-        register_buffer(state, file_buf, :open)
+      {opened, {:monitor, ^file_buf}} = register_buffer(state, file_buf, :open)
 
-      tb = new_state.shell_runtime.state.tab_bar
-      agent_tab = TabBar.get(tb, 1)
-      file_tab = TabBar.active(tb)
-      window = active_window(new_state)
+      assert opened.workspace.windows.active == source_id
+      assert opened.workspace.keymap_scope == :editor
+      assert active_window(opened).content == {:buffer, file_buf}
 
-      assert TraditionalState.agent(new_state.shell_runtime.state).spinner_timer == nil
-      assert TabBar.count(tb) == 2
-      assert agent_tab.kind == :agent
-      assert %Buffers{active: nil, list: []} = agent_tab.context.buffers
-      assert agent_tab.context.keymap_scope == :agent
-      assert file_tab.kind == :file
-      assert %Buffers{active: ^file_buf} = file_tab.context.buffers
-      assert file_tab.context.keymap_scope == :editor
-      assert new_state.workspace.keymap_scope == :editor
-      assert new_state.workspace.buffers.active == file_buf
-      assert Content.buffer?(window.content)
+      assert {:ok, %Window{content: {:agent_chat, "fixture-agent"}}} =
+               Windows.fetch(opened.workspace.windows, chat_id)
     end
 
     @tag :tmp_dir
@@ -250,7 +213,8 @@ defmodule MingaEditor.State.BufferLifecycleTest do
     end
 
     test "agent chat windows without tab bars keep their content when a file buffer is added" do
-      agent_window = Window.new_agent_chat(1, 24, 80)
+      agent_window =
+        Window.new_agent_chat(1, "fixture-agent", MingaEditor.Viewport.new(24, 80), nil)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -440,7 +404,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       assert only_tab_after.context.buffers.active == nil
     end
 
-    test "removal scrubs parser git prompt tab and workspace owners atomically" do
+    test "removal scrubs parser, Git, prompt, tab and workspace owners atomically" do
       retired = start_buffer("retired")
       survivor = start_buffer("survivor")
       file_ref = FileRef.from_buffer(retired, "retired")
@@ -466,9 +430,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       tab_bar =
         tab_bar
         |> TabBar.add_workspace_file(0, file_ref)
-        |> TabBar.set_workspace_agent_ui(0, prompt_ui)
         |> TabBar.add_workspace_file(agent_workspace.id, file_ref)
-        |> TabBar.set_workspace_agent_ui(agent_workspace.id, prompt_ui)
 
       shell_state =
         TraditionalState.install_tab_bar(
@@ -529,10 +491,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       end)
 
       Enum.each(tab_bar.workspaces, fn %Workspace{} = owner ->
-        refute Enum.any?(owner.files, &FileRef.equal?(&1, file_ref))
-
-        assert match?(%WorkspaceAgent{agent_ui: %{panel: %{prompt_buffer: nil}}}, owner.payload) or
-                 owner.kind == :manual
+        refute Workspace.has_file?(owner, file_ref)
       end)
     end
   end

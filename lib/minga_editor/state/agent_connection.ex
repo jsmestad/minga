@@ -32,7 +32,6 @@ defmodule MingaEditor.State.AgentConnection do
           agent_provider_module: module() | nil,
           agent_provider_opts: keyword(),
           arrival_budget_ms: non_neg_integer(),
-          question_receipts: %{pid() => binary()},
           arrival: Arrival.t() | nil,
           transcript_sync: TranscriptSync.t() | nil,
           peek_session: MingaEditor.Agent.SubagentPeekSession.t() | nil,
@@ -46,12 +45,10 @@ defmodule MingaEditor.State.AgentConnection do
           tasks: Tasks.t()
         }
 
-  @derive {Inspect, except: [:question_receipts]}
   defstruct agent_ingest: nil,
             agent_provider_module: nil,
             agent_provider_opts: [],
             arrival_budget_ms: @default_arrival_budget_ms,
-            question_receipts: %{},
             arrival: nil,
             transcript_sync: nil,
             peek_session: nil,
@@ -94,18 +91,6 @@ defmodule MingaEditor.State.AgentConnection do
   def connect_ingest(%__MODULE__{} = connection, ingest)
       when is_pid(ingest) or is_nil(ingest),
       do: %{connection | agent_ingest: ingest}
-
-  @doc "Keeps the private remote driver receipt only in live editor memory."
-  @spec remember_question_receipt(t(), pid(), binary()) :: t()
-  def remember_question_receipt(%__MODULE__{} = connection, session, receipt)
-      when is_pid(session) and is_binary(receipt) and byte_size(receipt) == 32 do
-    %{connection | question_receipts: Map.put(connection.question_receipts, session, receipt)}
-  end
-
-  @doc "Drops a remote driver's local receipt when its session goes away."
-  @spec forget_question_receipt(t(), pid()) :: t()
-  def forget_question_receipt(%__MODULE__{} = connection, session) when is_pid(session),
-    do: %{connection | question_receipts: Map.delete(connection.question_receipts, session)}
 
   @doc "Keeps the active tab's outstanding local Session request in the owning Editor."
   @spec install_arrival(t(), Arrival.t() | nil) :: t()

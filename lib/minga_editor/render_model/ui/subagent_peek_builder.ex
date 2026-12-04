@@ -26,7 +26,8 @@ defmodule MingaEditor.RenderModel.UI.SubagentPeekBuilder do
     with task_id when is_binary(task_id) <- UIState.task_id(ui),
          {:ok, %Entry{subagents: [_ | _]} = entry} <- Tasks.fetch(connection.tasks, pid, task_id),
          {parent, peek} <- windows_for(windows, task_id),
-         {:ok, %Window{content: {:agent_chat, :semantic}}} <- Windows.fetch(windows, parent) do
+         {:ok, %Window{content: {:agent_chat, _conversation_id}}} <-
+           Windows.fetch(windows, parent) do
       {pane, source} =
         pane_for(peek, windows.active, entry, connection, TaskWorkflow.task_time(state))
 

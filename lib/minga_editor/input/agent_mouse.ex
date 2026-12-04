@@ -6,8 +6,6 @@ defmodule MingaEditor.Input.AgentMouse do
 
   * **Prompt area clicks** (split pane and side panel): focus/unfocus the
     input field and transition to insert mode.
-  * **Preview pane scroll** (split pane): scroll the file viewer preview
-    when the mouse is in the preview column.
   * **Side panel interactions**: scroll and click handling for the bottom
     panel, which uses UIState.scroll (not the standard viewport).
 
@@ -98,26 +96,13 @@ defmodule MingaEditor.Input.AgentMouse do
         ) ::
           {:handled | :passthrough, EditorState.t()}
 
-  # Scroll: check column to differentiate chat vs preview pane.
-  # Chat scroll updates semantic transcript state.
-  # Preview scroll is handled here (unique, no standard handler).
-  defp dispatch_window(state, layout, win_id, _row, col, %{
+  defp dispatch_window(state, _layout, win_id, _row, _col, %{
          button: button,
          event_type: :press
        })
        when button in [:wheel_down, :wheel_up] do
-    {_cr, cc, cw, _ch} = window_content_rect(layout, win_id)
-    view = state.workspace.agent_ui.view
-    chat_width = max(div(cw * view.chat_width_pct, 100), 20)
-
-    if col < cc + chat_width do
-      delta = if button == :wheel_down, do: scroll_lines(), else: -scroll_lines()
-      {:handled, scroll_chat(state, delta, win_id)}
-    else
-      # Preview area scroll: handled here (unique)
-      delta = if button == :wheel_down, do: scroll_lines(), else: -scroll_lines()
-      {:handled, scroll_preview(state, delta)}
-    end
+    delta = if button == :wheel_down, do: scroll_lines(), else: -scroll_lines()
+    {:handled, scroll_chat(state, delta, win_id)}
   end
 
   # Left click: focus window, then check prompt vs chat area.
@@ -278,21 +263,6 @@ defmodule MingaEditor.Input.AgentMouse do
       state
       | workspace: MingaEditor.Session.State.scroll_agent_chat_window(state.workspace, delta)
     }
-  end
-
-  @spec scroll_preview(EditorState.t(), pos_integer() | neg_integer()) :: EditorState.t()
-  defp scroll_preview(state, delta) when delta > 0 do
-    MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-      state,
-      (&UIState.scroll_viewer_down(&1, delta)).(state.workspace.agent_ui)
-    )
-  end
-
-  defp scroll_preview(state, delta) when delta < 0 do
-    MingaEditor.Shell.Traditional.Workflow.install_agent_ui(
-      state,
-      (&UIState.scroll_viewer_up(&1, abs(delta))).(state.workspace.agent_ui)
-    )
   end
 
   @spec scroll_lines() :: pos_integer()

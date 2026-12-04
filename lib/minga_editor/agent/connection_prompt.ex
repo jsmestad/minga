@@ -1,5 +1,5 @@
 defmodule MingaEditor.Agent.ConnectionPrompt do
-  @moduledoc "The original workspace and exact setup operation waiting for local credential input."
+  @moduledoc "The exact named conversation and setup operation waiting for local credential input."
 
   @behaviour MingaEditor.UI.Prompt.Handler
 
@@ -9,11 +9,10 @@ defmodule MingaEditor.Agent.ConnectionPrompt do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
 
-  @enforce_keys [:workspace_id, :target, :operation_ref, :kind]
-  defstruct [:workspace_id, :target, :operation_ref, :kind, :authorization_url]
+  @enforce_keys [:target, :operation_ref, :kind]
+  defstruct [:target, :operation_ref, :kind, :authorization_url]
 
   @type t :: %__MODULE__{
-          workspace_id: non_neg_integer(),
           target: ConnectionTarget.t(),
           operation_ref: reference(),
           kind: ConnectionInput.input_kind(),

@@ -255,9 +255,9 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(SidebarSizing.draggedWidth(start: start, preference: preference, translation: translation, for: nil) == expected)
     }
 
-    @Test("The narrow header menu dispatches every header command",
+    @Test("The narrow header dispatches its menu commands and its direct Close button",
           arguments: AgentChatHeaderView.HeaderCommand.allCases)
-    func overflowMenuDispatchesCommands(command: AgentChatHeaderView.HeaderCommand) throws {
+    func compactHeaderDispatchesCommands(command: AgentChatHeaderView.HeaderCommand) throws {
         let recorder = LocalActionRecorder<AgentChatHeaderView.Action>()
         let state = AgentChatState(status: .idle, model: "claude-sonnet-4")
         let header = AgentChatHeaderView(state: state, sendAction: recorder.handler)
@@ -265,8 +265,15 @@ struct AgentWorkspaceNarrowLayoutTests {
         let menu = try header.inspect().find(ViewType.Menu.self) { menu in
             (try? menu.accessibilityLabel().string()) == "More Agent actions"
         }
-        let button = try menu.find(ViewType.Button.self) { button in
+        let matchesCommand: (InspectableView<ViewType.Button>) -> Bool = { button in
             (try? button.accessibilityLabel().string()) == command.accessibilityLabel
+        }
+        let button: InspectableView<ViewType.Button>
+        if command == .close {
+            #expect((try? menu.find(ViewType.Button.self, where: matchesCommand)) == nil)
+            button = try menu.parent().find(ViewType.Button.self, where: matchesCommand)
+        } else {
+            button = try menu.find(ViewType.Button.self, where: matchesCommand)
         }
 
         try button.tap()

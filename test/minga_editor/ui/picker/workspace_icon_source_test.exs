@@ -47,10 +47,7 @@ defmodule MingaEditor.UI.Picker.WorkspaceIconSourceTest do
 
     test "marks current group icon with bullet" do
       tb = TabBar.new(Tab.new_file(1, "a.ex"))
-      {tb, _} = TabBar.add(tb, :agent, "Agent")
-      {tb, group} = TabBar.add_workspace(tb, "Test")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
-      tb = TabBar.switch_to_workspace(tb, group.id)
+      tb = TabBar.set_workspace_icon(tb, 0, "cpu")
 
       items = WorkspaceIconSource.candidates(fake_context(tb))
       cpu_item = Enum.find(items, &(&1.id == "cpu"))
@@ -88,9 +85,9 @@ defmodule MingaEditor.UI.Picker.WorkspaceIconSourceTest do
   describe "on_select/2" do
     test "sets icon on the active workspace" do
       tb = TabBar.new(Tab.new_file(1, "a.ex"))
-      {tb, _} = TabBar.add(tb, :agent, "Agent")
       {tb, group} = TabBar.add_workspace(tb, "Test")
-      tb = TabBar.move_tab_to_workspace(tb, 2, group.id)
+      {tb, file} = TabBar.add(tb, :file, "b.ex")
+      tb = TabBar.move_tab_to_workspace(tb, file.id, group.id)
       tb = TabBar.switch_to_workspace(tb, group.id)
 
       state = state_with_tab_bar(tb)
@@ -98,6 +95,7 @@ defmodule MingaEditor.UI.Picker.WorkspaceIconSourceTest do
       new_state = WorkspaceIconSource.on_select(item, state)
       g = TabBar.active_workspace(new_state.shell_runtime.state.tab_bar)
       assert g.icon == "brain"
+      assert TabBar.get_workspace(new_state.shell_runtime.state.tab_bar, 0).icon == "folder"
     end
   end
 

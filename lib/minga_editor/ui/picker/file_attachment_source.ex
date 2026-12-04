@@ -19,7 +19,8 @@ defmodule MingaEditor.UI.Picker.FileAttachmentSource do
     Source
   }
 
-  @typep origin :: {non_neg_integer(), MingaEditor.Agent.DraftSave.target()} | nil
+  @typep origin ::
+           {MingaEditor.State.Conversation.id(), MingaEditor.Agent.DraftSave.target()} | nil
 
   @doc "Opens the project file selector, optionally bound to the invoking Agent draft."
   @spec open(State.t(), origin()) :: State.t()

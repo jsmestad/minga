@@ -2,46 +2,28 @@ defmodule MingaEditor.State.Workspace do
   @moduledoc """
   Domain model for an editor workspace.
 
-  A workspace owns a task context. The manual workspace holds project files; an agent workspace holds its files, optional session, and conversation state.
+  Workspaces retain file membership and presentation metadata. Live conversations are owned separately.
   """
 
   alias Minga.Project.FileRef
-  alias MingaAgent.ProjectView
-  alias MingaEditor.Agent.UIState
-  alias MingaEditor.State.Workspace.{Agent, Manual, RemoteSession}
+  alias MingaEditor.State.Conversation.RemoteSession
 
   @typedoc "Workspace kind."
   @type kind :: :manual | :agent
-
-  @typedoc "Agent status for workspace display."
-  @type agent_status ::
-          :idle
-          | :plan
-          | :thinking
-          | :tool_executing
-          | :approval_waiting
-          | :error
-          | :stopped
-          | :needs_review
-          | :done
-          | nil
-
-  @typedoc "Remote connection status for workspace-owned remote sessions."
-  @type connection_status :: RemoteSession.connection_status()
 
   @typedoc "Workspace icon identifier."
   @type icon :: String.t()
 
   @typedoc "Manual workspace domain object."
-  @type manual :: %__MODULE__{kind: :manual, payload: Manual.t()}
+  @type manual :: %__MODULE__{kind: :manual}
 
   @typedoc "Agent workspace domain object."
-  @type agent :: %__MODULE__{kind: :agent, payload: Agent.t()}
+  @type agent :: %__MODULE__{kind: :agent}
 
   @typedoc "A workspace domain object."
   @type t :: manual() | agent()
 
-  @enforce_keys [:id, :kind, :payload]
+  @enforce_keys [:id, :kind]
   defstruct id: nil,
             kind: nil,
             label: "Workspace",
@@ -50,7 +32,7 @@ defmodule MingaEditor.State.Workspace do
             custom_name: nil,
             files: [],
             project_root: nil,
-            payload: nil
+            legacy_remote: nil
 
   @doc "Creates the manual project workspace."
   @spec new_manual(String.t() | nil) :: manual()
@@ -61,219 +43,22 @@ defmodule MingaEditor.State.Workspace do
       label: manual_label(project_root),
       icon: "folder",
       color: 0x51AFEF,
-      project_root: normalize_project_root(project_root),
-      payload: %Manual{}
+      project_root: normalize_project_root(project_root)
     }
   end
 
   @doc "Creates a new agent workspace with a unique id."
-  @spec new_agent(pos_integer(), String.t(), pid() | nil, String.t() | nil) :: agent()
-  def new_agent(id, label, session \\ nil, project_root \\ nil) when is_integer(id) and id > 0 do
+  @spec new_agent(pos_integer(), String.t(), String.t() | nil) :: agent()
+  def new_agent(id, label, project_root \\ nil) when is_integer(id) and id > 0 do
     %__MODULE__{
       id: id,
       kind: :agent,
       label: label,
       icon: "cpu",
       color: agent_color(id),
-      project_root: normalize_project_root(project_root),
-      payload: %Agent{session: session, agent_ui: UIState.new()}
+      project_root: normalize_project_root(project_root)
     }
   end
-
-  @doc "Sets the agent status on the workspace."
-  @spec set_agent_status(t(), agent_status()) :: t()
-  def set_agent_status(%__MODULE__{payload: %Agent{} = payload} = workspace, status) do
-    %{workspace | payload: %{payload | agent_status: status}}
-  end
-
-  def set_agent_status(%__MODULE__{payload: %Manual{}} = workspace, _status) do
-    workspace
-  end
-
-  @doc "Returns a renderer-boundary copy without retained agent transcript history."
-  @spec render_snapshot(t()) :: t()
-  def render_snapshot(%__MODULE__{payload: %Agent{agent_ui: %UIState{} = agent_ui}} = workspace) do
-    case UIState.render_snapshot(agent_ui) do
-      ^agent_ui -> workspace
-      snapshot -> set_agent_ui(workspace, snapshot)
-    end
-  end
-
-  def render_snapshot(%__MODULE__{} = workspace), do: workspace
-
-  @doc "Sets the workspace-owned agent UI projection."
-  @spec set_agent_ui(t(), UIState.t() | nil) :: t()
-  def set_agent_ui(%__MODULE__{payload: %Agent{} = payload} = workspace, %UIState{} = agent_ui) do
-    %{workspace | payload: %{payload | agent_ui: agent_ui}}
-  end
-
-  def set_agent_ui(%__MODULE__{payload: %Agent{} = payload} = workspace, nil) do
-    %{workspace | payload: %{payload | agent_ui: nil}}
-  end
-
-  def set_agent_ui(%__MODULE__{payload: %Manual{}} = workspace, _agent_ui) do
-    workspace
-  end
-
-  @doc "Sets the ProjectView owned by the workspace."
-  @spec set_project_view(t(), ProjectView.t() | nil) :: t()
-  def set_project_view(%__MODULE__{payload: %Agent{} = payload} = workspace, project_view) do
-    %{workspace | payload: %{payload | project_view: project_view}}
-  end
-
-  def set_project_view(%__MODULE__{payload: %Manual{}} = workspace, _project_view) do
-    workspace
-  end
-
-  @doc "Sets the session owned by the workspace."
-  @spec set_session(t(), pid() | nil) :: t()
-  def set_session(%__MODULE__{payload: %Agent{} = payload} = workspace, session)
-      when is_pid(session) or is_nil(session) do
-    %{workspace | payload: %{payload | session: session}}
-  end
-
-  def set_session(%__MODULE__{payload: %Manual{}} = workspace, _session) do
-    workspace
-  end
-
-  @doc "Refreshes the workspace session pid after a managed restart."
-  @spec refresh_session_pid(t(), pid(), pid()) :: t()
-  def refresh_session_pid(
-        %__MODULE__{payload: %Agent{session: session} = payload} = workspace,
-        old_pid,
-        new_pid
-      )
-      when session == old_pid and is_pid(new_pid) do
-    %{workspace | payload: %{payload | session: new_pid}}
-  end
-
-  def refresh_session_pid(%__MODULE__{} = workspace, _old_pid, _new_pid), do: workspace
-
-  @doc "Clears the live agent session pid and returns the workspace to idle lifecycle status. Durable remote identity is preserved."
-  @spec clear_session(t()) :: t()
-  def clear_session(%__MODULE__{} = workspace), do: session_ended(workspace, :idle)
-
-  @doc "Clears the live session PID while recording its final lifecycle status."
-  @spec session_ended(t(), :idle | :error) :: t()
-  def session_ended(%__MODULE__{payload: %Agent{} = payload} = workspace, status)
-      when status in [:idle, :error] do
-    %{workspace | payload: %Agent{payload | session: nil, agent_status: status}}
-  end
-
-  def session_ended(%__MODULE__{payload: %Manual{}} = workspace, _status), do: workspace
-
-  @doc "Sets durable remote metadata on the workspace."
-  @spec set_remote_session(t(), RemoteSession.t() | nil) :: t()
-  def set_remote_session(
-        %__MODULE__{payload: %Agent{} = payload} = workspace,
-        %RemoteSession{} = remote_session
-      ) do
-    %{workspace | payload: %{payload | remote_session: remote_session}}
-  end
-
-  def set_remote_session(%__MODULE__{payload: %Agent{} = payload} = workspace, nil) do
-    %{workspace | payload: %{payload | remote_session: nil}}
-  end
-
-  def set_remote_session(%__MODULE__{payload: %Manual{}} = workspace, _remote_session) do
-    workspace
-  end
-
-  @doc "Sets durable remote metadata from its fields."
-  @spec put_remote_session(t(), String.t(), String.t(), connection_status(), non_neg_integer()) ::
-          t()
-  def put_remote_session(
-        %__MODULE__{} = workspace,
-        server_name,
-        session_id,
-        status \\ :connected,
-        last_seen_event_id \\ 0
-      ) do
-    set_remote_session(
-      workspace,
-      RemoteSession.new(server_name, session_id, status, last_seen_event_id)
-    )
-  end
-
-  @doc "Updates durable remote connection status when the workspace has remote metadata."
-  @spec set_remote_connection_status(t(), connection_status()) :: t()
-  def set_remote_connection_status(
-        %__MODULE__{payload: %Agent{remote_session: %RemoteSession{} = remote_session}} =
-          workspace,
-        status
-      ) do
-    set_remote_session(workspace, RemoteSession.set_connection_status(remote_session, status))
-  end
-
-  def set_remote_connection_status(%__MODULE__{} = workspace, _status), do: workspace
-
-  @doc "Sets queued remote catch-up events waiting for the workspace to become active."
-  @spec set_pending_catchup_events(t(), [MingaAgent.EventLog.EventRecord.t()]) :: t()
-  def set_pending_catchup_events(%__MODULE__{payload: %Agent{} = payload} = workspace, events)
-      when is_list(events) do
-    %{workspace | payload: %{payload | pending_catchup_events: events}}
-  end
-
-  def set_pending_catchup_events(%__MODULE__{payload: %Manual{}} = workspace, events)
-      when is_list(events) do
-    workspace
-  end
-
-  @doc "Clears queued remote catch-up events after they have been replayed."
-  @spec clear_pending_catchup_events(t()) :: t()
-  def clear_pending_catchup_events(%__MODULE__{payload: %Agent{} = payload} = workspace) do
-    case {payload.remote_session,
-          Enum.reduce(payload.pending_catchup_events, nil, fn event, _last -> event end)} do
-      {%RemoteSession{} = remote_session, %{id: event_id}}
-      when is_integer(event_id) and event_id >= 0 ->
-        set_remote_session(
-          workspace,
-          RemoteSession.set_last_seen_event_id(remote_session, event_id)
-        )
-
-      _event ->
-        workspace
-    end
-    |> set_pending_catchup_events([])
-  end
-
-  def clear_pending_catchup_events(%__MODULE__{} = workspace) do
-    set_pending_catchup_events(workspace, [])
-  end
-
-  @doc "Clears durable remote metadata. Use only when the workspace no longer represents a remote session."
-  @spec clear_remote_session(t()) :: t()
-  def clear_remote_session(%__MODULE__{} = workspace) do
-    set_remote_session(workspace, nil)
-  end
-
-  @doc "Returns true when the workspace has durable remote metadata."
-  @spec remote?(t()) :: boolean()
-  def remote?(%__MODULE__{payload: %Agent{remote_session: %RemoteSession{}}}), do: true
-  def remote?(%__MODULE__{}), do: false
-
-  @doc "Returns true when the workspace belongs to the named remote server."
-  @spec remote_server?(t(), String.t()) :: boolean()
-  def remote_server?(
-        %__MODULE__{payload: %Agent{remote_session: %RemoteSession{} = remote_session}},
-        server_name
-      ) do
-    remote_session.server_name == server_name
-  end
-
-  def remote_server?(%__MODULE__{}, _server_name), do: false
-
-  @doc "Returns true when the workspace represents the remote server/session pair."
-  @spec matches_remote_session?(t(), String.t(), String.t()) :: boolean()
-  def matches_remote_session?(
-        %__MODULE__{payload: %Agent{remote_session: %RemoteSession{} = remote_session}},
-        server_name,
-        session_id
-      ) do
-    RemoteSession.matches?(remote_session, server_name, session_id)
-  end
-
-  def matches_remote_session?(%__MODULE__{}, _server_name, _session_id), do: false
 
   @doc "Returns a copy scoped to a project root for persistence."
   @spec with_project_root(t(), String.t() | nil) :: t()
@@ -341,20 +126,6 @@ defmodule MingaEditor.State.Workspace do
 
   @doc "Retires every workspace-owned reference to a dead buffer process."
   @spec retire_buffer(t(), pid()) :: t()
-  def retire_buffer(
-        %__MODULE__{payload: %Agent{agent_ui: %UIState{} = agent_ui} = payload} = workspace,
-        buffer_pid
-      )
-      when is_pid(buffer_pid) do
-    files = Enum.reject(workspace.files, &buffer_ref?(&1, buffer_pid))
-
-    %{
-      workspace
-      | files: files,
-        payload: %{payload | agent_ui: UIState.retire_prompt_buffer(agent_ui, buffer_pid)}
-    }
-  end
-
   def retire_buffer(%__MODULE__{} = workspace, buffer_pid) when is_pid(buffer_pid) do
     %{workspace | files: Enum.reject(workspace.files, &buffer_ref?(&1, buffer_pid))}
   end
@@ -383,7 +154,7 @@ defmodule MingaEditor.State.Workspace do
 
   defp maybe_put_remote_session(
          map,
-         %__MODULE__{payload: %Agent{remote_session: %RemoteSession{} = remote_session}}
+         %__MODULE__{legacy_remote: %RemoteSession{} = remote_session}
        ) do
     Map.put(
       map,
@@ -411,30 +182,15 @@ defmodule MingaEditor.State.Workspace do
         project_root: root
     }
 
-    {:ok, restored_persisted_payload(workspace, Map.get(data, "remote_session"))}
+    {:ok, restore_remote_metadata(workspace, Map.get(data, "remote_session"))}
   end
 
   def from_persisted_map(_data, _project_root), do: {:error, :invalid_workspace_json}
 
-  defp restored_persisted_payload(
-         %__MODULE__{payload: %Agent{} = payload} = workspace,
-         remote_session
-       ) do
-    %{
-      workspace
-      | payload: %{
-          payload
-          | session: nil,
-            agent_status: :stopped,
-            remote_session: persisted_remote_session(remote_session),
-            agent_ui: UIState.transition_chat(UIState.new(), :unavailable),
-            project_view: nil,
-            pending_catchup_events: []
-        }
-    }
-  end
+  defp restore_remote_metadata(%__MODULE__{kind: :agent} = workspace, remote_session),
+    do: %{workspace | legacy_remote: persisted_remote_session(remote_session)}
 
-  defp restored_persisted_payload(%__MODULE__{} = workspace, _remote_session), do: workspace
+  defp restore_remote_metadata(%__MODULE__{} = workspace, _remote_session), do: workspace
 
   defp persisted_remote_session(
          %{"server_name" => server_name, "session_id" => session_id} = data
@@ -451,7 +207,7 @@ defmodule MingaEditor.State.Workspace do
   defp default_persisted_workspace(:manual, _id, project_root), do: new_manual(project_root)
 
   defp default_persisted_workspace(:agent, id, project_root),
-    do: new_agent(max(id, 1), "Agent #{id}", nil, project_root)
+    do: new_agent(max(id, 1), "Agent #{id}", project_root)
 
   @spec file_ref_to_map(FileRef.t()) :: map()
 

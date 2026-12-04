@@ -149,20 +149,6 @@ defmodule MingaEditor.State.Windows do
     set_map(state, map)
   end
 
-  @doc "Shows the given body in every existing Agent pane."
-  @spec show_agent_body(t(), :chat | :review) :: t()
-  def show_agent_body(%__MODULE__{map: windows} = state, body) do
-    map =
-      Enum.reduce(windows, windows, fn {id, window}, acc ->
-        case Window.show_agent_body(window, body) do
-          ^window -> acc
-          changed -> Map.put(acc, id, changed)
-        end
-      end)
-
-    set_map(state, map)
-  end
-
   @doc "Sets a window's pinned state."
   @spec set_pinned(t(), Window.id(), boolean()) :: t()
   def set_pinned(%__MODULE__{} = state, id, pinned?) when is_boolean(pinned?) do
@@ -339,14 +325,29 @@ defmodule MingaEditor.State.Windows do
     end)
   end
 
-  @doc "Finds the first agent chat window."
-  @spec find_agent_chat(t()) :: {Window.id(), Window.t()} | nil
-  def find_agent_chat(%__MODULE__{map: map}) do
+  @doc "Finds the window showing this conversation, not an arbitrary chat."
+  @spec find_conversation(t(), String.t()) :: {Window.id(), Window.t()} | nil
+  def find_conversation(%__MODULE__{map: map}, conversation_id) when is_binary(conversation_id) do
     Enum.find(map, fn
-      {_id, %Window{content: {:agent_chat, _}}} -> true
+      {_id, %Window{content: {:agent_chat, ^conversation_id}}} -> true
       _entry -> false
     end)
   end
+
+  @doc "Finds the first ordinary editor pane in window tree order."
+  @spec first_ordinary(t()) :: Window.id() | nil
+  def first_ordinary(%__MODULE__{tree: nil}), do: nil
+
+  def first_ordinary(%__MODULE__{tree: tree, map: map}) do
+    Enum.find(MingaEditor.WindowTree.leaves(tree), fn id ->
+      ordinary?(Map.fetch!(map, id))
+    end)
+  end
+
+  @spec ordinary?(Window.t()) :: boolean()
+  def ordinary?(%Window{content: {:buffer, _buffer}, popup_meta: nil}), do: true
+  def ordinary?(%Window{content: {:empty, :semantic}}), do: true
+  def ordinary?(%Window{}), do: false
 
   @doc "Finds the first buffer window."
   @spec find_buffer_window(t()) :: {Window.id(), Window.t()} | nil
