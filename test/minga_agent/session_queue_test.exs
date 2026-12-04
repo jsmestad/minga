@@ -2,6 +2,7 @@ defmodule MingaAgent.SessionQueueTest do
   use Minga.Test.SessionCase, async: true
 
   alias MingaAgent.DraftSnapshot
+  alias MingaAgent.Session.TurnExecution
   alias MingaAgent.SessionStore
   alias Minga.Test.SessionSlowMockProvider
   alias ReqLLM.Message.ContentPart
@@ -317,12 +318,13 @@ defmodule MingaAgent.SessionQueueTest do
 
       assert {:ok, 1, nil} = SessionStore.read_presentation(id, dir)
 
-      assert {:ok,
-              %{
-                pending_inputs:
-                  {2, [], [{1, 1, "Newly typed", [], nil}], [{1, ^token, :follow_up, 1}]}
-              }} =
-               SessionStore.load(id, dir)
+      assert {:ok, %{pending_inputs: pending}} = SessionStore.load(id, dir)
+      restored = TurnExecution.restore_pending_inputs(pending)
+      assert TurnExecution.queues(restored) == {[], ["Newly typed"]}
+      assert TurnExecution.queued_authored_text(restored, :next_turn) == "Newly typed"
+
+      assert TurnExecution.queued_submission(restored, 1, token) ==
+               {:queued, {1, token, :follow_up, 1}}
     end
 
     test "saved Stop keeps the queue and the current draft", %{tmp_dir: dir} do
