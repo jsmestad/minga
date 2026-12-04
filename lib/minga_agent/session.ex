@@ -4551,14 +4551,14 @@ defmodule MingaAgent.Session do
     case ProviderLifecycle.retry_due(state.provider, token) do
       {:ready, lifecycle} ->
         state = %{state | provider: lifecycle}
-        {state, _result} = refresh_credentials_state_result(state)
 
-        state =
-          if state.credentials_configured,
-            do: state,
-            else: put_provider_waiting_for_credentials(state)
+        case refresh_credentials_state_result(state) do
+          {%{credentials_configured: false} = state, {:error, message}} ->
+            {:noreply, put_provider_retry_blocked_error(state, message)}
 
-        {:noreply, state}
+          {%{credentials_configured: true} = state, _result} ->
+            {:noreply, state}
+        end
 
       {:stale, _lifecycle} ->
         {:noreply, state}
@@ -10240,10 +10240,8 @@ defmodule MingaAgent.Session do
     %{state | turn_execution: execution}
   end
 
-  @spec put_provider_waiting_for_credentials(state()) :: state()
-  defp put_provider_waiting_for_credentials(state) do
-    message = "Waiting for provider credentials before retrying."
-
+  @spec put_provider_retry_blocked_error(state(), String.t()) :: state()
+  defp put_provider_retry_blocked_error(state, message) do
     execution = TurnExecution.fail(state.turn_execution, message)
     broadcast(%{state | turn_execution: execution}, {:error, message})
   end

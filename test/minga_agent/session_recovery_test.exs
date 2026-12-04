@@ -615,10 +615,11 @@ defmodule MingaAgent.SessionRecoveryTest do
 
     Agent.update(checker, fn _ -> false end)
     send(session, {:start_provider, token})
-    assert_snapshot_error(session, "Waiting for provider credentials")
+    assert_snapshot_error(session, "is missing, invalid, or was revoked")
     snapshot = Session.editor_snapshot(session)
     assert snapshot.credential_readiness == :unconfigured
     assert snapshot.connection.provider_phase == :stopped
+    assert snapshot.error =~ "Credential profile"
     refute snapshot.error =~ "Retrying in"
     assert Session.get_provider(session) == nil
 
