@@ -3956,7 +3956,7 @@ func TestCompletionLocalNavigationCtrlPRetreatsPreview(t *testing.T) {
 
 func TestCompletionLocalNavigationClampsAtBoundaries(t *testing.T) {
 	t.Run("clamps at bottom", func(t *testing.T) {
-		model := New(30, 10, nil)
+		model := New(30, 10, make(chan []byte, 1))
 		model.chrome[generated.OPGuiCompletion] = completionChrome(3, 2)
 		model.applyMutation(focusOwnerCommand(0, 9))
 
@@ -3969,7 +3969,7 @@ func TestCompletionLocalNavigationClampsAtBoundaries(t *testing.T) {
 	})
 
 	t.Run("clamps at top", func(t *testing.T) {
-		model := New(30, 10, nil)
+		model := New(30, 10, make(chan []byte, 1))
 		model.chrome[generated.OPGuiCompletion] = completionChrome(3, 0)
 		model.applyMutation(focusOwnerCommand(0, 9))
 
@@ -3983,7 +3983,7 @@ func TestCompletionLocalNavigationClampsAtBoundaries(t *testing.T) {
 }
 
 func TestCompletionLocalNavigationDoesNotMutateCommittedSelected(t *testing.T) {
-	model := New(30, 10, nil)
+	model := New(30, 10, make(chan []byte, 1))
 	model.chrome[generated.OPGuiCompletion] = completionChrome(5, 1)
 	model.applyMutation(focusOwnerCommand(0, 9))
 
@@ -3996,7 +3996,7 @@ func TestCompletionLocalNavigationDoesNotMutateCommittedSelected(t *testing.T) {
 }
 
 func TestCompletionLocalNavigationIgnoredWhenPopupHidden(t *testing.T) {
-	model := New(30, 10, nil)
+	model := New(30, 10, make(chan []byte, 1))
 	model.chrome[generated.OPGuiCompletion] = protocol.ChromePayload{Opcode: generated.OPGuiCompletion, Complete: protocol.Completion{Visible: false, Items: []protocol.CompletionItem{{Kind: 1, Label: "x"}}}}
 	model.applyMutation(focusOwnerCommand(0, 9))
 
