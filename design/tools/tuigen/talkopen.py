@@ -33,7 +33,7 @@ g.put(14,CX+2,"1  Then run the session tests and fix what fails.   2  Update the
 g.box(16,CX,4,W-CX,FOCUS,BG,title=[("Composer",TXT,"b")],bottom=[("↩",TXT),(" send  ",DIM),("⌥↩",TXT),(" queue  ",DIM),("SPC a s",TXT),(" stop  ",DIM),("i",TXT),(" insert",DIM)])
 g.put(17,CX+2,"Also show the reset time in the modeline,",TXT); g.put(18,CX+2,"next to the needs-you segment",TXT); g.put(18,CX+2+29," ",BG,BLUE)
 r=20; g.fill(r,0,W,"#25262c")
-g.segs(r,0,[(" NORMAL ","#12304a",BLUE,"b"),(" ",None,"#25262c"),(" ◉ Needs you ",AMBER,"#3a3120","b"),(" ",None,"#25262c"),(" *minga-composer* ",TXT,"#30313a","b"),(" ",None,"#25262c"),(" ◐ ",PURPLED,"#25262c"),("Minga editing chrome_state.ex 2/3",PURPLE,"#25262c")])
+g.segs(r,0,[(" NORMAL ","#12304a",BLUE,"b"),(" ",None,"#25262c"),(" ◉ Needs you ",AMBER,"#3a3120","b"),(" ",None,"#25262c"),(" ◐ ",PURPLED,"#25262c"),("Minga editing chrome_state.ex 2/3",PURPLE,"#25262c")])
 g.segs(r,W-len(" Markdown  2:29 ")-1,[(" Markdown ",SUB,"#25262c"),(" 2:29 ",TXT,"#30313a")])
 ga=g.html()
 # (b) find file, 18 rows

@@ -493,7 +493,7 @@ defmodule MingaEditor.StatusBar.Data do
     panel = state.workspace.agent_ui.panel
     queue_focused? = state.workspace.keymap_scope == :queue
     buf = state.workspace.buffers.active
-    filename = if buf, do: buf_display_name(buf), else: "[no file]"
+    filename = if buf, do: buf_display_name(buf), else: ""
 
     %__MODULE__{
       common:

@@ -49,8 +49,9 @@ def mode_pill(mode="NORMAL"):
 def modeline(mode="NORMAL", file="chrome_state.ex", minga=None, right="Elixir", pos="240:31"):
     branch='<span style="color:#8f8d88">main</span><span style="color:#8f8d88">+11</span>'
     m=seg(minga) if minga else ""
+    f = seg(f'<span style="color:#ecebe8;font-weight:600">{file}</span>') if file else ""
     return f'''<div style="height:26px;flex:none;display:flex;align-items:center;background:#25262c;border-top:1px solid rgba(255,255,255,0.07);font-size:12px;color:#a5a39e">
-{mode_pill(mode)}{seg(f'<span style="color:#ecebe8;font-weight:600">{file}</span>')}{seg(branch)}{m}<span style="flex:1"></span>{seg(right) if right else ""}{seg(f'<span style="font-family:ui-monospace,monospace;font-size:11.5px">{pos}</span>',"padding-right:14px")}</div>'''
+{mode_pill(mode)}{f}{seg(branch)}{m}<span style="flex:1"></span>{seg(right) if right else ""}{seg(f'<span style="font-family:ui-monospace,monospace;font-size:11.5px">{pos}</span>',"padding-right:14px")}</div>'''
 def k(key,label,col="#b98cf0"): return f'<span style="display:inline-flex;align-items:baseline;gap:6px;margin-right:18px"><span style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;font-weight:700;color:{col}">{key}</span><span style="color:#c9c7c2">{label}</span></span>'
 def hint(key,label): return f'<span style="font-family:ui-monospace,monospace;color:#c9c7c2">{key}</span> <span style="color:#7a7c85">{label}</span>'
 def drawer(title, counts, hints, body, h=210, focus=True):
@@ -206,7 +207,7 @@ conv=f'''<div style="flex:1;min-width:0;display:flex;flex-direction:column;borde
 <div style="flex:none;margin:0 14px 8px;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:6px 10px;font-size:12px"><span style="color:#8f8d88;font-family:ui-monospace,monospace">*minga-queue*</span> <span style="color:#a5a39e">2 queued, kept</span><div style="color:#c9c7c2;margin-top:2px">1 Then run the session tests and fix what fails.</div></div>
 <div style="flex:none;margin:0 14px 10px;border:1px solid #5b9bd5;border-radius:8px;padding:8px 10px;font-size:13px"><div style="color:#7a7c85">Continue, or tell Minga what to do instead</div><div style="margin-top:6px;font-size:11.5px">{hint("↩","continue")}<span style="width:10px;display:inline-block"></span>{hint("⌥↩","queue")}<span style="width:10px;display:inline-block"></span>{hint("@","context")}</div></div></div>'''
 left=f'<div style="width:620px;flex:none;overflow:hidden;padding-top:6px;font-family:ui-monospace,monospace;font-size:13px;color:#c9c7c2">{code(13,minga="unreviewed",start=0)}</div>'
-mac=macwin(f'<div style="flex:1;min-height:0;display:flex">{left}{conv}</div>'+modeline(mode="NORMAL",file="*minga: Show the plan limit…*",minga=f'{B.st("Waiting",13)}<span style="color:#a5a39e">Minga stopped</span><span style="color:#8f8d88">· 2 to review</span>',right=None,pos="12:1"),title="Show the plan limit instead of “rate limited”",path="with chrome_state.ex")
+mac=macwin(f'<div style="flex:1;min-height:0;display:flex">{left}{conv}</div>'+modeline(mode="NORMAL",file=None,minga=f'{B.st("Waiting",13)}<span style="color:#a5a39e">Minga stopped</span><span style="color:#8f8d88">· 2 to review</span>',right=None,pos="12:1"),title="",path="")
 g=G.Grid(TW,TH); tcode(g,17,minga="unreviewed",dim=False,width=58)
 c=G.Grid(66,18,bg=G.BG)
 c.box(0,0,18,66,G.FOCUS,G.BG,title=[("○ ",G.SUB),("Show the plan limit…",G.TXT,"b")],right=[("Stopped · 4 min",G.DIM)],bottom=[("↩",G.TXT),(" continue  ",G.DIM),("⌥↩",G.TXT),(" queue  ",G.DIM),("q",G.TXT),(" close",G.DIM)])
@@ -220,7 +221,7 @@ c.box(11,1,3,64,G.BORDER,G.BG,title=[("*minga-queue*",G.SUB),("  2 queued, kept"
 c.box(14,1,3,64,G.FOCUS,G.BG,title=[("Composer",G.TXT,"b")]); c.put(15,3,"Continue, or tell Minga what to do instead",G.FAINT)
 for y in range(18):
     for x in range(66): g.c[y][62+x]=list(c.c[y][x])
-tmode(g,18,parts=[(" *minga: Show the plan limit…* ",G.TXT,"#30313a","b"),(" ○ Minga stopped · 2 to review ",G.SUB,"#25262c")],right=" 12:1 ")
+tmode(g,18,parts=[(" ○ Minga stopped · 2 to review ",G.SUB,"#25262c")],right=" 12:1 ")
 write("Batch1_minga_conversation_stopped.dc.html",board("Batch 1: conversation after Stop",("After ⌘. or SPC a s","the run says what it finished and what it left; the queue is kept"),mac,"",tterm(g,"TUI","conversation split with the composer and the kept queue"),
  [("↩ (composer)","minga.conversation (continue the same task)"),("⌥↩","minga.queue"),("SPC a r","minga.review.buffer"),("q","edit.plain (closes the split; the task stays in the drawer)")],
  "Stopped uses the parked shape (hollow) with the word Stopped: it is neither failed nor waiting on you. Open question for the vocabulary: add Stopped as a sixth word on the Waiting shape, or keep it a Waiting variant."))

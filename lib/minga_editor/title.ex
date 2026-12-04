@@ -20,7 +20,9 @@ defmodule MingaEditor.Title do
   """
 
   alias Minga.Buffer
+  alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Windows
 
   @typedoc "Editor state (same as MingaEditor.State.t())."
   @type state :: EditorState.t() | map()
@@ -47,19 +49,20 @@ defmodule MingaEditor.Title do
   Formats the window title for GUI mode.
 
   Uses a clean format: `filename.ext — ProjectName` or `● filename.ext — ProjectName`
-  when dirty. Special buffers strip `*` markers. Agent view shows `Agent — ProjectName`.
+  when dirty. Special buffers strip `*` markers.
+  A focused conversation uses the app name, so the native title bar can leave its file caption empty.
   """
   @spec format_gui(state()) :: String.t()
   def format_gui(state) do
     ctx = build_content_context(state)
-    project = ctx.directory
 
     case ctx.type do
       :agent ->
-        if project != "", do: "Agent — #{project}", else: "Agent — Minga"
+        "Minga"
 
       :buffer ->
         # Strip * from special buffer names (e.g., "*Messages*" → "Messages")
+        project = ctx.directory
         name = String.replace(ctx.display_name, "*", "")
         dirty_prefix = if ctx.dirty, do: "● ", else: ""
 
@@ -72,8 +75,21 @@ defmodule MingaEditor.Title do
   end
 
   @spec build_content_context(state()) :: map()
+  defp build_content_context(%Input{windows: windows} = state),
+    do: window_content_context(Windows.active_struct(windows), state)
+
+  defp build_content_context(%EditorState{workspace: workspace} = state),
+    do: window_content_context(Windows.active_struct(workspace.windows), state)
+
+  defp build_content_context(state), do: buffer_or_home_context(state)
+
+  @spec window_content_context(map() | nil, state()) :: map()
+  defp window_content_context(%{content: {:agent_chat, _session}}, _state), do: %{type: :agent}
+  defp window_content_context(_window, state), do: buffer_or_home_context(state)
+
+  @spec buffer_or_home_context(state()) :: map()
   # The project home (no buffer behind the window) names itself and its project, not a missing file.
-  defp build_content_context(%{
+  defp buffer_or_home_context(%{
          workspace: %{
            launchpad: %MingaEditor.State.Launchpad{root: root},
            buffers: %{active: nil}
@@ -88,28 +104,12 @@ defmodule MingaEditor.Title do
     }
   end
 
-  defp build_content_context(%EditorState{} = state) do
-    case MingaEditor.Session.State.active_window_struct(state.workspace) do
-      %MingaEditor.Window{content: {:agent_chat, _session}} ->
-        %{
-          type: :agent,
-          display_name: "Agent",
-          filepath: "",
-          directory: project_directory(),
-          dirty: false
-        }
-
-      _window ->
-        buffer_content_context(state.workspace.buffers.active)
-    end
-  end
-
-  defp build_content_context(%{workspace: %{buffers: %{active: buf}}} = _state)
+  defp buffer_or_home_context(%{workspace: %{buffers: %{active: buf}}} = _state)
        when is_pid(buf) do
     buffer_content_context(buf)
   end
 
-  defp build_content_context(_state) do
+  defp buffer_or_home_context(_state) do
     buffer_context_fallback()
   end
 
@@ -126,7 +126,7 @@ defmodule MingaEditor.Title do
     :exit, {:noproc, {GenServer, :call, [^buf, _request, _timeout]}} -> :dead_buffer
   end
 
-  @spec buffer_content_context(pid() | nil) :: map()
+  @spec buffer_content_context(pid()) :: map()
   defp buffer_content_context(buffer) when is_pid(buffer) do
     case read_buffer_title_metadata(buffer) do
       {:ok, metadata} ->
@@ -145,10 +145,6 @@ defmodule MingaEditor.Title do
     end
   end
 
-  defp buffer_content_context(_buffer) do
-    buffer_context_fallback()
-  end
-
   @spec project_directory() :: String.t()
   defp project_directory do
     case Minga.Project.root() do
@@ -164,7 +160,7 @@ defmodule MingaEditor.Title do
          %{workspace: %{launchpad: %MingaEditor.State.Launchpad{}, buffers: %{active: nil}}} =
            state
        ) do
-    ctx = build_content_context(state)
+    ctx = buffer_or_home_context(state)
     mode = state.workspace.editing.mode |> to_string() |> String.upcase()
 
     [
@@ -185,13 +181,13 @@ defmodule MingaEditor.Title do
     case ctx.type do
       :agent ->
         [
-          {"filename", ctx.display_name},
-          {"filepath", ctx.filepath},
-          {"directory", ctx.directory},
+          {"filename", "Agent"},
+          {"filepath", ""},
+          {"directory", project_directory()},
           {"dirty", ""},
           {"readonly", ""},
           {"mode", mode_str},
-          {"bufname", ctx.display_name}
+          {"bufname", "Agent"}
         ]
 
       :buffer ->

@@ -2,6 +2,7 @@ defmodule MingaEditor.TitleTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Windows
@@ -331,7 +332,7 @@ defmodule MingaEditor.TitleTest do
       assert result == "Messages — Minga"
     end
 
-    test "agent chat window shows Agent" do
+    test "a focused conversation uses the app title even with a source buffer behind it" do
       {:ok, file_buf} = BufferProcess.start_link(content: "code")
 
       agent_window =
@@ -352,8 +353,18 @@ defmodule MingaEditor.TitleTest do
         interaction: %MingaEditor.State.Interaction{}
       }
 
-      result = Title.format_gui(state)
-      assert String.starts_with?(result, "Agent")
+      assert Title.format_gui(state) == "Minga"
+      assert state |> Input.from_editor_state() |> Title.format_gui() == "Minga"
+
+      from_home =
+        state
+        |> put_in([Access.key!(:workspace), Access.key!(:buffers)], %Buffers{})
+        |> put_in(
+          [Access.key!(:workspace), Access.key!(:launchpad)],
+          MingaEditor.State.Launchpad.new(place: :outside, projects: [])
+        )
+
+      assert from_home |> Input.from_editor_state() |> Title.format_gui() == "Minga"
     end
 
     test "dead active buffer uses the GUI no-file fallback for EditorState" do
