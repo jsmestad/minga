@@ -3,7 +3,7 @@ defmodule Minga.Buffer.RenderRevision do
 
   alias Minga.Buffer.ChangeLog
 
-  @opaque t :: :ets.tid()
+  @type t :: :ets.tid()
 
   @doc "Starts a revision cell owned by the calling buffer process."
   @spec new() :: t()

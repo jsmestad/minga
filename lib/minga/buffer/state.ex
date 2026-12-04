@@ -123,7 +123,7 @@ defmodule Minga.Buffer.State do
           persistent: boolean(),
           conflict_index: ConflictIndex.t(),
           change_log: ChangeLog.t(),
-          render_revision: Minga.Buffer.RenderRevision.t() | nil,
+          render_revision: :ets.tid() | nil,
           syntax: Syntax.t(),
           decorations: Decorations.t(),
           face_overrides: %{String.t() => keyword()},

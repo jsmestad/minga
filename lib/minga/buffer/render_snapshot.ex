@@ -60,7 +60,7 @@ defmodule Minga.Buffer.RenderSnapshot do
           options: %{atom() => term()},
           decorations: Minga.Core.Decorations.t(),
           change_sequence: non_neg_integer(),
-          revision_handle: Minga.Buffer.RenderRevision.t(),
+          revision_handle: :ets.tid(),
           extra_ranges: [extra_range()],
           cursor_text: String.t() | nil,
           ends_with_newline: boolean()

@@ -53,14 +53,16 @@ defmodule MingaEditor.Renderer.WindowObservation do
           revisions
 
         %{} ->
-          revision =
-            case RenderRevision.read(handle, buffer) do
-              {:ok, sequence} -> {handle, sequence}
-              :unavailable -> :unavailable
-            end
-
-          Map.put(revisions, buffer, revision)
+          Map.put(revisions, buffer, read_revision(handle, buffer))
       end
     end)
+  end
+
+  @spec read_revision(RenderRevision.t(), pid()) :: revision_read()
+  defp read_revision(handle, buffer) do
+    case RenderRevision.read(handle, buffer) do
+      {:ok, sequence} -> {handle, sequence}
+      :unavailable -> :unavailable
+    end
   end
 end
