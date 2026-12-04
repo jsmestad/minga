@@ -23,9 +23,9 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // storyboardTranscript is one recorded scenario capture, as test/support/storyboard/render.ex writes it.

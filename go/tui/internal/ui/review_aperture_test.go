@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestAuthoredTextMarginPreservesBoundaryGlyphsAndPointerTargets(t *testing.T) {

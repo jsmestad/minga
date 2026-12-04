@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func timelineReviewModel(files []protocol.TimelineFile) Model {

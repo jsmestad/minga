@@ -14,8 +14,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // storyboardPart is one measured instance of an anatomy part.

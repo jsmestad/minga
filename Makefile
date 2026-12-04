@@ -128,8 +128,8 @@ native.gtk:
 	@pkg-config --atleast-version=4.14 gtk4 && pkg-config --exists gobject-introspection-1.0 || { \
 		echo "Install GTK 4.14+ and GObject Introspection development packages and pkg-config." >&2; exit 1; \
 	}
-	cd go/tui/gtk4 && CGO_ENABLED=1 go build ./cmd/minga-renderer-gtk
-	install -m 755 go/tui/gtk4/minga-renderer-gtk priv/minga-renderer-gtk
+	cd go/gtk4 && CGO_ENABLED=1 go build ./cmd/minga-renderer-gtk
+	install -m 755 go/gtk4/minga-renderer-gtk priv/minga-renderer-gtk
 
 # ── XcodeGen ────────────────────────────────────────────────────────────
 

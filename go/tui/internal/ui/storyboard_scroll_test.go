@@ -15,8 +15,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 const (

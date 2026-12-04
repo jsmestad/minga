@@ -13,11 +13,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/generated"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/latency"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
@@ -276,7 +276,7 @@ func (m Model) ForcedColorProfile(detected colorprofile.Profile) (colorprofile.P
 // pending unless the terminal is a known one that is taken to have it. It follows the ready packet, so the BEAM knows
 // from the start that this frontend has a host terminal.
 func (m Model) TerminalReportPacket() []byte {
-	return protocol.EncodeTerminalReport(m.capabilities)
+	return terminal.EncodeTerminalReport(m.capabilities)
 }
 
 func (m *Model) reportGridResize() {
@@ -365,7 +365,7 @@ func (m *Model) observeTerminal(msg tea.Msg) {
 	if m.capabilities != before || m.terminalInBackground != wasInBackground {
 		m.lineCache.reset()
 	}
-	if m.capabilities != m.reportedCapabilities && !m.capabilities.Pending() && m.send(protocol.EncodeTerminalReport(m.capabilities)) {
+	if m.capabilities != m.reportedCapabilities && !m.capabilities.Pending() && m.send(terminal.EncodeTerminalReport(m.capabilities)) {
 		m.reportedCapabilities = m.capabilities
 	}
 }

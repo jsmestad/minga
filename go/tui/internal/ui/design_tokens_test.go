@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestPaletteResolvesDesignTokenRolesFromThemeSlots(t *testing.T) {

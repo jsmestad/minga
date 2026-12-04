@@ -5,9 +5,9 @@ import (
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func (m *Model) applyCommands(commands []protocol.Command) tea.Cmd {

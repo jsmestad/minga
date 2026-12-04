@@ -9,7 +9,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
 
   The exact byte layouts asserted here for picker/completion are decoded back by
   the generated Go decoder in
-  `go/tui/internal/protocol/generated_decode_test.go`. Both fixtures must
+  `go/internal/protocol/generated_decode_test.go`. Both fixtures must
   stay in lockstep: a wire-format change has to be reflected in both, or one
   side silently tests a stale format.
   """

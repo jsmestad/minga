@@ -130,7 +130,7 @@ jobs:
           matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: (if $event == "workflow_run" then map(select((.os == "macos" and .arch == "aarch64") or .os == "linux")) else . end)}' .github/release-targets.json)
           {
             printf 'matrix=%s\n' "$matrix"
-            if git cat-file -e "$SOURCE_SHA:go/tui/gtk4/go.mod"; then
+            if git cat-file -e "$SOURCE_SHA:go/gtk4/go.mod"; then
               printf 'has_gtk=true\n'
             else
               printf 'has_gtk=false\n'

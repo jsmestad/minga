@@ -8,7 +8,7 @@ defmodule Minga.Mix.DesignTokenGenerator do
   @source_path "docs/design_tokens.toml"
   @elixir_path "generated/elixir/design_tokens.ex"
   @swift_path "macos/Sources/Protocol/DesignTokens.generated.swift"
-  @go_path "go/tui/internal/generated/design_tokens.go"
+  @go_path "go/internal/generated/design_tokens.go"
 
   @role_slot_range 0x70..0x8F
   @shapes ~w(orbit halo_dot hollow_dot diamond solid_dot)

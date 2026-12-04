@@ -3,9 +3,9 @@ package ui
 import (
 	"fmt"
 	xansi "github.com/charmbracelet/x/ansi"
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/frame/frametest"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/frame/frametest"
+	"github.com/getminga/minga/go/internal/protocol"
 	"strings"
 	"testing"
 )

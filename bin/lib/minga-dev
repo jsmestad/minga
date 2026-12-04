@@ -41,7 +41,8 @@ build_renderer() {
 }
 
 renderer_fingerprint() {
-  find go/tui/cmd/minga-renderer-go go/tui/internal -name '*.go' -type f \
+  find go/tui/cmd/minga-renderer-go go/tui/internal go/internal go/go.mod go/go.sum \
+    -type f \( -name '*.go' -o -name '*.mod' -o -name '*.sum' \) \
     ! -name '*_test.go' -exec stat -f '%N:%m' {} + 2>/dev/null | sort
 }
 

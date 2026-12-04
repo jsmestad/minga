@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // uiRect describes a rectangular region of the terminal in absolute screen

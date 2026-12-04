@@ -157,7 +157,7 @@ jobs:
               "bin/lib/**",
               "bin/minga*",
               "scripts/dev_profile.py",
-              "go/tui/gtk4/**",
+              "go/gtk4/**",
               "macos/Resources/bin/minga*",
               "test/scripts/release_erts_producer_test.py",
               "test/scripts/release_contents_test.py",
@@ -339,7 +339,7 @@ jobs:
       - name: Reject stale or uncommitted generated sources
         run: |
           mix codegen
-          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
+          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
           if [ -n "$changes" ]; then
             printf 'Run mix codegen and commit the generated source changes:\n%s\n' "$changes"
             exit 1
@@ -642,22 +642,22 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/tui/go.mod
-          cache-dependency-path: go/tui/go.sum
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
 
       - name: Check Go formatting
         run: |
-          cd go/tui
+          cd go
           test -z "$(gofmt -l .)"
 
       - name: Check Go module files
         run: |
-          cd go/tui
+          cd go
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
       - name: Run Go tests
-        run: cd go/tui && go test ./...
+        run: cd go && go test ./...
 
       - uses: erlef/setup-beam@v1
         with:

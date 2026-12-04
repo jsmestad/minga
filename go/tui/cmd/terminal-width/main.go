@@ -24,7 +24,7 @@ func main() {
 
 func writeWidths(w io.Writer) error {
 	out := bufio.NewWriter(w)
-	fmt.Fprintln(out, "# Generated from go/tui/go.mod's displaywidth:", regenerate)
+	fmt.Fprintln(out, "# Generated from go/go.mod's displaywidth:", regenerate)
 	measure := displaywidth.Options{EastAsianWidth: false}
 	start, previous := rune(0), 1
 	for cp := rune(0); cp <= unicode.MaxRune+1; cp++ {

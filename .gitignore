@@ -79,7 +79,7 @@ macos/Tests/Snapshots/
 CLAUDE.md
 autoresearch.*
 go/tui/minga-renderer-go
-/go/tui/gtk4/minga-renderer-gtk
+/go/gtk4/minga-renderer-gtk
 
 # Local performance measurements
 # Benchmarks: commit the scripts, fixtures, and the baselines and budgets CI reads. Run output

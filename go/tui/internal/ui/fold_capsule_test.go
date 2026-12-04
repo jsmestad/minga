@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // Catppuccin Frappé, as the BEAM sends a closed fold's capsule and count.

@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Protocol.Golden do
   Encodes fixture editor state with the production GUI adapter encoders and
   records, per fixture, the payload bytes and the field values the generated
   decoders must produce. The manifest is consumed by the Go cross-language
-  golden test (`go/tui/internal/protocol/golden_cross_lang_test.go`), which
+  golden test (`go/internal/protocol/golden_cross_lang_test.go`), which
   decodes each payload with the schema-generated Go decoder and compares it
   field-by-field. Together they make payload drift between the Elixir encoders
   and the generated decoders a CI failure.
@@ -22,7 +22,7 @@ defmodule Mix.Tasks.Protocol.Golden do
 
   @shortdoc "Writes the cross-language protocol golden manifest"
 
-  @manifest_path "go/tui/internal/protocol/testdata/golden/manifest.json"
+  @manifest_path "go/internal/protocol/testdata/golden/manifest.json"
 
   @impl Mix.Task
   @spec run([String.t()]) :: :ok

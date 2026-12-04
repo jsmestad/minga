@@ -4,8 +4,8 @@ import (
 	"hash/fnv"
 	"sort"
 
-	renderframe "github.com/getminga/minga/go/tui/internal/frame"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // lineCache memoizes the rendered string of each window body row so that a

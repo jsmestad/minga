@@ -5,8 +5,8 @@ import (
 	"sort"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 type outputDrawerIntent struct {

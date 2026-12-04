@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // windowedCursorFixture is a window committed as a windowed payload: no resident rows and no resident semantics.

@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func productionComplexityModel(t *testing.T, count int) Model {

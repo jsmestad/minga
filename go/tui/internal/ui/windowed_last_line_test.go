@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 	"testing"
 )
 

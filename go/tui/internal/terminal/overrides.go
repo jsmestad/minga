@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/internal/generated"
 )
 
 // OverridesVariable is the environment variable that forces terminal features on or off, as a comma-separated list of

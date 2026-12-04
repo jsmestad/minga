@@ -22,9 +22,9 @@ macos/Sources/Renderer/PreparedFrameTransaction.swift
 macos/Sources/MingaApp.swift
 macos/Sources/ContentView.swift
 macos/Sources/Views/Editor/EditorNSView.swift
-go/tui/internal/frame/**
-go/tui/internal/port/reader.go
+go/internal/frame/**
+go/internal/port/reader.go
 go/tui/internal/ui/frame_projection.go
 go/tui/internal/ui/model.go
-go/tui/internal/protocol/commands.go
-go/tui/internal/protocol/events.go
+go/internal/protocol/commands.go
+go/internal/protocol/events.go

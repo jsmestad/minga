@@ -104,7 +104,7 @@ defmodule MingaEditor.Frontend.Resolve do
     do: Path.join([File.cwd!(), "go", "tui", "bin", "minga-renderer-go"])
 
   defp dev_fallback_path(:gtk),
-    do: Path.join([File.cwd!(), "go", "tui", "gtk4", "minga-renderer-gtk"])
+    do: Path.join([File.cwd!(), "go", "gtk4", "minga-renderer-gtk"])
 
   @spec find_xcode_build_product(String.t()) :: String.t()
   defp find_xcode_build_product(product_name) do

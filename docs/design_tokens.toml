@@ -3,7 +3,7 @@
 # `mix codegen` reads this file and writes:
 #   - generated/elixir/design_tokens.ex                  (Minga.Design.Tokens)
 #   - macos/Sources/Protocol/DesignTokens.generated.swift (MingaProtocol)
-#   - go/tui/internal/generated/design_tokens.go          (package generated)
+#   - go/internal/generated/design_tokens.go          (package generated)
 #
 # Tokens name roles, never colour values. Themes supply the values (see docs/design/themes.md).
 # Spacing, radius and text steps are not here: macOS has ChromeTokens.swift and the TUI scale is its own ticket.

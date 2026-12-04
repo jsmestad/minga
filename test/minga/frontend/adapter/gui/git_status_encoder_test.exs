@@ -88,7 +88,7 @@ defmodule Minga.Frontend.Adapter.GUI.GitStatusEncoderTest do
 
     # Byte-exactness against the schema-generated codec is proven by the
     # cross-language golden tests (test/support/protocol_golden.ex +
-    # go/tui/internal/protocol/golden_cross_lang_test.go), which replaced the
+    # go/internal/protocol/golden_cross_lang_test.go), which replaced the
     # former hand-written ProtocolGUI.encode_gui_git_status parity oracle for
     # this family. The tests below decode the production wire format and assert
     # on the decoded fields, preserving the input-case coverage the

@@ -37,7 +37,7 @@ build_task=native.build.tui
 if [ "$platform" = Linux ]; then
   if [ "$purpose" = attach ]; then selection=tui; fi
   renderer="$PROJECT_DIR/priv/minga-renderer-gtk"
-  if [ ! -x "$renderer" ]; then renderer="$PROJECT_DIR/go/tui/gtk4/minga-renderer-gtk"; fi
+  if [ ! -x "$renderer" ]; then renderer="$PROJECT_DIR/go/gtk4/minga-renderer-gtk"; fi
   frontend=$(linux_frontend "$selection" "$renderer" 'Run `make native.gtk` from the source tree.')
   if [ "$frontend" = gtk ]; then
     export MINGA_LAUNCH_BACKEND=gtk

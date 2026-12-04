@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	devicons "github.com/epilande/go-devicons"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 type uiIcon struct {

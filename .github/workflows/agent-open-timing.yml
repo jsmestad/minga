@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ steps.versions.outputs.go }}
-          cache-dependency-path: go/tui/go.sum
+          cache-dependency-path: go/go.sum
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ steps.versions.outputs.zig }}

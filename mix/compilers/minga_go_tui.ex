@@ -91,10 +91,11 @@ defmodule Mix.Tasks.Compile.MingaGoTui do
 
   @spec source_files() :: [String.t()]
   defp source_files do
-    @module_dir
-    |> Path.join("**/*")
-    |> Path.wildcard()
-    |> Enum.filter(&(Path.extname(&1) in @source_extensions))
+    ["go/go.mod", "go/go.sum"] ++
+      for root <- [@module_dir, "go/internal"],
+          path <- Path.wildcard(Path.join(root, "**/*")),
+          Path.extname(path) in @source_extensions,
+          do: path
   end
 
   @spec compile() :: {:ok, []} | {:error, []}

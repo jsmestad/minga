@@ -1900,4 +1900,4 @@ Note: GUI chrome commands are sent after `batch_end`. They are separate from the
 
 ### Linux GUI
 
-The GTK4 editor shares the terminal frontend's Go decoder in `go/tui/internal/port` and frame transaction in `go/tui/internal/frame`. The GTK application in `go/tui/gtk4/cmd/minga-renderer-gtk` projects committed editing surfaces into GTK widgets. It publishes frame acknowledgements when a complete snapshot is installed and activates text presentation IDs when the corresponding rows are drawn and available for pointer input.
+The GTK4 editor shares the terminal frontend's Go decoder in `go/internal/port` and frame transaction in `go/internal/frame`. The GTK application in `go/gtk4/cmd/minga-renderer-gtk` projects committed editing surfaces into GTK widgets. It publishes frame acknowledgements when a complete snapshot is installed and activates text presentation IDs when the corresponding rows are drawn and available for pointer input.

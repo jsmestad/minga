@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/getminga/minga/go/tui/internal/protocol"
+import "github.com/getminga/minga/go/internal/protocol"
 
 type textPresentationRef struct {
 	windowID       uint16

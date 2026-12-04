@@ -100,7 +100,7 @@ defmodule Minga.Frontend.Adapter.GUI.CompletionEncoderTest do
 
     # Byte-exactness against the schema-generated codec is now proven by the
     # cross-language golden tests (test/support/protocol_golden.ex +
-    # go/tui/internal/protocol/golden_cross_lang_test.go), which replaced the
+    # go/internal/protocol/golden_cross_lang_test.go), which replaced the
     # former hand-written ProtocolGUI parity oracle for this family.
     test "encodes the visible window header and items" do
       model = %Completion{
