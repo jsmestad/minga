@@ -101,6 +101,8 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert QuickfixDrawerWorkflow.focused?(closed)
     assert closed.interaction.quickfix == ctx.list
     assert closed.workspace.buffers.active == ctx.shown.workspace.buffers.active
+  end
+
   test "a list round trip clears a stale manual highlight before refocusing", ctx do
     {:handled, entered} = DrawerInput.handle_key(ctx.shown, 13, 0)
     assert Buffer.file_path(entered.workspace.buffers.active) == ctx.first
