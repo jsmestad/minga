@@ -52,7 +52,7 @@ It renders roughly 9 of the shared-chrome components today. Decoding and renderi
 
 Keyboard-local presentation follows the committed `gui_focus_owner`, not whichever overlay is visible. `Model.Update` resolves that single fact before preview navigation, preview activation, agent shortcuts, or transcript-key scrolling. Visibility still says whether candidates can be presented; it does not grant them keyboard ownership. Missing or invalid ownership disables local interception and leaves the key routed to the BEAM. A retained preview cannot capture Enter after another surface takes focus.
 
-If an input could change or close completion, Enter goes to the BEAM until the next committed frame that accounts for that input. For example, Escape followed immediately by Enter can insert a newline even if the terminal is still showing the dismissed completion menu.
+If an input could change or close completion, Enter goes to the BEAM until a committed frame accounts for that input. Pressing Enter twice can accept a suggestion and then insert a newline even if the terminal is still showing the dismissed menu. When navigation runs past the rows the terminal has, the last preview stays highlighted until the BEAM answers, but Enter follows the BEAM’s selection.
 
 For example, beginning a normal-mode leader sequence on the launchpad changes the committed owner to the editor's leader FSM while the launchpad stays visible. Down therefore goes to the BEAM without moving the local launchpad highlight. Which-key visibility is only rendering data; it is never a substitute focus gate.
 

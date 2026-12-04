@@ -26,6 +26,22 @@ func TestCompletionEnterUsesPreviewOnlyWithPredictableInput(t *testing.T) {
 		}}
 		return port.PacketMsg{Commands: []protocol.Command{beginFrame(frameSeq, frameSeq-1), selection, commit}}
 	}
+	closeCommit := commitFrame(2)
+	closeCommit.InputSeq = 1
+	closeFrame := port.PacketMsg{Commands: []protocol.Command{
+		beginFrame(2, 1),
+		{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiCompletion}},
+		focusOwnerCommand(0, 0),
+		closeCommit,
+	}}
+	reopenCommit := commitFrame(3)
+	reopenCommit.InputSeq = 2
+	reopenFrame := port.PacketMsg{Commands: []protocol.Command{
+		beginFrame(3, 2),
+		{Kind: protocol.CommandChrome, Chrome: completionChrome(3, 0)},
+		focusOwnerCommand(0, 9),
+		reopenCommit,
+	}}
 	activate := func(item string) []byte {
 		return protocol.EncodeGUISemanticItemActivate(byte(presentationCompletion), 1, 7, []byte(item))
 	}
@@ -40,6 +56,27 @@ func TestCompletionEnterUsesPreviewOnlyWithPredictableInput(t *testing.T) {
 			name: "immediate activation without waiting for the navigation receipt",
 			msgs: []tea.Msg{ctrlN, enter},
 			want: [][]byte{first, activate("completion-1")},
+		},
+		{
+			name: "second Enter stays raw if the acceptance frame is delayed",
+			msgs: []tea.Msg{ctrlN, enter, enter},
+			want: [][]byte{first, activate("completion-1"), protocol.EncodeKeyPress(13, 0, 2)},
+		},
+		{
+			name: "a receipt predating activation cannot rearm navigation",
+			msgs: []tea.Msg{ctrlN, enter, ack(2, 1), down, enter},
+			want: [][]byte{
+				first, activate("completion-1"), protocol.EncodeFrameApplied(1, 2),
+				protocol.EncodeKeyPress(arrowDown, 0, 2), protocol.EncodeKeyPress(13, 0, 3),
+			},
+		},
+		{
+			name: "second Enter stays raw after closure and its receipt allows fresh prediction",
+			msgs: []tea.Msg{ctrlN, enter, closeFrame, enter, reopenFrame, ctrlN, enter},
+			want: [][]byte{
+				first, activate("completion-1"), protocol.EncodeFrameApplied(1, 2), protocol.EncodeKeyPress(13, 0, 2),
+				protocol.EncodeFrameApplied(1, 3), protocol.EncodeKeyPress('n', protocol.ModCtrl, 3), activate("completion-1"),
+			},
 		},
 		{
 			name: "Escape then Enter before the close frame",
@@ -93,5 +130,78 @@ func TestCompletionEnterUsesPreviewOnlyWithPredictableInput(t *testing.T) {
 				t.Fatalf("outbound packets\n got %x\nwant %x", got, test.want)
 			}
 		})
+	}
+}
+
+func TestCompletionRetainsHighlightAtOfferEdgeUntilCurrentReceipt(t *testing.T) {
+	out := make(chan []byte, 16)
+	completion := protocol.Command{Kind: protocol.CommandChrome, Chrome: completionChrome(3, 1)}
+	model := applyTo(t, New(80, 24, out), frame(completion, focusOwnerCommand(0, 9))...)
+	drainOutboundPackets(out)
+	press := func(code rune) {
+		updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: code}))
+		model = updated.(Model)
+	}
+	assertHighlight := func(want int) {
+		t.Helper()
+		if got := model.effectiveCompletionIndex(model.chrome[generated.OPGuiCompletion].Complete); got != want {
+			t.Fatalf("highlighted row = %d, want %d", got, want)
+		}
+	}
+	applySelectionReceipt := func(frameSeq, inputSeq uint32) {
+		commit := commitFrame(frameSeq)
+		commit.InputSeq = inputSeq
+		selection := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode:              generated.OPGuiCompletionSelection,
+			CompletionSelection: protocol.CompletionSelection{Generation: 7, SelectedID: "completion-0"},
+		}}
+		model = applyTo(t, model, beginFrame(frameSeq, frameSeq-1), selection, commit)
+	}
+	press(tea.KeyDown) // Advance from the committed middle row to the last offered row.
+	assertHighlight(2)
+	press(tea.KeyDown) // The next row is for the BEAM to resolve.
+	assertHighlight(2)
+	applySelectionReceipt(2, 1)
+	assertHighlight(2)
+	press(tea.KeyEnter)
+	assertHighlight(2)
+	applySelectionReceipt(3, 3)
+	assertHighlight(0)
+
+	want := [][]byte{
+		protocol.EncodeKeyPress(arrowDown, 0, 1), protocol.EncodeKeyPress(arrowDown, 0, 2),
+		protocol.EncodeFrameApplied(1, 2), protocol.EncodeKeyPress(13, 0, 3), protocol.EncodeFrameApplied(1, 3),
+	}
+	if got := drainOutboundPackets(out); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("outbound packets\n got %x\nwant %x", got, want)
+	}
+}
+
+func TestCompletionClickLeavesEnterRawUntilTheCloseFrame(t *testing.T) {
+	out := make(chan []byte, 16)
+	completion := protocol.Command{Kind: protocol.CommandChrome, Chrome: completionChrome(3, 0)}
+	placement := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode: generated.OPGuiSurfaceLayout,
+		Placements: []generated.SurfacePlacement{
+			{SurfaceID: surfaceIDCompletionMenu, Rect: generated.Rect{Row: 10, Col: 0, Width: 60, Height: 6}, Z: 301, HitKind: 8},
+		},
+	}}
+	model := applyTo(t, New(80, 24, out), frame(completion, placement, focusOwnerCommand(0, 9))...)
+	drainOutboundPackets(out)
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	model = updated.(Model)
+	view := model.View()
+	zone := waitForZone(t, model, zoneIDCompletionItem(2))
+	click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: zone.StartX + 1, Y: zone.StartY})
+	updated, _ = updateFromPublishedView(model, view, click)
+	updated.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+
+	want := [][]byte{
+		protocol.EncodeKeyPress(arrowDown, 0, 1),
+		protocol.EncodeGUISemanticItemActivate(byte(presentationCompletion), 1, 7, []byte("completion-2")),
+		protocol.EncodeKeyPress(13, 0, 2),
+	}
+	if got := drainOutboundPackets(out); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("outbound packets\n got %x\nwant %x", got, want)
 	}
 }

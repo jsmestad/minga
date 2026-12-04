@@ -171,11 +171,11 @@ type Model struct {
 	// motion starts animations and schedules their frames; it holds the reduced-motion choice.
 	motion motionClock
 	// foldMotion is the running fold reveal, if any: a discardable presentation over the committed store.
-	foldMotion                foldMotion
-	completionPendingInputSeq uint32
-	completionAwaitingPaste   bool
-	pickerPendingInputSeq     uint32
-	pickerAwaitingPaste       bool // Paste has no sequence; fence the next accepted key instead.
+	foldMotion                 foldMotion
+	completionPendingInputSeq  uint32
+	completionAwaitingSequence bool
+	pickerPendingInputSeq      uint32
+	pickerAwaitingPaste        bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
 	lastPickerFit protocol.PickerFit
 	// transcript is the resident agent-chat transcript store (#2654). It folds
@@ -473,7 +473,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		if packet, handled := m.localPreviewActivationPacket(msg, component); handled {
-			m.send(packet)
+			m.sendSemanticInput(packet)
 			break
 		}
 		if chat, ok := m.agentChat(); ok && component == "agent" {
@@ -513,11 +513,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		chat, _ := m.agentChat()
 		packet, encoded := keyPacket(msg, seq, chat.DraftAttachmentOffer)
 		sent := encoded && m.send(packet)
+		if sent && (component == "completion" || m.completionInputPending()) {
+			m.previewCompletionKey(msg, packet, seq, component == "completion")
+		}
 		switch component {
-		case "completion":
-			if sent {
-				m.previewCompletionKey(msg, packet, seq)
-			}
 		case "picker":
 			if sent {
 				m.previewPickerNavigation(packet, seq)
@@ -529,10 +528,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		if m.send(pastePacket(msg)) {
-			switch component, _ := m.focusedComponent(); component {
-			case "completion":
+			component, _ := m.focusedComponent()
+			if component == "completion" || m.completionInputPending() {
 				m.fenceCompletionPaste()
-			case "picker":
+			}
+			if component == "picker" {
 				m.pickerAwaitingPaste = true
 				m.localPresentation.discardIdentity(presentationPicker)
 			}
@@ -607,7 +607,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if hit.maskedGit {
 				if packet, _ := m.overlayMousePacket(msg); packet != nil {
-					m.send(packet)
+					m.sendSemanticInput(packet)
 				}
 				break // Covered Git cells do not fall through to the editor.
 			}
@@ -657,7 +657,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				if packet, ok := m.semanticMousePacket(msg); ok {
 					if packet != nil {
-						m.send(packet)
+						m.sendSemanticInput(packet)
 					}
 				} else if updated, packet, handled := m.handleEditorTextMouse(msg); handled {
 					m = updated
@@ -1343,6 +1343,7 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	}
 	if inputSeqCovers(command.InputSeq, m.completionPendingInputSeq) {
 		m.completionPendingInputSeq = 0
+		m.localPresentation.discardIdentity(presentationCompletion)
 	}
 	if inputSeqCovers(command.InputSeq, m.pickerPendingInputSeq) {
 		m.pickerPendingInputSeq = 0
