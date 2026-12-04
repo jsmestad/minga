@@ -207,16 +207,15 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       )
 
     authorship_entries =
-      if include_forward? and is_nil(resident_result),
-        do:
-          presentation_visual_entries(
-            all_visual_entries,
-            local_visible_start,
-            visible_row_count,
-            payload_overscan_before,
-            false
-          ),
-        else: resident_entries
+      authorship_presentation_entries(
+        include_forward?,
+        resident_result,
+        resident_entries,
+        all_visual_entries,
+        local_visible_start,
+        visible_row_count,
+        payload_overscan_before
+      )
 
     {new_retained, rasterized, content_digest, resident_build_state, resident_rows_spliced} =
       resolve_retained_and_digest(resident_result, resident_entries, retain_ctx)
@@ -651,6 +650,44 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          _include_forward?
        ),
        do: result.payloads
+
+  @spec authorship_presentation_entries(
+          boolean(),
+          map() | nil,
+          [visual_row_entry()],
+          [visual_row_entry()],
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: [visual_row_entry()]
+  defp authorship_presentation_entries(
+         true,
+         nil,
+         _resident_entries,
+         all_entries,
+         visible_start,
+         visible_count,
+         overscan_before
+       ),
+       do:
+         presentation_visual_entries(
+           all_entries,
+           visible_start,
+           visible_count,
+           overscan_before,
+           false
+         )
+
+  defp authorship_presentation_entries(
+         _include_forward?,
+         _resident_result,
+         resident_entries,
+         _all_entries,
+         _visible_start,
+         _visible_count,
+         _overscan_before
+       ),
+       do: resident_entries
 
   defp wrapped_coordinates?(%WindowScroll{wrap_on: true, visible_line_map: nil}), do: true
 
