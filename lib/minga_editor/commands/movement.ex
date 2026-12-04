@@ -699,17 +699,13 @@ defmodule MingaEditor.Commands.Movement do
           {:ok, display_map, _viewport, _bottom?, _matches} ->
             entry = Enum.at(display_map.entries, target_row) || List.last(display_map.entries)
 
-            mapping_decorations =
-              if elem(cursor, 0) == elem(snapshot.cursor, 0),
-                do: Decorations.without_conceals(decorations),
-                else: decorations
-
             target =
               mixed_entry_position(
                 display_map,
                 entry,
-                mapping_decorations,
-                Buffer.get_option(buf, :tab_width)
+                decorations,
+                Buffer.get_option(buf, :tab_width),
+                elem(cursor, 0)
               )
 
             if target, do: {snapshot.version, target}
@@ -729,13 +725,24 @@ defmodule MingaEditor.Commands.Movement do
           DisplayMap.t(),
           DisplayMap.entry() | nil,
           Minga.Core.Decorations.t(),
-          pos_integer()
+          pos_integer(),
+          non_neg_integer()
         ) :: Buffer.position() | nil
-  defp mixed_entry_position(_display_map, nil, _decorations, _tab_width), do: nil
+  defp mixed_entry_position(_display_map, nil, _decorations, _tab_width, _cursor_line), do: nil
 
-  defp mixed_entry_position(display_map, {line, {:wrapped, segment}}, decorations, tab_width) do
+  defp mixed_entry_position(
+         display_map,
+         {line, {:wrapped, segment}},
+         decorations,
+         tab_width,
+         cursor_line
+       ) do
     {source, _offset, composed, _rows, _count} = DisplayMap.source(display_map, line)
     [row] = DisplayMap.segments(DisplayMap.source(display_map, line), segment, 1)
+
+    decorations =
+      if line == cursor_line, do: Decorations.without_conceals(decorations), else: decorations
+
     source_map = SourceOffsetMap.new(source, composed, decorations, line, tab_width: tab_width)
 
     composed_utf16 =
@@ -744,7 +751,8 @@ defmodule MingaEditor.Commands.Movement do
     {line, SourceOffsetMap.composed_utf16_to_source_byte(source_map, composed_utf16, :start)}
   end
 
-  defp mixed_entry_position(_display_map, {line, _type}, _decorations, _tab_width), do: {line, 0}
+  defp mixed_entry_position(_display_map, {line, _type}, _decorations, _tab_width, _cursor_line),
+    do: {line, 0}
 
   @spec wrapped_motion_row(
           :top | :middle | :bottom,
