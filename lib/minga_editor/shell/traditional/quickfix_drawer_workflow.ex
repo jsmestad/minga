@@ -77,7 +77,10 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow do
   @spec step(EditorState.t(), :next | :previous) :: EditorState.t()
   def step(%EditorState{} = state, direction) do
     case QuickfixWorkflow.step_result(state, direction) do
-      {:ok, visited} -> update(visited, &TraditionalState.blur_drawer/1)
+      {:ok, visited} ->
+        update(visited, fn shell ->
+          shell |> TraditionalState.clear_quickfix_selection() |> TraditionalState.blur_drawer()
+        end)
       {:error, unvisited} -> unvisited
     end
   end

@@ -100,6 +100,34 @@ defmodule MingaEditor.Shell.Traditional.QuickfixDrawerWorkflowTest do
     assert QuickfixDrawerWorkflow.focused?(closed)
     assert closed.interaction.quickfix == ctx.list
     assert closed.workspace.buffers.active == ctx.shown.workspace.buffers.active
+  test "a list round trip clears a stale manual highlight before refocusing", ctx do
+    {:handled, entered} = DrawerInput.handle_key(ctx.shown, 13, 0)
+    assert Buffer.file_path(entered.workspace.buffers.active) == ctx.first
+
+    refocused = MingaEditor.Commands.Movement.execute(entered, :window_down)
+    {:handled, moved_once} = DrawerInput.handle_key(refocused, ?j, 0)
+    {:handled, manually_selected} = DrawerInput.handle_key(moved_once, ?j, 0)
+
+    {:handled, waiting} = DrawerInput.handle_key(manually_selected, ?], 0)
+    {:handled, stepped} = DrawerInput.handle_key(waiting, ?q, 0)
+    assert Buffer.file_path(stepped.workspace.buffers.active) == ctx.second
+
+    drawer = FrameIntent.from_editor_state(stepped).quickfix_drawer
+    assert drawer.current == 2
+    assert drawer.selected == 2
+
+    refocused = MingaEditor.Commands.Movement.execute(stepped, :window_down)
+    {:handled, waiting} = DrawerInput.handle_key(refocused, ?[, 0)
+    {:handled, returned} = DrawerInput.handle_key(waiting, ?q, 0)
+    assert Buffer.file_path(returned.workspace.buffers.active) == ctx.first
+
+    drawer = FrameIntent.from_editor_state(returned).quickfix_drawer
+    assert drawer.current == 1
+    assert drawer.selected == 1
+
+    refocused = MingaEditor.Commands.Movement.execute(returned, :window_down)
+    {:handled, reopened} = DrawerInput.handle_key(refocused, 13, 0)
+    assert Buffer.file_path(reopened.workspace.buffers.active) == ctx.first
   end
 
   test "q closes the drawer and the list stays for ]q", ctx do

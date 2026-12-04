@@ -449,6 +449,13 @@ defmodule MingaEditor.Shell.Traditional.State do
       drawer -> %{state | quickfix_drawer: QuickfixDrawer.move(drawer, list, direction)}
     end
   end
+  @doc "Drops a manual quickfix highlight after the shared list moves."
+  @spec clear_quickfix_selection(t()) :: t()
+  def clear_quickfix_selection(%__MODULE__{quickfix_drawer: nil} = state), do: state
+
+  def clear_quickfix_selection(%__MODULE__{} = state),
+    do: %{state | quickfix_drawer: QuickfixDrawer.clear_choice(state.quickfix_drawer)}
+
 
   @doc "Opens the tasks drawer with keyboard focus."
   @spec open_tasks_drawer(t()) :: t()
