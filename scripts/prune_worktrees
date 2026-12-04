@@ -11,7 +11,9 @@ Clean worktrees are removed only when every pull request for their branch is mer
 
 Dirty worktrees qualify only when a merged PR head matches the worktree, no dirty file or containing directory of an untracked file changed later than one hour after the merge, and the latest of those changes is at least N days old (3 days by default). Staged changes and changes that cannot be dated reliably are kept.
 
-Dirty-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from checkout/ there; gitdir/ holds the worktree-local Git metadata, and Git objects remain in the shared repository. The recovered checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
+Dirty-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. The checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
+
+The shared ref refs/minga-prune-recovery/<recovery-directory-name> keeps index objects from being pruned; it does not protect history reachable only from the saved reflogs. Keep the saved index.lock and the ref until the checkout and metadata are back in their original locations or you have extracted what you need. After restoring, remove index.lock from the restored metadata and run git worktree unlock. After restoring or extracting, delete the ref with git update-ref -d <ref> from the shared repository.
 
 The primary checkout, current worktree, locked and detached worktrees are always kept. Missing or unauthenticated gh prevents removal. Local branches are kept.
 
@@ -217,28 +219,78 @@ quarantine_dirty_worktree() {
   fi
   recovery=$(mktemp -d "$common_dir/minga-prune-recovery.XXXXXX") || return 1
   if ! python3 - "$path" "$git_dir" "$recovery" <<'PY'
+from contextlib import ExitStack
 import os
+import stat
+import subprocess
 import sys
 
 checkout, git_dir, recovery = sys.argv[1:]
 lock = os.path.join(git_dir, "locked")
+index = os.path.join(git_dir, "index")
+index_lock = index + ".lock"
+recovery_checkout = os.path.join(recovery, "checkout")
+ref = "refs/minga-prune-recovery/" + os.path.basename(recovery)
+
+def git(*args, input=None):
+    return subprocess.run(
+        ("git", "--no-replace-objects", *args),
+        input=input, stdout=subprocess.PIPE, check=True,
+    ).stdout
+
 try:
     device = os.stat(recovery).st_dev
     if os.lstat(checkout).st_dev != device or os.stat(git_dir).st_dev != device:
         sys.exit("checkout and Git metadata must be on the same filesystem for recovery")
-    # Acquire Git's worktree lock without replacing an existing lock. This
-    # keeps Git from pruning the metadata if interrupted between the renames.
-    marker = open(lock, "x")
-    try:
+    if "GIT_INDEX_FILE" in os.environ:
+        sys.exit("cannot quarantine a worktree with GIT_INDEX_FILE set")
+
+    with ExitStack() as undo:
+        # The worktree lock prevents pruning between renames; the index lock
+        # separately excludes Git writers, including ones past the status check.
+        marker = open(lock, "x")
+        undo.callback(os.unlink, lock)
         with marker:
             marker.write(f"Dirty worktree recovery at {recovery}\n")
-        # No copying or recursive deletion, even if the rename fails.
-        os.rename(checkout, os.path.join(recovery, "checkout"))
-    except OSError:
-        os.unlink(lock)
-        raise
+        index_marker = open(index_lock, "x")
+        undo.callback(os.unlink, index_lock)
+        index_marker.close()
+        if not stat.S_ISREG(os.lstat(index).st_mode):
+            raise ValueError("worktree index is not a regular file")
+
+        # Use Git's index reachability walk for cached trees and conflict
+        # stages, and include the index's sparse trees and all resolve-undo
+        # entries explicitly. A normal write-tree omits some of these objects.
+        worktree = ("-C", checkout)
+        objects = set(git(*worktree, "rev-list", "--objects", "--no-object-names",
+                          "--single-worktree", "--indexed-objects").splitlines())
+        for entry in git(*worktree, "ls-files", "--stage", "--resolve-undo", "--sparse", "-z").split(b"\0"):
+            if entry:
+                mode, oid, _ = entry.split(b"\t", 1)[0].split()
+                if mode != b"160000":  # Gitlink commits live in the submodule.
+                    objects.add(oid)
+        modes = {b"blob": b"100644", b"tree": b"040000"}
+        entries = bytearray()
+        for line in git(*worktree, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                        input=b"\n".join(objects)).splitlines():
+            oid, kind = line.split()
+            if kind not in modes:
+                raise ValueError(f"cannot pin index object {line.decode('ascii')}")
+            entries.extend(modes[kind] + b" " + kind + b" " + oid + b"\t" + oid + b"\n")
+        tree = git(*worktree, "mktree", input=entries).strip().decode("ascii")
+        update_ref = ("--git-dir", os.path.dirname(recovery), "update-ref", "--no-deref")
+        git(*update_ref, ref, tree, "")
+        undo.callback(git, *update_ref, "-d", ref, tree)
+
+        # Nothing is copied or deleted. Once the checkout moves, keep the ref
+        # and locks even if moving the administrative directory fails.
+        try:
+            os.rename(checkout, recovery_checkout)
+        finally:
+            if os.path.lexists(recovery_checkout):
+                undo.pop_all()
     os.rename(git_dir, os.path.join(recovery, "gitdir"))
-except OSError as error:
+except (OSError, ValueError, subprocess.CalledProcessError) as error:
     sys.exit(str(error))
 PY
   then
