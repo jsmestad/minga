@@ -14,7 +14,6 @@ defmodule MingaEditor.StateTest do
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Remote
-  alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
@@ -333,7 +332,7 @@ defmodule MingaEditor.StateTest do
           buffers: %Buffers{active: other_buffer, list: [other_buffer], active_index: 0}
         })
 
-      tab_bar = TabBar.new(matching_tab, root)
+      tab_bar = TabBar.new(matching_tab)
 
       tab_bar = %{
         tab_bar
@@ -341,22 +340,6 @@ defmodule MingaEditor.StateTest do
           active_id: 1,
           next_id: 4
       }
-
-      {tab_bar, other_workspace} = TabBar.add_workspace(tab_bar, "Other workspace")
-
-      manual_workspace =
-        tab_bar
-        |> TabBar.get_workspace(0)
-        |> WorkspaceModel.add_file(old_active_ref)
-        |> WorkspaceModel.add_file(old_list_ref)
-
-      other_workspace = WorkspaceModel.add_file(other_workspace, other_ref)
-
-      tab_bar =
-        tab_bar
-        |> TabBar.move_tab_to_workspace(other_workspace_tab.id, other_workspace.id)
-        |> TabBar.accept_workspace(manual_workspace)
-        |> TabBar.accept_workspace(other_workspace)
 
       state = %EditorState{
         frontend: FrontendState.new(port_manager: self()),
@@ -374,13 +357,6 @@ defmodule MingaEditor.StateTest do
       assert TabBar.get(updated_tb, matching_tab.id).payload.file_ref == target_ref
       assert TabBar.get(updated_tb, list_only_tab.id).payload.file_ref == old_list_ref
       assert TabBar.get(updated_tb, other_workspace_tab.id).payload.file_ref == other_ref
-      assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), target_ref)
-      assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), old_list_ref)
-
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(updated_tb, other_workspace.id),
-               other_ref
-             )
     end
 
     test "rebinds an inactive saved buffer ref even when its context lacks an active buffer" do
@@ -428,7 +404,7 @@ defmodule MingaEditor.StateTest do
           buffers: %Buffers{active: nil, list: [target_buffer], active_index: 0}
         })
 
-      tab_bar = TabBar.new(active_tab, root)
+      tab_bar = TabBar.new(active_tab)
 
       tab_bar = %{
         tab_bar
@@ -436,13 +412,6 @@ defmodule MingaEditor.StateTest do
           active_id: active_tab.id,
           next_id: 3
       }
-
-      manual_workspace =
-        tab_bar
-        |> TabBar.get_workspace(0)
-        |> WorkspaceModel.add_file(active_ref)
-
-      tab_bar = TabBar.accept_workspace(tab_bar, manual_workspace)
 
       state = %EditorState{
         frontend: FrontendState.new(port_manager: self()),
@@ -459,8 +428,6 @@ defmodule MingaEditor.StateTest do
 
       assert TabBar.get(updated_tb, inactive_tab.id).payload.file_ref == new_ref
       assert TabBar.get(updated_tb, active_tab.id).payload.file_ref == active_ref
-      assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), new_ref)
-      refute WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), old_ref)
     end
   end
 

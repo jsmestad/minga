@@ -277,29 +277,6 @@ defmodule MingaEditor.Frontend.Protocol.GUIProtocolUnitTest do
     end
   end
 
-  describe "decode_gui_action for workspace actions" do
-    test "decodes workspace rename" do
-      name = "My Research"
-      payload = <<42::16, byte_size(name)::16, name::binary>>
-
-      assert {:ok, {:workspace_rename, 42, "My Research"}} ==
-               ProtocolGUI.decode_gui_action(0x1F, payload)
-    end
-
-    test "decodes workspace set icon" do
-      icon = "brain"
-      payload = <<7::16, byte_size(icon)::8, icon::binary>>
-
-      assert {:ok, {:workspace_set_icon, 7, "brain"}} ==
-               ProtocolGUI.decode_gui_action(0x20, payload)
-    end
-
-    test "decodes workspace close" do
-      payload = <<3::16>>
-      assert {:ok, {:workspace_close, 3}} == ProtocolGUI.decode_gui_action(0x21, payload)
-    end
-  end
-
   # ── Clipboard write (forward-compatible 0x90+ format) ──────────────────
 
   describe "encode_clipboard_write/2" do

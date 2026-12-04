@@ -141,7 +141,7 @@ public enum SpineState: String, CaseIterable, Sendable {
         }
     }
 
-    /// The state an Agent status byte (gui_status_bar and gui_workspaces) speaks as, or nil when it shows none.
+    /// The state an Agent status byte (gui_status_bar or gui_agent_chat) speaks as, or nil when it shows none.
     public init?(agentStatus wire: UInt8) {
         switch wire {
         case 1: self = .working // thinking

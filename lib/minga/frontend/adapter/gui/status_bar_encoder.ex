@@ -18,7 +18,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
   alias Minga.RenderModel.UI.StatusBar.Review
   alias Minga.RenderModel.UI.StatusBar.Segment
   alias Minga.RenderModel.UI.StatusBar.Selection
-  alias Minga.RenderModel.UI.StatusBar.Workspace
 
   @op_gui_status_bar Opcodes.gui_status_bar()
   @command :gui_status_bar
@@ -34,7 +33,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
   @section_indent 0x0A
   @section_modeline_segments 0x0B
   @section_selection 0x0C
-  @section_workspace 0x0D
   @section_pending_keys 0x0E
   @section_operation 0x0F
   @section_review 0x10
@@ -64,7 +62,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
   defp encode_sections(%StatusBar{
          content_kind: content_kind,
          data: %Data{} = data,
-         workspace: workspace,
          operation: operation,
          review: review
        }) do
@@ -149,7 +146,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
           |> Writer.finish()
         )
       ],
-      workspace_sections(workspace),
       operation_sections(operation),
       review_sections(review),
       [agent_section(content_kind, data.agent)]
@@ -218,28 +214,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
   @spec review_freshness(:current | :stale) :: 0 | 1
   defp review_freshness(:current), do: 0
   defp review_freshness(:stale), do: 1
-
-  @spec workspace_sections(Workspace.t() | nil) :: [binary()]
-  defp workspace_sections(%Workspace{} = workspace),
-    do: [section(@section_workspace, encode_status_workspace(workspace))]
-
-  defp workspace_sections(nil), do: []
-
-  @spec encode_status_workspace(Workspace.t()) :: binary()
-  defp encode_status_workspace(%Workspace{} = workspace) do
-    Writer.new(@command)
-    |> Writer.uint16(:workspace_id, workspace.id)
-    |> Writer.uint8(:workspace_kind, encode_workspace_kind(workspace.kind))
-    |> Writer.uint8(:workspace_status, Tokens.agent_status_wire(workspace.status))
-    |> Writer.uint16(:workspace_flags, encode_workspace_entry_flags(workspace))
-    |> Writer.uint16(:workspace_draft_count, workspace.draft_count)
-    |> Writer.uint16(:workspace_conflict_count, workspace.conflict_count)
-    |> Writer.uint16(:workspace_running_background_count, workspace.running_background_count)
-    |> Writer.uint16(:workspace_attention_count, workspace.attention_count)
-    |> Writer.string8(:workspace_label, workspace.label)
-    |> Writer.string8(:workspace_icon, workspace.icon)
-    |> Writer.finish()
-  end
 
   @spec agent_section(StatusBar.content_kind(), Agent.t()) :: binary()
   defp agent_section(:agent, %Agent{} = agent) do
@@ -466,19 +440,4 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
     safe_mode = if data.safe_mode?, do: 1, else: 0
     bor(has_lsp, bor(bsl(has_git, 1), bor(bsl(is_dirty, 2), bsl(safe_mode, 3))))
   end
-
-  @spec encode_workspace_kind(Workspace.kind()) :: non_neg_integer()
-  defp encode_workspace_kind(:manual), do: 0
-  defp encode_workspace_kind(:agent), do: 1
-
-  @spec encode_workspace_entry_flags(Workspace.t()) :: non_neg_integer()
-  defp encode_workspace_entry_flags(%Workspace{} = workspace) do
-    0
-    |> maybe_workspace_flag(workspace.attention?, 0x01)
-    |> maybe_workspace_flag(workspace.closeable?, 0x02)
-  end
-
-  @spec maybe_workspace_flag(non_neg_integer(), boolean(), non_neg_integer()) :: non_neg_integer()
-  defp maybe_workspace_flag(flags, true, bit), do: flags ||| bit
-  defp maybe_workspace_flag(flags, false, _bit), do: flags
 end

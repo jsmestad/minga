@@ -28,7 +28,7 @@ REPLAY_CASES = {
 POLICY_FUNCTIONS = {
     "pickerBeforeKeyWindow", "promptAfterNativeModal", "inlineHierarchyRebuild",
     "keyframeRestoresOwner", "nativeFieldDefersOwner", "dismantlingFieldAppliesPendingOwner",
-    "markedTextDefersOwner", "localLeasesDeferLatestOwner", "iconSearchMirrorFocusesNativeField",
+    "markedTextDefersOwner",
     "lifecycleAppliesOnlyDecodedOwner", "inlineStemSelectionPrecedesTyping",
     "productionInlineRebuildDoesNotCommit", "productionFieldsRegisterAfterLateInjection",
     "actMenuReclaimsAndReturnsQueryFocus", "hoverSelectionHandsOffToFind",

@@ -11,11 +11,9 @@ import ViewInspector
 @Suite("Title bar")
 @MainActor
 struct TitleBarTests {
-    @Test("the title bar shows only the wordmark and the focused file, with workspaces and a sidebar open")
+    @Test("the title bar shows only the wordmark and focused file with the sidebar open")
     func titleBarShowsOnlyWordmarkAndFile() throws {
         let gui = GUIState()
-        PreviewFixtures.populateAgentWorkspace(gui)
-        #expect(gui.workspaceState.shouldShowHeader)
         PreviewFixtures.populateFileTree(gui.fileTreeState)
         gui.fileTreeState.visible = true
         gui.sidebarHostState.update(activeId: "file_tree", sidebars: [
@@ -32,7 +30,6 @@ struct TitleBarTests {
         let strings = Set(titleBar.findAll(ViewType.Text.self).compactMap { try? $0.string() })
 
         #expect(strings == ["minga", "retry.ex", "lib/minga_agent"])
-        #expect((try? root.inspect().find(WorkspaceHeaderView.self)) == nil)
         // The file tree keeps its own header, now at the top of the sidebar column instead of in the title bar.
         _ = try root.inspect().find(FileTreeHeaderView.self)
         #expect((try? titleBar.find(FileTreeHeaderView.self)) == nil)

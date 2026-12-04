@@ -64,18 +64,6 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(chatHeight == restingHeight)
     }
 
-    @Test("A wide workspace header keeps its ideal width up to 280 points")
-    func workspaceHeaderKeepsIdealWidthWhenRoomy() {
-        let gui = agentWorkspaceGUI()
-        let header = WorkspaceHeaderView(workspaceState: gui.workspaceState, sendAction: nil)
-        let rigid = header.frame(maxWidth: 280).fixedSize(horizontal: true, vertical: false)
-        let compressible = header.compressibleIdealWidth(maximum: 280)
-
-        #expect(width(compressible, offered: 900) == width(rigid, offered: 900))
-        #expect(width(compressible, offered: 200) <= 200)
-        #expect(minimumWidth(compressible) < minimumWidth(rigid))
-    }
-
     @Test("With the sidebar open, the shell and its toolbar fit a 420 point window")
     func shellWithSidebarFitsNarrowWindow() {
         let gui = agentWorkspaceGUI()

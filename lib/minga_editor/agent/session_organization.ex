@@ -6,16 +6,15 @@ defmodule MingaEditor.Agent.SessionOrganization do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State
-  alias MingaEditor.State.TabBar
 
-  @type origin :: %{owner: non_neg_integer(), target: ConnectionTarget.t()}
+  @type origin :: %{target: ConnectionTarget.t()}
   @type change :: {:rename, String.t()} | {:archive, boolean()}
   @type result :: :ok | {:ok, String.t()} | {:error, term()}
 
-  @doc "Captures the exact local conversation behind the visible Agent workspace."
+  @doc "Captures the exact displayed local conversation."
   @spec origin(State.t()) :: origin() | nil
   def origin(%State{
-        shell_runtime: %{state: %{tab_bar: %TabBar{} = tabs}} = runtime,
+        shell_runtime: runtime,
         workspace: %{
           agent_ui: %{
             connection: %{
@@ -27,7 +26,7 @@ defmodule MingaEditor.Agent.SessionOrganization do
       })
       when node(session) == node() do
     case Runtime.active_session(runtime) do
-      ^session -> %{owner: TabBar.active_workspace_id(tabs), target: target}
+      ^session -> %{target: target}
       _other -> nil
     end
   end

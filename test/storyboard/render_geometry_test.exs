@@ -8,8 +8,6 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   alias Minga.RenderModel.UI
   alias Minga.RenderModel.UI.Minibuffer
   alias Minga.RenderModel.UI.Minibuffer.Candidate
-  alias Minga.RenderModel.UI.Workspaces
-  alias Minga.RenderModel.UI.Workspaces.Workspace
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Inventory
   alias Minga.Test.Storyboard.Model
@@ -34,10 +32,10 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {mac, [], {181, 45}},
       {mac, [:file_tree], {150, 45}},
       {mac, [:git_status], {150, 45}},
-      # The native home's grid can differ from an editor window's. The terminal keeps its one-row header.
+      # The native Home grid can differ from the ordinary editor’s grid.
       {mac, [:empty_state], {183, 45}},
-      {tui, [:empty_state], {tui.cols, tui.rows - 1}},
-      {target(:tui, "80x24"), [:empty_state], {80, 23}},
+      {tui, [:empty_state], {tui.cols, tui.rows}},
+      {target(:tui, "80x24"), [:empty_state], {80, 24}},
       {mac, [:tasks_drawer], {181, 32}},
       {mac, [:output_drawer], {181, 36}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
@@ -71,8 +69,8 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   end
 
   for {id, size, {cols, rows}} <- [
-        {"files.tree.empty", "120x40", {90, 39}},
-        {"git.status.clean", "80x24", {59, 23}}
+        {"files.tree.empty", "120x40", {90, 40}},
+        {"git.status.clean", "80x24", {59, 24}}
       ] do
     @id id
     @size size
@@ -101,20 +99,6 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       after
         Session.stop(session)
       end
-    end
-  end
-
-  @tag :terminal_fit
-  test "the terminal header stays one row with one or several workspaces" do
-    target = target(:tui, "80x24")
-    spaces = for id <- 1..2, do: %Workspace{id: id, kind: :manual, label: "Space #{id}", icon: ""}
-
-    for spaces <- [spaces, Enum.take(spaces, 1), []] do
-      ui = %UI{workspaces: %Workspaces{visible?: true, workspaces: spaces}}
-
-      fitted = Render.fitted_target(target, %Model{ui: ui})
-      assert {fitted.grid_cols, fitted.grid_rows} == {80, 23}
-      assert {fitted.cols, fitted.rows} == {80, 24}
     end
   end
 

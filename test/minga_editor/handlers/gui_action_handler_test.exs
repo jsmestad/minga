@@ -45,15 +45,12 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace
-  alias MingaEditor.State.Workspace.Persistence, as: WorkspacePersistence
   alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
   alias MingaEditor.UI.Notification
   alias MingaEditor.UI.NotificationCenter
   alias MingaEditor.UI.Popup.Active, as: PopupActive
   alias Minga.Popup.Rule
   alias Minga.Project.FileTree, as: ProjectFileTree
-  alias MingaEditor.WorkspaceWorkflow
   alias MingaEditor.WindowTree
 
   setup do
@@ -391,39 +388,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
     assert low.shell_runtime.state.output.height_percent == 10
     assert high.shell_runtime.state.output.height_percent == 60
-  end
-
-  test "execute_command switches workspaces by exact workspace id", %{sidebar_registry: table} do
-    manual_tab = Tab.new_file(1, "main.ex")
-    task_file_tab = Tab.new_file(2, "task.ex") |> Tab.set_group(7)
-
-    tab_bar = %TabBar{
-      tabs: [manual_tab, task_file_tab],
-      active_id: 1,
-      next_id: 3,
-      workspaces: [Workspace.new_manual(nil), Workspace.new_agent(7, "Agent")]
-    }
-
-    state =
-      base_state(table)
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_tab_bar(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            tab_bar
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
-
-    switched = GuiActionHandler.dispatch(state, {:execute_command, "workspace_goto_id:7"})
-
-    assert switched.shell_runtime.state.tab_bar.active_id == 2
-    assert TabBar.active_workspace_id(switched.shell_runtime.state.tab_bar) == 7
   end
 
   # The sidebar picker (`SPC o s`, and the mode pill's Open > Sidebars) activates
@@ -1001,80 +965,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
       assert UIState.set_pinned(unpinned, true).panel.scroll.offset == 3
     end
-  end
-
-  @tag :tmp_dir
-  test "GUI workspace close, rename, and icon actions persist their durable transitions", %{
-    sidebar_registry: table,
-    tmp_dir: root
-  } do
-    state = base_state(table)
-    initial_tab_bar = state.shell_runtime.state.tab_bar || TabBar.new(Tab.new_file(1, "file.ex"))
-    {tab_bar, workspace} = TabBar.add_workspace(initial_tab_bar, "Agent")
-    workspace = Workspace.with_project_root(workspace, root)
-    tab_bar = TabBar.accept_workspace(tab_bar, workspace)
-    state = WorkspaceWorkflow.install_tab_bar(state, tab_bar)
-    path = WorkspacePersistence.path_for(root, workspace.id)
-    assert :ok = WorkspacePersistence.write(workspace, root)
-    assert File.exists?(path)
-
-    renamed = GuiActionHandler.dispatch(state, {:workspace_rename, workspace.id, "Renamed"})
-    assert {:ok, persisted} = WorkspacePersistence.read(path, root)
-    assert persisted.label == "Renamed"
-
-    assert TabBar.get_workspace(renamed.shell_runtime.state.tab_bar, workspace.id).label ==
-             "Renamed"
-
-    reiconed = GuiActionHandler.dispatch(renamed, {:workspace_set_icon, workspace.id, "sparkles"})
-    assert {:ok, persisted} = WorkspacePersistence.read(path, root)
-    assert persisted.icon == "sparkles"
-
-    assert TabBar.get_workspace(reiconed.shell_runtime.state.tab_bar, workspace.id).icon ==
-             "sparkles"
-
-    closed = GuiActionHandler.dispatch(reiconed, {:workspace_close, workspace.id})
-    refute File.exists?(path)
-    refute TabBar.get_workspace(closed.shell_runtime.state.tab_bar, workspace.id)
-  end
-
-  @tag :tmp_dir
-  test "GUI persistence errors are logged without rolling back visible state", %{
-    sidebar_registry: table,
-    tmp_dir: root
-  } do
-    invalid_root = Path.join(root, "missing")
-    state = base_state(table)
-    initial_tab_bar = state.shell_runtime.state.tab_bar || TabBar.new(Tab.new_file(1, "file.ex"))
-    {tab_bar, workspace} = TabBar.add_workspace(initial_tab_bar, "Agent")
-    workspace = Workspace.with_project_root(workspace, invalid_root)
-    tab_bar = TabBar.accept_workspace(tab_bar, workspace)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_tab_bar(
-        Runtime.state(state.shell_runtime),
-        tab_bar
-      )
-
-    state = %{
-      state
-      | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-
-    parent = self()
-
-    log =
-      capture_log(fn ->
-        result = GuiActionHandler.dispatch(state, {:workspace_rename, workspace.id, "Visible"})
-        send(parent, {:gui_persistence_result, result})
-      end)
-
-    assert_receive {:gui_persistence_result, result}
-
-    assert TabBar.get_workspace(result.shell_runtime.state.tab_bar, workspace.id).label ==
-             "Visible"
-
-    assert log =~ "Workspace persistence write failed"
-    assert log =~ "invalid_project_root"
   end
 
   @tag :tmp_dir

@@ -17,7 +17,6 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
   alias MingaEditor.Session.State, as: SessionState
 
   describe "file refs" do
@@ -29,7 +28,7 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
       buf = start_supervised!({BufferProcess, file_path: path})
 
       workspace = workspace_for(buf, root)
-      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"), root)}
+      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"))}
       assert {:ok, expected_ref} = FileRef.from_path(root, path)
       metadata = BufferMetadata.new(buf, :open, "user.ex", path, expected_ref)
 
@@ -37,7 +36,6 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
 
       active_tab = TabBar.active(new_shell.tab_bar)
       assert active_tab.payload.file_ref == expected_ref
-      assert Workspace.has_file?(TabBar.get_workspace(new_shell.tab_bar, 0), expected_ref)
     end
 
     test "falls back to a buffer ref for unsaved scratch buffers" do
@@ -46,15 +44,13 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
       expected_ref = FileRef.from_buffer(buf, "*scratch*")
       metadata = BufferMetadata.new(buf, :open, "*scratch*", nil, expected_ref)
       workspace = workspace_for(buf, root)
-      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"), root)}
+      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"))}
 
       {new_shell, _workspace} = Traditional.on_buffer_added(shell_state, workspace, metadata)
 
       active_tab = TabBar.active(new_shell.tab_bar)
-      workspace = TabBar.get_workspace(new_shell.tab_bar, 0)
 
       assert active_tab.payload.file_ref == expected_ref
-      assert Workspace.has_file?(workspace, expected_ref)
     end
 
     test "falls back to a buffer ref for paths outside the project root" do
@@ -67,15 +63,13 @@ defmodule MingaEditor.Shell.Traditional.OnBufferAddedTest do
       expected_ref = FileRef.from_buffer(buf, label)
       metadata = BufferMetadata.new(buf, :open, label, path, expected_ref)
       workspace = workspace_for(buf, root)
-      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"), root)}
+      shell_state = %ShellState{tab_bar: TabBar.new(Tab.new_file(1, "initial.ex"))}
 
       {new_shell, _workspace} = Traditional.on_buffer_added(shell_state, workspace, metadata)
 
       active_tab = TabBar.active(new_shell.tab_bar)
-      workspace = TabBar.get_workspace(new_shell.tab_bar, 0)
 
       assert active_tab.payload.file_ref == expected_ref
-      assert Workspace.has_file?(workspace, expected_ref)
     end
   end
 

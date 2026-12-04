@@ -21,12 +21,11 @@ defmodule MingaEditor.TargetTest do
   alias MingaEditor.Target
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.WorkspaceWorkflow
 
   test "every identity kind resolves its named resident reference, not the active selection" do
     state = TestHelpers.base_state()
     tab = Tab.new_file(17, "named.ex")
-    tabs = WorkspaceWorkflow.install_tab_bar(state, TabBar.new(tab))
+    tabs = put_in(state.shell_runtime.state.tab_bar, TabBar.new(tab))
     window = state.workspace.windows.map[1]
     item = CompletionItem.from_fields(:test, %{label: "named"})
     completion = Completion.new([item], {0, 0})

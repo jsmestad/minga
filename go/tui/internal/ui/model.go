@@ -887,8 +887,7 @@ func (m Model) View() tea.View {
 		// leaving a blank screen (ticket #2237).
 		content = m.protocolErrorView()
 	} else {
-		parts := m.headerLines()[:m.layout.header.Height]
-		chrome := len(parts)
+		parts := make([]string, 0, m.height)
 		body, bodyFitted := m.viewportFittedBody()
 		if m.layout.body.Height > 0 {
 			if bodyFitted {
@@ -906,7 +905,7 @@ func (m Model) View() tea.View {
 		footer := m.footerLines()[:m.layout.footer.Height]
 		parts = append(parts, footer...)
 		// Lines that all fill the terminal width join as JoinVertical would join them, and fill every cell of the frame.
-		if bodyFitted && len(parts) == m.height && fillsWidth(parts[:chrome], m.width) && fillsWidth(footer, m.width) {
+		if bodyFitted && len(parts) == m.height && fillsWidth(footer, m.width) {
 			content = m.zones.Scan(strings.Join(parts, "\n"))
 			coversFrame = true
 		} else {

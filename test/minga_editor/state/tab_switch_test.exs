@@ -12,7 +12,6 @@ defmodule MingaEditor.State.TabSwitchTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
-  alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.Handlers.LspEventHandler
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
@@ -507,44 +506,6 @@ defmodule MingaEditor.State.TabSwitchTest do
 
       assert rename.status == :stale
       assert rename.message == "Rename response ignored after tab switch"
-    end
-
-    test "closing the active tab retires its references and rename requests" do
-      {state, _buf1, _buf2} = state_with_two_file_tabs()
-      current_id = state.shell_runtime.state.tab_bar.active_id
-
-      # The project's editor quits on `:q!`; an editor inside a conversation's workspace closes its tab.
-      {tb, agent_workspace} = TabBar.add_workspace(state.shell_runtime.state.tab_bar, "Agent")
-      tb = TabBar.move_tab_to_workspace(tb, current_id, agent_workspace.id)
-
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_tab_bar(
-          MingaEditor.Shell.Runtime.state(state.shell_runtime),
-          tb
-        )
-
-      state = %{
-        state
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-      }
-
-      {state, references, rename} = track_tab_operations(state, current_id)
-
-      closed = BufferManagement.execute(state, :force_quit)
-
-      assert TabBar.get(closed.shell_runtime.state.tab_bar, current_id) == nil
-      assert LSPState.take_operation_requests_for_tab(closed.lsp, current_id) == {[], closed.lsp}
-
-      assert {:ok, closed_references} =
-               OperationFeedback.fetch(closed.feedback.operation_feedback, references.id)
-
-      assert closed_references.status == :stale
-
-      assert {:ok, closed_rename} =
-               OperationFeedback.fetch(closed.feedback.operation_feedback, rename.id)
-
-      assert closed_rename.status == :stale
     end
 
     test "entering empty state retires operations for every removed file tab" do

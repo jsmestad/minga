@@ -25,7 +25,6 @@ defmodule Mix.Tasks.Swift.Harness do
     "macos/Sources/Protocol/AgentStatusTypes.swift",
     "macos/Sources/Protocol/EditorSemanticTypes.swift",
     "macos/Sources/Protocol/MessageSemanticTypes.swift",
-    "macos/Sources/Protocol/WorkspaceSemanticTypes.swift",
     "macos/Sources/Protocol/ProtocolTypes.swift",
     "macos/Sources/Protocol/StatusBarUpdate.swift",
     "macos/Sources/Protocol/GUIColorSlots.swift",

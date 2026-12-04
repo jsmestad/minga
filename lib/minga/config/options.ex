@@ -270,8 +270,6 @@ defmodule Minga.Config.Options do
        :parser,
        :background_agent,
        :plan_limit,
-       :draft,
-       :conflict,
        :merge_conflict
      ], "Modeline segments shown on the left, in render order."},
     {:modeline_right_segments, :atom_list, [:filetype, :position],

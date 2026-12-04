@@ -149,7 +149,7 @@ func SpineStateFromWire(wire byte) (state SpineState, ok bool) {
 	}
 }
 
-// SpineStateForAgentStatus returns the state an Agent status byte (gui_status_bar and gui_workspaces) speaks as; ok is false when it shows none.
+// SpineStateForAgentStatus returns the state an Agent status byte (gui_status_bar or gui_agent_chat) speaks as; ok is false when it shows none.
 func SpineStateForAgentStatus(wire byte) (state SpineState, ok bool) {
 	switch wire {
 	case 1: // thinking

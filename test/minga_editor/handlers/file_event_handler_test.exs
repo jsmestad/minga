@@ -24,7 +24,6 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
   alias MingaEditor.UI.Highlight.SemanticLayer
-  alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.Session.State, as: SessionState
 
   import MingaEditor.RenderPipeline.TestHelpers
@@ -723,7 +722,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         |> Tab.set_file_ref(old_ref)
         |> Tab.set_context(SessionState.to_tab_context(workspace))
 
-      tab_bar = TabBar.new(tab, root)
+      tab_bar = TabBar.new(tab)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -756,16 +755,6 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       {new_state, effects} = FileEventHandler.handle(state, event)
 
       assert TabBar.active(new_state.shell_runtime.state.tab_bar).payload.file_ref == new_ref
-
-      assert WorkspaceModel.has_file?(
-               TabBar.get_workspace(new_state.shell_runtime.state.tab_bar, 0),
-               new_ref
-             )
-
-      refute WorkspaceModel.has_file?(
-               TabBar.get_workspace(new_state.shell_runtime.state.tab_bar, 0),
-               old_ref
-             )
 
       assert {:request_code_lens} in effects
       assert {:request_inlay_hints} in effects
@@ -812,11 +801,10 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         })
 
       tab_bar =
-        TabBar.new(tab, root)
+        TabBar.new(tab)
         |> Map.put(:tabs, [tab, inactive_tab])
         |> Map.put(:active_id, tab.id)
         |> Map.put(:next_id, 3)
-        |> TabBar.add_workspace_file(0, active_ref)
 
       state = %EditorState{
         frontend: %MingaEditor.State.Frontend{port_manager: self()},
@@ -855,8 +843,6 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       updated_tb = new_state.shell_runtime.state.tab_bar
 
       assert TabBar.get(updated_tb, inactive_tab.id).payload.file_ref == new_ref
-      assert WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), new_ref)
-      refute WorkspaceModel.has_file?(TabBar.get_workspace(updated_tb, 0), old_ref)
     end
 
     test "returns code_lens and inlay_hints effects" do

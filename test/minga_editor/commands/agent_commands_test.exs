@@ -186,7 +186,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
     tab_bar =
       file_tab
       |> TabBar.new()
-      |> TabBar.add_workspace_file(0, source_ref)
 
     install_tab_bar(state, tab_bar)
   end
@@ -1942,8 +1941,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       chat_lifecycle after Enter: #{inspect(retried.workspace.agent_ui.chat_lifecycle)}
       start remedy before Enter: #{inspect(UIState.start_remedy(before.workspace.agent_ui))}
       handler that claims Enter: #{inspect(MingaEditor.Input.Router.claiming_handler(before, 13, 0))}
-      active workspace before: #{active_workspace_summary(before)}
-      active workspace after: #{active_workspace_summary(retried)}
       Enter replaced the shell state: #{before.shell_runtime.state != retried.shell_runtime.state}
       starts in flight before: #{start_phases(before)}
       starts in flight after: #{start_phases(retried)}
@@ -1953,13 +1950,6 @@ defmodule MingaEditor.Commands.AgentCommandsTest do
       editing mode before: #{inspect(before.workspace.editing.mode)}, keymap scope: #{inspect(before.workspace.keymap_scope)}
       notice after: #{inspect(MingaEditor.Shell.Traditional.NoticeWorkflow.message(retried))}
       """
-    end
-
-    defp active_workspace_summary(state) do
-      case state.shell_runtime.state.tab_bar do
-        %TabBar{} = tabs -> inspect(TabBar.active_workspace(tabs), limit: 16)
-        other -> "no tab bar: #{inspect(other)}"
-      end
     end
 
     defp start_phases(state) do

@@ -221,22 +221,9 @@ public enum PreviewFixtures {
         state.applyTranscript(mode: 0, epoch: 1, baseCount: 0, messages: agentChatMessages())
     }
 
-    /// The Agent workspace shell from the live narrow-window check (#3926):
-    /// an active Agent workspace beside a manual one, no sidebar, and the
-    /// All Changes row. Callers populate the chat first.
+    /// The narrow Agent conversation fixture: no sidebar, and the All Changes row.
     public static func populateAgentWorkspace(_ gui: GUIState) {
         gui.sidebarHostState.update(activeId: "", sidebars: [])
-        let snapshot = WorkspacePresentationSnapshot(
-            version: 1, activeWorkspaceId: 9, mode: .agent, flags: [],
-            workspaces: [
-                Wire.WorkspaceEntry(id: 7, kind: 0, status: 0, flags: 0, colorR: 0x51, colorG: 0xAF, colorB: 0xEF, tabCount: 0, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "minga", icon: "folder"),
-                Wire.WorkspaceEntry(id: 9, kind: 1, status: 0, flags: 2, colorR: 0xC6, colorG: 0x78, colorB: 0xDD, tabCount: 1, draftCount: 0, conflictCount: 0, runningBackgroundCount: 0, label: "Reply 2: the module now keeps its highlight spans.", icon: "cpu")
-            ],
-            visibleTabs: [
-                Wire.WorkspaceTabEntry(id: 51, workspaceId: 9, kind: 1, flags: 1, pathHash: 51, tintColorRGB: 0, icon: "", label: "Agent", path: "")
-            ]
-        )
-        gui.workspaceState.install(snapshot)
         let files: [Wire.TimelineFile] = ["lib/minga/editor.ex", "macos/Sources/Views/NotificationCenterView.swift"].map { path in
             Wire.TimelineFile(path: path, entryCount: 1, linesAdded: 12, linesRemoved: 3, reviewStatus: 0)
         }

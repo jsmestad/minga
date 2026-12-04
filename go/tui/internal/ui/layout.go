@@ -23,10 +23,9 @@ func (r uiRect) Translate(x, y int) (int, int) {
 }
 
 // uiLayout describes one frame's regions in absolute screen coordinates.
-// The primary grid starts below the local header and beside local left chrome.
+// The primary grid starts at the first screen row, beside local left chrome.
 // Its rows still include the BEAM-authored footer and timeline reservations.
 type uiLayout struct {
-	header   uiRect
 	grid     uiRect
 	body     uiRect
 	footer   uiRect
@@ -40,11 +39,10 @@ func (m Model) computeLayout() uiLayout {
 	width := max(m.width, 1)
 	height := max(m.height, 1)
 
-	headerHeight := min(m.headerChrome().height(), height)
 	sidebars, hasSidebarMetadata := m.chrome[generated.OPGuiSidebars]
 	sidebar := selectedSidebar(sidebars.Sidebars)
 	leftPaneWidth := m.leftChromeWidth(sidebar, hasSidebarMetadata)
-	grid := uiRect{X: leftPaneWidth, Y: headerHeight, Width: width - leftPaneWidth, Height: height - headerHeight}
+	grid := uiRect{X: leftPaneWidth, Width: width - leftPaneWidth, Height: height}
 	footerHeight := min(m.footerRows(), grid.Height)
 	footerY := height - footerHeight
 	bodyBottom := footerY
@@ -78,22 +76,15 @@ func (m Model) computeLayout() uiLayout {
 			}
 		}
 	}
-	bodyHeight := max(bodyBottom-headerHeight, 0)
-
-	// Only the File Tree paints a column beside the header rows; other sidebars start below them.
-	headerLeft := 0
-	if sidebar == nil || sidebar.SemanticKind == "file_tree" {
-		headerLeft = grid.X
-	}
+	bodyHeight := max(bodyBottom, 0)
 
 	return uiLayout{
-		header:   uiRect{X: headerLeft, Width: width - headerLeft, Height: headerHeight},
 		grid:     grid,
-		body:     uiRect{X: grid.X, Y: grid.Y, Width: grid.Width, Height: bodyHeight},
+		body:     uiRect{X: grid.X, Width: grid.Width, Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},
 		timeline: timeline,
 		drawer:   drawer,
-		leftPane: uiRect{Y: headerHeight, Width: leftPaneWidth, Height: bodyHeight},
+		leftPane: uiRect{Width: leftPaneWidth, Height: bodyHeight},
 		sidebar:  sidebar,
 	}
 }

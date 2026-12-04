@@ -178,17 +178,6 @@ defmodule Minga.Keymap.Defaults do
     {~k(a S k), :agent_checklist, "Inspect checklist"},
     {~k(a S s), :agent_stop_session, "Stop session"},
 
-    # ── Workspace (SPC TAB) ──────────────────────────────────────────────────
-    {~k(TAB TAB), :workspace_toggle, "Toggle workspace"},
-    {~k(TAB N), :workspace_next, "Next workspace"},
-    {~k(TAB P), :workspace_prev, "Previous workspace"},
-    {~k(TAB A), :workspace_next_agent, "Next agent workspace"},
-    {~k(TAB m), :manual_workspace, "Manual workspace"},
-    {~k(TAB l), :workspace_list, "Workspace picker"},
-    {~k(TAB r), :workspace_rename, "Rename workspace"},
-    {~k(TAB i), :workspace_set_icon, "Set workspace icon"},
-    {~k(TAB D), :workspace_close, "Close workspace"},
-
     # ── Pinned files (SPC 1..4; ⌘1 to ⌘4 on macOS are menu aliases) ──────────
     {~k(1), :pinned_goto_1, "Pinned 1"},
     {~k(2), :pinned_goto_2, "Pinned 2"},
@@ -204,7 +193,6 @@ defmodule Minga.Keymap.Defaults do
   # Group labels shown in which-key. They read like leaves: Title Case, never a
   # leading `+`. The which-key builder marks them as groups and adds the `›`.
   @group_prefixes [
-    {~k(TAB), "Workspace"},
     {~k(s), "Search"},
     {~k(f), "Files"},
     {~k(b), "Buffers"},

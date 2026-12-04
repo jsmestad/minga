@@ -8,19 +8,14 @@ struct FocusWriterGuardrailTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
             .resolvingSymlinksInPath()
-        // Native fields have no exemptions. Workspace text leases are local
-        // presentation, not BEAM surfaces; each declaration and binding is counted.
+        // The editor focus policy is the only owner of native focus.
         let permitted: [(path: String, pattern: String, count: Int, reason: String)] = [
             ("Views/Editor/EditorFocusPolicy.swift", #"\bmakeFirstResponder\s*\("#, 1, "Sole AppKit owner applier"),
             ("Views/Editor/EditorFocusPolicy.swift", #"\binitialFirstResponder\s*="#, 2, "Applier sets and detach clears the initial responder"),
-            ("Views/EditorChrome/WorkspaceHeaderView.swift", "@FocusState", 1, "Workspace rename holds a frontend-local text lease"),
-            ("Views/EditorChrome/WorkspaceHeaderView.swift", #"\.focused\s*\("#, 1, "Binds the leased workspace rename field"),
-            ("Views/EditorChrome/WorkspaceIconPicker.swift", "@FocusState", 1, "Native icon popover search holds a frontend-local text lease"),
-            ("Views/EditorChrome/WorkspaceIconPicker.swift", #"\.focused\s*\("#, 1, "Binds the leased native popover search"),
             ("Views/Editor/EditorNSView.swift", #"override\s+func\s+becomeFirstResponder\s*\("#, 1, "Refreshes accessibility and cursor presentation"),
             ("Views/Editor/EditorNSView.swift", #"override\s+func\s+resignFirstResponder\s*\("#, 1, "Ends editor IME composition and cursor presentation")
         ]
-        let patterns = Set(permitted.map(\.pattern))
+        let patterns = Set(permitted.map(\.pattern)).union(["@FocusState", #"\.focused\s*\("#])
         let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
         var seen: [String: [String: Int]] = [:]
         for case let file as URL in files where file.pathExtension == "swift" {

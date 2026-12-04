@@ -2,17 +2,17 @@ defmodule MingaEditor.Session.Recovery do
   @moduledoc """
   Typed startup reads for swap recovery and crashed-session restoration.
 
-  Immutable swap/session options, enablement flags, and the startup workspace
+  Immutable swap/session options, enablement flags, and the startup editor
   identity are captured before scheduling. Normalized directories form the
   stable resource identity;
   latest-wins admits at most one worker for that identity and cancels an older
   startup read. Scan, load, and swap-recovery filesystem reads run under the
   generation-owned scheduler `Task.Supervisor`, never in the Editor process.
 
-  Application rechecks the current session configuration and startup workspace
-  identity before calling `MingaEditor.Handlers.SessionRestore` owner APIs. A
-  changed configuration or user-opened workspace reclassifies the candidate
-  stale, canceled outcomes are ignored, and no
+  Application rechecks the current session configuration and editor identity
+  before calling `MingaEditor.Handlers.SessionRestore` owner APIs. A changed
+  configuration or a user-opened file reclassifies the candidate as stale;
+  canceled outcomes are ignored, and no
   EditorState or Buffer mutation occurs in the worker. Ordinary missing/clean
   session data completes as `:none`; worker failures log a warning. Scheduler
   unavailability is also logged and leaves the Editor in its safe current
@@ -36,7 +36,6 @@ defmodule MingaEditor.Session.Recovery do
   alias MingaEditor.State.Session, as: SessionState
   alias MingaEditor.Session.State, as: WorkspaceState
   alias MingaEditor.State.TabBar
-  alias MingaEditor.State.Workspace
 
   @type recovered_entry :: SessionRestore.recovered_entry()
   @type resume :: SessionRestore.resume()
@@ -50,8 +49,8 @@ defmodule MingaEditor.Session.Recovery do
   @type swap_scope :: {:project, String.t()} | :startup_buffers | :none
 
   @type startup_identity ::
-          {shell_id :: atom(), workspace_id :: non_neg_integer() | nil,
-           tab_id :: non_neg_integer() | nil, buffers :: [pid()], active_buffer :: pid() | nil}
+          {shell_id :: atom(), tab_id :: non_neg_integer() | nil, buffers :: [pid()],
+           active_buffer :: pid() | nil}
 
   @enforce_keys [
     :swap_opts,
@@ -70,7 +69,6 @@ defmodule MingaEditor.Session.Recovery do
     :startup_identity,
     project_root: nil,
     events_registry: Minga.Events.default_registry(),
-    legacy_remote_cursors: %{},
     conversation_context: nil
   ]
 
@@ -83,7 +81,6 @@ defmodule MingaEditor.Session.Recovery do
           startup_identity: startup_identity(),
           project_root: String.t() | nil,
           events_registry: Minga.Events.registry(),
-          legacy_remote_cursors: %{ConversationRestore.reference_key() => non_neg_integer()},
           conversation_context: ConversationRestore.context() | nil
         }
 
@@ -101,7 +98,6 @@ defmodule MingaEditor.Session.Recovery do
       startup_identity: startup_identity(state),
       project_root: WorkspaceState.project_root(state.workspace),
       events_registry: state.extension_surfaces.events_registry,
-      legacy_remote_cursors: legacy_remote_cursors(state.shell_runtime.state.tab_bar),
       conversation_context: ConversationRestore.context(state)
     }
 
@@ -152,8 +148,7 @@ defmodule MingaEditor.Session.Recovery do
 
     resume = %{
       snapshot: snapshot,
-      conversations:
-        recover_conversations(effect.conversation_context, snapshot, effect.legacy_remote_cursors),
+      conversations: recover_conversations(effect.conversation_context, snapshot),
       recovered: read_entries(fresh),
       held_back: held_back,
       waiting_elsewhere: count_files(waiting),
@@ -176,38 +171,21 @@ defmodule MingaEditor.Session.Recovery do
     end
   end
 
-  @spec recover_conversations(ConversationRestore.context() | nil, Snapshot.t() | nil, map()) ::
+  @spec recover_conversations(ConversationRestore.context() | nil, Snapshot.t() | nil) ::
           %{ConversationRestore.reference_key() => ConversationRestore.attachment()}
-  defp recover_conversations(context, %Snapshot{layout: layout}, legacy_cursors)
+  defp recover_conversations(context, %Snapshot{layout: layout})
        when layout != nil and context != nil do
     for %Pane{session_id: id, server_name: server, last_seen_event_id: recorded} <-
           Minga.Session.Layout.panes(layout),
         is_binary(id),
         key = {id, server},
-        cursor = recorded || Map.get(legacy_cursors, key, 0),
+        cursor = recorded || 0,
         {:ok, attachment} <- [ConversationRestore.acquire(context, key, cursor)],
         into: %{},
         do: {key, attachment}
   end
 
-  defp recover_conversations(_context, _snapshot, _legacy_cursors), do: %{}
-
-  @spec legacy_remote_cursors(TabBar.t() | nil) ::
-          %{ConversationRestore.reference_key() => non_neg_integer()}
-  defp legacy_remote_cursors(%TabBar{workspaces: workspaces}) do
-    Enum.reduce(workspaces, %{}, fn
-      %Workspace{
-        legacy_remote: %{session_id: id, server_name: server, last_seen_event_id: cursor}
-      },
-      cursors ->
-        Map.update(cursors, {id, server}, cursor, &min(&1, cursor))
-
-      _workspace, cursors ->
-        cursors
-    end)
-  end
-
-  defp legacy_remote_cursors(nil), do: %{}
+  defp recover_conversations(_context, _snapshot), do: %{}
 
   @impl true
   @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
@@ -259,8 +237,10 @@ defmodule MingaEditor.Session.Recovery do
   defp scan_scope(%__MODULE__{swap_scope: {:project, root}}), do: {:project, root}
   defp scan_scope(%__MODULE__{swap_scope: :none}), do: nil
 
-  defp scan_scope(%__MODULE__{swap_scope: :startup_buffers, startup_identity: identity}) do
-    {_shell, _workspace, _tab, buffers, _active} = identity
+  defp scan_scope(%__MODULE__{
+         swap_scope: :startup_buffers,
+         startup_identity: {_shell, _tab, buffers, _active}
+       }) do
     {:files, Enum.flat_map(buffers, &buffer_file/1)}
   end
 
@@ -428,14 +408,10 @@ defmodule MingaEditor.Session.Recovery do
   defp startup_identity(state) do
     tab_bar = state.shell_runtime.state.tab_bar
 
-    workspace_id =
-      if match?(%TabBar{}, tab_bar), do: TabBar.active_workspace_id(tab_bar), else: nil
-
     tab_id = if match?(%TabBar{}, tab_bar), do: tab_bar.active_id, else: nil
 
     {
       Runtime.id(state.shell_runtime),
-      workspace_id,
       tab_id,
       state.workspace.buffers.list,
       state.workspace.buffers.active

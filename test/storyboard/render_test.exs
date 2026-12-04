@@ -66,17 +66,16 @@ defmodule Minga.Storyboard.RenderTest do
     end
   end
 
-  test "closing a conversation keeps terminal space for its workspace header row" do
+  test "closing a conversation restores the full terminal grid" do
     target = Enum.find(Render.targets(), &(&1.frontend == :tui and &1.size == "80x24"))
     target = Map.put(target, :theme, :astrodark)
 
     session =
-      Render.drive("minga.conversation", target, ["esc esc SPC a v"], "conversation-header")
+      Render.drive("minga.conversation", target, ["esc esc SPC a v"], "conversation-close")
 
     refute Minga.Test.Storyboard.Model.open?(Session.model(session), :agent_chat)
 
-    # The workspace bar is the TUI's one header row at 80 columns, so the editor gets the other 23.
-    assert Enum.count(Session.screen_text(session)) == 23
+    assert Enum.count(Session.screen_text(session)) == 24
     Session.stop(session)
   end
 

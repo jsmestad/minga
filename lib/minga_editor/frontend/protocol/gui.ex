@@ -32,7 +32,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x83   | gui_float_popup | Float popup window            |
   | 0x84   | gui_split_separators | Split pane separator lines |
   | 0x85   | gui_git_status       | Git status panel data      |
-  | 0x98   | gui_workspaces    | Canonical workspace state |
   | 0x97   | gui_config_state    | Settings panel state       |
   | 0xAD   | gui_menu_bar        | Leader menu bar mirror     |
   | 0x9E   | gui_search_state    | Search toolbar state       |
@@ -66,9 +65,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x1C       | git_unstage_all      |
   | 0x1D       | git_commit           |
   | 0x1E       | git_open_file        |
-  | 0x1F       | workspace_rename     |
-  | 0x20       | workspace_set_icon   |
-  | 0x21       | workspace_close      |
   | 0x3D       | file_tree_open_in_split |
   | 0x3F       | hover_open_action       |
   | 0x40       | file_tree_drop          |
@@ -151,9 +147,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_git_unstage_all Opcodes.gui_action_git_unstage_all()
   @gui_action_git_commit Opcodes.gui_action_git_commit()
   @gui_action_git_open_file Opcodes.gui_action_git_open_file()
-  @gui_action_workspace_rename Opcodes.gui_action_workspace_rename()
-  @gui_action_workspace_set_icon Opcodes.gui_action_workspace_set_icon()
-  @gui_action_workspace_close Opcodes.gui_action_workspace_close()
   @gui_action_space_leader_chord Opcodes.gui_action_space_leader_chord()
   @gui_action_which_key_press Opcodes.gui_action_which_key_press()
   @gui_action_which_key_back Opcodes.gui_action_which_key_back()
@@ -307,9 +300,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:git_commit, panel_id :: pos_integer(), message :: String.t(), amend? :: boolean()}
           | {:git_open_file, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
           | {:git_open_diff, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
-          | {:workspace_rename, id :: non_neg_integer(), name :: String.t()}
-          | {:workspace_set_icon, id :: non_neg_integer(), icon :: String.t()}
-          | {:workspace_close, id :: non_neg_integer()}
           | {:space_leader_chord, codepoint :: non_neg_integer(), modifiers :: non_neg_integer()}
           | {:which_key_press, path :: String.t(), codepoint :: non_neg_integer(),
              modifiers :: non_neg_integer()}
@@ -985,21 +975,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       )
       when panel_id > 0,
       do: {:ok, {:git_commit, panel_id, message, true}}
-
-  def decode_gui_action(
-        @gui_action_workspace_rename,
-        <<ws_id::16, name_len::16, name::binary-size(name_len)>>
-      ),
-      do: {:ok, {:workspace_rename, ws_id, name}}
-
-  def decode_gui_action(
-        @gui_action_workspace_set_icon,
-        <<ws_id::16, icon_len::8, icon::binary-size(icon_len)>>
-      ),
-      do: {:ok, {:workspace_set_icon, ws_id, icon}}
-
-  def decode_gui_action(@gui_action_workspace_close, <<ws_id::16>>),
-    do: {:ok, {:workspace_close, ws_id}}
 
   def decode_gui_action(
         @gui_action_space_leader_chord,

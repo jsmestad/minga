@@ -352,7 +352,7 @@ exits = [
   { key = "SPC a a", click = "modeline needs-you segment, or mode pill › Minga › Tasks", to = "minga.tasks.empty", note = "nothing else is happening, so no tasks yet" },
   { key = "SPC a n", click = "mode pill › Minga › New task (macOS: also the menu bar)", to = "minga.task.new" },
   { key = "SPC a v", click = "modeline Minga segment", to = "minga.conversation" },
-  { key = "SPC a r (with a task in this workspace)", click = "mode pill › Minga › Review (macOS: also the menu bar)", to = "minga.review.buffer" },
+  { key = "SPC a r (with a task and its source file)", click = "mode pill › Minga › Review (macOS: also the menu bar)", to = "minga.review.buffer" },
   { key = "SPC a ?", click = "mode pill › Minga › Ask about the line or selection (macOS: also the menu bar)", to = "minga.inline_ask" },
   { key = "SPC a e", click = "mode pill › Minga › Rewrite selection inline (macOS: also the menu bar)", to = "minga.inline_edit" },
   { key = "SPC a S m", click = "mode pill › Minga › Session › Pick model (macOS: also the menu bar)", to = "minga.model_picker" },
@@ -2135,13 +2135,13 @@ notes = "A state, not a place."
 [[scenario]]
 id = "removed.workspaces"
 journey = "windows"
-title = "Workspaces and the workspace capsule (SPC TAB)"
+title = "Named workspaces (removed)"
 surfaces = ["workspaces"]
 states = []
 frontends = ["macos", "tui"]
 status = "removed"
 exits = []
-notes = "Jobs move to buffers, the tasks drawer and the switcher. SPC TAB group retires."
+notes = "Open files with the switcher, tasks in Tasks, and conversations beside source."
 
 [[scenario]]
 id = "removed.tab_bar"

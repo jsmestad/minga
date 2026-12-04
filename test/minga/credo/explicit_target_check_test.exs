@@ -257,22 +257,20 @@ defmodule Minga.Credo.ExplicitTargetCheckTest do
   test "existing narrow identities need a reasoned capped exemption" do
     code = """
     defmodule MingaEditor.Frontend.Protocol.GUI do
-      def decode_gui_action(@gui_action_workspace_close, <<ws_id::16>>), do: :ok
+      def decode_gui_action(@gui_action_test_target, <<target_id::16>>), do: :ok
     end
     """
 
     code |> check() |> assert_issue()
 
     code
-    |> check(
-      identity_opcodes: [gui_action_workspace_close: "Stable workspace identity, not an index."]
-    )
+    |> check(identity_opcodes: [gui_action_test_target: "Stable target identity, not an index."])
     |> refute_issues()
 
     source = to_source_file(code, "lib/minga_editor/frontend/protocol/gui.ex")
 
     assert_raise ArgumentError, fn ->
-      ExplicitTargetCheck.run(source, identity_opcodes: [gui_action_workspace_close: ""])
+      ExplicitTargetCheck.run(source, identity_opcodes: [gui_action_test_target: ""])
     end
 
     assert_raise ArgumentError, fn ->

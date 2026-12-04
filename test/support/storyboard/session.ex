@@ -32,7 +32,6 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.RenderCorrelation
   alias MingaEditor.State.Windows
-  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.RenderModel.UI.Builder, as: UIBuilder
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
@@ -2033,7 +2032,6 @@ defmodule Minga.Test.Storyboard.Session do
   # Without a root, every session gets a fresh private project. A fixed root (the renderer's) is shared by every run
   # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
   # atomically with the same content every time, and a run never removes a project another run is using.
-  # Clear the current capture profile's saved workspaces so the scenario does not restore tabs from a prior capture.
   @spec make_project(Path.t() | nil, Path.t(), String.t() | nil) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
@@ -2051,7 +2049,6 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   defp make_project(root, file_name, content) do
-    File.rm_rf!(Path.dirname(Persistence.path_for(root, 0)))
     write_project(root, file_name, content, :shared)
   end
 

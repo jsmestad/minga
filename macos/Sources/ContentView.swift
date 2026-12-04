@@ -122,13 +122,12 @@ struct ContentViewFrameProbe {
     let makeView: (ContentViewFrameProbePoint, String, AnyObject) -> AnyView
 }
 
-/// Reads the workspace snapshot's tab labels in its own body, so a workspace change invalidates only this probe and not the toolbar around it.
-private struct WorkspaceFrameProbe: View {
-    let state: WorkspaceState
-    let frameProbe: ContentViewFrameProbe
+private struct MenuFrameProbe: View {
+    let state: MenuBarState
+    let probe: ContentViewFrameProbe
 
     var body: some View {
-        frameProbe.makeView(.shell, state.visibleTabs.map(\.label).joined(separator: ","), state)
+        probe.makeView(.shell, state.items.map(\.label).joined(separator: ","), state)
     }
 }
 
@@ -749,7 +748,7 @@ public struct ContentView<EditorSurface: View>: View {
         }
         .background {
             if let frameProbe {
-                WorkspaceFrameProbe(state: input.workspaceState, frameProbe: frameProbe)
+                MenuFrameProbe(state: gui.menuBarState, probe: frameProbe)
             }
         }
     }

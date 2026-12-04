@@ -188,7 +188,6 @@ defmodule Mix.Tasks.Conformance.Gen do
       file_drop_returns_to_named_owner(),
       pointer_return_respects_named_owner(),
       agent_overlay_toggle_keeps_owner(),
-      owner_change_deferred_during_local_text_editing(),
       owner_applied_when_responder_registers_late(),
       keyframe_reasserts_owner(),
       native_text_editing_returns_to_latest_owner()
@@ -1366,56 +1365,6 @@ defmodule Mix.Tasks.Conformance.Gen do
           "hide the agent overlay",
           %{"visible" => false},
           "editor_view"
-        )
-      ]
-    )
-  end
-
-  @spec owner_change_deferred_during_local_text_editing() :: transcript()
-  defp owner_change_deferred_during_local_text_editing do
-    rename = %{"kind" => "workspace_rename"}
-    icon_search = %{"kind" => "workspace_icon_search"}
-
-    focus_transcript(
-      "owner_change_deferred_during_local_text_editing",
-      "Both frontend-local text leases retain native focus while frames arrive, then apply the latest committed owner when editing ends.",
-      [
-        focus_frame("editor initially owns keyboard input", :editor_view, :editor, "editor_view"),
-        native_event(
-          "local_text_editing_began",
-          "begin workspace rename",
-          rename,
-          "local_text_field"
-        ),
-        focus_frame(
-          "defer picker ownership during rename",
-          :picker_query,
-          :picker,
-          "local_text_field"
-        ),
-        native_event(
-          "local_text_editing_ended",
-          "finish workspace rename",
-          rename,
-          "picker_query"
-        ),
-        native_event(
-          "local_text_editing_began",
-          "begin workspace icon search",
-          icon_search,
-          "local_text_field"
-        ),
-        focus_frame(
-          "defer search ownership during icon search",
-          :search_query,
-          :search,
-          "local_text_field"
-        ),
-        native_event(
-          "local_text_editing_ended",
-          "finish workspace icon search",
-          icon_search,
-          "search_query"
         )
       ]
     )

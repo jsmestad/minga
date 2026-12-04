@@ -52,7 +52,6 @@ func commitAgentControlTranscript(t *testing.T, model Model, command protocol.Co
 	seq := model.lastCommittedSeq + 1
 	updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
 		beginFrame(seq, model.lastCommittedSeq),
-		{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files"}, {ID: 2, Label: "Agent", Active: true}}}}},
 		command,
 		focusOwnerCommand(0, 2),
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 900}},

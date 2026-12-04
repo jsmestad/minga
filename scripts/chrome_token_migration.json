@@ -2,7 +2,7 @@
   "baseline": "base checkout source line numbers, before token migration",
   "changedFiles": [
     "Agent/AgentApprovalCard.swift", "Agent/AgentChatHeaderView.swift", "Agent/AgentChatView.swift", "Agent/AgentPromptView.swift", "Agent/AgentToolCallCard.swift",
-    "EditorChrome/BottomPanelView.swift", "EditorChrome/EmptyStateView.swift", "EditorChrome/SearchQueryField.swift", "EditorChrome/SearchToolbar.swift", "EditorChrome/StatusBarView.swift", "EditorChrome/WorkspaceHeaderView.swift", "EditorChrome/WorkspaceIconPicker.swift", "EditorChrome/WorkspaceIndicatorView.swift",
+    "EditorChrome/BottomPanelView.swift", "EditorChrome/EmptyStateView.swift", "EditorChrome/SearchQueryField.swift", "EditorChrome/SearchToolbar.swift", "EditorChrome/StatusBarView.swift",
     "Extensions/ExtensionOverlayView.swift", "Extensions/ExtensionPanelView.swift",
     "Overlays/CompletionOverlay.swift", "Overlays/FloatPopupOverlay.swift", "Overlays/HoverPopupOverlay.swift", "Overlays/LatencyHUDOverlay.swift", "Overlays/MessagesContentView.swift", "Overlays/MinibufferView.swift", "Overlays/NotificationCenterView.swift", "Overlays/PickerOverlay.swift", "Overlays/PickerQueryField.swift", "Overlays/ProtocolErrorOverlay.swift", "Overlays/ResyncOverlay.swift", "Overlays/SignatureHelpOverlay.swift", "Overlays/WhichKeyOverlay.swift",
     "Settings/AppearanceSettingsView.swift", "Settings/EditorSettingsView.swift", "Settings/KeybindingsSettingsView.swift",
@@ -16,8 +16,6 @@
     "Sidebar/ActivityBar.swift", "Sidebar/FileTreeHeaderView.swift", "Sidebar/FileTreeRowView.swift", "Sidebar/GitStatusHeaderView.swift", "Sidebar/NativeSidebarKind.swift", "Sidebar/SidebarHeaderButton.swift"
   ],
   "supplementalPreviews": {
-    "WorkspaceIconPicker": {"file":"EditorChrome/WorkspaceIconPicker.swift","state":"Open curated symbol picker with folder selected and the default search field."},
-    "WorkspaceHeaderView": {"file":"EditorChrome/WorkspaceHeaderView.swift","state":"Visible version-one canonical agent workspace header with two workspaces, switcher, close action, active status, and active/background draft, conflict, running, attention, and error badges."},
     "ExtensionOverlayView": {"file":"Extensions/ExtensionOverlayView.swift","state":"Both cursor-with-label and annotation-label shapes, positioned using unchanged editor-cell metrics."},
     "ExtensionPanelView": {"file":"Extensions/ExtensionPanelView.swift","state":"Text, selected table row, key-value metadata, separator, progress, and an expanded three-level tree."},
     "FloatPopupOverlay": {"file":"Overlays/FloatPopupOverlay.swift","state":"Visible titled help popup with five content lines and editor-cell-derived maximum bounds."},
@@ -60,9 +58,6 @@
     {"file":"EditorChrome/StatusBarView.swift","lines":[63,826],"from":"sideSpacing / spacing 10","to":"Spacing.md (8)","reason":"Use the default modeline group gap; layout allocator and rendered stacks share the same value."},
     {"file":"EditorChrome/StatusBarView.swift","lines":[345,375,549,576],"from":"spacing 3","to":"Spacing.xs (4)","reason":"Use the tight inline modeline gap."},
     {"file":"EditorChrome/StatusBarView.swift","lines":[1070],"from":"font 10.5","to":"Typography.font(.small, weight: .medium) (11)","reason":"Round half-point toolbar symbols upward."},
-    {"file":"EditorChrome/WorkspaceHeaderView.swift","lines":[57],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the default toolbar inset."},
-    {"file":"EditorChrome/WorkspaceHeaderView.swift","lines":[143,161,180],"from":"spacing 5","to":"Spacing.xs (4)","reason":"Keep status and background badge groups on the tight inline gap."},
-    {"file":"EditorChrome/WorkspaceIconPicker.swift","lines":[73,98],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the default picker inset."},
     {"file":"Sidebar/FileTreeHeaderView.swift","lines":[53],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the default sidebar-header inset."},
     {"file":"Sidebar/FileTreeHeaderView.swift","lines":[130],"from":"font 10.5","to":"Typography.font(.small, weight: .medium) (11)","reason":"Round half-point toolbar symbols upward."},
     {"file":"Sidebar/FileTreeView.swift","lines":[151],"from":"spacing 10","to":"Spacing.md (8)","reason":"Use the default empty/loading-state gap."},
@@ -97,5 +92,5 @@
     "Overlays/FloatPopupOverlay.swift:61, Agent/AgentChatView.swift cellHeight/prompt gap, and Shared/EditorGeometry.swift: editor-cell-derived frames and scroll geometry remain unchanged; no editor metric is assigned a chrome token."
   ],
   "unpreviewedViews": [],
-  "evidenceNote": "The original 45 registry names are retained and 13 representative fixtures cover the formerly unpreviewed independent surfaces, including a visible canonical WorkspaceHeaderView, both timeline representations, and the non-default settings tabs. Remaining unregistered view files render as children of registered parents. CI installs only these identical preview definitions, dispatch cases, screenshot sizes, and non-preview target membership exclusions in the base checkout; original production Views sources are not copied from the proposed revision. The artifact records this limited supplement and exact decoded pixel changes. No visual approval is inferred from source coverage."
+  "evidenceNote": "Representative fixtures cover both timeline representations and the non-default settings tabs. Remaining unregistered view files render as children of the shell captures."
 }

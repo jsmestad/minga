@@ -161,9 +161,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case gitFetch(panelID: UInt64)
     case gitCommitAmend(panelID: UInt64, message: String)
     case gitPullAndRetry(toastID: UInt64)
-    case workspaceRename(id: UInt16, name: String)
-    case workspaceSetIcon(id: UInt16, icon: String)
-    case workspaceClose(id: UInt16)
     case spaceLeaderChord(codepoint: UInt32, modifiers: UInt8)
     /// Presses a which-key row's key while the panel on `path` is still open.
     case whichKeyPress(path: String, codepoint: UInt32, modifiers: UInt8)

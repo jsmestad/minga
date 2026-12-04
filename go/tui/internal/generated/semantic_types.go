@@ -744,19 +744,6 @@ type GuiStatusBarSelection struct {
 	SelectionSize uint32
 }
 
-type GuiStatusBarWorkspace struct {
-	WorkspaceID            uint16
-	Kind                   uint8
-	Status                 uint8
-	Flags                  uint16
-	DraftCount             uint16
-	ConflictCount          uint16
-	RunningBackgroundCount uint16
-	AttentionCount         uint16
-	Label                  string
-	Icon                   string
-}
-
 type GuiStatusBarPendingKeys struct {
 	Keys string
 }
@@ -1133,14 +1120,6 @@ type GuiEditTimelineFields struct {
 	ViewingIndex uint16
 	Entries      []EditTimelineEntry
 	Files        []EditTimelineFile
-}
-
-type GuiWorkspacesFields struct {
-	Visible           uint8
-	ActiveWorkspaceID uint16
-	Mode              uint8
-	Flags             uint8
-	WorkspaceCount    uint8
 }
 
 type GuiNotificationsFields struct {

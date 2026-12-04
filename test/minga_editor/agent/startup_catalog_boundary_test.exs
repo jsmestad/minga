@@ -252,7 +252,7 @@ defmodule MingaEditor.Agent.StartupCatalogBoundaryTest do
   @spec agent_open_state(GenServer.server(), pid()) :: MingaEditor.State.t()
   defp agent_open_state(options, manager) do
     state = TestHelpers.base_state(rendering: :disabled)
-    state = MingaEditor.WorkspaceWorkflow.install_tab_bar(state, TabBar.new(Tab.new_file(1, "f")))
+    state = put_in(state.shell_runtime.state.tab_bar, TabBar.new(Tab.new_file(1, "f")))
     connection = %{state.agent_connection | session_manager: manager}
 
     %{

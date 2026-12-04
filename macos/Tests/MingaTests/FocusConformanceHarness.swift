@@ -59,8 +59,6 @@ final class FocusConformanceHarness {
         "file_drop_completed": "fileDropDidComplete",
         "pointer_returned": "pointerReturnedToEditor",
         "agent_overlay_visibility_changed": "agentOverlayVisibilityDidChange",
-        "local_text_editing_began": "beginLocalTextEditing",
-        "local_text_editing_ended": "endLocalTextEditing",
         "responder_registered": "register",
         "responder_unregistered": "unregister",
         "native_text_editing_ended": "nativeTextEditingDidEnd",
@@ -74,7 +72,6 @@ final class FocusConformanceHarness {
     private let picker = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
     private let search = NSTextField(frame: NSRect(x: 0, y: 40, width: 200, height: 24))
     private let inline = NSTextField(frame: NSRect(x: 0, y: 80, width: 200, height: 24))
-    private var localHost: NSHostingView<FocusConformanceLocalField>?
 
     init(unregistered: Set<String>) {
         _ = NSApplication.shared
@@ -91,7 +88,6 @@ final class FocusConformanceHarness {
 
     func close() {
         policy.detach()
-        localHost = nil
         window.orderOut(nil)
         window.contentView = nil
         window.close()
@@ -116,22 +112,6 @@ final class FocusConformanceHarness {
         case "agent_overlay_visibility_changed":
             let visible = try #require(args["visible"] as? Bool)
             policy.agentOverlayVisibilityDidChange(visible)
-        case "local_text_editing_began":
-            let lease = try localLease(args)
-            let host = NSHostingView(rootView: FocusConformanceLocalField(policy: policy, lease: lease))
-            host.frame = NSRect(x: 0, y: 120, width: 240, height: 30)
-            localHost = host
-            container.addSubview(host)
-            host.layoutSubtreeIfNeeded()
-            policy.beginLocalTextEditing(lease)
-        case "local_text_editing_ended":
-            let lease = try localLease(args)
-            if let host = localHost {
-                window.endEditing(for: host)
-                host.removeFromSuperview()
-            }
-            localHost = nil
-            policy.endLocalTextEditing(lease)
         case "responder_registered":
             let kind = try responderKind(args)
             let field = try #require(self.field(for: kind))
@@ -157,11 +137,6 @@ final class FocusConformanceHarness {
         if hasFocus(picker) { return "picker_query" }
         if hasFocus(search) { return "search_query" }
         if hasFocus(inline) { return "inline_edit" }
-        if let host = localHost, let responder = window.firstResponder as? NSView,
-           responder.isDescendant(of: host) { return "local_text_field" }
-        if localHost != nil, let editor = window.firstResponder as? NSTextView,
-           let field = editor.delegate as? NSView, let host = localHost,
-           field.isDescendant(of: host) { return "local_text_field" }
         return window.firstResponder.map { String(reflecting: type(of: $0)) } ?? "nil"
     }
 
@@ -189,33 +164,10 @@ final class FocusConformanceHarness {
         }
     }
 
-    private func localLease(_ args: [String: Any]) throws -> LocalTextEditing {
-        switch args["kind"] as? String {
-        case "workspace_rename": .workspaceRename(1)
-        case "workspace_icon_search": .workspaceIconSearch
-        default: throw ConformanceError.badTranscript("invalid local text lease")
-        }
-    }
 }
 
 private final class FocusConformanceEditor: NSView {
     override var acceptsFirstResponder: Bool { true }
-}
-
-/// Uses the same read-only policy mirror as frontend-local workspace text fields.
-private struct FocusConformanceLocalField: View {
-    let policy: EditorFocusPolicy
-    let lease: LocalTextEditing
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextField("Local text", text: $text)
-            .focused($focused)
-            .onChange(of: policy.focusOwnerState.localTextEditing, initial: true) { _, editing in
-                focused = editing == lease
-            }
-    }
 }
 
 @Suite("Focus lifecycle conformance")

@@ -30,7 +30,6 @@ func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing
 					updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
 						beginFrame(2, 1),
 						{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiSidebars, Sidebars: protocol.Sidebars{Items: []protocol.Sidebar{{ID: "files", PreferredWidth: 24}, {ID: "agent", PreferredWidth: 24}}}}},
-						{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiWorkspaces, Spaces: protocol.WorkspaceBar{Spaces: []protocol.Workspace{{ID: 1, Label: "Files", Active: true}, {ID: 2, Label: "Agent"}}}}},
 						transcriptCommand(protocol.AgentTranscript{Present: true, Mode: 0, Epoch: 1, Messages: []protocol.AgentChatMessage{{ID: 1, Kind: agentKindSystem, Text: "session ready"}, {ID: 2, Kind: agentKindSystem, Text: "model ready"}, {ID: 3, Kind: agentKindSystem, Text: "workspace ready"}}}),
 						focusOwnerCommand(0, 2),
 						{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 825}},
@@ -38,7 +37,7 @@ func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing
 					}})
 					model = updated.(Model)
 					if model.lastCommittedSeq != 2 {
-						t.Fatal("hidden-sidebar header frame rejected")
+						t.Fatal("hidden-sidebar frame rejected")
 					}
 					updated, _ = model.Update(tea.WindowSizeMsg{Width: int(width), Height: 24})
 					model = updated.(Model)
@@ -67,11 +66,11 @@ func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing
 					if len(packets) != 1 || !bytes.Equal(packets[0], want) {
 						t.Fatalf("rendered %s press fell through to editor-relative mouse routing: %x", label, packets)
 					}
-					if model.layout.header.Height != 1 || model.layout.body.Y != 1 || model.layout.body.X != 0 || model.layout.body.Width != int(width) {
-						t.Fatalf("hidden sidebar metadata allocated phantom chrome: header=%+v body=%+v", model.layout.header, model.layout.body)
+					if model.layout.body.Y != 0 || model.layout.body.X != 0 || model.layout.body.Width != int(width) {
+						t.Fatalf("hidden sidebar metadata allocated phantom chrome: body=%+v", model.layout.body)
 					}
 					if width == 60 {
-						wantFit := protocol.EncodeGUIAgentPromptFit(protocol.AgentPromptFit{WindowID: protocol.AgentPromptWindowID, Generation: 825, Columns: 44, MaxRows: 18})
+						wantFit := protocol.EncodeGUIAgentPromptFit(protocol.AgentPromptFit{WindowID: protocol.AgentPromptWindowID, Generation: 825, Columns: 44, MaxRows: 19})
 						foundFit := false
 						for _, packet := range preClickPackets {
 							foundFit = foundFit || bytes.Equal(packet, wantFit)

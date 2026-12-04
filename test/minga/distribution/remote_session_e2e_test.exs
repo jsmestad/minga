@@ -1209,28 +1209,6 @@ defmodule Minga.Distribution.RemoteSessionE2ETest do
     opts = [session_dir: session_dir, project_root: dir]
     remote_pane = %Pane{session_id: id, server_name: server_name, last_seen_event_id: baseline}
 
-    for {workspace_id, server, record, cursor} <- [
-          {1, server_name, id, baseline},
-          {2, "other-server", id, baseline + 1_000},
-          {3, server_name, "other-session", baseline + 1_000}
-        ] do
-      {:ok, workspace} =
-        MingaEditor.State.Workspace.from_persisted_map(
-          %{
-            "id" => workspace_id,
-            "kind" => "agent",
-            "remote_session" => %{
-              "server_name" => server,
-              "session_id" => record,
-              "last_seen_event_id" => cursor
-            }
-          },
-          dir
-        )
-
-      assert :ok = MingaEditor.State.Workspace.Persistence.write(workspace, dir)
-    end
-
     assert :ok =
              Minga.Session.save(
                %Snapshot{
@@ -1240,8 +1218,7 @@ defmodule Minga.Distribution.RemoteSessionE2ETest do
                  active_file: source,
                  active_pane: 0,
                  layout:
-                   {:split, :vertical, {:pane, %Pane{file: source}},
-                    {:pane, %{remote_pane | last_seen_event_id: nil}}, 0}
+                   {:split, :vertical, {:pane, %Pane{file: source}}, {:pane, remote_pane}, 0}
                },
                opts
              )
