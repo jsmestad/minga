@@ -185,6 +185,7 @@ defmodule MingaEditor.LspActions do
           path ->
             uri = SyncServer.path_to_uri(path)
             {line, col} = Buffer.cursor(buf)
+            encoding = Client.encoding(client)
 
             params = %{
               "textDocument" => %{"uri" => uri},
@@ -192,7 +193,7 @@ defmodule MingaEditor.LspActions do
                 PositionEncoding.to_lsp(
                   {line, col},
                   buf |> Buffer.lines_at([line]) |> Map.get(line, ""),
-                  Client.encoding(client)
+                  encoding
                 ),
               "context" => %{"includeDeclaration" => true}
             }
@@ -214,7 +215,13 @@ defmodule MingaEditor.LspActions do
             ref = Client.request(client, "textDocument/references", params)
 
             state
-            |> track_operation_request(ref, :references, operation.id, active_tab_id(state))
+            |> track_operation_request(
+              ref,
+              :references,
+              operation.id,
+              active_tab_id(state),
+              encoding
+            )
             |> mark_operation_running(operation.id, "Finding references…")
         end
     end
@@ -964,8 +971,20 @@ defmodule MingaEditor.LspActions do
           pos_integer()
         ) :: state()
   def handle_references_response(state, response, operation_id) do
+    handle_references_response(state, response, operation_id, reference_encoding(state))
+  end
+
+  @doc "Handles a references response with the encoding negotiated for its request."
+  @spec handle_references_response(
+          state(),
+          {:ok, term()} | {:error, term()},
+          pos_integer(),
+          PositionEncoding.encoding()
+        ) :: state()
+  def handle_references_response(state, response, operation_id, encoding)
+      when encoding in [:utf8, :utf16, :utf32] do
     if OperationFeedback.active?(state.feedback.operation_feedback, operation_id) do
-      do_handle_references_response(state, response, operation_id)
+      do_handle_references_response(state, response, operation_id, encoding)
     else
       state
     end
@@ -974,9 +993,10 @@ defmodule MingaEditor.LspActions do
   @spec do_handle_references_response(
           state(),
           {:ok, term()} | {:error, term()},
-          pos_integer()
+          pos_integer(),
+          PositionEncoding.encoding()
         ) :: state()
-  defp do_handle_references_response(state, {:error, :timeout}, operation_id) do
+  defp do_handle_references_response(state, {:error, :timeout}, operation_id, _encoding) do
     %{
       state
       | feedback:
@@ -992,7 +1012,7 @@ defmodule MingaEditor.LspActions do
     }
   end
 
-  defp do_handle_references_response(state, {:error, error}, operation_id) do
+  defp do_handle_references_response(state, {:error, error}, operation_id, _encoding) do
     Log.debug(:lsp, "References request failed: #{inspect(error)}")
 
     %{
@@ -1010,26 +1030,33 @@ defmodule MingaEditor.LspActions do
     }
   end
 
-  defp do_handle_references_response(state, {:ok, nil}, operation_id),
+  defp do_handle_references_response(state, {:ok, nil}, operation_id, _encoding),
     do: no_references(state, operation_id)
 
-  defp do_handle_references_response(state, {:ok, []}, operation_id),
+  defp do_handle_references_response(state, {:ok, []}, operation_id, _encoding),
     do: no_references(state, operation_id)
 
-  defp do_handle_references_response(state, {:ok, [single]}, operation_id) do
+  defp do_handle_references_response(state, {:ok, [single]}, operation_id, encoding) do
     case Location.decode(single) do
       nil ->
         no_references(state, operation_id)
 
       {uri, line, col} ->
-        state =
-          jump_to_location(
+        {state, move_result} =
+          jump_to_location_result(
             state,
             uri,
             line,
             col,
-            reference_encoding(state)
+            encoding
           )
+
+        {status, message} =
+          case move_result do
+            :ok -> {:success, "Reference found"}
+            {:ok, _position} -> {:success, "Reference found"}
+            {:error, _reason} -> {:error, "Reference target changed"}
+          end
 
         feedback =
           Feedback.accept_operation_feedback(
@@ -1037,8 +1064,8 @@ defmodule MingaEditor.LspActions do
             OperationFeedback.finish(
               state.feedback.operation_feedback,
               operation_id,
-              :success,
-              "Reference found"
+              status,
+              message
             )
           )
 
@@ -1046,9 +1073,9 @@ defmodule MingaEditor.LspActions do
     end
   end
 
-  defp do_handle_references_response(state, {:ok, locations}, operation_id)
+  defp do_handle_references_response(state, {:ok, locations}, operation_id, encoding)
        when is_list(locations) do
-    items = locations_to_picker_items(locations, reference_encoding(state))
+    items = locations_to_picker_items(locations, encoding)
     finish_references_picker(state, operation_id, items)
   end
 
@@ -2221,10 +2248,15 @@ defmodule MingaEditor.LspActions do
           reference(),
           :references | :rename,
           Operation.id(),
-          pos_integer() | nil
+          pos_integer() | nil,
+          PositionEncoding.encoding() | nil
         ) :: state()
-  defp track_operation_request(state, ref, kind, operation_id, tab_id) do
-    %{state | lsp: LSPState.track_operation_request(state.lsp, ref, kind, operation_id, tab_id)}
+  defp track_operation_request(state, ref, kind, operation_id, tab_id, encoding) do
+    %{
+      state
+      | lsp:
+          LSPState.track_operation_request(state.lsp, ref, kind, operation_id, tab_id, encoding)
+    }
   end
 
   @spec track_workspace_operation_request(
@@ -2267,16 +2299,16 @@ defmodule MingaEditor.LspActions do
 
   @spec jump_to_location(state(), String.t(), non_neg_integer(), non_neg_integer()) :: state()
   defp jump_to_location(state, uri, line, col),
-    do: jump_to_location(state, uri, line, col, nil)
+    do: elem(jump_to_location_result(state, uri, line, col, nil), 0)
 
-  @spec jump_to_location(
+  @spec jump_to_location_result(
           state(),
           String.t(),
           non_neg_integer(),
           non_neg_integer(),
           PositionEncoding.encoding() | nil
-        ) :: state()
-  defp jump_to_location(state, uri, line, col, encoding) do
+        ) :: {state(), :ok | {:ok, tuple()} | {:error, atom()}}
+  defp jump_to_location_result(state, uri, line, col, encoding) do
     target_path = SyncServer.uri_to_path(uri)
     current_path = Buffer.file_path(state.workspace.buffers.active)
 
@@ -2287,16 +2319,22 @@ defmodule MingaEditor.LspActions do
     # here (not at command dispatch) means a request that errors or returns no
     # result never discards a frontend-held local scroll offset, while a jump
     # landing on the same committed top still does.
-    if target_path == current_path do
-      # Same file: just move the cursor
+    state =
+      if target_path == current_path do
+        state
+      else
+        open_or_switch_to_file(state, target_path)
+      end
+
+    move_result =
       move_to_location(state.workspace.buffers.active, target_path, line, col, encoding)
-      %{state | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)}
-    else
-      # Different file: open it, then move cursor
-      state = open_or_switch_to_file(state, target_path)
-      move_to_location(state.workspace.buffers.active, target_path, line, col, encoding)
-      %{state | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)}
-    end
+
+    state = %{
+      state
+      | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
+    }
+
+    {state, move_result}
   end
 
   @spec move_to_location(
@@ -2305,9 +2343,10 @@ defmodule MingaEditor.LspActions do
           non_neg_integer(),
           non_neg_integer(),
           PositionEncoding.encoding() | nil
-        ) :: :ok | :error
+        ) :: :ok | {:ok, tuple()} | {:error, atom()}
   defp move_to_location(buffer, _path, line, col, nil) do
     Buffer.move_to(buffer, {line, col})
+    :ok
   end
 
   defp move_to_location(buffer, path, line, col, encoding) do
@@ -2316,7 +2355,7 @@ defmodule MingaEditor.LspActions do
          {:ok, byte_col} <- CorePositionEncoding.exact_byte_column(text, col, encoding) do
       Buffer.move_to_if_version(buffer, version, {line, byte_col})
     else
-      _ -> :error
+      _ -> {:error, :invalid_location}
     end
   end
 

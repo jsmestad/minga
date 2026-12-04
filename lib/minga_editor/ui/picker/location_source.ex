@@ -120,8 +120,19 @@ defmodule MingaEditor.UI.Picker.LocationSource do
         state
 
       buf ->
-        move_to_location(buf, path, line, col, encoding)
-        state
+        case move_to_location(buf, path, line, col, encoding) do
+          :ok ->
+            state
+
+          {:ok, _position} ->
+            state
+
+          {:error, _reason} ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "Reference target changed"
+            )
+        end
     end
   end
 
@@ -131,9 +142,10 @@ defmodule MingaEditor.UI.Picker.LocationSource do
           non_neg_integer(),
           non_neg_integer(),
           PositionEncoding.encoding() | nil
-        ) :: :ok | :error
+        ) :: :ok | {:ok, tuple()} | {:error, atom()}
   defp move_to_location(buffer, _path, line, col, nil) do
     Buffer.move_to(buffer, {line, col})
+    :ok
   end
 
   defp move_to_location(buffer, path, line, col, encoding) do
@@ -142,7 +154,7 @@ defmodule MingaEditor.UI.Picker.LocationSource do
          {:ok, byte_col} <- PositionEncoding.exact_byte_column(text, col, encoding) do
       Buffer.move_to_if_version(buffer, version, {line, byte_col})
     else
-      _ -> :error
+      _ -> {:error, :invalid_location}
     end
   end
 

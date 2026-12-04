@@ -128,7 +128,7 @@ defmodule Minga.Core.PositionEncoding do
   defp byte_col_to_lsp(byte_col, line_text, :utf32) do
     safe_byte_col = min(byte_col, byte_size(line_text))
     prefix = binary_part(line_text, 0, safe_byte_col)
-    String.length(prefix)
+    count_codepoints(prefix, 0)
   end
 
   defp byte_col_to_lsp(byte_col, line_text, :utf16) do
@@ -145,6 +145,15 @@ defmodule Minga.Core.PositionEncoding do
 
   defp lsp_to_byte_col(character, line_text, :utf16),
     do: walk_utf16_units(line_text, character, 0)
+
+  @spec count_codepoints(binary(), non_neg_integer()) :: non_neg_integer()
+  defp count_codepoints(<<_codepoint::utf8, rest::binary>>, count),
+    do: count_codepoints(rest, count + 1)
+
+  defp count_codepoints(<<>>, count), do: count
+
+  defp count_codepoints(invalid, count),
+    do: count + (invalid |> String.to_charlist() |> length())
 
   @spec count_utf16_code_units(binary(), binary(), non_neg_integer()) :: non_neg_integer()
   defp count_utf16_code_units(<<codepoint::utf8, rest::binary>>, prefix, units) do

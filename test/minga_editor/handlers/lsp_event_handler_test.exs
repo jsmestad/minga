@@ -396,7 +396,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       assert_receive {:lsp_request, "textDocument/references", _params, caller, ref}
       assert caller == self()
 
-      assert {:ok, {:operation, :references, operation_id, nil}} =
+      assert {:ok, {:operation, :references, operation_id, nil, :utf16}} =
                LSPState.fetch_pending_request(state.lsp, ref)
 
       assert OperationFeedback.selected(state.feedback.operation_feedback).id == operation_id
@@ -625,7 +625,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert_receive {:lsp_request, "textDocument/references", _params, _caller, ref}
 
-      {:ok, {:operation, :references, operation_id, nil}} =
+      {:ok, {:operation, :references, operation_id, nil, :utf16}} =
         LSPState.fetch_pending_request(state.lsp, ref)
 
       switched_state = %{state | workspace: base_state().workspace}
