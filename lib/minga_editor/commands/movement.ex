@@ -422,29 +422,122 @@ defmodule MingaEditor.Commands.Movement do
         %{workspace: %{buffers: %{active: buf}}} = state,
         {:move_to_screen, position}
       ) do
-    # Reads the active window's own viewport (#2661), not the stale
-    # session-level fallback: that field only tracks terminal-size changes
-    # (set on :ready/:resize) and never the window's scrolled position, so H/M/L
-    # previously resolved against whatever line was on screen right after the
-    # last resize instead of the screen the user is actually looking at.
+    if effective_wrap_enabled?(state, buf) do
+      wrapped_screen_motion(state, buf, position)
+    else
+      # Reads the active window's own viewport (#2661), not the stale
+      # session-level fallback: that field only tracks terminal-size changes
+      # (set on :ready/:resize) and never the window's scrolled position, so H/M/L
+      # previously resolved against whatever line was on screen right after the
+      # last resize instead of the screen the user is actually looking at.
+      vp = active_viewport(state)
+      {first_line, _last_line} = Viewport.visible_range(vp)
+      visible_rows = Viewport.content_rows(vp)
+      folds = viewport_folds(state)
+      last = max(FoldMap.visible_line_count(folds, Buffer.line_count(buf)) - 1, 0)
+
+      target =
+        case position do
+          :top -> first_line
+          :middle -> min(first_line + div(visible_rows, 2), last)
+          :bottom -> min(first_line + visible_rows - 1, last)
+        end
+
+      target_line = FoldMap.visible_to_buffer(folds, target)
+
+      Buffer.move_to(buf, {target_line, 0})
+      reset_desired_col(state)
+    end
+  end
+
+  @spec wrapped_screen_motion(state(), pid(), :top | :middle | :bottom) :: state()
+  defp wrapped_screen_motion(state, buf, position) do
     vp = active_viewport(state)
-    {first_line, _last_line} = Viewport.visible_range(vp)
     visible_rows = Viewport.content_rows(vp)
-    folds = viewport_folds(state)
-    last = max(FoldMap.visible_line_count(folds, Buffer.line_count(buf)) - 1, 0)
+    margin = min(scroll_margin(buf), div(visible_rows - 1, 2))
+    row = wrapped_motion_row(position, visible_rows, margin)
+    content_w = content_width(state)
+    opts = wrap_opts(buf, width_oracle(state))
 
-    target =
-      case position do
-        :top -> first_line
-        :middle -> min(first_line + div(visible_rows, 2), last)
-        :bottom -> min(first_line + visible_rows - 1, last)
-      end
+    Buffer.apply_motion(buf, fn doc, _cursor ->
+      wrapped_position_at_row(doc, vp, row, content_w, opts)
+    end)
 
-    target_line = FoldMap.visible_to_buffer(folds, target)
-
-    Buffer.move_to(buf, {target_line, 0})
     reset_desired_col(state)
   end
+
+  @spec wrapped_motion_row(
+          :top | :middle | :bottom,
+          pos_integer(),
+          non_neg_integer()
+        ) :: non_neg_integer()
+  defp wrapped_motion_row(:top, _visible_rows, margin), do: margin
+  defp wrapped_motion_row(:middle, visible_rows, _margin), do: div(visible_rows, 2)
+
+  defp wrapped_motion_row(:bottom, visible_rows, margin),
+    do: max(visible_rows - margin - 1, 0)
+
+  @spec wrapped_position_at_row(
+          Document.t(),
+          Viewport.t(),
+          non_neg_integer(),
+          pos_integer(),
+          keyword()
+        ) :: Buffer.position()
+  defp wrapped_position_at_row(doc, vp, target_row, content_w, opts) do
+    line_count = Document.line_count(doc)
+    top = min(vp.top, max(line_count - 1, 0))
+    skip = vp.visual_row_offset
+
+    case wrapped_position_at_row(doc, top, skip, target_row, content_w, opts, line_count) do
+      {:ok, position} -> position
+      :eof -> {max(line_count - 1, 0), 0}
+    end
+  end
+
+  @spec wrapped_position_at_row(
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          pos_integer(),
+          keyword(),
+          pos_integer()
+        ) :: {:ok, Buffer.position()} | :eof
+  defp wrapped_position_at_row(_doc, _line, _skip, target_row, _content_w, _opts, _line_count)
+       when target_row < 0,
+       do: :eof
+
+  defp wrapped_position_at_row(doc, line, skip, target_row, content_w, opts, line_count)
+       when line < line_count do
+    entry = Document.line_at(doc, line) |> then(&WrapMap.compute([&1], content_w, opts)) |> hd()
+    count = length(entry)
+
+    cond do
+      skip >= count ->
+        wrapped_position_at_row(doc, line + 1, skip - count, target_row, content_w, opts, line_count)
+
+      target_row == 0 ->
+        {:ok, {line, Enum.at(entry, skip).byte_offset}}
+
+      target_row < count - skip ->
+        {:ok, {line, Enum.at(entry, skip + target_row).byte_offset}}
+
+      true ->
+        wrapped_position_at_row(
+          doc,
+          line + 1,
+          0,
+          target_row - (count - skip),
+          content_w,
+          opts,
+          line_count
+        )
+    end
+  end
+
+  defp wrapped_position_at_row(_doc, _line, _skip, _target_row, _content_w, _opts, _line_count),
+    do: :eof
 
   # ── Page scrolling ────────────────────────────────────────────────────────
 
