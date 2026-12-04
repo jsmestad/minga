@@ -49,15 +49,15 @@ defmodule MingaEditor.RenderPipeline.ViewportRowAccountingTest do
 
   defp content_height({_r, _c, _w, h}), do: h
 
-  # The content area is filled when the emitted rows cover every content row.
-  # The free-scroll path (#2692) may paint one extra partially-visible remainder
-  # row below the last whole row, so "filled to within one spaced row" means the
-  # emitted count is the content height, plus at most that one remainder row.
+  # The viewport is filled when the emitted rows cover every content row. A
+  # plain windowed payload may also carry its bounded forward and backward
+  # overscan, so the payload can be up to the 50-row overscan larger than the
+  # viewport while remaining bounded.
   defp assert_fills_content(model, content_rows) do
     emitted = length(model.rows)
 
-    assert emitted in content_rows..(content_rows + 1),
-           "emitted rows (#{emitted}) should fill the #{content_rows}-row content area (plus at most one sub-row remainder)"
+    assert emitted in content_rows..(content_rows + 50),
+           "emitted rows (#{emitted}) should cover the #{content_rows}-row content area within the bounded overscan"
   end
 
   describe "native GUI row accounting (#2693)" do
