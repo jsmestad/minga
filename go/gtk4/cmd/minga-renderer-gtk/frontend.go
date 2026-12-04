@@ -35,6 +35,7 @@ type scene struct {
 	frame.Snapshot
 	chrome        map[byte]protocol.ChromePayload
 	presentations map[uint16]uint64
+	output        outputState
 	background    uint32
 	title         string
 }
@@ -220,6 +221,7 @@ func (f *frontend) prepareScene(candidate *frame.Candidate) (scene, error) {
 		next.chrome = maps.Clone(next.chrome)
 		next.presentations = maps.Clone(next.presentations)
 	}
+	outputOffered := false
 	for _, command := range candidate.Commands {
 		switch command.Kind {
 		case protocol.CommandSetWindowBg:
@@ -238,12 +240,26 @@ func (f *frontend) prepareScene(candidate *frame.Candidate) (scene, error) {
 			case generated.OPGuiTheme, generated.OPGuiFocusOwner, generated.OPGuiStatusBar,
 				generated.OPGuiMinibuffer, generated.OPGuiWhichKey, generated.OPGuiPicker,
 				generated.OPGuiPickerPreview, generated.OPGuiEmptyState,
-				generated.OPGuiSurfaceLayout, generated.OPGuiSplitSeparators, generated.OPGuiOutputDrawer:
+				generated.OPGuiSurfaceLayout, generated.OPGuiSplitSeparators:
 				next.chrome[chrome.Opcode] = chrome
 			case generated.OPGuiPickerSelection:
 				applyPickerSelection(next.chrome, chrome.PickerSelection)
+			case generated.OPGuiOutputDrawer:
+				update := chrome.OutputDrawer
+				if candidate.Keyframe && update.Offer != 0 && update.ReplaceRows == 0 {
+					return scene{}, fmt.Errorf("GTK output keyframe does not replace rows")
+				}
+				var err error
+				next.output, err = next.output.prepare(update, f.outputFit())
+				if err != nil {
+					return scene{}, err
+				}
+				outputOffered = true
 			}
 		}
+	}
+	if candidate.Keyframe && !outputOffered && next.output.Offer != 0 {
+		next.output = outputState{}
 	}
 	for id := range next.presentations {
 		if _, ok := next.Windows[id]; !ok {
@@ -339,6 +355,11 @@ func (f *frontend) applyFocus() {
 			return
 		}
 		target = f.chromeView.pickerQuery
+	} else if output := f.chromeView.output; owner.Surface == 18 && output != nil {
+		if focused := f.window.Focus(); focused != nil && gtk.BaseWidget(focused).IsAncestor(output.panel) {
+			return
+		}
+		target = output.title
 	} else if pane := f.panes[uint16(owner.WindowID)]; pane != nil {
 		target = pane.view
 	}
