@@ -50,6 +50,7 @@ defmodule MingaEditor.Commands.LinewiseRegisterTest do
 
     assert buffer_content(ctx) == "\nTARGET\n"
   end
+
   test "p keeps multiple all-empty linewise yanked rows" do
     ctx = start_editor("\n\nTARGET")
 
