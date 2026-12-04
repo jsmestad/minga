@@ -1,16 +1,3 @@
-# From the repository root, with Elan on PATH:
-# MIX_ENV=test mix deps.get && MIX_ENV=test mix compile && elixir scripts/lynx/turn_execution.exs
-Mix.install(
-  [{:lynx, github: "josevalim/lynx", ref: "97be49143f975f9c5b1373e5d5f8713972d9ab16"}],
-  system_env: [{"ELAN_TOOLCHAIN", "leanprover/lean4:v4.36.0"}]
-)
-
-for ebin <- Path.wildcard(Path.expand("../../_build/test/lib/*/ebin", __DIR__)) do
-  Code.append_path(ebin)
-end
-
-ExUnit.start()
-
 defmodule MingaAgent.TurnExecutionLaws do
   # Lynx invokes Lake in an external process to check each group of laws.
   use ExUnit.Case, async: false

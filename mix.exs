@@ -21,7 +21,7 @@ defmodule Minga.MixProject do
       test_paths: test_paths(Mix.env()),
       # The storyboard's fixture project is test data with its own test files, not part of this suite.
       test_load_filters: [&(String.ends_with?(&1, "_test.exs") and not fixture_path?(&1))],
-      test_ignore_filters: [&fixture_path?/1],
+      test_ignore_filters: [&fixture_path?/1, &String.ends_with?(&1, "_laws.exs")],
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
