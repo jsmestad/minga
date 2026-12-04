@@ -287,6 +287,64 @@ class PublishHomebrewReleaseTest(unittest.TestCase):
         self.assertEqual(self.state()["events"], [])
 
 
+class PublicationOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = self.enterContext(tempfile.TemporaryDirectory())
+        self.git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TEMPLATE_DIR="")
+        self.git("init", "-q")
+        self.older = self.commit("older qualified source")
+        self.released = self.commit("published source")
+        self.newer = self.commit("newer qualified source")
+        self.git("tag", "v0.1.0-dev.9", self.older)
+        self.git("tag", "v0.1.0-dev.10", self.released)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.repo, *args], env=self.git_env, text=True).strip()
+
+    def commit(self, message):
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message, "--allow-empty")
+        return self.git("rev-parse", "HEAD")
+
+    def check_order(self, generation, source):
+        return subprocess.run(
+            [SCRIPT, "--check-order", "bundle", f"0.1.0-dev.{generation}", source],
+            cwd=self.repo, env=self.git_env, text=True, capture_output=True, timeout=10,
+        )
+
+    def test_neither_late_coverage_nor_late_packaging_can_move_publication_backwards(self):
+        cases = [
+            (11, self.older, "stale"),  # Older source whose CI finished late has a higher run number.
+            (9, self.newer, "stale"),  # Newer source finished packaging after a higher run already shipped.
+            (11, self.released, "stale"),  # A separate run must not publish the same source twice.
+            (10, self.released, "publish"),  # The original run can finish publishing downstream.
+            (11, self.newer, "publish"),
+        ]
+        for generation, source, expected in cases:
+            with self.subTest(generation=generation, source=source):
+                result = self.check_order(generation, source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_exact_retry_does_not_replace_a_newer_source_published_by_the_old_workflow(self):
+        self.git("tag", "v0.1.0-dev.12", self.released)
+        self.git("tag", "v0.1.0-dev.11", self.newer)
+        next_source = self.commit("source after the cutover")
+        for generation, source, expected in (
+            (12, self.released, "stale"),
+            (13, self.newer, "stale"),
+            (13, next_source, "publish"),
+        ):
+            with self.subTest(generation=generation, source=source):
+                result = self.check_order(generation, source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_reusing_the_published_version_for_a_different_source_fails(self):
+        result = self.check_order(10, self.newer)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already belongs to a different source", result.stderr)
+
+
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "gh":
         fixture_gh(sys.argv[1:])

@@ -9,6 +9,7 @@ import subprocess
 
 WORKFLOW = ".github/workflows/ci.yml"
 VERDICT = "Release coverage"
+RUN_BASELINE = ".github/rolling-release-run-baseline"
 
 
 def api(path):
@@ -61,6 +62,21 @@ def source_generation(source):
         raise ValueError("rolling source is not on protected main first-parent history") from error
 
 
+def rolling_generation(source, workflow, run_number):
+    # The first main revision with the baseline bounds the numbers issued by the old workflow.
+    cutover = subprocess.check_output([
+        "git", "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A", "--no-patch", "-1", "--format=%H",
+        workflow, "--", RUN_BASELINE,
+    ], text=True).strip()
+    if not cutover:
+        return source_generation(source)
+    baseline = int(subprocess.check_output(["git", "show", f"{cutover}:{RUN_BASELINE}"], text=True))
+    if type(run_number) is not int or run_number <= baseline:
+        raise ValueError("rolling release run must be after the cutover run baseline")
+    ceiling = int(subprocess.check_output(["git", "rev-list", "--count", "--first-parent", cutover], text=True))
+    return ceiling + run_number - baseline
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo")
@@ -68,12 +84,9 @@ def main():
     parser.add_argument("run_id", type=int)
     parser.add_argument("attempt", type=int)
     parser.add_argument("--latest", action="store_true")
-    parser.add_argument("--print-generation", action="store_true")
     args = parser.parse_args()
     try:
         require_coverage(args.repo, args.source, args.run_id, args.attempt, latest=args.latest)
-        if args.print_generation:
-            print(source_generation(args.source))
     except (KeyError, TypeError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release coverage unavailable: {error}\n")
 

@@ -69,8 +69,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" = true
           git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
           if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            ROLLING_GENERATION=$(python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT" --latest --print-generation)
-            export ROLLING_GENERATION
+            python3 scripts/release_ci_coverage.py "$GITHUB_REPOSITORY" "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT" --latest
           fi
           git show "$SOURCE_SHA:mix.exs" > "$RUNNER_TEMP/source-mix.exs"
           git show "$SOURCE_SHA:.tool-versions" > "$RUNNER_TEMP/source-tool-versions"
@@ -106,13 +105,16 @@ jobs:
           PY
           )
           SOURCE_VERSION=$(python3 - <<'PY'
-          import os, pathlib, re
+          import os, pathlib, re, sys
+          sys.path.insert(0, "scripts")
+          from release_ci_coverage import rolling_generation
           source = pathlib.Path(os.environ['RUNNER_TEMP'], 'source-mix.exs').read_text()
           versions = re.findall(r'^\s*@version "([^"]+)"', source, re.M)
           assert len(versions) == 1, 'Missing unique source version'
           if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
               assert re.fullmatch(r"\d+\.\d+\.\d+", versions[0]), "Rolling builds require a numeric source version"
-              print(versions[0] + "-dev." + os.environ["ROLLING_GENERATION"])
+              generation = rolling_generation(os.environ["SOURCE_SHA"], os.environ["WORKFLOW_SHA"], int(os.environ["GITHUB_RUN_NUMBER"]))
+              print(f"{versions[0]}-dev.{generation}")
           else:
               assert versions == [os.environ["SOURCE_VERSION"]], "Source/app version mismatch"
               print(versions[0])
@@ -708,6 +710,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -740,17 +743,20 @@ jobs:
             cmp "$package" "tested-linux/packages/${package##*/}"
           done
           cp linux-packages/* bundle/
-      - name: Preflight tap access and check its current generation
+      - name: Check the released source and version and preflight the tap
         id: tap
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          state=$(scripts/publish-homebrew-tap prepare bundle "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/homebrew-tap")
+          state=$(scripts/publish-homebrew-release --check-order bundle "$VERSION" "$SOURCE_SHA")
+          if [[ $state == publish ]]; then
+            state=$(scripts/publish-homebrew-tap prepare bundle "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/homebrew-tap")
+          fi
           case "$state" in publish|current|stale) ;; *) exit 1 ;; esac
           printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
           if [[ $state == stale ]]; then
-            echo 'Skipped: the Homebrew tap already has a newer release.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Skipped: this candidate does not advance the published source and version.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Recheck the candidate's qualifying CI attempt before publication
         if: steps.tap.outputs.state != 'stale'
@@ -776,7 +782,7 @@ jobs:
   # then builds and installs it from the public URLs before pushing.
   publish-aur:
     name: Publish the AUR package
-    # A stale tap means a newer build already published its own release; this version has none.
+    # A stale candidate must not advance a downstream channel.
     if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04
@@ -894,7 +900,7 @@ jobs:
   # distributions, and only then uploads to packages.mingacode.dev.
   publish-package-repos:
     name: Publish the apt, dnf and pacman repositories
-    # A stale tap means a newer build already published its own release; this version has none.
+    # A stale candidate must not advance a downstream channel.
     if: github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'getminga/minga' && needs.publish-homebrew.outputs.tap_state != 'stale'
     needs: [validate, publish-homebrew]
     runs-on: ubuntu-24.04

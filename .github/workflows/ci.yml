@@ -136,6 +136,7 @@ jobs:
               ".github/actions/native-release-prerequisites/**",
               ".github/workflows/release.yml",
               ".github/workflows/verify-release-candidate.yml",
+              ".github/rolling-release-run-baseline",
               ".github/release-targets.json",
               "scripts/stamp-rolling-app",
               "scripts/qualify-homebrew-upgrade",
