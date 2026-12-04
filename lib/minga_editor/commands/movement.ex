@@ -697,7 +697,7 @@ defmodule MingaEditor.Commands.Movement do
                preview
              ) do
           {:ok, display_map, _viewport, _bottom?, _matches} ->
-            entry = Enum.at(display_map.entries, target_row) || List.last(display_map.entries)
+            entry = target_entry(display_map.entries, target_row)
 
             target =
               mixed_entry_position(
@@ -720,6 +720,25 @@ defmodule MingaEditor.Commands.Movement do
   catch
     :exit, _ -> nil
   end
+
+  @spec target_entry([DisplayMap.entry()], non_neg_integer()) :: DisplayMap.entry() | nil
+  defp target_entry(entries, row) do
+    entries = Enum.with_index(entries)
+
+    case Enum.find(entries, fn {entry, index} -> index >= row and source_entry?(entry) end) do
+      {entry, _index} ->
+        entry
+
+      nil ->
+        entries
+        |> Enum.reverse()
+        |> Enum.find_value(fn {entry, _index} -> if source_entry?(entry), do: entry end)
+    end
+  end
+
+  defp source_entry?({_line, {:virtual_line, _}}), do: false
+  defp source_entry?({_line, {:block, _, _}}), do: false
+  defp source_entry?(_entry), do: true
 
   @spec mixed_entry_position(
           DisplayMap.t(),
