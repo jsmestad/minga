@@ -20,6 +20,8 @@ defmodule MingaEditor.Commands.Movement do
   alias MingaEditor.BufferDecorations
   alias MingaEditor.Renderer.MixedLayout
   alias MingaEditor.Renderer.SearchHighlight
+  alias Minga.Core.PositionEncoding
+  alias MingaEditor.RenderModel.Window.SourceOffsetMap
 
   alias MingaEditor.DisplayMap
   alias MingaEditor.Renderer.Gutter
@@ -625,7 +627,7 @@ defmodule MingaEditor.Commands.Movement do
     if mixed_layout_required?(state, buf) do
       case mixed_wrapped_position_at_row(state, buf, vp, row) do
         nil -> :ok
-        target -> Buffer.move_to(buf, target)
+        {version, target} -> Buffer.move_to_if_version(buf, version, target)
       end
     else
       content_w = content_width(state)
@@ -646,7 +648,10 @@ defmodule MingaEditor.Commands.Movement do
         try do
           snapshot = Buffer.render_snapshot(buf, 0, 0)
           decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
-          DisplayMap.required?(fold_map, decorations)
+
+          DisplayMap.required?(fold_map, decorations) or
+            Enum.any?(decorations.virtual_texts, &(&1.placement == :inline)) or
+            decorations.conceal_ranges != []
         catch
           :exit, _ -> false
         end
@@ -691,7 +696,16 @@ defmodule MingaEditor.Commands.Movement do
              ) do
           {:ok, display_map, _viewport, _bottom?, _matches} ->
             entry = Enum.at(display_map.entries, target_row) || List.last(display_map.entries)
-            mixed_entry_position(display_map, entry)
+
+            target =
+              mixed_entry_position(
+                display_map,
+                entry,
+                decorations,
+                Buffer.get_option(buf, :tab_width)
+              )
+
+            if target, do: {snapshot.version, target}
 
           :stale ->
             nil
@@ -704,18 +718,26 @@ defmodule MingaEditor.Commands.Movement do
     :exit, _ -> nil
   end
 
-  @spec mixed_entry_position(DisplayMap.t(), DisplayMap.entry() | nil) :: Buffer.position() | nil
-  defp mixed_entry_position(_display_map, nil), do: nil
+  @spec mixed_entry_position(
+          DisplayMap.t(),
+          DisplayMap.entry() | nil,
+          Minga.Core.Decorations.t(),
+          pos_integer()
+        ) :: Buffer.position() | nil
+  defp mixed_entry_position(_display_map, nil, _decorations, _tab_width), do: nil
 
-  defp mixed_entry_position(display_map, {line, {:wrapped, segment}}) do
-    display_map
-    |> DisplayMap.source(line)
-    |> then(&DisplayMap.segments(&1, segment, 1))
-    |> hd()
-    |> then(&{line, &1.byte_offset})
+  defp mixed_entry_position(display_map, {line, {:wrapped, segment}}, decorations, tab_width) do
+    {source, _offset, composed, _rows, _count} = DisplayMap.source(display_map, line)
+    [row] = DisplayMap.segments(DisplayMap.source(display_map, line), segment, 1)
+    source_map = SourceOffsetMap.new(source, composed, decorations, line, tab_width: tab_width)
+
+    composed_utf16 =
+      PositionEncoding.to_lsp({line, row.byte_offset}, composed, :utf16)["character"]
+
+    {line, SourceOffsetMap.composed_utf16_to_source_byte(source_map, composed_utf16, :start)}
   end
 
-  defp mixed_entry_position(_display_map, {line, _type}), do: {line, 0}
+  defp mixed_entry_position(_display_map, {line, _type}, _decorations, _tab_width), do: {line, 0}
 
   @spec wrapped_motion_row(
           :top | :middle | :bottom,
