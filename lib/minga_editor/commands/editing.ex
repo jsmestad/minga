@@ -1092,11 +1092,38 @@ defmodule MingaEditor.Commands.Editing do
       nil ->
         state
 
+      text when reg_type == :linewise ->
+        paste_linewise_repeated(buf, text, direction, count)
+        state
+
       text ->
         repeated_text = if count == 1, do: text, else: String.duplicate(text, count)
         paste_content(buf, repeated_text, reg_type, direction)
         state
     end
+  end
+
+  @spec paste_linewise_repeated(pid(), String.t(), :before | :after, pos_integer()) :: :ok
+  defp paste_linewise_repeated(buf, text, direction, count) do
+    {line, _col} = Buffer.cursor(buf)
+    content = String.trim_trailing(text, "\n")
+
+    case direction do
+      :after ->
+        line_text = Buffer.lines(buf, line, 1) |> List.first() |> then(&(&1 || ""))
+        Buffer.move_to(buf, {line, byte_size(line_text)})
+        Buffer.insert_char(buf, String.duplicate("\n" <> content, count))
+        Buffer.move_to(buf, {line + 1, 0})
+        move_to_first_nonblank(buf)
+
+      :before ->
+        Buffer.move_to(buf, {line, 0})
+        Buffer.insert_char(buf, String.duplicate(content <> "\n", count))
+        Buffer.move_to(buf, {line, 0})
+        move_to_first_nonblank(buf)
+    end
+
+    :ok
   end
 
   # ── Paste helpers ──────────────────────────────────────────────────────────

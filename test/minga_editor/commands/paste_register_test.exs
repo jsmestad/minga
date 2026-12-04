@@ -31,6 +31,21 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     assert buffer_content(before_ctx) == "X\nXXabc\n"
   end
 
+  test "counted puts preserve repeated blank line payloads" do
+    cases = [
+      {~S[gg"ayyj"a2p], "\nTARGET\n\n\nTAIL\n"},
+      {~S[ggyyj2p], "\nTARGET\n\n\nTAIL\n"},
+      {~S[gg"ayyj"a2P], "\n\n\nTARGET\nTAIL\n"},
+      {~S[ggyyj2P], "\n\n\nTARGET\nTAIL\n"}
+    ]
+
+    for {keys, expected} <- cases do
+      ctx = start_editor("\nTARGET\nTAIL\n")
+      send_keys_sync(ctx, keys)
+      assert buffer_content(ctx) == expected
+    end
+  end
+
   test "counted named paste before uses the selected register for every copy" do
     ctx = start_editor("ALPHA\nBETA\nTARGET\n")
 
