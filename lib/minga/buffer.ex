@@ -620,6 +620,11 @@ defmodule Minga.Buffer do
   @spec insert_lines_below(t(), String.t()) :: :ok | {:error, :read_only}
   defdelegate insert_lines_below(server, lines), to: BufferProcess
 
+  @doc "Inserts the lines of a file below the captured caret, as one undo step."
+  @spec insert_file_lines_if_current(t(), Cursor.checkpoint(), String.t()) ::
+          :ok | {:error, :stale | :read_only | :invalid_range}
+  defdelegate insert_file_lines_if_current(server, checkpoint, text), to: BufferProcess
+
   @doc """
   Replace a characterwise inclusive range with new text (the general-purpose edit operation).
 

@@ -3172,21 +3172,23 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec execute_read(state(), pid(), String.t()) :: state()
   defp execute_read(state, buf, filename) do
     expanded_path = Path.expand(filename)
+    checkpoint = Buffer.cursor_checkpoint(buf)
 
     case File.read(expanded_path) do
       {:ok, content} ->
-        cursor = Buffer.cursor(buf)
-        {_line, col} = cursor
+        case Buffer.insert_file_lines_if_current(buf, checkpoint, content) do
+          :ok ->
+            NoticeWorkflow.publish(state, "Read #{expanded_path}")
 
-        content_to_insert =
-          if col == 0 do
-            content <> "\n"
-          else
-            "\n" <> content <> "\n"
-          end
+          {:error, :read_only} ->
+            NoticeWorkflow.publish(state, "Buffer is read-only, read skipped")
 
-        Buffer.insert_text(buf, content_to_insert)
-        NoticeWorkflow.publish(state, "Read #{expanded_path}")
+          {:error, :stale} ->
+            stale_ex_selection(state)
+
+          {:error, :invalid_range} ->
+            NoticeWorkflow.publish(state, "Invalid text in #{filename}")
+        end
 
       {:error, reason} ->
         NoticeWorkflow.publish(

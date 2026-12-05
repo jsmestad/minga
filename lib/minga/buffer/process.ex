@@ -282,6 +282,13 @@ defmodule Minga.Buffer.Process do
   @spec insert_lines_below(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
   def insert_lines_below(server, lines), do: GenServer.call(server, {:insert_lines_below, lines})
 
+  @doc "Inserts file lines below the caret, only if the captured cursor and edit sequence still match."
+  @spec insert_file_lines_if_current(GenServer.server(), Cursor.checkpoint(), String.t()) ::
+          :ok | {:error, :stale | :read_only | :invalid_range}
+  def insert_file_lines_if_current(server, checkpoint, text) when is_binary(text) do
+    GenServer.call(server, {:insert_file_lines_if_current, checkpoint, text})
+  end
+
   @doc """
   Replaces a characterwise inclusive range with new text, as one undo entry.
 
@@ -2342,6 +2349,42 @@ defmodule Minga.Buffer.Process do
     result = {:edited, Cursor.place(inserted, {line + 1, 0}), delta}
 
     {:reply, :ok, record_operation(%{state | document: original}, result, EditSource.user())}
+  end
+
+  def handle_call(
+        {:insert_file_lines_if_current, _checkpoint, _text},
+        _from,
+        %{read_only: true} = state
+      ),
+      do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:insert_file_lines_if_current, checkpoint, text}, _from, state) do
+    current = {Document.cursor(state.document), ChangeLog.sequence(state.change_log)}
+
+    if checkpoint == current do
+      case Operation.insert_file_lines_below(state.document, text) do
+        :unchanged ->
+          {:reply, :ok, state}
+
+        {:edited, doc, delta} ->
+          source = EditSource.user()
+
+          new_state =
+            apply_operation(
+              state,
+              {:delta, doc, delta},
+              source,
+              {:force_delta, EditSource.to_undo_source(source), :record_delta}
+            )
+
+          {:reply, :ok, new_state}
+
+        {:error, :invalid_range} = error ->
+          {:reply, error, state}
+      end
+    else
+      {:reply, {:error, :stale}, state}
+    end
   end
 
   def handle_call(
