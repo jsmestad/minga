@@ -13,6 +13,16 @@ defmodule Minga.LSP.SyncServerTest do
 
   @moduletag :tmp_dir
 
+  test "file URI conversion keeps filename punctuation, Unicode and literal percent escapes distinct" do
+    path = "/tmp/café + #1?%23.ex"
+    uri = "file:///tmp/caf%C3%A9%20+%20%231%3F%2523.ex"
+    assert SyncServer.path_to_uri(path) == uri
+    assert SyncServer.uri_to_path(uri) == path
+
+    assert SyncServer.uri_to_path("untitled:work%20in%20progress") ==
+             "untitled:work%20in%20progress"
+  end
+
   # Each test runs its own SyncServer with a private ETS table, event bus, buffer registry and
   # options, so restarting it never touches the application's singleton or another test.
   setup do

@@ -53,8 +53,8 @@ defmodule MingaEditor.Commands.Lsp do
 
   def execute(state, :lsp_restart) do
     failed =
-      for {{name, "file://" <> root}, _reason} <- LSPState.failed_servers(state.lsp),
-          do: {name, root}
+      for {{name, "file://" <> _ = uri}, _reason} <- LSPState.failed_servers(state.lsp),
+          do: {name, SyncServer.uri_to_path(uri)}
 
     case failed do
       [] -> restart_active_clients(state)
@@ -107,7 +107,7 @@ defmodule MingaEditor.Commands.Lsp do
   @doc "Retries only the failed instance offered to the user."
   @spec recover(state(), {atom(), String.t()}) :: state()
   def recover(state, {name, root} = key) do
-    instance = {name, "file://" <> root}
+    instance = {name, SyncServer.path_to_uri(root)}
 
     if LSPState.failed_server?(state.lsp, instance) do
       SyncServer.retry_client(key)
@@ -166,7 +166,7 @@ defmodule MingaEditor.Commands.Lsp do
     state
     |> configured_active_keys()
     |> Enum.filter(fn {name, root} ->
-      LSPState.failed_server?(state.lsp, {name, "file://" <> root})
+      LSPState.failed_server?(state.lsp, {name, SyncServer.path_to_uri(root)})
     end)
   end
 
@@ -231,7 +231,7 @@ defmodule MingaEditor.Commands.Lsp do
       failures
       |> Enum.sort()
       |> Enum.map_join("\n\n", fn {{name, uri}, reason} ->
-        root = if uri, do: String.replace_prefix(uri, "file://", ""), else: "Unknown"
+        root = if uri, do: SyncServer.uri_to_path(uri), else: "Unknown"
         detail = inspect(reason, limit: 4, printable_limit: 160)
         "**#{name}** `failed`\n- Root: `#{root}`\n- Failure: `#{detail}`"
       end)

@@ -613,7 +613,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     case reference do
       [path, line] ->
         root = MingaEditor.Input.InlineOverlay.project_root(state)
-        uri = "file://" <> Path.expand(path, root)
+        uri = Minga.LSP.SyncServer.path_to_uri(Path.expand(path, root))
 
         state
         |> close()

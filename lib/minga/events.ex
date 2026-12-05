@@ -337,7 +337,7 @@ defmodule Minga.Events do
         %__MODULE__{
           name: name,
           status: status,
-          uri: "file://#{root_path}",
+          uri: Minga.LSP.SyncServer.path_to_uri(root_path),
           failure: failure,
           reconciliation_ref: reconciliation_ref
         },
