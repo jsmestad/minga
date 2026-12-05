@@ -623,22 +623,25 @@ defmodule Minga.LSP.Client do
         _from,
         %{status: :ready} = state
       ) do
-    case synchronize_document(state, uri, buffer, snapshot) do
-      {:ok, state, doc} ->
-        {id, state} = send_request(state, method, params)
-        state = put_pending(state, id, method, {:async, caller, ref})
+    with :ok <- require_formatting_uri(method, params, uri),
+         {:ok, state, doc} <- synchronize_document(state, uri, buffer, snapshot) do
+      {id, state} = send_request(state, method, params)
+      state = put_pending(state, id, method, {:async, caller, ref})
 
-        baseline =
-          if scope == :workspace do
-            state.open_documents
-          else
-            %{document_context(state, doc) | workspace_baselines: state.open_documents}
-          end
+      baseline =
+        if scope == :workspace do
+          state.open_documents
+        else
+          %{
+            document_context(state, doc)
+            | workspace_baselines: state.open_documents,
+              buffer_file_path: snapshot.file_path
+          }
+        end
 
-        {:reply, {:ok, ref, baseline}, state}
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
+      {:reply, {:ok, ref, baseline}, state}
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -1526,6 +1529,15 @@ defmodule Minga.LSP.Client do
       )
     end)
   end
+
+  @spec require_formatting_uri(String.t(), map(), String.t()) :: :ok | {:error, :stale_document}
+  defp require_formatting_uri("textDocument/formatting", params, uri) do
+    if get_in(params, ["textDocument", "uri"]) == uri,
+      do: :ok,
+      else: {:error, :stale_document}
+  end
+
+  defp require_formatting_uri(_method, _params, _uri), do: :ok
 
   # Admits a request for the buffer state in `snapshot`, sending the snapshot's text first when the server is behind.
   @spec synchronize_document(State.t(), String.t(), pid(), TextSnapshot.t()) ::

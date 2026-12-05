@@ -24,6 +24,7 @@ defmodule Minga.Test.MockLSPServer do
           | {:report_cancellations, boolean()}
           | {:incremental_sync, boolean()}
           | {:semantic_tokens, boolean()}
+          | {:formatting, boolean()}
           | {:stderr_banner, boolean()}
           | {:position_encoding, String.t()}
           | {:initialize, :stall | {:gate, Path.t()}}
@@ -45,6 +46,7 @@ defmodule Minga.Test.MockLSPServer do
         {Keyword.get(opts, :report_cancellations, false), "--report-cancellations"},
         {Keyword.get(opts, :incremental_sync, false), "--incremental-sync"},
         {Keyword.get(opts, :semantic_tokens, false), "--semantic-tokens"},
+        {Keyword.get(opts, :formatting, false), "--formatting"},
         {Keyword.get(opts, :stderr_banner, false), "--stderr-banner"},
         {true, "--position-encoding=#{Keyword.get(opts, :position_encoding, "utf-8")}"}
       ]

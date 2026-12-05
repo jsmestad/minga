@@ -80,6 +80,33 @@ defmodule Minga.Buffer.SaveEventsTest do
   end
 
   @tag :tmp_dir
+  test "versioned save rejects a retargeted path even after a format committed", ctx do
+    path = Path.join(ctx.tmp_dir, "original.txt")
+    renamed = Path.join(ctx.tmp_dir, "renamed.txt")
+    File.write!(path, "original")
+    buffer = start_buffer(path, ctx)
+    :ok = BufferProcess.insert_text(buffer, "formatted ")
+    version = BufferProcess.version(buffer)
+
+    File.rename!(path, renamed)
+    assert :ok = BufferProcess.retarget_path(buffer, renamed)
+    assert BufferProcess.version(buffer) == version
+
+    assert {:error, :stale} =
+             BufferProcess.save_if_version(buffer, version, expected_path: path)
+
+    assert File.read!(renamed) == "original"
+    assert BufferProcess.dirty?(buffer)
+    refute_received {:minga_event, :buffer_saved, %Events.BufferEvent{buffer: ^buffer}}
+
+    assert :ok =
+             BufferProcess.save_if_version(buffer, version, expected_path: Path.expand(renamed))
+
+    assert File.read!(renamed) == "formatted original"
+    assert_saved(buffer, Path.expand(renamed))
+  end
+
+  @tag :tmp_dir
   test "save_as_if_version rejects stale content and publishes no saved event", ctx do
     target = Path.join(ctx.tmp_dir, "save-as-if-version-stale.txt")
     buffer = start_scratch(ctx)

@@ -141,7 +141,7 @@ defmodule MingaEditor.Handlers.LspEventHandler do
         state = %{state | lsp: (&LSPState.drop_format(&1, ref)).(state.lsp)}
         FormatLifecycle.cancel(operation)
         state = NoticeWorkflow.publish(state, "Format timed out [r to retry]")
-        state = continue_format_save(state, operation.continuation, {:failed, :timeout})
+        state = continue_format_save(state, operation, {:failed, :timeout})
         {state, [:render_now]}
     end
   end
@@ -160,13 +160,14 @@ defmodule MingaEditor.Handlers.LspEventHandler do
           EditorState.t()
   defp dispatch_pending_response({:format, operation}, state, result) do
     FormatLifecycle.finish(operation)
+    {path, _version, _sequence} = operation.identity
 
     {state, terminal} =
       LspActions.handle_formatting_response(
         state,
         result,
         operation.buffer,
-        operation.version,
+        operation.identity,
         operation.encoding
       )
 
@@ -174,13 +175,13 @@ defmodule MingaEditor.Handlers.LspEventHandler do
       case terminal do
         {:committed, _version} ->
           label = if operation.continuation, do: "Format on save", else: "Formatted (LSP)"
-          MessageLog.record_file(state, label, operation.file_path)
+          MessageLog.record_file(state, label, path)
 
         _other ->
           state
       end
 
-    continue_format_save(state, operation.continuation, terminal)
+    continue_format_save(state, operation, terminal)
   end
 
   defp dispatch_pending_response(
@@ -317,13 +318,17 @@ defmodule MingaEditor.Handlers.LspEventHandler do
 
   @spec continue_format_save(
           EditorState.t(),
-          BufferManagement.save_continuation() | nil,
+          MingaEditor.State.LSP.FormatOperation.t(),
           BufferManagement.format_terminal()
         ) :: EditorState.t()
-  defp continue_format_save(state, nil, _terminal), do: state
+  defp continue_format_save(state, %{continuation: nil}, _terminal), do: state
 
-  defp continue_format_save(state, continuation, terminal) do
-    BufferManagement.continue_after_format(state, continuation, terminal)
+  defp continue_format_save(state, operation, terminal) do
+    {path, _version, _sequence} = operation.identity
+
+    BufferManagement.continue_after_format(state, operation.continuation, terminal,
+      expected_path: path
+    )
   end
 
   @spec apply_completion_resolve_response(

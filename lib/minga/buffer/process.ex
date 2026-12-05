@@ -696,6 +696,8 @@ defmodule Minga.Buffer.Process do
   @doc """
   Saves the buffer content to the associated file only when the version matches.
 
+  Option `:expected_path` also requires the buffer's file path to match, in the same mailbox turn as the save.
+
   Option `:drop_minga_waits`, a list of task ids, first drops those tasks' Minga edits waiting for this save, in the same call, as `drop_minga_waits/2` does. A reject that saves first passes it (ADR-0012, decision 6).
   """
   @spec save_if_version(GenServer.server(), non_neg_integer(), keyword()) ::
@@ -2705,22 +2707,21 @@ defmodule Minga.Buffer.Process do
   def handle_call(:save, _from, state), do: save_current_reply(state)
 
   def handle_call({:save_if_version, expected_version, opts}, _from, state) do
-    # A reject that saves first drops the task's parked edits in the same call, so none can park in between and
-    # land through this save (ADR-0012, decision 6).
-    state = Enum.reduce(Keyword.get(opts, :drop_minga_waits, []), state, &drop_task_waits/2)
+    case check_expected_save_path(state, opts) do
+      :ok ->
+        # A reject that saves first drops the task's parked edits in the same call, so none can park in between and
+        # land through this save (ADR-0012, decision 6).
+        state = Enum.reduce(Keyword.get(opts, :drop_minga_waits, []), state, &drop_task_waits/2)
+        save_if_current_version(state, expected_version, opts)
 
-    if BufState.version(state) == expected_version do
-      case apply_save_transforms(state, opts) do
-        {:ok, state} -> save_current_reply(state)
-        {:error, reason} -> {:reply, {:error, reason}, state}
-      end
-    else
-      {:reply, {:error, :stale}, state}
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
   def handle_call({:save_task_reject, version, offer, opts}, _from, state) do
-    with :ok <- check_reject_save_version(state, version, offer),
+    with :ok <- check_expected_save_path(state, opts),
+         :ok <- check_reject_save_version(state, version, offer),
          {:ok, _target} <- reissue_task_reject(state, offer) do
       save_task_reject_reply(state, offer, opts)
     else
@@ -4190,7 +4191,8 @@ defmodule Minga.Buffer.Process do
   @spec save_as_if_current_version(state(), non_neg_integer(), SaveIntent.t(), keyword()) ::
           {:reply, term(), state()}
   defp save_as_if_current_version(state, expected_version, intent, opts) do
-    if BufState.version(state) == expected_version do
+    if BufState.version(state) == expected_version and
+         check_expected_save_path(state, opts) == :ok do
       save_as_admitted(state, intent, opts)
     else
       {:reply, {:error, :stale}, state}
@@ -4214,6 +4216,27 @@ defmodule Minga.Buffer.Process do
     case apply_save_transforms(state, opts) do
       {:ok, state} -> save_as_reply(state, intent)
       {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  @spec save_if_current_version(state(), non_neg_integer(), keyword()) :: tuple()
+  defp save_if_current_version(state, expected_version, opts) do
+    if BufState.version(state) == expected_version do
+      case apply_save_transforms(state, opts) do
+        {:ok, state} -> save_current_reply(state)
+        {:error, reason} -> {:reply, {:error, reason}, state}
+      end
+    else
+      {:reply, {:error, :stale}, state}
+    end
+  end
+
+  @spec check_expected_save_path(state(), keyword()) :: :ok | {:error, :stale}
+  defp check_expected_save_path(state, opts) do
+    case Keyword.fetch(opts, :expected_path) do
+      :error -> :ok
+      {:ok, path} when path == state.file_path -> :ok
+      {:ok, _other} -> {:error, :stale}
     end
   end
 

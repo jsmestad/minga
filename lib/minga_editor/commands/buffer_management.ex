@@ -2012,6 +2012,9 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp application_quit_setup_failure_detail({:formatter_not_found, command}),
     do: "formatter not found: #{command}"
 
+  defp application_quit_setup_failure_detail({:lsp_request_rejected, reason}),
+    do: "LSP format request rejected: #{reason}"
+
   defp application_quit_setup_failure_detail(:scheduler_unavailable),
     do: "formatter scheduler unavailable"
 
@@ -2245,6 +2248,9 @@ defmodule MingaEditor.Commands.BufferManagement do
         {:pending, state} ->
           {:pending, state}
 
+        {:rejected, state} ->
+          {:error, state}
+
         {:ready, state} ->
           finish_save_continuation(state, continuation, :unchanged)
       end
@@ -2468,6 +2474,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     case maybe_format_on_save(state, buf, continuation) do
       {:pending, state} -> state
+      {:rejected, state} -> state
       {:ready, state} -> elem(finish_save_continuation(state, continuation, :unchanged), 1)
     end
   end
@@ -2523,6 +2530,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     case maybe_format_on_save(state, buffer, continuation) do
       {:pending, state} -> state
+      {:rejected, state} -> state
       {:ready, state} -> elem(finish_save_continuation(state, continuation, :unchanged), 1)
     end
   end
@@ -2544,10 +2552,11 @@ defmodule MingaEditor.Commands.BufferManagement do
           state(),
           pid(),
           non_neg_integer(),
-          {save_then(), [String.t()], BufferProcess.task_reject_offer() | nil}
+          {save_then(), [String.t()], BufferProcess.task_reject_offer() | nil},
+          keyword()
         ) :: save_result()
-  defp save_then_now(state, buffer, version, {then, drop_tasks, offer}) do
-    opts = [drop_minga_waits: drop_tasks] ++ save_transform_opts(buffer)
+  defp save_then_now(state, buffer, version, {then, drop_tasks, offer}, opts) do
+    opts = [drop_minga_waits: drop_tasks] ++ opts ++ save_transform_opts(buffer)
 
     saved =
       if offer,
@@ -2583,7 +2592,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   # ── Pre-save transforms ─────────────────────────────────────────────────
 
   @spec maybe_format_on_save(state(), pid(), save_continuation()) ::
-          {:pending, state()} | {:ready, state()}
+          {:pending, state()} | {:ready, state()} | {:rejected, state()}
   defp maybe_format_on_save(state, buf, continuation) do
     if Buffer.get_option(buf, :format_on_save) do
       Commands.Formatting.format_for_save(state, buf, continuation)
@@ -2592,19 +2601,24 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  @spec continue_after_format(state(), save_continuation(), format_terminal()) :: state()
-  def continue_after_format(state, continuation, terminal) do
-    elem(finish_save_continuation(state, continuation, terminal), 1)
+  @spec continue_after_format(state(), save_continuation(), format_terminal(), keyword()) ::
+          state()
+  def continue_after_format(state, continuation, terminal, opts \\ []) do
+    elem(finish_save_continuation(state, continuation, terminal, opts), 1)
   end
 
-  @spec finish_save_continuation(state(), save_continuation(), format_terminal()) :: save_result()
+  @spec finish_save_continuation(state(), save_continuation(), format_terminal(), keyword()) ::
+          save_result()
+  defp finish_save_continuation(state, continuation, terminal, opts \\ [])
+
   defp finish_save_continuation(
          state,
          {:save_after_format, buf, requested_version, {:then, then}},
-         terminal
+         terminal,
+         opts
        ) do
     case saved_version(terminal, requested_version) do
-      {:ok, version} -> save_then_now(state, buf, version, then)
+      {:ok, version} -> save_then_now(state, buf, version, then, opts)
       {:not_saved, reason} -> {:error, run_save_then(state, elem(then, 0), {:not_saved, reason})}
     end
   end
@@ -2612,7 +2626,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp finish_save_continuation(
          state,
          {:save_after_format, buffer, requested_version, {:quit_save, origin, rest, name}},
-         terminal
+         terminal,
+         opts
        ) do
     finish_quit_format(
       state,
@@ -2621,14 +2636,16 @@ defmodule MingaEditor.Commands.BufferManagement do
       origin,
       rest,
       name,
-      terminal
+      terminal,
+      opts
     )
   end
 
   defp finish_save_continuation(
          state,
          {:save_after_format, buf, requested_version, action},
-         terminal
+         terminal,
+         opts
        ) do
     case terminal do
       :stale ->
@@ -2641,16 +2658,16 @@ defmodule MingaEditor.Commands.BufferManagement do
         {:error, NoticeWorkflow.publish(state, "Save failed: buffer closed")}
 
       :unchanged ->
-        save_continued(state, buf, requested_version, action)
+        save_continued(state, buf, requested_version, action, opts)
 
       {:failed, %Minga.Editing.Formatter.Failure{}} ->
         {:error, NoticeWorkflow.publish(state, "Save skipped: formatter failed")}
 
       {:failed, _reason} ->
-        save_continued(state, buf, requested_version, action)
+        save_continued(state, buf, requested_version, action, opts)
 
       {:committed, committed_version} ->
-        save_continued(state, buf, committed_version, action)
+        save_continued(state, buf, committed_version, action, opts)
     end
   catch
     :exit, _reason ->
@@ -2668,7 +2685,8 @@ defmodule MingaEditor.Commands.BufferManagement do
           QuitPrompt.origin(),
           [{pid(), String.t()}],
           String.t(),
-          format_terminal()
+          format_terminal(),
+          keyword()
         ) :: save_result()
   defp finish_quit_format(
          state,
@@ -2677,14 +2695,16 @@ defmodule MingaEditor.Commands.BufferManagement do
          origin,
          rest,
          name,
-         :unchanged
+         :unchanged,
+         opts
        ),
        do:
          save_continued(
            state,
            buffer,
            requested_version,
-           {:quit_save, origin, rest, name}
+           {:quit_save, origin, rest, name},
+           opts
          )
 
   defp finish_quit_format(
@@ -2694,14 +2714,16 @@ defmodule MingaEditor.Commands.BufferManagement do
          origin,
          rest,
          name,
-         {:committed, committed_version}
+         {:committed, committed_version},
+         opts
        ),
        do:
          save_continued(
            state,
            buffer,
            committed_version,
-           {:quit_save, origin, rest, name}
+           {:quit_save, origin, rest, name},
+           opts
          )
 
   defp finish_quit_format(
@@ -2711,7 +2733,8 @@ defmodule MingaEditor.Commands.BufferManagement do
          origin,
          _rest,
          name,
-         terminal
+         terminal,
+         _opts
        ) do
     detail = application_quit_format_failure_detail(terminal)
     {:error, fail_quit_save(state, origin, name, detail)}
@@ -2730,8 +2753,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp application_quit_format_failure_detail({:failed, reason}),
     do: "formatting failed: #{inspect(reason)}"
 
-  defp save_continued(state, buf, version, :save) do
-    case Buffer.save_if_version(buf, version, save_transform_opts(buf)) do
+  defp save_continued(state, buf, version, :save, opts) do
+    case Buffer.save_if_version(buf, version, opts ++ save_transform_opts(buf)) do
       :ok ->
         name = Helpers.buffer_display_name(buf)
         {:ok, NoticeWorkflow.publish(state, "Wrote #{name}")}
@@ -2750,8 +2773,8 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  defp save_continued(state, buf, version, {:save_quit, origin}) do
-    case save_continued(state, buf, version, :save) do
+  defp save_continued(state, buf, version, {:save_quit, origin}, opts) do
+    case save_continued(state, buf, version, :save, opts) do
       {:ok, state} -> {:ok, close_saved_window_or_quit(state, origin)}
       error -> error
     end
@@ -2761,9 +2784,10 @@ defmodule MingaEditor.Commands.BufferManagement do
          state,
          buffer,
          version,
-         {:quit_save, origin, rest, name}
+         {:quit_save, origin, rest, name},
+         opts
        ) do
-    case Buffer.save_if_version(buffer, version, save_transform_opts(buffer)) do
+    case Buffer.save_if_version(buffer, version, opts ++ save_transform_opts(buffer)) do
       :ok ->
         {:ok, save_quit_buffers(state, origin, rest)}
 
@@ -2790,8 +2814,8 @@ defmodule MingaEditor.Commands.BufferManagement do
       {:error, fail_quit_save(state, origin, name, "buffer closed: #{inspect(reason)}")}
   end
 
-  defp save_continued(state, buf, version, {:save_as, intent}) do
-    case Buffer.save_as_if_version(buf, version, intent, save_transform_opts(buf)) do
+  defp save_continued(state, buf, version, {:save_as, intent}, opts) do
+    case Buffer.save_as_if_version(buf, version, intent, opts ++ save_transform_opts(buf)) do
       :ok ->
         state =
           state

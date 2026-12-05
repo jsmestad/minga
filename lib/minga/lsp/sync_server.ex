@@ -277,13 +277,20 @@ defmodule Minga.LSP.SyncServer do
 
     reply =
       with :ok <- require_attached_client(state, buffer, client),
-           path when is_binary(path) <- safe_file_path(buffer),
-           uri = path_to_uri(path),
-           %TextSnapshot{version: ^expected_revision} = snapshot <- safe_text_snapshot(buffer) do
-        Client.request_document(client, uri, buffer, snapshot, method, params, response_to)
+           %TextSnapshot{file_path: path, version: ^expected_revision} = snapshot
+           when is_binary(path) <- safe_text_snapshot(buffer) do
+        Client.request_document(
+          client,
+          path_to_uri(path),
+          buffer,
+          snapshot,
+          method,
+          params,
+          response_to
+        )
       else
         {:error, :client_replaced} = error -> error
-        nil -> {:error, :unknown_document}
+        %TextSnapshot{file_path: nil} -> {:error, :unknown_document}
         :stale -> {:error, :stale_document}
         %TextSnapshot{} -> {:error, :stale_document}
       end

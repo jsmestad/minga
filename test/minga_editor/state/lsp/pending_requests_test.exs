@@ -522,7 +522,7 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
       client: self(),
       ref: ref,
       buffer: buffer,
-      version: 0,
+      identity: {"/tmp/format.ex", 0, 0},
       encoding: :utf8,
       spinner_timer: make_ref(),
       cancellable_timer: make_ref(),

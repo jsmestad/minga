@@ -191,6 +191,29 @@ defmodule Minga.Test.MockLSPServer.Script do
     send_response(id, document["text"])
   end
 
+  # Normalize runs of spaces using byte positions in the server's UTF-8 document.
+  defp handle_message(%{
+         "method" => "textDocument/formatting",
+         "id" => id,
+         "params" => %{"textDocument" => %{"uri" => uri}}
+       }) do
+    document = Process.get(:documents) |> Map.fetch!(uri)
+
+    edits =
+      for {line, row} <- document["text"] |> String.split("\n") |> Enum.with_index(),
+          [{start, length}] <- Regex.scan(~r/ {2,}/, line, return: :index) do
+        %{
+          "range" => %{
+            "start" => %{"line" => row, "character" => start},
+            "end" => %{"line" => row, "character" => start + length}
+          },
+          "newText" => " "
+        }
+      end
+
+    send_response(id, edits)
+  end
+
   defp handle_message(%{"method" => "mock/transcript", "id" => id} = request) do
     documents = Process.get(:documents, %{})
     events = Process.get(:transcript, [])
@@ -314,6 +337,7 @@ defmodule Minga.Test.MockLSPServer.Script do
     result = %{
       "capabilities" => %{
         "positionEncoding" => position_encoding(),
+        "documentFormattingProvider" => "--formatting" in args(),
         "textDocumentSync" => %{
           "openClose" => true,
           "change" => if(incremental_sync?(), do: 2, else: 1),
