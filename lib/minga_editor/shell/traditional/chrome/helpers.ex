@@ -33,28 +33,13 @@ defmodule MingaEditor.Shell.Traditional.Chrome.Helpers do
        when width <= 1 or height <= 0,
        do: []
 
-  defp collect_separators(
-         {:split, :vertical, left, right, size},
-         {row, col, width, height}
-       ) do
-    usable = width - 1
-    left_width = WindowTree.clamp_size(size, usable)
-    right_width = max(usable - left_width, 1)
-    separator_col = col + left_width
+  defp collect_separators({:split, dir, first, second, size}, {row, _, _, height} = rect) do
+    {position, first_rect, second_rect} = WindowTree.split_geometry(dir, rect, size)
+    children = collect_separators(first, first_rect) ++ collect_separators(second, second_rect)
 
-    [{separator_col, row, row + height - 1}] ++
-      collect_separators(left, {row, col, left_width, height}) ++
-      collect_separators(right, {row, separator_col + 1, right_width, height})
-  end
-
-  defp collect_separators(
-         {:split, :horizontal, top, bottom, size},
-         {row, col, width, height}
-       ) do
-    top_height = WindowTree.clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-
-    collect_separators(top, {row, col, width, top_height}) ++
-      collect_separators(bottom, {row + top_height, col, width, bottom_height})
+    case dir do
+      :vertical -> [{position, row, row + height - 1} | children]
+      :horizontal -> children
+    end
   end
 end

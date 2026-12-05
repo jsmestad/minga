@@ -350,7 +350,7 @@ defmodule MingaEditor.WindowTree do
          row,
          col
        ) do
-    position = split_position(direction, rect, size)
+    {position, first_rect, second_rect} = split_geometry(direction, rect, size)
 
     hit? =
       case direction do
@@ -361,14 +361,8 @@ defmodule MingaEditor.WindowTree do
     if hit? do
       []
     else
-      prepend_side(
-        find_separator(first, child_rect(direction, rect, position, :first), row, col),
-        :first
-      ) ||
-        prepend_side(
-          find_separator(second, child_rect(direction, rect, position, :second), row, col),
-          :second
-        )
+      prepend_side(find_separator(first, first_rect, row, col), :first) ||
+        prepend_side(find_separator(second, second_rect, row, col), :second)
     end
   end
 
@@ -423,76 +417,15 @@ defmodule MingaEditor.WindowTree do
   @spec do_reset_split(t(), rect(), direction(), non_neg_integer()) :: [t()]
   defp do_reset_split({:leaf, _}, _rect, _dir, _sep), do: []
 
-  defp do_reset_split(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
-         :vertical,
-         separator_pos
-       ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    sep_col = rect_col + left_width
-    left_rect = {rect_row, rect_col, left_width, height}
-    right_rect = {rect_row, sep_col + 1, max(usable - left_width, 1), height}
-    node = {:split, :vertical, left, right, size}
-    child_matches = reset_child_matches(node, left_rect, right_rect, :vertical, separator_pos)
+  defp do_reset_split({:split, dir, first, second, size} = node, rect, search_dir, sep_pos) do
+    {position, first_rect, second_rect} = split_geometry(dir, rect, size)
+    children = reset_child_matches(node, first_rect, second_rect, search_dir, sep_pos)
 
-    if sep_col == separator_pos do
-      [{:split, :vertical, left, right, 0} | child_matches]
+    if dir == search_dir and position == sep_pos do
+      [{:split, dir, first, second, 0} | children]
     else
-      child_matches
+      children
     end
-  end
-
-  defp do_reset_split(
-         {:split, :horizontal, top, bottom, size},
-         {rect_row, rect_col, width, height},
-         :horizontal,
-         separator_pos
-       ) do
-    top_height = clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-    modeline_row = rect_row + top_height - 1
-    top_rect = {rect_row, rect_col, width, top_height}
-    bottom_rect = {rect_row + top_height, rect_col, width, bottom_height}
-    node = {:split, :horizontal, top, bottom, size}
-    child_matches = reset_child_matches(node, top_rect, bottom_rect, :horizontal, separator_pos)
-
-    if modeline_row == separator_pos do
-      [{:split, :horizontal, top, bottom, 0} | child_matches]
-    else
-      child_matches
-    end
-  end
-
-  defp do_reset_split(
-         {:split, :vertical, left, right, size},
-         {rect_row, rect_col, width, height},
-         :horizontal,
-         separator_pos
-       ) do
-    usable = width - 1
-    left_width = clamp_size(size, usable)
-    left_rect = {rect_row, rect_col, left_width, height}
-    right_rect = {rect_row, rect_col + left_width + 1, max(usable - left_width, 1), height}
-    node = {:split, :vertical, left, right, size}
-
-    reset_child_matches(node, left_rect, right_rect, :horizontal, separator_pos)
-  end
-
-  defp do_reset_split(
-         {:split, :horizontal, top, bottom, size},
-         {rect_row, rect_col, width, height},
-         :vertical,
-         separator_pos
-       ) do
-    top_height = clamp_size(size, height)
-    bottom_height = max(height - top_height, 1)
-    top_rect = {rect_row, rect_col, width, top_height}
-    bottom_rect = {rect_row + top_height, rect_col, width, bottom_height}
-    node = {:split, :horizontal, top, bottom, size}
-
-    reset_child_matches(node, top_rect, bottom_rect, :vertical, separator_pos)
   end
 
   @spec reset_child_matches(t(), rect(), rect(), direction(), non_neg_integer()) :: [t()]
@@ -527,7 +460,7 @@ defmodule MingaEditor.WindowTree do
          [:first | path],
          change
        ) do
-    first_rect = child_rect(direction, rect, split_position(direction, rect, size), :first)
+    {_, first_rect, _} = split_geometry(direction, rect, size)
     {:split, direction, update_split_size(first, first_rect, path, change), second, size}
   end
 
@@ -537,7 +470,7 @@ defmodule MingaEditor.WindowTree do
          [:second | path],
          change
        ) do
-    second_rect = child_rect(direction, rect, split_position(direction, rect, size), :second)
+    {_, _, second_rect} = split_geometry(direction, rect, size)
     {:split, direction, first, update_split_size(second, second_rect, path, change), size}
   end
 
@@ -553,23 +486,20 @@ defmodule MingaEditor.WindowTree do
     max(min(pointer_row - row + 1, height - 1), 1)
   end
 
-  @spec split_position(direction(), rect(), size()) :: integer()
-  defp split_position(:vertical, {_row, col, width, _height}, size),
-    do: col + clamp_size(size, width - 1)
+  @doc "Returns the drawn divider coordinate and the two child rectangles, excluding the divider."
+  @spec split_geometry(direction(), rect(), size()) :: {integer(), rect(), rect()}
+  def split_geometry(:vertical, {row, col, width, height}, size) do
+    usable = width - 1
+    first = clamp_size(size, usable)
+    position = col + first
+    {position, {row, col, first, height}, {row, position + 1, max(usable - first, 1), height}}
+  end
 
-  defp split_position(:horizontal, {row, _col, _width, height}, size),
-    do: row + clamp_size(size, height) - 1
+  def split_geometry(:horizontal, {row, col, width, height}, size) do
+    allocation = clamp_size(size, height)
+    first = max(allocation - 1, 0)
 
-  @spec child_rect(direction(), rect(), integer(), :first | :second) :: rect()
-  defp child_rect(:vertical, {row, col, _width, height}, position, :first),
-    do: {row, col, position - col, height}
-
-  defp child_rect(:vertical, {row, col, width, height}, position, :second),
-    do: {row, position + 1, max(col + width - position - 1, 1), height}
-
-  defp child_rect(:horizontal, {row, col, width, _height}, position, :first),
-    do: {row, col, width, position - row + 1}
-
-  defp child_rect(:horizontal, {row, col, width, height}, position, :second),
-    do: {position + 1, col, width, max(row + height - position - 1, 1)}
+    {row + first, {row, col, width, first},
+     {row + allocation, col, width, max(height - allocation, 1)}}
+  end
 end
