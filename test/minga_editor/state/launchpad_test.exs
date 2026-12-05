@@ -133,6 +133,41 @@ defmodule MingaEditor.State.LaunchpadTest do
       assert listed(tasks, conversations, home([])) == ["a", "c"]
     end
 
+    test "an aliased home lists the project's tasks and keeps its open path", %{tmp_dir: dir} do
+      project = Path.join(dir, "project")
+      alias_root = Path.join(dir, "alias")
+      other = Path.join(project, "other")
+      File.mkdir_p!(other)
+      File.ln_s!(project, alias_root)
+      {:ok, project_root} = Minga.Project.Root.canonical_path(project)
+      {:ok, other_root} = Minga.Project.Root.canonical_path(other)
+
+      {tasks, conversations} = followed([{"a", project_root}, {"b", other_root}])
+      home = home(project_root: alias_root, recents: ["note.txt"])
+
+      assert listed(tasks, conversations, home) == ["a"]
+      assert home.root == alias_root
+      assert Launchpad.numbered_activation(home, 1) == {:edit, Path.join(alias_root, "note.txt")}
+    end
+
+    test "remote task associations still use the original local tree spelling", %{tmp_dir: dir} do
+      project = Path.join(dir, "project")
+      alias_root = Path.join(dir, "alias")
+      File.mkdir_p!(project)
+      File.ln_s!(project, alias_root)
+      {:ok, project_root} = Minga.Project.Root.canonical_path(project)
+
+      {tasks, conversations} = followed([{"a", alias_root}, {"b", project_root}])
+
+      conversations =
+        Map.new(conversations, fn {id, conversation} ->
+          remote = Conversation.RemoteSession.new("server", id)
+          {id, Conversation.set_remote_session(conversation, remote)}
+        end)
+
+      assert listed(tasks, conversations, home(project_root: alias_root)) == ["a"]
+    end
+
     test "outside a project every task is listed" do
       {tasks, conversations} = followed([{"a", "/work/minga"}, {"b", "/work/other"}])
 

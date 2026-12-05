@@ -10,6 +10,7 @@ defmodule MingaEditor.State.Launchpad do
   """
 
   alias Minga.Project.Detector
+  alias MingaEditor.State.Conversation
 
   @max_rows 9
 
@@ -22,6 +23,7 @@ defmodule MingaEditor.State.Launchpad do
   @type t :: %__MODULE__{
           place: place(),
           root: String.t() | nil,
+          canonical_root: String.t() | nil,
           git: git() | nil,
           recents: [String.t()],
           projects: [String.t()],
@@ -32,6 +34,7 @@ defmodule MingaEditor.State.Launchpad do
 
   defstruct place: :outside,
             root: nil,
+            canonical_root: nil,
             git: nil,
             recents: [],
             projects: [],
@@ -54,6 +57,7 @@ defmodule MingaEditor.State.Launchpad do
     home = %__MODULE__{
       place: place,
       root: root,
+      canonical_root: if(root, do: canonical(root)),
       git: Keyword.get_lazy(opts, :git, fn -> git_of(place, root) end),
       recents: Enum.take(recents, @max_rows),
       projects: Enum.take(projects, @max_rows)
@@ -220,18 +224,25 @@ defmodule MingaEditor.State.Launchpad do
 
   @doc "Lists the project's tracked tasks whose exact conversation can open from Home."
   @spec tasks(MingaEditor.Agent.Tasks.t(), MingaEditor.State.Conversations.t(), t()) :: [task()]
-  def tasks(%MingaEditor.Agent.Tasks{} = tasks, conversations, %__MODULE__{root: root}) do
+  def tasks(%MingaEditor.Agent.Tasks{} = tasks, conversations, %__MODULE__{} = home) do
     for %{item: %MingaEditor.Agent.Tasks.Entry{pid: pid, task_id: id} = entry, depth: 0} <-
           MingaEditor.Agent.Tasks.tree(tasks),
-        %{session: ^pid, project_root: task_root} <- [Map.get(conversations, id)],
-        in_project?(task_root, root),
+        %Conversation{session: ^pid} = conversation <- [Map.get(conversations, id)],
+        in_project?(conversation, home),
         do: {id, entry}
   end
 
-  @spec in_project?(String.t() | nil, String.t() | nil) :: boolean()
-  defp in_project?(nil, _root), do: true
-  defp in_project?(_task_root, nil), do: true
-  defp in_project?(task_root, root), do: Path.expand(task_root) == Path.expand(root)
+  @spec in_project?(Conversation.t(), t()) :: boolean()
+  defp in_project?(%Conversation{project_root: nil}, _home), do: true
+  defp in_project?(_conversation, %__MODULE__{root: nil}), do: true
+
+  # Local conversations capture their canonical source root at launch or restore.
+  defp in_project?(%Conversation{remote_session: nil, project_root: task_root}, home),
+    do: task_root == home.canonical_root
+
+  # A remote conversation is associated with the original local tree spelling.
+  defp in_project?(%Conversation{project_root: task_root}, home),
+    do: Path.expand(task_root) == Path.expand(home.root)
 
   @doc "The item ids of the tasks the home lists, for the focus functions."
   @spec task_ids(MingaEditor.Agent.Tasks.t(), MingaEditor.State.Conversations.t(), t()) :: [
