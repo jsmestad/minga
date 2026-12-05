@@ -1470,7 +1470,7 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 		numberWidth := gutterNumberCells(gutter)
 		if numberWidth > 0 && gutter.LineNumberStyle != 3 {
 			ink := style.Width(0).Foreground(m.palette().GitDeleted())
-			number := ink.Render(strings.Repeat(" ", numberWidth-1) + "−")
+			number := ink.Render(fmt.Sprintf("%*s", numberWidth, "−"))
 			return style.Render(fitStyled(number, width)) + mark
 		}
 		return style.Render(strings.Repeat(" ", width)) + mark
