@@ -646,9 +646,7 @@ defmodule Minga.Editing.Search do
     # A match on the cursor line needs no reversed lines.
     line_text = Enum.at(lines, cur_line)
 
-    upper = if match?({:cursor_word, _}, matcher), do: cur_col, else: cur_col - 1
-
-    case last_match_before(matches_in(line_text, matcher), upper, nil) do
+    case last_match_before(matches_in(line_text, matcher), cur_col, nil) do
       nil ->
         search_backward(reverse_prefix(lines, cur_line, []), matcher, cur_line - 1) ||
           search_backward(Enum.reverse(lines), matcher, length(lines) - 1)
