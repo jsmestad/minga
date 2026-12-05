@@ -2442,6 +2442,7 @@ defmodule MingaEditor.Renderer.ServerTest do
       mouse: %MingaEditor.State.Mouse{},
       search: %MingaEditor.State.Search{},
       last_search_pattern: nil,
+      last_search_options: [],
       keymap_scope: :editor,
       launchpad: nil,
       agent_transcript: nil,
