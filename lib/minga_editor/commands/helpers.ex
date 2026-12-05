@@ -439,7 +439,7 @@ defmodule MingaEditor.Commands.Helpers do
     {line, _col} = cursor = Document.cursor(gb)
 
     case Line.last_content_character(gb, line) do
-      target when not is_nil(target) and cursor <= target ->
+      {_, _} = target when cursor <= target ->
         apply_operator_range(buf, gb, state, cursor, target, action, false)
 
       _ ->
