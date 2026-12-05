@@ -15,6 +15,7 @@ defmodule Minga.Buffer.Operation do
   alias Minga.Buffer.Span
   alias Minga.Buffer.UndoPatch
   alias Minga.Core.Unicode
+  alias Minga.Editing.Motion.Line
   alias Minga.Editing.Motion.VisualLine
 
   @typedoc "Result of a pure edit operation."
@@ -63,6 +64,61 @@ defmodule Minga.Buffer.Operation do
     delta = EditDelta.insertion(start_byte, start_position, text, Document.cursor(new_doc))
 
     {:edited, new_doc, delta}
+  end
+
+  @doc "Inserts all physical file lines below the caret, using the destination's separator and EOF convention."
+  @spec insert_file_lines_below(Document.t(), String.t()) :: byte_range_result()
+  def insert_file_lines_below(%Document{}, ""), do: :unchanged
+
+  def insert_file_lines_below(%Document{} = doc, text) when is_binary(text) do
+    {cursor_line, _col} = Document.cursor(doc)
+    final_line = Document.line_count(doc) - 1
+    last_text_line = Lines.last_text_line(final_line + 1, Document.ends_with_newline?(doc))
+    line = min(cursor_line, last_text_line)
+
+    separator = Lines.separator_for_insert(doc, line)
+    content = file_line_content(text, separator)
+
+    {position, insertion} =
+      cond do
+        line < final_line ->
+          {{line + 1, 0}, content <> separator}
+
+        Document.content_byte_size(doc) == 0 ->
+          {{line, 0}, separator <> content <> separator}
+
+        true ->
+          {{line, Lines.content_length(doc, line)}, separator <> content}
+      end
+
+    case replace_byte_range(doc, position, 0, insertion) do
+      {:edited, inserted, delta} ->
+        added_lines = Document.line_count(inserted) - Document.line_count(doc)
+        delta = %{delta | line_splice: {line + 1, 0, added_lines}}
+
+        delta =
+          if position == {line + 1, 0}, do: EditDelta.mark_whole_line_splice(delta), else: delta
+
+        cursor = Line.origin_position(inserted, {line + 1, 0}, :first_non_blank)
+        {:edited, Cursor.place(inserted, cursor), delta}
+
+      error ->
+        error
+    end
+  end
+
+  @spec file_line_content(String.t(), String.t()) :: String.t()
+  defp file_line_content(text, separator) do
+    normalized = :binary.replace(text, "\r\n", "\n", [:global])
+
+    # A terminating separator ends the final physical line; it does not
+    # create another blank line. Strip exactly one, preserving any others.
+    content =
+      if String.ends_with?(normalized, "\n"),
+        do: binary_part(normalized, 0, byte_size(normalized) - 1),
+        else: normalized
+
+    if separator == "\n", do: content, else: :binary.replace(content, "\n", separator, [:global])
   end
 
   @doc "Overwrites the character at the caret, or appends before a line separator, returning a receipt for restoration."

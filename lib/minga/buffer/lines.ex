@@ -335,6 +335,12 @@ defmodule Minga.Buffer.Lines do
     end
   end
 
+  @doc "Returns the last physical text row, excluding the empty EOF position of a terminated file."
+  @spec last_text_line(non_neg_integer(), boolean()) :: line_index()
+  def last_text_line(line_count, true) when line_count > 1, do: line_count - 2
+  def last_text_line(line_count, _ends_with_newline) when line_count > 0, do: line_count - 1
+  def last_text_line(0, _ends_with_newline), do: 0
+
   @doc """
   Returns the separator to use when inserting a line at an existing line.
 

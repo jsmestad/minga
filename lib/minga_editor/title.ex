@@ -53,7 +53,7 @@ defmodule MingaEditor.Title do
 
   Uses a clean format: `filename.ext — ProjectName` or `● filename.ext — ProjectName`
   when dirty. Special buffers strip `*` markers.
-  A focused conversation uses the app name, so the native title bar can leave its file caption empty.
+  A focused conversation or child peek uses the app name, so the native title bar can leave its file caption empty.
   """
   @spec format_gui(state()) :: String.t()
   def format_gui(%Input{workspace: %{task_review: %{window_id: id}}} = input)
@@ -126,7 +126,10 @@ defmodule MingaEditor.Title do
   defp build_content_context(state), do: buffer_or_home_context(state)
 
   @spec window_content_context(map() | nil, state()) :: map()
-  defp window_content_context(%{content: {:agent_chat, _session}}, _state), do: %{type: :agent}
+  defp window_content_context(%{content: {kind, _ref}}, _state)
+       when kind in [:agent_chat, :subagent_peek],
+       do: %{type: :agent}
+
   defp window_content_context(_window, state), do: buffer_or_home_context(state)
 
   @spec buffer_or_home_context(state()) :: map()

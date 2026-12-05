@@ -620,6 +620,11 @@ defmodule Minga.Buffer do
   @spec insert_lines_below(t(), String.t()) :: :ok | {:error, :read_only}
   defdelegate insert_lines_below(server, lines), to: BufferProcess
 
+  @doc "Inserts the lines of a file below the captured caret, as one undo step."
+  @spec insert_file_lines_if_current(t(), Cursor.checkpoint(), String.t()) ::
+          :ok | {:error, :stale | :read_only | :invalid_range}
+  defdelegate insert_file_lines_if_current(server, checkpoint, text), to: BufferProcess
+
   @doc """
   Replace a characterwise inclusive range with new text (the general-purpose edit operation).
 
@@ -886,6 +891,10 @@ defmodule Minga.Buffer do
   @doc "Accept content as the saved base revision and clear dirty state."
   @spec accept_saved_content(t(), String.t()) :: :ok
   defdelegate accept_saved_content(server, new_content), to: BufferProcess
+
+  @doc "Reloads only the offered file bytes and only over the buffer revision that raised the conflict."
+  @spec reload_if_offered(t(), TextSnapshot.identity(), binary()) :: :ok | {:error, term()}
+  defdelegate reload_if_offered(server, identity, offered), to: BufferProcess
 
   @doc "Marks the buffer saved when its content already equals the file on disk."
   @spec mark_saved_if_disk_matches(t()) :: :ok | {:error, term()}
