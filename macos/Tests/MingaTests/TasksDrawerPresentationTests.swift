@@ -98,6 +98,30 @@ struct TasksDrawerPresentationTests {
         }
     }
 
+    @Test("A long provider error cannot collapse the other task goals", arguments: [CGFloat(1440), 720])
+    func longStatePreservesGoals(width: CGFloat) throws {
+        var tasks = rows
+        tasks[3] = .init(id: "failed", depth: 0, isLastChild: false, isSelected: false, state: .failed,
+                         title: "Run the session test suite", words: "Failed · " + String(repeating: "provider error ", count: 40),
+                         age: "11m", detail: [], actions: [.init(key: "o", label: "Output"), .init(key: "r", label: "Retry")])
+        let recorder = AnatomyPartRecorder()
+        AnatomyPartRecorder.shared = recorder
+        defer { AnatomyPartRecorder.shared = nil }
+        let state = TasksDrawerState(drawer: drawer(focused: true, rows: tasks))
+        let host = NSHostingView(rootView: TasksDrawerView(state: state, sendAction: nil, availableHeight: 1500)
+            .environment(\.themeColors, PreviewFixtures.theme()))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let title = try #require(recorder.frames.first { $0.name == "listRow.title" && $0.text == tasks[0].title })
+        #expect(title.frame.width >= min(200, width * 0.23))
+        let controls = recorder.frames.filter { $0.name == "listRow.action" }
+        #expect(controls.count == tasks.flatMap(\.actions).count)
+        #expect(controls.allSatisfy { $0.frame.maxX <= width + 1 })
+    }
+
     @Test("Compact approval buttons send their drawn offer, and a retained control cannot claim its replacement was drawn")
     func compactControlActivation() async throws {
         let original = requestRow()

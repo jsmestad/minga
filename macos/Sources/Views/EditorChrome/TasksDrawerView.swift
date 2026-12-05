@@ -545,8 +545,8 @@ struct TasksDrawerColumns {
         }
         branchWidth = measure("└─", font: mono)
         ageWidth = rows.map { measure($0.age, font: small) }.max() ?? 0
-        let stateWidth = rows.map { measure($0.words, font: small) }.max() ?? 0
-        let minimumStateWidth = rows.map { measure($0.state?.word ?? $0.words, font: small) }.max() ?? 0
+        let measuredStateWidth = rows.map { measure($0.words, font: small) }.max() ?? 0
+        let minimumStateWidth = rows.map { measure($0.state?.word ?? "", font: small) }.max() ?? 0
         var actionWidth: CGFloat = 0
         for row in rows where !row.isSelected || row.detail.isEmpty {
             var width: CGFloat = 0
@@ -564,6 +564,8 @@ struct TasksDrawerColumns {
         let minimumLeading = markInset + Typography.Step.body.rawValue * 3
         let trailingWidth = ageWidth + 2 * Spacing.xl
         let idealLeading = max(minimumLeading, bodyWidth * 0.32)
+        // A long provider message can use the remaining state column, not the goal's share.
+        let stateWidth = min(measuredStateWidth, max(minimumStateWidth, bodyWidth - idealLeading - trailingWidth))
         let actionSpace = actionWidth > 0 ? actionWidth + Spacing.xl : 0
         let needsStack = bodyWidth < minimumLeading + minimumStateWidth + trailingWidth
         stacked = needsStack
