@@ -62,7 +62,8 @@ defmodule MingaEditor.FocusOwner do
 
   defp inline_owner({nil, nil}, tag, modal, state), do: modal_owner(tag, modal, state)
 
-  defp modal_owner(:prompt, _modal, _state), do: {:editor_view, :prompt, 0}
+  defp modal_owner(:prompt, {:prompt, %{prompt_ui: %{generation: generation}}}, _state),
+    do: {:editor_view, :prompt, generation}
 
   # A picker with nothing to filter takes no text.
   # The editor view keeps the keyboard, so its list keys reach the picker.

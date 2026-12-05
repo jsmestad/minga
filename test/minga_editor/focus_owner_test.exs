@@ -149,6 +149,18 @@ defmodule MingaEditor.FocusOwnerTest do
     end
   end
 
+  test "prompt activation owns its source generation" do
+    ctx = start_editor("hello")
+    state = PromptUI.open(editor_state(ctx), ProjectAdd)
+    {:prompt, %{prompt_ui: prompt}} = state.shell_runtime.state.modal
+
+    assert FocusOwner.derive(state).generation == prompt.generation
+    assert prompt.generation > 0
+
+    reopened = state |> ModalWorkflow.dismiss() |> PromptUI.open(ProjectAdd)
+    assert FocusOwner.derive(reopened).generation != prompt.generation
+  end
+
   test "picker activation and insert completion use their source-owned generations" do
     ctx = start_editor("hello")
     first = ctx |> editor_state() |> PickerUI.open(CommandSource)

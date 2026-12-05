@@ -247,6 +247,42 @@ defmodule MingaEditor.Frontend.NativeClipboardPasteTest do
     assert buffer_content(ctx) == "xy"
   end
 
+  test "a reopened project prompt rejects the earlier pending paste", %{clipboard: clipboard} do
+    hold_reads()
+    ctx = start_editor("ordinary document", clipboard_server: clipboard)
+    assert :ok = GenServer.call(ctx.editor, {:api_execute_command, :project_add})
+    paste(ctx)
+    assert_receive {:read_started, worker}
+
+    assert :ok = GenServer.call(ctx.editor, {:api_execute_command, :project_add})
+    {:prompt, %{prompt_ui: current}} = editor_state(ctx).shell_runtime.state.modal
+
+    ref = barrier(ctx, 212, fn -> :ok end)
+    send(worker, {:release, "from-first-prompt"})
+    assert {:ok, %{input_seq: 212}} = HeadlessPort.collect_frame(ref)
+
+    {:prompt, %{prompt_ui: after_paste}} = editor_state(ctx).shell_runtime.state.modal
+    assert after_paste.generation == current.generation
+    assert after_paste.text == current.text
+  end
+
+  test "a pending paste remains valid for the unchanged project prompt", %{clipboard: clipboard} do
+    hold_reads()
+    ctx = start_editor("ordinary document", clipboard_server: clipboard)
+    assert :ok = GenServer.call(ctx.editor, {:api_execute_command, :project_add})
+    paste(ctx)
+    assert_receive {:read_started, worker}
+    {:prompt, %{prompt_ui: current}} = editor_state(ctx).shell_runtime.state.modal
+
+    ref = barrier(ctx, 213, fn -> :ok end)
+    send(worker, {:release, "from-same-prompt"})
+    assert {:ok, %{input_seq: 213}} = HeadlessPort.collect_frame(ref)
+
+    {:prompt, %{prompt_ui: after_paste}} = editor_state(ctx).shell_runtime.state.modal
+    assert after_paste.generation == current.generation
+    assert after_paste.text == current.text <> "from-same-prompt"
+  end
+
   test "a focus change while reading drops the stale paste but not later keys", %{
     clipboard: clipboard
   } do
