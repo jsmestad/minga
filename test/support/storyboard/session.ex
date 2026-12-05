@@ -1482,18 +1482,18 @@ defmodule Minga.Test.Storyboard.Session do
     )
   end
 
-  @doc "Sends one semantic click and waits until the editor has handled it."
+  @doc "Sends one semantic click and waits for the editor's Review and picker match effects to settle, as for a key."
   @spec click(t(), click()) :: t()
   def click(%__MODULE__{ctx: %{editor: editor} = ctx} = session, {:mouse, row, col}) do
     send(editor, {:minga_input, {:mouse_event, row, col, :left, 0, :press, 1}})
     send(editor, {:minga_input, {:mouse_event, row, col, :left, 0, :release, 1}})
-    _ = EditorCase.editor_state(ctx)
+    await_action!(ctx)
     record(session, "click #{row},#{col}")
   end
 
   def click(%__MODULE__{ctx: %{editor: editor} = ctx} = session, {:gui_action, action}) do
     send(editor, {:minga_input, {:gui_action, action}})
-    _ = EditorCase.editor_state(ctx)
+    await_action!(ctx)
     record(session, "click #{inspect(action)}")
   end
 
