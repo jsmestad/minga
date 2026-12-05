@@ -154,6 +154,15 @@ defmodule Minga.Test.Storyboard.Session do
         opts[:review_created] != nil or verified_source?
       )
 
+    root =
+      if verified_source? do
+        # Use the same canonical private project as the real mutation owner on Darwin.
+        {:ok, canonical_root} = Minga.Project.Root.canonical_path(root)
+        canonical_root
+      else
+        root
+      end
+
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
     inventory = Keyword.get(opts, :file_picker_inventory)

@@ -613,6 +613,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
               assert [{:source_link, "Edited", "retry.ex"}] =
                        Enum.filter(model.conversation.blocks, &match?({:source_link, _, _}, &1))
 
+              assert {:notice, :info, "Modified lib/retry.ex"} in model.conversation.blocks
+
               assert_mode(model, :normal)
             end
           )
