@@ -32,18 +32,20 @@ defmodule MingaEditor.LspLocationNavigation do
   def jump(state, path, position, encoding) do
     origin = Editing.record_jump_here(state)
 
-    with {:ok, buffer, acquired} <- acquire_target(state, path) do
-      case move_to_location(buffer, position, encoding) do
-        :ok ->
-          presented = present(origin, buffer)
-          :ok = publish_staged_file(presented, buffer, path, acquired)
-          {:ok, presented}
+    case acquire_target(state, path) do
+      {:ok, buffer, acquired} ->
+        case move_to_location(buffer, position, encoding) do
+          :ok ->
+            presented = present(origin, buffer)
+            :ok = publish_staged_file(presented, buffer, path, acquired)
+            {:ok, presented}
 
-        {:error, _reason} ->
-          {:error, :target_changed, release_rejected(state, buffer, path, acquired)}
-      end
-    else
-      {:error, _reason} -> {:error, {:could_not_open, path}, state}
+          {:error, _reason} ->
+            {:error, :target_changed, release_rejected(state, buffer, path, acquired)}
+        end
+
+      {:error, _reason} ->
+        {:error, {:could_not_open, path}, state}
     end
   end
 
