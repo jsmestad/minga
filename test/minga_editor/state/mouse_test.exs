@@ -9,11 +9,10 @@ defmodule MingaEditor.State.MouseTest do
   end
 
   describe "drag transitions" do
-    test "start_drag/3 stores tagged active drag and stop_drag/1 clears it" do
-      mouse = %Mouse{} |> Mouse.start_drag({5, 10}, 7)
+    test "start_drag/4 binds the gesture to a buffer and stop_drag/1 clears it" do
+      mouse = %Mouse{} |> Mouse.start_drag({5, 10}, 7, self())
 
-      assert mouse.drag ==
-               {:active, %{anchor: {5, 10}, origin_window: 7, source: :legacy, click_count: 1}}
+      assert Mouse.owns_buffer_drag?(mouse, 7, self())
 
       assert Mouse.dragging?(mouse)
       assert Mouse.active_drag(mouse) == {:active, {5, 10}, 7, 1}
@@ -32,13 +31,13 @@ defmodule MingaEditor.State.MouseTest do
       assert Mouse.active_drag(mouse) == {:active, {2, 3}, 7, 1}
     end
 
-    test "start_drag/2 preserves recorded native double-click count" do
+    test "start_drag/4 preserves recorded native double-click count" do
       mouse =
         %Mouse{}
         |> Mouse.record_press(5, 10, 2)
-        |> Mouse.start_drag({5, 10})
+        |> Mouse.start_drag({5, 10}, 7, self())
 
-      assert Mouse.active_drag(mouse) == {:active, {5, 10}, nil, 2}
+      assert Mouse.active_drag(mouse) == {:active, {5, 10}, 7, 2}
     end
   end
 

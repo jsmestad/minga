@@ -49,6 +49,30 @@ defmodule MingaEditor.MouseClipboardTest do
     assert_receive {:clipboard_written, "hello"}, 200
   end
 
+  test "releasing a retired pane selection cannot copy from the replacement buffer" do
+    state = build_visual_drag_state(:tui)
+
+    replacement =
+      start_supervised!({BufferProcess, content: "other buffer"}, id: :replacement)
+
+    BufferProcess.set_option(replacement, :clipboard, :unnamedplus)
+    BufferProcess.move_to(replacement, {0, 4})
+
+    workspace =
+      state.workspace
+      |> SessionState.set_buffers(%Buffers{active: replacement, list: [replacement]})
+      |> SessionState.set_windows(%MingaEditor.State.Windows{
+        active: 1,
+        map: %{1 => MingaEditor.Window.new(1, replacement, 24, 80)}
+      })
+
+    released = Mouse.handle(%{state | workspace: workspace}, 1, 0, :left, 0, :release, 1)
+
+    refute MouseState.dragging?(released.workspace.mouse)
+    assert Minga.Clipboard.read(state.interaction.clipboard_server) == nil
+    refute_receive {:clipboard_written, _text}, 0
+  end
+
   defp build_visual_drag_state(frontend_type) do
     buffer = start_supervised!({BufferProcess, content: "hello world"})
     BufferProcess.set_option(buffer, :clipboard, :unnamedplus)
@@ -66,7 +90,11 @@ defmodule MingaEditor.MouseClipboardTest do
       workspace: %SessionState{
         buffers: %Buffers{active: buffer, list: [buffer]},
         editing: editing,
-        mouse: MouseState.start_drag(%MouseState{}, {0, 0})
+        windows: %MingaEditor.State.Windows{
+          active: 1,
+          map: %{1 => MingaEditor.Window.new(1, buffer, 24, 80)}
+        },
+        mouse: MouseState.start_drag(%MouseState{}, {0, 0}, 1, buffer)
       }
     }
   end

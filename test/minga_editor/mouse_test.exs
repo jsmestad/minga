@@ -605,11 +605,18 @@ defmodule MingaEditor.MouseTest do
     end
 
     test "text drag release clears dragging even after the active buffer disappears" do
-      {state, _buffer} = start_mouse_state("hello")
+      {state, buffer} = start_mouse_state("hello")
 
       state =
         state
-        |> install_mouse(MouseState.start_drag(state.workspace.mouse, {0, 0}))
+        |> install_mouse(
+          MouseState.start_drag(
+            state.workspace.mouse,
+            {0, 0},
+            state.workspace.windows.active,
+            buffer
+          )
+        )
         |> remove_active_buffer()
 
       new_state = mouse(state, 0, 0, :left, :release)
@@ -696,6 +703,55 @@ defmodule MingaEditor.MouseTest do
       assert state.workspace.windows.active == origin_id
       assert MouseState.active_drag(state.workspace.mouse) == {:active, {0, 0}, origin_id, 1}
       assert state.workspace.editing.mode == :visual
+    end
+
+    test "closing the captured pane retires its drag instead of applying it to the remaining pane" do
+      {state, buffer} = start_mouse_state("hello world\nsecond line", width: 80)
+      state = Movement.execute(state, :split_vertical)
+      origin = state.workspace.windows.active
+      {row, col} = buffer_screen_pos(state, 0, 0)
+      state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, :press, 1)
+      assert MouseState.dragging?(state.workspace.mouse)
+
+      state = Movement.execute(state, :window_close)
+      refute Map.has_key?(state.workspace.windows.map, origin)
+      {row, col} = buffer_screen_pos(state, 0, 7)
+      before = BufferProcess.cursor(buffer)
+      state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, :drag, 1)
+      assert BufferProcess.cursor(buffer) == before
+      assert state.workspace.editing.mode == :normal
+      refute MouseState.dragging?(state.workspace.mouse)
+
+      state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, :press, 1)
+      assert BufferProcess.cursor(buffer) == {0, 7}
+      assert MouseState.click_count(state.workspace.mouse) == 1
+    end
+
+    test "replacing a captured pane's buffer rejects its drag or release without a final drag" do
+      for event_type <- [:drag, :release] do
+        {state, original} = start_mouse_state("hello world")
+        window = state.workspace.windows.active
+        {row, col} = buffer_screen_pos(state, 0, 0)
+        state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, :press, 1)
+        assert MouseState.dragging?(state.workspace.mouse)
+
+        replacement = start_test_buffer(state, "other buffer", :capture_replacement)
+        state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, replacement, context: :open)
+        assert state.workspace.windows.active == window
+        assert state.workspace.buffers.active == replacement
+        {row, col} = buffer_screen_pos(state, 0, 6)
+
+        state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, event_type, 1)
+        assert BufferProcess.cursor(original) == {0, 0}
+        assert BufferProcess.cursor(replacement) == {0, 0}
+        assert state.workspace.editing.mode == :normal
+        refute MouseState.dragging?(state.workspace.mouse)
+        assert MouseState.click_count(state.workspace.mouse) == 0
+
+        state = MingaEditor.Input.Router.dispatch_mouse(state, row, col, :left, 0, :press, 1)
+        assert BufferProcess.cursor(replacement) == {0, 6}
+        assert MouseState.click_count(state.workspace.mouse) == 1
+      end
     end
 
     test "drag events without an active drag are ignored" do
@@ -1362,6 +1418,7 @@ defmodule MingaEditor.MouseTest do
 
       assert BufferProcess.cursor(buffer) == cursor_after_edit
       assert state.workspace.editing.mode == :normal
+      refute MouseState.dragging?(state.workspace.mouse)
     end
 
     test "a different buffer between press and drag rejects the old semantic anchor" do
@@ -1379,6 +1436,93 @@ defmodule MingaEditor.MouseTest do
       assert BufferProcess.cursor(buffer) == {0, 1}
       assert BufferProcess.cursor(other) == {0, 0}
       assert state.workspace.editing.mode == :normal
+    end
+
+    test "a retained text drag cannot edit the previous buffer after its pane is reused" do
+      {state, original} = start_mouse_state("alpha beta")
+      window = state.workspace.windows.active
+      version = BufferProcess.version(original)
+      press = text_event(state, :press)
+      state = Mouse.handle_text_event(state, press, text_target(state, original, version, {0, 1}))
+
+      replacement = start_test_buffer(state, "other buffer", :retained_capture)
+      state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, replacement, context: :open)
+      assert state.workspace.windows.active == window
+      assert state.workspace.buffers.active == replacement
+
+      # The index may still resolve the acknowledged old presentation until a new frame arrives.
+      stale = text_target_for_window(window, original, version, {0, 7})
+      state = Mouse.handle_text_event(state, %{press | event_type: :drag}, stale)
+      assert BufferProcess.cursor(original) == {0, 1}
+      assert BufferProcess.cursor(replacement) == {0, 0}
+      assert state.workspace.editing.mode == :normal
+      refute MouseState.dragging?(state.workspace.mouse)
+
+      assert ^state = Mouse.handle_text_event(state, press, stale)
+
+      new_target = text_target(state, replacement, BufferProcess.version(replacement), {0, 4})
+      state = Mouse.handle_text_event(state, press, new_target)
+      assert BufferProcess.cursor(replacement) == {0, 4}
+      assert MouseState.click_count(state.workspace.mouse) == 1
+    end
+
+    test "a retained text drag cannot move a cursor in another pane after the captured pane closes" do
+      {state, buffer} = start_mouse_state("alpha beta", width: 80)
+      state = Movement.execute(state, :split_vertical)
+      origin = state.workspace.windows.active
+      version = BufferProcess.version(buffer)
+      press = text_event(state, :press)
+      state = Mouse.handle_text_event(state, press, text_target(state, buffer, version, {0, 1}))
+      state = Movement.execute(state, :window_close)
+      refute Map.has_key?(state.workspace.windows.map, origin)
+
+      stale = text_target_for_window(origin, buffer, version, {0, 7})
+      before = BufferProcess.cursor(buffer)
+      state = Mouse.handle_text_event(state, %{press | event_type: :drag}, stale)
+      assert BufferProcess.cursor(buffer) == before
+      assert state.workspace.editing.mode == :normal
+      refute MouseState.dragging?(state.workspace.mouse)
+    end
+
+    test "an unresolved drag also retires a closed pane's text capture" do
+      {state, buffer} = start_mouse_state("alpha beta", width: 80)
+      state = Movement.execute(state, :split_vertical)
+      origin = state.workspace.windows.active
+      press = text_event(state, :press)
+      target = text_target(state, buffer, BufferProcess.version(buffer), {0, 1})
+      state = Mouse.handle_text_event(state, press, target)
+      drag = %{press | event_type: :drag}
+
+      assert ^state = Mouse.handle_text_event(state, drag, nil)
+      state = Movement.execute(state, :window_close)
+      refute Map.has_key?(state.workspace.windows.map, origin)
+      before = BufferProcess.cursor(buffer)
+      retired = Mouse.handle_text_event(state, drag, nil)
+
+      assert BufferProcess.cursor(buffer) == before
+      assert retired.workspace.editing.mode == :normal
+      refute MouseState.dragging?(retired.workspace.mouse)
+    end
+
+    test "a drag aiming at a sibling does not migrate or retire an otherwise live capture" do
+      {state, buffer} = start_mouse_state("alpha beta", width: 80)
+      state = Movement.execute(state, :split_vertical)
+      origin = state.workspace.windows.active
+      [other] = Map.keys(state.workspace.windows.map) -- [origin]
+      version = BufferProcess.version(buffer)
+      press = text_event(state, :press)
+      state = Mouse.handle_text_event(state, press, text_target(state, buffer, version, {0, 1}))
+      other_target = text_target_for_window(other, buffer, version, {0, 7})
+      state = Mouse.handle_text_event(state, text_event_for_window(other, :drag), other_target)
+
+      assert BufferProcess.cursor(buffer) == {0, 1}
+      assert state.workspace.editing.mode == :normal
+      assert MouseState.dragging?(state.workspace.mouse)
+
+      origin_target = text_target_for_window(origin, buffer, version, {0, 7})
+      state = Mouse.handle_text_event(state, text_event_for_window(origin, :drag), origin_target)
+      assert BufferProcess.cursor(buffer) == {0, 7}
+      assert %VisualState{visual_anchor: {0, 1}} = state.workspace.editing.mode_state
     end
 
     test "a stale press cannot arm a following valid press as a double click" do
