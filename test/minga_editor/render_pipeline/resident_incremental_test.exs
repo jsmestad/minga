@@ -306,6 +306,63 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     {buffer, initial, state}
   end
 
+  @tag :tmp_dir
+  test "visiting a diagnostic already under the caret brings it back into a wheel-detached view",
+       %{tmp_dir: root} do
+    for action <- [:next_diagnostic, :prev_diagnostic, :picker, :drawer] do
+      editor = resident_state(100)
+      buf = editor.workspace.buffers.active
+      id = editor.workspace.windows.active
+      path = Path.join(root, "#{action}.txt")
+      :ok = BufferProcess.save_as(buf, path)
+      uri = Minga.LSP.SyncServer.path_to_uri(path)
+      state = warm(editor)
+      editor = Mouse.handle_scroll_batch(state.editor, id, 34, :down)
+      {away, state} = build_frame(%{state | editor: editor})
+      assert away.geometry.viewport.top > 0
+      refute away.cursor_visible
+
+      # An unsuccessful jump leaves the user's scroll alone.
+      editor = MingaEditor.Commands.execute(state.editor, :next_diagnostic)
+      {still_away, state} = build_frame(%{state | editor: editor})
+      assert still_away.geometry.viewport.top == away.geometry.viewport.top
+      assert still_away.scroll_seq == away.scroll_seq
+
+      Minga.Diagnostics.publish(:test, uri, [
+        %Minga.Diagnostics.Diagnostic{
+          range: %{start_line: 0, start_col: 0, end_line: 0, end_col: 1},
+          severity: :error,
+          message: "only diagnostic"
+        }
+      ])
+
+      on_exit(fn -> Minga.Diagnostics.clear(:test, uri) end)
+      editor = visit_diagnostic(state.editor, action)
+      {returned, _state} = build_frame(%{state | editor: editor})
+      assert BufferProcess.cursor(buf) == {0, 0}
+
+      assert returned.geometry.viewport.top == 0,
+             "diagnostic visit via #{action} did not return to row 0"
+
+      assert returned.cursor_visible
+      assert returned.scroll_seq > away.scroll_seq
+    end
+  end
+
+  defp visit_diagnostic(editor, :drawer) do
+    editor
+    |> MingaEditor.Commands.execute(:diagnostic_list)
+    |> MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.activate_selected()
+  end
+
+  defp visit_diagnostic(editor, :picker) do
+    alias MingaEditor.UI.Picker.{Context, Sources}
+    [item] = editor |> Context.from_editor_state() |> Sources.Diagnostics.candidates()
+    Sources.Diagnostics.on_select(item, editor)
+  end
+
+  defp visit_diagnostic(editor, action), do: MingaEditor.Commands.execute(editor, action)
+
   test "horizontal wheel keeps an empty caret row detached until the caret moves" do
     editor =
       gui_state(content: "\n" <> String.duplicate("x", 80), rows: 8, cols: 26, filetype: :text)
