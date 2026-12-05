@@ -586,7 +586,7 @@ defmodule MingaEditor.CompletionHandling do
   defp apply_filter(state, _completion, ""), do: dismiss(state)
 
   defp apply_filter(state, completion, prefix) do
-    filtered = Completion.filter(completion, prefix)
+    filtered = filter_completion(completion, prefix)
 
     if Completion.active?(filtered) do
       ModalWorkflow.update_completion(state, fn _ -> filtered end)
@@ -594,6 +594,18 @@ defmodule MingaEditor.CompletionHandling do
       retain_retriggerable_completion(state, filtered)
     end
   end
+
+  # Config candidates insert a complete literal, including its colon when it has
+  # one. The replacement range includes any typed colon, but search uses bare names.
+  @spec filter_completion(Completion.t(), String.t()) :: Completion.t()
+  defp filter_completion(completion, ":" <> rest = prefix) do
+    case Completion.selected_item(completion) do
+      %Item{provider_id: :config} -> Completion.filter(completion, rest)
+      _ -> Completion.filter(completion, prefix)
+    end
+  end
+
+  defp filter_completion(completion, prefix), do: Completion.filter(completion, prefix)
 
   @spec retain_retriggerable_completion(EditorState.t(), Completion.t()) :: EditorState.t()
   defp retain_retriggerable_completion(state, filtered) do
@@ -762,7 +774,7 @@ defmodule MingaEditor.CompletionHandling do
     completion = Completion.new(items, {cursor_line, trigger_col})
 
     prefix = CursorContext.text_since(cursor_context, {cursor_line, trigger_col}) || ""
-    completion = Completion.filter(completion, prefix)
+    completion = filter_completion(completion, prefix)
 
     if Completion.active?(completion) do
       open_completion(state, completion)
@@ -805,23 +817,23 @@ defmodule MingaEditor.CompletionHandling do
 
     case context do
       :option_name ->
-        # Trigger after "set :" — find the colon
+        # Start at the colon so acceptance replaces the complete atom prefix.
         case :binary.match(before_cursor, "set :") do
-          {pos, 5} -> pos + 5
+          {pos, 5} -> pos + 4
           :nomatch -> cursor_col
         end
 
       {:option_value, _} ->
-        # Trigger after the ", " or ", :" — find the last comma+space
-        case Regex.run(~r/,\s*:?/, before_cursor, return: :index) do
+        # Start after the comma and whitespace, before any typed colon.
+        case Regex.run(~r/,\s*/, before_cursor, return: :index) do
           [{pos, len} | _] -> pos + len
           nil -> cursor_col
         end
 
       :filetype ->
-        # Trigger after "for_filetype :" — find the colon
+        # Start at the colon so acceptance replaces the complete atom prefix.
         case :binary.match(before_cursor, "for_filetype :") do
-          {pos, 14} -> pos + 14
+          {pos, 14} -> pos + 13
           :nomatch -> cursor_col
         end
     end
