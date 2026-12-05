@@ -4929,7 +4929,7 @@ defmodule Minga.Buffer.Process do
       buffer: self(),
       path: state.file_path,
       version: BufState.version(state),
-      epoch: state.undo_history.review_epoch,
+      epoch: UndoHistory.review_epoch(state.undo_history),
       target: target,
       checkpoint: if(durable? and not unsaved?, do: review_checkpoint_fingerprint(state)),
       unsaved?: unsaved?
@@ -4939,7 +4939,8 @@ defmodule Minga.Buffer.Process do
   @spec live_task_reject?(state(), task_reject_offer()) :: boolean()
   defp live_task_reject?(state, offer) do
     offer.buffer == self() and offer.path == state.file_path and
-      offer.epoch == state.undo_history.review_epoch and offer.version == BufState.version(state) and
+      offer.epoch == UndoHistory.review_epoch(state.undo_history) and
+      offer.version == BufState.version(state) and
       UndoHistory.current_review_offer?(state.undo_history, offer.target)
   end
 
@@ -4979,14 +4980,7 @@ defmodule Minga.Buffer.Process do
   defp reopened_task_reject?(%{file_path: path} = state, %{buffer: owner, path: path} = offer)
        when owner != self() and is_binary(path) and is_binary(offer.checkpoint) do
     review_checkpoint_fingerprint(state) == offer.checkpoint and
-      match?(
-        {:ok, target} when target == offer.target,
-        UndoHistory.reissue_review(
-          state.undo_history,
-          state.undo_history.review_epoch,
-          offer.target
-        )
-      )
+      UndoHistory.unchanged_review_offer?(state.undo_history, offer.target)
   end
 
   defp reopened_task_reject?(_state, _offer), do: false

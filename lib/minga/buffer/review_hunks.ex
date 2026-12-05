@@ -62,7 +62,7 @@ defmodule Minga.Buffer.ReviewHunks do
     before =
       [binary_part(current, point - start, stop - point) | parts]
       |> Enum.reverse()
-      |> IO.iodata_to_binary()
+      |> :erlang.iolist_to_binary()
 
     cond do
       before == current ->

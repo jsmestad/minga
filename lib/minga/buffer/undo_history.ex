@@ -2332,6 +2332,15 @@ defmodule Minga.Buffer.UndoHistory do
 
   def reissue_review(%__MODULE__{}, _epoch, _target), do: {:error, :stale_review}
 
+  @doc "Identifies the history that issued an offer, independently of subsequent edits."
+  @spec review_epoch(t()) :: pos_integer()
+  def review_epoch(%__MODULE__{review_epoch: epoch}), do: epoch
+
+  @doc "Checks that a restored history still issues the exact original target, including its revision."
+  @spec unchanged_review_offer?(t(), review_target()) :: boolean()
+  def unchanged_review_offer?(%__MODULE__{review_epoch: epoch} = history, target),
+    do: match?({:ok, ^target}, reissue_review(history, epoch, target))
+
   @doc "Reports the source footprint of the prepared Keep before history retirement."
   @spec keep_sites(t(), review_target()) :: [Provenance.byte_range()]
   def keep_sites(%__MODULE__{next_tick: revision} = history, {revision, units}) do

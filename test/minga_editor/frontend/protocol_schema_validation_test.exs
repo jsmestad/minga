@@ -830,6 +830,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         modified: false,
         label_visible: true
       },
+      review_source: %{path: "/project/lib/test.ex", ordinal: 2, total: 3},
+      review_frame: %{title: "Review", footer: "y Keep", keys: "y", focused: true},
       accessibility_label: "test.ex [RO]",
       accessibility_generation: 73,
       accessibility_cursor: {2, 5},
