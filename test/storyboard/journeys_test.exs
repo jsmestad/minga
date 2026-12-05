@@ -88,9 +88,12 @@ defmodule Minga.Storyboard.JourneysTest do
           end
 
           if @name == "open a file across a multi-file change" do
-            assert [start, _tree, jump | _] = frames
+            assert [start, tree, _previous, neighbor, jump, next, _kept] = frames
             assert displayed_file(start.model) == "project_search.ex"
+            assert selected_review_file(tree.model) == "project_search.ex"
+            assert selected_review_file(neighbor.model) == "ledger.ex"
             assert displayed_file(jump.model) == "ledger.ex"
+            assert displayed_file(next.model) == "ledger.ex"
           end
 
         {:pending, scenario, issue, frames} ->
@@ -108,4 +111,11 @@ defmodule Minga.Storyboard.JourneysTest do
 
   defp displayed_file(%Model{ui: %{status_bar: %{data: %{file: %{name: name}}}}}),
     do: Path.basename(name)
+
+  defp selected_review_file(%Model{ui: %{task_review: review}}) do
+    %{parent: {:file, :unreviewed, path}} =
+      Enum.find(review.nodes, &(&1.line == review.selected_line))
+
+    Path.basename(path)
+  end
 end

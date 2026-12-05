@@ -72,6 +72,8 @@ defmodule Minga.Test.Storyboard.Journeys do
         "edit.working",
         [
           {"SPC a r", "minga.review.buffer"},
+          {"]h / [h", "minga.review.buffer", press: "[ h"},
+          {"]h / [h", "minga.review.buffer", press: "[ h"},
           {"↩", "minga.review.in_file"},
           {"]h", "minga.review.in_file"},
           {"SPC a y", "edit.working"}
@@ -200,7 +202,7 @@ defmodule Minga.Test.Storyboard.Journeys do
   defp review_start,
     do: Keyword.delete(Registry.fetch!("minga.review.buffer").start, :review_keep)
 
-  # The neighbor sorts before the start file, so the review opens on it first.
+  # The neighbor sorts before the start file. Review opens on the start file, then two previous-change motions select the neighbor's first change.
   @spec review_neighbor() :: {Path.t(), [Session.review_edit()]}
   defp review_neighbor do
     neighbor = "lib/ledger.ex"
