@@ -20,6 +20,7 @@ defmodule Minga.Buffer.DocumentChange do
   The regions of `describe(a, b, n)` and `describe(b, a, n)` are exact inverses, and the two calls make the same `:too_large` decision. A line diff can pair repeated lines differently in each direction, so the regions are always computed in one canonical direction and inverted when the change runs the other way. An undo therefore moves anchored things back along the path the edit moved them.
   """
 
+  alias Minga.Buffer.CursorShift
   alias Minga.Buffer.Document
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Position
@@ -36,18 +37,92 @@ defmodule Minga.Buffer.DocumentChange do
   Each delta's offsets and positions are valid in the document the deltas before it leave, as for any sequence of edits. Because they run from the end to the start, each also names the same place in `old`.
 
   Returns `:unchanged` when both hold the same bytes, and `:too_large` when the replaced or the inserted text is over `max_bytes`: consumers keep inserted text, and past that size a full resync costs them less than following the edits.
+  If a change over the byte limit is an exact insertion or deletion of whole lines, `{:cursor_only, shift}` supplies its bounded geometry without a text delta.
   """
   @spec describe(Document.t(), Document.t(), pos_integer()) ::
-          {:ok, [EditDelta.t(), ...]} | :unchanged | :too_large
+          {:ok, [EditDelta.t(), ...]} | {:cursor_only, CursorShift.t()} | :unchanged | :too_large
   def describe(%Document{} = old, %Document{} = new, max_bytes)
       when is_integer(max_bytes) and max_bytes > 0 do
-    {start, removed, inserted} = old |> UndoPatch.from_documents(new) |> UndoPatch.change()
+    {first, old_end, new_end} = raw_span = UndoPatch.changed_byte_span(old, new)
 
-    if removed == "" and inserted == "" do
+    if first == old_end and first == new_end do
       :unchanged
     else
-      deltas(old, new, span(old, start, byte_size(removed), byte_size(inserted)), max_bytes)
+      # The text delta may widen across a shared UTF-8 leading byte. Infer line
+      # geometry from the exact splice before that widening turns it into a replacement.
+      shift = whole_line_shift(old, new, raw_span)
+      text_span = span(old, first, old_end - first, new_end - first)
+      describe_span(old, new, text_span, max_bytes, shift)
     end
+  end
+
+  @spec describe_span(
+          Document.t(),
+          Document.t(),
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()},
+          pos_integer(),
+          CursorShift.t() | nil
+        ) :: {:ok, [EditDelta.t(), ...]} | {:cursor_only, CursorShift.t()} | :too_large
+  defp describe_span(_old, _new, {first, old_end, new_end}, max_bytes, %CursorShift{} = shift)
+       when old_end - first > max_bytes or new_end - first > max_bytes,
+       do: {:cursor_only, shift}
+
+  defp describe_span(old, new, span, max_bytes, shift) do
+    case deltas(old, new, span, max_bytes) do
+      {:ok, [delta]} when shift != nil -> {:ok, [mark_whole_line_delta(delta, shift)]}
+      result -> result
+    end
+  end
+
+  @spec mark_whole_line_delta(EditDelta.t(), CursorShift.t()) :: EditDelta.t()
+  defp mark_whole_line_delta(
+         %EditDelta{old_end_position: {line, _}, new_end_position: {next_line, _}} = delta,
+         %CursorShift{first_line: line, lines: lines}
+       )
+       when next_line - line == lines,
+       do: EditDelta.mark_whole_line_splice(delta)
+
+  defp mark_whole_line_delta(delta, _shift), do: delta
+
+  # The minimal byte range may share an indent (or other prefix) with a surviving line.
+  # Roll the boundaries back to the start of those lines only if the two prefixes agree.
+  @spec whole_line_shift(
+          Document.t(),
+          Document.t(),
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()}
+        ) :: CursorShift.t() | nil
+  defp whole_line_shift(old, new, {first, old_end, new_end})
+       when first == old_end or first == new_end do
+    {start, col} = start_pos = Position.from_point(old, first)
+    old_pos = if first == old_end, do: start_pos, else: Position.from_point(old, old_end)
+    new_pos = if first == new_end, do: start_pos, else: Position.from_point(new, new_end)
+
+    with {old_line, ^col} <- old_pos,
+         {new_line, ^col} when old_line != new_line <- new_pos do
+      if same_prefix?(old, old_end - col, new, new_end - col, col) do
+        CursorShift.whole_lines({start, 0}, {old_line, 0}, {new_line, 0})
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp whole_line_shift(_old, _new, _span), do: nil
+
+  @spec same_prefix?(
+          Document.t(),
+          non_neg_integer(),
+          Document.t(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: boolean()
+  defp same_prefix?(_old, _left, _new, _right, 0), do: true
+
+  defp same_prefix?(old, left, new, right, remaining) do
+    count = min(remaining, 4_096)
+
+    Document.slice_byte_range(old, left, count) == Document.slice_byte_range(new, right, count) and
+      same_prefix?(old, left + count, new, right + count, remaining - count)
   end
 
   # The shared prefix and suffix are compared by byte, so either can end inside a code point the two documents
@@ -69,6 +144,19 @@ defmodule Minga.Buffer.DocumentChange do
           {non_neg_integer(), non_neg_integer(), non_neg_integer()},
           pos_integer()
         ) :: {:ok, [EditDelta.t(), ...]} | :too_large
+  defp deltas(old, new, {first, old_end, new_end}, max_bytes)
+       when first == old_end or first == new_end do
+    removed_size = old_end - first
+    inserted_size = new_end - first
+
+    if removed_size <= max_bytes and inserted_size <= max_bytes do
+      inserted = Document.slice_byte_range(new, first, inserted_size)
+      {:ok, [delta(old, first, removed_size, inserted)]}
+    else
+      :too_large
+    end
+  end
+
   defp deltas(old, new, {first, old_end, new_end} = span, max_bytes) do
     removed = Document.slice_byte_range(old, first, old_end - first)
     inserted = Document.slice_byte_range(new, first, new_end - first)
@@ -100,11 +188,10 @@ defmodule Minga.Buffer.DocumentChange do
     end
   end
 
-  # A range with an empty side, or on one line, has nothing between its ends that did not change.
+  # A range on one line has nothing between its ends that did not change.
   @spec one_region?(binary(), binary()) :: boolean()
   defp one_region?(removed, inserted) do
-    removed == "" or inserted == "" or
-      (:binary.match(removed, "\n") == :nomatch and :binary.match(inserted, "\n") == :nomatch)
+    :binary.match(removed, "\n") == :nomatch and :binary.match(inserted, "\n") == :nomatch
   end
 
   @spec bounded([region(), ...], Document.t(), non_neg_integer(), pos_integer()) ::
@@ -234,13 +321,13 @@ defmodule Minga.Buffer.DocumentChange do
   @spec region_delta({non_neg_integer(), binary(), binary()}, Document.t(), non_neg_integer()) ::
           EditDelta.t()
   defp region_delta({offset, removed, inserted}, old, first),
-    do: delta(old, first + offset, removed, inserted)
+    do: delta(old, first + offset, byte_size(removed), inserted)
 
   # Everything before `start` is still the old text when this delta is applied, so its positions are read there.
-  @spec delta(Document.t(), non_neg_integer(), binary(), binary()) :: EditDelta.t()
-  defp delta(old, start, removed, inserted) do
+  @spec delta(Document.t(), non_neg_integer(), non_neg_integer(), binary()) :: EditDelta.t()
+  defp delta(old, start, removed_size, inserted) do
     start_position = Position.from_point(old, start)
-    old_end = start + byte_size(removed)
+    old_end = start + removed_size
 
     EditDelta.replacement(
       start,

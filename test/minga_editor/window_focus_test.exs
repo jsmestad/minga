@@ -383,6 +383,10 @@ defmodule MingaEditor.WindowFocusTest do
         GenServer.reply(from, cursor)
         fake_buffer_loop(parent, cursor)
 
+      {:"$gen_call", from, :cursor_checkpoint} ->
+        GenServer.reply(from, {cursor, 0})
+        fake_buffer_loop(parent, cursor)
+
       {:"$gen_call", from, :filetype} ->
         send(parent, {:fake_buffer_call, :filetype})
         GenServer.reply(from, :elixir)

@@ -17,6 +17,7 @@ defmodule Minga.Buffer.EditDelta do
   - `old_end_position` — `{line, col}` at `old_end_byte`
   - `new_end_position` — `{line, col}` at `new_end_byte`
   - `inserted_text` — the text that was inserted (empty for pure deletions)
+  - `whole_line_splice?` — the affected text is known to be complete lines, even if the minimal byte range starts later
   """
 
   @enforce_keys [
@@ -35,7 +36,8 @@ defmodule Minga.Buffer.EditDelta do
     :start_position,
     :old_end_position,
     :new_end_position,
-    :inserted_text
+    :inserted_text,
+    whole_line_splice?: false
   ]
 
   @type line_range :: {non_neg_integer(), non_neg_integer()}
@@ -47,7 +49,8 @@ defmodule Minga.Buffer.EditDelta do
           start_position: {non_neg_integer(), non_neg_integer()},
           old_end_position: {non_neg_integer(), non_neg_integer()},
           new_end_position: {non_neg_integer(), non_neg_integer()},
-          inserted_text: String.t()
+          inserted_text: String.t(),
+          whole_line_splice?: boolean()
         }
 
   @typedoc "A run of bytes, `{first, stop}`: from `first` up to but not including `stop`."
@@ -313,6 +316,10 @@ defmodule Minga.Buffer.EditDelta do
       inserted_text: text
     }
   end
+
+  @doc "Records that the edit inserts or removes whole lines, rather than splitting or joining one."
+  @spec mark_whole_line_splice(t()) :: t()
+  def mark_whole_line_splice(%__MODULE__{} = delta), do: %{delta | whole_line_splice?: true}
 
   @doc "Creates a delta for a deletion at a position (no text inserted)."
   @spec deletion(

@@ -374,7 +374,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
         prepared.workspace.windows
         |> Windows.active_struct()
         |> Window.unfold_containing([line])
-        |> Window.remember_cursor(position)
+        |> Window.set_cursor(position)
 
       workspace = SessionState.replace_window(prepared.workspace, window.id, window)
 

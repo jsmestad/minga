@@ -13,6 +13,7 @@ defmodule Minga.Buffer do
 
   alias Minga.Buffer.ChangeLog
   alias Minga.Buffer.Conflict
+  alias Minga.Buffer.Cursor
   alias Minga.Buffer.CursorContext
   alias Minga.Buffer.Document
   alias Minga.Buffer.FileMutation
@@ -467,6 +468,10 @@ defmodule Minga.Buffer do
   @spec cursor(t()) :: position()
   defdelegate cursor(server), to: BufferProcess
 
+  @doc "Returns the cursor together with its buffer change sequence."
+  @spec cursor_checkpoint(t()) :: Cursor.checkpoint()
+  defdelegate cursor_checkpoint(server), to: BufferProcess
+
   @doc "Coherent cursor-local text and buffer metadata."
   @spec cursor_context(t()) :: CursorContext.t()
   defdelegate cursor_context(server), to: BufferProcess
@@ -474,6 +479,10 @@ defmodule Minga.Buffer do
   @doc "Move the cursor to an exact position."
   @spec move_to(t(), position()) :: :ok
   defdelegate move_to(server, pos), to: BufferProcess
+
+  @doc "Restores a saved cursor in the current text, following line edits above it."
+  @spec restore_cursor(t(), Cursor.checkpoint()) :: :ok
+  defdelegate restore_cursor(server, checkpoint), to: BufferProcess
 
   @doc "Moves to an exact byte position only while the expected content revision is current."
   @spec move_to_if_version(t(), non_neg_integer(), position()) ::
@@ -528,6 +537,10 @@ defmodule Minga.Buffer do
           :ok | {:error, :read_only}
   defdelegate insert_text(server, text, source \\ Minga.Buffer.EditSource.user()),
     to: BufferProcess
+
+  @doc "Inserts newline-terminated text as complete lines above the cursor, which lands on the first new line."
+  @spec insert_lines_above(t(), String.t()) :: :ok | {:error, :read_only}
+  defdelegate insert_lines_above(server, lines), to: BufferProcess
 
   @doc """
   Replace a characterwise inclusive range with new text (the general-purpose edit operation).

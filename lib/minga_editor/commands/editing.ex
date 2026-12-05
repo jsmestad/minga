@@ -166,9 +166,7 @@ defmodule MingaEditor.Commands.Editing do
     {line, _col} = Buffer.cursor(buf)
     fallback_indent = copy_indent_for_line_above(buf, line)
 
-    Buffer.move_to(buf, {line, 0})
-    Buffer.insert_char(buf, "\n")
-    Buffer.move_to(buf, {line, 0})
+    Buffer.insert_lines_above(buf, "\n")
 
     opts = Keyword.put(indent_opts(state, buf), :fallback, fallback_indent)
     indent = Indent.compute_for_line(buf, line, opts)
@@ -1150,9 +1148,7 @@ defmodule MingaEditor.Commands.Editing do
         move_to_first_nonblank(buf)
 
       :before ->
-        Buffer.move_to(buf, {line, 0})
-        Buffer.insert_char(buf, String.duplicate(content <> "\n", count))
-        Buffer.move_to(buf, {line, 0})
+        Buffer.insert_lines_above(buf, String.duplicate(content <> "\n", count))
         move_to_first_nonblank(buf)
     end
 

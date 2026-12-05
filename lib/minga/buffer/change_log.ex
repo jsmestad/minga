@@ -7,9 +7,10 @@ defmodule Minga.Buffer.ChangeLog do
   This module is pure state. It does not broadcast events, adjust decorations, or know about GenServer calls.
   """
 
-  alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.{CursorShift, EditDelta, Position}
 
   @max_single_consumer_entries 1000
+  @max_cursor_shifts 1000
 
   @type consumer :: atom()
   @type sequence :: non_neg_integer()
@@ -18,42 +19,45 @@ defmodule Minga.Buffer.ChangeLog do
   @type sequence_changes ::
           {:ok, sequence(), [EditDelta.t()]} | {:reset_required, sequence()}
 
+  @enforce_keys [:cursor_shifts]
   defstruct sequence: 0,
             entries: [],
-            consumer_cursors: %{}
+            consumer_cursors: %{},
+            cursor_shifts: nil,
+            cursor_floor: 0
 
   @opaque t :: %__MODULE__{
             sequence: sequence(),
             entries: [entry()],
-            consumer_cursors: %{consumer() => sequence()}
+            consumer_cursors: %{consumer() => sequence()},
+            cursor_shifts: :gb_trees.tree(sequence(), CursorShift.t()),
+            cursor_floor: sequence()
           }
 
   @doc "Creates an empty change log."
   @spec new() :: t()
-  def new, do: %__MODULE__{}
+  def new, do: %__MODULE__{cursor_shifts: :gb_trees.empty()}
 
   @doc "Records a new edit delta."
   @spec record_change(t(), EditDelta.t()) :: t()
   def record_change(%__MODULE__{} = log, %EditDelta{} = delta) do
-    sequence = log.sequence + 1
-
-    %{
-      log
-      | sequence: sequence,
-        entries: Enum.take([{sequence, delta} | log.entries], @max_single_consumer_entries)
-    }
+    log = append(delta, log)
+    %{log | entries: Enum.take(log.entries, @max_single_consumer_entries)}
   end
 
   @doc "Records edit deltas in application order, exactly as recording each in turn would, but trims retained entries once."
   @spec record_changes(t(), [EditDelta.t()]) :: t()
   def record_changes(%__MODULE__{} = log, deltas) when is_list(deltas) do
-    {entries, sequence} =
-      Enum.reduce(deltas, {log.entries, log.sequence}, fn
-        %EditDelta{} = delta, {entries, sequence} ->
-          {[{sequence + 1, delta} | entries], sequence + 1}
-      end)
+    log = Enum.reduce(deltas, log, &append/2)
+    %{log | entries: Enum.take(log.entries, @max_single_consumer_entries)}
+  end
 
-    %{log | sequence: sequence, entries: Enum.take(entries, @max_single_consumer_entries)}
+  @spec append(EditDelta.t(), t()) :: t()
+  defp append(%EditDelta{} = delta, log) do
+    sequence = log.sequence + 1
+
+    %{log | sequence: sequence, entries: [{sequence, delta} | log.entries]}
+    |> remember_shift(CursorShift.from_delta(delta))
   end
 
   @doc """
@@ -89,10 +93,46 @@ defmodule Minga.Buffer.ChangeLog do
   @spec sequence(t()) :: sequence()
   def sequence(%__MODULE__{sequence: sequence}), do: sequence
 
-  @doc "Clears all recorded changes and consumer cursors without rewinding sequence."
+  @doc "Resets text consumers and keeps only a known cursor shift across that reset, if supplied."
   @spec clear(t()) :: t()
-  def clear(%__MODULE__{} = log) do
-    %{log | sequence: log.sequence + 1, entries: [], consumer_cursors: %{}}
+  @spec clear(t(), CursorShift.t() | nil) :: t()
+  def clear(%__MODULE__{} = log, shift \\ nil) do
+    log = %{log | sequence: log.sequence + 1, entries: [], consumer_cursors: %{}}
+
+    case shift do
+      nil -> %{log | cursor_shifts: :gb_trees.empty(), cursor_floor: log.sequence}
+      %CursorShift{} -> remember_shift(log, shift)
+    end
+  end
+
+  @doc "Carries a saved cursor through retained line shifts; an unknown span leaves it numeric."
+  @spec restore_cursor(t(), Position.t(), sequence()) :: Position.t()
+  def restore_cursor(%__MODULE__{cursor_floor: floor}, position, sequence) when sequence < floor,
+    do: position
+
+  def restore_cursor(%__MODULE__{cursor_shifts: shifts}, position, sequence),
+    do: move_cursor(:gb_trees.iterator_from(sequence + 1, shifts), position)
+
+  @spec move_cursor(:gb_trees.iter(sequence(), CursorShift.t()), Position.t()) :: Position.t()
+  defp move_cursor(iterator, position) do
+    case :gb_trees.next(iterator) do
+      :none -> position
+      {_sequence, shift, rest} -> move_cursor(rest, CursorShift.move(shift, position))
+    end
+  end
+
+  @spec remember_shift(t(), CursorShift.t() | nil) :: t()
+  defp remember_shift(log, nil), do: log
+
+  defp remember_shift(log, %CursorShift{} = shift) do
+    shifts = :gb_trees.insert(log.sequence, shift, log.cursor_shifts)
+
+    if :gb_trees.size(shifts) > @max_cursor_shifts do
+      {expired, _shift, retained} = :gb_trees.take_smallest(shifts)
+      %{log | cursor_shifts: retained, cursor_floor: expired}
+    else
+      %{log | cursor_shifts: shifts}
+    end
   end
 
   @doc false
