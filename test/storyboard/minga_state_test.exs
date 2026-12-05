@@ -54,9 +54,20 @@ defmodule Minga.Storyboard.MingaStateTest do
     refute :minibuffer in (keyboard |> Session.press("esc") |> Session.model()).surfaces
     Session.stop(keyboard)
 
-    click = Enum.reduce(entry.click_reach, Session.start(entry.start), &Session.click(&2, &1))
-    EditorCase.wait_until(click.ctx, &(Registry.classify(Session.model(click, &1)) == entry.id))
-    assert Registry.classify(Session.model(click)) == entry.id
+    click = Session.start(entry.start)
+    buffer = EditorCase.active_buffer(click.ctx)
+    before = Minga.Buffer.content(buffer)
+    click = Enum.reduce(entry.click_reach, click, &Session.click(&2, &1))
+    model = Session.model(click)
+    assert Registry.classify(model) == entry.id
+
+    for check <- entry.checks do
+      assert Check.run(check, model) == :ok, check.name
+    end
+
+    assert Minga.Buffer.content(buffer) == before
+    refute :minibuffer in (click |> Session.press("esc") |> Session.model()).surfaces
+    assert Minga.Buffer.content(buffer) == before
     Session.stop(click)
   end
 
