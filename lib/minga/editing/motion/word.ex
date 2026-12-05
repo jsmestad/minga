@@ -394,40 +394,117 @@ defmodule Minga.Editing.Motion.Word do
   end
 
   defp maybe_promote_delete_range(
-         {:charwise, {first_line, 0}, {last_line, last_col}},
+         {:charwise, {first_line, first_col}, {last_line, last_col}} = range,
          buf,
-         :delete
-       )
-       when first_line < last_line do
-    if last_col == line_last_col(buf, last_line) do
-      {:linewise, first_line, last_line}
-    else
-      {:charwise, {first_line, 0}, {last_line, last_col}}
+         action
+       ) do
+    whole_lines? =
+      first_line < last_line and blank_prefix?(buf, first_line, first_col) and
+        blank_suffix?(buf, last_line, last_col)
+
+    empty_line? = first_line == last_line and line_empty?(buf, first_line)
+
+    cond do
+      action == :delete and (whole_lines? or empty_line?) ->
+        {:linewise, first_line, last_line}
+
+      action == :yank and line_empty?(buf, last_line) ->
+        {:linewise, first_line, last_line}
+
+      true ->
+        range
     end
   end
 
   defp maybe_promote_delete_range(range, _buf, _action), do: range
 
-  defp line_last_col(buf, line) do
+  defp line_empty?(buf, line), do: Readable.line_at(buf, line) == ""
+
+  defp blank_prefix?(buf, line, col) do
     text = Readable.line_at(buf, line) || ""
-    {gs, bos} = line_graphemes(text)
-    total = tuple_size(gs)
-    if total == 0, do: -1, else: elem(bos, total - 1)
+    prefix = binary_part(text, 0, min(col, byte_size(text)))
+    String.graphemes(prefix) |> Enum.all?(&Helpers.whitespace?/1)
   end
 
-  defp repeat_forward(buf, cursor, policy, 1) do
-    case move_forward_result(buf, cursor, policy) do
-      nil -> {cursor, :line_end}
-      result -> result
-    end
+  defp blank_suffix?(buf, line, col) do
+    text = Readable.line_at(buf, line) || ""
+
+    suffix =
+      if col < byte_size(text) do
+        {grapheme, rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+        _ = grapheme
+        rest
+      else
+        ""
+      end
+
+    String.graphemes(suffix) |> Enum.all?(&Helpers.whitespace?/1)
   end
+
+  defp repeat_forward(buf, cursor, policy, 1), do: operator_forward_result(buf, cursor, policy)
 
   defp repeat_forward(buf, cursor, policy, count) do
-    case move_forward_result(buf, cursor, policy) do
+    case operator_forward_result(buf, cursor, policy) do
       {target, :line_end} -> {target, :line_end}
       {target, :found} -> repeat_forward(buf, target, policy, count - 1)
-      nil -> {cursor, :line_end}
     end
+  end
+
+  defp operator_forward_result(buf, {line, col} = pos, policy) do
+    case Readable.line_at(buf, line) do
+      nil ->
+        {pos, :line_end}
+
+      "" ->
+        {pos, :line_end}
+
+      text ->
+        target = min(col, byte_size(text) - 1)
+
+        case scan_from_cursor(text, 0, target, policy) do
+          {:found, next_col} ->
+            {{line, next_col}, :found}
+
+          {:line_end, last_col} ->
+            operator_forward_line_end(buf, line, text, target, last_col, policy)
+        end
+    end
+  end
+
+  defp operator_forward_line_end(buf, line, text, target, last_col, policy) do
+    {gs, bos} = line_graphemes(text)
+    g_idx = byte_col_to_gidx(bos, target)
+
+    if nonblank_before?(gs, g_idx) do
+      {{line, last_col}, :line_end}
+    else
+      operator_forward_next_line(buf, line + 1, policy, {line, last_col})
+    end
+  end
+
+  defp operator_forward_next_line(buf, line, policy, fallback) do
+    case Readable.line_at(buf, line) do
+      nil ->
+        {fallback, :line_end}
+
+      "" ->
+        {{line, 0}, :found}
+
+      text ->
+        case scan_forward_line(text, 0, 0, policy, :whitespace) do
+          {:found, col} ->
+            {{line, col}, :found}
+
+          {:line_end, _} ->
+            {{line, 0}, :found}
+        end
+    end
+  end
+
+  defp nonblank_before?(_gs, 0), do: false
+
+  defp nonblank_before?(gs, g_idx) do
+    Enum.any?(0..(g_idx - 1), &(not Helpers.whitespace?(elem(gs, &1))))
   end
 
   defp repeated_ending(_buf, target, _policy, 0), do: {:landed, target}
