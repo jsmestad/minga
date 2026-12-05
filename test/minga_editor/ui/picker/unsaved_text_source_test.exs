@@ -14,6 +14,13 @@ defmodule MingaEditor.UI.Picker.UnsavedTextSourceTest do
       %{
         path: "/work/alpha/lib/a.ex",
         swap_path: "/swap/a.4242.swap",
+        source: %{
+          path: "/work/alpha/lib/a.ex",
+          swap_path: "/swap/a.4242.swap",
+          os_pid: 4242,
+          run_started: nil,
+          revision: {1, 1, @now}
+        },
         swap_mtime: @now - 30,
         changed_since?: false,
         project: "/work/alpha",

@@ -94,6 +94,23 @@ defmodule MingaEditor.UnsavedTextListTest do
     assert File.read!(ctx.notes) == "saved\n"
   end
 
+  for action <- [:recover, :discard] do
+    test "#{action} from an old row leaves a replacement swap untouched", ctx do
+      original = leftover_swap(ctx, ctx.notes, "first draft\n")
+      editor = start_editor("scratch", swap_dir: ctx.swap_dir)
+      open_list(editor)
+      if unquote(action) == :discard, do: choose_discard(editor)
+
+      assert ^original = leftover_swap(ctx, ctx.notes, "later draft\n")
+      send_keys_sync(editor, if(unquote(action) == :discard, do: "y<CR>", else: "<CR>"))
+
+      assert {:ok, _, "later draft\n"} = Swap.read(original)
+      assert Buffer.pid_for_path(ctx.notes) == :not_found
+      assert File.read!(ctx.notes) == "saved\n"
+      assert notice_message(editor) =~ "changed"
+    end
+  end
+
   test "discarding text that another editor took meanwhile says so instead of \"deleted\"", ctx do
     swap = leftover_swap(ctx, ctx.notes, "one\ntwo\n")
     editor = start_editor("scratch", swap_dir: ctx.swap_dir)

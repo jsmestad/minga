@@ -8,6 +8,52 @@ defmodule Minga.Session.Swap.RecoveryTest do
 
   @moduletag :tmp_dir
 
+  test "recovering the offered text does not retire a new draft published during takeover", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "target")
+    File.write!(path, "saved")
+    opts = [swap_dir: dir, os_pid: 99_999]
+    assert :ok = Swap.write(path, "first", opts)
+    slot = Swap.swap_path(path, opts)
+    assert {:ok, source, "first"} = Recovery.read(slot)
+
+    assert {:ok, buffer} =
+             Recovery.recover_offered(source, fn claimed, content ->
+               assert :ok = Swap.write(path, "second", opts)
+               buffer = start_supervised!({Minga.Buffer, file_path: path, swap_dir: dir})
+               assert :ok = Minga.Buffer.adopt_recovered_text(buffer, content, claimed, :explicit)
+               {:ok, buffer}
+             end)
+
+    assert Minga.Buffer.content(buffer) == "first"
+    assert {:ok, _, "second"} = Recovery.read(slot)
+    assert File.read!(path) == "saved"
+  end
+
+  test "a refused takeover keeps both drafts when a publisher has reclaimed the slot", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "target")
+    opts = [swap_dir: dir, os_pid: 99_999]
+    assert :ok = Swap.write(path, "first", opts)
+    assert {:ok, source, "first"} = Recovery.read(Swap.swap_path(path, opts))
+
+    assert {:error, :modified} =
+             Recovery.recover_offered(source, fn _claimed, _text ->
+               :ok = Swap.write(path, "second", opts)
+               {:error, :modified}
+             end)
+
+    drafts =
+      for entry <- Recovery.waiting(scan_opts(dir)) do
+        {:ok, _, text} = Recovery.read(entry.swap_path)
+        text
+      end
+
+    assert Enum.sort(drafts) == ["first", "second"]
+  end
+
   defp write_swap_file(tmp_dir, file_path, content, opts \\ []) do
     os_pid = Keyword.get(opts, :os_pid, 99_999)
     mtime = Keyword.get(opts, :mtime, System.os_time(:second))
@@ -196,7 +242,8 @@ defmodule Minga.Session.Swap.RecoveryTest do
       opts = [swap_dir: dir, os_pid: 99_999, incarnation: 11, generation: 8, review: review]
       assert :ok = Swap.write(file, "unsaved bytes", opts)
       swap = Swap.swap_path(file, opts)
-      assert :ok = Recovery.remove(swap)
+      assert {:ok, source, "unsaved bytes"} = Recovery.read(swap)
+      assert :ok = Recovery.discard_offered(source)
 
       assert {:ok,
               %{kind: :clean, review: %{saved: ^saved, text: "saved bytes", unreviewed: true}},
@@ -888,9 +935,10 @@ defmodule Minga.Session.Swap.RecoveryTest do
     test "remove/1 deletes a swap and says when it was already gone", ctx do
       swap = write_swap_file(ctx.swap_dir, Path.join(ctx.root, "lib/x.ex"), "unsaved")
 
-      assert Minga.Session.discard_swap_file(swap) == :ok
+      assert {:ok, source, "unsaved"} = Recovery.read(swap)
+      assert Minga.Session.discard_swap_file(source) == :ok
       refute File.exists?(swap)
-      assert Minga.Session.discard_swap_file(swap) == {:error, :enoent}
+      assert Minga.Session.discard_swap_file(source) == {:error, :enoent}
     end
 
     test "is empty when nothing waits or the swap directory does not exist", ctx do

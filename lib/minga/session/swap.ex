@@ -143,7 +143,7 @@ defmodule Minga.Session.Swap do
   @spec hold(String.t()) :: {:ok, String.t()} | {:error, File.posix()}
   def hold(swap_path) do
     token = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
-    held = String.replace_suffix(swap_path, ".swap", ".held-#{token}.swap")
+    held = String.replace(swap_path, ~r/(?:\.held-[0-9a-f]{32})?\.swap\z/, ".held-#{token}.swap")
     with :ok <- File.rename(swap_path, held), do: {:ok, held}
   end
 
