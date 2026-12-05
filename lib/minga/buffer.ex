@@ -481,6 +481,10 @@ defmodule Minga.Buffer do
   @spec line_count(t()) :: pos_integer()
   defdelegate line_count(server), to: BufferProcess
 
+  @doc "Last editable row and the content version observed with it."
+  @spec text_row_extent(t()) :: {non_neg_integer(), non_neg_integer()}
+  defdelegate text_row_extent(server), to: BufferProcess
+
   @doc "Returns the separator to use when inserting a line at the given line."
   @spec line_separator_for_insert(t(), non_neg_integer()) :: String.t()
   defdelegate line_separator_for_insert(server, line), to: BufferProcess

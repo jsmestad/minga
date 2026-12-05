@@ -704,27 +704,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   end
 
   def execute(
-        %{workspace: %{buffers: %{active: buffer}, editing: %{mode_state: mode}}} = state,
-        {:execute_ex_command, {:normal, :visual, argument}}
-      )
-      when is_pid(buffer) do
-    case mode do
-      %Minga.Mode.CommandState{visual_lines: {^buffer, version, first, last}} ->
-        if Buffer.version(buffer) == version do
-          execute(
-            state,
-            {:execute_ex_command, {:normal, {:absolute, first + 1, last + 1}, argument}}
-          )
-        else
-          stale_ex_selection(state)
-        end
-
-      _ ->
-        stale_ex_selection(state)
-    end
-  end
-
-  def execute(
         %{workspace: %{buffers: %{active: buf}}} = state,
         {:execute_ex_command, {:sort, range, flags}}
       )
@@ -3075,39 +3054,43 @@ defmodule MingaEditor.Commands.BufferManagement do
           Minga.Command.Parser.sort_flag()
         ]) :: state()
   defp execute_sort(state, buf, range, flags) do
-    with {:ok, {:lines, address, expected}} <-
-           ex_line_target(state.workspace.editing.mode_state, buf, range),
-         {:ok, doc, version} <- sort_snapshot(buf, expected) do
-      last_row = Document.line_count(doc) - 1
-      final = if Document.ends_with_newline?(doc), do: last_row - 1, else: last_row
-
-      {first, last} =
-        case address do
-          :whole -> {0, final}
-          :last -> {final, final}
-          {a, b} when is_integer(expected) -> {min(a, final), min(b, final)}
-          rows -> rows
-        end
-
-      if first < 0 or first > last or last > final do
-        NoticeWorkflow.publish(state, "Invalid range: #{first + 1},#{last + 1}")
-      else
-        sort_addressed_lines(state, buf, doc, version, first, last, flags)
-      end
+    with {:ok, target} <- ex_line_target(state.workspace.editing.mode_state, buf, range),
+         {doc, version} = Buffer.snapshot_with_version(buf),
+         {:ok, first, last} <- resolve_text_rows(target, Lines.last_text_line(doc), version) do
+      sort_addressed_lines(state, buf, doc, version, first, last, flags)
     else
-      {:error, :stale_selection} -> stale_ex_selection(state)
+      error -> report_ex_range_error(state, error)
     end
   end
 
-  @spec sort_snapshot(pid(), :current | non_neg_integer()) ::
-          {:ok, Document.t(), non_neg_integer()} | {:error, :stale_selection}
-  defp sort_snapshot(buffer, expected) do
-    {doc, version} = Buffer.snapshot_with_version(buffer)
+  @spec resolve_text_rows(SearchCommands.line_target(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, non_neg_integer(), non_neg_integer()}
+          | {:error, :stale_selection | {:invalid_range, integer(), integer()}}
+  defp resolve_text_rows({:lines, _address, expected}, _final, version)
+       when is_integer(expected) and expected != version, do: {:error, :stale_selection}
 
-    if expected in [:current, version],
-      do: {:ok, doc, version},
-      else: {:error, :stale_selection}
+  defp resolve_text_rows({:lines, :whole, _}, final, _version), do: {:ok, 0, final}
+  defp resolve_text_rows({:lines, :last, _}, final, _version), do: {:ok, final, final}
+
+  defp resolve_text_rows({:lines, {first, last}, expected}, final, _version) do
+    # A Visual endpoint or current cursor can sit after the final newline.
+    # A typed numeric address cannot: reject it rather than editing a different line.
+    {first, last} =
+      if is_integer(expected), do: {min(first, final), min(last, final)}, else: {first, last}
+
+    if first <= last and last <= final,
+      do: {:ok, first, last},
+      else: {:error, {:invalid_range, first, last}}
   end
+
+  @spec report_ex_range_error(
+          state(),
+          {:error, :stale_selection | {:invalid_range, integer(), integer()}}
+        ) :: state()
+  defp report_ex_range_error(state, {:error, :stale_selection}), do: stale_ex_selection(state)
+
+  defp report_ex_range_error(state, {:error, {:invalid_range, first, last}}),
+    do: NoticeWorkflow.publish(state, "Invalid range: #{first + 1},#{last + 1}")
 
   @spec sort_addressed_lines(
           state(),
@@ -3346,20 +3329,14 @@ defmodule MingaEditor.Commands.BufferManagement do
   end
 
   defp execute_normal(state, buf, range, keys) do
-    total_lines = Buffer.line_count(buf)
-    {start_line, end_line} = resolve_range(range, buf, total_lines)
-
-    if start_line < 0 or end_line >= total_lines or start_line > end_line do
-      NoticeWorkflow.publish(
-        state,
-        "Invalid range: #{start_line + 1},#{end_line + 1}"
-      )
-    else
-      key_tuples = normal_keys(keys)
-
+    with {:ok, target} <- ex_line_target(state.workspace.editing.mode_state, buf, range),
+         {final, version} = Buffer.text_row_extent(buf),
+         {:ok, first, last} <- resolve_text_rows(target, final, version) do
       state
-      |> feed_keys_on_range(buf, start_line, end_line, key_tuples)
-      |> NoticeWorkflow.publish("Normal executed on #{start_line + 1}-#{end_line + 1}")
+      |> feed_keys_on_range(buf, first, last, normal_keys(keys))
+      |> NoticeWorkflow.publish("Normal executed on #{first + 1}-#{last + 1}")
+    else
+      error -> report_ex_range_error(state, error)
     end
   end
 
@@ -3370,7 +3347,12 @@ defmodule MingaEditor.Commands.BufferManagement do
           state()
   defp feed_keys_on_range(state, buf, start_line, end_line, key_tuples) do
     Enum.reduce(start_line..end_line, state, fn line_idx, acc_state ->
-      Buffer.move_to(buf, {line_idx, 0})
+      # Earlier iterations may have shortened the file. Like Vim, visit the
+      # then-current last text row rather than clamping to a phantom EOF caret.
+      Buffer.apply_motion(buf, fn doc, _cursor ->
+        {min(line_idx, Lines.last_text_line(doc)), 0}
+      end)
+
       feed_keys_to_fsm(acc_state, key_tuples)
     end)
   end
@@ -3439,28 +3421,5 @@ defmodule MingaEditor.Commands.BufferManagement do
           _ -> {32, 0}
         end
     end
-  end
-
-  # ── Range resolution ───────────────────────────────────────────────────────
-
-  @spec resolve_range(Minga.Command.Parser.range(), pid(), pos_integer()) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp resolve_range(:whole_buffer, _buf, total_lines) do
-    {0, max(0, total_lines - 1)}
-  end
-
-  defp resolve_range(:current_line, buf, _total_lines) do
-    {line, _col} = Buffer.cursor(buf)
-    {line, line}
-  end
-
-  defp resolve_range(:last_line, _buf, total_lines) do
-    {max(0, total_lines - 1), max(0, total_lines - 1)}
-  end
-
-  defp resolve_range({:absolute, start, finish}, _buf, _total_lines) do
-    start_line = max(0, start - 1)
-    end_line = max(0, finish - 1)
-    {start_line, end_line}
   end
 end

@@ -335,6 +335,11 @@ defmodule Minga.Buffer.Lines do
     end
   end
 
+  @doc "Returns the last editable text row of the document, not the caret position after its final separator."
+  @spec last_text_line(Document.t()) :: line_index()
+  def last_text_line(%Document{} = doc),
+    do: last_text_line(Document.line_count(doc), Document.ends_with_newline?(doc))
+
   @doc "Returns the last physical text row, excluding the empty EOF position of a terminated file."
   @spec last_text_line(non_neg_integer(), boolean()) :: line_index()
   def last_text_line(line_count, true) when line_count > 1, do: line_count - 2
