@@ -17,7 +17,7 @@ struct ResidentClipParityTests {
     func clipMatchesReferenceCorpus() {
         var mismatches: [String] = []
         for text in Self.texts {
-            let width = Self.referenceDisplayWidth(text)
+            let width = GUIDisplayColumnMap(text).displayWidth
             for spans in Self.spanSets(displayWidth: width) {
                 let row = Self.row(text: text, spans: spans)
                 for scrollLeft in Self.scrollOffsets(displayWidth: width) {
@@ -39,7 +39,7 @@ struct ResidentClipParityTests {
         var mismatches: [String] = []
         for spanCase in 0..<Self.spanSets(displayWidth: 1).count {
             let rows = Self.texts.enumerated().map { line, text in
-                Self.row(text: text, spans: Self.spanSets(displayWidth: Self.referenceDisplayWidth(text))[spanCase], line: line)
+                Self.row(text: text, spans: Self.spanSets(displayWidth: GUIDisplayColumnMap(text).displayWidth)[spanCase], line: line)
             }
             let content = try GUIWindowContent(
                 windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
@@ -71,13 +71,51 @@ struct ResidentClipParityTests {
         #expect(mismatches.isEmpty, "\(mismatches)")
     }
 
+    @Test("a slice starting in an emoji places the following character at the resident cursor column")
+    func clippedEmojiKeepsFollowingCharacterAtCursor() throws {
+        let row = Self.row(text: "a😀b", spans: [Self.span(3, 4)])
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 3, cursorShape: .block,
+            scrollLeft: 3, rowStoreMode: .resident, rows: [row], selection: nil,
+            searchMatches: [], diagnosticUnderlines: [], documentHighlights: []
+        )
+        // The renderer keeps one column of left overscan, so the clip starts at 2.
+        let command = try #require(ResidentRenderPreparation.prepare(
+            content: content, fallbackVisibleRows: 1, overscanRows: 0, scrollLeft: 2, viewportCols: 16
+        ).commands.first)
+        #expect(command.row.text == "😀b")
+        #expect(command.composedStartColumn == 1)
+        #expect(command.composedUTF16Start == 1)
+        #expect(command.composedUTF16End == 4)
+        #expect(command.row.spans == [Self.span(2, 3)])
+        let bColumnInSlice = GUIDisplayColumnMap(command.row.text)
+            .displayColumn(atUTF16Offset: 3 - command.composedUTF16Start)
+        let bColumnInPane = command.composedStartColumn + bColumnInSlice - Int(content.scrollLeft)
+        #expect(bColumnInPane == Int(content.cursorCol) - Int(content.scrollLeft))
+    }
+
+    @Test("a right-clipped emoji leaves no highlight beyond the retained text")
+    func rightClippedEmojiDropsItsSpan() throws {
+        let row = Self.row(text: "a😀b", spans: [Self.span(1, 3)])
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            rowStoreMode: .resident, rows: [row], selection: nil,
+            searchMatches: [], diagnosticUnderlines: [], documentHighlights: []
+        )
+        let command = try #require(ResidentRenderPreparation.prepare(
+            content: content, fallbackVisibleRows: 1, overscanRows: 0, viewportCols: 2
+        ).commands.first)
+        #expect(command.row.text == "a")
+        #expect(command.row.spans.isEmpty)
+    }
+
     @Test("random rows clip identically to the rebuilding reference")
     func randomRowsMatchReference() {
         var random = SplitMix64(seed: 0x5EED_C11F)
         var mismatches: [String] = []
         for _ in 0..<4_000 {
             let text = (0..<random.next(below: 14)).map { _ in Self.graphemes[random.next(below: Self.graphemes.count)] }.joined()
-            let width = Self.referenceDisplayWidth(text)
+            let width = GUIDisplayColumnMap(text).displayWidth
             let spans = (0..<random.next(below: 5)).map { _ in
                 Self.span(UInt16(random.next(below: width + 4)), UInt16(random.next(below: width + 4)))
             }
@@ -127,37 +165,34 @@ struct ResidentClipParityTests {
     ) -> (row: GUIVisualRow, startUTF16: Int, startColumn: Int) {
         let text = row.text
         guard !text.isEmpty else { return (row, 0, 0) }
+        let columns = GUIDisplayColumnMap(text)
         let clipStart = max(scrollLeft, 0)
         let clipLimit = clipStart + max(viewportCols, 0)
         var column = 0
-        var index = text.startIndex
         var start = text.endIndex
         var end = text.endIndex
-        while index < text.endIndex {
-            if column >= clipLimit {
-                end = index
-                break
+        if viewportCols > 0 {
+            for index in text.indices {
+                let nextIndex = text.index(after: index)
+                let nextColumn = columns.displayColumn(atUTF16Offset: nextIndex.utf16Offset(in: text))
+                if nextColumn > clipLimit {
+                    end = index
+                    break
+                }
+                if start == text.endIndex, column <= clipStart,
+                   clipStart < nextColumn || clipStart == column { start = index }
+                column = nextColumn
             }
-            let nextColumn = column + referenceWidth(text[index])
-            if column <= clipStart && clipStart < nextColumn { start = index }
-            if clipLimit < nextColumn {
-                end = index
-                column = clipLimit
-                break
-            }
-            column = nextColumn
-            index = text.index(after: index)
         }
-        let clipEnd = min(clipLimit, column)
-        guard clipStart < clipEnd else {
+        let clipEnd = column
+        guard start < end else {
             return (referenceRebuilt(row, text: "", spans: [], startColumn: clipStart, endColumn: clipStart,
                                      startUTF16: text.utf16.count), text.utf16.count, clipStart)
         }
         // Prepared commands position text and styles at the retained glyph's origin,
         // while the standalone clip API rebases styles to the requested viewport column.
-        let startColumn = glyphAligned
-            ? text[..<start].reduce(0) { $0 + referenceWidth($1) }
-            : clipStart
+        let startUTF16 = start.utf16Offset(in: text)
+        let startColumn = glyphAligned ? columns.displayColumn(atUTF16Offset: startUTF16) : clipStart
         let spans = row.spans.compactMap { span -> GUIHighlightSpan? in
             let start = Int(span.startCol)
             let end = Int(span.endCol)
@@ -172,7 +207,6 @@ struct ResidentClipParityTests {
         if clipStart == 0, start == text.startIndex, end == text.endIndex, spans == row.spans {
             return (row, 0, 0)
         }
-        let startUTF16 = start.utf16Offset(in: text)
         return (referenceRebuilt(row, text: String(text[start..<end]), spans: spans,
                                  startColumn: startColumn, endColumn: clipEnd, startUTF16: startUTF16),
                 startUTF16, startColumn)
@@ -190,21 +224,6 @@ struct ResidentClipParityTests {
         hasher.combine(text.utf16.count)
         return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
                             contentHash: UInt32(truncatingIfNeeded: hasher.finalize()), text: text, spans: spans)
-    }
-
-    private static func referenceWidth(_ character: Character) -> Int {
-        guard let value = character.unicodeScalars.first?.value else { return 1 }
-        if (value >= 0x1100 && value <= 0x115F) || (value >= 0x2E80 && value <= 0x303E)
-            || (value >= 0x3040 && value <= 0x33BF) || (value >= 0x3400 && value <= 0x4DBF)
-            || (value >= 0x4E00 && value <= 0xA4CF) || (value >= 0xAC00 && value <= 0xD7AF)
-            || (value >= 0xF900 && value <= 0xFAFF) || (value >= 0xFE30 && value <= 0xFE6F)
-            || (value >= 0xFF01 && value <= 0xFF60) || (value >= 0xFFE0 && value <= 0xFFE6)
-            || (value >= 0x20000 && value <= 0x2FA1F) { return 2 }
-        return 1
-    }
-
-    private static func referenceDisplayWidth(_ text: String) -> Int {
-        text.reduce(0) { $0 + referenceWidth($1) }
     }
 
     // MARK: - Fixtures

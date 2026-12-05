@@ -674,15 +674,12 @@ final class WindowContentRenderer {
             return result
         }
 
-        if text.utf8.allSatisfy({ $0 < 0x80 }) {
+        if text.utf8.allSatisfy({ $0 >= 0x20 && $0 < 0x7F }) {
             return buildASCIIAttributedString(text: text, spans: spans, defaultFgColor: defaultFgColor, ligatures: ligatures)
         }
 
-        // Build display-column-to-String.Index mapping.
-        // Each grapheme cluster maps to 1 or 2 display columns (CJK/fullwidth = 2).
-        // columnIndex[displayCol] gives the String.Index at that display column.
         let columnMap = buildDisplayColumnMap(for: text)
-        let totalDisplayCols = columnMap.count > 0 ? columnMap.count - 1 : 0
+        let totalDisplayCols = columnMap.count - 1
 
         var lastCol = 0
 
@@ -738,9 +735,9 @@ final class WindowContentRenderer {
             lastCol = spanEnd
         }
 
-        // Append trailing text after the last span.
-        if lastCol < totalDisplayCols {
-            let tailStartIdx = columnMap[lastCol]
+        // Append trailing text, including a line made entirely of zero-width graphemes.
+        if lastCol < totalDisplayCols || totalDisplayCols == 0 {
+            let tailStartIdx = totalDisplayCols == 0 ? text.startIndex : columnMap[lastCol]
             let tailText = String(text[tailStartIdx...])
             if !tailText.isEmpty {
                 let tailAttrs: [NSAttributedString.Key: Any] = [
@@ -815,52 +812,29 @@ final class WindowContentRenderer {
 
     /// Builds a mapping from display column offset to String.Index.
     ///
-    /// Display columns use the terminal convention: ASCII/Latin = 1 column,
-    /// CJK/fullwidth = 2 columns. The resulting array has `totalDisplayCols + 1`
-    /// entries, where `map[col]` is the String.Index at that display column.
+    /// The array has `totalDisplayCols + 1` entries, where `map[col]` is
+    /// the String.Index at that display column. A two-column grapheme occupies
+    /// two entries, and zero-width graphemes stay in the text without adding entries.
     /// Built once per line in O(n), enabling O(1) span boundary lookups.
     func buildDisplayColumnMap(for text: String) -> [String.Index] {
         var map: [String.Index] = []
         // Reserve a reasonable estimate (most chars are 1 column)
         map.reserveCapacity(text.count + text.count / 4)
 
-        for index in text.indices {
-            let char = text[index]
-            let width = displayColumnWidth(char)
-            // First column of this character maps to this index
-            map.append(index)
-            // Wide characters occupy 2 display columns; the second column
-            // also maps to this same index (the span boundary will slice
-            // at the character boundary, not mid-character)
-            if width == 2 {
-                map.append(index)
-            }
+        var index = text.startIndex
+        var unassignedStart = index
+        while index < text.endIndex {
+            let width = GUIDisplayColumnMap.width(of: text[index])
+            text.formIndex(after: &index)
+            guard width > 0 else { continue }
+            // Include any preceding zero-width graphemes in this column's slice.
+            map.append(unassignedStart)
+            if width == 2 { map.append(unassignedStart) }
+            unassignedStart = index
         }
         // Sentinel: one past the end
         map.append(text.endIndex)
         return map
-    }
-
-    /// Returns the display column width of a character (1 or 2).
-    /// Matches the BEAM's `Unicode.display_width/1` for monospace terminals.
-    private func displayColumnWidth(_ char: Character) -> Int {
-        guard let scalar = char.unicodeScalars.first else { return 1 }
-        let v = scalar.value
-        if (v >= 0x1100 && v <= 0x115F)
-            || (v >= 0x2E80 && v <= 0x303E)
-            || (v >= 0x3040 && v <= 0x33BF)
-            || (v >= 0x3400 && v <= 0x4DBF)
-            || (v >= 0x4E00 && v <= 0xA4CF)
-            || (v >= 0xAC00 && v <= 0xD7AF)
-            || (v >= 0xF900 && v <= 0xFAFF)
-            || (v >= 0xFE30 && v <= 0xFE6F)
-            || (v >= 0xFF01 && v <= 0xFF60)
-            || (v >= 0xFFE0 && v <= 0xFFE6)
-            || (v >= 0x20000 && v <= 0x2FA1F)
-        {
-            return 2
-        }
-        return 1
     }
 
     // MARK: - Font Resolution
