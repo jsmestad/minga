@@ -2,9 +2,10 @@ defmodule MingaEditor.FileTree.Copy do
   @moduledoc """
   Runs file-tree copies and ordered drops on the lane shared with confirmed deletion.
 
-  The Editor captures paths and the presenting tree generation, not selections or
-  clipboard state. The worker chooses duplicate suffixes and exclusively claims
-  each destination before copying, so only a claimed output is eligible for cleanup.
+  The Editor captures sources, destinations, and the presenting tree generation,
+  not selections or live clipboard state. The worker validates marked source
+  identity, chooses duplicate suffixes, and exclusively claims each destination
+  before copying, so only a claimed output is eligible for cleanup.
   """
 
   @behaviour MingaEditor.Effect
@@ -21,13 +22,14 @@ defmodule MingaEditor.FileTree.Copy do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
+  alias MingaEditor.State.FileTree.ClipboardMark
 
   @type drop_item ::
           {:copy | :move, source :: String.t(), destination :: String.t()}
           | {:stale_source, source :: String.t()}
   @typep operation ::
            {:duplicate, source :: String.t()}
-           | {:paste, source :: String.t(), destination :: String.t()}
+           | {:paste, ClipboardMark.t(), destination :: String.t()}
            | {:drop, [drop_item()]}
   @typep kind :: :duplicate | :paste | :drop
   @typep source_kind :: DuplicateBackend.entry_type() | {:directory_link, String.t()}
@@ -59,10 +61,10 @@ defmodule MingaEditor.FileTree.Copy do
     submit(state, {:duplicate, source}, state.interaction.file_tree_duplicate_backend)
   end
 
-  @doc "Schedules a copy of the marked path without changing the clipboard mark."
-  @spec paste(EditorState.t(), String.t(), String.t()) :: EditorState.t()
-  def paste(state, source, destination) do
-    submit(state, {:paste, source, destination}, {SystemDuplicateBackend, nil})
+  @doc "Schedules a copy of the marked entry without changing the clipboard mark."
+  @spec paste(EditorState.t(), ClipboardMark.t(), String.t()) :: EditorState.t()
+  def paste(state, %ClipboardMark{} = mark, destination) do
+    submit(state, {:paste, mark, destination}, {SystemDuplicateBackend, nil})
   end
 
   @doc "Schedules the entire admitted drop in source order, including internal moves."
@@ -129,7 +131,11 @@ defmodule MingaEditor.FileTree.Copy do
     [copy(source, destination, backend)]
   end
 
-  defp perform({:paste, source, destination}, backend), do: [copy(source, destination, backend)]
+  defp perform({:paste, mark, destination}, backend) do
+    if ClipboardMark.current?(mark),
+      do: [copy(mark.path, destination, backend)],
+      else: [{:stale_source, mark.path}]
+  end
 
   defp perform({:drop, items}, backend) do
     Enum.map(items, fn
@@ -334,6 +340,12 @@ defmodule MingaEditor.FileTree.Copy do
   def render?(%Outcome{request: %{effect: %{operation: {:duplicate, _}}}, value: {status, _}}),
     do: status in [:completed, :failed]
 
+  def render?(%Outcome{
+        request: %{effect: %{operation: {:paste, _, _}}},
+        value: {:failed, {:mutations, [{:stale_source, _}]}}
+      }),
+      do: true
+
   def render?(%Outcome{}), do: false
 
   @spec current_tree?(FileTreeState.t(), t()) :: boolean()
@@ -366,6 +378,11 @@ defmodule MingaEditor.FileTree.Copy do
         message = "Moved: #{Path.basename(source)} → #{Path.dirname(destination)}"
         Log.info(:editor, "[file-tree] #{message}")
         FileTreeCommands.sync_moved_buffer_path(state, source, destination, "Move")
+
+      {:stale_source, source}, state when kind == :paste ->
+        message = "Copy refused: marked source #{source} changed. Mark again to retry."
+        Log.warning(:editor, "[file-tree] #{message}")
+        if current?, do: NoticeWorkflow.publish(state, message), else: state
 
       result, state ->
         {status, message} = result_message(kind, result)

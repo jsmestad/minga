@@ -20,6 +20,7 @@ defmodule MingaEditor.Commands.FileTree do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
+  alias MingaEditor.State.FileTree.ClipboardMark
   alias Minga.Mode.DeleteConfirmState
   alias Minga.Project.FileTree
   alias MingaEditor.FileTree.Copy
@@ -787,22 +788,21 @@ defmodule MingaEditor.Commands.FileTree do
   defp store_clipboard_mark(state, entry, operation) do
     label = if operation == :copy, do: "copy", else: "move"
 
-    state =
-      update_file_tree(
-        state,
-        &FileTreeState.mark_clipboard(
-          &1,
-          Path.expand(entry.path),
-          entry.name,
-          entry.dir?,
-          operation
+    case ClipboardMark.capture(Path.expand(entry.path), entry.name, entry.dir?, operation) do
+      {:ok, mark} ->
+        state
+        |> update_file_tree(&FileTreeState.mark_clipboard(&1, mark))
+        |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          "Marked #{entry.name} for #{label}"
         )
-      )
 
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "Marked #{entry.name} for #{label}"
-    )
+      {:error, reason} ->
+        state
+        |> update_file_tree(&FileTreeState.clear_clipboard/1)
+        |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          "Could not mark #{entry.name} for #{label}: #{inspect(reason)}"
+        )
+    end
   end
 
   @spec selected_target_dir(FileTree.t()) :: String.t()
@@ -816,15 +816,24 @@ defmodule MingaEditor.Commands.FileTree do
 
   @spec paste_marked_entry(state(), FileTreeState.clipboard_mark(), String.t()) :: state()
   defp paste_marked_entry(state, %{operation: :copy} = mark, destination) do
-    Copy.paste(state, mark.path, destination)
+    Copy.paste(state, mark, destination)
   end
 
   defp paste_marked_entry(state, %{operation: :move} = mark, destination) do
     case Mutation.require_idle(state) do
       {:ok, state} ->
-        if same_path?(mark.path, destination),
-          do: state,
-          else: execute_marked_move(state, mark, destination)
+        cond do
+          not ClipboardMark.current?(mark) ->
+            message = "Move refused: marked source #{mark.path} changed. Mark again to retry."
+            Log.warning(:editor, "[file-tree] #{message}")
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, message)
+
+          same_path?(mark.path, destination) ->
+            state
+
+          true ->
+            execute_marked_move(state, mark, destination)
+        end
 
       {:blocked, state} ->
         state
