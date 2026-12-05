@@ -47,7 +47,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.UI.Popup.Lifecycle, as: PopupLifecycle
   alias MingaEditor.PickerUI
   alias MingaEditor.Session.State
-  alias MingaEditor.Viewport
   alias MingaEditor.Target
   alias MingaEditor.VimState
   alias MingaEditor.Window
@@ -626,8 +625,8 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:scroll_to_line, window_id, generation, line}) do
     with_target(state, {:window, window_id, generation}, fn
       {:window, window} ->
-        viewport = Viewport.put_top(window.viewport, scroll_target_top(window, max(line, 0)))
-        updated = scroll_to_line_commit(window, viewport)
+        updated =
+          BufferScroll.seek_line(state, window, max(line, 0), System.monotonic_time(:millisecond))
 
         windows =
           Windows.set_map(
@@ -1331,45 +1330,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       nil -> :ok
       git_root -> MingaEditor.refresh_git_repo(git_root)
     end
-  end
-
-  # ── Window helpers ─────────────────────────────────────────────────
-
-  # A frontend names a source line. An unwrapped pane stores its top as an index among the lines its own folds leave
-  # visible, so the line becomes that index. The top row is then the first row of the line's display group, which is
-  # a virtual row above the line when it has one. A wrapped pane's top is a line already.
-  @spec scroll_target_top(Window.t(), non_neg_integer()) :: non_neg_integer()
-  defp scroll_target_top(%Window{content: {:buffer, buf}, fold_map: fold_map}, line)
-       when is_pid(buf) do
-    if MingaEditor.FoldMap.empty?(fold_map) or Buffer.get_option(buf, :wrap) == true,
-      do: line,
-      else: MingaEditor.FoldMap.buffer_to_visible(fold_map, line)
-  end
-
-  defp scroll_target_top(%Window{}, line), do: line
-
-  # Commits a scroll-to-line viewport for the thumb-drag/track-click path (#2665),
-  # echo-marking the committed top and recording a free-scroll event so the move is
-  # treated exactly like a wheel/trackpad free-scroll (no `scroll_seq` bump, no cursor
-  # re-anchor). When the window has a live buffer the cursor position feeds
-  # `record_scroll_event/3`; without one there is nothing to detach from, so only the
-  # echo mark is recorded.
-  @spec scroll_to_line_commit(Window.t(), Viewport.t()) :: Window.t()
-  defp scroll_to_line_commit(%Window{content: {:buffer, buf}} = window, new_vp)
-       when is_pid(buf) do
-    now = System.monotonic_time(:millisecond)
-    cursor_pos = Buffer.cursor(buf)
-
-    window
-    |> Window.set_viewport(new_vp)
-    |> Window.mark_scroll_echo()
-    |> Window.record_scroll_event(now, cursor_pos)
-  end
-
-  defp scroll_to_line_commit(%Window{} = window, new_vp) do
-    window
-    |> Window.set_viewport(new_vp)
-    |> Window.mark_scroll_echo()
   end
 
   # ── Vim mode state helper ──────────────────────────────────────────
