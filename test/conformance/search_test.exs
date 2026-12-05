@@ -200,6 +200,30 @@ defmodule Minga.Conformance.SearchTest do
       keys: "/zzzzz<CR>",
       compare: [:cursor, :mode]
     },
+    %{
+      name: "a failed forward search cannot leave a subsequent delete at its prefix match",
+      type: :search,
+      content: "origin\nmatching prefix\nuntouched",
+      cursor: %{line: 0, col: 0},
+      keys: "/matchingZ<CR>dd",
+      compare: [:content, :cursor, :mode, :register, :register_type]
+    },
+    %{
+      name: "a failed backward search cannot leave a subsequent delete at its prefix match",
+      type: :search,
+      content: "matching prefix\norigin\nuntouched",
+      cursor: %{line: 1, col: 0},
+      keys: "?matchingZ<CR>dd",
+      compare: [:content, :cursor, :mode, :register, :register_type]
+    },
+    %{
+      name: "a failed wrapped search restores the original multibyte column before editing",
+      type: :search,
+      content: "猫の名前\néclair",
+      cursor: %{line: 1, col: 2},
+      keys: "/猫のZ<CR>x",
+      compare: [:content, :cursor, :mode, :register, :register_type]
+    },
 
     # ── multiple matches on same line ─────────────────────────────────────────
 

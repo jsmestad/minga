@@ -90,10 +90,14 @@ defmodule MingaEditor.Commands.Search do
           state,
         :confirm_search
       ) do
-    buf
-    |> Buffer.content()
-    |> Minga.Editing.search_next(ms.input, ms.original_cursor, ms.direction)
-    |> apply_search_result(state, buf, ms.input, ms.direction)
+    position =
+      Minga.Editing.search_next(Buffer.content(buf), ms.input, ms.original_cursor, ms.direction)
+
+    # Incremental input may have moved to a prefix match. A failed final
+    # search must not leave subsequent editing commands at that preview.
+    if is_nil(position), do: Buffer.move_to(buf, ms.original_cursor)
+
+    apply_search_result(position, state, buf, ms.input, ms.direction)
   end
 
   def execute(

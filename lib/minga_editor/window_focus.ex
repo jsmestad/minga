@@ -48,7 +48,8 @@ defmodule MingaEditor.WindowFocus do
     with {:ok, old_window} <- fetch_window(windows, windows.active),
          {:ok, target_window} <- fetch_window(windows, target_id),
          {:ok, outgoing_cursor} <- outgoing_cursor(old_window, state.workspace.buffers.active),
-         :ok <- restore_target_cursor(target_window) do
+         :ok <- restore_target_cursor(target_window),
+         :ok <- restore_departing_search(state, target_window) do
       focused = apply_workspace_focus(state, target_id, target_window.content, outgoing_cursor)
 
       {:ok,
@@ -58,6 +59,29 @@ defmodule MingaEditor.WindowFocus do
        |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
     end
   end
+
+  @spec restore_departing_search(state(), Window.t()) :: :ok | {:error, :buffer_unavailable}
+  defp restore_departing_search(
+         %{workspace: %{buffers: %{active: buffer}} = workspace},
+         %Window{content: content}
+       )
+       when is_pid(buffer) and content != {:buffer, buffer} do
+    case SessionState.pending_search_origin(workspace) do
+      nil ->
+        :ok
+
+      origin ->
+        # The new pane owns a different buffer cursor. Restore the old
+        # buffer too; shared-buffer panes instead save the origin in
+        # SessionState without moving the destination's physical cursor.
+        case restore_buffer_cursor(buffer, origin) do
+          :ok -> :ok
+          :error -> {:error, :buffer_unavailable}
+        end
+    end
+  end
+
+  defp restore_departing_search(_state, _target), do: :ok
 
   @spec commit_conversation_focus(
           state(),
