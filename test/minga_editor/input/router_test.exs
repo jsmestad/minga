@@ -413,6 +413,74 @@ defmodule MingaEditor.Input.RouterTest do
       refute_receive {:mouse_probe, :buffer_content, :editor}, 20
     end
 
+    test "an upper non-scrollable overlay owns both a press and a wheel instead of the covered sibling" do
+      tree =
+        overlapping_scroll_tree()
+        |> FocusTree.with_overlay(:signature_help, {2, 2, 4, 4},
+          handler: InputRouterMouseProbe,
+          ref: :top
+        )
+
+      state = state_with_focus_tree(tree)
+
+      for button <- [:left, :wheel_down] do
+        Router.dispatch_mouse(state, 3, 3, button, 0, :press, 1)
+        assert_receive {:mouse_probe, :signature_help, :top}
+        refute_receive {:mouse_probe, _, _}, 0
+      end
+    end
+
+    test "a passing top node bubbles only to its own ancestor, never another sibling" do
+      tree =
+        overlapping_scroll_tree()
+        |> FocusTree.with_overlay(:picker_backdrop, {0, 0, 20, 10},
+          handler: InputRouterMouseProbe,
+          ref: :backdrop,
+          scrollable?: true,
+          children: [
+            FocusNode.new(:picker, {2, 2, 10, 6},
+              handler: InputRouterMouseProbe,
+              ref: {:pass, :picker},
+              scrollable?: true
+            )
+          ]
+        )
+
+      state = state_with_focus_tree(tree)
+
+      for button <- [:left, :wheel_up] do
+        Router.dispatch_mouse(state, 3, 3, button, 0, :press, 1)
+        assert_receive {:mouse_probe, :picker, {:pass, :picker}}
+        assert_receive {:mouse_probe, :picker_backdrop, :backdrop}
+        refute_receive {:mouse_probe, _, _}, 0
+      end
+    end
+
+    test "wheel skips a non-scrollable child while its press still reaches it" do
+      tree =
+        overlapping_scroll_tree()
+        |> FocusTree.with_overlay(:picker_backdrop, {0, 0, 20, 10},
+          handler: InputRouterMouseProbe,
+          ref: :backdrop,
+          scrollable?: true,
+          children: [
+            FocusNode.new({:custom, :picker_control}, {2, 2, 10, 6},
+              handler: InputRouterMouseProbe,
+              ref: :control
+            )
+          ]
+        )
+
+      state = state_with_focus_tree(tree)
+      Router.dispatch_mouse(state, 3, 3, :left, 0, :press, 1)
+      assert_receive {:mouse_probe, {:custom, :picker_control}, :control}
+      refute_receive {:mouse_probe, _, _}, 0
+
+      Router.dispatch_mouse(state, 3, 3, :wheel_up, 0, :press, 1)
+      assert_receive {:mouse_probe, :picker_backdrop, :backdrop}
+      refute_receive {:mouse_probe, _, _}, 0
+    end
+
     test "a raw output click stops at the drawer; only semantic actions select rows" do
       state = state_with_focus_tree(output_drawer_tree())
       new_state = Router.dispatch_mouse(state, 8, 10, :left, 0, :press, 1)

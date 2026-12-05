@@ -32,8 +32,8 @@ defmodule MingaEditor.State.Mouse do
           | {:active,
              %{
                anchor: {non_neg_integer(), non_neg_integer()},
-               origin_window: MingaEditor.Window.id() | nil,
-               source: :legacy | {:text, pid(), non_neg_integer()},
+               origin_window: MingaEditor.Window.id(),
+               source: {:buffer, pid()} | {:text, pid(), non_neg_integer()},
                click_count: pos_integer()
              }}
   @type resize :: :idle | {:active, WindowTree.separator()}
@@ -67,16 +67,10 @@ defmodule MingaEditor.State.Mouse do
           hover: hover()
         }
 
-  @doc "Begins a content drag from the given buffer position."
-  @spec start_drag(t(), {non_neg_integer(), non_neg_integer()}) :: t()
-  def start_drag(%__MODULE__{} = mouse, anchor) do
-    start_drag(mouse, anchor, nil)
-  end
-
-  @doc "Begins a content drag from the given buffer position and originating window."
-  @spec start_drag(t(), {non_neg_integer(), non_neg_integer()}, MingaEditor.Window.id() | nil) ::
+  @doc "Begins a content drag bound to its originating window and buffer."
+  @spec start_drag(t(), {non_neg_integer(), non_neg_integer()}, MingaEditor.Window.id(), pid()) ::
           t()
-  def start_drag(%__MODULE__{} = mouse, anchor, origin_window) do
+  def start_drag(%__MODULE__{} = mouse, anchor, origin_window, buffer) when is_pid(buffer) do
     %{
       mouse
       | drag:
@@ -84,7 +78,7 @@ defmodule MingaEditor.State.Mouse do
            %{
              anchor: anchor,
              origin_window: origin_window,
-             source: :legacy,
+             source: {:buffer, buffer},
              click_count: max(click_count(mouse), 1)
            }}
     }
@@ -116,12 +110,27 @@ defmodule MingaEditor.State.Mouse do
   @spec stop_drag(t()) :: t()
   def stop_drag(%__MODULE__{} = mouse), do: %{mouse | drag: :idle}
 
+  @doc "Retires an invalid capture, including its multi-click series."
+  @spec retire_drag(t()) :: t()
+  def retire_drag(%__MODULE__{} = mouse), do: %{mouse | drag: :idle, clicks: :idle}
+
+  @doc "Checks the identity of a coordinate-based buffer capture against its current owner."
+  @spec owns_buffer_drag?(t(), MingaEditor.Window.id(), pid()) :: boolean()
+  def owns_buffer_drag?(
+        %__MODULE__{drag: {:active, %{origin_window: window, source: {:buffer, captured}}}},
+        window,
+        buffer
+      ),
+      do: captured === buffer
+
+  def owns_buffer_drag?(%__MODULE__{}, _window, _buffer), do: false
+
   @spec dragging?(t()) :: boolean()
   def dragging?(%__MODULE__{drag: {:active, _}}), do: true
   def dragging?(%__MODULE__{drag: :idle}), do: false
 
   @spec active_drag(t()) ::
-          {:active, {non_neg_integer(), non_neg_integer()}, MingaEditor.Window.id() | nil,
+          {:active, {non_neg_integer(), non_neg_integer()}, MingaEditor.Window.id(),
            pos_integer()}
           | :idle
   def active_drag(%__MODULE__{

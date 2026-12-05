@@ -110,6 +110,18 @@ defmodule MingaEditor.Mouse do
   def handle_text_event(state, %TextEvent{event_type: :motion, anchor: {_, _}}, nil),
     do: clear_pointer_hover(state)
 
+  def handle_text_event(state, %TextEvent{button: :left, event_type: :drag}, nil) do
+    case MouseState.active_text_drag(state.workspace.mouse) do
+      {:active, _, origin, _, _, _} when origin != 65_534 ->
+        if current_text_buffer_capture?(state),
+          do: state,
+          else: update_mouse(state, &MouseState.retire_drag/1)
+
+      _ ->
+        state
+    end
+  end
+
   def handle_text_event(state, %TextEvent{}, nil), do: state
 
   def handle_text_event(
@@ -139,7 +151,10 @@ defmodule MingaEditor.Mouse do
   end
 
   def handle_text_event(state, %TextEvent{event_type: :press} = event, %TextTarget{} = target) do
-    if hidden_line?(state, target), do: state, else: apply_text_event(state, event, target)
+    if current_buffer_target?(state, target.window_id, target.buffer) and
+         not hidden_line?(state, target),
+       do: apply_text_event(state, event, target),
+       else: state
   end
 
   def handle_text_event(state, %TextEvent{} = event, %TextTarget{} = target),
@@ -548,32 +563,46 @@ defmodule MingaEditor.Mouse do
   @spec handle_text_drag(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp handle_text_drag(state, event, %TextTarget{} = target) do
     case MouseState.active_text_drag(state.workspace.mouse) do
-      {:active, anchor, origin_window, buffer, source_version, click_count}
-      when origin_window == target.window_id and buffer == target.buffer and
-             source_version == target.source_version ->
-        case validate_target(target) do
-          {:ok, position} ->
-            # Record edge scrolling against the resulting selection cursor, after follow.
-            state
-            |> update_drag_selection(
-              target.buffer,
-              anchor,
-              click_count,
-              position,
-              &move_target(target, &1)
-            )
-            |> follow_target_cursor(target)
-            |> text_drag_auto_scroll(origin_window, event.scroll_x, event.scroll_y)
+      {:active, anchor, origin_window, buffer, source_version, click_count} ->
+        cond do
+          origin_window != 65_534 and not live_text_buffer_owner?(state, origin_window, buffer) ->
+            update_mouse(state, &MouseState.retire_drag/1)
 
-          {:error, _reason} ->
+          origin_window == target.window_id and buffer == target.buffer and
+              source_version == target.source_version ->
+            case validate_target(target) do
+              {:ok, position} ->
+                # Record edge scrolling against the resulting selection cursor, after follow.
+                state
+                |> update_drag_selection(
+                  target.buffer,
+                  anchor,
+                  click_count,
+                  position,
+                  &move_target(target, &1)
+                )
+                |> follow_target_cursor(target)
+                |> text_drag_auto_scroll(origin_window, event.scroll_x, event.scroll_y)
+
+              {:error, :stale} ->
+                update_mouse(state, &MouseState.retire_drag/1)
+
+              {:error, _reason} ->
+                state
+            end
+
+          origin_window != 65_534 and Buffer.version(buffer) != source_version ->
+            update_mouse(state, &MouseState.retire_drag/1)
+
+          true ->
             state
         end
 
-      _inactive_or_different_source ->
+      :idle ->
         state
     end
   catch
-    :exit, _reason -> state
+    :exit, _reason -> update_mouse(state, &MouseState.retire_drag/1)
   end
 
   @spec text_drag_auto_scroll(state(), Window.id(), -1 | 0 | 1, -1 | 0 | 1) :: state()
@@ -704,7 +733,7 @@ defmodule MingaEditor.Mouse do
 
   @spec start_target_drag(MouseState.t(), text_position(), text_target()) :: MouseState.t()
   defp start_target_drag(mouse, anchor, %BufferTarget{} = target),
-    do: MouseState.start_drag(mouse, anchor, target.window_id)
+    do: MouseState.start_drag(mouse, anchor, target.window_id, target.buffer)
 
   defp start_target_drag(mouse, anchor, %TextTarget{} = target),
     do:
@@ -901,20 +930,6 @@ defmodule MingaEditor.Mouse do
   # ── Left release ──
 
   def handle(
-        %{workspace: %{mouse: %MouseState{drag: {:active, _}}, editing: %{mode: :visual}}} = state,
-        _r,
-        _c,
-        :left,
-        _m,
-        :release,
-        _cc
-      ) do
-    state
-    |> update_mouse(&MouseState.stop_drag/1)
-    |> auto_copy_selection()
-  end
-
-  def handle(
         %{workspace: %{mouse: %MouseState{drag: {:active, _}}}} = state,
         _r,
         _c,
@@ -923,7 +938,17 @@ defmodule MingaEditor.Mouse do
         :release,
         _cc
       ) do
-    update_mouse(state, &MouseState.stop_drag/1)
+    case MouseState.active_text_drag(state.workspace.mouse) do
+      :idle ->
+        finish_buffer_drag(state, valid_buffer_capture?(state))
+
+      {:active, _, 65_534, _, _, _} ->
+        # The composer is not an editor-buffer selection.
+        update_mouse(state, &MouseState.stop_drag/1)
+
+      {:active, _, _, _, _, _} ->
+        finish_buffer_drag(state, current_text_buffer_capture?(state))
+    end
   end
 
   def handle(
@@ -938,6 +963,25 @@ defmodule MingaEditor.Mouse do
     update_mouse(state, &MouseState.stop_resize/1)
   end
 
+  def handle(
+        %{workspace: %{mouse: %MouseState{drag: {:active, _}}}} = state,
+        row,
+        col,
+        :left,
+        _mods,
+        :drag,
+        _cc
+      ) do
+    if valid_buffer_capture?(state) and drag_window_context(state) != nil do
+      {:active, anchor, _origin_window, click_count} =
+        MouseState.active_drag(state.workspace.mouse)
+
+      handle_left_drag(state, row, col, anchor, click_count)
+    else
+      update_mouse(state, &MouseState.retire_drag/1)
+    end
+  end
+
   # Ignore mouse events when no buffer is open.
   def handle(
         %{workspace: %{buffers: %{active: nil}}} = state,
@@ -949,19 +993,6 @@ defmodule MingaEditor.Mouse do
         _cc
       ),
       do: state
-
-  def handle(
-        %{workspace: %{mouse: %MouseState{drag: {:active, _}}}} = state,
-        row,
-        col,
-        :left,
-        _mods,
-        :drag,
-        _cc
-      ) do
-    {:active, anchor, _origin_window, click_count} = MouseState.active_drag(state.workspace.mouse)
-    handle_left_drag(state, row, col, anchor, click_count)
-  end
 
   # Ignore negative coordinates except active drags, which clamp to the originating window edge.
   def handle(state, row, _col, _button, _mods, _type, _cc) when row < 0, do: state
@@ -1308,7 +1339,7 @@ defmodule MingaEditor.Mouse do
         state
 
       {line, byte} ->
-        buffer = drag_selection_buffer(state)
+        buffer = state.workspace.buffers.active
 
         update_drag_selection(
           state,
@@ -1965,23 +1996,62 @@ defmodule MingaEditor.Mouse do
           {non_neg_integer(), non_neg_integer()} | nil
   defp drag_mouse_to_buffer_pos(state, row, col) do
     case drag_window_context(state) do
-      nil -> mouse_to_buffer_pos_for_drag_fallback(state, row, col)
+      nil -> nil
       context -> drag_mouse_to_buffer_pos(state, context, row, col)
     end
   end
 
-  @spec mouse_to_buffer_pos_for_drag_fallback(state(), integer(), integer()) ::
-          {non_neg_integer(), non_neg_integer()} | nil
-  defp mouse_to_buffer_pos_for_drag_fallback(_state, row, _col) when row < 0, do: nil
-  defp mouse_to_buffer_pos_for_drag_fallback(_state, _row, col) when col < 0, do: nil
+  @spec valid_buffer_capture?(state()) :: boolean()
+  defp valid_buffer_capture?(%{workspace: %{mouse: mouse, windows: windows, buffers: buffers}}) do
+    case Map.get(windows.map, windows.active) do
+      %Window{content: {:buffer, buffer}} when buffer == buffers.active ->
+        MouseState.owns_buffer_drag?(mouse, windows.active, buffer)
 
-  defp mouse_to_buffer_pos_for_drag_fallback(state, row, col),
-    do: mouse_to_buffer_pos(state, row, col)
+      _ ->
+        false
+    end
+  end
+
+  @spec current_text_buffer_capture?(state()) :: boolean()
+  defp current_text_buffer_capture?(%{workspace: %{mouse: mouse}} = state) do
+    case MouseState.active_text_drag(mouse) do
+      {:active, _, window_id, buffer, version, _} ->
+        live_text_buffer_owner?(state, window_id, buffer) and Buffer.version(buffer) == version
+
+      :idle ->
+        false
+    end
+  catch
+    :exit, _reason -> false
+  end
+
+  @spec live_text_buffer_owner?(state(), Window.id(), pid()) :: boolean()
+  defp live_text_buffer_owner?(
+         %{workspace: %{windows: %{active: window}, buffers: %{active: buffer}}} = state,
+         window,
+         buffer
+       ),
+       do: current_buffer_target?(state, window, buffer)
+
+  defp live_text_buffer_owner?(_state, _window, _buffer), do: false
+
+  @spec current_buffer_target?(state(), Window.id(), pid()) :: boolean()
+  defp current_buffer_target?(state, window, buffer),
+    do: match?(%Window{content: {:buffer, ^buffer}}, Map.get(state.workspace.windows.map, window))
+
+  @spec finish_buffer_drag(state(), boolean()) :: state()
+  defp finish_buffer_drag(state, true) do
+    state
+    |> update_mouse(&MouseState.stop_drag/1)
+    |> auto_copy_selection()
+  end
+
+  defp finish_buffer_drag(state, false), do: update_mouse(state, &MouseState.retire_drag/1)
 
   @spec drag_window_context(state()) :: drag_window_context() | nil
   defp drag_window_context(state) do
     layout = Layout.get(state)
-    win_id = origin_window_for_drag(state.workspace.mouse, state.workspace.windows.active)
+    win_id = state.workspace.windows.active
 
     with id when is_integer(id) <- win_id,
          %Window{content: {:buffer, buf}} = window <-
@@ -1991,15 +2061,6 @@ defmodule MingaEditor.Mouse do
       {id, window, buf, content_row, content_col, content_w, max(content_h, 1)}
     else
       _ -> nil
-    end
-  end
-
-  @spec origin_window_for_drag(MouseState.t(), Window.id() | nil) :: Window.id() | nil
-  defp origin_window_for_drag(mouse, fallback) do
-    case MouseState.active_drag(mouse) do
-      {:active, _anchor, nil, _click_count} -> fallback
-      {:active, _anchor, origin_window, _click_count} -> origin_window
-      :idle -> fallback
     end
   end
 
@@ -2175,14 +2236,6 @@ defmodule MingaEditor.Mouse do
   end
 
   defp maybe_auto_scroll_horizontal(state, _context, _col), do: state
-
-  @spec drag_selection_buffer(state()) :: pid()
-  defp drag_selection_buffer(state) do
-    case drag_window_context(state) do
-      {_window_id, _window, buffer, _row, _col, _width, _height} -> buffer
-      nil -> state.workspace.buffers.active
-    end
-  end
 
   @spec enter_visual_if_needed(state(), {non_neg_integer(), non_neg_integer()}) :: state()
   defp enter_visual_if_needed(%{workspace: %{editing: %{mode: :visual}}} = state, _anchor),

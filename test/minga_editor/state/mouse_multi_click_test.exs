@@ -89,23 +89,23 @@ defmodule MingaEditor.State.MouseMultiClickTest do
     end
   end
 
-  describe "start_drag/2 with multi-click" do
+  describe "start_drag/4 with multi-click" do
     test "drag preserves click_count as drag click count" do
       mouse =
         %Mouse{}
         |> Mouse.record_press(5, 10, 2)
-        |> Mouse.start_drag({5, 10})
+        |> Mouse.start_drag({5, 10}, 7, self())
 
-      assert Mouse.active_drag(mouse) == {:active, {5, 10}, nil, 2}
+      assert Mouse.active_drag(mouse) == {:active, {5, 10}, 7, 2}
     end
 
     test "single-click drag has drag click count 1" do
       mouse =
         %Mouse{}
         |> Mouse.record_press(5, 10, 1)
-        |> Mouse.start_drag({5, 10})
+        |> Mouse.start_drag({5, 10}, 7, self())
 
-      assert Mouse.active_drag(mouse) == {:active, {5, 10}, nil, 1}
+      assert Mouse.active_drag(mouse) == {:active, {5, 10}, 7, 1}
     end
   end
 
