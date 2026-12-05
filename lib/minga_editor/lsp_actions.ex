@@ -1405,7 +1405,7 @@ defmodule MingaEditor.LspActions do
           state(),
           {:ok, term()} | {:error, term()},
           pid(),
-          non_neg_integer(),
+          Minga.Buffer.TextSnapshot.identity(),
           Minga.LSP.PositionEncoding.encoding()
         ) :: {state(), MingaEditor.Commands.BufferManagement.format_terminal()}
   def handle_formatting_response(state, {:error, reason}, _buf, _version, _encoding) do
@@ -1417,14 +1417,14 @@ defmodule MingaEditor.LspActions do
      ), {:failed, reason}}
   end
 
-  def handle_formatting_response(state, {:ok, response}, _buf, _version, _encoding)
-      when response in [nil, []] do
-    {NoticeWorkflow.publish(state, "No formatting changes"), :unchanged}
-  end
+  def handle_formatting_response(state, {:ok, result}, buf, identity, encoding)
+      when is_list(result) or is_nil(result) do
+    edits = result || []
 
-  def handle_formatting_response(state, {:ok, edits}, buf, version, encoding)
-      when is_list(edits) do
-    case Commands.Formatting.apply_lsp_edits(buf, edits, version, encoding) do
+    case Commands.Formatting.apply_lsp_edits(buf, edits, identity, encoding) do
+      {:ok, _version} when edits == [] ->
+        {NoticeWorkflow.publish(state, "No formatting changes"), :unchanged}
+
       {:ok, committed_version} ->
         {NoticeWorkflow.publish(state, "Formatted (LSP)"), {:committed, committed_version}}
 

@@ -2,7 +2,7 @@ defmodule MingaEditor.LSP.FormatLifecycle do
   @moduledoc "Coordinates timers and LSP cancellation for formatting operations."
 
   alias Minga.LSP.Client
-  alias Minga.LSP.PositionEncoding
+  alias Minga.LSP.DocumentContext
   alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.State.LSP.FormatOperation
 
@@ -11,27 +11,19 @@ defmodule MingaEditor.LSP.FormatLifecycle do
   @timeout 5_000
 
   @doc "Arms Editor feedback timers and builds one operation value."
-  @spec arm(
-          pid(),
-          reference(),
-          pid(),
-          non_neg_integer(),
-          PositionEncoding.encoding(),
-          BufferManagement.save_continuation() | nil,
-          String.t() | nil
-        ) ::
+  @spec arm(DocumentContext.t(), reference(), BufferManagement.save_continuation() | nil) ::
           FormatOperation.t()
-  def arm(client, ref, buffer, version, encoding, continuation, path)
-      when is_pid(client) and is_reference(ref) and is_pid(buffer) and is_integer(version) and
-             version >= 0 and encoding in [:utf8, :utf16, :utf32] do
+  def arm(%DocumentContext{buffer_file_path: path} = context, ref, continuation)
+      when is_binary(path) and is_reference(ref) do
+    identity = {path, context.buffer_revision, context.buffer_sequence}
+
     FormatOperation.new(
-      client: client,
+      client: context.client,
       ref: ref,
-      buffer: buffer,
-      version: version,
-      encoding: encoding,
+      buffer: context.buffer,
+      identity: identity,
+      encoding: context.encoding,
       continuation: continuation,
-      file_path: path,
       spinner_timer: Process.send_after(self(), {:lsp_format_spinner, ref}, @spinner_delay),
       cancellable_timer:
         Process.send_after(self(), {:lsp_format_cancellable, ref}, @cancel_delay),

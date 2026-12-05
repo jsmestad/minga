@@ -314,6 +314,7 @@ defmodule MingaEditor.Commands.FormattingSchedulerTest do
   test "explicit current-path save preserves an external change while formatting is pending" do
     {state, scheduler, path} = format_on_save_state("original\n", "stdout-first", "success")
     buffer = state.workspace.buffers.active
+    original_path = Buffer.file_path(buffer)
     assert :ok = Buffer.insert_text(buffer, "local ")
 
     state = BufferManagement.execute(state, {:execute_ex_command, {:save_as, [path]}})
@@ -326,7 +327,7 @@ defmodule MingaEditor.Commands.FormattingSchedulerTest do
 
     assert File.read!(path) == <<0, 1, 2, 255>>
     assert Buffer.content(buffer) == "formatted:local original\n"
-    assert Buffer.file_path(buffer) == path
+    assert Buffer.file_path(buffer) == original_path
     assert Buffer.dirty?(buffer)
 
     assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(state) ==

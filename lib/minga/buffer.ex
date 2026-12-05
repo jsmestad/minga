@@ -1062,7 +1062,7 @@ defmodule Minga.Buffer do
   @spec save(t()) :: :ok | {:error, term()}
   defdelegate save(server), to: BufferProcess
 
-  @doc "Saves the file only when the buffer is still at the requested version."
+  @doc "Saves only at the requested version and, with `:expected_path`, the requested file path."
   @spec save_if_version(t(), non_neg_integer()) :: :ok | {:error, term()}
   @spec save_if_version(t(), non_neg_integer(), keyword()) :: :ok | {:error, term()}
   defdelegate save_if_version(server, expected_version, opts \\ []), to: BufferProcess

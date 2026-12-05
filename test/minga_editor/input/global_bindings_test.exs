@@ -41,7 +41,7 @@ defmodule MingaEditor.Input.GlobalBindingsTest do
       client: client,
       ref: ref,
       buffer: buffer,
-      version: 0,
+      identity: Minga.Buffer.file_sync_revision(buffer),
       encoding: :utf8,
       spinner_timer: make_ref(),
       cancellable_timer: make_ref(),

@@ -10,6 +10,7 @@ defmodule MingaEditor.Commands.Formatting do
   use MingaEditor.Commands.Provider
 
   alias Minga.Buffer
+  alias Minga.Buffer.TextSnapshot
   alias Minga.LSP.TextEdit
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Commands.BufferManagement
@@ -31,6 +32,7 @@ defmodule MingaEditor.Commands.Formatting do
   @type format_commit_error :: :invalid_edits | :not_alive | :read_only | :stale
   @type application_quit_setup_failure ::
           {:formatter_not_found, String.t()}
+          | {:lsp_request_rejected, atom()}
           | :scheduler_unavailable
           | {:scheduling_rejected, term()}
 
@@ -38,6 +40,9 @@ defmodule MingaEditor.Commands.Formatting do
   def format_buffer(%{workspace: %{buffers: %{active: buf}}} = state) when is_pid(buf) do
     case try_lsp_format(state, buf, nil) do
       {:ok, state} ->
+        state
+
+      {:failed, _reason, state} ->
         state
 
       :not_available ->
@@ -58,11 +63,14 @@ defmodule MingaEditor.Commands.Formatting do
     do: NoticeWorkflow.publish(state, "No buffer to format")
 
   @spec format_for_save(state(), pid(), BufferManagement.save_continuation()) ::
-          {:pending, state()} | {:ready, state()}
+          {:pending, state()} | {:ready, state()} | {:rejected, state()}
   def format_for_save(state, buf, continuation) when is_pid(buf) do
     case try_lsp_format(state, buf, continuation) do
       {:ok, state} ->
         {:pending, state}
+
+      {:failed, _reason, state} ->
+        {:rejected, BufferManagement.continue_after_format(state, continuation, :stale)}
 
       :not_available ->
         case start_external_format(state, buf, continuation) do
@@ -83,6 +91,9 @@ defmodule MingaEditor.Commands.Formatting do
       {:ok, state} ->
         {:pending, state}
 
+      {:failed, _reason, _state} = failure ->
+        failure
+
       :not_available ->
         case start_external_format(state, buf, continuation) do
           {:pending, _state} = pending -> pending
@@ -95,38 +106,33 @@ defmodule MingaEditor.Commands.Formatting do
   # ── LSP Formatting ────────────────────────────────────────────────────────
 
   @spec try_lsp_format(state(), pid(), BufferManagement.save_continuation() | nil) ::
-          {:ok, state()} | :not_available
+          {:ok, state()} | {:failed, application_quit_setup_failure(), state()} | :not_available
   defp try_lsp_format(state, buf, continuation) when is_pid(buf) do
     buf
     |> SyncServer.clients_for_buffer()
     |> Enum.find_value(:not_available, fn client ->
-      case formatting_encoding(client) do
-        {:ok, encoding} -> {:ok, request_lsp_format(state, buf, client, encoding, continuation)}
-        :not_available -> false
+      if supports_formatting?(client) do
+        request_lsp_format(state, buf, client, continuation)
       end
     end)
   end
 
-  @spec formatting_encoding(pid()) ::
-          {:ok, Minga.LSP.PositionEncoding.encoding()} | :not_available
-  defp formatting_encoding(client) do
-    case get_in(Client.capabilities(client), ["documentFormattingProvider"]) do
-      provider when is_map(provider) or provider == true -> {:ok, Client.encoding(client)}
-      _provider -> :not_available
-    end
+  @spec supports_formatting?(pid()) :: boolean()
+  defp supports_formatting?(client) do
+    provider = get_in(Client.capabilities(client), ["documentFormattingProvider"])
+    is_map(provider) or provider == true
   catch
-    :exit, _reason -> :not_available
+    :exit, _reason -> false
   end
 
   @spec request_lsp_format(
           state(),
           pid(),
           pid(),
-          Minga.LSP.PositionEncoding.encoding(),
           BufferManagement.save_continuation() | nil
         ) ::
-          state()
-  defp request_lsp_format(state, buf, client, encoding, continuation) do
+          {:ok, state()} | {:failed, application_quit_setup_failure(), state()}
+  defp request_lsp_format(state, buf, client, continuation) do
     state = cancel_buffer_format(state, buf)
     file_path = Buffer.file_path(buf)
     uri = SyncServer.path_to_uri(file_path)
@@ -144,9 +150,16 @@ defmodule MingaEditor.Commands.Formatting do
         nil -> Buffer.version(buf)
       end
 
-    ref = Client.request(client, "textDocument/formatting", params)
-    operation = FormatLifecycle.arm(client, ref, buf, version, encoding, continuation, file_path)
-    %{state | lsp: (&LSPState.track_format(&1, operation)).(state.lsp)}
+    case SyncServer.request_document(buf, client, version, "textDocument/formatting", params) do
+      {:ok, ref, context} ->
+        operation = FormatLifecycle.arm(context, ref, continuation)
+
+        {:ok, %{state | lsp: (&LSPState.track_format(&1, operation)).(state.lsp)}}
+
+      {:error, reason} ->
+        state = NoticeWorkflow.publish(state, "Format request rejected: #{reason}")
+        {:failed, {:lsp_request_rejected, reason}, state}
+    end
   end
 
   @spec cancel_pending_format(state()) :: {:canceled, state()} | :none
@@ -165,22 +178,35 @@ defmodule MingaEditor.Commands.Formatting do
     end
   end
 
-  @spec apply_lsp_edits(pid(), [map()], non_neg_integer(), Minga.LSP.PositionEncoding.encoding()) ::
+  @spec apply_lsp_edits(
+          pid(),
+          [map()],
+          TextSnapshot.identity(),
+          Minga.LSP.PositionEncoding.encoding()
+        ) ::
           {:ok, non_neg_integer()} | {:error, format_commit_error()}
-  def apply_lsp_edits(_buf, [], expected_version, _encoding), do: {:ok, expected_version}
-
-  def apply_lsp_edits(buf, edits, expected_version, encoding)
-      when is_pid(buf) and is_list(edits) and is_integer(expected_version) and
-             expected_version >= 0 and encoding in [:utf8, :utf16, :utf32] do
+  def apply_lsp_edits(buf, [], {_path, version, _sequence} = identity, _encoding) do
     safely_commit(fn ->
-      content = Buffer.content(buf)
+      if Buffer.file_sync_revision(buf) == identity,
+        do: {:ok, version},
+        else: {:error, :stale}
+    end)
+  end
 
-      case TextEdit.apply(content, edits, encoding) do
-        {:ok, new_content} ->
-          commit_formatted_content(buf, expected_version, new_content, :formatter)
-
-        {:error, _reason} ->
-          {:error, :invalid_edits}
+  def apply_lsp_edits(buf, edits, {path, version, sequence} = identity, encoding)
+      when is_pid(buf) and is_list(edits) and encoding in [:utf8, :utf16, :utf32] do
+    safely_commit(fn ->
+      with %TextSnapshot{
+             file_path: ^path,
+             version: ^version,
+             sequence: ^sequence,
+             content: content
+           } <- Buffer.text_snapshot(buf),
+           {:ok, new_content} <- TextEdit.apply(content, edits, encoding) do
+        Buffer.replace_content_if_snapshot(buf, identity, new_content, :formatter)
+      else
+        %TextSnapshot{} -> {:error, :stale}
+        {:error, _reason} -> {:error, :invalid_edits}
       end
     end)
   end
@@ -297,16 +323,6 @@ defmodule MingaEditor.Commands.Formatting do
       )
 
     %{state | feedback: Feedback.accept_operation_feedback(state.feedback, operation_feedback)}
-  end
-
-  @spec commit_formatted_content(
-          pid(),
-          non_neg_integer(),
-          String.t(),
-          Minga.Buffer.State.edit_source()
-        ) :: {:ok, non_neg_integer()} | {:error, :read_only | :stale}
-  defp commit_formatted_content(buf, expected_version, content, source) do
-    Buffer.replace_content_if_version(buf, expected_version, content, source)
   end
 
   @spec safely_commit((-> term())) :: term()

@@ -213,7 +213,7 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
     new_state = BufferManagement.continue_after_format(state, continuation, :unchanged)
 
     assert File.read!(target) == "local origin\n"
-    assert Buffer.file_path(origin) == target
+    assert Buffer.file_path(origin) == Path.expand(target)
     assert Buffer.file_path(replacement) == nil
     assert Buffer.content(replacement) == "replacement\n"
     assert new_state.workspace.buffers.active == replacement

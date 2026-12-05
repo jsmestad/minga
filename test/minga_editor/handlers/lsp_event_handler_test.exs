@@ -2289,7 +2289,8 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       1 = :erlang.trace(task_pid, true, [:send])
       send(task_pid, :apply_result)
 
-      assert_receive {:trace, ^task_pid, :send, {:"$gen_call", {_from, _tag}, :content}, ^buf}
+      assert_receive {:trace, ^task_pid, :send, {:"$gen_call", {_from, _tag}, :text_snapshot},
+                      ^buf}
 
       insert_tag = make_ref()
 
@@ -2617,12 +2618,14 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   end
 
   defp track_format(state, ref, buffer, version, opts \\ []) do
+    {path, _current_version, sequence} = Minga.Buffer.file_sync_revision(buffer)
+
     operation =
       FormatOperation.new(
         client: Keyword.get(opts, :client, start_fake_lsp_client()),
         ref: ref,
         buffer: buffer,
-        version: version,
+        identity: {path, version, sequence},
         encoding: Keyword.get(opts, :encoding, :utf8),
         spinner_timer: make_ref(),
         cancellable_timer: make_ref(),

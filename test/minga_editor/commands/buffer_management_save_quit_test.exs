@@ -711,6 +711,81 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
     assert_received {:shutdown, 0}
   end
 
+  test "native Save cancels when an LSP edit arrives after a newer user edit", %{tmp_dir: root} do
+    path = Path.join(root, "native-stale-format.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    buffer = active_buffer(ctx)
+    client = fake_lsp_client(self())
+    Minga.LSP.SyncServer.put_clients(buffer, [client])
+    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+    assert {:ok, _previous} = BufferProcess.set_option(buffer, :format_on_save, true)
+    :ok = Buffer.insert_text(buffer, " edited")
+
+    assert {:ok, request} = Protocol.decode_event(<<0x0D, 20::32>>)
+    assert {:ok, save} = Protocol.decode_event(<<0x0E, 20::32, 0>>)
+    send(ctx.editor, {:minga_input, request})
+    assert editor_state(ctx).session.application_quit == {:awaiting_decision, 20}
+    send(ctx.editor, {:minga_input, save})
+    assert_receive {:format_request, ref, _caller}
+
+    :ok = Buffer.insert_text(buffer, " newer")
+    current = Buffer.content(buffer)
+
+    edits = [
+      %{
+        "range" => %{
+          "start" => %{"line" => 0, "character" => 0},
+          "end" => %{"line" => 0, "character" => 7}
+        },
+        "newText" => "FORMATTED"
+      }
+    ]
+
+    send(ctx.editor, {:lsp_response, ref, {:ok, edits}})
+    state = editor_state(ctx)
+
+    refute state.session.application_quit == {:proceeding, 20}
+    assert Buffer.content(buffer) == current
+    assert File.read!(path) == "original"
+    refute_received {:shutdown, 0}
+  end
+
+  test "native Save does not write or quit after a pending format's file is retargeted", %{
+    tmp_dir: root
+  } do
+    path = Path.join(root, "native-retarget.txt")
+    renamed = Path.join(root, "native-retargeted.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    buffer = active_buffer(ctx)
+    client = fake_lsp_client(self())
+    Minga.LSP.SyncServer.put_clients(buffer, [client])
+    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+    assert {:ok, _previous} = BufferProcess.set_option(buffer, :format_on_save, true)
+    :ok = Buffer.insert_text(buffer, " edited")
+    version = Buffer.version(buffer)
+
+    assert {:ok, request} = Protocol.decode_event(<<0x0D, 20::32>>)
+    assert {:ok, save} = Protocol.decode_event(<<0x0E, 20::32, 0>>)
+    send(ctx.editor, {:minga_input, request})
+    assert editor_state(ctx).session.application_quit == {:awaiting_decision, 20}
+    send(ctx.editor, {:minga_input, save})
+    assert_receive {:format_request, ref, _caller}
+
+    File.rename!(path, renamed)
+    assert :ok = Buffer.retarget_path(buffer, renamed)
+    assert Buffer.version(buffer) == version
+
+    send(ctx.editor, {:lsp_response, ref, {:ok, []}})
+    state = editor_state(ctx)
+
+    refute state.session.application_quit == {:proceeding, 20}
+    assert Buffer.content(buffer) == " editedoriginal"
+    assert File.read!(renamed) == "original"
+    refute_received {:shutdown, 0}
+  end
+
   test "native Save cancels when the configured formatter executable is missing", %{
     tmp_dir: root
   } do
@@ -1359,12 +1434,29 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
         GenServer.reply(from, :utf16)
         fake_lsp_client_loop(parent)
 
+      {:"$gen_call", from, :sync_kind} ->
+        GenServer.reply(from, :full)
+        fake_lsp_client_loop(parent)
+
       {:"$gen_cast", {:cancel_request, ref}} ->
         send(parent, {:cancel_request, ref})
         fake_lsp_client_loop(parent)
 
-      {:"$gen_cast", {:async_request, "textDocument/formatting", _params, caller, ref}} ->
+      {:"$gen_call", from,
+       {:request_document, uri, buffer, snapshot, "textDocument/formatting", _params, caller, ref}} ->
+        context = %Minga.LSP.DocumentContext{
+          client: self(),
+          buffer: buffer,
+          uri: uri,
+          buffer_file_path: snapshot.file_path,
+          buffer_revision: snapshot.version,
+          buffer_sequence: snapshot.sequence,
+          lsp_version: snapshot.sequence + 1,
+          encoding: :utf16
+        }
+
         send(parent, {:format_request, ref, caller})
+        GenServer.reply(from, {:ok, ref, context})
         fake_lsp_client_loop(parent)
     end
   end
