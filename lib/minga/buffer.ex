@@ -1253,6 +1253,10 @@ defmodule Minga.Buffer do
   @spec snapshot(t()) :: document()
   defdelegate snapshot(server), to: BufferProcess
 
+  @doc "Captures the indexed document and its version together for a conditional edit."
+  @spec snapshot_with_version(t()) :: {document(), non_neg_integer()}
+  defdelegate snapshot_with_version(server), to: BufferProcess
+
   @doc "Commit a previously captured document snapshot."
   @spec commit_snapshot(t(), document()) :: :ok
   defdelegate commit_snapshot(server, new_buf), to: BufferProcess
