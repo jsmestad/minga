@@ -685,19 +685,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       |> folded_cursor_text(snapshot, window, shaped?(layout) and full_residence?, cursor_line)
       |> Unicode.display_col(cursor_byte_col)
 
-    follow_horizontal? = not wrap_on and is_active and follow_cursor
-
-    viewport =
-      cond do
-        wrap_on ->
-          Viewport.put_left(viewport, 0)
-
-        follow_horizontal? and not full_residence? ->
-          Viewport.follow_column(viewport, cursor_col, content_w)
-
-        true ->
-          viewport
-      end
+    {viewport, follow_resident_column?} =
+      horizontal_follow(scroll, viewport, cursor_col, follow_cursor, full_residence?)
 
     {lines, preview_matches} =
       preview_lines(state, is_active, snapshot.lines, snapshot.first_line)
@@ -715,7 +704,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         total_visual_rows: total_visual_rows,
         visible_row_start_index: visible_row_start_index,
         full_residence: full_residence?,
-        follow_resident_column?: follow_horizontal? and full_residence?,
+        follow_resident_column?: follow_resident_column?,
         row_layout: layout
     }
     |> with_extra_sources(
@@ -724,6 +713,25 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     )
     |> with_fold_closers(visible_closing_lines(visible_line_map, line_count))
   end
+
+  @spec horizontal_follow(WindowScroll.t(), Viewport.t(), non_neg_integer(), boolean(), boolean()) ::
+          {Viewport.t(), boolean()}
+  defp horizontal_follow(%WindowScroll{wrap_on: true}, viewport, _col, _follow, _resident),
+    do: {Viewport.put_left(viewport, 0), false}
+
+  defp horizontal_follow(%WindowScroll{is_active: true}, viewport, _col, true, true),
+    do: {viewport, true}
+
+  defp horizontal_follow(
+         %WindowScroll{is_active: true, content_w: width},
+         viewport,
+         col,
+         true,
+         false
+       ),
+       do: {Viewport.follow_column(viewport, col, width), false}
+
+  defp horizontal_follow(_scroll, viewport, _col, _follow, _resident), do: {viewport, false}
 
   # The changed ranges after the first one, for a resident window that reads its edits from the frame's own
   # fetch. A wrapped window fetches from its build plan instead (`ensure_resident_source/3`).
