@@ -1,6 +1,6 @@
 defmodule MingaEditor.ChangeRecorder do
   @moduledoc """
-  Records editing keys or a semantic in-file review decision for dot repeat.
+  Records editing keys or a resolved editing action for dot repeat.
 
   The `phase` carries exactly one active lifecycle, while replay can preserve a post-replay recording phase that is restored after the outermost replay returns normally.
   """
@@ -14,7 +14,11 @@ defmodule MingaEditor.ChangeRecorder do
             revision: 0
 
   @type key :: {non_neg_integer(), non_neg_integer()}
-  @type change :: [key()] | {:review, :keep | :reject, pos_integer()}
+  @type shift_direction :: :indent | :dedent
+  @type change ::
+          [key()]
+          | {:review, :keep | :reject, pos_integer()}
+          | {:visual_shift, shift_direction(), pos_integer()}
 
   @type post_phase :: :idle | {:recording, [key()]}
   @type phase :: :idle | {:recording, [key()]} | {:replaying, pos_integer(), post_phase()}
@@ -91,6 +95,14 @@ defmodule MingaEditor.ChangeRecorder do
   def record_review(%__MODULE__{} = rec, decision, count) do
     settled = cancel_recording(rec)
     put_change(%{settled | pending_keys: rec.pending_keys}, {:review, decision, count})
+  end
+
+  @doc "Records a completed visual shift by its resolved number of lines, not its motions."
+  @spec record_visual_shift(t(), shift_direction(), pos_integer()) :: t()
+  def record_visual_shift(%__MODULE__{} = rec, direction, line_count) do
+    rec
+    |> cancel_recording()
+    |> put_change({:visual_shift, direction, line_count})
   end
 
   @spec put_change(t(), change()) :: t()

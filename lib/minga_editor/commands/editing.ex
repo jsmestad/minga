@@ -15,6 +15,7 @@ defmodule MingaEditor.Commands.Editing do
   alias Minga.Editing.Motion.Char
   alias Minga.Parser.Manager, as: ParserManager
 
+  alias MingaEditor.ChangeTracking
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.Indent
   alias MingaEditor.State, as: EditorState
@@ -403,7 +404,7 @@ defmodule MingaEditor.Commands.Editing do
           state,
         :indent_visual_selection
       ) do
-    state |> visual_line_target(buf, ms) |> indent_range()
+    state |> visual_line_target(buf, ms) |> indent_range(:visual)
   end
 
   def execute(
@@ -411,7 +412,7 @@ defmodule MingaEditor.Commands.Editing do
           state,
         :dedent_visual_selection
       ) do
-    state |> visual_line_target(buf, ms) |> dedent_range()
+    state |> visual_line_target(buf, ms) |> dedent_range(:visual)
   end
 
   # ── Reindent (= operator) ──────────────────────────────────────────────────
@@ -1006,17 +1007,18 @@ defmodule MingaEditor.Commands.Editing do
 
   # ── Private indent helpers ────────────────────────────────────────────────
 
-  @spec indent_range(line_target()) :: state()
-  defp indent_range({state, _buf, nil}), do: state
+  @spec indent_range(line_target(), :normal | :visual) :: state()
+  defp indent_range(target, repeat \\ :normal)
+  defp indent_range({state, _buf, nil}, _repeat), do: state
 
   # The cursor moves to the first shifted line before the edit so that undo
   # restores it there, as it does for every line-shift.
-  defp indent_range({state, buf, {start_line, end_line}}) do
+  defp indent_range({state, buf, {start_line, end_line}}, repeat) do
     {indent, indent_bytes} = indent_string(buf)
     {cursor_line, cursor_col} = Buffer.cursor(buf)
 
     Buffer.move_to(buf, {start_line, 0})
-    Buffer.shift_lines(buf, start_line, end_line, {:indent, indent})
+    result = Buffer.shift_lines(buf, start_line, end_line, {:indent, indent})
 
     new_col =
       if cursor_line >= start_line and cursor_line <= end_line,
@@ -1024,23 +1026,36 @@ defmodule MingaEditor.Commands.Editing do
         else: cursor_col
 
     Buffer.move_to(buf, {cursor_line, new_col})
-    state
+    record_shift_repeat(state, result, repeat, :indent, end_line - start_line + 1)
   end
 
-  @spec dedent_range(line_target()) :: state()
-  defp dedent_range({state, _buf, nil}), do: state
+  @spec dedent_range(line_target(), :normal | :visual) :: state()
+  defp dedent_range(target, repeat \\ :normal)
+  defp dedent_range({state, _buf, nil}, _repeat), do: state
 
-  defp dedent_range({state, buf, {start_line, end_line}}) do
+  defp dedent_range({state, buf, {start_line, end_line}}, repeat) do
     {cursor_line, cursor_col} = Buffer.cursor(buf)
     cursor_removed = cursor_line_chars_to_remove(buf, cursor_line, start_line, end_line)
 
     Buffer.move_to(buf, {start_line, 0})
-    Buffer.shift_lines(buf, start_line, end_line, {:dedent, tab_width(buf)})
+    result = Buffer.shift_lines(buf, start_line, end_line, {:dedent, tab_width(buf)})
 
     new_col = max(0, cursor_col - cursor_removed)
     Buffer.move_to(buf, {cursor_line, new_col})
-    state
+    record_shift_repeat(state, result, repeat, :dedent, end_line - start_line + 1)
   end
+
+  @spec record_shift_repeat(
+          state(),
+          :ok | {:error, :read_only},
+          :normal | :visual,
+          :indent | :dedent,
+          pos_integer()
+        ) :: state()
+  defp record_shift_repeat(state, :ok, :visual, direction, line_count),
+    do: ChangeTracking.record_visual_shift(state, direction, line_count)
+
+  defp record_shift_repeat(state, _result, _repeat, _direction, _line_count), do: state
 
   @spec cursor_line_chars_to_remove(
           pid(),
