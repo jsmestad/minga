@@ -1160,16 +1160,20 @@ defmodule MingaEditor.Commands.Movement do
     column_opts = unwrapped_column_opts(state, buf)
     endpoint = if state.workspace.editing.mode == :normal, do: :grapheme, else: :caret
 
-    Buffer.apply_motion(buf, fn doc, {line, _col} ->
+    Buffer.apply_motion(buf, fn doc, {line, col} ->
       target_line =
         case direction do
           :down -> min(line + 1, Document.line_count(doc) - 1)
           :up -> max(line - 1, 0)
         end
 
-      target_text = Document.line_at(doc, target_line)
-      byte_col = VisualLine.byte_at_display_col(target_text, desired_col, endpoint, column_opts)
-      {target_line, byte_col}
+      if target_line == line do
+        {line, col}
+      else
+        target_text = Document.line_at(doc, target_line)
+        byte_col = VisualLine.byte_at_display_col(target_text, desired_col, endpoint, column_opts)
+        {target_line, byte_col}
+      end
     end)
 
     skip_folded_line(state, buf, direction)

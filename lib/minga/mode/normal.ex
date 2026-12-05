@@ -325,12 +325,13 @@ defmodule Minga.Mode.Normal do
   # Complete macro replay: @ + {a-z} → replay macro
   def handle_key({char, 0}, %ModeState{pending: :macro_replay} = state)
       when char in ?a..?z do
-    {:execute, {:replay_macro, <<char::utf8>>}, %{state | pending: nil}}
+    {:execute, {:replay_macro, <<char::utf8>>, state.count || 1},
+     %{state | pending: nil, count: nil}}
   end
 
   # @@ → replay last macro
   def handle_key({?@, 0}, %ModeState{pending: :macro_replay} = state) do
-    {:execute, :replay_last_macro, %{state | pending: nil}}
+    {:execute, {:replay_last_macro, state.count || 1}, %{state | pending: nil, count: nil}}
   end
 
   # Cancel macro replay selection on any other key

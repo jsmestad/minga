@@ -8,6 +8,7 @@ defmodule MingaEditor.MacroRecorder do
   alias MingaEditor.Recorder.ReplayPhase
 
   defstruct phase: :idle,
+            replay_aborted: false,
             registers: %{},
             last_register: nil
 
@@ -20,6 +21,7 @@ defmodule MingaEditor.MacroRecorder do
 
   @type t :: %__MODULE__{
           phase: phase(),
+          replay_aborted: boolean(),
           registers: %{String.t() => [step()]},
           last_register: String.t() | nil
         }
@@ -86,7 +88,20 @@ defmodule MingaEditor.MacroRecorder do
   end
 
   @spec stop_replay(t()) :: t()
-  def stop_replay(%__MODULE__{phase: phase} = rec), do: %{rec | phase: ReplayPhase.stop(phase)}
+  def stop_replay(%__MODULE__{phase: phase} = rec) do
+    phase = ReplayPhase.stop(phase)
+    %{rec | phase: phase, replay_aborted: ReplayPhase.active?(phase) and rec.replay_aborted}
+  end
+
+  @doc "Stops the remaining steps of this replay and all enclosing replays."
+  @spec abort_replay(t()) :: t()
+  def abort_replay(%__MODULE__{phase: {:replaying, _, _}} = rec),
+    do: %{rec | replay_aborted: true}
+
+  def abort_replay(%__MODULE__{} = rec), do: rec
+
+  @spec replay_aborted?(t()) :: boolean()
+  def replay_aborted?(%__MODULE__{replay_aborted: aborted}), do: aborted
 
   @spec select_replay_register(t(), String.t()) :: t()
   def select_replay_register(%__MODULE__{} = rec, register) when is_binary(register) do

@@ -82,6 +82,87 @@ defmodule Minga.Conformance.MacrosTest do
         failures: [:cursor],
         actual: %{line: 1, col: 1}
       }
+    },
+    %{
+      name: "down motion at last line stops macro before edit",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 2, col: 0},
+      register_setup: %{"a" => "j0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "counted playback stops at failed down motion",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "j0x"},
+      keys: "4@a",
+      compare: @compare
+    },
+    %{
+      name: "counted replay-last stops at failed down motion",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "j0x"},
+      keys: "@a4@@",
+      compare: @compare
+    },
+    %{
+      name: "counted motion that advances only one line still succeeds",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 1, col: 0},
+      register_setup: %{"a" => "3j0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "absolute motion at its destination does not abort replay",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "gg0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "nested motion failure aborts outer macro",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 2, col: 0},
+      register_setup: %{"a" => "@b0x", "b" => "j0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "up motion at first line stops macro before edit",
+      type: :macro,
+      content: "alpha\nbravo\ncharlie",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "k0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "left motion at first column stops macro before edit",
+      type: :macro,
+      content: "alpha",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "h0x"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
+      name: "right motion at last column stops macro before edit",
+      type: :macro,
+      content: "alpha",
+      cursor: %{line: 0, col: 4},
+      register_setup: %{"a" => "l0x"},
+      keys: "@a",
+      compare: @compare
     }
   ]
 
