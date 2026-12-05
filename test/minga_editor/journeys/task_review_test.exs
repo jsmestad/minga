@@ -646,6 +646,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
       ctx =
         start_review_editor(dir,
           project_root: dir,
+          width: 180,
+          height: 40,
           capabilities: %Capabilities{frontend_type: unquote(frontend), semantic_ui: true}
         )
 
@@ -657,12 +659,13 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
       {_, {^review_buffer, review_window, _}} = TaskReviewWorkflow.focused(state)
       assert active_window_buffer(ctx) == review_buffer
 
-      assert %{file_identity: nil} =
+      assert %{file_identity: nil, rect: {_, _, width, _}} =
                Enum.find(review_models(state), &(&1.window_id == review_window))
 
       status = StatusBarData.from_state(state).common
 
       if unquote(frontend) == :native_gui do
+        assert width == 60
         title = MingaEditor.Title.format_gui(state)
         assert title == "review.ex review"
 
@@ -675,6 +678,8 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
         assert status.change_position == {1, 2}
         assert status.change_target == nil
       else
+        # The terminal's 52-column pane reserves two columns for its rounded frame.
+        assert width == 50
         assert status.status.file.name == "*minga-review*"
         assert status.change_position == nil
       end

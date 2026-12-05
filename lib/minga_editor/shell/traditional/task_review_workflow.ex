@@ -45,7 +45,8 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   alias MingaEditor.UI.Prompt.KeepTaskReview
 
   @buffer_name "*minga-review*"
-  @review_width 52
+  @terminal_review_width 52
+  @native_review_width 60
   @empty_review_rows 10
 
   @type frame_labels :: {title :: String.t(), footer :: String.t(), keys :: String.t()}
@@ -1912,7 +1913,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     {id, windows} = Windows.allocate_id(state.workspace.windows)
     viewport = state.frontend.terminal_viewport
 
-    with {:ok, tree} <- review_split(windows.tree, anchor, id, empty_review?(review)),
+    with {:ok, tree} <- review_split(state, windows.tree, anchor, id, empty_review?(review)),
          {:ok, buffer} <- start_buffer(state) do
       windows =
         windows
@@ -1930,13 +1931,21 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     end
   end
 
-  @spec review_split(WindowTree.t(), Window.id(), Window.id(), boolean()) ::
+  @spec review_split(State.t(), WindowTree.t(), Window.id(), Window.id(), boolean()) ::
           {:ok, WindowTree.t()} | :error
-  defp review_split(tree, _anchor, id, true),
+  defp review_split(_state, tree, _anchor, id, true),
     do: {:ok, WindowTree.bottom(tree, id, @empty_review_rows)}
 
-  defp review_split(tree, anchor, id, false),
-    do: WindowTree.split(tree, anchor, :vertical, id, :before, {:capped_half, @review_width})
+  defp review_split(state, tree, anchor, id, false),
+    do:
+      WindowTree.split(tree, anchor, :vertical, id, :before, {:capped_half, review_width(state)})
+
+  # The macOS board fits the action labels and longer paths in a wider pane; the terminal board uses 52 cells.
+  @spec review_width(State.t()) :: pos_integer()
+  defp review_width(%State{frontend: %{capabilities: %{frontend_type: :native_gui}}}),
+    do: @native_review_width
+
+  defp review_width(_state), do: @terminal_review_width
 
   @spec empty_review?(TaskReview.t()) :: boolean()
   defp empty_review?(%TaskReview{pending: [], unavailable: [], decisions: []}), do: true
@@ -1962,7 +1971,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     windows = state.workspace.windows
 
     with {:ok, siblings} <- WindowTree.close(windows.tree, id),
-         {:ok, tree} <- review_split(siblings, parent, id, empty?) do
+         {:ok, tree} <- review_split(state, siblings, parent, id, empty?) do
       workspace = SessionState.set_windows(state.workspace, Windows.set_tree(windows, tree))
       Layout.invalidate(%{state | workspace: workspace})
     else
