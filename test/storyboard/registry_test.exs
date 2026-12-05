@@ -152,6 +152,48 @@ defmodule Minga.Storyboard.RegistryTest do
     )
   end
 
+  @tag scenario: "minga.conversation.source_link"
+  test "the actual completed edit opens its exact file and returns to the unsent draft" do
+    entry = Registry.fetch!("minga.conversation.source_link")
+
+    Explorer.with_session(
+      fn -> Registry.drive(entry) end,
+      fn session ->
+        session =
+          session
+          |> Session.press("i")
+          |> Session.paste("An unsent follow-up")
+          |> Session.press("esc")
+
+        model = Session.model(session)
+
+        [{id, offer}] =
+          Enum.flat_map(model.ui.agent_chat.resident_messages, fn
+            {id, {:tool_call, %{source_link: {offer, "retry.ex"}}}} -> [{id, offer}]
+            {id, {:styled_tool_call, %{source_link: {offer, "retry.ex"}}, _}} -> [{id, offer}]
+            _other -> []
+          end)
+
+        target = MingaEditor.Agent.TranscriptSourceTarget.new(offer, id)
+
+        opened = Session.click(session, {:gui_action, {:agent_open_transcript_source, target}})
+        state = Minga.Test.EditorCase.editor_state(opened.ctx)
+
+        assert %{content: {:buffer, buffer}} =
+                 MingaEditor.Session.State.active_window_struct(state.workspace)
+
+        assert {:ok, path} =
+                 Minga.Project.Root.canonical_path(Path.join(session.root, "lib/retry.ex"))
+
+        assert Minga.Buffer.file_path(buffer) == path
+        assert File.read!(path) =~ "reason != :usage_limit_reached"
+
+        returned = opened |> Session.press("SPC a v") |> Session.model()
+        assert returned.ui.agent_chat.prompt == "An unsent follow-up"
+      end
+    )
+  end
+
   describe "built scenarios" do
     for entry <- Registry.built() do
       @id entry.id

@@ -1314,6 +1314,7 @@ boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
 exits = [
   { key = "↩ (Normal) or ⌘↩", click = "Send", to = "minga.conversation" },
   { key = "↩ after asking to list files (no working folder)", click = "Send (no working folder)", to = "minga.conversation.folder_recovery" },
+  { key = "complete a verified local edit", click = "Send request for edit", to = "minga.conversation.source_link" },
   { key = "esc esc SPC a q q", click = "Queue", to = "minga.queue" },
   { key = "⌘. or SPC a s", click = "Stop", to = "minga.conversation.stopped" },
   { key = "esc esc SPC a r", click = "2 files changed · review", to = "minga.review.buffer" },
@@ -1323,6 +1324,21 @@ exits = [
   { key = "q (Normal mode, outside the composer)", click = "", to = "edit.working" },
 ]
 notes = "With the conversation focused, the title bar and modeline do not show a missing-file placeholder."
+
+[[scenario]]
+id = "minga.conversation.source_link"
+journey = "minga"
+title = "Completed verified edit offers its exact local filename"
+surfaces = ["editor", "split:conversation", "composer", "modeline"]
+states = ["done"]
+frontends = ["macos", "tui"]
+status = "designed"
+boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
+exits = [
+  { key = "gf", click = "underlined edited filename", to = "edit.plain", note = "gf selects the offered step before opening the file." },
+  { key = "q", click = "close split", to = "edit.plain" },
+]
+notes = "The fixture executes a real read and conditional edit against a private project, rather than inferring source from seeded transcript text."
 
 [[scenario]]
 id = "minga.queue"

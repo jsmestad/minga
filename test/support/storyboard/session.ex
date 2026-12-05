@@ -144,7 +144,16 @@ defmodule Minga.Test.Storyboard.Session do
     content = Keyword.get(opts, :content)
     file_name = Keyword.get(opts, :file_name, @default_file)
     cursor = Keyword.get_lazy(opts, :cursor, fn -> start_cursor(opts) end)
-    root = make_project(opts[:root], file_name, content, opts[:review_created] != nil)
+    verified_source? = get_in(opts, [:conversation, :verified_source?]) == true
+
+    root =
+      make_project(
+        opts[:root],
+        file_name,
+        content,
+        opts[:review_created] != nil or verified_source?
+      )
+
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
     inventory = Keyword.get(opts, :file_picker_inventory)
@@ -177,11 +186,15 @@ defmodule Minga.Test.Storyboard.Session do
     {option_opts, option_children} = fixture_options(opts)
 
     {project_opts, project_children} =
-      project_opts(
-        Keyword.get(opts, :directory_workspace, false) or is_list(inventory),
-        place,
-        root
-      )
+      if verified_source? do
+        isolated_project(root, Minga.Project.FileFind)
+      else
+        project_opts(
+          Keyword.get(opts, :directory_workspace, false) or is_list(inventory),
+          place,
+          root
+        )
+      end
 
     ctx =
       EditorCase.start_editor(
@@ -440,6 +453,7 @@ defmodule Minga.Test.Storyboard.Session do
           queue: [String.t()],
           draft: String.t(),
           peek?: boolean(),
+          verified_source?: boolean(),
           open?: boolean(),
           review_edits: (String.t() -> [review_edit()]) | nil
         ]
@@ -448,22 +462,26 @@ defmodule Minga.Test.Storyboard.Session do
   defp conversation_editor_opts(nil, _root), do: {[], []}
 
   defp conversation_editor_opts(conversation, root) do
-    if conversation[:peek?] do
-      native_peek_fixture(root)
-    else
-      {[
-         agent_provider_module: Minga.Test.SessionSlowMockProvider,
-         agent_arrival_budget_ms: 4_000
-       ], []}
+    cond do
+      conversation[:peek?] ->
+        native_conversation_fixture(root, Minga.Test.Storyboard.SubagentPeekProvider)
+
+      conversation[:verified_source?] ->
+        native_conversation_fixture(root, Minga.Test.Storyboard.TranscriptSourceProvider)
+
+      true ->
+        {[
+           agent_provider_module: Minga.Test.SessionSlowMockProvider,
+           agent_arrival_budget_ms: 4_000
+         ], []}
     end
   end
 
-  @spec native_peek_fixture(Path.t()) :: {keyword(), [term()]}
-  defp native_peek_fixture(root) do
+  @spec native_conversation_fixture(Path.t(), module()) :: {keyword(), [term()]}
+  defp native_conversation_fixture(root, provider) do
     # The real Native route waits for the packaged catalog even with a fixture resolver. Complete that prerequisite before timing the conversation's startup.
     {:ok, :ready} = MingaAgent.ModelCatalog.load()
 
-    provider = Minga.Test.Storyboard.SubagentPeekProvider
     :ok = provider.prepare_files(root)
     suffix = System.unique_integer([:positive])
     sessions_id = make_ref()
@@ -543,6 +561,7 @@ defmodule Minga.Test.Storyboard.Session do
         queue: [],
         draft: "",
         peek?: false,
+        verified_source?: false,
         open?: false,
         review_edits: nil
       )
@@ -574,11 +593,17 @@ defmodule Minga.Test.Storyboard.Session do
         do: MingaAgent.Session.add_system_message(session, text, level)
 
     peek_parent =
-      if conversation[:peek?] do
-        run_peek_turn(ctx, session, conversation)
-      else
-        run_turn(ctx, session, conversation)
-        nil
+      cond do
+        conversation[:peek?] ->
+          run_peek_turn(ctx, session, conversation)
+
+        conversation[:verified_source?] ->
+          run_verified_source_turn(ctx, session, conversation)
+          nil
+
+        true ->
+          run_turn(ctx, session, conversation)
+          nil
       end
 
     await_transcript!(ctx, session)
@@ -1043,6 +1068,50 @@ defmodule Minga.Test.Storyboard.Session do
                 | message:
                     "#{error.message}\nParent status: #{inspect(snapshot.status)}\n" <>
                       "Peek offers: #{inspect(projection)}\nLast messages: #{inspect(Enum.take(messages, -8))}"
+              },
+              __STACKTRACE__
+  end
+
+  @spec run_verified_source_turn(EditorCase.editor_ctx(), pid(), conversation()) :: :ok
+  defp run_verified_source_turn(ctx, session, conversation) do
+    :ok = MingaAgent.Session.send_prompt(session, conversation[:prompt])
+
+    EditorCase.wait_until(
+      ctx,
+      fn _state ->
+        match?(%{pending_approval: %{target: _}}, MingaAgent.Session.editor_snapshot(session))
+      end,
+      max_attempts: 500,
+      message: "expected the real conditional edit's approval request"
+    )
+
+    %{pending_approval: %{target: target}} = MingaAgent.Session.editor_snapshot(session)
+    :ok = MingaAgent.Session.respond_to_approval(session, target, :approve)
+
+    EditorCase.wait_until(
+      ctx,
+      fn state ->
+        agent_status(state) == :idle and
+          Enum.any?(MingaAgent.Session.messages(session), fn
+            {:tool_call, %MingaAgent.ToolCall{source: source}} when not is_nil(source) -> true
+            _other -> false
+          end)
+      end,
+      max_attempts: 500,
+      message: "expected the real completed edit to retain its verified source"
+    )
+
+    :ok
+  rescue
+    error in ExUnit.AssertionError ->
+      snapshot = MingaAgent.Session.editor_snapshot(session)
+      messages = MingaAgent.Session.messages(session)
+
+      reraise %{
+                error
+                | message:
+                    "#{error.message}\nSession status: #{inspect(snapshot.status)}\n" <>
+                      "Last messages: #{inspect(Enum.take(messages, -8))}"
               },
               __STACKTRACE__
   end

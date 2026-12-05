@@ -585,6 +585,35 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           end)
         ]
       ),
+      Entry.built("minga.conversation.source_link",
+        start: [
+          conversation: [
+            verified_source?: true,
+            prompt: "Do not retry when the plan limit is reached.",
+            turn: :completed
+          ]
+        ],
+        reach: "SPC a v esc",
+        recognize: fn
+          %Model{focus: %{surface: :agent}, mode: :normal, conversation: %{blocks: blocks}} =
+              model ->
+            conversation?(model, :working) and {:source_link, "Edited", "retry.ex"} in blocks
+
+          %Model{} ->
+            false
+        end,
+        checks: [
+          Check.new(
+            "the verified edit offers its filename once, and the read does not",
+            fn model ->
+              assert [{:source_link, "Edited", "retry.ex"}] =
+                       Enum.filter(model.conversation.blocks, &match?({:source_link, _, _}, &1))
+
+              assert_mode(model, :normal)
+            end
+          )
+        ]
+      ),
       Entry.built("minga.conversation",
         start: [conversation: conversation(:working, &review_edits/1)],
         reach: "SPC a v",
