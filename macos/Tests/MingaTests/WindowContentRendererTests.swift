@@ -122,6 +122,18 @@ struct DisplayColumnMappingTests {
         #expect(attrStr.string == "ab日c")
     }
 
+    @Test("styled text after an emoji uses the following display column", arguments: ["😀b", "\t😀b"])
+    @MainActor func styleAfterEmoji(text: String) throws {
+        guard let renderer = makeRenderer() else { return }
+        let span = GUIHighlightSpan(startCol: 2, endCol: 3, fg: 0xFF0000, bg: 0, attrs: 0x04, fontWeight: 0, fontId: 0)
+        let attributed = renderer.buildAttributedString(text: text, spans: [span])
+        try #require(attributed.string == text)
+        var styledRange = NSRange()
+        let underline = attributed.attribute(.underlineStyle, at: attributed.length - 1, effectiveRange: &styledRange)
+        #expect(underline as? Int == NSUnderlineStyle.single.rawValue)
+        #expect(styledRange == NSRange(location: attributed.length - 1, length: 1))
+    }
+
     @Test("buildAttributedString with gap between spans fills with default style")
     @MainActor func gapBetweenSpans() throws {
         guard let renderer = makeRenderer() else { return }
