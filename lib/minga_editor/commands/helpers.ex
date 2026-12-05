@@ -451,17 +451,21 @@ defmodule MingaEditor.Commands.Helpers do
         state
 
       target ->
-        {start_pos, end_pos} = sort_positions(cursor, target)
-        end_pos = operator_target(gb, motion, end_pos)
-        apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
+        if target == cursor and motion in [:word_backward, :word_backward_big] do
+          state
+        else
+          {start_pos, end_pos} = sort_positions(cursor, target)
+          end_pos = operator_target(gb, motion, end_pos)
+          apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
+        end
     end
   end
 
-  @doc "Applies a counted line-end operator over one range."
+  @doc "Applies a counted operator over one range."
   @spec apply_operator_motion_counted(
           pid(),
           state(),
-          :line_end,
+          atom(),
           pos_integer(),
           operator_action()
         ) :: state()
@@ -484,6 +488,61 @@ defmodule MingaEditor.Commands.Helpers do
         apply_operator_range(buf, gb, state, start_pos, end_pos, action, action == :delete)
       end
     end
+  end
+
+  def apply_operator_motion_counted(buf, state, motion, count, action) when count > 1 do
+    gb = Buffer.snapshot(buf)
+    cursor = Document.cursor(gb)
+
+    case repeated_motion_target(
+           gb,
+           cursor,
+           motion,
+           buf,
+           state.parser.parser_manager,
+           count
+         ) do
+      nil ->
+        state
+
+      target ->
+        if target == cursor and motion in [:word_backward, :word_backward_big] do
+          state
+        else
+          {start_pos, end_pos} = sort_positions(cursor, target)
+          end_pos = operator_target(gb, motion, end_pos)
+          apply_operator_range(buf, gb, state, start_pos, end_pos, action, action == :delete)
+        end
+    end
+  end
+
+  @spec repeated_motion_target(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          atom(),
+          pid(),
+          GenServer.server(),
+          non_neg_integer()
+        ) :: CoreEditing.Motion.position() | nil
+  defp repeated_motion_target(gb, cursor, motion, buf, parser_manager, count) do
+    case resolve_motion_target(gb, cursor, motion, buf, parser_manager) do
+      nil -> nil
+      target -> repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
+    end
+  end
+
+  @spec repeat_motion_target(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          atom(),
+          pid(),
+          GenServer.server(),
+          non_neg_integer()
+        ) :: CoreEditing.Motion.position() | nil
+  defp repeat_motion_target(_gb, target, _motion, _buf, _parser_manager, 0), do: target
+
+  defp repeat_motion_target(gb, cursor, motion, buf, parser_manager, count) do
+    repeated_motion_target(gb, cursor, motion, buf, parser_manager, count)
   end
 
   @spec counted_line_end_target(Buffer.document(), pos_integer()) ::

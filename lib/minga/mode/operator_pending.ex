@@ -77,6 +77,14 @@ defmodule Minga.Mode.OperatorPending do
   alias Minga.Mode
   alias Minga.Mode.OperatorPendingState, as: OPState
   alias Minga.Mode.TextObjectKeys
+  @word_motions [
+    :word_forward,
+    :word_backward,
+    :word_end,
+    :word_forward_big,
+    :word_backward_big,
+    :word_end_big
+  ]
 
   require TextObjectKeys
 
@@ -295,7 +303,9 @@ defmodule Minga.Mode.OperatorPending do
     count = OPState.total_count(state)
 
     cmds =
-      if motion == :line_end and count > 1 and operator in [:delete, :change, :yank] do
+      if count > 1 and
+           operator in [:delete, :change, :yank] and
+           (motion == :line_end or motion in @word_motions) do
         [counted_motion_command(operator, motion, count)]
       else
         List.duplicate(motion_command(operator, motion), count)
