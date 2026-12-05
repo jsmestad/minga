@@ -4614,6 +4614,7 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
     let msgType: UInt8
     let pos: Int
     let retainedOffer: Wire.RetainedOutputOffer?
+    let sourceOffer: Wire.TranscriptSourceOffer?
     let folderRecovery: Wire.FolderRecoveryOffer?
     switch encodedKind {
     case 0x0B, 0x0C:
@@ -4622,6 +4623,7 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
         pos = bodyStart + 16
         retainedOffer = Wire.RetainedOutputOffer(high: try readU64(data, bodyStart + 1), low: try readU64(data, bodyStart + 9))
         folderRecovery = nil
+        sourceOffer = nil
     case 0x0D: // plain tool with a working-folder recovery offer
         guard beamId != 0, end >= bodyStart + 17 else { throw ProtocolDecodeError.malformed }
         let high = try readU64(data, bodyStart + 1)
@@ -4634,11 +4636,40 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
         retainedOffer = nil
         msgType = 0x04
         pos = payloadStart - 1 // The plain tool decoder reads status at pos + 1.
+        sourceOffer = nil
+    case 0x0E, 0x0F:
+        guard beamId != 0, end >= bodyStart + 17 else { throw ProtocolDecodeError.malformed }
+        let high = try readU64(data, bodyStart + 1)
+        let low = try readU64(data, bodyStart + 9)
+        guard high != 0 || low != 0 else { throw ProtocolDecodeError.malformed }
+        var payloadStart = bodyStart + 17
+        let label = try readRequiredString16(data: data, pos: &payloadStart, end: end)
+        guard !label.isEmpty, payloadStart < end else { throw ProtocolDecodeError.malformed }
+        sourceOffer = Wire.TranscriptSourceOffer(high: high, low: low, label: label)
+        let presence = data[payloadStart]
+        payloadStart += 1
+        switch presence {
+        case 0:
+            retainedOffer = nil
+        case 1:
+            guard end >= payloadStart + 16 else { throw ProtocolDecodeError.malformed }
+            let retainedHigh = try readU64(data, payloadStart)
+            let retainedLow = try readU64(data, payloadStart + 8)
+            guard retainedHigh != 0 || retainedLow != 0 else { throw ProtocolDecodeError.malformed }
+            retainedOffer = Wire.RetainedOutputOffer(high: retainedHigh, low: retainedLow)
+            payloadStart += 16
+        default:
+            throw ProtocolDecodeError.malformed
+        }
+        folderRecovery = nil
+        msgType = encodedKind == 0x0E ? 0x04 : 0x08
+        pos = payloadStart - 1
     default:
         msgType = encodedKind
         pos = bodyStart
         retainedOffer = nil
         folderRecovery = nil
+        sourceOffer = nil
     }
 
     switch msgType {
@@ -4687,19 +4718,20 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
         if end > baseOffset {
             let autoApprovedScope = data[baseOffset]
             if autoApprovedScope <= 2 {
-                let messageWithAuto = Wire.ChatMessage(beamId: beamId, content: .toolCall(name: name, summary: summary, status: tcStatus, isError: isError, collapsed: tcCollapsed, autoApprovedScope: autoApprovedScope, durationMs: duration, result: result, previewKind: 0, previewLines: [], step: step), retainedOutputOffer: retainedOffer)
+                let messageWithAuto = Wire.ChatMessage(beamId: beamId, content: .toolCall(name: name, summary: summary, status: tcStatus, isError: isError, collapsed: tcCollapsed, autoApprovedScope: autoApprovedScope, durationMs: duration, result: result, previewKind: 0, previewLines: [], step: step), retainedOutputOffer: retainedOffer, sourceOffer: sourceOffer)
                 try FrameDecodeAccounting.reserve(.arrayEntries, 1)
                 candidates.append(DecodedChatMessageCandidate(message: messageWithAuto, nextOffset: baseOffset + 1))
                 if end > baseOffset + 1,
                    let preview = try? FrameDecodeAccounting.withCheckpoint({
                        try decodeToolPreview(data: data, start: baseOffset + 1, end: end)
                    }) {
-                    let messageWithPreview = Wire.ChatMessage(beamId: beamId, content: .toolCall(name: name, summary: summary, status: tcStatus, isError: isError, collapsed: tcCollapsed, autoApprovedScope: autoApprovedScope, durationMs: duration, result: result, previewKind: preview.kind, previewLines: preview.lines, step: step), retainedOutputOffer: retainedOffer)
+                    let messageWithPreview = Wire.ChatMessage(beamId: beamId, content: .toolCall(name: name, summary: summary, status: tcStatus, isError: isError, collapsed: tcCollapsed, autoApprovedScope: autoApprovedScope, durationMs: duration, result: result, previewKind: preview.kind, previewLines: preview.lines, step: step), retainedOutputOffer: retainedOffer, sourceOffer: sourceOffer)
                     try FrameDecodeAccounting.reserve(.arrayEntries, 1)
                     candidates.append(DecodedChatMessageCandidate(message: messageWithPreview, nextOffset: preview.nextOffset))
                 }
             }
         }
+        if sourceOffer != nil { return candidates }
         let messageWithoutAuto = Wire.ChatMessage(beamId: beamId, content: .toolCall(name: name, summary: summary, status: tcStatus, isError: isError, collapsed: tcCollapsed, autoApprovedScope: 0, durationMs: duration, result: result, previewKind: 0, previewLines: [], step: step), retainedOutputOffer: retainedOffer)
         try FrameDecodeAccounting.reserve(.arrayEntries, 1)
         candidates.append(DecodedChatMessageCandidate(message: messageWithoutAuto, nextOffset: baseOffset))
@@ -4842,19 +4874,20 @@ private func decodeChatMessageBodyCandidates(data: Data, beamId: UInt32, bodySta
         if end > stcBaseOffset {
             let stcAutoApprovedScope = data[stcBaseOffset]
             if stcAutoApprovedScope <= 2 {
-                let stcMessageWithAuto = Wire.ChatMessage(beamId: beamId, content: .styledToolCall(name: stcName, summary: stcSummary, status: stcStatus, isError: stcIsError, collapsed: stcCollapsed, autoApprovedScope: stcAutoApprovedScope, durationMs: stcDuration, resultLines: stcLines, previewKind: 0, previewLines: [], step: stcStep), retainedOutputOffer: retainedOffer)
+                let stcMessageWithAuto = Wire.ChatMessage(beamId: beamId, content: .styledToolCall(name: stcName, summary: stcSummary, status: stcStatus, isError: stcIsError, collapsed: stcCollapsed, autoApprovedScope: stcAutoApprovedScope, durationMs: stcDuration, resultLines: stcLines, previewKind: 0, previewLines: [], step: stcStep), retainedOutputOffer: retainedOffer, sourceOffer: sourceOffer)
                 try FrameDecodeAccounting.reserve(.arrayEntries, 1)
                 stcCandidates.append(DecodedChatMessageCandidate(message: stcMessageWithAuto, nextOffset: stcBaseOffset + 1))
                 if end > stcBaseOffset + 1,
                    let stcPreview = try? FrameDecodeAccounting.withCheckpoint({
                        try decodeToolPreview(data: data, start: stcBaseOffset + 1, end: end)
                    }) {
-                    let stcMessageWithPreview = Wire.ChatMessage(beamId: beamId, content: .styledToolCall(name: stcName, summary: stcSummary, status: stcStatus, isError: stcIsError, collapsed: stcCollapsed, autoApprovedScope: stcAutoApprovedScope, durationMs: stcDuration, resultLines: stcLines, previewKind: stcPreview.kind, previewLines: stcPreview.lines, step: stcStep), retainedOutputOffer: retainedOffer)
+                    let stcMessageWithPreview = Wire.ChatMessage(beamId: beamId, content: .styledToolCall(name: stcName, summary: stcSummary, status: stcStatus, isError: stcIsError, collapsed: stcCollapsed, autoApprovedScope: stcAutoApprovedScope, durationMs: stcDuration, resultLines: stcLines, previewKind: stcPreview.kind, previewLines: stcPreview.lines, step: stcStep), retainedOutputOffer: retainedOffer, sourceOffer: sourceOffer)
                     try FrameDecodeAccounting.reserve(.arrayEntries, 1)
                     stcCandidates.append(DecodedChatMessageCandidate(message: stcMessageWithPreview, nextOffset: stcPreview.nextOffset))
                 }
             }
         }
+        if sourceOffer != nil { return stcCandidates }
         let stcMessageWithoutAuto = Wire.ChatMessage(beamId: beamId, content: .styledToolCall(name: stcName, summary: stcSummary, status: stcStatus, isError: stcIsError, collapsed: stcCollapsed, autoApprovedScope: 0, durationMs: stcDuration, resultLines: stcLines, previewKind: 0, previewLines: [], step: stcStep), retainedOutputOffer: retainedOffer)
         try FrameDecodeAccounting.reserve(.arrayEntries, 1)
         stcCandidates.append(DecodedChatMessageCandidate(message: stcMessageWithoutAuto, nextOffset: stcBaseOffset))

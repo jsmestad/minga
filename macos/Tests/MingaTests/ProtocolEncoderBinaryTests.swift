@@ -967,6 +967,33 @@ struct EncoderGUIActionTests {
         #expect(payload == Data(expected))
     }
 
+    @Test("Transcript source sends only the exact message identity and opaque offer")
+    func agentOpenTranscriptSourceLayout() {
+        let offer = Wire.TranscriptSourceOffer(
+            high: 0x05060708090A0B0C, low: 0x0D0E0F1011121314, label: "café.ex"
+        )
+        let payload = captureFrame {
+            #expect($0.send(.agentOpenTranscriptSource(messageID: 0x01020304, offer: offer)).wasAccepted)
+        }
+        let expected: [UInt8] = [OP_GUI_ACTION, 0x81] + Array(1...20)
+        #expect(payload == Data(expected))
+    }
+
+    @Test("Transcript source rejects missing message identity and zero offers")
+    func agentOpenTranscriptSourceRejection() {
+        let offer = Wire.TranscriptSourceOffer(high: 1, low: 0, label: "café.ex")
+        let zeroOffer = Wire.TranscriptSourceOffer(high: 0, low: 0, label: offer.label)
+        for action in [
+            OutboundAction.agentOpenTranscriptSource(messageID: 0, offer: offer),
+            .agentOpenTranscriptSource(messageID: 1, offer: zeroOffer)
+        ] {
+            let wire = captureWire { #expect(!$0.send(action).wasAccepted) }
+            let payloadSize = wire.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            #expect(wire.count == 4 + payloadSize)
+            #expect(wire.dropFirst(4).first == OP_LOG_MESSAGE)
+        }
+    }
+
     @Test("Folder recovery sends only the displayed message ID and opaque offer")
     func agentFolderRecoveryLayout() {
         let offer = Wire.FolderRecoveryOffer(

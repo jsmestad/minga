@@ -253,6 +253,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return oversizedString(path, limit: Int(UInt16.max))
         case .agentReadRetainedOutput(let messageID, let offer):
             return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Retained output requires a tool message identity and displayed offer") : nil
+        case .agentOpenTranscriptSource(let messageID, let offer):
+            return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Transcript source requires a tool message identity and displayed offer") : nil
         case .agentFolderRecovery(let messageID, let offer):
             return messageID == 0 || (offer.high == 0 && offer.low == 0) ? .invalidPayload("Folder recovery requires a tool message identity and displayed offer") : nil
         case .agentComposerSubmit(let generation, _):
@@ -538,6 +540,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .agentToolToggle(let messageID): encodeAgentToolToggle(messageID: messageID)
         case .agentReadRetainedOutput(let messageID, let offer):
             encodeAgentToolOffer(action: GUI_ACTION_AGENT_READ_RETAINED_OUTPUT, messageID: messageID, high: offer.high, low: offer.low)
+        case .agentOpenTranscriptSource(let messageID, let offer):
+            encodeAgentToolOffer(action: GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE, messageID: messageID, high: offer.high, low: offer.low)
         case .agentFolderRecovery(let messageID, let offer):
             encodeAgentToolOffer(action: GUI_ACTION_AGENT_FOLDER_RECOVERY, messageID: messageID, high: offer.high, low: offer.low)
         case .agentComposerSubmit(let generation, let offer):

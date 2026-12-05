@@ -2165,6 +2165,19 @@ public enum Wire {
         }
     }
 
+    /// The verified filename and opaque source identity offered for this transcript row.
+    public struct TranscriptSourceOffer: Equatable, Sendable {
+        public let high: UInt64
+        public let low: UInt64
+        public let label: String
+
+        public init(high: UInt64, low: UInt64, label: String) {
+            self.high = high
+            self.low = low
+            self.label = label
+        }
+    }
+
     /// The action and opaque identity offered by the BEAM for a tool stopped without a working folder.
     public struct FolderRecoveryOffer: Equatable, Sendable {
         public let high: UInt64
@@ -2199,11 +2212,13 @@ public enum Wire {
         public let beamId: UInt32
         public let content: ChatMessageContent
         public let retainedOutputOffer: RetainedOutputOffer?
+        public let sourceOffer: TranscriptSourceOffer?
 
-        public init(beamId: UInt32, content: ChatMessageContent, retainedOutputOffer: RetainedOutputOffer? = nil) {
+        public init(beamId: UInt32, content: ChatMessageContent, retainedOutputOffer: RetainedOutputOffer? = nil, sourceOffer: TranscriptSourceOffer? = nil) {
             self.beamId = beamId
             self.content = content
             self.retainedOutputOffer = retainedOutputOffer
+            self.sourceOffer = sourceOffer
         }
     }
 
