@@ -182,7 +182,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
     {lines, preview_matches} =
       if scroll.is_active,
-        do: SearchHighlight.maybe_substitute_preview(state, snapshot.lines, first),
+        do: SearchHighlight.maybe_substitute_preview(state, snapshot.lines, first, snapshot),
         else: {snapshot.lines, []}
 
     %{
@@ -213,7 +213,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
         {lines, more} =
           if scroll.is_active,
-            do: SearchHighlight.maybe_substitute_preview(state, lines, source_first),
+            do: SearchHighlight.maybe_substitute_preview(state, lines, source_first, snapshot),
             else: {lines, []}
 
         {{source_first, offset, lines}, matches ++ more}
@@ -678,7 +678,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       horizontal_follow(scroll, viewport, cursor_col, follow_cursor, full_residence?)
 
     {lines, preview_matches} =
-      preview_lines(state, is_active, snapshot.lines, snapshot.first_line)
+      preview_lines(state, is_active, snapshot)
 
     %{
       scroll
@@ -806,10 +806,16 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   defp preview_owner(state, true), do: if(SearchHighlight.substitute_preview?(state), do: state)
   defp preview_owner(_state, false), do: nil
 
-  defp preview_lines(state, true, lines, first),
-    do: SearchHighlight.maybe_substitute_preview(state, lines, first)
+  defp preview_lines(state, true, snapshot),
+    do:
+      SearchHighlight.maybe_substitute_preview(
+        state,
+        snapshot.lines,
+        snapshot.first_line,
+        snapshot
+      )
 
-  defp preview_lines(_state, false, lines, _first), do: {lines, []}
+  defp preview_lines(_state, false, snapshot), do: {snapshot.lines, []}
 
   @spec render_observation!(Window.t()) ::
           {non_neg_integer(), RenderSnapshot.t() | nil, RenderSnapshot.t()}
@@ -1424,7 +1430,12 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         ) :: [pos_integer()]
   defp wrapped_visible_counts(snapshot, width, oracle, cursor_line, preview, retained) do
     {lines, _matches} =
-      SearchHighlight.maybe_substitute_preview(preview, snapshot.lines, snapshot.first_line)
+      SearchHighlight.maybe_substitute_preview(
+        preview,
+        snapshot.lines,
+        snapshot.first_line,
+        snapshot
+      )
 
     WrapLayout.row_counts(snapshot, width, oracle, cursor_line, lines, retained)
   end

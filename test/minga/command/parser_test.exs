@@ -83,14 +83,17 @@ defmodule Minga.Command.ParserTest do
   describe "substitute and ranges" do
     test "substitute handles whole-buffer ranges, flags, missing trailing delimiters, escaped delimiters, empty replacements, and alternate delimiters" do
       assert_parse_cases([
-        {"%s/old/new/", {:substitute, "old", "new", []}},
-        {"%s/old/new/g", {:substitute, "old", "new", [:global]}},
-        {"s/old/new/", {:substitute, "old", "new", []}},
-        {"%s/old/new/gc", {:substitute, "old", "new", [:global, :confirm]}},
-        {"%s/old/new", {:substitute, "old", "new", []}},
-        {"%s/a\\/b/c/", {:substitute, "a\\/b", "c", []}},
-        {"%s/old//g", {:substitute, "old", "", [:global]}},
-        {"%s#old#new#g", {:substitute, "old", "new", [:global]}}
+        {"%s/old/new/", {:substitute, :whole_buffer, "old", "new", []}},
+        {"%s/old/new/g", {:substitute, :whole_buffer, "old", "new", [:global]}},
+        {"s/old/new/", {:substitute, :current_line, "old", "new", []}},
+        {"%s/old/new/gc", {:substitute, :whole_buffer, "old", "new", [:global, :confirm]}},
+        {"%s/old/new", {:substitute, :whole_buffer, "old", "new", []}},
+        {"%s/a\\/b/c/", {:substitute, :whole_buffer, "a\\/b", "c", []}},
+        {"%s/old//g", {:substitute, :whole_buffer, "old", "", [:global]}},
+        {"%s#old#new#g", {:substitute, :whole_buffer, "old", "new", [:global]}},
+        {"3,5s/old/new/g", {:substitute, {:absolute, 3, 5}, "old", "new", [:global]}},
+        {"$s/old/new/c", {:substitute, :last_line, "old", "new", [:confirm]}},
+        {"'<,'>s/old/new/", {:substitute, :visual, "old", "new", []}}
       ])
     end
 
@@ -109,14 +112,16 @@ defmodule Minga.Command.ParserTest do
   test "live substitute parsing distinguishes an unfinished field from an empty replacement" do
     for {input, expected} <- [
           {"s/", nil},
-          {"s/x", {:preview_pattern, "x"}},
-          {"s/x/", {:preview_pattern, "x"}},
-          {"s//x", {:preview_pattern, "/x"}},
-          {"s/x//", {:preview_replacement, "x", "", false}},
-          {"s/x/g", {:preview_replacement, "x", "g", false}},
-          {"s/x/g/c", {:preview_replacement, "x", "g", false}},
-          {"%s#x# g #gc", {:preview_replacement, "x", " g ", true}},
-          {"s|a\\|b|c\\|g|g", {:preview_replacement, "a\\|b", "c\\|g", true}}
+          {"s/x", {:preview_pattern, :current_line, "x"}},
+          {"s/x/", {:preview_pattern, :current_line, "x"}},
+          {"s//x", {:preview_pattern, :current_line, "/x"}},
+          {"s/x//", {:preview_replacement, :current_line, "x", "", false}},
+          {"s/x/g", {:preview_replacement, :current_line, "x", "g", false}},
+          {"s/x/g/c", {:preview_replacement, :current_line, "x", "g", false}},
+          {"%s#x# g #gc", {:preview_replacement, :whole_buffer, "x", " g ", true}},
+          {"s|a\\|b|c\\|g|g", {:preview_replacement, :current_line, "a\\|b", "c\\|g", true}},
+          {"3,5s/x/y/g", {:preview_replacement, {:absolute, 3, 5}, "x", "y", true}},
+          {" 2,3s/x/y/g", {:preview_replacement, {:absolute, 2, 3}, "x", "y", true}}
         ] do
       assert Parser.substitute_preview(input) == expected, inspect(input)
     end
@@ -202,7 +207,9 @@ defmodule Minga.Command.ParserTest do
     end
   end
 
-  defp normalize({:substitute, old, new, flags}), do: {:substitute, old, new, Enum.sort(flags)}
+  defp normalize({:substitute, range, old, new, flags}),
+    do: {:substitute, range, old, new, Enum.sort(flags)}
+
   defp normalize({:sort, range, flags}), do: {:sort, range, Enum.sort(flags)}
   defp normalize(other), do: other
 end

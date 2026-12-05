@@ -39,11 +39,12 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
 
   # Everything a composed row is painted from. A resident unwrapped store follows virtual lines and fold regions with
   # row splices, so its key reads only the decorations that paint rows in place.
-  @spec composition_key(state(), tuple(), boolean()) :: tuple()
-  defp composition_key(state, decoration_key, is_active) do
+  @spec composition_key(state(), tuple(), boolean(), non_neg_integer(), non_neg_integer()) ::
+          tuple()
+  defp composition_key(state, decoration_key, is_active, cursor_line, change_sequence) do
     {
       decoration_key,
-      SearchHighlight.composition_key(state),
+      SearchHighlight.composition_key(state, cursor_line, change_sequence),
       state.intent.frame.theme,
       active_composition(state.workspace, is_active)
     }
@@ -72,7 +73,8 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       gutter_w: gutter_w,
       content_w: content_w,
       has_sign_column: has_sign_column,
-      is_active: is_active
+      is_active: is_active,
+      change_sequence: change_sequence
     } = params
 
     decorations = window_decorations(state, window, Map.get(params, :decorations))
@@ -88,10 +90,22 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
     frame = state.intent.frame
 
     composition_key =
-      composition_key(state, Decorations.text_composition_key(decorations), is_active)
+      composition_key(
+        state,
+        Decorations.text_composition_key(decorations),
+        is_active,
+        elem(cursor, 0),
+        change_sequence
+      )
 
     paint_composition_key =
-      composition_key(state, Decorations.paint_composition_key(decorations), is_active)
+      composition_key(
+        state,
+        Decorations.paint_composition_key(decorations),
+        is_active,
+        elem(cursor, 0),
+        change_sequence
+      )
 
     search_matches =
       visible_search_matches(
@@ -165,7 +179,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       gutter_w: gutter_w,
       content_w: content_w,
       confirm_match: confirm_match,
-      highlight: window_highlight(state, window, Map.get(params, :change_sequence)),
+      highlight: window_highlight(state, window, change_sequence),
       cursorline_bg: cursorline_bg,
       nav_flash: active_nav_flash(frame.shell_state.flashes.nav),
       nav_flash_bg: frame.theme.editor.nav_flash_bg,

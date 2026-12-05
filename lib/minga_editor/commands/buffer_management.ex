@@ -12,7 +12,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias Minga.Buffer
-  alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef, as: ProjectFileRef
   alias Minga.Config
 
@@ -631,15 +630,28 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   def execute(
         %{workspace: %{buffers: %{active: buf}}} = state,
-        {:execute_ex_command, {:substitute, pattern, replacement, flags}}
+        {:execute_ex_command, {:substitute, range, pattern, replacement, flags}}
       ) do
     global? = :global in flags
     confirm? = :confirm in flags
 
-    if confirm? do
-      SearchCommands.start_substitute_confirm(state, buf, pattern, replacement, global?)
-    else
-      SearchCommands.execute_substitute(state, buf, pattern, replacement, global?)
+    case ex_line_target(state.workspace.editing.mode_state, buf, range) do
+      {:ok, target} ->
+        if confirm? do
+          SearchCommands.start_substitute_confirm(
+            state,
+            buf,
+            target,
+            pattern,
+            replacement,
+            global?
+          )
+        else
+          SearchCommands.execute_substitute(state, buf, target, pattern, replacement, global?)
+        end
+
+      {:error, :stale_selection} ->
+        stale_ex_selection(state)
     end
   end
 
@@ -2947,7 +2959,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec execute_minga_review(state(), pid(), Minga.Command.Parser.range(), :keep | :reject) ::
           state()
   defp execute_minga_review(state, buffer, range, decision) do
-    case review_range(state.workspace.editing.mode_state, buffer, range) do
+    case ex_line_target(state.workspace.editing.mode_state, buffer, range) do
       {:ok, selection} ->
         InFileReview.decide(state, buffer, selection, decision)
 
@@ -2960,26 +2972,26 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp stale_ex_selection(state),
     do: NoticeWorkflow.publish(state, "The selection changed. Select the lines again.")
 
-  @spec review_range(Mode.state(), pid(), Minga.Command.Parser.range()) ::
-          {:ok, BufferProcess.review_selection()} | {:error, :stale_selection}
-  defp review_range(
+  @spec ex_line_target(Mode.state(), pid(), Minga.Command.Parser.range()) ::
+          {:ok, SearchCommands.line_target()} | {:error, :stale_selection}
+  defp ex_line_target(
          %Minga.Mode.CommandState{visual_lines: {buffer, version, first, last}},
          buffer,
          :visual
        ),
        do: {:ok, {:lines, {first, last}, version}}
 
-  defp review_range(_mode, _buffer, :visual), do: {:error, :stale_selection}
-  defp review_range(_mode, _buffer, :whole_buffer), do: {:ok, {:lines, :whole, :current}}
+  defp ex_line_target(_mode, _buffer, :visual), do: {:error, :stale_selection}
+  defp ex_line_target(_mode, _buffer, :whole_buffer), do: {:ok, {:lines, :whole, :current}}
 
-  defp review_range(_mode, buffer, :current_line) do
+  defp ex_line_target(_mode, buffer, :current_line) do
     %{line: line, version: version} = Buffer.cursor_context(buffer)
     {:ok, {:lines, {line, line}, version}}
   end
 
-  defp review_range(_mode, _buffer, :last_line), do: {:ok, {:lines, :last, :current}}
+  defp ex_line_target(_mode, _buffer, :last_line), do: {:ok, {:lines, :last, :current}}
 
-  defp review_range(_mode, _buffer, {:absolute, first, last}),
+  defp ex_line_target(_mode, _buffer, {:absolute, first, last}),
     do: {:ok, {:lines, {first - 1, last - 1}, :current}}
 
   # ── :sort command ──────────────────────────────────────────────────────────

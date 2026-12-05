@@ -56,7 +56,10 @@ defmodule MingaEditor.Commands.SearchCommandTest do
     state = command_state(buffer, mode: :search, mode_state: search)
 
     state = Search.execute(state, :confirm_search)
-    state = Search.execute_substitute(state, buffer, "foo", "bar", false)
+
+    state =
+      Search.execute_substitute(state, buffer, {:lines, :whole, :current}, "foo", "bar", false)
+
     assert Buffer.content(buffer) == "bar foo mid foo"
 
     assert :ok = Buffer.move_to(buffer, {0, 8})
