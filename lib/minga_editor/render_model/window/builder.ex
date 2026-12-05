@@ -235,6 +235,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         fn -> Decorations.buf_col_to_display_col(ctx.decorations, cursor_line, cursor_col) end
       )
 
+    scroll = follow_resident_column(scroll, resident_cursor, state.intent.frame.capabilities)
+    viewport = scroll.viewport
+
     # The committed viewport names the source line at its top. Row arithmetic for an unwrapped resident window
     # needs the top as a rank, which differs from that line once a fold is closed above it.
     row_viewport =
@@ -807,6 +810,29 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         uncomposed_col.()
     end
   end
+
+  @spec follow_resident_column(
+          WindowScroll.t(),
+          {non_neg_integer(), non_neg_integer()} | nil,
+          term()
+        ) :: WindowScroll.t()
+  defp follow_resident_column(
+         %WindowScroll{follow_resident_column?: true} = scroll,
+         {_, col},
+         capabilities
+       ) do
+    width =
+      pan_aperture_width(
+        scroll.content_w,
+        Viewport.content_rows(scroll.viewport),
+        scroll.snapshot.line_count,
+        capabilities
+      )
+
+    %{scroll | viewport: Viewport.follow_column(scroll.viewport, col, width)}
+  end
+
+  defp follow_resident_column(scroll, _cursor, _capabilities), do: scroll
 
   # ── Full-document residence incremental build (#2658) ──────────────────────
 
@@ -4022,16 +4048,16 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         ) :: non_neg_integer()
   defp horizontal_pan_limit(rows, %PaneGeometry{} = geometry, :buffer, false, capabilities) do
     {_row, _col, width, height} = geometry.text_rect
-    width = pan_aperture_width(width, height, geometry.viewport, capabilities)
+    width = pan_aperture_width(width, height, geometry.viewport.total_lines, capabilities)
     widest = Enum.reduce(rows, 0, fn row, acc -> max(row.row_width, acc) end)
     min(max(widest - width, 0), 0xFFFF)
   end
 
   defp horizontal_pan_limit(_rows, _geometry, _kind, _wrapped, _capabilities), do: 0
 
-  @spec pan_aperture_width(non_neg_integer(), non_neg_integer(), RenderViewport.t(), term()) ::
+  @spec pan_aperture_width(non_neg_integer(), non_neg_integer(), non_neg_integer(), term()) ::
           pos_integer()
-  defp pan_aperture_width(width, height, %{total_lines: lines}, %{frontend_type: :tui})
+  defp pan_aperture_width(width, height, lines, %{frontend_type: :tui})
        when width > 1 and height > 0 and lines > height,
        do: width - 1
 

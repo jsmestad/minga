@@ -202,6 +202,44 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     assert %{row: 1, col: 4} = after_tab.resident_semantics.cursor
   end
 
+  test "cursor-only motion follows expanded tabs past the right edge and back" do
+    tabs = String.duplicate("\t", 12)
+    editor = gui_state(content: tabs <> "X\n0123456789", rows: 8, cols: 26, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    _ = BufferProcess.set_option(buffer, :wrap, false)
+    _ = BufferProcess.set_option(buffer, :tab_width, 4)
+    {_first, state} = build_frame(editor)
+    {initial, state} = build_frame(state)
+    initial_presentation = ScrollPresentation.from_window(initial)
+
+    adapter = AdapterCaches.record_window_rows(AdapterCaches.new(), initial)
+    state = put_in(state.renderer.caches.adapter_gui_caches, adapter)
+    state = Map.put(state, :base_frame_seq, 1)
+
+    :ok = BufferProcess.move_to(buffer, {0, byte_size(tabs)})
+    {right, state} = build_frame(state)
+    expected_left = 48 - right.geometry.viewport.cols + 1
+    assert %{row: 0, col: 48} = right.resident_semantics.cursor
+    assert right.geometry.viewport.left == expected_left
+    assert right.scroll_seq == initial.scroll_seq + 1
+    assert right.rows == []
+
+    assert %{anchor_left: ^expected_left, layout_generation: generation} =
+             ScrollPresentation.from_window(right)
+
+    assert generation == initial_presentation.layout_generation
+
+    :ok = BufferProcess.move_to(buffer, {0, 0})
+    {returned, _state} = build_frame(state)
+    assert %{row: 0, col: 0} = returned.resident_semantics.cursor
+
+    assert %{anchor_left: 0, layout_generation: ^generation} =
+             ScrollPresentation.from_window(returned)
+
+    assert returned.scroll_seq == right.scroll_seq + 1
+    assert returned.rows == []
+  end
+
   test "an unchanged resident pane sends full rows when it is absent from a nonzero frontend base" do
     {initial, state} = build_frame(resident_state(64))
     {_model, state} = build_frame(state)

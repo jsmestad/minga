@@ -326,6 +326,22 @@ defmodule MingaEditor.RenderPipeline.Content do
        ),
        do: {model, window, scroll.viewport, wrapped_model_cursor(model, scroll)}
 
+  defp finalize_buffer_presentation(
+         model,
+         window,
+         %WindowScroll{full_residence: true} = scroll,
+         cursor
+       ) do
+    viewport =
+      scroll.viewport
+      |> Viewport.put_left(model.scroll_left)
+      |> Viewport.put_horizontal_pan_limit(model.horizontal_pan_limit)
+
+    window = window |> Window.set_viewport(viewport) |> Window.settle_scroll_seq()
+    model = %{model | scroll_seq: Window.scroll_seq(window)}
+    {model, window, viewport, cursor}
+  end
+
   defp finalize_buffer_presentation(model, window, scroll, cursor) do
     viewport = Viewport.put_horizontal_pan_limit(scroll.viewport, model.horizontal_pan_limit)
     {model, Window.set_viewport(window, viewport), viewport, cursor}
