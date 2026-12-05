@@ -9,6 +9,15 @@ defmodule Minga.Conformance.MacrosTest do
 
   @scenarios [
     %{
+      name: "failed character change stops before macro insertion keys",
+      type: :macro,
+      content: "ab",
+      cursor: %{line: 0, col: 0},
+      register_setup: %{"a" => "cf,x\x1b"},
+      keys: "@a",
+      compare: @compare
+    },
+    %{
       name: "replay simple delete macro",
       type: :macro,
       content: "abcd\nabcd",

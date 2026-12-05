@@ -95,10 +95,7 @@ defmodule MingaEditor.MacroRecorder do
 
   @doc "Stops the remaining steps of this replay and all enclosing replays."
   @spec abort_replay(t()) :: t()
-  def abort_replay(%__MODULE__{phase: {:replaying, _, _}} = rec),
-    do: %{rec | replay_aborted: true}
-
-  def abort_replay(%__MODULE__{} = rec), do: rec
+  def abort_replay(%__MODULE__{} = rec), do: %{rec | replay_aborted: replaying?(rec)}
 
   @spec replay_aborted?(t()) :: boolean()
   def replay_aborted?(%__MODULE__{replay_aborted: aborted}), do: aborted

@@ -701,6 +701,10 @@ defmodule Minga.Buffer.ProcessTest do
         {"delete_at", "hello", fn pid -> BufferProcess.delete_at(pid) end},
         {"replace_content", "hello", fn pid -> BufferProcess.replace_content(pid, "new") end},
         {"delete_range", "hello", fn pid -> BufferProcess.delete_range(pid, {0, 0}, {0, 3}) end},
+        {"delete character operator", "hello",
+         fn pid -> BufferProcess.apply_char_operator(pid, :f, "o", 1, :initial, :delete) end},
+        {"change character operator", "hello",
+         fn pid -> BufferProcess.apply_char_operator(pid, :f, "o", 1, :initial, :change) end},
         {"delete_lines", "a\nb\nc", fn pid -> BufferProcess.delete_lines(pid, 0, 0) end},
         {"clear_line", "hello", fn pid -> BufferProcess.clear_line(pid, 0) end}
       ]
@@ -714,6 +718,82 @@ defmodule Minga.Buffer.ProcessTest do
       {:ok, pid} = BufferProcess.start_link(content: "hello", read_only: true)
       assert BufferProcess.append(pid, "\nworld") == :ok
       assert BufferProcess.content(pid) == "hello\nworld"
+    end
+
+    test "a read-only character yank returns the complete current grapheme range" do
+      pid = start_supervised!({BufferProcess, content: "abe\u0301c", read_only: true})
+      :ok = BufferProcess.move_to(pid, {0, 5})
+
+      assert {:ok, "e\u0301", {0, 2}, {0, 2}} =
+               BufferProcess.apply_char_operator(pid, :F, "e", 1, :initial, :yank)
+
+      assert BufferProcess.content(pid) == "abe\u0301c"
+      assert BufferProcess.cursor(pid) == {0, 2}
+    end
+
+    test "character line edit rejects later document, cursor, or protection changes" do
+      edit = %{start_col: 0, remove_bytes: 2, replacement: "", undo_col: 0, cursor_col: 0}
+
+      cases = [
+        {fn pid -> BufferProcess.replace_content(pid, "  unrelated\n  c,d") end, :stale,
+         "  unrelated\n  c,d", {0, 0}},
+        {fn pid -> BufferProcess.move_to(pid, {1, 2}) end, :stale, "  a,b\n  c,d", {1, 2}},
+        {fn pid -> BufferProcess.set_read_only(pid, true) end, :read_only, "  a,b\n  c,d", {0, 0}}
+      ]
+
+      for {mutate, reason, expected_text, expected_cursor} <- cases do
+        pid =
+          start_supervised!(
+            Supervisor.child_spec({BufferProcess, content: "  a,b\n  c,d"}, id: make_ref())
+          )
+
+        assert {:ok, target, {0, 0}, "  a,b"} =
+                 BufferProcess.capture_char_line_target(pid, :f, ",", 1, :initial)
+
+        :ok = mutate.(pid)
+        assert {:error, ^reason} = BufferProcess.commit_char_line_edit(pid, target, edit)
+        assert BufferProcess.content(pid) == expected_text
+        assert BufferProcess.cursor(pid) == expected_cursor
+      end
+    end
+
+    @tag :tmp_dir
+    test "character line edit identity is bound to its buffer and path", %{tmp_dir: root} do
+      edit = %{start_col: 0, remove_bytes: 2, replacement: "", undo_col: 0, cursor_col: 0}
+      source = Path.join(root, "original.txt")
+      File.write!(source, "  a,b")
+
+      pid =
+        start_supervised!(
+          Supervisor.child_spec({BufferProcess, content: "  a,b", file_path: source},
+            id: :original
+          )
+        )
+
+      other =
+        start_supervised!(Supervisor.child_spec({BufferProcess, content: "  a,b"}, id: :other))
+
+      peer =
+        start_supervised!(Supervisor.child_spec({BufferProcess, content: "  a,b"}, id: :peer))
+
+      assert {:ok, unnamed, {0, 0}, "  a,b"} =
+               BufferProcess.capture_char_line_target(other, :f, ",", 1, :initial)
+
+      assert {:error, :stale} = BufferProcess.commit_char_line_edit(peer, unnamed, edit)
+      assert BufferProcess.content(peer) == "  a,b"
+
+      assert {:ok, target, {0, 0}, "  a,b"} =
+               BufferProcess.capture_char_line_target(pid, :f, ",", 1, :initial)
+
+      :ok = BufferProcess.retarget_path(pid, Path.join(root, "renamed.txt"))
+      assert {:error, :stale} = BufferProcess.commit_char_line_edit(pid, target, edit)
+      assert BufferProcess.content(pid) == "  a,b"
+
+      assert {:ok, current, {0, 0}, "  a,b"} =
+               BufferProcess.capture_char_line_target(pid, :f, ",", 1, :initial)
+
+      assert :ok = BufferProcess.commit_char_line_edit(pid, current, edit)
+      assert BufferProcess.content(pid) == "a,b"
     end
 
     test "render_snapshot includes name and read_only" do

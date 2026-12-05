@@ -684,6 +684,39 @@ defmodule Minga.Buffer do
   @spec delete_range(t(), position(), position()) :: :ok
   defdelegate delete_range(server, from_pos, to_pos), to: BufferProcess
 
+  @doc "Resolves and applies a character-search operator atomically, returning the affected text."
+  @spec apply_char_operator(
+          t(),
+          Minga.Editing.Motion.Char.direction(),
+          String.t(),
+          pos_integer(),
+          Minga.Editing.Motion.Char.search_kind(),
+          :delete | :change | :yank
+        ) :: BufferProcess.char_operator_result()
+  defdelegate apply_char_operator(server, direction, char, count, kind, action), to: BufferProcess
+
+  @doc "Captures a character-search line target for a checked line edit."
+  @spec capture_char_line_target(
+          t(),
+          Minga.Editing.Motion.Char.direction(),
+          String.t(),
+          pos_integer(),
+          Minga.Editing.Motion.Char.search_kind()
+        ) ::
+          {:ok, BufferProcess.char_line_target(), position(), String.t()}
+          | :no_motion
+          | {:error, :read_only}
+  defdelegate capture_char_line_target(server, direction, char, count, kind), to: BufferProcess
+
+  @doc "Commits a checked line edit and its cursor placement atomically."
+  @spec commit_char_line_edit(
+          t(),
+          BufferProcess.char_line_target(),
+          BufferProcess.char_line_edit()
+        ) ::
+          :ok | {:error, :stale | :read_only | :invalid_range}
+  defdelegate commit_char_line_edit(server, target, edit), to: BufferProcess
+
   @doc "Delete lines from `start_line` to `end_line` (inclusive)."
   @spec delete_lines(t(), non_neg_integer(), non_neg_integer()) :: :ok
   defdelegate delete_lines(server, start_line, end_line), to: BufferProcess

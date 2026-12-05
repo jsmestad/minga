@@ -63,14 +63,29 @@ defmodule MingaEditor.ChangeTracking do
         rec = ChangeRecorder.start_replay(rec)
         state = Editing.set_change_recorder(state, rec)
 
-        state =
-          Enum.reduce(keys, state, fn {codepoint, modifiers}, acc ->
-            MingaEditor.do_handle_key(acc, codepoint, modifiers)
-          end)
+        state = Enum.reduce_while(keys, state, &replay_key/2)
 
         rec = ChangeRecorder.stop_replay(MingaEditor.Editing.change_recorder(state))
         MingaEditor.Editing.set_change_recorder(state, rec)
     end
+  end
+
+  @spec replay_key(ChangeRecorder.key(), state()) :: {:cont | :halt, state()}
+  defp replay_key({codepoint, modifiers}, state) do
+    state = MingaEditor.do_handle_key(state, codepoint, modifiers)
+
+    if ChangeRecorder.replay_aborted?(Editing.change_recorder(state)),
+      do: {:halt, state},
+      else: {:cont, state}
+  end
+
+  @doc "Stops replay when an attempted edit cannot reach its target."
+  @spec abort_replay(state()) :: state()
+  def abort_replay(state) do
+    Editing.set_change_recorder(
+      state,
+      ChangeRecorder.abort_replay(Editing.change_recorder(state))
+    )
   end
 
   # ── Recorder state machine ──────────────────────────────────────────────

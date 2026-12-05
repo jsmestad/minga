@@ -79,6 +79,30 @@ defmodule MingaEditor.Commands.EditingReindentTest do
       assert_receive {:parser_request, {:request_indent, ^buffer, 1, 200}}
       assert BufferProcess.content(buffer) == "def foo do\n      "
     end
+
+    test "character reindent rejects a different document installed during the indent request" do
+      buffer = start_buffer("a,b\nother")
+
+      manager =
+        spawn_link(fn ->
+          receive do
+            {:"$gen_call", from, {:request_indent, ^buffer, 0, 200}} ->
+              :ok = BufferProcess.replace_content(buffer, "unrelated\nother")
+              GenServer.reply(from, 3)
+
+            :stop ->
+              :ok
+          end
+        end)
+
+      on_exit(fn -> send(manager, :stop) end)
+
+      state = command_state(buffer)
+      state = %{state | parser: ParserState.new(manager)}
+      _state = Editing.execute(state, {:reindent_motion, {:char_search, :f, ",", 1, :initial}})
+
+      assert BufferProcess.content(buffer) == "unrelated\nother"
+    end
   end
 
   describe "Layer 0/1 command state: reindent content behavior" do

@@ -13,6 +13,7 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Clipboard
   alias Minga.Core.Unicode
   alias Minga.Editing, as: CoreEditing
+  alias Minga.Editing.Motion.Char
   alias Minga.Editing.Motion.Line
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
@@ -32,6 +33,8 @@ defmodule MingaEditor.Commands.Helpers do
            {:word_range, Buffer.document(),
             {:charwise, Buffer.position(), Buffer.position()}
             | {:linewise, non_neg_integer(), non_neg_integer()}}
+  @typep char_search ::
+           {:char_search, Char.direction(), String.t(), pos_integer(), Char.search_kind()}
   @word_actions %{
     delete_motion: :delete,
     delete_motion_counted: :delete,
@@ -441,9 +444,31 @@ defmodule MingaEditor.Commands.Helpers do
 
   # ── Operator helpers ────────────────────────────────────────────────────────
 
-  @doc "Resolves a word range before recording the command or entering Insert; unrelated commands pass through."
-  @spec prepare_operator_command(pid(), Minga.Mode.command()) :: :no_motion | Minga.Mode.command()
-  def prepare_operator_command(buf, cmd)
+  @doc "Prepares operator motions and resolves character repeat history before admission."
+  @spec prepare_operator_command(pid(), state(), Minga.Mode.command()) ::
+          {:no_motion | Minga.Mode.command(), state()}
+  def prepare_operator_command(
+        _buf,
+        state,
+        {_, {:char_search, dir, char, _, :initial}} = command
+      ) do
+    state = Editing.remember_find_char(state, dir, char)
+    {command, state}
+  end
+
+  def prepare_operator_command(_buf, state, {name, {:char_search_repeat, repeat, count}}) do
+    case state.workspace.editing.last_find_char do
+      nil ->
+        {:no_motion, state}
+
+      {dir, char} ->
+        dir = if repeat == :reverse, do: reverse_find_direction(dir), else: dir
+        search = {:char_search, dir, char, count, :repeat}
+        {{name, search}, state}
+    end
+  end
+
+  def prepare_operator_command(buf, state, cmd)
       when is_tuple(cmd) and tuple_size(cmd) in [2, 3] and is_map_key(@word_actions, elem(cmd, 0)) and
              Word.is_word_motion(elem(cmd, 1)) do
     action = Map.fetch!(@word_actions, elem(cmd, 0))
@@ -451,15 +476,18 @@ defmodule MingaEditor.Commands.Helpers do
 
     case prepare_word(buf, elem(cmd, 1), count, action) do
       :no_motion ->
-        :no_motion
+        {:no_motion, state}
 
       prepared ->
         # Before/around advice can move the cursor or select a different buffer. In that case resolve at execution.
-        if Minga.Config.Advice.advised?(elem(cmd, 0)), do: cmd, else: put_elem(cmd, 1, prepared)
+        cmd =
+          if Minga.Config.Advice.advised?(elem(cmd, 0)), do: cmd, else: put_elem(cmd, 1, prepared)
+
+        {cmd, state}
     end
   end
 
-  def prepare_operator_command(_buf, cmd), do: cmd
+  def prepare_operator_command(_buf, state, cmd), do: {cmd, state}
 
   @spec prepare_word(pid(), atom(), pos_integer(), operator_action()) ::
           :no_motion | prepared_word()
@@ -473,13 +501,25 @@ defmodule MingaEditor.Commands.Helpers do
   end
 
   @doc "Applies a delete, change, or yank operator over a motion range."
-  @spec apply_operator_motion(pid(), state(), atom() | prepared_word(), operator_action()) ::
+  @spec apply_operator_motion(
+          pid(),
+          state(),
+          atom() | prepared_word() | char_search(),
+          operator_action()
+        ) ::
           state()
   def apply_operator_motion(buf, state, motion, action) when Word.is_word_motion(motion),
     do: apply_word(buf, state, prepare_word(buf, motion, 1, action), action)
 
   def apply_operator_motion(buf, state, {:word_range, _, _} = prepared, action),
     do: apply_word(buf, state, prepared, action)
+
+  def apply_operator_motion(buf, state, {:char_search, _, _, _, _} = search, action) do
+    case apply_char_operator(buf, state, search, action) do
+      {:ok, state} -> state
+      {:error, state} -> Editing.reset_active_register(state)
+    end
+  end
 
   def apply_operator_motion(buf, state, :line_end, action) do
     gb = Buffer.snapshot(buf)
@@ -573,6 +613,33 @@ defmodule MingaEditor.Commands.Helpers do
 
   defp apply_word(buf, state, {:word_range, _doc, {:linewise, first, last}}, action),
     do: apply_counted_linewise(buf, state, first, 0, last, action)
+
+  @doc "Applies a character operator and publishes register text only from its committed range."
+  @spec apply_char_operator(pid(), state(), char_search(), operator_action()) ::
+          {:ok, state()} | {:error, state()}
+  def apply_char_operator(buf, state, {:char_search, dir, char, count, kind}, action) do
+    case Buffer.apply_char_operator(buf, dir, char, count, kind, action) do
+      :no_motion ->
+        {:error, state}
+
+      {:error, :read_only} ->
+        {:error,
+         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Buffer is read-only")}
+
+      {:ok, :empty} when action == :yank ->
+        {:ok, put_register(state, "", :yank)}
+
+      {:ok, :empty} ->
+        {:ok, Editing.reset_active_register(state)}
+
+      {:ok, text, first, last} when action == :yank ->
+        state = put_register(state, text, :yank)
+        {:ok, maybe_start_yank_flash(state, buf, first, last, :charwise)}
+
+      {:ok, text, _first, _last} ->
+        {:ok, put_register(state, text, :delete)}
+    end
+  end
 
   @spec counted_line_end_target(Buffer.document(), pos_integer()) ::
           CoreEditing.Motion.position()

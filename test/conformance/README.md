@@ -22,6 +22,7 @@ The scenario fields are:
 - `:content`, the initial buffer text.
 - `:cursor`, a zero-indexed `%{line:, col:}` position. Neovim uses one-indexed lines internally, but the oracle converts back to Minga's zero-indexed coordinates.
 - `:keys`, the normal-mode key sequence sent to both editors.
+- `:commands`, an alternative to `:keys` for operator scenarios that send successive complete commands separately (for example, after a failed motion discards queued keys).
 - `:compare`, one of `:content`, `:cursor`, `:mode`, `:register`, `:register_type`, `:both`, or a list of any of those fields.
 - `:tags`, optional. Use `[:known_divergence]` for scenarios where Minga currently differs from Neovim in a tracked and expected way.
 - `:known_divergence`, optional. When present, it must include a scenario-specific `:reason`, the exact `:failures` list, and an `:actual` map for the current Minga fields that differ.
