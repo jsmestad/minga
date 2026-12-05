@@ -7,11 +7,11 @@ Usage: scripts/prune_worktrees [--dry-run | --yes] [--stale-days [N]] [--quiet]
 
 Removes finished worktrees. Without --yes it prints a dry run and changes nothing.
 
-Clean worktrees are removed only when every pull request for their branch is merged or closed, and their HEAD matches a PR head or has no commits beyond origin/main and origin/<branch>. Clean removal can delete ignored files.
+Clean worktrees with pull requests are removed only when every pull request for their branch is merged or closed, and their HEAD matches a PR head or has no commits beyond origin/main and origin/<branch>. Clean removal can delete ignored files.
 
-Dirty worktrees qualify only when a merged PR head matches the worktree, no dirty file or containing directory of an untracked file changed later than one hour after the merge, and the latest of those changes is at least N days old (3 days by default). Staged changes and changes that cannot be dated reliably are kept.
+Dirty worktrees with pull requests qualify only when a merged PR head matches the worktree, no dirty file or containing directory of an untracked file changed later than one hour after the merge, and the latest of those changes is at least N days old (3 days by default). Worktrees without a PR qualify when their HEAD activity and any dirty changes are at least N days old, even if their branch has unpublished commits. Staged changes and changes that cannot be dated reliably are kept.
 
-Dirty-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. The checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
+Stale-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. The checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
 
 The shared ref refs/minga-prune-recovery/<recovery-directory-name> keeps index objects from being pruned; it does not protect history reachable only from the saved reflogs. Keep the saved index.lock and the ref until the checkout and metadata are back in their original locations or you have extracted what you need. After restoring, remove index.lock from the restored metadata and run git worktree unlock. After restoring or extracting, delete the ref with git update-ref -d <ref> from the shared repository.
 
@@ -20,7 +20,7 @@ The primary checkout, current worktree, locked and detached worktrees are always
 Options:
   --dry-run         Report only (the default).
   --yes             Remove eligible clean worktrees and move stale candidates to recovery when --stale-days is supplied.
-  --stale-days [N]  Include dirty worktrees untouched since one hour after merge and stale for at least N days (default 3).
+  --stale-days [N]  Include stale worktrees without PRs and dirty worktrees untouched since one hour after merge (default 3 days).
   --quiet           Print only removals, failures and the space freed.
 USAGE
 }
@@ -93,12 +93,13 @@ times_file="$work_dir/times"
 recheck_status_file="$work_dir/recheck-status"
 recheck_times_file="$work_dir/recheck-times"
 
-# One line per worktree: path, branch (empty when detached), head, locked flag.
+# One line per worktree: path, branch (sentinel when detached), head, locked flag.
 git -C "$repo_root" worktree list --porcelain | awk '
   function flush() {
     if (path != "") printf "%s\t%s\t%s\t%s\n", path, branch, head, locked
-    path = ""; branch = ""; head = ""; locked = 0
+    path = ""; branch = "-"; head = ""; locked = 0
   }
+  BEGIN { branch = "-" }
   /^worktree / { flush(); path = substr($0, 10) }
   /^HEAD / { head = substr($0, 6) }
   /^branch refs\/heads\// { branch = substr($0, 19) }
@@ -188,7 +189,7 @@ snapshot_dirty_times() {
       read -r modified changed _ <<<"$stamp"
       (( changed > modified )) && modified=$changed
       # At the cutoff second the fractional timestamp could be post-window.
-      (( modified < merge_epoch + 3600 )) || return 1
+      (( merge_epoch == 0 || modified < merge_epoch + 3600 )) || return 1
       if (( modified > latest )); then latest=$modified; latest_path=$file; fi
       printf '%s\n' "$stamp" || return 1
       [[ $untracked -eq 1 ]] || break
@@ -200,8 +201,22 @@ snapshot_dirty_times() {
       [[ -d "$path/$file" && ! -L "$path/$file" ]] || return 1
     done
   done <"$status" >"$times" || return 1
-  (( latest > 0 )) || return 1
   printf '%s\t%q\n' "$latest" "$latest_path"
+}
+
+# The HEAD reflog records checkout, commit and reset activity, including when
+# a worktree was created from an old commit. Use filesystem times conservatively.
+head_activity() {
+  local git_dir stamp modified changed
+  git_dir=$(git -C "$1" rev-parse --absolute-git-dir) || return 1
+  if [[ $gnu_stat -eq 1 ]]; then
+    stamp=$(stat -c '%Y %Z' -- "$git_dir/logs/HEAD") || return 1
+  else
+    stamp=$(stat -f '%m %c' "$git_dir/logs/HEAD") || return 1
+  fi
+  read -r modified changed <<<"$stamp"
+  (( changed > modified )) && modified=$changed
+  printf '%s\n' "$modified"
 }
 
 quarantine_dirty_worktree() {
@@ -324,7 +339,7 @@ while IFS=$'\t' read -r path branch head locked; do
     "$path"/*) keep "contains the current directory"; continue ;;
   esac
   if [[ "$locked" == 1 ]]; then keep "worktree is locked"; continue; fi
-  if [[ -z "$branch" ]]; then keep "detached HEAD, no branch to match a pull request"; continue; fi
+  if [[ "$branch" == "-" ]]; then keep "detached HEAD"; continue; fi
   if [[ ! -d "$path" ]]; then keep "directory is missing (git worktree prune clears it)"; continue; fi
 
   if ! snapshot_status "$path" "$status_file"; then
@@ -338,11 +353,28 @@ while IFS=$'\t' read -r path branch head locked; do
   fi
 
   if ! prs=$(lookup_prs "$branch"); then keep "gh pr list failed for branch $branch"; continue; fi
-  if [[ -z "$prs" ]]; then keep "no pull request for branch $branch"; continue; fi
+  if [[ -z "$prs" && $stale_enabled -eq 0 ]]; then keep "no pull request for branch $branch (use --stale-days)"; continue; fi
   open_pr=$(awk -F '\t' '$1 == "OPEN" { print $3; exit }' <<<"$prs")
   if [[ -n "$open_pr" ]]; then keep "PR #$open_pr is open"; continue; fi
 
-  if [[ -s "$status_file" ]]; then
+  if [[ -z "$prs" ]]; then
+    merge_epoch=0
+    if ! activity=$(head_activity "$path" 2>/dev/null) ||
+       ! dirty_info=$(snapshot_dirty_times "$path" "$status_file" "$merge_epoch" "$times_file"); then
+      keep "no PR; HEAD activity or dirty changes cannot be dated reliably"
+      continue
+    fi
+    IFS=$'\t' read -r latest_change latest_path <<<"$dirty_info"
+    if (( activity > latest_change )); then latest_change=$activity; fi
+    now=$(date '+%s')
+    (( now >= latest_change )) || { keep "worktree activity has a future timestamp"; continue; }
+    age=$(((now - latest_change) / 86400))
+    changed_at=$(format_change_time "$latest_change")
+    (( age >= stale_days )) || { keep "no PR; latest activity was at $changed_at, less than $stale_days days ago"; continue; }
+    stale=1
+    stale_candidates=$((stale_candidates + 1))
+    reason="no PR for branch $branch; latest activity at $changed_at, stale $age days"
+  elif [[ -s "$status_file" ]]; then
     merged_pr=$(awk -F '\t' -v h="$head" '
       $1 == "MERGED" && $2 == h && $4 > merged_at { merged_at = $4; number = $3 }
       END { if (number != "") print number "\t" merged_at }
@@ -355,6 +387,7 @@ while IFS=$'\t' read -r path branch head locked; do
       continue
     fi
     IFS=$'\t' read -r latest_change latest_path <<<"$dirty_info"
+    (( latest_change > 0 )) || { keep "dirty changes cannot be dated reliably"; continue; }
     now=$(date '+%s')
     (( now >= latest_change )) || { keep "dirty changes have a future timestamp"; continue; }
     age=$(((now - latest_change) / 86400))
@@ -404,6 +437,7 @@ while IFS=$'\t' read -r path branch head locked; do
        ! cmp -s "$times_file" "$recheck_times_file" ||
        ! live_ref=$(git -C "$path" symbolic-ref --quiet HEAD) ||
        [[ "$live_ref" != "refs/heads/$branch" ]] ||
+       { [[ $merge_epoch -eq 0 ]] && [[ "$(head_activity "$path" 2>/dev/null)" != "$activity" ]]; } ||
        ! live_head=$(git -C "$path" rev-parse --verify HEAD) ||
        [[ "$live_head" != "$head" ]]; then
       keep "HEAD or dirty changes no longer match the candidate"
