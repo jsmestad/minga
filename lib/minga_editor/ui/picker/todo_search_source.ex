@@ -12,10 +12,10 @@ defmodule MingaEditor.UI.Picker.TodoSearchSource do
 
   @behaviour MingaEditor.UI.Picker.Source
 
-  alias Minga.Buffer
   alias Minga.Language
   alias Minga.Language.Devicon
   alias Minga.Project.Root
+  alias MingaEditor.LspLocationNavigation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.Source
@@ -63,8 +63,8 @@ defmodule MingaEditor.UI.Picker.TodoSearchSource do
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
-  def on_select(%Item{id: %{path: path, line: line}}, state) do
-    open_match(state, path, max(line - 1, 0), 0)
+  def on_select(%Item{id: %{path: path, line: line, text: text}}, state) do
+    LspLocationNavigation.open(state, path, {line - 1, 0}, {:matching_line, text})
   end
 
   def on_select(_item, state), do: state
@@ -156,25 +156,10 @@ defmodule MingaEditor.UI.Picker.TodoSearchSource do
     {icon, color} = Devicon.icon_and_color(filetype)
 
     %Item{
-      id: %{path: path, line: marker.line, index: idx},
+      id: %{path: path, line: marker.line, index: idx, text: marker.text},
       label: "#{icon} #{rel_path}:#{marker.line}",
       description: String.trim(marker.text),
       icon_color: color
     }
-  end
-
-  @spec open_match(term(), String.t(), non_neg_integer(), non_neg_integer()) :: term()
-  defp open_match(state, abs_path, line, col) do
-    case MingaEditor.Handlers.BufferRegistry.open_or_activate_path(state, abs_path,
-           options_server: nil
-         ) do
-      {:ok, new_state, pid, _status} ->
-        Buffer.move_to(pid, {line, col})
-        new_state
-
-      {:error, reason} ->
-        Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
-        state
-    end
   end
 end

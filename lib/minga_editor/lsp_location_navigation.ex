@@ -14,27 +14,31 @@ defmodule MingaEditor.LspLocationNavigation do
   alias MingaEditor.State.Session
 
   @typep failure :: :target_changed | {:could_not_open, String.t()}
+  @typep check :: PositionEncoding.encoding() | {:matching_line, String.t()}
   @type result :: {:ok, State.t()} | {:error, failure(), State.t()}
 
-  @doc "Jumps to a file location and reports any failure in the editor's notice area."
-  @spec open(State.t(), String.t(), Buffer.position(), PositionEncoding.encoding() | nil) ::
-          State.t()
-  def open(state, path, position, encoding) do
-    case jump(state, path, position, encoding) do
+  @doc """
+  Jumps to a file location and reports any failure in the editor's notice area.
+
+  For a captured search row, `{:matching_line, text}` checks the original
+  line exactly (without LF, retaining any CR) and uses byte coordinates.
+  """
+  @spec open(State.t(), String.t(), Buffer.position(), check() | nil) :: State.t()
+  def open(state, path, position, check) do
+    case jump(state, path, position, check) do
       {:ok, state} -> state
       {:error, reason, state} -> NoticeWorkflow.publish(state, failure_message(reason))
     end
   end
 
   @doc "Moves to a location, leaving the original file focused if the open or move fails."
-  @spec jump(State.t(), String.t(), Buffer.position(), PositionEncoding.encoding() | nil) ::
-          result()
-  def jump(state, path, position, encoding) do
+  @spec jump(State.t(), String.t(), Buffer.position(), check() | nil) :: result()
+  def jump(state, path, position, check) do
     origin = Editing.record_jump_here(state)
 
     case acquire_target(state, path) do
       {:ok, buffer, acquired} ->
-        case move_to_location(buffer, position, encoding) do
+        case move_to_location(buffer, position, check) do
           :ok ->
             presented = present(origin, buffer)
             :ok = publish_staged_file(presented, buffer, path, acquired)
@@ -57,7 +61,7 @@ defmodule MingaEditor.LspLocationNavigation do
   @spec acquire_target(State.t(), String.t()) ::
           {:ok, pid(), :existing | :started} | {:error, term()}
   defp acquire_target(state, path) do
-    case BufferRegistry.find_buffer_by_path(state, path) do
+    case BufferRegistry.find_open_path_buffer(state, path) do
       nil -> acquire_file(state, path)
       buffer -> {:ok, buffer, :existing}
     end
@@ -80,13 +84,12 @@ defmodule MingaEditor.LspLocationNavigation do
     end
   end
 
-  @spec move_to_location(pid(), Buffer.position(), PositionEncoding.encoding() | nil) ::
-          :ok | {:error, term()}
+  @spec move_to_location(pid(), Buffer.position(), check() | nil) :: :ok | {:error, term()}
   defp move_to_location(buffer, position, nil), do: Buffer.move_to(buffer, position)
 
-  defp move_to_location(buffer, {line, column}, encoding) do
+  defp move_to_location(buffer, {line, column}, check) do
     with %{lines: [text], version: version} <- Buffer.render_snapshot(buffer, line, 1),
-         {:ok, byte_column} <- PositionEncoding.exact_byte_column(text, column, encoding),
+         {:ok, byte_column} <- checked_byte_column(text, column, check),
          {:ok, _position} <- Buffer.move_to_if_version(buffer, version, {line, byte_column}) do
       :ok
     else
@@ -97,20 +100,37 @@ defmodule MingaEditor.LspLocationNavigation do
     :exit, reason -> {:error, reason}
   end
 
+  @spec checked_byte_column(String.t(), non_neg_integer(), check()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  defp checked_byte_column(text, column, {:matching_line, text}),
+    do: PositionEncoding.exact_byte_column(text, column, :utf8)
+
+  defp checked_byte_column(_text, _column, {:matching_line, _expected}),
+    do: {:error, :target_changed}
+
+  defp checked_byte_column(text, column, encoding),
+    do: PositionEncoding.exact_byte_column(text, column, encoding)
+
   @spec present(State.t(), pid()) :: State.t()
   defp present(state, buffer) do
     buffers = state.workspace.buffers
 
     state =
-      cond do
-        buffers.active == buffer ->
-          state
+      case BufferRegistry.open_from_conversation(state, buffer, :positioned_cursor) do
+        {:ok, opened} ->
+          opened
 
-        buffer in buffers.list ->
-          BufferActivation.activate(state, Buffers.switch_to_pid(buffers, buffer))
+        :not_from_conversation ->
+          cond do
+            buffers.active == buffer ->
+              state
 
-        true ->
-          BufferRegistry.add_buffer(state, buffer)
+            buffer in buffers.list ->
+              BufferActivation.activate(state, Buffers.switch_to_pid(buffers, buffer))
+
+            true ->
+              BufferRegistry.add_buffer(state, buffer)
+          end
       end
 
     %{state | workspace: SessionState.mark_authoritative_scroll(state.workspace)}

@@ -9,12 +9,20 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
   alias Minga.Project.Root
   alias Minga.Project.WorkspaceSnapshot
   alias Minga.Test.TodoSearchPortProbe
+  alias MingaEditor.Agent.UIState
+  alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.State.{Conversation, Conversations, Windows}
+  alias MingaEditor.Window
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effects.TodoSearch
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.{QuickfixWorkflow, ResultListWorkflow}
   alias MingaEditor.PickerUI
+  alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.FileSource
   alias MingaEditor.UI.Picker.Item
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.UI.Picker.TodoSearchSource
   alias MingaEditor.UI.Picker.Source
 
@@ -75,7 +83,7 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
       assert item.description == "# NOTE explain"
       assert item.icon_color != nil
       assert {:ok, canonical_file} = Root.canonical_path(file)
-      assert item.id == %{path: canonical_file, line: 1, index: 0}
+      assert item.id.path == canonical_file
     end
 
     test "empty results produce no items" do
@@ -115,6 +123,92 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
       assert {:ok, canonical_forged_path} = Root.canonical_path(forged_path)
       assert item.id.path == canonical_forged_path
       refute item.id.path == "/etc/passwd"
+    end
+
+    test "sending TODO matches to Quickfix refuses a disk row shifted by unsaved edits" do
+      root_path = temporary_root()
+      file = Path.join(root_path, "example.ex")
+      File.write!(file, "  # TODO first\nmiddle\n  # TODO finish this\nlast\n")
+      {"", 0} = System.cmd("git", ["-C", root_path, "init", "-q"])
+      {"", 0} = System.cmd("git", ["-C", root_path, "add", "."])
+      buffer = start_supervised!({BufferProcess, file_path: file})
+
+      assert {:ok, %TodoSearch.Result{items: [valid, stale] = items}} =
+               TodoSearch.run(effect(root_path))
+
+      picker = Picker.new(items, title: "Search TODOs")
+      match_effect = MatchEffect.new({1, 1, 0, valid, {:locations, picker, 2}}, :quickfix)
+
+      assert {:ok, {:result_list, list, nil}} = MatchEffect.run(match_effect)
+
+      state =
+        base_state(rendering: :disabled)
+        |> ResultListWorkflow.send_to_quickfix(list)
+
+      assert {:ok, visited} = QuickfixWorkflow.step_result(state, :next)
+      assert BufferProcess.cursor(buffer) == {0, 0}
+      assert {:ok, visited} = QuickfixWorkflow.step_result(visited, :next)
+      assert visited.workspace.buffers.active == buffer
+      assert BufferProcess.cursor(buffer) == {2, 0}
+
+      :ok = BufferProcess.move_to(buffer, {1, 0})
+      :ok = BufferProcess.insert_text(buffer, "inserted\n")
+
+      assert {:error, "Could not resolve #{stale.label}; no matches were applied"} ==
+               MatchEffect.run(match_effect)
+    end
+
+    test "CRLF TODO matches remain exact in clean and dirty buffers during Enter and Quickfix" do
+      root_path = temporary_root()
+      file = Path.join(root_path, "example.ex")
+      File.write!(file, "first\r\n  # TODO finish this  \r\nlast\r\n")
+      {"", 0} = System.cmd("git", ["-C", root_path, "init", "-q"])
+      {"", 0} = System.cmd("git", ["-C", root_path, "add", "."])
+
+      assert {:ok, %TodoSearch.Result{items: [item]}} = TodoSearch.run(effect(root_path))
+      picker = Picker.new([item], title: "Search TODOs")
+      match_effect = MatchEffect.new({1, 1, 0, item, {:locations, picker, 1}}, :quickfix)
+      buffer = start_supervised!({BufferProcess, file_path: file})
+      origin = base_state(content: "origin", rendering: :disabled)
+      state = MingaEditor.Handlers.BufferRegistry.add_buffer(origin, buffer)
+      state = MingaEditor.BufferActivation.activate(state, 0)
+
+      for dirty? <- [false, true] do
+        if dirty? do
+          :ok = BufferProcess.move_to(buffer, {2, 0})
+          :ok = BufferProcess.insert_text(buffer, "edited ")
+        end
+
+        selected = TodoSearchSource.on_select(item, state)
+        assert selected.workspace.buffers.active == buffer
+        assert BufferProcess.cursor(buffer) == {1, 0}
+
+        assert {:ok, {:result_list, list, nil}} = MatchEffect.run(match_effect)
+
+        assert {:ok, visited} =
+                 state
+                 |> ResultListWorkflow.send_to_quickfix(list)
+                 |> QuickfixWorkflow.step_result(:next)
+
+        assert visited.workspace.buffers.active == buffer
+        assert BufferProcess.cursor(buffer) == {1, 0}
+      end
+
+      :ok = BufferProcess.move_to(buffer, {0, 0})
+      :ok = BufferProcess.insert_text(buffer, "added\r\n")
+      :ok = BufferProcess.move_to(buffer, {3, 2})
+      origin_buffer = state.workspace.buffers.active
+      :ok = BufferProcess.move_to(origin_buffer, {0, 2})
+
+      selected = TodoSearchSource.on_select(item, state)
+      assert selected.workspace.buffers.active == state.workspace.buffers.active
+      assert selected.workspace.windows.active == state.workspace.windows.active
+      assert BufferProcess.cursor(origin_buffer) == {0, 2}
+      assert BufferProcess.cursor(buffer) == {3, 2}
+      assert NoticeWorkflow.message(selected) == "Location target changed"
+
+      assert {:error, "Could not resolve #{item.label}; no matches were applied"} ==
+               MatchEffect.run(match_effect)
     end
 
     test "preserves command failure presentation" do
@@ -274,7 +368,7 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
       path =
         Path.join(System.tmp_dir!(), "minga-todo-search-#{System.unique_integer([:positive])}.ex")
 
-      File.write!(path, "first\nsecond\nthird\n")
+      File.write!(path, "first\nsecond\n  # TODO third\n")
       on_exit(fn -> File.rm(path) end)
 
       state = base_state(content: "scratch")
@@ -282,7 +376,7 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
       state = MingaEditor.Handlers.BufferRegistry.add_buffer(state, path_buffer)
       state = MingaEditor.BufferActivation.activate(state, 0)
 
-      item = %Item{id: %{path: path, line: 3}, label: "todo"}
+      item = %Item{id: %{path: path, line: 3, text: "  # TODO third"}, label: "todo"}
       new_state = TodoSearchSource.on_select(item, state)
 
       assert new_state.workspace.buffers.active_index == 1
@@ -295,12 +389,88 @@ defmodule MingaEditor.UI.Picker.TodoSearchSourceTest do
 
       selected =
         TodoSearchSource.on_select(
-          %Item{id: %{path: missing_path, line: 1}, label: "missing"},
+          %Item{id: %{path: missing_path, line: 1, text: "# TODO missing"}, label: "missing"},
           state
         )
 
       assert selected.workspace.buffers.active == state.workspace.buffers.active
       assert selected.workspace.buffers.list == state.workspace.buffers.list
+      assert NoticeWorkflow.message(selected) == "Could not open #{missing_path}"
+    end
+
+    test "a removed TODO line in an unopened file keeps the origin and leaves no hidden buffer" do
+      root_path = temporary_root()
+      path = Path.join(root_path, "target.txt")
+      File.write!(path, "first\n  # TODO second\n")
+      markers = [%{path: path, line: 2, text: "  # TODO second"}]
+      assert [item] = TodoSearchSource.build_candidates(markers, directory_root!(root_path))
+      File.write!(path, "first")
+
+      state = base_state(content: "scratch")
+      origin = state.workspace.buffers.active
+      :ok = BufferProcess.move_to(origin, {0, 2})
+      selected = TodoSearchSource.on_select(item, state)
+
+      assert selected.workspace.buffers.active == origin
+      assert selected.workspace.windows.active == state.workspace.windows.active
+      assert BufferProcess.cursor(origin) == {0, 2}
+      assert NoticeWorkflow.message(selected) == "Location target changed"
+      assert Minga.Buffer.pid_for_path(item.id.path) == :not_found
+    end
+
+    for placement <- [:retained, :shown] do
+      test "TODO selection leaves the conversation only for a valid #{placement} file location" do
+        root_path = temporary_root()
+        path = Path.join(root_path, "notes.txt")
+        File.write!(path, "first\n  # TODO ready\n  # TODO old\nlast\n")
+        buffer = start_supervised!({BufferProcess, file_path: path})
+
+        markers = [
+          %{path: path, line: 2, text: "  # TODO ready"},
+          %{path: path, line: 3, text: "  # TODO old"}
+        ]
+
+        assert [valid, stale] =
+                 TodoSearchSource.build_candidates(markers, directory_root!(root_path))
+
+        :ok = BufferProcess.move_to(buffer, {2, 0})
+        :ok = BufferProcess.insert_text(buffer, "edited ")
+        :ok = BufferProcess.move_to(buffer, {0, 1})
+
+        state = base_state(content: "scratch", rendering: :disabled)
+
+        state =
+          case unquote(placement) do
+            :retained -> BufferRegistry.retain_open_file(state, buffer)
+            :shown -> BufferRegistry.add_buffer(state, buffer)
+          end
+
+        id = "todo-conversation-#{unquote(placement)}"
+
+        conversation =
+          state
+          |> Conversations.open(Conversation.new(id, UIState.new(), root_path))
+          |> Conversations.open_in_split(id)
+
+        assert Conversations.focused_id(conversation) == id
+        assert buffer in conversation.workspace.buffers.list
+
+        refused = TodoSearchSource.on_select(stale, conversation)
+        assert Conversations.focused_id(refused) == id
+        assert refused.workspace.windows.active == conversation.workspace.windows.active
+        assert BufferProcess.cursor(buffer) == {0, 1}
+        assert NoticeWorkflow.message(refused) == "Location target changed"
+
+        opened = TodoSearchSource.on_select(valid, refused)
+
+        assert %Window{content: {:buffer, ^buffer}} =
+                 Windows.active_struct(opened.workspace.windows)
+
+        assert BufferProcess.cursor(buffer) == {1, 0}
+
+        assert {_, %Window{content: {:agent_chat, ^id}}} =
+                 Windows.find_conversation(opened.workspace.windows, id)
+      end
     end
   end
 
