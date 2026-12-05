@@ -157,7 +157,13 @@ defmodule MingaEditor.UI.Picker.AgentRetainedOutputSource do
     with {:ok, capture, bytes} <- read_all(read, total) do
       {encoding, view} = display(bytes, source.reference.media_type)
       label = copy_label("#{copy_prefix(capture)} #{total} retained bytes", encoding)
-      item = %Item{id: :copy, label: label, meta: %{source: source, view: view, copy: view}}
+
+      item = %Item{
+        id: {:copy, :copy_all},
+        label: label,
+        meta: %{source: source, view: view, copy: view}
+      }
+
       {:ok, [item], capture_label(capture)}
     end
   end
@@ -237,7 +243,9 @@ defmodule MingaEditor.UI.Picker.AgentRetainedOutputSource do
     [description | _] = view |> preview_text(256) |> :binary.split("\n")
 
     %Item{
-      id: :copy,
+      # The picker preserves activation ids for retained semantic items, so a
+      # Copy row must name its range rather than the position of the action.
+      id: {:copy, source.selection},
       label: copy_label(label, encoding),
       description: description,
       meta: %{source: source, view: view, copy: view}

@@ -2,8 +2,12 @@ defmodule MingaEditor.State.ConversationLifecycleTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias MingaAgent.{ArtifactStore, ArtifactStores, ArtifactSupervisor, TurnUsage}
+  alias MingaAgent.ArtifactStore.CaptureSpec
   alias MingaAgent.Session
+  alias MingaAgent.Session.Continuation
   alias MingaAgent.SessionManager
+  alias MingaAgent.SessionStore
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tool.Output.{Range, Reference}
   alias MingaAgent.ToolCall
@@ -15,11 +19,15 @@ defmodule MingaEditor.State.ConversationLifecycleTest do
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.Effect.{Outcome, Policy, Request}
+  alias MingaEditor.EffectScheduler
+  alias MingaEditor.Frontend.Emit.Context, as: EmitContext
   alias MingaEditor.Handlers.EventDispatcher
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.PickerUI
+  alias MingaEditor.RenderModel.UI.PickerBuilder
+  alias MingaEditor.Target
   alias MingaEditor.UI.Picker.{AgentRetainedOutputCopy, AgentRetainedOutputSource}
-  alias MingaEditor.UI.Picker.{Candidate, Item}
+  alias MingaEditor.UI.Picker.{Candidate, FetchEffect, Item}
   alias MingaEditor.Shell.Traditional
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.{Conversation, Conversations}
@@ -144,6 +152,146 @@ defmodule MingaEditor.State.ConversationLifecycleTest do
                  {:error, "Delayed result from a conversation no longer visible"}
                )
     end
+  end
+
+  @tag :tmp_dir
+  test "a delayed Copy row activation cannot copy a different retained range", %{tmp_dir: dir} do
+    suffix = System.unique_integer([:positive])
+
+    opts = [
+      name: Module.concat(__MODULE__, "Artifacts#{suffix}"),
+      root: Path.join(dir, "artifacts"),
+      quota: Module.concat(__MODULE__, "Quota#{suffix}"),
+      registry: Module.concat(__MODULE__, "Registry#{suffix}"),
+      store_supervisor: Module.concat(__MODULE__, "Stores#{suffix}")
+    ]
+
+    start_supervised!({ArtifactSupervisor, opts})
+    {:ok, runtime} = ArtifactSupervisor.runtime(opts)
+    record = "retained-picker-ranges"
+    {:ok, store} = ArtifactStores.ensure_record(record, runtime)
+    first_page = String.duplicate("a", 4096)
+    second_page = "Second range"
+    bytes = first_page <> second_page
+
+    {:ok, spec} =
+      CaptureSpec.new(
+        media_type: "text/plain",
+        mode: :bytes,
+        owner_pid: self(),
+        delivery_key: {:delivery, record, "read"}
+      )
+
+    {:ok, capture} = ArtifactStore.begin(store, spec)
+    {:ok, _progress} = ArtifactStore.append(store, capture, bytes)
+    {:ok, %{reference: reference}} = ArtifactStore.finish(store, capture, :complete)
+    {:ok, range} = Range.new(:full, :bytes, 0, byte_size(bytes), byte_size(bytes))
+    {:ok, output} = Output.new("preview", :complete, range, reference: reference)
+    call = ToolCall.new("read", "read_file", %{}) |> ToolCall.complete(output.view, output)
+
+    :ok =
+      SessionStore.save(
+        %{
+          id: record,
+          timestamp: DateTime.to_iso8601(DateTime.utc_now()),
+          model_name: "test-model",
+          messages: [{:tool_call, call}],
+          message_ids: [17],
+          continuation: Continuation.new(),
+          usage: TurnUsage.new()
+        },
+        dir,
+        artifact_runtime: runtime
+      )
+
+    session =
+      Minga.Test.SessionCase.start_test_session(
+        provider: Minga.Test.SessionMockProvider,
+        session_store_dir: dir,
+        artifact_runtime: runtime
+      )
+
+    assert :ok = Session.load_session(session, record)
+    %{connection: connection} = Session.editor_snapshot(session)
+    tasks = start_supervised!(Task.Supervisor)
+    scheduler = start_supervised!({EffectScheduler, task_supervisor: tasks})
+    :ok = EffectScheduler.attach(scheduler, self())
+    state = %{state_with_named_connection(connection) | effect_scheduler: scheduler}
+
+    first =
+      state
+      |> AgentRetainedOutputSource.open(record, connection.target, 17, reference)
+      |> apply_retained_fetch()
+
+    model = first |> EmitContext.from_editor_state() |> PickerBuilder.build()
+    [copy, next | _] = model.items
+    assert copy.label =~ "bytes 0–4096"
+    assert next.label == "Next retained range"
+
+    old_target = %Target{
+      surface: :picker,
+      intent: :activate_item,
+      generation: model.activation_generation,
+      item_id: <<copy.activation_id::32>>
+    }
+
+    assert {:ok, {:picker_item, _, %Item{meta: %{copy: ^first_page}}}} =
+             Target.resolve(first, old_target)
+
+    second =
+      first
+      |> GuiActionHandler.dispatch(
+        {:picker_item_activate, model.activation_generation, next.activation_id}
+      )
+      |> apply_retained_fetch()
+
+    assert {:error, :not_found} = Target.resolve(second, old_target)
+
+    model = second |> EmitContext.from_editor_state() |> PickerBuilder.build()
+    [copy, _previous, read_all] = model.items
+    assert copy.label =~ "bytes 4096–"
+    assert read_all.label =~ "Read all"
+
+    fresh_target = %{
+      old_target
+      | generation: model.activation_generation,
+        item_id: <<copy.activation_id::32>>
+    }
+
+    assert {:ok, {:picker_item, _, %Item{meta: %{copy: ^second_page}}}} =
+             Target.resolve(second, fresh_target)
+
+    all =
+      second
+      |> GuiActionHandler.dispatch(
+        {:picker_item_activate, model.activation_generation, read_all.activation_id}
+      )
+      |> apply_retained_fetch()
+
+    assert {:error, :not_found} = Target.resolve(all, fresh_target)
+
+    model = all |> EmitContext.from_editor_state() |> PickerBuilder.build()
+    [copy] = model.items
+    assert copy.label =~ "retained bytes"
+    all_target = %{fresh_target | item_id: <<copy.activation_id::32>>}
+
+    assert {:ok, {:picker_item, _, %Item{meta: %{copy: ^bytes}}}} =
+             Target.resolve(all, all_target)
+  end
+
+  defp apply_retained_fetch(state) do
+    scheduler = state.effect_scheduler
+
+    assert_receive {:effect_result, ^scheduler,
+                    %Outcome{
+                      request: %Request{resource: {:picker_fetch, AgentRetainedOutputSource}}
+                    } = outcome},
+                   5_000
+
+    assert :ok = EffectScheduler.claim(scheduler, outcome)
+    {next, finished} = FetchEffect.apply(state, outcome)
+    assert :ok = EffectScheduler.finalize(scheduler, finished)
+    next
   end
 
   test "retained output stays selectable after a read or clipboard failure" do
