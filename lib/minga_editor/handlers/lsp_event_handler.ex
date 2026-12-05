@@ -439,9 +439,6 @@ defmodule MingaEditor.Handlers.LspEventHandler do
   defp dispatch_lsp_response(:prepare_outgoing_hierarchy, state, result),
     do: LspActions.handle_prepare_outgoing_hierarchy_response(state, result)
 
-  defp dispatch_lsp_response(:code_lens, state, result),
-    do: LspActions.handle_code_lens_response(state, result)
-
   defp dispatch_lsp_response(:code_lens_resolve, state, result),
     do: LspActions.handle_code_lens_resolve_response(state, result)
 
