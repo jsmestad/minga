@@ -89,6 +89,7 @@ defmodule Minga.Buffer.Process do
           | {:buffer_type, BufState.buffer_type()}
           | {:storage, BufState.storage()}
           | {:allow_missing, boolean()}
+          | {:open_policy, :allow_duplicate | :exact_path | :backing_file}
           | {:persistence_file_system, module()}
           | {:persistence_file_system_options, keyword()}
           | {:filetype, atom()}
@@ -1998,8 +1999,31 @@ defmodule Minga.Buffer.Process do
     Process.flag(:min_heap_size, 4096)
 
     file_path = Keyword.get(opts, :file_path)
-    initial_content = Keyword.get(opts, :content, "")
     storage = Keyword.get(opts, :storage, :local)
+
+    case with_path_admission(storage, file_path, fn ->
+           init_admitted(opts, storage, file_path)
+         end) do
+      {:error, reason} -> {:stop, reason}
+      result -> result
+    end
+  end
+
+  @spec init_admitted(keyword(), BufState.storage(), String.t() | nil) ::
+          {:ok, state(), {:continue, :take_kept_swap}} | {:stop, term()}
+  defp init_admitted(opts, storage, file_path) do
+    policy = Keyword.get(opts, :open_policy, :allow_duplicate)
+
+    case existing_open_owner(storage, file_path, policy) do
+      {:ok, pid} -> {:stop, {:already_open, pid}}
+      :not_found -> init_content(opts, storage, file_path)
+    end
+  end
+
+  @spec init_content(keyword(), BufState.storage(), String.t() | nil) ::
+          {:ok, state(), {:continue, :take_kept_swap}} | {:stop, term()}
+  defp init_content(opts, storage, file_path) do
+    initial_content = Keyword.get(opts, :content, "")
     allow_missing? = Keyword.get(opts, :allow_missing, true)
 
     case Persistence.load_content(storage, file_path, initial_content, allow_missing?) do
@@ -2085,56 +2109,11 @@ defmodule Minga.Buffer.Process do
              {:continue, :retry_minga_waits | :close_unheld_minga_buffer}}
           | {:noreply, state()}
   def handle_call({:open, file_path}, _from, state) do
-    case Persistence.read_content(state, file_path) do
-      {:ok, text} when is_binary(text) ->
-        if Unicode.valid_utf8?(text) do
-          state = leave_file_swap(state)
-          first_line = text |> String.split("\n", parts: 2) |> List.first("")
-          filetype = Language.detect_filetype_from_content(file_path, first_line)
-
-          {mtime, size} = Persistence.file_metadata(state, file_path)
-
-          document = Document.new(text)
-
-          new_state =
-            %{
-              BufState.open_saved_content(state, file_path, {mtime, size}, text)
-              | document: document,
-                filetype: filetype,
-                options: reseed_options(state, filetype),
-                decorations: Decorations.new(),
-                local_marks: %{},
-                undo_history: UndoHistory.reset(state.undo_history, document)
-            }
-            |> publish_change_log(ChangeLog.clear(state.change_log))
-
-          new_state =
-            new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
-
-          unregister_path(state)
-
-          register_path(
-            new_state.storage,
-            new_state.buffer_type,
-            file_path,
-            new_state.swap.directory
-          )
-
-          broadcast_buffer_path_changed(state.file_path, new_state)
-          defer_filetype_changed(state, new_state)
-
-          # The buffer now holds another file, whose text no subscriber has seen: there is no old text to describe a
-          # change from. The cleared change log's sequence reaches every subscriber that keeps one as an unknown change.
-          defer_buffer_changed(new_state, nil, EditSource.unknown())
-
-          {:reply, :ok, new_state}
-        else
-          {:reply, {:error, :binary_file}, state}
-        end
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
-    end
+    admitted_reply(state, file_path, fn ->
+      with :ok <- open_destination_available(state, file_path) do
+        open_file_reply(state, file_path)
+      end
+    end)
   end
 
   def handle_call({:insert_text, _text, _source}, _from, %{read_only: true} = state) do
@@ -2673,7 +2652,12 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call({:save_as, file_path}, _from, state) do
-    save_as_reply(state, SaveIntent.overwrite(file_path, self(), state.file_path))
+    intent = SaveIntent.overwrite(file_path, self(), state.file_path)
+
+    case validate_save_intent(state, intent) do
+      :ok -> save_as_if_current_version(state, BufState.version(state), intent, [])
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
   end
 
   def handle_call({:save_as_if_version, expected_version, intent, opts}, _from, state) do
@@ -2694,15 +2678,7 @@ defmodule Minga.Buffer.Process do
     if old_path == new_path do
       {:reply, :ok, state}
     else
-      case reserve_retarget_path(state.storage, new_path) do
-        :ok ->
-          state = retarget_file_swap(state, new_path)
-          broadcast_buffer_path_changed(old_path, state)
-          {:reply, :ok, state}
-
-        {:error, :destination_open} = error ->
-          {:reply, error, state}
-      end
+      admitted_reply(state, new_path, fn -> retarget_path_reply(state, old_path, new_path) end)
     end
   end
 
@@ -3854,19 +3830,80 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec prepare_save_intent(state(), String.t(), boolean()) ::
-          {:ok, SaveIntent.t()} | {:error, term()}
-  defp prepare_save_intent(%{file_path: file_path} = state, target, overwrite)
-       when is_binary(file_path) do
-    if Persistence.same_file?(state, file_path, target) do
-      {:ok, SaveIntent.current_file(target, file_path, overwrite, self())}
-    else
-      prepare_other_save_intent(state, target, overwrite)
+  @spec open_file_reply(state(), String.t()) :: {:reply, term(), state()}
+  defp open_file_reply(state, file_path) do
+    case Persistence.read_content(state, file_path) do
+      {:ok, text} when is_binary(text) ->
+        if Unicode.valid_utf8?(text) do
+          state = leave_file_swap(state)
+          first_line = text |> String.split("\n", parts: 2) |> List.first("")
+          filetype = Language.detect_filetype_from_content(file_path, first_line)
+
+          {mtime, size} = Persistence.file_metadata(state, file_path)
+
+          document = Document.new(text)
+
+          new_state =
+            %{
+              BufState.open_saved_content(state, file_path, {mtime, size}, text)
+              | document: document,
+                filetype: filetype,
+                options: reseed_options(state, filetype),
+                decorations: Decorations.new(),
+                local_marks: %{},
+                undo_history: UndoHistory.reset(state.undo_history, document)
+            }
+            |> publish_change_log(ChangeLog.clear(state.change_log))
+
+          new_state =
+            new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
+
+          unregister_path(state)
+
+          register_path(
+            new_state.storage,
+            new_state.buffer_type,
+            file_path,
+            new_state.swap.directory
+          )
+
+          broadcast_buffer_path_changed(state.file_path, new_state)
+          defer_filetype_changed(state, new_state)
+
+          # The buffer now holds another file, whose text no subscriber has seen: there is no old text to describe a
+          # change from. The cleared change log's sequence reaches every subscriber that keeps one as an unknown change.
+          defer_buffer_changed(new_state, nil, EditSource.unknown())
+
+          {:reply, :ok, new_state}
+        else
+          {:reply, {:error, :binary_file}, state}
+        end
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
+  @spec retarget_path_reply(state(), String.t(), String.t()) ::
+          {:reply, :ok, state()} | {:error, :destination_open}
+  defp retarget_path_reply(state, old_path, new_path) do
+    with :ok <- reserve_retarget_path(state.storage, new_path) do
+      state = retarget_file_swap(state, new_path)
+      broadcast_buffer_path_changed(old_path, state)
+      {:reply, :ok, state}
+    end
+  end
+
+  @spec prepare_save_intent(state(), String.t(), boolean()) ::
+          {:ok, SaveIntent.t()} | {:error, term()}
   defp prepare_save_intent(state, target, overwrite) do
-    prepare_other_save_intent(state, target, overwrite)
+    if Persistence.same_file?(state, state.file_path, target) do
+      {:ok, SaveIntent.current_file(target, state.file_path, overwrite, self())}
+    else
+      with :ok <- destination_available(state.storage, target) do
+        prepare_other_save_intent(state, target, overwrite)
+      end
+    end
   end
 
   @spec prepare_other_save_intent(state(), String.t(), boolean()) ::
@@ -3976,12 +4013,29 @@ defmodule Minga.Buffer.Process do
           {:reply, term(), state()}
   defp save_as_if_current_version(state, expected_version, intent, opts) do
     if BufState.version(state) == expected_version do
-      case apply_save_transforms(state, opts) do
-        {:ok, state} -> save_as_reply(state, intent)
-        {:error, reason} -> {:reply, {:error, reason}, state}
-      end
+      save_as_admitted(state, intent, opts)
     else
       {:reply, {:error, :stale}, state}
+    end
+  end
+
+  @spec save_as_admitted(state(), SaveIntent.t(), keyword()) :: {:reply, term(), state()}
+  defp save_as_admitted(state, %SaveIntent{expectation: :current_file} = intent, opts),
+    do: transform_and_save_as(state, intent, opts)
+
+  defp save_as_admitted(state, intent, opts) do
+    admitted_reply(state, intent.target, fn ->
+      with :ok <- destination_available(state.storage, intent.target) do
+        transform_and_save_as(state, intent, opts)
+      end
+    end)
+  end
+
+  @spec transform_and_save_as(state(), SaveIntent.t(), keyword()) :: {:reply, term(), state()}
+  defp transform_and_save_as(state, intent, opts) do
+    case apply_save_transforms(state, opts) do
+      {:ok, state} -> save_as_reply(state, intent)
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -5973,17 +6027,96 @@ defmodule Minga.Buffer.Process do
 
   defp register_file_path(_storage, _kind, _path), do: :ok
 
-  @spec reserve_retarget_path(BufState.storage(), String.t()) :: :ok | {:error, :destination_open}
-  defp reserve_retarget_path(:local, path) do
-    case pid_for_file(path) do
+  # Every local file acquisition or identity change holds the same canonical
+  # destination reservation until it either publishes its owner or fails.
+  # A busy destination is rejected rather than exposing a not-yet-owned path.
+  @spec with_path_admission(BufState.storage(), String.t() | nil, (-> result)) ::
+          result | {:error, :destination_open}
+        when result: term()
+  defp with_path_admission(:local, path, action) when is_binary(path) do
+    key = file_key(path)
+
+    case Registry.register(Minga.Buffer.PathAdmission, key, nil) do
+      {:ok, _owner} ->
+        try do
+          action.()
+        after
+          Registry.unregister(Minga.Buffer.PathAdmission, key)
+        end
+
+      {:error, {:already_registered, _pid}} ->
+        {:error, :destination_open}
+    end
+  end
+
+  defp with_path_admission(_storage, _path, action), do: action.()
+
+  @spec admitted_reply(state(), String.t(), (-> result | {:error, term()})) ::
+          result | {:reply, {:error, term()}, state()}
+        when result: term()
+  defp admitted_reply(state, path, action) do
+    case with_path_admission(state.storage, path, action) do
+      {:error, reason} -> {:reply, {:error, reason}, state}
+      reply -> reply
+    end
+  end
+
+  @spec existing_open_owner(
+          BufState.storage(),
+          String.t() | nil,
+          :allow_duplicate | :exact_path | :backing_file
+        ) :: {:ok, pid()} | :not_found
+  defp existing_open_owner(:local, path, :exact_path) when is_binary(path),
+    do: pid_for_path(path)
+
+  defp existing_open_owner(:local, path, :backing_file) when is_binary(path) do
+    case pid_for_path(path) do
+      :not_found -> pid_for_file(path)
+      existing -> existing
+    end
+  end
+
+  defp existing_open_owner(_storage, _path, _policy), do: :not_found
+
+  @spec open_destination_available(state(), String.t()) :: :ok | {:error, :destination_open}
+  defp open_destination_available(%{file_path: path}, path), do: :ok
+
+  defp open_destination_available(state, path),
+    do: destination_available(state.storage, path)
+
+  # Overwrite consent applies to the file on disk, not to another live buffer's identity.
+  @spec destination_available(BufState.storage(), String.t()) ::
+          :ok | {:error, :destination_open}
+  defp destination_available(:local, path) do
+    case pid_for_path(path) do
       {:ok, pid} when pid != self() ->
         {:error, :destination_open}
 
-      _unoccupied ->
-        case Registry.register(Minga.Buffer.Registry, path, nil) do
-          {:ok, _owner} -> :ok
-          {:error, {:already_registered, _pid}} -> {:error, :destination_open}
-        end
+      _ ->
+        canonical_destination_available(path)
+    end
+  end
+
+  defp destination_available(_storage, _path), do: :ok
+
+  @spec canonical_destination_available(String.t()) :: :ok | {:error, :destination_open}
+  defp canonical_destination_available(path) do
+    if Enum.any?(registered_file_pids(file_key(path), :_), fn pid ->
+         pid != self() and Process.alive?(pid)
+       end) do
+      {:error, :destination_open}
+    else
+      :ok
+    end
+  end
+
+  @spec reserve_retarget_path(BufState.storage(), String.t()) :: :ok | {:error, :destination_open}
+  defp reserve_retarget_path(:local, path) do
+    with :ok <- destination_available(:local, path) do
+      case Registry.register(Minga.Buffer.Registry, path, nil) do
+        {:ok, _owner} -> :ok
+        {:error, {:already_registered, _pid}} -> {:error, :destination_open}
+      end
     end
   end
 
@@ -5996,7 +6129,7 @@ defmodule Minga.Buffer.Process do
     case Minga.Project.Root.canonical_path(abs_path) do
       {:ok, ^abs_path} -> {abs_path, nil}
       {:ok, real_path} -> {real_path, abs_path}
-      {:error, _reason} -> {missing_tail_file_key(abs_path), abs_path}
+      {:error, _reason} -> {file_key(abs_path), abs_path}
     end
   end
 
@@ -6024,7 +6157,7 @@ defmodule Minga.Buffer.Process do
   defp file_key(path) do
     expanded = Path.expand(path)
 
-    case Minga.Project.Root.canonical_path(expanded) do
+    case Minga.Project.Root.canonical_path(expanded, allow_missing: true) do
       {:ok, real_path} -> real_path
       {:error, _reason} -> missing_tail_file_key(expanded)
     end

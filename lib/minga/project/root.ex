@@ -122,11 +122,13 @@ defmodule Minga.Project.Root do
     end
   end
 
-  @doc "Returns the canonical target of an existing filesystem path."
+  @doc "Returns the canonical target of a filesystem path, optionally allowing a missing tail."
   @spec canonical_path(String.t()) :: {:ok, String.t()} | {:error, canonical_error()}
-  def canonical_path(path) when is_binary(path) do
+  @spec canonical_path(String.t(), allow_missing: boolean()) ::
+          {:ok, String.t()} | {:error, canonical_error()}
+  def canonical_path(path, opts \\ []) when is_binary(path) do
     {anchor, parts} = path |> Path.expand() |> split_anchor()
-    resolve_components(parts, anchor, 0)
+    resolve_components(parts, anchor, 0, Keyword.get(opts, :allow_missing, false))
   end
 
   @doc "Returns true when a path names a root whose recursive traversal needs explicit confirmation."
@@ -221,53 +223,66 @@ defmodule Minga.Project.Root do
   defp unchanged_root(path, path), do: :ok
   defp unchanged_root(_authorized_path, _current_path), do: {:error, :root_changed}
 
-  @spec resolve_components([String.t()], String.t(), non_neg_integer()) ::
+  @spec resolve_components([String.t()], String.t(), non_neg_integer(), boolean()) ::
           {:ok, String.t()} | {:error, canonical_error()}
-  defp resolve_components(_parts, _current, depth) when depth >= @max_symlink_depth,
-    do: {:error, :too_many_symlinks}
+  defp resolve_components(_parts, _current, depth, _allow_missing?)
+       when depth >= @max_symlink_depth,
+       do: {:error, :too_many_symlinks}
 
-  defp resolve_components([], current, _depth), do: {:ok, current}
+  defp resolve_components([], current, _depth, _allow_missing?), do: {:ok, current}
 
-  defp resolve_components(["." | rest], current, depth),
-    do: resolve_components(rest, current, depth)
+  defp resolve_components(["." | rest], current, depth, allow_missing?),
+    do: resolve_components(rest, current, depth, allow_missing?)
 
-  defp resolve_components([".." | rest], current, depth),
-    do: resolve_components(rest, Path.dirname(current), depth)
+  defp resolve_components([".." | rest], current, depth, allow_missing?),
+    do: resolve_components(rest, Path.dirname(current), depth, allow_missing?)
 
-  defp resolve_components([part | rest], current, depth) do
+  defp resolve_components([part | rest], current, depth, allow_missing?) do
     candidate = Path.join(current, part)
 
     case File.lstat(candidate) do
-      {:ok, %File.Stat{type: :symlink}} -> resolve_symlink(candidate, rest, depth)
-      {:ok, %File.Stat{type: :directory}} -> resolve_components(rest, candidate, depth)
-      {:ok, _stat} when rest == [] -> {:ok, candidate}
-      {:ok, _stat} -> {:error, :enotdir}
-      {:error, reason} -> {:error, reason}
-    end
-  end
+      {:ok, %File.Stat{type: :symlink}} ->
+        resolve_symlink(candidate, rest, depth, allow_missing?)
 
-  @spec resolve_symlink(String.t(), [String.t()], non_neg_integer()) ::
-          {:ok, String.t()} | {:error, canonical_error()}
-  defp resolve_symlink(candidate, rest, depth) do
-    case File.read_link(candidate) do
-      {:ok, target} ->
-        resolve_link_target(target, Path.dirname(candidate), rest, depth + 1)
+      {:ok, %File.Stat{type: :directory}} ->
+        resolve_components(rest, candidate, depth, allow_missing?)
+
+      {:ok, _stat} when rest == [] ->
+        {:ok, candidate}
+
+      {:ok, _stat} ->
+        {:error, :enotdir}
+
+      {:error, :enoent} when allow_missing? ->
+        {:ok, Path.expand(Path.join([candidate | rest]))}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
 
-  @spec resolve_link_target(String.t(), String.t(), [String.t()], non_neg_integer()) ::
+  @spec resolve_symlink(String.t(), [String.t()], non_neg_integer(), boolean()) ::
           {:ok, String.t()} | {:error, canonical_error()}
-  defp resolve_link_target(target, parent, rest, depth) do
+  defp resolve_symlink(candidate, rest, depth, allow_missing?) do
+    case File.read_link(candidate) do
+      {:ok, target} ->
+        resolve_link_target(target, Path.dirname(candidate), rest, depth + 1, allow_missing?)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @spec resolve_link_target(String.t(), String.t(), [String.t()], non_neg_integer(), boolean()) ::
+          {:ok, String.t()} | {:error, canonical_error()}
+  defp resolve_link_target(target, parent, rest, depth, allow_missing?) do
     case Path.type(target) do
       :relative ->
-        resolve_components(Path.split(target) ++ rest, parent, depth)
+        resolve_components(Path.split(target) ++ rest, parent, depth, allow_missing?)
 
       _absolute_or_volume_relative ->
         {anchor, parts} = target |> Path.absname(parent) |> split_anchor()
-        resolve_components(parts ++ rest, anchor, depth)
+        resolve_components(parts ++ rest, anchor, depth, allow_missing?)
     end
   end
 

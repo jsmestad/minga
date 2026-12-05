@@ -2435,10 +2435,17 @@ defmodule MingaEditor.Commands.BufferManagement do
       {:error, :file_exists} ->
         NoticeWorkflow.publish(state, "File exists: #{Path.basename(path)} (use :w! to override)")
 
+      {:error, :destination_open} ->
+        NoticeWorkflow.publish(state, save_destination_open_message(path))
+
       {:error, reason} ->
         NoticeWorkflow.publish(state, "Save failed: #{inspect(reason)}")
     end
   end
+
+  @spec save_destination_open_message(String.t()) :: String.t()
+  defp save_destination_open_message(path),
+    do: "Save As failed: #{Path.basename(path)} is already open in another buffer"
 
   @spec write_buffer_as(state(), pid(), Buffer.save_intent()) :: state()
   defp write_buffer_as(state, buf, intent) do
@@ -2758,6 +2765,9 @@ defmodule MingaEditor.Commands.BufferManagement do
            state,
            "File exists: #{Path.basename(intent.target)} (use :w! to override)"
          )}
+
+      {:error, :destination_open} ->
+        {:error, NoticeWorkflow.publish(state, save_destination_open_message(intent.target))}
 
       {:error, reason} ->
         {:error, NoticeWorkflow.publish(state, "Save failed: #{inspect(reason)}")}

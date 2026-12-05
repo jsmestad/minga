@@ -219,6 +219,34 @@ defmodule MingaEditor.Commands.FormattingAsyncTest do
     assert new_state.workspace.buffers.active == replacement
   end
 
+  test "a save-as continuation refuses a newly opened destination" do
+    target = tmp_path("external-format-open-destination.txt")
+    state = base_state("origin\n")
+    origin = state.workspace.buffers.active
+    assert :ok = Buffer.insert_text(origin, "local ")
+    version = Buffer.version(origin)
+    assert {:ok, intent} = Buffer.prepare_save_as(origin, target, false)
+    continuation = {:save_after_format, origin, version, {:save_as, intent}}
+
+    destination =
+      start_supervised!({BufferProcess, file_path: target}, id: {:buffer, make_ref()})
+
+    assert {:ok, 0} = Buffer.set_option(destination, :auto_save_delay_ms, 0)
+    assert :ok = Buffer.insert_text(destination, "unsaved")
+
+    new_state = BufferManagement.continue_after_format(state, continuation, :unchanged)
+
+    refute File.exists?(target)
+    assert Buffer.file_path(origin) == nil
+    assert Buffer.content(origin) == "local origin\n"
+    assert Buffer.dirty?(origin)
+    assert Buffer.content(destination) == "unsaved"
+    assert Buffer.dirty?(destination)
+
+    assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(new_state) ==
+             "Save As failed: #{Path.basename(target)} is already open in another buffer"
+  end
+
   test "dead buffer failed terminal does not exit the editor continuation" do
     path = tmp_path("external-format-dead-buffer.txt")
     File.write!(path, "old\n")

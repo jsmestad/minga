@@ -288,6 +288,33 @@ defmodule Minga.Buffer.MtimeTest do
   end
 
   @tag :tmp_dir
+  test "an intent cannot claim a destination opened after preparation", %{tmp_dir: tmp_dir} do
+    target = Path.join(tmp_dir, "opened-before-commit.txt")
+    alias_path = Path.join(tmp_dir, "alias.txt")
+    File.write!(target, "destination")
+    File.ln_s!(target, alias_path)
+    origin = start_buffer(content: "source")
+    BufferProcess.insert_text(origin, "local ")
+    version = BufferProcess.version(origin)
+    assert {:ok, intent} = BufferProcess.prepare_save_as(origin, target, true)
+
+    destination = start_buffer(file_path: alias_path)
+    BufferProcess.insert_text(destination, "unsaved ")
+
+    assert {:error, :destination_open} =
+             BufferProcess.save_as_if_version(origin, version, intent, [])
+
+    assert {:error, :destination_open} = BufferProcess.prepare_save_as(origin, target, true)
+    assert {:error, :destination_open} = BufferProcess.save_as(origin, target)
+    assert File.read!(target) == "destination"
+    assert BufferProcess.file_path(origin) == nil
+    assert BufferProcess.content(origin) == "local source"
+    assert BufferProcess.dirty?(origin)
+    assert BufferProcess.content(destination) == "unsaved destination"
+    assert BufferProcess.dirty?(destination)
+  end
+
+  @tag :tmp_dir
   test "forced save intent does not grant overwrite consent to a later save", %{tmp_dir: tmp_dir} do
     target = Path.join(tmp_dir, "forced-target.txt")
     File.write!(target, "first external")

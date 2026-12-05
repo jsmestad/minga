@@ -4,6 +4,7 @@ defmodule Minga.Buffer.AtomicSaveTest do
   import Bitwise, only: [band: 2]
   import ExUnit.CaptureLog
 
+  alias Minga.Buffer
   alias Minga.Buffer.ControllableFileSystem
   alias Minga.Buffer.Process, as: BufferProcess
 
@@ -183,6 +184,105 @@ defmodule Minga.Buffer.AtomicSaveTest do
     assert BufferProcess.dirty?(buffer)
     refute File.exists?(temporary)
     assert directory_entries(tmp_dir) == [Path.basename(path)]
+  end
+
+  test "a forced save-as reserves its destination through commit against saves and opens",
+       %{tmp_dir: tmp_dir} do
+    target = Path.join(tmp_dir, "destination.txt")
+    link = Path.join(tmp_dir, "link.txt")
+    source = Path.join(tmp_dir, "other.txt")
+    File.ln_s!(Path.basename(target), link)
+    File.write!(source, "other")
+
+    first =
+      start_buffer(
+        content: "first",
+        persistence_file_system: ControllableFileSystem,
+        persistence_file_system_options: [controller: self()]
+      )
+
+    second = start_buffer(file_path: source, swap_dir: nil)
+    assert {:ok, 0} = BufferProcess.set_option(second, :auto_save_delay_ms, 0)
+    assert :ok = BufferProcess.insert_text(second, "edited ")
+    version = BufferProcess.version(second)
+    assert {:ok, first_intent} = BufferProcess.prepare_save_as(first, link, true)
+    assert {:ok, second_intent} = BufferProcess.prepare_save_as(second, target, true)
+
+    saving =
+      Task.async(fn ->
+        BufferProcess.save_as_if_version(first, BufferProcess.version(first), first_intent)
+      end)
+
+    assert_receive {:local_save_before_commit, ^first, temporary, ^target},
+                   @acknowledgement_timeout
+
+    assert {:error, :destination_open} =
+             BufferProcess.save_as_if_version(second, version, second_intent)
+
+    assert {:error, :destination_open} = BufferProcess.open(second, target)
+    assert {:error, :destination_open} = BufferProcess.retarget_path(second, target)
+
+    for path <- [target, link] do
+      assert {:error, :destination_open} =
+               Buffer.ensure_for_path(path, Minga.Events.default_registry(),
+                 allow_missing: true,
+                 swap_dir: nil
+               )
+    end
+
+    refute File.exists?(target)
+    send(first, :continue_local_save_commit)
+    assert :ok = Task.await(saving)
+    assert File.read!(target) == "first"
+    refute File.exists?(temporary)
+    assert BufferProcess.file_path(first) == link
+    assert BufferProcess.file_path(second) == source
+    assert BufferProcess.content(second) == "edited other"
+    assert BufferProcess.dirty?(second)
+    assert {:ok, ^first} = Buffer.ensure_for_path(target)
+    assert {:ok, ^first} = Buffer.ensure_for_path(link)
+    assert [^first] = Buffer.local_file_pids(Buffer.file_identity(target))
+  end
+
+  test "failed save-as releases the destination so another buffer can retry", %{tmp_dir: tmp_dir} do
+    target = Path.join(tmp_dir, "destination.txt")
+    File.write!(target, "original")
+
+    first =
+      start_buffer(
+        content: "first",
+        persistence_file_system: ControllableFileSystem,
+        persistence_file_system_options: [controller: self(), fail_at: :rename]
+      )
+
+    second = start_buffer(content: "second")
+    first_version = BufferProcess.version(first)
+    second_version = BufferProcess.version(second)
+    assert {:ok, first_intent} = BufferProcess.prepare_save_as(first, target, true)
+    assert {:ok, second_intent} = BufferProcess.prepare_save_as(second, target, true)
+
+    saving =
+      Task.async(fn ->
+        BufferProcess.save_as_if_version(first, first_version, first_intent)
+      end)
+
+    assert_receive {:local_save_before_commit, ^first, temporary, ^target},
+                   @acknowledgement_timeout
+
+    assert {:error, :destination_open} =
+             BufferProcess.save_as_if_version(second, second_version, second_intent)
+
+    send(first, :continue_local_save_commit)
+    assert {:error, {:injected, :rename}} = Task.await(saving)
+    assert File.read!(target) == "original"
+    assert BufferProcess.file_path(first) == nil
+    assert BufferProcess.content(first) == "first"
+    refute File.exists?(temporary)
+
+    assert :ok = BufferProcess.save_as_if_version(second, second_version, second_intent)
+    assert File.read!(target) == "second"
+    assert BufferProcess.file_path(second) == target
+    assert {:ok, ^second} = Buffer.ensure_for_path(target)
   end
 
   test "post-link cleanup failure reports the exclusive save as committed", %{tmp_dir: tmp_dir} do

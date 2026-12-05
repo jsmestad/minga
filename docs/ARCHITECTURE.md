@@ -106,6 +106,8 @@ This eliminates an entire class of bugs: data races, torn reads, iterator invali
 
 In a traditional editor, two things modifying the same buffer is a concurrency hazard. In Minga, it's just two messages in a queue.
 
+Independent buffers can still compete for a filename. Both runtimes start a unique `Minga.Buffer.PathAdmission` registry that serializes admission of local file identities, including symlink spellings of a missing destination. The buffer holds its reservation until it finishes opening or adopting a path, or until the operation fails. Save As cannot replace another local buffer's live file identity. The reservation does not lock the filesystem against changes from outside the editor.
+
 ### True preemptive concurrency
 
 This is the strongest technical differentiator. The BEAM runs a preemptive scheduler with reduction counting that guarantees every process gets fair CPU time. Your keystroke handling is a process. LSP communication is a process. An AI agent is a process. The scheduler ensures none of them can starve the others. But the Editor is a single mailbox: a synchronous call or long-running callback inside it delays every later key and frame until it returns. The Watchdog's stall sampler (`MingaEditor.Watchdog`) reports these waits at runtime.

@@ -57,6 +57,40 @@ defmodule MingaEditor.Commands.BufferManagementFileDialogTest do
     assert Buffer.file_path(:sys.get_state(ctx.editor).workspace.buffers.active) == other_path
   end
 
+  test "Save As rejects another open destination even after the panel confirms replacement",
+       %{tmp_dir: root} do
+    source = Path.join(root, "source.txt")
+    target = Path.join(root, "destination.txt")
+    File.write!(source, "original")
+    File.write!(target, "destination")
+    ctx = start_editor("original", file_path: source)
+    assert {:ok, 0} = Buffer.set_option(ctx.buffer, :auto_save_delay_ms, 0)
+    assert :ok = Buffer.insert_text(ctx.buffer, "changed ")
+    lifecycle = lifecycle_port(self())
+    install_native_frontend(ctx.editor, lifecycle)
+
+    :sys.replace_state(ctx.editor, &BufferManagement.execute(&1, :save_as_dialog))
+    assert_receive {:file_dialog_command, _command}
+
+    deliver_gui_action(ctx.editor, {:open_file, target})
+    destination = active_buffer(ctx)
+    assert {:ok, 0} = Buffer.set_option(destination, :auto_save_delay_ms, 0)
+    assert :ok = Buffer.insert_text(destination, "unsaved ")
+    send_file_dialog_result(ctx.editor, 1, {:save_as, target})
+
+    assert File.read!(source) == "original"
+    assert File.read!(target) == "destination"
+    assert Buffer.file_path(ctx.buffer) == source
+    assert Buffer.content(ctx.buffer) == "changed original"
+    assert Buffer.dirty?(ctx.buffer)
+    assert active_buffer(ctx) == destination
+    assert Buffer.content(destination) == "unsaved destination"
+    assert Buffer.dirty?(destination)
+
+    assert notice_message(ctx) ==
+             "Save As failed: destination.txt is already open in another buffer"
+  end
+
   test "cancel preserves an unnamed buffer's dirty contents", %{tmp_dir: root} do
     ctx = start_editor("draft")
     assert :ok = Buffer.insert_text(ctx.buffer, "changed ")
