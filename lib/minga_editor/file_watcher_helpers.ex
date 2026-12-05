@@ -9,8 +9,6 @@ defmodule MingaEditor.FileWatcherHelpers do
   """
 
   alias Minga.Buffer
-  alias Minga.Buffer.Persistence
-  alias Minga.Buffer.State, as: BufState
   alias Minga.FileWatcher
   alias MingaEditor.BufferFileIdentity
   alias MingaEditor.EffectScheduler
@@ -38,21 +36,37 @@ defmodule MingaEditor.FileWatcherHelpers do
         state
 
       buf ->
-        case safe_buffer_state(buf) do
-          {:ok, buf_state} ->
-            case BufState.mtime(buf_state) do
-              nil ->
-                state
+        case Buffer.reconcile_disk_change(buf, path, source) do
+          :reloaded ->
+            MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              state,
+              "#{Path.basename(path)} reloaded (changed on disk)"
+            )
 
-              _mtime ->
-                {disk_mtime, disk_size} = file_stat(path)
-                handle_change(state, buf, path, buf_state, disk_mtime, disk_size, source)
-            end
+          :conflict ->
+            state
+            |> MingaEditor.Shell.Traditional.ModalWorkflow.open(
+              {:conflict, ConflictPayload.new(buf, path)}
+            )
+            |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+              "#{Path.basename(path)} changed on disk. [r]eload / [k]eep"
+            )
 
-          :unavailable ->
+          :ignored ->
+            state
+
+          :unchanged ->
+            state
+
+          {:error, reason} ->
+            Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
             state
         end
     end
+  catch
+    :exit, reason ->
+      Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
+      state
   end
 
   @doc "Restores the watcher subscriber and complete intent from the current editor snapshot."
@@ -158,143 +172,6 @@ defmodule MingaEditor.FileWatcherHelpers do
       state
   end
 
-  @spec handle_change(
-          state(),
-          pid(),
-          String.t(),
-          BufState.t(),
-          integer() | nil,
-          non_neg_integer() | nil,
-          change_source()
-        ) :: state()
-  defp handle_change(state, _buf, _path, _buf_state, nil, _size, _source), do: state
-
-  defp handle_change(state, buf, path, buf_state, disk_mtime, disk_size, source) do
-    observation = observe_change(buf_state, path, disk_mtime, disk_size, source)
-    dirty? = BufState.dirty?(buf_state)
-
-    case observation do
-      :unchanged ->
-        acknowledge_metadata(
-          buf,
-          path,
-          buf_state,
-          disk_mtime,
-          disk_size,
-          BufState.file_hash(buf_state)
-        )
-
-        state
-
-      {:changed, content} ->
-        handle_known_change(
-          state,
-          buf,
-          path,
-          content,
-          dirty?,
-          {disk_mtime, disk_size},
-          BufState.file_hash(buf_state)
-        )
-
-      {:error, reason} ->
-        Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
-        state
-    end
-  end
-
-  defp observe_change(buf_state, path, disk_mtime, disk_size, :bulk) do
-    case metadata_observation(buf_state, disk_mtime, disk_size) do
-      :unchanged -> :unchanged
-      {:changed, nil} -> content_observation(buf_state, path)
-    end
-  end
-
-  defp observe_change(buf_state, path, _disk_mtime, _disk_size, :native) do
-    content_observation(buf_state, path)
-  end
-
-  defp content_observation(buf_state, path) do
-    case BufState.file_hash(buf_state) do
-      nil ->
-        {:changed, nil}
-
-      hash ->
-        case Persistence.read_content(buf_state, path) do
-          {:ok, content} ->
-            if Persistence.content_fingerprint(content) == hash do
-              :unchanged
-            else
-              {:changed, content}
-            end
-
-          {:error, reason} ->
-            {:error, reason}
-        end
-    end
-  end
-
-  defp metadata_observation(buf_state, disk_mtime, disk_size) do
-    if {BufState.mtime(buf_state), BufState.file_size(buf_state)} ==
-         {disk_mtime, disk_size} do
-      :unchanged
-    else
-      {:changed, nil}
-    end
-  end
-
-  defp acknowledge_metadata(buf, path, buf_state, disk_mtime, disk_size, expected_hash) do
-    if {BufState.mtime(buf_state), BufState.file_size(buf_state)} !=
-         {disk_mtime, disk_size} do
-      Buffer.acknowledge_disk_metadata(
-        buf,
-        path,
-        {disk_mtime, disk_size},
-        expected_hash
-      )
-    end
-  end
-
-  defp handle_known_change(state, buf, path, _content, true, _metadata, _expected_hash) do
-    name = Path.basename(path)
-
-    state
-    |> MingaEditor.Shell.Traditional.ModalWorkflow.open(
-      {:conflict, ConflictPayload.new(buf, path)}
-    )
-    |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      "#{name} changed on disk. [r]eload / [k]eep"
-    )
-  end
-
-  defp handle_known_change(state, buf, path, content, false, metadata, expected_hash) do
-    result =
-      if is_binary(content) do
-        Buffer.reload_with_content(buf, path, content, metadata, expected_hash)
-      else
-        Buffer.reload(buf)
-      end
-
-    case result do
-      :ok ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-          state,
-          "#{Path.basename(path)} reloaded (changed on disk)"
-        )
-
-      {:error, reason} ->
-        Minga.Log.warning(:editor, "External reload skipped for #{path}: #{inspect(reason)}")
-        state
-    end
-  end
-
-  @spec safe_buffer_state(pid()) :: {:ok, BufState.t()} | :unavailable
-  defp safe_buffer_state(buf) do
-    {:ok, :sys.get_state(buf)}
-  catch
-    :exit, _ -> :unavailable
-  end
-
   @spec find_buffer_for_path(state(), String.t()) :: pid() | nil
   defp find_buffer_for_path(%{workspace: %{buffers: %{list: buffers}}}, path) do
     expanded = Path.expand(path)
@@ -306,13 +183,5 @@ defmodule MingaEditor.FileWatcherHelpers do
         :exit, _ -> false
       end
     end)
-  end
-
-  @spec file_stat(String.t()) :: {integer() | nil, non_neg_integer() | nil}
-  defp file_stat(path) do
-    case File.stat(path, time: :posix) do
-      {:ok, %{mtime: mtime, size: size}} -> {mtime, size}
-      {:error, _} -> {nil, nil}
-    end
   end
 end

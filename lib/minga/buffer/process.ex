@@ -674,21 +674,11 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :reload, @file_io_call_timeout)
   end
 
-  @doc "Reloads observed disk content when the path, baseline, and metadata remain unchanged."
-  @spec reload_with_content(
-          GenServer.server(),
-          String.t(),
-          String.t(),
-          {integer(), non_neg_integer()},
-          String.t() | nil
-        ) :: :ok | {:error, term()}
-  def reload_with_content(server, path, content, metadata, expected_hash)
-      when is_binary(path) and is_binary(content) and is_tuple(metadata) do
-    GenServer.call(
-      server,
-      {:reload_with_content, path, content, metadata, expected_hash},
-      @file_io_call_timeout
-    )
+  @doc "Reconciles one external disk hint against current buffer state."
+  @spec reconcile_disk_change(GenServer.server(), String.t(), :native | :bulk) ::
+          :ignored | :unchanged | :reloaded | :conflict | {:error, term()}
+  def reconcile_disk_change(server, path, source) when source in [:native, :bulk] do
+    GenServer.call(server, {:external_change, path, source}, @file_io_call_timeout)
   end
 
   @doc "Saves the buffer content to a specific file path."
@@ -827,22 +817,6 @@ defmodule Minga.Buffer.Process do
   @spec acknowledge_disk_change(GenServer.server()) :: :ok
   def acknowledge_disk_change(server) do
     GenServer.call(server, :acknowledge_disk_change, @file_io_call_timeout)
-  end
-
-  @doc "Acknowledges observed disk metadata when path and baseline remain unchanged."
-  @spec acknowledge_disk_metadata(
-          GenServer.server(),
-          String.t(),
-          {integer(), non_neg_integer()},
-          String.t() | nil
-        ) :: :ok | {:error, :stale}
-  def acknowledge_disk_metadata(server, path, metadata, expected_hash)
-      when is_binary(path) and is_tuple(metadata) do
-    GenServer.call(
-      server,
-      {:acknowledge_disk_metadata, path, metadata, expected_hash},
-      @file_io_call_timeout
-    )
   end
 
   @doc "Returns the full text content of the buffer."
@@ -2584,29 +2558,24 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  def handle_call(
-        {:reload_with_content, _path, _content, _metadata, _expected_hash},
-        _from,
-        %{file_path: nil} = state
-      ) do
-    {:reply, {:error, :no_file_path}, state}
-  end
-
-  def handle_call(
-        {:reload_with_content, path, content, metadata, expected_hash},
-        _from,
-        state
-      ) do
-    current_path = state.file_path
-
-    if not BufState.dirty?(state) and
-         is_binary(current_path) and
-         Path.expand(current_path) == Path.expand(path) and
-         BufState.file_hash(state) == expected_hash and
-         Persistence.file_metadata(state, current_path) == metadata do
-      {:reply, :ok, reload_text(state, content, metadata), {:continue, :retry_minga_waits}}
+  def handle_call({:external_change, path, source}, _from, state) do
+    if not is_binary(state.file_path) or Path.expand(state.file_path) != Path.expand(path) or
+         BufState.mtime(state) == nil do
+      {:reply, :ignored, state}
     else
-      {:reply, {:error, :stale}, state}
+      baseline_metadata = {BufState.mtime(state), BufState.file_size(state)}
+      disk_metadata = Persistence.file_metadata(state, state.file_path)
+
+      cond do
+        disk_metadata == {nil, nil} ->
+          {:reply, :ignored, state}
+
+        source == :bulk and disk_metadata == baseline_metadata ->
+          {:reply, :unchanged, state}
+
+        true ->
+          external_change_reply(state, disk_metadata)
+      end
     end
   end
 
@@ -2806,21 +2775,6 @@ defmodule Minga.Buffer.Process do
 
       {:error, _reason} ->
         {:reply, :ok, state}
-    end
-  end
-
-  def handle_call(
-        {:acknowledge_disk_metadata, path, metadata, expected_hash},
-        _from,
-        state
-      ) do
-    if is_binary(state.file_path) and
-         Path.expand(state.file_path) == Path.expand(path) and
-         BufState.file_hash(state) == expected_hash and
-         Persistence.file_metadata(state, state.file_path) == metadata do
-      {:reply, :ok, BufState.acknowledge_disk_metadata(state, metadata)}
-    else
-      {:reply, {:error, :stale}, state}
     end
   end
 
@@ -3943,6 +3897,34 @@ defmodule Minga.Buffer.Process do
 
   # Takes the file's text as the new saved text.
   # The difference is a history edit, never a reset (ADR-0012, decision 10).
+  defp external_change_reply(state, disk_metadata) do
+    case Persistence.read_content(state, state.file_path) do
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+
+      {:ok, content} ->
+        if Persistence.file_metadata(state, state.file_path) != disk_metadata do
+          {:reply, {:error, :stale}, state}
+        else
+          unchanged? =
+            is_binary(BufState.file_hash(state)) and
+              Persistence.content_fingerprint(content) == BufState.file_hash(state)
+
+          cond do
+            unchanged? ->
+              {:reply, :unchanged, BufState.acknowledge_disk_metadata(state, disk_metadata)}
+
+            BufState.dirty?(state) ->
+              {:reply, :conflict, state}
+
+            true ->
+              {:reply, :reloaded, reload_text(state, content, disk_metadata),
+               {:continue, :retry_minga_waits}}
+          end
+        end
+    end
+  end
+
   @spec reload_text(state(), binary()) :: state()
   defp reload_text(state, text), do: reload_text(state, text, nil)
 

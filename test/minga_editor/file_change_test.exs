@@ -244,26 +244,25 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
-  test "observed reload is fenced against intervening local edits", %{tmp_dir: tmp_dir} do
+  test "delayed hint after newer reload reconciles current disk state", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "stale-reload.txt")
     File.write!(path, "original")
+    %{mtime: mtime} = File.stat!(path, time: :posix)
     ctx = start_editor("original", file_path: path)
-    state = :sys.get_state(ctx.buffer)
-    hash = Minga.Buffer.State.file_hash(state)
-    metadata = {Minga.Buffer.State.mtime(state), Minga.Buffer.State.file_size(state)}
 
-    send_keys_sync(ctx, "ix<Esc>")
+    atomic_replace(path, "external")
+    File.touch!(path, mtime)
+    assert File.read!(path) == "external"
 
-    assert {:error, :stale} =
-             Minga.Buffer.reload_with_content(
-               ctx.buffer,
-               path,
-               "external",
-               metadata,
-               hash
-             )
+    atomic_replace(path, "original")
+    File.touch!(path, mtime)
+    assert :ok = Minga.Buffer.reload(ctx.buffer)
 
-    assert String.contains?(buffer_content(ctx), "x")
+    send(ctx.editor, {:file_changed_on_disk, Path.expand(path)})
+    _ = editor_state(ctx)
+
+    assert buffer_content(ctx) == "original"
+    assert notice_message(ctx) == nil
   end
 
   @tag :tmp_dir
