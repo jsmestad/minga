@@ -309,6 +309,43 @@ defmodule MingaEditor.FileSwitcherTest do
            ]
   end
 
+  test "a standalone file stays available and an unmatched query offers to open a project", ctx do
+    standalone = Path.join(Path.dirname(ctx.root), "standalone.txt")
+    File.write!(standalone, "standalone\n")
+
+    project =
+      start_supervised!({Minga.Project, name: nil, subscribe: false, command_frecency: %{}},
+        id: make_ref()
+      )
+
+    editor =
+      start_editor("standalone\n",
+        file_path: standalone,
+        project_server: project,
+        rendering: :enabled
+      )
+
+    open_switcher(editor)
+    assert modal_picker!(editor).picker_ui.load_status == :ready
+    assert {"Recent", "standalone.txt", _age} = List.first(section_rows(editor))
+    assert notice_message(editor) =~ "Open a folder or switch project."
+
+    send_keys_sync(editor, "no-such-file.txt")
+    model = PickerBuilder.build(Context.from_editor_state(editor_state(editor)))
+    assert model.presentation == :switcher
+    assert model.filtered_count == 0
+    assert model.empty.title =~ "Nothing matches"
+    assert model.empty.why =~ "Open a folder or switch project."
+    assert Enum.map(model.items, & &1.label) == ["Open a folder", "Switch project"]
+
+    send_keys_sync(editor, "<CR>")
+
+    assert {:prompt, %{prompt_ui: %{handler: MingaEditor.UI.Prompt.ProjectAdd}}} =
+             editor_state(editor).shell_runtime.state.modal
+
+    assert active_path(editor) == standalone
+  end
+
   test "⌃T in the switcher pins the highlighted file, which then shows under Pinned", ctx do
     editor = open_project(ctx)
     open_file(editor, path(ctx, "lib/a.ex"))

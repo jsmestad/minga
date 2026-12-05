@@ -78,7 +78,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   Rows with the project's files are checked as Find file checks them. Rows of the sections alone carry no activation, so they are current while the switcher's project still is.
   """
   @spec current_fetch?(term() | nil, Source.fetch_meta() | nil, GenServer.server()) :: boolean()
-  def current_fetch?(identity, meta, project) when meta == %{},
+  def current_fetch?(identity, %{status: _message} = meta, project) when map_size(meta) == 1,
     do: FileSource.current_fetch?(identity, nil, project)
 
   def current_fetch?(identity, meta, project),
@@ -102,13 +102,13 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
        do: {:error, message}
 
   defp fetch_project_files(%Context{}),
-    do: {:error, "No directory workspace active. Open a folder or switch project."}
+    do: {:error, SwitcherNextSteps.no_project_message()}
 
   # Rows of the sections alone carry no activation; `current_fetch?/3` checks them against the switcher's project.
   @spec sections_or_error([Item.t()], String.t()) ::
           {:ok, [Item.t()], map()} | {:error, String.t()}
   defp sections_or_error([], message), do: {:error, message}
-  defp sections_or_error(rows, _message), do: {:ok, rows, %{}}
+  defp sections_or_error(rows, message), do: {:ok, rows, %{status: message}}
 
   @spec rows(Context.t(), [Item.t()]) :: [Item.t()]
   defp rows(%Context{pins: pins, project_root: root} = ctx, files) do
@@ -221,8 +221,19 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
 
   @impl true
   @spec empty(Empty.request()) :: Empty.t() | nil
-  def empty(%{query: query, total: total}),
+  def empty(%{query: query, total: total, context: %{find_file_session: _session}}),
     do: SwitcherNextSteps.empty(query, SwitcherNextSteps.count(total, "file"))
+
+  def empty(%{query: query, total: total, context: %{project_error: message}}),
+    do:
+      SwitcherNextSteps.empty(
+        query,
+        SwitcherNextSteps.count(total, "file"),
+        {:unavailable, message}
+      )
+
+  def empty(%{query: query, total: total}),
+    do: SwitcherNextSteps.empty(query, SwitcherNextSteps.count(total, "file"), :projectless)
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
