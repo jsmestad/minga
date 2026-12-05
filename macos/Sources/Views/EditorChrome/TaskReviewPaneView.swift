@@ -116,10 +116,7 @@ public struct TaskReviewPaneView: View {
         let selectedFile = node.kind == .file && pane.selectedFileID == node.id
         let selectedChange = node.kind == .change && document.selectedLine == node.line
         let selectedEmptyAction = node.kind == .emptyAction && bodyRow.map {
-            if pane.content.cursorVisible { return Int(pane.content.cursorRow) == $0.viewportRow }
-            // The BEAM supplies the primary empty-state action even when
-            // there is no visible editor cursor, e.g. an unfocused pane.
-            return node.fields.contains { $0.role == .primaryKey }
+            pane.cursorViewportRow == $0.viewportRow
         } == true
         let fields = node.fields.indices.filter { index in
             let field = node.fields[index]
@@ -438,9 +435,9 @@ public struct TaskReviewPaneView: View {
             }
             if end >= start { apply(start..<end, color: theme.selectionBg) }
         }
-        if focused && pane.content.cursorVisible && Int(pane.content.cursorRow) == row.viewportRow &&
-            (document.selectedLine != row.node.line || pane.content.cursorCol > 0) {
-            let col = Int(pane.content.cursorCol)
+        if focused && pane.cursorViewportRow == row.viewportRow &&
+            (document.selectedLine != row.node.line || pane.cursorColumn > 0) {
+            let col = pane.cursorColumn
             apply(col..<(col + 1), color: theme.roleColor(.focus).opacity(0.5))
         }
         return result

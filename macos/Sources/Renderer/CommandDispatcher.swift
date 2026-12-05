@@ -736,7 +736,8 @@ final class CommandDispatcher {
             frameState = snapshot.frameState
             committedEditorSnapshot = snapshot
             guiState.taskReviewPaneState.publish(snapshot.surfaces.compactMap { surface in
-                surface.review.map { TaskReviewPane(document: $0, content: surface.content) }
+                surface.review.map { TaskReviewPane(document: $0, content: surface.content,
+                                                    residentCursor: surface.residentSemantics?.cursor) }
             })
             if guiState.presentFocusedFile(snapshot.focusedFileIdentity) {
                 finalImpact.formUnion(.shell)

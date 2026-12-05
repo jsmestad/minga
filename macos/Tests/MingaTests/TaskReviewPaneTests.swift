@@ -228,10 +228,12 @@ struct TaskReviewPaneTests {
         #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: beforeReplacement) == nil)
     }
 
-    @Test("Empty Review shows both next steps in the 160-point drawer at wide and compact window sizes",
+    @Test("Empty Review shows both next steps and follows the committed resident cursor at wide and compact window sizes",
           arguments: [CGFloat(1440), 480])
-    func emptyActionsDraw(width: CGFloat) throws {
-        let state = TaskReviewPaneState()
+    func emptyActionsDraw(width: CGFloat) async throws {
+        let gui = GUIState()
+        let state = gui.taskReviewPaneState
+        let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
         let recorder = AnatomyPartRecorder()
         AnatomyPartRecorder.shared = recorder
         defer { AnatomyPartRecorder.shared = nil }
@@ -262,20 +264,61 @@ struct TaskReviewPaneTests {
             Node(id: "blank", parentID: "", kind: .outcome, line: 2, flags: 0, fields: []),
             show, create
         ]
-        let document = try #require(Wire.TaskReviewDocument(update: .init(windowID: 7, generation: 1, offer: 0,
-            selectedLine: nil, closedGroups: [], replaceNodes: true, nodes: nodes), previous: nil))
+        let review = Wire.TaskReview(windowID: 7, generation: 1, offer: 0,
+            selectedLine: nil, closedGroups: [], replaceNodes: true, nodes: nodes)
         let texts = ["Nothing to review.", "Minga’s changes appear here.", "", "SPC a a Show tasks", "SPC a n New task"]
-        let content = try windowContent(anchor: 0, resident: true, texts: texts, cursorRow: 3)
-        let pane = TaskReviewPane(document: document, content: content)
-        state.publish([pane])
+        let content = try windowContent(anchor: 0, resident: true, texts: texts, cursorVisible: false)
+        let count = UInt32(texts.count)
+        func semantics(row: UInt32, revision: UInt32, eligible: Bool = true) -> GUIResidentSemanticsUpdate {
+            let keyframe = revision == 1
+            return GUIResidentSemanticsUpdate(
+                version: 1, mode: keyframe ? 0 : 1, windowId: 7, contentEpoch: 1,
+                baseRevision: revision - 1, revision: revision, targetRowRevision: 1,
+                rowCount: count, firstRowId: 1, lastRowId: UInt64(count),
+                cursor: GUIResidentCursor(eligible: eligible, row: row, col: 0), cursorline: nil,
+                selection: nil, tabWidth: 2, activeGuideCol: 0, guideCols: [], rowSplices: [],
+                guideReplacements: keyframe ? [GUIResidentGuideReplacement(start: 0, end: count, runs: [
+                    GUIResidentGuideRun(start: 0, end: count, level: 0)
+                ])] : [],
+                diagnostics: keyframe ? .replace([]) : .retain,
+                annotations: keyframe ? .replace([]) : .retain)
+        }
+        let slots = CommandDispatcher.requiredThemeSlots.map { ($0, $0, $0, $0) }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: slots))
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 3, revision: 1)))
+        dispatcher.dispatch(.guiTaskReview(review))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let pane = try #require(state.panes.first)
+        #expect(!pane.content.cursorVisible)
         var sent: [TaskReviewPaneView.Action] = []
         let view = TaskReviewPaneView(pane: pane, state: state, focused: true, theme: ThemeColors()) { sent.append($0) }
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: MountedReview(state: state))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 160),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
-        defer { window.contentView = nil }
-        host.layoutSubtreeIfNeeded()
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func awaitSelection(_ label: String?) async throws {
+            func matches() -> Bool {
+                let parts = recorder.frames
+                guard parts.contains(where: { $0.text == " Show tasks" }),
+                      parts.contains(where: { $0.text == " New task" }) else { return false }
+                let selections = parts.filter { $0.name == "review.emptySelection" }
+                guard let label else { return selections.isEmpty }
+                guard let labelPart = parts.first(where: { $0.text == label }) else { return false }
+                return selections.count == 1 && selections[0].frame.contains(labelPart.frame)
+            }
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                if matches() { return }
+                await Task.yield()
+            }
+            try #require(matches())
+        }
+        try await awaitSelection(" Show tasks")
         let parts = recorder.frames
         let selected = try #require(parts.first { $0.name == "review.emptySelection" })
         for (node, key, label) in [(show, "SPC a a", " Show tasks"), (create, "SPC a n", " New task")] {
@@ -291,6 +334,20 @@ struct TaskReviewPaneTests {
             .intent(windowID: 7, generation: 1, offer: 0, intent: .field(line: 3, index: 0)),
             .intent(windowID: 7, generation: 1, offer: 0, intent: .field(line: 4, index: 0))
         ])
+
+        // A cursor-only A9 commit changes neither the document nor its row
+        // store. The mounted pane must still move its selection to New task.
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 4, revision: 2)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        try await awaitSelection(" New task")
+        #expect(state.panes.first?.content.renderIdentity == pane.content.renderIdentity)
+
+        // Hiding the committed cursor cannot restore the primary action's tint.
+        dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 4, revision: 3, eligible: false)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
+        try await awaitSelection(nil)
     }
 
     @Test("The native Review toolbar retains labeled decisions and Hide diff beside source",
@@ -365,7 +422,8 @@ struct TaskReviewPaneTests {
     }
 
     private func windowContent(anchor: UInt32, hidden: HiddenRowRanges = .empty, resident: Bool = false,
-                               texts: [String] = ["aé中", "@@ 1", "lib/b.ex"], cursorRow: UInt16 = 0) throws -> GUIWindowContent {
+                               texts: [String] = ["aé中", "@@ 1", "lib/b.ex"],
+                               cursorVisible: Bool = true) throws -> GUIWindowContent {
         let rect = GUICellRect(row: 0, col: 0, width: 30, height: 12)
         let count = UInt32(texts.count)
         let geometry = GUIPaneGeometry(windowId: 7, totalRect: rect, contentRect: rect, textRect: rect,
@@ -378,7 +436,8 @@ struct TaskReviewPaneTests {
         let rows = texts.enumerated().map { index, text in
             GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index), contentHash: UInt32(index), text: text, spans: [])
         }
-        return try GUIWindowContent(windowId: 7, fullRefresh: true, contentEpoch: 1, cursorRow: cursorRow, cursorCol: 0,
+        return try GUIWindowContent(windowId: 7, fullRefresh: true, contentEpoch: 1, cursorVisible: cursorVisible,
+            cursorRow: 0, cursorCol: 0,
             cursorShape: .block, rowStoreMode: resident ? .resident : .windowed, rows: rows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: hidden)
