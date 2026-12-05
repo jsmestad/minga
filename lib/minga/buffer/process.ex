@@ -3903,24 +3903,30 @@ defmodule Minga.Buffer.Process do
         {:reply, {:error, reason}, state}
 
       {:ok, content} ->
-        if Persistence.file_metadata(state, state.file_path) != disk_metadata do
-          {:reply, {:error, :stale}, state}
-        else
-          unchanged? =
-            is_binary(BufState.file_hash(state)) and
-              Persistence.content_fingerprint(content) == BufState.file_hash(state)
+        external_change_content_reply(state, disk_metadata, content)
+    end
+  end
 
-          cond do
-            unchanged? ->
-              {:reply, :unchanged, BufState.acknowledge_disk_metadata(state, disk_metadata)}
+  defp external_change_content_reply(state, disk_metadata, content) do
+    case Persistence.file_metadata(state, state.file_path) do
+      metadata when metadata != disk_metadata ->
+        {:reply, {:error, :stale}, state}
 
-            BufState.dirty?(state) ->
-              {:reply, :conflict, state}
+      _ ->
+        unchanged? =
+          is_binary(BufState.file_hash(state)) and
+            Persistence.content_fingerprint(content) == BufState.file_hash(state)
 
-            true ->
-              {:reply, :reloaded, reload_text(state, content, disk_metadata),
-               {:continue, :retry_minga_waits}}
-          end
+        cond do
+          unchanged? ->
+            {:reply, :unchanged, BufState.acknowledge_disk_metadata(state, disk_metadata)}
+
+          BufState.dirty?(state) ->
+            {:reply, :conflict, state}
+
+          true ->
+            {:reply, :reloaded, reload_text(state, content, disk_metadata),
+             {:continue, :retry_minga_waits}}
         end
     end
   end
