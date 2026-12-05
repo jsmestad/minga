@@ -13,7 +13,7 @@ defmodule MingaEditor.Commands.Macros do
   @type state :: EditorState.t()
 
   @typedoc "Action the GenServer must dispatch after execute."
-  @type action :: {:replay_macro, String.t()}
+  @type action :: {:replay_macro, String.t(), pos_integer()}
 
   @spec toggle_recording(state()) :: state()
   def toggle_recording(state) do
@@ -30,8 +30,8 @@ defmodule MingaEditor.Commands.Macros do
     end
   end
 
-  @spec replay_last(state()) :: state() | {state(), action()}
-  def replay_last(state) do
+  @spec replay_last(state(), pos_integer()) :: state() | {state(), action()}
+  def replay_last(state, count \\ 1) do
     rec = Editing.macro_recorder(state)
 
     case MacroRecorder.last_register(rec) do
@@ -39,7 +39,7 @@ defmodule MingaEditor.Commands.Macros do
         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "No previous macro")
 
       reg ->
-        {state, {:replay_macro, reg}}
+        {state, {:replay_macro, reg, count}}
     end
   end
 

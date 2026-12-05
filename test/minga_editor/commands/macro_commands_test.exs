@@ -20,7 +20,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
     test "successful replay selection updates last register and returns replay action" do
       state = state_with_recorder(MacroRecorder.put_macro(MacroRecorder.new(), "a", [{?x, 0}]))
 
-      {updated, {:replay_macro, "a"}} = Commands.execute(state, {:replay_macro, "a"})
+      {updated, {:replay_macro, "a", 1}} = Commands.execute(state, {:replay_macro, "a", 1})
 
       assert MacroRecorder.last_register(recorder(updated)) == "a"
       refute MacroRecorder.replaying?(recorder(updated))
@@ -31,7 +31,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
         MacroRecorder.new()
         |> MacroRecorder.select_replay_register("a")
 
-      updated = state_with_recorder(rec) |> Commands.execute({:replay_macro, "z"})
+      updated = state_with_recorder(rec) |> Commands.execute({:replay_macro, "z", 1})
 
       assert NoticeWorkflow.message(updated) == "No macro in register @z"
       assert MacroRecorder.last_register(recorder(updated)) == "a"
@@ -43,14 +43,14 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
 
       rec = MacroRecorder.new() |> MacroRecorder.select_replay_register("b")
       state = state_with_recorder(rec)
-      assert Macros.replay_last(state) == {state, {:replay_macro, "b"}}
+      assert Macros.replay_last(state) == {state, {:replay_macro, "b", 1}}
     end
   end
 
   describe "workflow replay transition equivalence" do
     test "q a x restores active recording without recording replayed x" do
       rec = MacroRecorder.new() |> MacroRecorder.put_macro("a", [{?q, 0}, {?a, 0}, {?x, 0}])
-      state = state_with_recorder(rec) |> MacroReplay.replay("a")
+      state = state_with_recorder(rec) |> MacroReplay.replay("a", 1)
       rec = recorder(state)
 
       refute MacroRecorder.replaying?(rec)
@@ -61,7 +61,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
 
     test "q a q stores an empty macro and clears post recording" do
       rec = MacroRecorder.new() |> MacroRecorder.put_macro("a", [{?q, 0}, {?a, 0}, {?q, 0}])
-      state = state_with_recorder(rec) |> MacroReplay.replay("a")
+      state = state_with_recorder(rec) |> MacroReplay.replay("a", 1)
       rec = recorder(state)
 
       refute MacroRecorder.replaying?(rec)
@@ -76,7 +76,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
         MacroRecorder.new()
         |> MacroRecorder.put_macro("a", [{?q, 0}, {?a, 0}, {?q, 0}, {?b, 0}])
 
-      state = state_with_recorder(rec) |> MacroReplay.replay("a")
+      state = state_with_recorder(rec) |> MacroReplay.replay("a", 1)
       rec = recorder(state)
 
       refute MacroRecorder.replaying?(rec)
@@ -92,7 +92,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
         |> MacroRecorder.put_macro("b", [{?h, 0}])
         |> MacroRecorder.put_macro("a", [{?q, 0}, {?c, 0}, {?@, 0}, {?b, 0}, {?x, 0}])
 
-      state = state_with_recorder(rec) |> MacroReplay.replay("a")
+      state = state_with_recorder(rec) |> MacroReplay.replay("a", 1)
       rec = recorder(state)
 
       refute MacroRecorder.replaying?(rec)
@@ -108,7 +108,7 @@ defmodule MingaEditor.Commands.MacroCommandsTest do
         MacroRecorder.new()
         |> MacroRecorder.put_macro("a", [{?q, 0}, {?c, 0}, {?@, 0}, {?z, 0}, {?x, 0}])
 
-      state = state_with_recorder(rec) |> MacroReplay.replay("a")
+      state = state_with_recorder(rec) |> MacroReplay.replay("a", 1)
       rec = recorder(state)
 
       assert NoticeWorkflow.message(state) == "No macro in register @z"

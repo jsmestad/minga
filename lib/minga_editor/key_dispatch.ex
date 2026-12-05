@@ -20,6 +20,7 @@ defmodule MingaEditor.KeyDispatch do
   alias MingaEditor.Commands
   alias MingaEditor.Editing
   alias MingaEditor.MacroReplay
+  alias MingaEditor.MacroRecorder
   alias MingaEditor.MinibufferData
   alias MingaEditor.ModeTransitions
   alias MingaEditor.State, as: EditorState
@@ -142,10 +143,13 @@ defmodule MingaEditor.KeyDispatch do
       |> sync_command_completion_overlay(old_mode, new_mode)
       |> WhichKeyWorkflow.sync_mode_prefix(mode_state, new_mode_state)
 
+    motion_origin = replay_motion_origin(base_state, old_mode, commands)
+
     after_commands =
       Enum.reduce(commands, base_state, fn cmd, acc ->
         dispatch_command(acc, cmd)
       end)
+      |> abort_stationary_motion(motion_origin)
 
     # Clean up mode_state if we've transitioned back to Normal.
     # Skip if a command changed the mode (e.g. substitute confirm, search).
@@ -193,10 +197,47 @@ defmodule MingaEditor.KeyDispatch do
   def execute_admitted_command(state, cmd) do
     case Commands.execute(state, cmd) do
       {next, {:dot_repeat, count}} -> ChangeTracking.replay_last_change(next, count)
-      {next, {:replay_macro, register}} -> MacroReplay.replay(next, register)
+      {next, {:replay_macro, register, count}} -> MacroReplay.replay(next, register, count)
       next -> next
     end
   end
+
+  # Directional moves fail when they cannot move at all. Test the complete
+  # counted command, not each repetition: 3j can succeed by moving only one row.
+  # Absolute motions (0, $, gg, etc.) can succeed without changing position.
+  @spec replay_motion_origin(EditorState.t(), Mode.mode(), [Mode.command()]) ::
+          {pid(), Buffer.position()} | nil
+  defp replay_motion_origin(
+         %{workspace: %{buffers: %{active: buf}, editing: %{mode: :normal}}} = state,
+         :normal,
+         [command | _] = commands
+       )
+       when is_pid(buf) and
+              command in [
+                :move_left,
+                :move_right,
+                :move_up,
+                :move_down,
+                :move_logical_up,
+                :move_logical_down
+              ] do
+    if MacroRecorder.replaying?(Editing.macro_recorder(state)) and
+         Enum.all?(commands, &(&1 == command)) do
+      {buf, Buffer.cursor(buf)}
+    end
+  end
+
+  defp replay_motion_origin(_state, _old_mode, _commands), do: nil
+
+  @spec abort_stationary_motion(EditorState.t(), {pid(), Buffer.position()} | nil) ::
+          EditorState.t()
+  defp abort_stationary_motion(state, {buf, origin}) do
+    if state.workspace.buffers.active == buf and Buffer.cursor(buf) == origin,
+      do: MacroReplay.abort(state),
+      else: state
+  end
+
+  defp abort_stationary_motion(state, nil), do: state
 
   @spec cancel_invalid_counted_line_end(
           Mode.mode(),
