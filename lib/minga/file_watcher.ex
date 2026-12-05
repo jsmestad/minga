@@ -364,14 +364,14 @@ defmodule Minga.FileWatcher do
   defp notify_subscriber(nil, _path, _source), do: :ok
 
   defp notify_subscriber(pid, path, :native) do
-    notify_subscriber(pid, path, {:file_changed_on_disk, path})
+    send_change_notification(pid, path, {:file_changed_on_disk, path})
   end
 
   defp notify_subscriber(pid, path, :bulk) do
-    notify_subscriber(pid, path, {:file_changed_on_disk, path, :bulk})
+    send_change_notification(pid, path, {:file_changed_on_disk, path, :bulk})
   end
 
-  defp notify_subscriber(pid, path, message) do
+  defp send_change_notification(pid, path, message) do
     send(pid, message)
 
     Minga.Events.broadcast(:file_written, %Minga.Events.FileWrittenEvent{
