@@ -228,6 +228,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :file_identities,
                :file_tree,
                :keymap_scope,
+               :last_search_options,
                :last_search_pattern,
                :launchpad,
                :mouse,
