@@ -94,11 +94,8 @@ defmodule MingaEditor.Mouse.BufferScroll do
     end
   end
 
-  # A frontend scrolls an unwrapped pane locally in rows and echoes the distance. Virtual lines and closed decoration
-  # folds make rows and visible lines differ, so with either a resident pane's top moves by rows through the same
-  # row layout the scroll stage lays it out with, and lands on a visible line and a row of its display group. A pane
-  # with neither, or one the scroll stage keeps windowed (a block decoration, or past the residence limits), moves by
-  # visible lines: a windowed frame draws from the first row of a line's group, so a row inside one would not move it.
+  # Resident panes with virtual lines or decoration folds use the resident row layout.
+  # Windowed decorated panes use the display map that also projects their render and hit pages.
   @spec advance_unwrapped(State.t(), Window.t(), pid(), integer()) ::
           {Window.t(), Buffer.position()}
   defp advance_unwrapped(_state, window, buffer, 0), do: {window, Buffer.cursor(buffer)}
@@ -108,8 +105,26 @@ defmodule MingaEditor.Mouse.BufferScroll do
     decorations = BufferDecorations.compose(state, buffer, source.decorations)
 
     case resident_layout(window, buffer, decorations, source) do
-      %RowLayout{} = layout -> advance_rows(window, layout, source, delta)
-      nil -> advance_logical(window, source, delta)
+      %RowLayout{} = layout ->
+        advance_rows(window, layout, source, delta)
+
+      nil ->
+        if Decorations.has_block_decorations?(decorations) or row_layout?(decorations) do
+          viewport = pane_viewport(Layout.get(state), window)
+          width = text_width(viewport, source)
+
+          {viewport, at_bottom?} =
+            DisplayMap.unwrapped_scroll(
+              {window.fold_map, decorations},
+              viewport,
+              {source.line_count, width},
+              {delta, RenderSnapshot.last_text_line(source)}
+            )
+
+          {install_viewport(window, viewport, delta, at_bottom?), source.cursor}
+        else
+          advance_logical(window, source, delta)
+        end
     end
   end
 

@@ -404,6 +404,70 @@ defmodule MingaEditor.DisplayMap do
     {viewport, at_bottom?}
   end
 
+  @doc "Projects a windowed unwrapped pane from its committed anchor or follows the source cursor."
+  @spec unwrapped_page(
+          {FoldMap.t(), Decorations.t()},
+          Viewport.t(),
+          {pos_integer(), pos_integer()},
+          {non_neg_integer(), non_neg_integer()} | nil
+        ) :: {[entry()], Viewport.t()}
+  def unwrapped_page({folds, decorations}, viewport, {line_count, width}, follow) do
+    projection = unwrapped_projection(folds, decorations, line_count, width)
+    rows = Viewport.content_rows(viewport)
+    top = FoldMap.visible_to_buffer(folds, viewport.top)
+
+    {viewport, groups, motion} =
+      unwrapped_page_groups(projection, folds, viewport, top, rows, follow)
+
+    {groups, indexed, viewport, _bottom?} =
+      visual_anchor(groups, folds, viewport, nil, {motion, line_count - 1})
+
+    entries = visual_entries(groups, indexed.top, indexed.visual_row_offset, rows, nil, [])
+    {entries, viewport}
+  end
+
+  @doc "Advances an unwrapped pane by the displayed rows, including block rows."
+  @spec unwrapped_scroll(
+          {FoldMap.t(), Decorations.t()},
+          Viewport.t(),
+          {pos_integer(), pos_integer()},
+          {integer(), non_neg_integer()}
+        ) :: {Viewport.t(), boolean()}
+  def unwrapped_scroll(
+        {folds, decorations},
+        viewport,
+        {line_count, width},
+        {delta, last_text_line}
+      ) do
+    projection = unwrapped_projection(folds, decorations, line_count, width)
+    rows = Viewport.content_rows(viewport)
+    top = FoldMap.visible_to_buffer(folds, viewport.top)
+    groups = source_window(projection, top, max(-delta, 0), rows - 1 + max(delta, 0))
+    last_source = visible_source(projection, last_text_line)
+    {_, _, viewport, bottom?} = visual_anchor(groups, folds, viewport, nil, {delta, last_source})
+    {viewport, bottom?}
+  end
+
+  defp unwrapped_projection(folds, decorations, line_count, width) do
+    project(folds, Decorations.build_vt_line_cache(decorations), line_count, width)
+  end
+
+  defp unwrapped_page_groups(projection, _folds, viewport, top, rows, nil),
+    do: {viewport, source_window(projection, top, 0, rows - 1), 0}
+
+  defp unwrapped_page_groups(projection, folds, viewport, top, rows, {cursor, margin}) do
+    cursor = visible_source(projection, cursor)
+    groups = source_window(projection, top, rows - 1, rows * 2)
+
+    if List.keymember?(groups, cursor, 0) do
+      {viewport, groups, {cursor, 0, margin, :anchor}}
+    else
+      from = if cursor > top, do: :above, else: :anchor
+      viewport = Viewport.put_top(viewport, FoldMap.buffer_to_visible(folds, cursor))
+      {viewport, source_window(projection, cursor, rows - 1, rows), {cursor, 0, margin, from}}
+    end
+  end
+
   defp visual_anchor(groups, fold_map, viewport, wrap_count, {motion, last_source}) do
     top = FoldMap.visible_to_buffer(fold_map, viewport.top)
     top_index = Enum.find_index(groups, fn {line, _, _, _} -> line > top end)
@@ -540,11 +604,16 @@ defmodule MingaEditor.DisplayMap do
   defp visual_entries(groups, index, skip, rows, count, acc) do
     {line, kind, above, below} = elem(groups, index)
     {acc, skip, rows} = take_special(above, line, skip, rows, acc)
-    {acc, skip, rows} = take_source(line, kind, source_count(kind, line, count), skip, rows, acc)
+    source_kind = if kind == :normal and count == nil, do: :unwrapped_source, else: kind
+
+    {acc, skip, rows} =
+      take_source(line, source_kind, source_count(kind, line, count), skip, rows, acc)
+
     {acc, _skip, rows} = take_special(below, line, skip, rows, acc)
     visual_entries(groups, index + 1, 0, rows, count, acc)
   end
 
+  defp source_count(:normal, _line, nil), do: 1
   defp source_count(:normal, line, count), do: count.(line)
   defp source_count(_fold, _line, _count), do: 1
 
@@ -558,6 +627,9 @@ defmodule MingaEditor.DisplayMap do
     acc = Enum.reduce(skip..(skip + take - 1), acc, &[{line, {:wrapped, &1}} | &2])
     {acc, 0, rows - take}
   end
+
+  defp take_source(line, :unwrapped_source, 1, 0, rows, acc),
+    do: {[{line, :normal} | acc], 0, rows - 1}
 
   defp take_source(line, fold, 1, 0, rows, acc), do: {[{line, fold} | acc], 0, rows - 1}
 
