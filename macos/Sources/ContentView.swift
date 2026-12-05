@@ -803,7 +803,7 @@ public struct ContentView<EditorSurface: View>: View {
                         focusedInput,
                         overlayInput: editorOverlayInput,
                         metrics: metrics,
-                        tasksFocused: input.tasksDrawerState.visible && input.tasksDrawerState.drawer.focused
+                        tasksFocused: !input.pickerState.switcherVisible && input.tasksDrawerState.visible && input.tasksDrawerState.drawer.focused
                     )
                 }
 
@@ -818,36 +818,45 @@ public struct ContentView<EditorSurface: View>: View {
                 sendAction: translatedAction(FrontendActionComposition.outbound)
             )
 
-            if input.tasksDrawerState.visible {
-                TasksDrawerView(
-                    state: input.tasksDrawerState,
+            if input.pickerState.switcherVisible {
+                PickerOverlay(
+                    state: input.pickerState,
                     sendAction: translatedAction(FrontendActionComposition.outbound),
-                    availableHeight: rightPaneHeight
+                    sendKey: sendPickerKey,
+                    drawerAvailableHeight: rightPaneHeight
                 )
-            }
+            } else {
+                if input.tasksDrawerState.visible {
+                    TasksDrawerView(
+                        state: input.tasksDrawerState,
+                        sendAction: translatedAction(FrontendActionComposition.outbound),
+                        availableHeight: rightPaneHeight
+                    )
+                }
 
-            if input.diagnosticsDrawerState.drawer.offer != 0 {
-                DiagnosticsDrawerView(
-                    state: input.diagnosticsDrawerState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound),
-                    availableHeight: rightPaneHeight
-                )
-            }
+                if input.diagnosticsDrawerState.drawer.offer != 0 {
+                    DiagnosticsDrawerView(
+                        state: input.diagnosticsDrawerState,
+                        sendAction: translatedAction(FrontendActionComposition.outbound),
+                        availableHeight: rightPaneHeight
+                    )
+                }
 
-            if input.quickfixDrawerState.drawer.offer != 0 {
-                QuickfixDrawerView(
-                    state: input.quickfixDrawerState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound),
-                    availableHeight: rightPaneHeight
-                )
-            }
+                if input.quickfixDrawerState.drawer.offer != 0 {
+                    QuickfixDrawerView(
+                        state: input.quickfixDrawerState,
+                        sendAction: translatedAction(FrontendActionComposition.outbound),
+                        availableHeight: rightPaneHeight
+                    )
+                }
 
-            if input.outputDrawerState.presentation != nil {
-                OutputDrawerView(
-                    state: input.outputDrawerState,
-                    sendAction: translatedAction(FrontendActionComposition.outbound),
-                    availableHeight: rightPaneHeight
-                )
+                if input.outputDrawerState.presentation != nil {
+                    OutputDrawerView(
+                        state: input.outputDrawerState,
+                        sendAction: translatedAction(FrontendActionComposition.outbound),
+                        availableHeight: rightPaneHeight
+                    )
+                }
             }
 
             extensionBottomPanels(input)

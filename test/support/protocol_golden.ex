@@ -72,6 +72,7 @@ defmodule Minga.Test.ProtocolGolden do
       act_menu_fixtures() ++
       picker_load_status_fixtures() ++
       picker_key_fixtures() ++
+      picker_hint_fixtures() ++
       picker_query_fixtures() ++
       git_status_fixtures() ++
       search_state_fixtures() ++
@@ -534,7 +535,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "Files",
           activation_generation: 0,
-          list_revision: 42
+          list_revision: 42,
+          presentation: 0
         }
       },
       %{
@@ -549,7 +551,44 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 0,
           title: "",
           activation_generation: 0,
-          list_revision: 42
+          list_revision: 42,
+          presentation: 0
+        }
+      },
+      %{
+        name: "picker_header_switcher",
+        decoder: "GuiPickerHeader",
+        payload:
+          section_body(
+            picker_command(%{model | presentation: :switcher, has_preview?: false}),
+            0x01
+          ),
+        expected: %{
+          visible: 1,
+          selected_index: 2,
+          filtered_count: 10,
+          total_count: 100,
+          has_preview: 0,
+          title: "Files",
+          activation_generation: 0,
+          list_revision: 42,
+          presentation: 1
+        }
+      },
+      %{
+        name: "picker_header_short_no_presentation",
+        decoder: "GuiPickerHeader",
+        payload: <<1, 0, 2, 0, 10, 0, 100, 1, 0, 5, "Files", 0::32, 42::32>>,
+        expected: %{
+          visible: 1,
+          selected_index: 2,
+          filtered_count: 10,
+          total_count: 100,
+          has_preview: 1,
+          title: "Files",
+          activation_generation: 0,
+          list_revision: 42,
+          presentation: 0
         }
       },
       # A generated decoder must not read an absent optional field past its section window.
@@ -567,7 +606,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "Files",
           activation_generation: 0,
-          list_revision: 0
+          list_revision: 0,
+          presentation: 0
         }
       },
       %{
@@ -583,7 +623,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "",
           activation_generation: 0,
-          list_revision: 0
+          list_revision: 0,
+          presentation: 0
         }
       }
     ]
@@ -863,6 +904,24 @@ defmodule Minga.Test.ProtocolGolden do
         decoder: "GuiPickerKeys",
         payload: section_body(picker_command(picker_model([])), 0x08),
         expected: []
+      }
+    ]
+  end
+
+  @spec picker_hint_fixtures() :: [fixture()]
+  defp picker_hint_fixtures do
+    hints = [{"↩", "open"}, {"⌃V", "split"}, {"⌃T", "pin"}, {"⌃J ⌃K", "move"}, {"esc", "close"}]
+
+    [
+      %{
+        name: "picker_switcher_hints",
+        decoder: "GuiPickerHints",
+        payload:
+          section_body(
+            picker_command(%{picker_model([]) | presentation: :switcher, hints: hints}),
+            0x0A
+          ),
+        expected: Enum.map(hints, fn {keys, word} -> %{keys: keys, word: word} end)
       }
     ]
   end

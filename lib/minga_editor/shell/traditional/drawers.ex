@@ -8,7 +8,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   """
 
   @typedoc "A kind of drawer."
-  @type kind :: :tasks | :output | :diagnostics | :quickfix
+  @type kind :: :tasks | :output | :diagnostics | :quickfix | :switcher
 
   @typedoc "What the tasks drawer shows: its list, or one row's request diff or output."
   @type view :: :list | {:diff, String.t(), pos_integer()} | {:output, String.t()}
@@ -18,6 +18,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   @type t :: %__MODULE__{
           stack: [kind()],
           focused?: boolean(),
+          switcher_return_focus?: boolean(),
           selected: String.t() | nil,
           empty_selected: non_neg_integer(),
           view: view(),
@@ -29,6 +30,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
 
   defstruct stack: [],
             focused?: false,
+            switcher_return_focus?: false,
             selected: nil,
             empty_selected: 0,
             view: :list,
@@ -62,6 +64,27 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   A drawer already in the stack moves to the top instead of appearing twice. Returns the drawer it hid, or nil.
   """
   @spec open(t(), kind()) :: {t(), kind() | nil}
+  def open(%__MODULE__{stack: [:switcher | _]} = drawers, :switcher), do: {drawers, nil}
+
+  # A modal switcher keeps the slot while another drawer is opened underneath it.
+  def open(%__MODULE__{stack: [:switcher | rest]} = drawers, kind) do
+    {%{
+       drawers
+       | stack: [:switcher, kind | List.delete(rest, kind)],
+         switcher_return_focus?: true
+     }, List.first(rest)}
+  end
+
+  def open(%__MODULE__{stack: stack} = drawers, :switcher) do
+    {%{
+       drawers
+       | stack: [:switcher | stack],
+         switcher_return_focus?: drawers.focused?,
+         focused?: true,
+         prefix: nil
+     }, List.first(stack)}
+  end
+
   def open(%__MODULE__{stack: stack} = drawers, kind) do
     hidden = top(drawers)
     stack = [kind | List.delete(stack, kind)]
@@ -74,6 +97,18 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   Closes `kind`. When it was on screen, the drawer it replaced comes back with the keyboard; that drawer is returned, or nil.
   """
   @spec close(t(), kind()) :: {t(), kind() | nil}
+  def close(%__MODULE__{stack: [:switcher | rest]} = drawers, :switcher) do
+    revealed = List.first(rest)
+
+    {%{
+       drawers
+       | stack: rest,
+         focused?: revealed != nil and drawers.switcher_return_focus?,
+         switcher_return_focus?: false,
+         prefix: nil
+     }, revealed}
+  end
+
   def close(%__MODULE__{stack: [kind | rest]} = drawers, kind) do
     revealed = List.first(rest)
 

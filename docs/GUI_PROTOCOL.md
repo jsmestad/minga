@@ -399,7 +399,7 @@ Fuzzy finder / command palette state. Uses sectioned envelope: `opcode(1) + sect
 
 | Section ID | Name | Content |
 |-----------|------|--------|
-| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, activation_generation, list_revision |
+| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, activation_generation, list_revision, presentation |
 | 0x02 | Query | query string, native editing generation, acknowledged native edit sequence |
 | 0x03 | Items | item_count + items (positional per item) |
 | 0x04 | Reserved | Picker actions now use `gui_act_menu` (wire version 60). |
@@ -408,6 +408,7 @@ Fuzzy finder / command palette state. Uses sectioned envelope: `opcode(1) + sect
 | 0x07 | Empty | the empty-state header (an `empty_list`), list_keys and the footer's key hints, present only while the picker offers next steps instead of results |
 | 0x08 | Keys | resolved single-key commands and the local preview each permits |
 | 0x09 | EnterSelection | permission for plain Enter to activate the locally previewed row |
+| 0x0A | Hints | the switcher's resolved action hints when it has no Empty section |
 
 ```
 When visible:
@@ -419,7 +420,7 @@ Each section:
 Header section 0x01 payload:
   visible(1) + selected_index(2) + filtered_count(2) + total_count(2)
   + has_preview(1) + title_len(2) + title(title_len)
-  + activation_generation(4) + list_revision(4)
+  + activation_generation(4) + list_revision(4) + presentation(1, optional)
 
 Query section 0x02 payload:
   query_len(2) + query(query_len) + generation(4) + acknowledged_edit_seq(4)
@@ -458,6 +459,9 @@ EnterSelection section 0x09 payload (protocol_version 54):
   selects(1: 1 when unmodified Enter resolves to picker_select, otherwise 0)
   A frontend may activate a local preview with unmodified Enter only when this flag is set, the picker owns keyboard input, and the preview still resolves inside the offered window. For input that the frontend cannot predict, such as paging or a move beyond that window, forward raw keys until a committed frame's `input_seq` acknowledges the latest forwarded key. An older selection frame cannot resume local activation. A native query edit also waits for its query acknowledgment; terminal paste has no sequence, so use the next accepted key's receipt.
 
+Hints section 0x0A payload (protocol_version 84):
+  hint_count(1) + key_hint * hint_count
+
 icon_color is a 24-bit RGB value for the item's icon.
 flags bits:
   bit 0: reserved, written as 0 (was two_line before protocol_version 41)
@@ -472,6 +476,7 @@ group is the section the item belongs to, such as a model's route ("ChatGPT"). I
 subgroup is a sub-section inside the item's group, such as one Minga task's files under "Changed" in the `SPC ,` switcher (protocol_version 74). It is empty when the item has none. A frontend draws a quieter, non-selectable sub-header row (regular weight, indented under the section header) before an item whose subgroup is not empty and differs from the previous item's, or whose group changed, and before the first drawn item when its subgroup is not empty. Like section headers, sub-headers are presentation only and are never addressed by selection, movement, clicks or counts. The BEAM keeps a subgroup's items next to each other inside their group.
 match_positions is a list of uint16 character indices for highlighting matched characters.
 has_preview indicates whether the picker source supports preview (triggers split layout).
+`presentation` is 0 for an ordinary popup, or 1 for the file switcher drawer. It defaults to 0 when absent or unrecognized. The switcher covers the existing drawer slot, has no code preview, and draws the BEAM's resolved action hints from section 0x0A or, when empty, section 0x07. No title or row labels determine placement. The same query, offered row identities and row-fit report apply to both presentations.
 filtered_count and total_count enable "X/Y" display in the search field.
 The shared act menu owns actions for the exact offered item. For a source with bulk actions, the menu also captures the full filtered set. The count in the action label can exceed the retained navigation window.
 activation_generation and activation IDs form opaque source-owned identities. Retained semantic items keep their IDs across reorder and refilter within the same activation generation. Native frontends must return those values unchanged and must not derive authority from row positions, labels, paths, or source action names.

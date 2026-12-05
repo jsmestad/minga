@@ -174,6 +174,8 @@ Minga's replies are markdown, but the frontends never parse it. The BEAM sends s
 
 `SPC ,` (or `SPC b b`) opens a drawer with a prompt at the top: "Find file ›". You type into the prompt, so actions are rows you move to, or the few established picker keys (see [keys](keys.md#file-switcher)).
 
+The switcher occupies the drawer slot above the modeline: on macOS it is outside the editor grid, and in the terminal it floats over dimmed code. It has no separate preview. Escape restores the covered drawer without discarding its selection or reading position. The ordinary project file picker (`SPC SPC`) still opens as a popup with preview.
+
 Sections:
 
 - **Pinned**: up to four files, numbered for `SPC 1` to `SPC 4` and ⌘1 to ⌘4. `⌃T` in the switcher or Find file pins the highlighted file, or unpins it; in the switcher the act menu (`⌃.` or right-click a row) has the same Pin row. Pins belong to the project and come back after a restart. A number with no pin says so in the echo area instead of doing nothing, and a pinned file that was deleted stays listed, marked gone.

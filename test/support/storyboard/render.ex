@@ -323,6 +323,7 @@ defmodule Minga.Test.Storyboard.Render do
     :tasks_drawer,
     :diagnostics_drawer,
     :quickfix_drawer,
+    :switcher_drawer,
     :output_drawer,
     :minibuffer,
     :agent_chat,
@@ -352,6 +353,11 @@ defmodule Minga.Test.Storyboard.Render do
 
   def fitted_target(%{frontend: :macos, chrome_grid: chrome_grid} = target, %Model{} = model) do
     open = Enum.filter(@grid_chrome, &Model.open?(model, &1))
+
+    open =
+      if Model.open?(model, :picker) and model.ui.picker.presentation == :switcher,
+        do: [:switcher_drawer | open],
+        else: open
 
     open =
       if Enum.any?(Model.modeline_segments(model), fn

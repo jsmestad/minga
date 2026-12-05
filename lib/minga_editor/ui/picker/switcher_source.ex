@@ -17,6 +17,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   alias Minga.Project.Root
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.PinWorkflow
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State.Pins
   alias MingaEditor.UI.Picker.BufferSource
@@ -39,11 +40,11 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
 
   @impl true
   @spec preview?() :: boolean()
-  def preview?, do: true
+  def preview?, do: false
 
   @impl true
   @spec gui_preview?() :: boolean()
-  def gui_preview?, do: true
+  def gui_preview?, do: false
 
   @impl true
   @spec opens_in_window?() :: boolean()
@@ -77,7 +78,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   Rows with the project's files are checked as Find file checks them. Rows of the sections alone carry no activation, so they are current while the switcher's project still is.
   """
   @spec current_fetch?(term() | nil, Source.fetch_meta() | nil, GenServer.server()) :: boolean()
-  def current_fetch?(identity, meta, project) when meta == %{},
+  def current_fetch?(identity, %{status: _message} = meta, project) when map_size(meta) == 1,
     do: FileSource.current_fetch?(identity, nil, project)
 
   def current_fetch?(identity, meta, project),
@@ -100,13 +101,14 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
        when is_binary(message),
        do: {:error, message}
 
-  defp fetch_project_files(%Context{}), do: {:error, "No directory workspace active"}
+  defp fetch_project_files(%Context{}),
+    do: {:error, SwitcherNextSteps.no_project_message()}
 
   # Rows of the sections alone carry no activation; `current_fetch?/3` checks them against the switcher's project.
   @spec sections_or_error([Item.t()], String.t()) ::
           {:ok, [Item.t()], map()} | {:error, String.t()}
   defp sections_or_error([], message), do: {:error, message}
-  defp sections_or_error(rows, _message), do: {:ok, rows, %{}}
+  defp sections_or_error(rows, message), do: {:ok, rows, %{status: message}}
 
   @spec rows(Context.t(), [Item.t()]) :: [Item.t()]
   defp rows(%Context{pins: pins, project_root: root} = ctx, files) do
@@ -219,22 +221,35 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
 
   @impl true
   @spec empty(Empty.request()) :: Empty.t() | nil
-  def empty(%{query: query, total: total}),
+  def empty(%{query: query, total: total, context: %{find_file_session: _session}}),
     do: SwitcherNextSteps.empty(query, SwitcherNextSteps.count(total, "file"))
+
+  def empty(%{query: query, total: total, context: %{project_error: message}}),
+    do:
+      SwitcherNextSteps.empty(
+        query,
+        SwitcherNextSteps.count(total, "file"),
+        {:unavailable, message}
+      )
+
+  def empty(%{query: query, total: total}),
+    do: SwitcherNextSteps.empty(query, SwitcherNextSteps.count(total, "file"), :projectless)
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
-  def on_select(%Item{id: {:next_step, _step}} = item, state),
+  def on_select(%Item{} = item, state), do: select(item, focus_source(state))
+
+  @spec select(Item.t(), term()) :: term()
+  defp select(%Item{id: {:next_step, _step}} = item, state),
     do: SwitcherNextSteps.run(item, state)
 
-  def on_select(%Item{id: %ProjectFileCandidate{}} = item, state),
+  defp select(%Item{id: %ProjectFileCandidate{}} = item, state),
     do: FileSource.on_select(item, state)
 
-  def on_select(%Item{id: {:buffer, _pid}} = item, state), do: BufferSource.on_select(item, state)
+  defp select(%Item{id: {:buffer, _pid}} = item, state), do: BufferSource.on_select(item, state)
 
-  # A file the editor already has open switches to its buffer the way the buffer switcher always did,
-  # which keeps a preview from replacing the project home; any other file opens.
-  def on_select(%Item{id: {:file, path}}, state) do
+  # Reuse the already-open buffer; otherwise open the exact file path.
+  defp select(%Item{id: {:file, path}}, state) do
     case open_buffer(state, path) do
       pid when is_pid(pid) ->
         record_visit(state, path)
@@ -247,10 +262,13 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
 
   @impl true
   @spec on_open_split(Item.t(), term()) :: term()
-  def on_open_split(%Item{id: {:buffer, _pid}} = item, state),
+  def on_open_split(%Item{} = item, state), do: split(item, focus_source(state))
+
+  @spec split(Item.t(), term()) :: term()
+  defp split(%Item{id: {:buffer, _pid}} = item, state),
     do: BufferSource.on_select(item, state)
 
-  def on_open_split(%Item{} = item, state) do
+  defp split(%Item{} = item, state) do
     with path when is_binary(path) <- pin_path(item),
          nil <- open_buffer(state, path) do
       BufferRegistry.open_path_in_focused_window(state, path)
@@ -259,6 +277,10 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
       pid when is_pid(pid) -> BufferSource.on_select(%Item{id: {:buffer, pid}, label: ""}, state)
     end
   end
+
+  @spec focus_source(term()) :: term()
+  defp focus_source(state),
+    do: %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)}
 
   @impl true
   @spec selection_disposition(Item.t(), term()) :: Source.selection_disposition()
@@ -316,7 +338,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   @spec open_path(term(), String.t()) :: term()
   defp open_path(state, path) do
     opts = [
-      existing_target: existing_target(state),
+      existing_target: :tab,
       start_opts: [history_attribution: :caller_managed]
     ]
 
@@ -330,14 +352,7 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
     end
   end
 
-  @spec existing_target(term()) :: :buffer | :tab
-  defp existing_target(%{buffer_lifecycle: %{buffer_add_context: :preview}}), do: :buffer
-  defp existing_target(_state), do: :tab
-
-  # A preview is not a visit: only a confirmed selection moves the file up the Recent section.
   @spec record_visit(term(), String.t()) :: :ok
-  defp record_visit(%{buffer_lifecycle: %{buffer_add_context: :preview}}, _path), do: :ok
-
   defp record_visit(state, path) do
     Minga.Project.record_file(state.interaction.project_server, path)
   catch
@@ -345,9 +360,6 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   end
 
   @spec publish_open_error(term(), String.t()) :: term()
-  defp publish_open_error(%{buffer_lifecycle: %{buffer_add_context: :preview}} = state, _path),
-    do: state
-
   defp publish_open_error(state, path),
     do: NoticeWorkflow.publish(state, "Could not open #{Path.basename(path)}")
 end

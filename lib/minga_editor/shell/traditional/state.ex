@@ -35,6 +35,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.GitStatus.TUIState
   alias MingaEditor.UI.Panel.MessageStore
+  alias MingaEditor.UI.Picker.SwitcherSource
 
   @type git_status_panel :: GitStatusPanel.t()
   @type git_status_tui_state :: Sidebars.git_status_tui_state()
@@ -665,27 +666,49 @@ defmodule MingaEditor.Shell.Traditional.State do
   def modal(%__MODULE__{modal: modal}), do: modal
 
   @doc "Opens an exact modal value through the conflict-sticky transition."
-  @spec open_modal(t(), ModalOverlay.active()) :: t()
-  def open_modal(%__MODULE__{} = state, modal),
-    do: install_modal(state, ModalOverlay.open(state.modal, modal))
+  @spec open_modal(t(), ModalOverlay.active(), OutputDrawer.offer() | nil) :: t()
+  def open_modal(%__MODULE__{} = state, modal, revealed_offer),
+    do: install_modal(state, ModalOverlay.open(state.modal, modal), revealed_offer)
 
   @doc "Transitions to an exact modal value unconditionally."
-  @spec transition_modal(t(), ModalOverlay.active()) :: t()
-  def transition_modal(%__MODULE__{} = state, modal),
-    do: install_modal(state, ModalOverlay.transition(state.modal, modal))
+  @spec transition_modal(t(), ModalOverlay.active(), OutputDrawer.offer() | nil) :: t()
+  def transition_modal(%__MODULE__{} = state, modal, revealed_offer),
+    do: install_modal(state, ModalOverlay.transition(state.modal, modal), revealed_offer)
 
   @doc "Closes a completed modal."
-  @spec close_modal(t()) :: t()
-  def close_modal(%__MODULE__{} = state),
-    do: %{state | modal: ModalOverlay.close(state.modal), act_menu: nil}
+  @spec close_modal(t(), OutputDrawer.offer() | nil) :: t()
+  def close_modal(%__MODULE__{} = state, revealed_offer),
+    do: %{install_modal(state, ModalOverlay.close(state.modal), revealed_offer) | act_menu: nil}
 
   @doc "Dismisses a canceled modal."
-  @spec dismiss_modal(t()) :: t()
-  def dismiss_modal(%__MODULE__{} = state),
-    do: install_modal(state, ModalOverlay.dismiss(state.modal))
+  @spec dismiss_modal(t(), OutputDrawer.offer() | nil) :: t()
+  def dismiss_modal(%__MODULE__{} = state, revealed_offer),
+    do: install_modal(state, ModalOverlay.dismiss(state.modal), revealed_offer)
 
-  @spec install_modal(t(), ModalOverlay.t()) :: t()
-  defp install_modal(
+  @spec install_modal(t(), ModalOverlay.t(), OutputDrawer.offer() | nil) :: t()
+  defp install_modal(state, modal, revealed_offer) do
+    state =
+      case {switcher_modal?(state.modal), switcher_modal?(modal)} do
+        {false, true} ->
+          open_drawer(state, :switcher)
+
+        {true, false} ->
+          close_drawer(state, :switcher, revealed_offer)
+
+        _unchanged ->
+          state
+      end
+
+    put_modal(state, modal)
+  end
+
+  @doc "True when this modal occupies the switcher drawer slot."
+  @spec switcher_modal?(ModalOverlay.t()) :: boolean()
+  def switcher_modal?({:picker, %{picker_ui: %{source: SwitcherSource}}}), do: true
+  def switcher_modal?(_modal), do: false
+
+  @spec put_modal(t(), ModalOverlay.t()) :: t()
+  defp put_modal(
          %__MODULE__{modal: {:picker, %{picker_ui: %{query_generation: generation}}}} = state,
          {:picker, %{picker_ui: %{query_generation: generation}}} = modal
        ),
@@ -693,16 +716,16 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   # Completion responses can arrive while the menu owns input. They can update
   # or retire their own surface, not the menu layered over it.
-  defp install_modal(%__MODULE__{modal: :none} = state, {:completion, _} = modal),
+  defp put_modal(%__MODULE__{modal: :none} = state, {:completion, _} = modal),
     do: %{state | modal: modal}
 
-  defp install_modal(%__MODULE__{modal: {:completion, _}} = state, {:completion, _} = modal),
+  defp put_modal(%__MODULE__{modal: {:completion, _}} = state, {:completion, _} = modal),
     do: %{state | modal: modal}
 
-  defp install_modal(%__MODULE__{modal: {:completion, _}} = state, :none),
+  defp put_modal(%__MODULE__{modal: {:completion, _}} = state, :none),
     do: %{state | modal: :none}
 
-  defp install_modal(state, modal), do: %{state | modal: modal, act_menu: nil}
+  defp put_modal(state, modal), do: %{state | modal: modal, act_menu: nil}
 
   @doc "Updates the active completion value."
   @spec update_modal_completion(t(), (Minga.Editing.Completion.t() ->

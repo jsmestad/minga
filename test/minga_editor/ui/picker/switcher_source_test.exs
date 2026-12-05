@@ -74,4 +74,10 @@ defmodule MingaEditor.UI.Picker.SwitcherSourceTest do
 
     assert rows(context(root, [minga], tasks, [])) == [{"Recent", nil, "minga.ex", nil}]
   end
+
+  test "a switcher without a project or any section rows explains how to open a project" do
+    ctx = context(nil, [], [], [])
+    assert {:error, message} = SwitcherSource.async_fetch(ctx)
+    assert message =~ "Open a folder or switch project."
+  end
 end

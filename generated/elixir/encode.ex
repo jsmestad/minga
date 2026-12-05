@@ -1645,6 +1645,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
       (fn value -> validate_uint!(command, [:activation_generation | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :activation_generation)),
       (fn value -> validate_uint!(command, [:list_revision | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :list_revision)),
+      (fn value -> validate_uint!(command, [:presentation | path], value, 255); <<value::8>> end).(Map.fetch!(model, :presentation)),
     ]
   end
 
@@ -1727,6 +1728,16 @@ defmodule Minga.Protocol.Encode do
     [
       (fn value -> validate_uint!(command, [:selects | path], value, 255); <<value::8>> end).(Map.fetch!(model, :selects)),
     ]
+  end
+
+  @spec encode_gui_picker_hints([term()]) :: iodata()
+  def encode_gui_picker_hints(items) when is_list(items), do: encode_gui_picker_hints(items, :gui_picker, [:hints])
+
+  @spec encode_gui_picker_hints([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_picker_hints(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 255)
+    [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_key_hint(value, command, [index | path]) end)]
   end
 
   @spec encode_gui_agent_chat_header(map()) :: iodata()

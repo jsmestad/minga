@@ -1,8 +1,5 @@
-/// Native command palette / file finder anchored at the top of the window.
-///
-/// The panel drops down from the top-center (like VSCode/Zed), leaving the
-/// editor area visible below for live file preview. The BEAM switches the
-/// active buffer on navigation so the preview appears behind the picker.
+/// Native picker. Popups preserve their top-centred panel and preview; the file
+/// switcher uses the shell's bottom drawer slot with the same list and query.
 
 import SwiftUI
 import MingaProtocol
@@ -22,16 +19,20 @@ public struct PickerOverlay: View {
         let rows: UInt16
     }
 
-    public init(state: PickerState, sendAction: ViewActionHandler<Action>?, sendKey: (@MainActor (UInt32, UInt8) -> Void)? = nil) {
+    public init(state: PickerState, sendAction: ViewActionHandler<Action>?, sendKey: (@MainActor (UInt32, UInt8) -> Void)? = nil, drawerAvailableHeight: CGFloat? = nil) {
         self.state = state
         self.sendAction = sendAction
         self.sendKey = sendKey
+        self.drawerAvailableHeight = drawerAvailableHeight
     }
     public let state: PickerState
     @Environment(\.themeColors) private var theme
 
     public let sendAction: ViewActionHandler<Action>?
     private let sendKey: (@MainActor (UInt32, UInt8) -> Void)?
+    private let drawerAvailableHeight: CGFloat?
+    private var isDrawer: Bool { drawerAvailableHeight != nil }
+    @State private var drawerViewport: CGRect = .zero
 
     private let panelWidth: CGFloat = 600
     /// Where a row's label starts: the row inset, the 14pt leading slot and its gap. An empty state's title shares this leading edge.
@@ -50,50 +51,13 @@ public struct PickerOverlay: View {
     }
 
     public var body: some View {
-        if state.visible {
-            GeometryReader { geo in
-                VStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        searchField
-
-                        Divider()
-                            .overlay(theme.popupBorder.opacity(0.3))
-
-                        let totalItemsHeight = Self.listContentHeight(state.items)
-                        let maxHeight = geo.size.height * 0.4
-                        let listHeight = min(totalItemsHeight, max(maxHeight, 120))
-                        resultsList(maxListHeight: listHeight)
-                            // Row fit is a presentation fact this view owns (ADR-0001), so it reports the rows it shows and the BEAM pages by them.
-                            .onChange(of: Self.fit(state, listHeight: listHeight), initial: true) { _, fit in
-                                guard let fit else { return }
-                                sendAction?(.fitChanged(generation: fit.generation, rows: fit.rows))
-                            }
-                        if state.hasPreview && !state.previewLines.isEmpty {
-                            Divider().overlay(theme.popupBorder.opacity(0.3))
-                            previewPanel(maxHeight: geo.size.height * 0.18)
-                        }
-                    }
-                    .frame(width: min(panelWidth, geo.size.width - 40))
-                    .background {
-                        let panel = RoundedRectangle(cornerRadius: Radius.md).fill(theme.popupBg)
-                        if state.empty == nil {
-                            panel
-                                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
-                        } else {
-                            // Empty pickers use an outline without a shadow so the visible editor text at their edges stays readable.
-                            panel
-                        }
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.md)
-                            .strokeBorder(theme.popupBorder.opacity(0.4), lineWidth: 1)
-                    )
-                    .anatomyPart("picker.panel", enabled: state.empty != nil)
-                    .padding(.top, Spacing.pixel)
-
-                    Spacer()
+        if state.visible && state.switcherVisible == isDrawer {
+            Group {
+                if let drawerAvailableHeight {
+                    switcherDrawer(availableHeight: drawerAvailableHeight)
+                } else {
+                    popupPanel
                 }
-                .frame(maxWidth: .infinity)
             }
             .transition(.opacity.animation(.easeInOut(duration: animDuration)))
             .onAppear {
@@ -109,6 +73,159 @@ public struct PickerOverlay: View {
                 updateAccessibilityFocus()
             }
         }
+    }
+
+    private var popupPanel: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    searchField
+
+                    Divider()
+                        .overlay(theme.popupBorder.opacity(0.3))
+
+                    let totalItemsHeight = Self.listContentHeight(state.items)
+                    let maxHeight = geo.size.height * 0.4
+                    let listHeight = min(totalItemsHeight, max(maxHeight, 120))
+                    resultsList(maxListHeight: listHeight)
+                        .onChange(of: Self.fit(state, listHeight: listHeight), initial: true) { _, fit in
+                            guard let fit else { return }
+                            sendAction?(.fitChanged(generation: fit.generation, rows: fit.rows))
+                        }
+                    if state.hasPreview && !state.previewLines.isEmpty {
+                        Divider().overlay(theme.popupBorder.opacity(0.3))
+                        previewPanel(maxHeight: geo.size.height * 0.18)
+                    }
+                }
+                .frame(width: min(panelWidth, geo.size.width - 40))
+                .background {
+                    let panel = RoundedRectangle(cornerRadius: Radius.md).fill(theme.popupBg)
+                    if state.empty == nil {
+                        panel
+                            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                    } else {
+                        // Empty pickers use an outline without a shadow so the visible editor text at their edges stays readable.
+                        panel
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.md)
+                        .strokeBorder(theme.popupBorder.opacity(0.4), lineWidth: 1)
+                )
+                .anatomyPart("picker.panel", enabled: state.empty != nil)
+                .padding(.top, Spacing.pixel)
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func switcherDrawer(availableHeight: CGFloat) -> some View {
+        let height = max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight)
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(theme.popupBorder)
+                .frame(height: Spacing.pixel)
+                .anatomyPart("drawer.divider")
+            switcherHeader
+            resultsList(maxListHeight: height - TasksDrawerMetrics.headerHeight - Spacing.pixel - Spacing.sm)
+                .padding(.top, Spacing.sm)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .onChange(of: drawerFit, initial: true) { _, fit in
+                    guard let fit else { return }
+                    sendAction?(.fitChanged(generation: fit.generation, rows: fit.rows))
+                }
+        }
+        .frame(height: height)
+        .background(theme.popupBg)
+        .anatomyPart("drawer")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(pickerTitle)
+    }
+
+    private var drawerFit: Fit? {
+        guard state.activationGeneration > 0 else { return nil }
+        let rows = Self.visibleDrawerRows(state.items, viewport: drawerViewport)
+        guard rows > 0 else { return nil }
+        return Fit(generation: state.activationGeneration, rows: UInt16(clamping: rows))
+    }
+
+    /// Count whole rows in the actual scrolled viewport, excluding section headings.
+    static func visibleDrawerRows(_ items: [PickerItem], viewport: CGRect) -> Int {
+        guard viewport.height > 0 else { return 0 }
+        var top: CGFloat = 0
+        var count = 0
+        for index in items.indices {
+            top += headerHeight(items, at: index)
+            let bottom = top + itemHeight
+            if top >= viewport.minY - 0.5 && bottom <= viewport.maxY + 0.5 {
+                count += 1
+            }
+            if bottom > viewport.maxY { break }
+            top = bottom
+        }
+        return count
+    }
+
+    private var switcherHeader: some View {
+        HStack(spacing: Spacing.md) {
+            Text("\(pickerTitle) ›")
+                .font(Typography.font(.emphasis, weight: .semibold))
+                .foregroundStyle(theme.accent)
+                .lineLimit(1)
+                .fixedSize()
+                .anatomyPart("drawer.title", text: "\(pickerTitle) ›", font: .emphasis)
+            if !state.modePrefix.isEmpty {
+                modePrefixBadge
+            }
+            if !state.listKeys {
+                queryField
+                    .frame(minWidth: 80, maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                    .background {
+                        Color.clear
+                            .anatomyPart("prompt.query", text: state.query)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+            }
+            Text("\(state.filteredCount) of \(state.totalCount)")
+                .font(Typography.font(.small))
+                .foregroundStyle(theme.popupSecondaryFg)
+                .fixedSize()
+                .anatomyPart("drawer.count", text: "\(state.filteredCount) of \(state.totalCount)", font: .small)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                switcherHints(compact: false)
+                switcherHints(compact: true)
+                ScrollView(.horizontal) {
+                    switcherHints(compact: true)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, Spacing.lg)
+        .frame(height: TasksDrawerMetrics.headerHeight)
+        .anatomyPart("drawer.header")
+    }
+
+    private func switcherHints(compact: Bool) -> some View {
+        HStack(spacing: compact ? Spacing.sm : Spacing.xl) {
+            ForEach(Array(state.hints.enumerated()), id: \.offset) { _, hint in
+                HStack(spacing: Spacing.xs) {
+                    Text(hint.keys)
+                        .font(Typography.font(.small, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.accent)
+                    Text(hint.word)
+                        .font(Typography.font(.small))
+                        .foregroundStyle(theme.popupSecondaryFg)
+                }
+                .anatomyPart("drawer.hint", text: "\(hint.keys) \(hint.word)", font: .small)
+                .accessibilityLabel("\(hint.keys) \(hint.word)")
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func previewPanel(maxHeight: CGFloat) -> some View {
@@ -166,23 +283,8 @@ public struct PickerOverlay: View {
                     .foregroundStyle(theme.popupFg)
                     .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             } else {
-            PickerQueryField(
-                authoritativeText: state.query,
-                generation: state.queryGeneration,
-                acknowledgedEditSequence: state.acknowledgedQueryEditSeq,
-                placeholder: state.title.isEmpty ? "Search..." : state.title,
-                style: InlineEditFieldStyle(
-                    textColor: theme.popupFg,
-                    selectionBackgroundColor: theme.accent.opacity(0.35),
-                    selectionForegroundColor: theme.popupFg,
-                    insertionPointColor: theme.accent
-                ),
-                binds: state.binds,
-                sendAction: queryFieldAction,
-                completionPending: state.awaitingQueryCompletion,
-                awaitingCompletion: { state.awaitingQueryCompletion }
-            )
-            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                queryField
+                    .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             }
 
             if state.empty != nil {
@@ -202,6 +304,25 @@ public struct PickerOverlay: View {
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
+    }
+
+    private var queryField: some View {
+        PickerQueryField(
+            authoritativeText: state.query,
+            generation: state.queryGeneration,
+            acknowledgedEditSequence: state.acknowledgedQueryEditSeq,
+            placeholder: isDrawer ? "" : (state.title.isEmpty ? "Search..." : state.title),
+            style: InlineEditFieldStyle(
+                textColor: theme.popupFg,
+                selectionBackgroundColor: theme.accent.opacity(0.35),
+                selectionForegroundColor: theme.popupFg,
+                insertionPointColor: theme.accent
+            ),
+            binds: state.binds,
+            sendAction: queryFieldAction,
+            completionPending: state.awaitingQueryCompletion,
+            awaitingCompletion: { state.awaitingQueryCompletion }
+        )
     }
 
     @ViewBuilder
@@ -250,7 +371,7 @@ public struct PickerOverlay: View {
             }
 
             if case .ready = state.loadStatus, state.empty == nil, state.items.isEmpty && !state.query.isEmpty {
-                Text("No matches")
+                Text(isDrawer ? "No matches. Change your query or press Escape to return." : "No matches")
                     .font(Typography.font(.emphasis))
                     .foregroundStyle(theme.popupFg.opacity(0.35))
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -264,9 +385,11 @@ public struct PickerOverlay: View {
                                 // A section header is presentation only: it is not a button, has no activation identity, and selection, scrolling and clicks address the item below it.
                                 if let header = Self.sectionHeader(state.items, at: item.id) {
                                     PickerSectionHeader(title: header)
+                                        .anatomyPart("listRow.section", text: header, font: .small, enabled: isDrawer)
                                 }
                                 if let subheader = Self.subgroupHeader(state.items, at: item.id) {
                                     PickerSubgroupHeader(title: subheader)
+                                        .anatomyPart("listRow.section", text: subheader, font: .small, enabled: isDrawer)
                                 }
                                 Button {
                                     activate(item)
@@ -275,8 +398,9 @@ public struct PickerOverlay: View {
                                         item: item,
                                         isSelected: item.id == state.effectiveSelectedIndex,
                                         query: state.query,
-                                        itemHeight: Self.rowHeight(item),
-                                        isNextStep: state.empty != nil
+                                        itemHeight: isDrawer ? Self.itemHeight : Self.rowHeight(item),
+                                        isNextStep: state.empty != nil,
+                                        isDrawer: isDrawer
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -302,7 +426,12 @@ public struct PickerOverlay: View {
                         }
                     }
                     .frame(maxHeight: maxListHeight)
-                    .onChange(of: state.effectiveSelectedIndex) { _, newIndex in
+                    .onScrollGeometryChange(for: CGRect.self) { geometry in
+                        geometry.visibleRect
+                    } action: { _, viewport in
+                        if isDrawer { drawerViewport = viewport }
+                    }
+                    .onChange(of: state.effectiveSelectedIndex, initial: isDrawer) { _, newIndex in
                         withAnimation(nil) {
                             proxy.scrollTo(newIndex, anchor: .center)
                         }
@@ -549,6 +678,7 @@ private struct PickerItemRow: View {
     let query: String
     let itemHeight: CGFloat
     let isNextStep: Bool
+    let isDrawer: Bool
 
     @Environment(\.themeColors) private var theme
 
@@ -556,7 +686,7 @@ private struct PickerItemRow: View {
         HStack(spacing: Spacing.sm) {
             leadingSlot
             itemIcon
-            if item.stacksDescription {
+            if item.stacksDescription && !isDrawer {
                 VStack(alignment: .leading, spacing: Spacing.hairline) {
                     HStack(spacing: Spacing.sm) {
                         highlightedLabel
@@ -578,9 +708,18 @@ private struct PickerItemRow: View {
                 statusChip
             }
         }
-        .padding(.horizontal, Spacing.md)
+        .padding(.horizontal, isDrawer ? Spacing.lg : Spacing.md)
         .frame(height: itemHeight)
         .background(selectionBackground)
+        .anatomyPart("listRow.selection", enabled: isDrawer && isSelected)
+        .overlay(alignment: .leading) {
+            if isDrawer && isSelected {
+                RoundedRectangle(cornerRadius: Radius.accent)
+                    .fill(theme.accent)
+                    .frame(width: TasksDrawerMetrics.selectionEdgeWidth, height: itemHeight - Spacing.xs)
+                    .padding(.leading, Spacing.xs)
+            }
+        }
         .id(item.id)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(PickerOverlay.rowAccessibilityLabel(item)))
@@ -669,50 +808,59 @@ private struct PickerItemRow: View {
         let label = item.displayLabel
         let matchSet = item.displayMatchPositions
         let fg = isSelected ? theme.popupSelFg : theme.popupFg
+        let step: Typography.Step = isDrawer ? .body : .small
+        let font = isDrawer ? Typography.font(.body, design: .monospaced) : Typography.monospacedSmall
 
-        if isNextStep || matchSet.isEmpty {
-            Text(label)
-                .font(Typography.monospacedSmall)
-                .foregroundStyle(isNextStep ? theme.popupFg : fg)
+        Group {
+            if isNextStep || matchSet.isEmpty {
+                Text(label)
+                    .font(font)
+                    .foregroundStyle(isNextStep ? theme.popupFg : fg)
+                    .lineLimit(1)
+                    .anatomyPart("picker.stepLabel", text: label, font: step, monospaced: true, enabled: isNextStep)
+            } else {
+                Text(TextHighlighting.attributedString(
+                    label,
+                    matchPositions: matchSet,
+                    baseFont: font,
+                    matchFont: Typography.font(step, weight: .semibold, design: .monospaced),
+                    baseColor: Color(fg),
+                    matchColor: Color(theme.accent)
+                ))
                 .lineLimit(1)
-                .anatomyPart("picker.stepLabel", text: label, font: .small, monospaced: true, enabled: isNextStep)
-        } else {
-            Text(TextHighlighting.attributedString(
-                label,
-                matchPositions: matchSet,
-                baseFont: Typography.monospacedSmall,
-                matchFont: Typography.font(.small, weight: .semibold, design: .monospaced),
-                baseColor: Color(fg),
-                matchColor: Color(theme.accent)
-            ))
-            .lineLimit(1)
+            }
         }
+        .anatomyPart("listRow.title", text: label, font: .body, monospaced: true, enabled: isDrawer)
     }
 
     @ViewBuilder
     private var highlightedDescription: some View {
         let desc = item.description
         let descPositions = TextHighlighting.fuzzyMatchPositions(desc, query: query)
-        let fg = isSelected ? theme.popupSelFg.opacity(0.6) : theme.popupFg.opacity(0.35)
+        let fg = isSelected ? theme.popupSelFg.opacity(0.6) : (isDrawer ? theme.popupSecondaryFg : theme.popupFg.opacity(0.35))
+        let step: Typography.Step = isDrawer ? .small : .body
 
-        if descPositions.isEmpty {
-            Text(desc)
-                .font(Typography.font(.body))
-                .foregroundStyle(fg)
+        Group {
+            if descPositions.isEmpty {
+                Text(desc)
+                    .font(Typography.font(step))
+                    .foregroundStyle(fg)
+                    .lineLimit(1)
+                    .truncationMode(descriptionTruncation)
+            } else {
+                Text(TextHighlighting.attributedString(
+                    desc,
+                    matchPositions: descPositions,
+                    baseFont: Typography.font(step),
+                    matchFont: Typography.font(step, weight: .semibold),
+                    baseColor: Color(fg),
+                    matchColor: Color(theme.accent)
+                ))
                 .lineLimit(1)
                 .truncationMode(descriptionTruncation)
-        } else {
-            Text(TextHighlighting.attributedString(
-                desc,
-                matchPositions: descPositions,
-                baseFont: Typography.font(.body),
-                matchFont: Typography.font(.body, weight: .semibold),
-                baseColor: Color(fg),
-                matchColor: Color(theme.accent)
-            ))
-            .lineLimit(1)
-            .truncationMode(descriptionTruncation)
+            }
         }
+        .anatomyPart("listRow.meta", text: desc, font: step, enabled: isDrawer)
     }
 
     /// Paths keep their end (the file name). A row with a status chip keeps the start of its description (the route and account).
@@ -727,7 +875,7 @@ private struct PickerItemRow: View {
         if isSelected {
             RoundedRectangle(cornerRadius: Radius.sm)
                 .fill(theme.popupSelBg.opacity(isNextStep ? 0.35 : 0.7))
-                .padding(.horizontal, Spacing.hairline)
+                .padding(.horizontal, isDrawer ? Spacing.xs : Spacing.hairline)
         } else {
             Color.clear
         }

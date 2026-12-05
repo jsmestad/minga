@@ -54,7 +54,8 @@ public final class GUIState {
         minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
-        diagnosticsDrawerState: diagnosticsDrawerState, quickfixDrawerState: quickfixDrawerState
+        diagnosticsDrawerState: diagnosticsDrawerState, quickfixDrawerState: quickfixDrawerState,
+        pickerState: pickerState
     )
 
     /// Stable editor-scoped input created and owned by this GUI state.
@@ -275,6 +276,7 @@ public final class ShellHostInput {
     public let tasksDrawerState: TasksDrawerState
     public let diagnosticsDrawerState: DiagnosticsDrawerState
     public let quickfixDrawerState: QuickfixDrawerState
+    public let pickerState: PickerState
 
     public var currentTheme: ThemeColors { theme.current }
 
@@ -289,7 +291,8 @@ public final class ShellHostInput {
         minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
-        diagnosticsDrawerState: DiagnosticsDrawerState, quickfixDrawerState: QuickfixDrawerState
+        diagnosticsDrawerState: DiagnosticsDrawerState, quickfixDrawerState: QuickfixDrawerState,
+        pickerState: PickerState
     ) {
         self.theme = theme
         self.emptyStateState = emptyStateState
@@ -308,6 +311,7 @@ public final class ShellHostInput {
         self.tasksDrawerState = tasksDrawerState
         self.diagnosticsDrawerState = diagnosticsDrawerState
         self.quickfixDrawerState = quickfixDrawerState
+        self.pickerState = pickerState
     }
 }
 

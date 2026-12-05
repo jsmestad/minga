@@ -40,7 +40,8 @@ defmodule MingaEditor.Shell.Traditional.OutputDrawerWorkflow do
   @doc "Mints a new offer only when closing this drawer would uncover output."
   @spec offer_on_uncover(ShellState.t(), Drawers.kind()) :: OutputDrawer.offer() | nil
   def offer_on_uncover(%ShellState{} = shell, closing) do
-    if Drawers.hidden_under(ShellState.drawers(shell), closing) == :output, do: next_offer()
+    if Drawers.hidden_under(ShellState.drawers(shell), closing) == :output,
+      do: next_offer()
   end
 
   @spec next_offer() :: OutputDrawer.offer()

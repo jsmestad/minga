@@ -64,6 +64,9 @@
         "quickfix_drawer": {
           "rows": 32
         },
+        "switcher_drawer": {
+          "rows": 32
+        },
         "tasks_drawer+agent_chat": {
           "cols": 183,
           "rows": 32,

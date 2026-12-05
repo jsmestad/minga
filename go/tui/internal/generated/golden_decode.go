@@ -130,6 +130,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiPickerHeader":
 		v, n, err := DecodeGuiPickerHeader(payload, 0, len(payload))
 		return v, n, err
+	case "GuiPickerHints":
+		v, n, err := DecodeGuiPickerHints(payload, 0, len(payload))
+		return v, n, err
 	case "GuiPickerItems":
 		v, n, err := DecodeGuiPickerItems(payload, 0, len(payload))
 		return v, n, err

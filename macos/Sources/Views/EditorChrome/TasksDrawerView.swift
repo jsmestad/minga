@@ -28,8 +28,6 @@ public struct TasksDrawerView: View {
     public let availableHeight: CGFloat
 
     @Environment(\.themeColors) private var theme
-    /// The drawer's share of the column, a frontend-local presentation the user can drag; double-click resets it.
-    @State private var share: CGFloat = TasksDrawerMetrics.defaultShare
     @State private var dragStartShare: CGFloat?
 
     public var body: some View {
@@ -61,10 +59,13 @@ public struct TasksDrawerView: View {
                         }
                         .padding(.vertical, Spacing.sm)
                     }
-                    // The selected row stays on screen, so a key never acts on a task you cannot see.
-                    .onChange(of: selectedID(drawer)) { _, id in
-                        if let id { proxy.scrollTo(id) }
-                    }
+                    .modifier(RetainListDrawerViewport(
+                        viewport: state.viewport,
+                        key: drawer.visible ? .tasks(view: drawer.view, title: drawer.viewTitle, offset: drawer.viewOffset,
+                                                   selected: selectedID(drawer), emptySelection: drawer.empty?.selected) : nil
+                    ) {
+                        if drawer.view == .list, let id = selectedID(drawer) { proxy.scrollTo(id) }
+                    })
                 }
             }
             if !drawer.prompt.isEmpty {
@@ -84,7 +85,7 @@ public struct TasksDrawerView: View {
                     }
             }
         }
-        .frame(height: max(availableHeight * share, TasksDrawerMetrics.minimumHeight))
+        .frame(height: max(availableHeight * state.heightShare, TasksDrawerMetrics.minimumHeight))
         .background(theme.popupBg)
         .background(alignment: .topLeading) {
             ApprovalKeyboardDrawProbe(state: state.keyboardPresentation, offer: drawer.focused ? drawer.keyOffer : nil)
@@ -160,15 +161,15 @@ public struct TasksDrawerView: View {
                     .onHover { hovering in
                         if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
                     }
-                    .onTapGesture(count: 2) { share = TasksDrawerMetrics.defaultShare }
+                    .onTapGesture(count: 2) { state.resizePresentation(to: TasksDrawerMetrics.defaultShare) }
                     .gesture(
                         DragGesture(minimumDistance: 1)
                             .onChanged { value in
-                                let start = dragStartShare ?? share
+                                let start = dragStartShare ?? state.heightShare
                                 dragStartShare = start
                                 guard availableHeight > 0 else { return }
                                 let next = start - value.translation.height / availableHeight
-                                share = min(max(next, TasksDrawerMetrics.minimumShare), TasksDrawerMetrics.maximumShare)
+                                state.resizePresentation(to: next)
                             }
                             .onEnded { _ in dragStartShare = nil }
                     )
@@ -362,6 +363,7 @@ struct TasksDrawerRowView: View {
             if row.isSelected {
                 Rectangle().fill(stateColor).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                     .padding(.leading, Spacing.xs)
+                    .anatomyPart("listRow.selection", text: row.title)
             }
         }
         .contentShape(Rectangle())
@@ -511,6 +513,131 @@ struct ApprovalKeyboardDrawProbe: NSViewRepresentable {
             super.viewDidUnhide()
             needsDisplay = true
         }
+    }
+}
+
+/// A new offer, view or committed selection wins over a remembered local offset.
+enum ListDrawerViewportKey: Equatable {
+    case tasks(view: Wire.TasksDrawer.View, title: String, offset: Int, selected: String?, emptySelection: UInt8?)
+    case diagnostics(offer: UInt64, selected: UInt64, emptySelection: UInt8?)
+    case quickfix(offer: UInt64, selected: UInt32)
+
+    /// A different selection in the same resident list does not by itself
+    /// invalidate its measured viewport. Replacing the offer or view does.
+    func hasSameList(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.tasks(.list, _, _, _, let empty), .tasks(.list, _, _, _, let otherEmpty)):
+            return (empty == nil) == (otherEmpty == nil)
+        case (.diagnostics(let offer, _, _), .diagnostics(let otherOffer, _, _)),
+             (.quickfix(let offer, _), .quickfix(let otherOffer, _)):
+            return offer == otherOffer
+        default:
+            return false
+        }
+    }
+}
+
+/// A discardable native reading position, owned by the drawer state rather than
+/// by a SwiftUI view that is destroyed when another drawer takes its slot.
+final class ListDrawerViewport {
+    private var saved: (key: ListDrawerViewportKey, offset: CGFloat)?
+    private var active: (mount: UUID, key: ListDrawerViewportKey)?
+
+    func install(mount: UUID, key: ListDrawerViewportKey, restore: Bool) -> CGFloat? {
+        let previous = active
+        active = (mount, key)
+        if restore, saved?.key == key { return saved?.offset }
+        if let previous, previous.mount == mount, previous.key.hasSameList(as: key),
+           let saved, saved.key == previous.key {
+            // Revealing an already-visible selection can be a geometry no-op.
+            // Carry the last measured position to the new committed selection;
+            // a real move will replace it when the list reports its geometry.
+            self.saved = (key, saved.offset)
+        } else {
+            saved = nil
+        }
+        return nil
+    }
+
+    func record(offset: CGFloat, for key: ListDrawerViewportKey, mount: UUID) {
+        guard let active, active.mount == mount,
+              active.key == key || active.key.hasSameList(as: key) else { return }
+        saved = (active.key, offset)
+    }
+
+    func detach(mount: UUID) {
+        if active?.mount == mount { active = nil }
+    }
+
+    func reset() {
+        active = nil
+        saved = nil
+    }
+}
+
+/// Applies the same cover/uncover behavior to every native list drawer. SwiftUI
+/// owns the actual scroll geometry; the BEAM continues to own the selection.
+struct RetainListDrawerViewport: ViewModifier {
+    let viewport: ListDrawerViewport
+    let key: ListDrawerViewportKey?
+    let revealSelection: () -> Void
+
+    @State private var position = ScrollPosition()
+    @State private var mount = UUID()
+    @State private var installedKey: ListDrawerViewportKey?
+    @State private var restoringOffset: CGFloat?
+
+    private struct Geometry: Equatable {
+        let offset: CGFloat
+        let maximum: CGFloat
+
+        init(_ scroll: ScrollGeometry) {
+            maximum = max(0, scroll.contentSize.height + scroll.contentInsets.top
+                          + scroll.contentInsets.bottom - scroll.containerSize.height)
+            offset = min(maximum, max(0, scroll.contentOffset.y + scroll.contentInsets.top))
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onChange(of: key, initial: true) { _, next in
+                // The committed hidden model can reach SwiftUI before the shell
+                // removes this view. It is not a new list or selection.
+                guard let next else {
+                    installedKey = nil
+                    restoringOffset = nil
+                    viewport.detach(mount: mount)
+                    return
+                }
+                let remount = installedKey == nil
+                installedKey = next
+                if let saved = viewport.install(mount: mount, key: next, restore: remount) {
+                    restoringOffset = saved
+                    position.scrollTo(y: saved)
+                } else {
+                    restoringOffset = nil
+                    revealSelection()
+                }
+            }
+            .onScrollGeometryChange(for: Geometry.self) { Geometry($0) } action: { _, geometry in
+                guard let key else { return }
+                // A new ScrollView first lays out at the top. Do not replace its
+                // saved reading position with that transient initial geometry.
+                if let restoringOffset {
+                    guard restoringOffset == 0 || geometry.maximum > 0,
+                          abs(geometry.offset - min(restoringOffset, geometry.maximum)) <= 0.5 else { return }
+                    self.restoringOffset = nil
+                }
+                viewport.record(offset: geometry.offset, for: key, mount: mount)
+            }
+            .onScrollPhaseChange { _, phase, context in
+                guard let key, installedKey == key, phase == .interacting || phase == .decelerating || phase == .tracking else { return }
+                // A new user gesture overrides a pending presentation restoration.
+                restoringOffset = nil
+                viewport.record(offset: Geometry(context.geometry).offset, for: key, mount: mount)
+            }
+            .onDisappear { viewport.detach(mount: mount) }
     }
 }
 

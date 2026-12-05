@@ -15,6 +15,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   alias MingaEditor.UI.Picker.FilePreview
   alias MingaEditor.UI.Picker.FileSource
   alias MingaEditor.UI.Picker.ProjectFileCandidate
+  alias MingaEditor.UI.Picker.SwitcherSource
 
   @preview_max_lines 50
 
@@ -47,8 +48,10 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
            activation_offer: activation_offer
          } = picker_state
        ) do
+    presentation = if source == SwitcherSource, do: :switcher, else: :popup
+
     {has_preview, preview_lines} =
-      if Picker.offering_next_steps?(picker),
+      if presentation == :switcher or Picker.offering_next_steps?(picker),
         do: {false, nil},
         else: picker_preview(ctx, picker_state)
 
@@ -72,6 +75,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
 
     %PickerModel{
       visible?: true,
+      presentation: presentation,
       title: picker.title,
       query: picker.query,
       query_generation: query_generation,
@@ -93,7 +97,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
       preview_lines: preview_lines,
       empty: empty_model(picker.empty),
       list_keys?: Picker.list_keys?(picker),
-      hints: empty_hints(picker, bindings)
+      hints: hints(picker, presentation, bindings)
     }
   end
 
@@ -117,14 +121,19 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   defp key_preview(:picker_complete), do: :completion
   defp key_preview(_command), do: :none
 
-  # An empty picker's footer names what its list can do (move, run and close with next-step rows; close alone without),
-  # in the keys of the picker keymap the key handler resolves against. A picker with results draws its own footer.
-  @spec empty_hints(Picker.t(), [{Minga.Keymap.Bindings.key(), atom()}]) :: [
+  @spec hints(Picker.t(), :popup | :switcher, [{Minga.Keymap.Bindings.key(), atom()}]) :: [
           {String.t(), String.t()}
         ]
-  defp empty_hints(%Picker{empty: nil}, _bindings), do: []
+  defp hints(%Picker{empty: nil}, :popup, _bindings), do: []
 
-  defp empty_hints(%Picker{} = picker, bindings) do
+  defp hints(%Picker{empty: nil} = picker, :switcher, bindings) do
+    Minga.Keymap.PromptKeys.switcher_hints(
+      picker.filtered != [],
+      fn command -> for {key, ^command} <- bindings, do: key end
+    )
+  end
+
+  defp hints(%Picker{} = picker, _presentation, bindings) do
     Minga.Keymap.PromptKeys.picker_hints(
       picker.filtered != [],
       Picker.list_keys?(picker),

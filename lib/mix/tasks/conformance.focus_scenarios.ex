@@ -108,11 +108,15 @@ defmodule Mix.Tasks.Conformance.FocusScenarios do
   def transition(state, :picker_open) do
     picker = %MingaEditor.State.Picker{}
     payload = MingaEditor.State.ModalOverlay.Picker.new(picker)
-    put_shell(state, Shell.open_modal(Runtime.state(state.shell_runtime), {:picker, payload}))
+
+    put_shell(
+      state,
+      Shell.open_modal(Runtime.state(state.shell_runtime), {:picker, payload}, nil)
+    )
   end
 
   def transition(state, :picker_close),
-    do: put_shell(state, Shell.dismiss_modal(Runtime.state(state.shell_runtime)))
+    do: put_shell(state, Shell.dismiss_modal(Runtime.state(state.shell_runtime), nil))
 
   def transition(state, :search_open),
     do: put_search(state, Search.focus_gui_search(state.workspace.search, false))

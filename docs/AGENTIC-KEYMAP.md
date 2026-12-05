@@ -519,6 +519,8 @@ You are here when Minga shows rows to choose from: a picker with a query line, t
 
 Find file, project search, the file switcher and every other list with a query line. Typing always edits the query, so only these keys are commands:
 
+The file switcher (`SPC ,` or **Switch file** in the mode pill) opens just above the modeline, covering any open drawer. Press `esc` to restore that drawer and its selection. Unlike `SPC SPC`, the switcher does not preview files as you move through the list.
+
 | Keys | Action |
 |------|--------|
 | `⌃J` or Down | Next row |

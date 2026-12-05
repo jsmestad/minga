@@ -109,7 +109,7 @@ enum RenderCommand: Sendable {
     case guiCompletionSelection(generation: UInt32, selectedItemID: String, documentation: String)
     case guiWhichKey(Wire.WhichKey)
     case guiStatusBar(StatusBarUpdate)
-    case guiPicker(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, items: [Wire.PickerItem], modePrefix: String, loadStatus: Wire.PickerLoadStatus, queryGeneration: UInt32, acknowledgedQueryEditSeq: UInt32, activationGeneration: UInt32, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = [])
+    case guiPicker(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, items: [Wire.PickerItem], modePrefix: String, loadStatus: Wire.PickerLoadStatus, queryGeneration: UInt32, acknowledgedQueryEditSeq: UInt32, activationGeneration: UInt32, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = [], presentation: Wire.PickerPresentation = .popup)
     case guiPickerSelection(generation: UInt32, selectedItemID: UInt32)
     case guiActMenu(Wire.ActMenu?)
     case guiPickerPreview(visible: Bool, lines: [Wire.PickerPreviewLine])
@@ -1493,6 +1493,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var pkEmpty: Wire.EmptyList? = nil
         var pkListKeys = false
         var pkHints: [Wire.KeyHint] = []
+        var pkPresentation: Wire.PickerPresentation = .popup
 
         // The section-dispatch loop stays hand-written (it owns the outer framing);
         // each section body is decoded by the schema-generated, window-aware
@@ -1520,6 +1521,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                     pkTitle = h.title
                     pkActivationGeneration = h.activationGeneration
                     pkListRevision = h.listRevision
+                    pkPresentation = Wire.PickerPresentation(rawValue: h.presentation) ?? .popup
 
                 case 0x02: // Query
                     let (q, _) = try GeneratedProtocol.decodeGuiPickerQuery(data, psStart, psEnd)
@@ -1582,6 +1584,9 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 case 0x09: // Preview activation with unmodified Enter
                     let (permission, _) = try GeneratedProtocol.decodeGuiPickerEnterSelection(data, psStart, psEnd)
                     pkEnterSelects = permission.selects == 1
+                case 0x0A: // Hints for a populated switcher
+                    let (hints, _) = try GeneratedProtocol.decodeGuiPickerHints(data, psStart, psEnd)
+                    pkHints = hints.map { Wire.KeyHint(keys: $0.keys, word: $0.word) }
 
                 default: break
                 }
@@ -1594,7 +1599,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             pickerPos = psEnd
         }
 
-        return (.guiPicker(visible: pkVisible, selectedIndex: pkSelectedIndex, filteredCount: pkFilteredCount, totalCount: pkTotalCount, title: pkTitle, query: pkQuery, hasPreview: pkHasPreview, items: pkItems, modePrefix: pkModePrefix, loadStatus: pkLoadStatus, queryGeneration: pkQueryGeneration, acknowledgedQueryEditSeq: pkAcknowledgedQueryEditSeq, activationGeneration: pkActivationGeneration, listRevision: pkListRevision, empty: pkEmpty, listKeys: pkListKeys, keys: pkKeys, enterSelects: pkEnterSelects, hints: pkHints), pickerPos - offset)
+        return (.guiPicker(visible: pkVisible, selectedIndex: pkSelectedIndex, filteredCount: pkFilteredCount, totalCount: pkTotalCount, title: pkTitle, query: pkQuery, hasPreview: pkHasPreview, items: pkItems, modePrefix: pkModePrefix, loadStatus: pkLoadStatus, queryGeneration: pkQueryGeneration, acknowledgedQueryEditSeq: pkAcknowledgedQueryEditSeq, activationGeneration: pkActivationGeneration, listRevision: pkListRevision, empty: pkEmpty, listKeys: pkListKeys, keys: pkKeys, enterSelects: pkEnterSelects, hints: pkHints, presentation: pkPresentation), pickerPos - offset)
 
     case .guiPickerSelection:
         guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }

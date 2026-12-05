@@ -72,6 +72,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
         ]
       ),
       Entry.built("files.switcher.no_match",
+        # The board shows a project-backed no-match, not a standalone file with no active project.
+        start: [file_picker_inventory: []],
         reach: "1 SPC , chrome_stat_test",
         recognize: &switcher_no_match?/1,
         checks: [

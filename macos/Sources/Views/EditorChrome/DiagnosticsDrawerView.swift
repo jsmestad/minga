@@ -44,12 +44,14 @@ public struct DiagnosticsDrawerView: View {
                     .padding(.horizontal, Spacing.lg)
                     .padding(.vertical, Spacing.sm)
                 }
-                .onChange(of: drawer.selectedID, initial: true) { _, id in
-                    if id != 0 { proxy.scrollTo(id) }
-                }
-                .onChange(of: drawer.empty?.selected, initial: true) { _, selected in
-                    if let selected { proxy.scrollTo(Int(selected)) }
-                }
+                .modifier(RetainListDrawerViewport(
+                    viewport: state.viewport,
+                    key: drawer.offer != 0 ? .diagnostics(offer: drawer.offer, selected: drawer.selectedID,
+                                                        emptySelection: drawer.empty?.selected) : nil
+                ) {
+                    if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
+                    if let selected = drawer.empty?.selected { proxy.scrollTo(Int(selected)) }
+                })
             }
         }
         .frame(height: max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight))
@@ -116,6 +118,7 @@ public struct DiagnosticsDrawerView: View {
                 if selected {
                     Rectangle().fill(color).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                         .padding(.leading, Spacing.xs)
+                        .anatomyPart("listRow.selection", text: row.message)
                         .allowsHitTesting(false)
                 }
             }

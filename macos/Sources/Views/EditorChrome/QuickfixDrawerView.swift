@@ -44,9 +44,12 @@ public struct QuickfixDrawerView: View {
                     .padding(.horizontal, Spacing.lg)
                     .padding(.vertical, Spacing.sm)
                 }
-                .onChange(of: drawer.selectedID, initial: true) { _, id in
-                    if id != 0 { proxy.scrollTo(id) }
-                }
+                .modifier(RetainListDrawerViewport(
+                    viewport: state.viewport,
+                    key: drawer.offer != 0 ? .quickfix(offer: drawer.offer, selected: drawer.selectedID) : nil
+                ) {
+                    if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
+                })
             }
         }
         .frame(height: max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight))
@@ -116,6 +119,7 @@ public struct QuickfixDrawerView: View {
                 if selected {
                     Rectangle().fill(theme.accent).frame(width: TasksDrawerMetrics.selectionEdgeWidth)
                         .padding(.leading, Spacing.xs)
+                        .anatomyPart("listRow.selection", text: row.location)
                         .allowsHitTesting(false)
                 }
             }

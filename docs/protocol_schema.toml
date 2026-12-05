@@ -125,7 +125,8 @@ version = "2.0.0"
 # protocol_version 81 (#4688) adds the source Review position and terminal Review frame to full and incremental window content.
 # protocol_version 82 (#4688) adds the pane-scoped semantic Review document, exact presented review actions and selected comparison row marks in gui_gutter.
 # protocol_version 83 (#4923) adds verified source links to plain and styled completed tool rows and their exact activation.
-protocol_version = 83
+# protocol_version 84 (#4809) appends picker presentation (0 popup, 1 switcher drawer) and adds the switcher's action hints section.
+protocol_version = 84
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -3257,6 +3258,7 @@ fields = [
   { name = "title", type = "string16", optional = true },
   { name = "activation_generation", type = "u32", optional = true },
   { name = "list_revision", type = "u32", optional = true },
+  { name = "presentation", type = "u8", optional = true },
 ]
 
 [[sections]]
@@ -3325,6 +3327,15 @@ id = 0x09
 name = "enter_selection"
 # Whether unmodified Enter resolves to picker_select now. Other keys, remapped Enter, and act-menu Enter go to the BEAM.
 fields = [{ name = "selects", type = "u8" }]
+
+[[sections]]
+opcode = "gui_picker"
+id = 0x0A
+name = "hints"
+# The switcher's action hints from the active picker keymap when results are shown.
+layout = "counted_array"
+count_type = "u8"
+element = "key_hint"
 
 # gui_agent_chat (0x78) sections
 

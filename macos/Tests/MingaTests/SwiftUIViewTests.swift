@@ -1489,6 +1489,44 @@ struct PickerOverlayActivationTests {
         #expect(spy.actions == [.semanticItemActivate(surface: .picker, intent: 1, generation: 99, itemID: Data([0, 0, 0, 43]))])
     }
 
+    @Test("The switcher fits complete scrolled result rows and activates the exact duplicate basename")
+    @MainActor func switcherRows() throws {
+        let state = PickerState()
+        let spy = SpyEncoder()
+        state.update(
+            visible: true, selectedIndex: 2, filteredCount: 4, totalCount: 4,
+            title: "Find file", query: "", hasPreview: true,
+            rawItems: [
+                .init(iconColor: 0, flags: 0, label: "first.txt", description: "", annotation: "SPC 1",
+                      matchPositions: [], activationID: 4, group: "Pinned"),
+                .init(iconColor: 0, flags: 0, label: "settings.txt", description: "apps/api/config", annotation: "",
+                      matchPositions: [], activationID: 8, group: "Pinned"),
+                .init(iconColor: 0, flags: 0, label: "settings.txt", description: "apps/web/config", annotation: "unsaved",
+                      matchPositions: [], activationID: 19, group: "Changed", subgroup: "Minga task"),
+                .init(iconColor: 0, flags: 0, label: "recent.txt", description: "", annotation: "2 min",
+                      matchPositions: [], activationID: 24, group: "Recent")
+            ],
+            activationGeneration: 99, hints: [.init(keys: "⌃T", word: "pin")], presentation: .switcher
+        )
+        state.updatePreview(lines: [[.init(fgColor: 0, bold: false, text: "stale code preview")]])
+        let sut = PickerOverlay(state: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) },
+                                drawerAvailableHeight: 500)
+            .environment(\.themeColors, ThemeColors())
+        let body = try sut.inspect()
+        let web = try #require(body.findAll(ViewType.Button.self).first {
+            (try? $0.accessibilityValue().string()) == "selected, apps/web/config"
+        })
+        try web.tap()
+        #expect(spy.actions == [.semanticItemActivate(surface: .picker, intent: 1, generation: 99, itemID: Data([0, 0, 0, 19]))])
+        let strings = body.findAll(ViewType.Text.self).compactMap { try? $0.string() }
+        #expect(!strings.contains("stale code preview"))
+        #expect(strings.contains("Find file ›"))
+        #expect(strings.contains("⌃T"))
+        #expect(strings.contains("pin"))
+        #expect(PickerOverlay.visibleDrawerRows(state.items, viewport: CGRect(x: 0, y: 40, width: 600, height: 100)) == 2)
+        #expect(PickerOverlay.visibleDrawerRows(state.items, viewport: CGRect(x: 0, y: 70, width: 600, height: 90)) == 1)
+    }
+
     @Test("Picker choices expose selected and unavailable state")
     @MainActor func pickerAccessibilityState() throws {
         let state = PickerState()

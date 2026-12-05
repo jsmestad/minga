@@ -1,8 +1,8 @@
 defmodule MingaEditor.UI.Picker.SwitcherNextSteps do
   @moduledoc """
-  The next steps the switcher (`SPC ,`) and the file pickers offer when a query matches nothing: create the file the query names, or search the project for the query.
+  The next steps the switcher (`SPC ,`) and the file pickers offer when a query matches nothing. Without a directory workspace, offer to open one rather than create a file or search an unavailable project.
 
-  The prompt owns every typed key, so these are result rows reached with `⌃J` / `⌃K`, never chords. Create is first, so `↩` on a query with no match creates the file (`docs/design/keys.md`, "File switcher").
+  The prompt owns every typed key, so these are result rows reached with `⌃J` / `⌃K`, never chords. In a project, Create is first, so `↩` on a query with no match creates the file (`docs/design/keys.md`, "File switcher").
   """
 
   alias Minga.Project
@@ -13,32 +13,61 @@ defmodule MingaEditor.UI.Picker.SwitcherNextSteps do
   alias MingaEditor.UI.Picker.ProjectSearchSource
 
   @typedoc "A switcher next step, carried in the row's item id."
-  @type step :: {:create, relative_path :: String.t()} | {:search_project, String.t()}
+  @type step ::
+          {:create, relative_path :: String.t()}
+          | {:search_project, String.t()}
+          | {:command, :project_add | :project_switch}
+
+  @type availability :: :project | :projectless | {:unavailable, String.t()}
+
+  @doc "Guidance when a project has not been opened."
+  @spec no_project_message() :: String.t()
+  def no_project_message, do: "No directory workspace active. Open a folder or switch project."
 
   @doc """
   The offer for a query that matched nothing, or `nil` for an empty query. `searched` says what was searched, such as `"3 open buffers"`.
   """
-  @spec empty(String.t(), String.t()) :: Empty.t() | nil
-  def empty(query, searched) when is_binary(query) and is_binary(searched) do
+  @spec empty(String.t(), String.t(), availability()) :: Empty.t() | nil
+  def empty(query, searched, availability \\ :project)
+      when is_binary(query) and is_binary(searched) do
     case String.trim(query) do
       "" ->
         nil
 
       name ->
+        {guidance, rows} = next_steps(name, availability)
+        why = "Searched #{searched}."
+
         %Empty{
           title: "Nothing matches #{Empty.quoted(name)}.",
-          why: "Searched #{searched}.",
-          rows: [
-            Empty.row({:create, name}, "Create #{name}", "new file"),
-            Empty.row(
-              {:search_project, name},
-              "Search the project for #{name}",
-              Minga.Keymap.Active.leader_key(:search_project)
-            )
-          ]
+          why: if(guidance, do: why <> " " <> guidance, else: why),
+          rows: rows
         }
     end
   end
+
+  @spec next_steps(String.t(), availability()) :: {String.t() | nil, [Item.t()]}
+  defp next_steps(name, :project) do
+    {nil,
+     [
+       Empty.row({:create, name}, "Create #{name}", "new file"),
+       Empty.row(
+         {:search_project, name},
+         "Search the project for #{name}",
+         Minga.Keymap.Active.leader_key(:search_project)
+       )
+     ]}
+  end
+
+  defp next_steps(_name, :projectless) do
+    {no_project_message(),
+     [
+       Empty.command_row(:project_add, "Open a folder"),
+       Empty.command_row(:project_switch, "Switch project")
+     ]}
+  end
+
+  defp next_steps(_name, {:unavailable, message}), do: {message, []}
 
   @doc "Counts a noun for the why line: `1 open buffer`, `3 open buffers`."
   @spec count(non_neg_integer(), String.t()) :: String.t()
@@ -51,6 +80,9 @@ defmodule MingaEditor.UI.Picker.SwitcherNextSteps do
 
   def run(%Item{id: {:next_step, {:search_project, query}}}, state),
     do: ProjectSearchSource.search(state, query)
+
+  def run(%Item{id: {:next_step, {:command, _command}}} = item, state),
+    do: Empty.run_command(item, state)
 
   # Buffers open existing files, so Create makes the file and its folders first, as the file tree's New file does.
   # A file that already exists is opened, never touched; a folder is not a file to create.

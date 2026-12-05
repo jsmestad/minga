@@ -1316,6 +1316,12 @@ public enum Wire {
         }
     }
 
+    /// The committed picker presentation. Unrecognized wire values use popup placement.
+    public enum PickerPresentation: UInt8, Sendable {
+        case popup = 0
+        case switcher = 1
+    }
+
     /// Async loading status for picker sources.
     public enum PickerLoadStatus: Sendable, Equatable {
         case ready
