@@ -731,6 +731,11 @@ defmodule MingaEditor.Commands.Helpers do
       {true, :yank, {start_pos, end_pos}} ->
         apply_linewise_text_object(buf, state, start_pos, end_pos, :yank)
 
+      # An empty inner quote has a valid insertion point but no character to operate on.
+      {false, action, {first, last}} when first > last ->
+        Buffer.move_to(buf, first)
+        if action == :yank, do: put_register(state, "", :yank), else: reset_active_register(state)
+
       {false, :delete, {start_pos, end_pos}} ->
         text = Document.content_between_inclusive(gb, start_pos, end_pos)
         Buffer.delete_range(buf, start_pos, end_pos)

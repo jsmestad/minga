@@ -51,6 +51,36 @@ defmodule Minga.Conformance.TextObjectsTest do
       compare: @compare
     },
     %{
+      name: "ci double quote inserts between empty quotes",
+      type: :text_object,
+      content: ~s[α"" tail],
+      cursor: %{line: 0, col: 2},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["aci"NEW<Esc>],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "di single quote preserves an empty pair and the delete register",
+      type: :text_object,
+      content: "x''y",
+      cursor: %{line: 0, col: 1},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["adi'],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
+      name: "yi double quote yanks no delimiters from an empty pair",
+      type: :text_object,
+      content: ~s[x""y],
+      cursor: %{line: 0, col: 2},
+      register_setup: %{"a" => "kept"},
+      keys: ~S["ayi"],
+      capture_registers: ["a"],
+      compare: [:content, :cursor, :mode, :registers]
+    },
+    %{
       name: "da double quote deletes around quotes",
       type: :text_object,
       content: "say \"hello\" now",
