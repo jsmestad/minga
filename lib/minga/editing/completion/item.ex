@@ -224,11 +224,12 @@ defmodule Minga.Editing.Completion.Item do
           | :column_out_of_range
           | :column_not_boundary
           | :inverted_range
+          | :stale_edit
 
   @doc """
   Resolves a text edit's LSP range to a half-open byte column range on the line where completion was requested.
 
-  The range's `character` offsets count units of the provider's position `encoding`: UTF-16 code units unless the server negotiated another encoding. `line_text` is the text of `cursor_line` when the request was sent; `follow_cursor/3` then moves the range onto the current text. LSP requires a completion edit to stay on the line where completion was requested, so a range on any other line, or spanning lines, is rejected. Each offset must name a code point boundary inside the line.
+  The range's `character` offsets count units of the provider's position `encoding`: UTF-16 code units unless the server negotiated another encoding. `line_text` is the text of `cursor_line` when the request was sent; `follow_cursor/3` then moves the range onto the current text if cursor-local edits explain the change. LSP requires a completion edit to stay on the line where completion was requested, so a range on any other line, or spanning lines, is rejected. Each offset must name a code point boundary inside the line.
   """
   @spec byte_columns(text_edit(), non_neg_integer(), String.t(), PositionEncoding.encoding()) ::
           {:ok, {non_neg_integer(), non_neg_integer()}} | {:error, text_edit_error()}
@@ -263,15 +264,38 @@ defmodule Minga.Editing.Completion.Item do
   @doc """
   Moves a byte column range on the request line to the same text on the current line.
 
-  Since the request, the user typed or deleted text at the cursor, so only the text between `request_col` and `cursor_col` changed. A column at or before both stays. A column at or after the request column moves by the net change, so an end at the request column follows the cursor and covers typed text, and an end past it keeps its distance from the cursor. A column inside deleted text lands at the cursor.
+  The request and current line must agree before the earlier cursor and after both cursors. Otherwise the cursor movement cannot be explained by typing or deleting at the request cursor, and moving the range could overwrite unrelated text.
+
+  A column at or before both cursors stays. A column at or after the request column moves by the net change, so an end at the request column follows the cursor and covers typed text, and an end past it keeps its distance from the cursor. A column inside deleted text lands at the cursor.
   """
   @spec follow_cursor(
+          {non_neg_integer(), non_neg_integer()},
+          {non_neg_integer(), String.t()},
+          {non_neg_integer(), String.t()}
+        ) :: {:ok, {non_neg_integer(), non_neg_integer()}} | {:error, :stale_edit}
+  def follow_cursor({start_col, end_col}, {request_col, text}, {cursor_col, text})
+      when start_col <= end_col and request_col !== cursor_col,
+      do: {:error, :stale_edit}
+
+  def follow_cursor({start_col, end_col} = range, {request_col, request_text}, {cursor_col, text})
+      when start_col <= end_col do
+    unchanged_until = min(request_col, cursor_col)
+
+    if binary_part(request_text, 0, unchanged_until) == binary_part(text, 0, unchanged_until) and
+         binary_part(request_text, request_col, byte_size(request_text) - request_col) ==
+           binary_part(text, cursor_col, byte_size(text) - cursor_col) do
+      {:ok, shift_columns(range, request_col, cursor_col)}
+    else
+      {:error, :stale_edit}
+    end
+  end
+
+  @spec shift_columns(
           {non_neg_integer(), non_neg_integer()},
           non_neg_integer(),
           non_neg_integer()
         ) :: {non_neg_integer(), non_neg_integer()}
-  def follow_cursor({start_col, end_col}, request_col, cursor_col)
-      when start_col <= end_col and is_integer(request_col) and is_integer(cursor_col) do
+  defp shift_columns({start_col, end_col}, request_col, cursor_col) do
     unchanged_until = min(request_col, cursor_col)
     delta = cursor_col - request_col
 
