@@ -198,6 +198,13 @@ class PublishHomebrewReleaseTest(unittest.TestCase):
         self.assert_failure(self.run_publisher(extra=("--with-gtk",)), f"minga-gtk_{VERSION}_arm64.deb")
         self.assertEqual(self.state()["events"], [])
 
+    def test_gtk_release_refuses_a_missing_fedora_companion(self):
+        for name in (f"minga-gtk_{VERSION}_amd64.deb", f"minga-gtk_{VERSION}_arm64.deb",
+                     f"minga-gtk-{VERSION}.x86_64.rpm"):
+            (self.bundle / name).write_bytes(b"qualified gtk package")
+        self.assert_failure(self.run_publisher(extra=("--with-gtk",)), f"minga-gtk-{VERSION}.aarch64.rpm")
+        self.assertEqual(self.state()["events"], [])
+
     def test_resumes_pinned_draft_and_uploads_only_the_missing_asset(self):
         present = [asset(name) for name in ALL if name != TUI]
         self.seed(release=release(), tag=tag(), assets=present)

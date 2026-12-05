@@ -328,22 +328,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(dpkg --print-architecture)" = "$DEB_ARCH"
-          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libgirepository1.0-dev dpkg-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev libgirepository1.0-dev dpkg-dev rpm
           make native.gtk
           packaging="$GITHUB_WORKSPACE/trusted/scripts"
           "$packaging/build-tui-packages" "$CANDIDATE_ROOT/out/$PAYLOAD" --version "$VERSION" \
-            --arch "$TARGET_ARCH" --output "$CANDIDATE_ROOT/debs" --deb-only \
+            --arch "$TARGET_ARCH" --output "$CANDIDATE_ROOT/debs" \
             --gtk-renderer "$PWD/priv/minga-renderer-gtk"
           "$packaging/smoke-linux-gtk-package" "$CANDIDATE_ROOT/debs" "$VERSION" "$DEB_ARCH"
-          package="minga-gtk_${VERSION}_${DEB_ARCH}.deb"
+          "$packaging/smoke-fedora-gtk-package" "$CANDIDATE_ROOT/debs" "$VERSION" "$TARGET_ARCH"
           cd "$CANDIDATE_ROOT/debs"
-          sha256sum "$package" > "$package.sha256"
+          sha256sum "minga-gtk_${VERSION}_${DEB_ARCH}.deb" > "minga-gtk_${VERSION}_${DEB_ARCH}.deb.sha256"
+          sha256sum "minga-gtk-${VERSION}.${TARGET_ARCH}.rpm" > "minga-gtk-${VERSION}.${TARGET_ARCH}.rpm.sha256"
       - name: Retain the exact installed and tested Linux GUI companion
         if: matrix.gtk_debarch && needs.validate.outputs.has_gtk == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: linux-gtk-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.gtk_debarch }}
-          path: ${{ env.CANDIDATE_ROOT }}/debs/minga-gtk_*
+          path: |
+            ${{ env.CANDIDATE_ROOT }}/debs/minga-gtk_*
+            ${{ env.CANDIDATE_ROOT }}/debs/minga-gtk-*
           if-no-files-found: error
           retention-days: ${{ env.RETENTION_DAYS }}
           overwrite: false
@@ -796,6 +799,12 @@ jobs:
             test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
             cp "$package" ../bundle/
           done
+          for arch in x86_64 aarch64; do
+            package="minga-gtk-${VERSION}.${arch}.rpm"
+            sha256sum --check --strict "$package.sha256"
+            test "$(rpm -qp --queryformat '%{NAME} %{VERSION} %{ARCH}' "$package")" = "minga-gtk ${VERSION/-dev./~dev.} $arch"
+            cp "$package" ../bundle/
+          done
       - name: Check the released source and version and preflight the tap
         id: tap
         env:
@@ -1015,7 +1024,8 @@ jobs:
             "minga-$VERSION.x86_64.rpm" "minga-$VERSION.aarch64.rpm"
             "minga_${VERSION}_linux_x86_64.tar.gz" "minga_${VERSION}_linux_aarch64.tar.gz")
           if [[ "$MINGA_RELEASE_WITH_GTK" == true ]]; then
-            assets+=("minga-gtk_${VERSION}_amd64.deb" "minga-gtk_${VERSION}_arm64.deb")
+            assets+=("minga-gtk_${VERSION}_amd64.deb" "minga-gtk_${VERSION}_arm64.deb"
+              "minga-gtk-${VERSION}.x86_64.rpm" "minga-gtk-${VERSION}.aarch64.rpm")
           fi
           for name in "${assets[@]}"; do
             digest=$(jq -er --arg name "$name" '[.assets[] | select(.name == $name and .state == "uploaded")] | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' release.json)

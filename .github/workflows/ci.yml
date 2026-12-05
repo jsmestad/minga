@@ -179,6 +179,8 @@ jobs:
               "test/scripts/render_aur_pkgbuild_test.py",
               "scripts/smoke-linux-packages",
               "scripts/smoke-linux-gtk-package",
+              "scripts/smoke-fedora-gtk-package",
+              "scripts/smoke-installed-linux-gtk",
               "test/scripts/frontend_launcher_test.py",
               "scripts/linux-packaging-toolchain",
               "scripts/build-package-repos",

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Exercise the installed core and GTK companion from a clean profile on Xvfb.
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 VERSION" >&2
+  exit 2
+fi
+version=$1
+
+export LC_ALL=C.UTF-8
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+export HOME="$home" TMPDIR="$home/tmp" XDG_RUNTIME_DIR="$home/runtime"
+export XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
+export XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state"
+install -d -m 700 "$XDG_RUNTIME_DIR" "$TMPDIR"
+cd "$home"
+
+renderer="/usr/lib/minga/lib/minga-$version/priv/minga-renderer-gtk"
+desktop=/usr/share/applications/minga-gtk.desktop
+[[ -x $renderer ]] || { echo "Missing installed GTK renderer: $renderer" >&2; exit 1; }
+[[ $(minga --version) == "minga $version" ]]
+desktop-file-validate "$desktop"
+grep -Fx 'Exec=minga +gui %f' "$desktop"
+grep -Fx 'Terminal=false' "$desktop"
+
+if env -u DISPLAY -u WAYLAND_DISPLAY minga +gui > no-environment.log 2>&1; then
+  echo 'Explicit GUI launch accepted a missing display' >&2
+  exit 1
+fi
+grep -F 'requires a Wayland or X11 display' no-environment.log
+status=0
+timeout 15 env -u WAYLAND_DISPLAY DISPLAY=:12345 GDK_BACKEND=x11 minga +gui --minimal --safe > no-display.log 2>&1 || status=$?
+if [[ $status != 1 ]]; then
+  echo "Expected the installed GUI to exit 1 on an unreachable X11 display; got $status" >&2
+  cat no-display.log >&2
+  exit 1
+fi
+grep -Fi 'could not open a display' no-display.log
+
+# With no controlling terminal, the ordinary installed command must use GTK.
+# Drive the real editor and require the exact saved bytes and a normal exit.
+printf 'original\n' > 'review draft.txt'
+export GDK_BACKEND=x11 MINGA_STARTUP_TIMER=1
+unset WAYLAND_DISPLAY
+timeout 25 xvfb-run -a bash -euo pipefail <<'DRIVE'
+minga --safe --editor 'review draft.txt' > editor.log 2>&1 &
+editor=$!
+trap 'kill "$editor" 2>/dev/null || true; cat editor.log >&2' EXIT
+until window=$(xdotool search --onlyvisible --name 'review draft.txt' | head -n 1); do
+  kill -0 "$editor"
+  sleep 0.05
+done
+until grep -Fq first_render_dispatched "$TMPDIR/minga-startup-timer.txt" 2>/dev/null; do
+  kill -0 "$editor"
+  sleep 0.05
+done
+xdotool windowfocus --sync "$window"
+xdotool key --clearmodifiers i
+xdotool type 'installed GTK '
+xdotool key Escape colon w q Return
+wait "$editor"
+DRIVE
+printf 'installed GTK original\n' | cmp - 'review draft.txt'
