@@ -971,6 +971,7 @@ type GuiPickerHeader struct {
 	Title                string
 	ActivationGeneration uint32
 	ListRevision         uint32
+	Presentation         uint8
 }
 
 type GuiPickerQuery struct {

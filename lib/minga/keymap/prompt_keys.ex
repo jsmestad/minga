@@ -139,7 +139,32 @@ defmodule Minga.Keymap.PromptKeys do
     offered =
       if rows?, do: @hint_commands, else: Enum.filter(@hint_commands, &match?({_, "close"}, &1))
 
-    for {commands, word} <- offered,
+    resolved_hints(offered, list_keys?, keys_for)
+  end
+
+  @doc "The switcher action hints, resolved from its actual single-key bindings."
+  @spec switcher_hints(boolean(), (atom() -> [Bindings.key()])) :: [{String.t(), String.t()}]
+  def switcher_hints(rows?, keys_for) do
+    commands =
+      if rows? do
+        [
+          {[:picker_select], "open"},
+          {[:picker_open_split], "split"},
+          {[:picker_toggle_pin], "pin"},
+          {[:picker_next, :picker_prev], "move"},
+          {[:picker_cancel], "close"}
+        ]
+      else
+        [{[:picker_cancel], "close"}]
+      end
+
+    resolved_hints(commands, false, keys_for)
+  end
+
+  @spec resolved_hints([{[atom()], String.t()}], boolean(), (atom() -> [Bindings.key()])) ::
+          [{String.t(), String.t()}]
+  defp resolved_hints(commands, list_keys?, keys_for) do
+    for {commands, word} <- commands,
         keys = Enum.map(commands, &hint_key(keys_for.(&1), list_keys?)),
         Enum.all?(keys),
         do: {Enum.join(keys, " "), word}

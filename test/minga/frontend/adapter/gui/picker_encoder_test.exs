@@ -75,7 +75,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
 
       # Header (0x01)
       <<1::8, selected::16, filtered::16, total::16, has_preview::8, title_len::16,
-        title::binary-size(title_len), activation_generation::32, revision::32>> =
+        title::binary-size(title_len), activation_generation::32, revision::32, 0::8>> =
         sections[0x01]
 
       assert selected == 0
@@ -173,6 +173,30 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
 
       {plain, _caches} = PickerEncoder.encode(%{model | empty: nil}, Caches.new())
       assert <<@op_gui_picker, 7::8, _rest::binary>> = plain
+    end
+
+    test "a presentation-only change sends a new header and switcher action hints" do
+      popup = %Picker{visible?: true, title: "Find file", list_revision: 42}
+      {_, caches} = PickerEncoder.encode(popup, Caches.new())
+
+      switcher = %{popup | presentation: :switcher}
+      {command, caches} = PickerEncoder.encode(switcher, caches)
+      assert <<@op_gui_picker, 8::8, rest::binary>> = command
+      {sections, <<@op_gui_picker_preview, 0>>} = take_sections(rest, 8, %{})
+
+      assert <<1, 0::16, 0::16, 0::16, 0, 9::16, "Find file", 0::32, 42::32, 1>> =
+               sections[0x01]
+
+      assert sections[0x0A] == <<0>>
+
+      {command, caches} = PickerEncoder.encode(%{switcher | hints: [{"⌃T", "pin"}]}, caches)
+      assert <<@op_gui_picker, 8::8, rest::binary>> = command
+      {sections, _preview} = take_sections(rest, 8, %{})
+      assert sections[0x0A] == <<1, 4::16, "⌃T", 3::16, "pin">>
+      refute Map.has_key?(sections, 0x07)
+
+      {command, _caches} = PickerEncoder.encode(popup, caches)
+      assert <<@op_gui_picker, 7::8, _rest::binary>> = command
     end
 
     test "returns nil on second call with same semantic data" do

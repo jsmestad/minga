@@ -42,10 +42,11 @@ defmodule Minga.RenderModel.UI.Picker do
   @typedoc """
   The picker. `empty` is set when nothing matches and the source offers next steps: it holds the empty-state header, and `items` are the next-step rows, each with its key in `annotation`. `list_keys?` is true when there is nothing to filter, so the picker takes no text and its list keys apply.
 
-  `hints` are the footer's key hints of an empty picker, `{keys, word}` pairs such as `{"j k", "move"}`, resolved from the live picker keymap so frontends hold no key literals.
+  `presentation` chooses an ordinary popup or the bottom switcher drawer. `hints` are the keys of the switcher or an empty picker, resolved from the live picker keymap.
   """
   @type t :: %__MODULE__{
           visible?: boolean(),
+          presentation: :popup | :switcher,
           title: String.t(),
           query: String.t(),
           query_generation: non_neg_integer(),
@@ -69,6 +70,7 @@ defmodule Minga.RenderModel.UI.Picker do
         }
 
   defstruct visible?: false,
+            presentation: :popup,
             title: "",
             query: "",
             query_generation: 0,

@@ -19,6 +19,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
   @section_picker_empty 0x07
   @section_picker_keys 0x08
   @section_picker_enter_selection 0x09
+  @section_picker_hints 0x0A
 
   @spec encode(Picker.t(), Caches.t()) :: {binary() | nil, Caches.t()}
   def encode(%Picker{} = model, %Caches{} = caches) do
@@ -60,6 +61,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
     structural =
       :erlang.phash2({
         model.title,
+        model.presentation,
         model.query,
         model.query_generation,
         model.acknowledged_query_edit_seq,
@@ -109,7 +111,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
     :gui_picker
     |> Writer.new()
     |> Writer.append(<<@op_gui_picker>>)
-    |> Writer.uint8(:section_count, if(model.empty, do: 8, else: 7))
+    |> Writer.uint8(:section_count, if(model.empty || switcher_hints?(model), do: 8, else: 7))
     |> section(
       :picker_header,
       @section_picker_header,
@@ -152,6 +154,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
         selects: if(model.enter_selects?, do: 1, else: 0)
       })
     )
+    |> encode_hints_section(model)
     |> Writer.finish()
   end
 
@@ -178,6 +181,20 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
     )
   end
 
+  @spec switcher_hints?(Picker.t()) :: boolean()
+  defp switcher_hints?(%Picker{presentation: :switcher, empty: nil}), do: true
+  defp switcher_hints?(%Picker{}), do: false
+
+  @spec encode_hints_section(Writer.t(), Picker.t()) :: Writer.t()
+  defp encode_hints_section(writer, model) do
+    if switcher_hints?(model) do
+      hints = Enum.map(model.hints, fn {keys, word} -> %{keys: keys, word: word} end)
+      section(writer, :picker_hints, @section_picker_hints, Encode.encode_gui_picker_hints(hints))
+    else
+      writer
+    end
+  end
+
   @spec to_wire_header(Picker.t()) :: map()
   defp to_wire_header(%Picker{} = model) do
     %{
@@ -188,7 +205,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
       has_preview: if(model.has_preview?, do: 1, else: 0),
       title: model.title,
       activation_generation: model.activation_generation,
-      list_revision: model.list_revision
+      list_revision: model.list_revision,
+      presentation: if(model.presentation == :switcher, do: 1, else: 0)
     }
   end
 

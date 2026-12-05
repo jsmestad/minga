@@ -609,9 +609,9 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       header = extract_section_payload(sections_binary, section_count, 0x01, 32)
 
       # visible(u8=1), selected_index(u16), filtered_count(u16), total_count(u16),
-      # has_preview(u8), title(string16), activation_generation(u32), list_revision(u32).
+      # has_preview(u8), title(string16), activation_generation(u32), list_revision(u32), presentation(u8).
       assert header ==
-               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 19::32, 42::32>>
+               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 19::32, 42::32, 0>>
     end
 
     test "query section encodes text and native edit correlation" do

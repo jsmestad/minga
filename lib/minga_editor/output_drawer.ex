@@ -56,6 +56,10 @@ defmodule MingaEditor.OutputDrawer do
     height_percent: 30
   ]
 
+  @doc "Mints the identity of a newly presented output offer."
+  @spec next_offer() :: offer()
+  def next_offer, do: System.unique_integer([:positive, :monotonic])
+
   @doc "Starts a fresh offer with the preset defaults and its newest matching row."
   @spec open(offer(), preset(), 10..60, MessageStore.t()) :: t()
   def open(offer, preset, height_percent, store) when is_integer(offer) and offer > 0 do

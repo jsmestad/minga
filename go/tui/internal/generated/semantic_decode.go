@@ -2315,6 +2315,7 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 	var title string
 	var activationGeneration uint32
 	var listRevision uint32
+	var presentation uint8
 	if pos+2 <= windowEnd {
 		titleLen := int(decodeU16(data, pos))
 		if pos+2+titleLen <= windowEnd {
@@ -2326,6 +2327,10 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 				if pos+4 <= windowEnd {
 					listRevision = decodeU32(data, pos)
 					pos += 4
+					if pos+1 <= windowEnd {
+						presentation = data[pos]
+						pos++
+					}
 				}
 			}
 		}
@@ -2339,6 +2344,7 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 		Title:                title,
 		ActivationGeneration: activationGeneration,
 		ListRevision:         listRevision,
+		Presentation:         presentation,
 	}, pos, nil
 }
 
@@ -2483,6 +2489,25 @@ func DecodeGuiPickerEnterSelection(data []byte, offset int, windowEnd int) (GuiP
 	return GuiPickerEnterSelection{
 		Selects: selects,
 	}, pos, nil
+}
+
+func DecodeGuiPickerHints(data []byte, offset int, windowEnd int) ([]KeyHint, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+1, "hints count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(data[pos])
+	pos += 1
+	items := make([]KeyHint, 0, min(count, len(data)-pos))
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeKeyHint(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Section decoders for gui_picker_preview

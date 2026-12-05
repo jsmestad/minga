@@ -1601,12 +1601,36 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert decoded["list_keys"] == false
 
       assert decoded["list_revision"] == 42
+      assert decoded["presentation"] == 0
       assert decoded["enter_selects"]
 
       assert decoded["keys"] == [
                %{"codepoint" => ?j, "modifiers" => 2, "delta" => 1},
                %{"codepoint" => 57_352, "modifiers" => 0, "delta" => -1},
                %{"codepoint" => 27, "modifiers" => 0, "delta" => 0}
+             ]
+    end
+
+    test "round-trips the switcher presentation and nonempty action hints", %{harness: harness} do
+      model = %PickerModel{
+        visible?: true,
+        presentation: :switcher,
+        title: "Find file",
+        hints: [{"↩", "open"}, {"⌃T", "pin"}, {"esc", "close"}],
+        list_revision: 42
+      }
+
+      command = PickerEncoder.encode_command(model)
+      size = byte_size(command) - 2
+      <<picker::binary-size(size), _preview::binary>> = command
+      decoded = round_trip(harness, picker, "gui_picker")
+      assert decoded["presentation"] == 1
+      assert decoded["list_revision"] == 42
+
+      assert decoded["hints"] == [
+               %{"keys" => "↩", "word" => "open"},
+               %{"keys" => "⌃T", "word" => "pin"},
+               %{"keys" => "esc", "word" => "close"}
              ]
     end
 

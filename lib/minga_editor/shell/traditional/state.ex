@@ -35,6 +35,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.GitStatus.TUIState
   alias MingaEditor.UI.Panel.MessageStore
+  alias MingaEditor.UI.Picker.SwitcherSource
 
   @type git_status_panel :: GitStatusPanel.t()
   @type git_status_tui_state :: Sidebars.git_status_tui_state()
@@ -677,7 +678,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   @doc "Closes a completed modal."
   @spec close_modal(t()) :: t()
   def close_modal(%__MODULE__{} = state),
-    do: %{state | modal: ModalOverlay.close(state.modal), act_menu: nil}
+    do: %{install_modal(state, ModalOverlay.close(state.modal)) | act_menu: nil}
 
   @doc "Dismisses a canceled modal."
   @spec dismiss_modal(t()) :: t()
@@ -685,7 +686,33 @@ defmodule MingaEditor.Shell.Traditional.State do
     do: install_modal(state, ModalOverlay.dismiss(state.modal))
 
   @spec install_modal(t(), ModalOverlay.t()) :: t()
-  defp install_modal(
+  defp install_modal(state, modal) do
+    state =
+      case {switcher_modal?(state.modal), switcher_modal?(modal)} do
+        {false, true} ->
+          open_drawer(state, :switcher)
+
+        {true, false} ->
+          # Reoffer output as on any other uncover; preserve all its reading state.
+          offer =
+            if Drawers.hidden_under(state.drawers, :switcher) == :output,
+              do: OutputDrawer.next_offer()
+
+          close_drawer(state, :switcher, offer)
+
+        _unchanged ->
+          state
+      end
+
+    put_modal(state, modal)
+  end
+
+  @spec switcher_modal?(ModalOverlay.t()) :: boolean()
+  defp switcher_modal?({:picker, %{picker_ui: %{source: SwitcherSource}}}), do: true
+  defp switcher_modal?(_modal), do: false
+
+  @spec put_modal(t(), ModalOverlay.t()) :: t()
+  defp put_modal(
          %__MODULE__{modal: {:picker, %{picker_ui: %{query_generation: generation}}}} = state,
          {:picker, %{picker_ui: %{query_generation: generation}}} = modal
        ),
@@ -693,16 +720,16 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   # Completion responses can arrive while the menu owns input. They can update
   # or retire their own surface, not the menu layered over it.
-  defp install_modal(%__MODULE__{modal: :none} = state, {:completion, _} = modal),
+  defp put_modal(%__MODULE__{modal: :none} = state, {:completion, _} = modal),
     do: %{state | modal: modal}
 
-  defp install_modal(%__MODULE__{modal: {:completion, _}} = state, {:completion, _} = modal),
+  defp put_modal(%__MODULE__{modal: {:completion, _}} = state, {:completion, _} = modal),
     do: %{state | modal: modal}
 
-  defp install_modal(%__MODULE__{modal: {:completion, _}} = state, :none),
+  defp put_modal(%__MODULE__{modal: {:completion, _}} = state, :none),
     do: %{state | modal: :none}
 
-  defp install_modal(state, modal), do: %{state | modal: modal, act_menu: nil}
+  defp put_modal(state, modal), do: %{state | modal: modal, act_menu: nil}
 
   @doc "Updates the active completion value."
   @spec update_modal_completion(t(), (Minga.Editing.Completion.t() ->

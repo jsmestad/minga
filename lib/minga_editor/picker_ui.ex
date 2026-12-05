@@ -216,13 +216,15 @@ defmodule MingaEditor.PickerUI do
 
     new_state = clear_whichkey(state)
     layout = MingaEditor.UI.Picker.Source.layout(source_module, callback_source)
+    # The switcher never previews a file, so selection has no preview origin to restore.
+    restore = if source_module == SwitcherSource, do: nil, else: Source.capture_origin(state)
 
     picker_state =
       PickerState.loading(
         picker,
         source_module,
         callback_source,
-        Source.capture_origin(state),
+        restore,
         state.appearance.theme,
         context,
         layout

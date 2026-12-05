@@ -8,6 +8,10 @@ defmodule MingaEditor.FileSwitcherTest do
   alias MingaEditor.Handlers.SessionHandler
   alias MingaEditor.Shell.Traditional.{ActMenu, ActMenuWorkflow}
   alias MingaEditor.State.Pins
+  alias MingaEditor.Layout
+  alias MingaEditor.RenderModel.UI.PickerBuilder
+  alias MingaEditor.Frontend.Emit.Context
+  alias MingaEditor.Shell.Traditional.Drawers
 
   setup do
     dir = Minga.Test.TempDir.create!()
@@ -86,6 +90,184 @@ defmodule MingaEditor.FileSwitcherTest do
              {"Changed", "b.ex", "unsaved"},
              {"Recent", "a.ex", _age}
            ] = section_rows(editor)
+  end
+
+  test "leader and mode-pill switcher cover a drawer, restoring the same diagnostics offer",
+       ctx do
+    editor = open_project(ctx)
+    open_file(editor, path(ctx, "lib/a.ex"))
+    send_keys_sync(editor, "<Space>cx")
+    send_keys_sync(editor, "j")
+    state = editor_state(editor)
+    drawer = state.shell_runtime.state.diagnostics_drawer
+    layout = Layout.GUI.compute(state)
+    assert {offer, {}} = MingaEditor.Shell.Traditional.DiagnosticsDrawer.publication(drawer)
+    assert offer > 0
+    assert {_, _, 1} = MingaEditor.Shell.Traditional.DiagnosticsDrawer.recovery(drawer)
+    assert layout.diagnostics_drawer != nil
+
+    for open <- [
+          fn -> open_switcher(editor) end,
+          fn ->
+            send_gui_action(editor, {:execute_command, "buffer_list"})
+            await_picker_fetch(editor)
+          end
+        ] do
+      open.()
+      covered = editor_state(editor)
+      assert Drawers.top(covered.shell_runtime.state.drawers) == :switcher
+      assert covered.shell_runtime.state.diagnostics_drawer == drawer
+      assert Layout.GUI.compute(covered).diagnostics_drawer == nil
+      assert elem(Layout.GUI.compute(covered).editor_area, 3) > elem(layout.editor_area, 3)
+
+      assert %Minga.RenderModel.UI.Picker{presentation: :switcher, has_preview?: false} =
+               PickerBuilder.build(Context.from_editor_state(covered))
+
+      send_keys_sync(editor, "<Esc>")
+      restored = editor_state(editor)
+      assert Drawers.focused?(restored.shell_runtime.state.drawers, :diagnostics)
+      assert restored.shell_runtime.state.diagnostics_drawer == drawer
+      assert Layout.GUI.compute(restored).diagnostics_drawer == layout.diagnostics_drawer
+      refute picker_open?(editor)
+    end
+
+    send_keys_sync(editor, "<Space><Space>")
+    await_picker_fetch(editor)
+    popup = editor_state(editor)
+    assert Drawers.top(popup.shell_runtime.state.drawers) == :diagnostics
+
+    assert %Minga.RenderModel.UI.Picker{presentation: :popup, has_preview?: true} =
+             PickerBuilder.build(Context.from_editor_state(popup))
+
+    send_keys_sync(editor, "<Esc>")
+    assert editor_state(editor).shell_runtime.state.diagnostics_drawer == drawer
+  end
+
+  test "an output drawer reappears with its reading position and a fresh control offer", ctx do
+    editor = open_project(ctx)
+    open_file(editor, path(ctx, "lib/a.ex"))
+
+    for text <- ["Older switcher message", "Newer switcher message"] do
+      Minga.Events.broadcast(
+        :log_message,
+        %Minga.Events.LogMessageEvent{text: text, level: :warning},
+        editor.events_registry
+      )
+    end
+
+    entries = message_store_entries(editor)
+    anchor = Enum.find(entries, &(&1.text == "Older switcher message")).id
+    selected = Enum.find(entries, &(&1.text == "Newer switcher message")).id
+    send_keys_sync(editor, "<Space>bm")
+    assert %{offer: offer, stream_instance: stream} = output_drawer(editor)
+    send_gui_action(editor, {:output_drawer_action, offer, stream, {:viewport, anchor, 0}})
+    send_keys_sync(editor, "H")
+    send_gui_action(editor, {:output_drawer_action, offer, stream, {:select, selected}})
+    assert %{anchor_id: ^anchor, selected_id: ^selected, follow: false} = output_drawer(editor)
+
+    open_switcher(editor)
+    assert output_drawer(editor) == nil
+    send_keys_sync(editor, "<Esc>")
+
+    assert %{
+             offer: restored,
+             anchor_id: ^anchor,
+             selected_id: ^selected,
+             follow: false,
+             focused: true
+           } = output_drawer(editor)
+
+    refute restored == offer
+    send_gui_action(editor, {:output_drawer_action, offer, stream, :close})
+    assert %{offer: ^restored} = output_drawer(editor)
+  end
+
+  test "opening a switcher row in a split keeps the original file in place", ctx do
+    editor = open_project(ctx)
+    open_file(editor, path(ctx, "lib/a.ex"))
+    origin = active_window_id(editor)
+    open_switcher(editor)
+    send_keys_sync(editor, "b.ex")
+    assert active_path(editor) == path(ctx, "lib/a.ex")
+    send_keys_sync(editor, "<C-v>")
+    refute picker_open?(editor)
+    assert active_path(editor) == path(ctx, "lib/b.ex")
+    assert window_count(editor) == 2
+    assert %{content: {:buffer, pid}} = editor_state(editor).workspace.windows.map[origin]
+    assert Minga.Buffer.file_path(pid) == path(ctx, "lib/a.ex")
+  end
+
+  for route <- [:key, :pointer] do
+    test "same-named project files open in the focused split by #{route}", ctx do
+      api = path(ctx, "apps/api/config/settings.txt")
+      web = path(ctx, "apps/web/config/settings.txt")
+      File.mkdir_p!(Path.dirname(api))
+      File.mkdir_p!(Path.dirname(web))
+      File.write!(api, "api original\n")
+      File.write!(web, "web original\n")
+      editor = open_project(ctx)
+      open_file(editor, api)
+      sibling = active_window_id(editor)
+      send_keys_sync(editor, ":vsplit<CR>")
+      focused = active_window_id(editor)
+      assert sibling != focused
+
+      case unquote(route) do
+        :key ->
+          open_switcher(editor)
+          send_keys_sync(editor, "apps/web/config/settings.txt")
+          assert active_path(editor) == api
+          send_keys_sync(editor, "<CR>")
+
+        :pointer ->
+          send_gui_action(editor, {:execute_command, "buffer_list"})
+          await_picker_fetch(editor)
+          send_keys_sync(editor, "settings.txt")
+          offer = modal_picker!(editor).picker_ui.activation_offer
+
+          {id, _, _} =
+            Enum.find(offer.items, fn
+              {_, _,
+               %{
+                 id: %MingaEditor.UI.Picker.ProjectFileCandidate{
+                   path: "apps/web/config/settings.txt"
+                 }
+               }} ->
+                true
+
+              _ ->
+                false
+            end)
+
+          send_gui_action(editor, {:picker_item_activate, offer.generation, id})
+      end
+
+      assert active_path(editor) == web
+      assert active_window_id(editor) == focused
+      assert window_count(editor) == 2
+      send_keys_sync(editor, "A edited<Esc>:w<CR>")
+      assert File.read!(web) == "web original edited\n"
+      assert File.read!(api) == "api original\n"
+      assert %{content: {:buffer, pid}} = editor_state(editor).workspace.windows.map[sibling]
+      assert Minga.Buffer.file_path(pid) == api
+    end
+  end
+
+  test "a no-match switcher presents the source's next steps without preview", ctx do
+    editor = open_project(ctx)
+    open_switcher(editor)
+    send_keys_sync(editor, "no-such-file.txt")
+    state = editor_state(editor)
+    model = PickerBuilder.build(Context.from_editor_state(state))
+    assert model.presentation == :switcher
+    assert model.filtered_count == 0
+    refute model.has_preview?
+    assert model.empty.title =~ "Nothing matches"
+
+    assert Enum.map(model.items, & &1.label) == [
+             "Create no-such-file.txt",
+             "Search the project for no-such-file.txt"
+           ]
   end
 
   test "⌃T in the switcher pins the highlighted file, which then shows under Pinned", ctx do

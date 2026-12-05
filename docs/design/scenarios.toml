@@ -1977,7 +1977,7 @@ exits = [
   { key = "⌃.", click = "right-click a row", to = "minga.act_menu", note = "open all matches (A) or export to *file-list* (E) live here" },
   { key = "esc", click = "click outside", to = "edit.working" },
 ]
-notes = "⌃V needs a click path (context menu on a row)."
+notes = "The switcher covers the current drawer and Escape restores its selection and reading position. Ordinary pickers still open as popups with their own preview."
 
 [[scenario]]
 id = "files.switcher.no_match"

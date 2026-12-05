@@ -26,6 +26,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
   alias MingaEditor.UI.Picker.RecentFileSource
+  alias MingaEditor.UI.Picker.SwitcherSource
 
   test "Unicode-heavy retained history and its selected preview fit the shared wire frame" do
     session =
@@ -410,6 +411,28 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
 
       assert %{preview: :none} =
                Enum.find(split.keys, &(&1.codepoint == ?v and &1.modifiers == @ctrl))
+    end
+
+    test "only the switcher source presents a drawer without preview and with live hints" do
+      keymap = start_supervised!({Minga.Keymap.Active, name: nil})
+      state = state_with_keymap(keymap)
+      switcher = movement_model(state, SwitcherSource)
+      popup = movement_model(state, RecentFileSource)
+
+      assert switcher.title == popup.title
+      assert %Picker{presentation: :switcher, has_preview?: false, preview_lines: nil} = switcher
+      assert %Picker{presentation: :popup, has_preview?: true, hints: []} = popup
+
+      assert switcher.hints == [
+               {"↩", "open"},
+               {"⌃V", "split"},
+               {"⌃T", "pin"},
+               {"⌃J ⌃K", "move"},
+               {"esc", "close"}
+             ]
+
+      Minga.Keymap.Active.bind(keymap, {:picker, :insert}, "C-t", :picker_next, "Next")
+      refute Enum.any?(movement_model(state, SwitcherSource).hints, &(elem(&1, 1) == "pin"))
     end
 
     test "follow a user override of the picker scope" do
