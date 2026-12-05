@@ -12,6 +12,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias Minga.Buffer
+  alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef, as: ProjectFileRef
   alias Minga.Config
 
