@@ -1771,9 +1771,9 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
          cursor_line,
          false
        )
-       when is_binary(text) and
-              (cursor_line < first_line or cursor_line >= first_line + length(lines)),
-       do: text
+       when is_binary(text) do
+    if cursor_line < first_line, do: text, else: Enum.at(lines, cursor_line - first_line, text)
+  end
 
   defp cursor_source_text(
          %RenderSnapshot{first_line: first_line, lines: lines},
