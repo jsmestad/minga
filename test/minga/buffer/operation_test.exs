@@ -22,6 +22,47 @@ defmodule Minga.Buffer.OperationTest do
     end
   end
 
+  describe "insert_file_lines_below/2" do
+    # Captured from Neovim 0.12.2 on real files with nofixendofline,
+    # matching Minga's byte-preserving saves.
+    for {target, position, source, expected, cursor} <- [
+          {"alpha\nbeta\n", {0, 0}, "  one\ntwo\n", "alpha\n  one\ntwo\nbeta\n", {1, 2}},
+          {"alpha\nbeta\n", {0, 2}, "  one\ntwo", "alpha\n  one\ntwo\nbeta\n", {1, 2}},
+          {"alpha\nbeta", {0, 4}, "  one\ntwo\n", "alpha\n  one\ntwo\nbeta", {1, 2}},
+          {"alpha\nbeta\n", {1, 3}, "one\ntwo", "alpha\nbeta\none\ntwo\n", {2, 0}},
+          {"alpha\nbeta", {1, 1}, "one\ntwo\n", "alpha\nbeta\none\ntwo", {2, 0}},
+          {"alpha\nbeta", {1, 1}, "one\n\n", "alpha\nbeta\none\n", {2, 0}},
+          {"alpha\nbeta", {1, 1}, "\n", "alpha\nbeta\n", {2, 0}},
+          {"alpha\nbeta\n", {0, 1}, "one\r\ntwo\r\n", "alpha\none\ntwo\nbeta\n", {1, 0}},
+          {"alpha\r\nbeta", {1, 1}, "one\r\ntwo", "alpha\r\nbeta\r\none\r\ntwo", {2, 0}},
+          {"alpha\r\nbeta\r\n", {0, 1}, "one\n\n", "alpha\r\none\r\n\r\nbeta\r\n", {1, 0}},
+          {"alpha\nbeta\n", {0, 1}, "\n", "alpha\n\nbeta\n", {1, 0}},
+          {"alpha\nbeta\n", {0, 1}, "  \n", "alpha\n  \nbeta\n", {1, 1}},
+          {"alpha\n\n", {1, 0}, "one\n", "alpha\n\none\n", {2, 0}},
+          {"", {0, 0}, "one\n", "\none\n", {1, 0}},
+          {"\n", {0, 0}, "one", "\none\n", {1, 0}}
+        ] do
+      test "#{inspect(target)} at #{inspect(position)} reads #{inspect(source)}" do
+        doc = Document.new_at(unquote(target), unquote(position))
+
+        assert {:edited, updated, delta} =
+                 Operation.insert_file_lines_below(doc, unquote(source))
+
+        assert Document.content(updated) == unquote(expected)
+        assert Document.cursor(updated) == unquote(cursor)
+        assert replay(unquote(target), [delta]) == unquote(expected)
+      end
+    end
+
+    test "a caret at the empty EOF position still inserts below the last physical line" do
+      doc = Document.new_at("alpha\nbeta\n", {2, 0})
+      assert {:edited, updated, delta} = Operation.insert_file_lines_below(doc, "one\n")
+      assert Document.content(updated) == "alpha\nbeta\none\n"
+      assert Document.cursor(updated) == {2, 0}
+      assert replay(Document.content(doc), [delta]) == "alpha\nbeta\none\n"
+    end
+  end
+
   describe "shift_lines/4" do
     property "matches one edit per line, replays its deltas, and undoes in one patch" do
       check all(
