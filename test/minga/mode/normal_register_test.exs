@@ -38,6 +38,14 @@ defmodule Minga.Mode.NormalRegisterTest do
                Normal.handle_key({?z, 0}, pending_register())
     end
 
+    test "preserves a count that precedes register selection" do
+      state = %{pending_register() | count: 2}
+
+      assert {:execute, {:select_register, "a"}, %ModeState{pending: nil, count: 2},
+              :preserve_count} =
+               Normal.handle_key({?a, 0}, state)
+    end
+
     test ~S[" + uppercase letter selects uppercase register (append)] do
       assert {:execute, {:select_register, "A"}, %ModeState{pending: nil}} =
                Normal.handle_key({?A, 0}, pending_register())

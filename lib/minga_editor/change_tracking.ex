@@ -171,6 +171,8 @@ defmodule MingaEditor.ChangeTracking do
   defp editing_command?(:indent_line), do: true
   defp editing_command?(:dedent_line), do: true
   defp editing_command?(:paste_after), do: true
+  defp editing_command?({:paste_after, _}), do: true
+  defp editing_command?({:paste_before, _}), do: true
   defp editing_command?(:paste_before), do: true
   defp editing_command?({:replace_char, _}), do: true
   defp editing_command?({:delete_motion, _}), do: true
