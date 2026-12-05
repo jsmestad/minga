@@ -17,6 +17,18 @@ defmodule Minga.Storyboard.SubagentPeekTest do
     Enum.each(entry.checks, fn check -> assert Check.run(check, model) == :ok end)
     assert Registry.classify(model) == entry.id
     assert model.ui.subagent_peek.pane.elapsed == "0s"
+    state = EditorCase.editor_state(keyboard.ctx)
+    assert MingaEditor.Title.format_gui(state) == "Minga"
+
+    assert state
+           |> MingaEditor.RenderPipeline.Input.from_editor_state()
+           |> MingaEditor.Title.format_gui() ==
+             "Minga"
+
+    assert model.ui.status_bar.content_kind == :agent
+    refute Enum.any?(Model.modeline_segments(model), &(&1.id == :filename))
+    assert model.ui.subagent_peek.pane.title == "Editorial and Jargon Roaster"
+
     Session.stop(keyboard)
 
     pointer = Session.start(entry.start)
