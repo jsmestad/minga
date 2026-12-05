@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -46,7 +47,12 @@ else
 fi
 ''')
         date.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", PRUNE_TEST_PRS=str(self.prs), PRUNE_TEST_REAL_DATE=shutil.which("date"), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        ps = bin_dir / "ps"
+        ps.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "${PRUNE_TEST_PROCESSES:-}"\n')
+        ps.chmod(0o755)
+        self.env = dict(os.environ, HOME=str(self.home), XDG_CACHE_HOME=str(self.home / ".cache"), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", PRUNE_TEST_PRS=str(self.prs), PRUNE_TEST_REAL_DATE=shutil.which("date"), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.git("init", "-q", "--template=", "--initial-branch=main")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.com")
@@ -54,6 +60,7 @@ fi
             path = self.repo / file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("original\n")
+        (self.repo / ".gitignore").write_text("/_build/\n/deps/\n/.expert/\n/macos/DerivedData/\n/tmp/\n")
         self.git("add", ".")
         self.git("commit", "-qm", "initial")
         self.base = self.git("rev-parse", "HEAD").strip()
@@ -182,6 +189,70 @@ fi
             self.assertFalse(path.exists())
         self.assertEqual(len(list((self.repo / ".git").glob("minga-prune-recovery.*"))), 4)
         self.assertEqual(self.git("rev-parse", "refs/heads/merged-unpublished").strip(), unpublished_head)
+
+    def test_reclaims_generated_caches_without_losing_source_or_installed_app(self):
+        dirty = self.worktree("cache")
+        def create(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture")
+            return path
+
+        create(dirty / "_build/output")
+        create(dirty / ".expert/indexes/data")
+        create(dirty / "macos/DerivedData/Build/Products/Minga.app/Contents/data")
+        create(dirty / "tmp/keep")
+        self.git("add", "-f", "tmp/keep", cwd=dirty)
+        create(dirty / "untracked-source")
+        orphan = create(self.root / "minga-worktrees/orphan/.expert/indexes/data")
+        unrelated = create(self.root / "minga-worktrees/unrelated/.expert/indexes/data")
+        create(self.root / "minga-worktrees/unrelated/source")
+        derived = self.home / "Library/Developer/Xcode/DerivedData"
+        old_app = create(derived / ("Minga-" + "a" * 28) / "Build/Minga.app/Contents/data")
+        missing_workspace = create(derived / ("Minga-" + "b" * 28) / "info.plist")
+        missing_workspace.write_bytes(plistlib.dumps({"WorkspacePath": str(self.root / "gone/Minga.xcodeproj")}))
+        current_workspace = create(derived / ("Minga-" + "c" * 28) / "info.plist")
+        current_workspace.write_bytes(plistlib.dumps({"WorkspacePath": str(self.repo)}))
+        installed = create(self.home / "Applications/Minga.app/Contents/data")
+        other_app = create(derived / ("Other-" + "d" * 28) / "Build/app")
+        shared = create(self.home / ".cache/minga/zig-local/o/hash")
+        live_expert = create(self.repo / ".expert/indexes/data")
+        live_app = create(self.repo / "macos/DerivedData/Build/Minga.app/Contents/data")
+
+        self.assertIn("remove cache", self.prune("--stale-days", "0"))
+        self.assertTrue(old_app.exists())
+        self.assertTrue(orphan.exists())
+        self.prune("--stale-days", "0", "--yes")
+        recovery = self.recovery() / "checkout"
+        self.assertFalse((recovery / "_build").exists())
+        self.assertFalse((recovery / ".expert/indexes").exists())
+        self.assertFalse((recovery / "macos/DerivedData").exists())
+        self.assertTrue((recovery / "tmp/keep").exists())
+        self.assertTrue((recovery / "untracked-source").exists())
+        self.assertFalse(orphan.exists())
+        self.assertFalse(old_app.exists())
+        self.assertFalse(missing_workspace.exists())
+        self.assertTrue(current_workspace.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertTrue(installed.exists())
+        self.assertTrue(other_app.exists())
+        self.assertTrue(shared.exists())
+        self.assertTrue(live_expert.exists())
+
+        # Older recoveries can still contain generated caches.
+        old_cache = create(recovery / "_build/old")
+        self.env["PRUNE_TEST_PROCESSES"] = "beam.smp"
+        self.prune("--shared-caches", "--yes")
+        self.assertFalse(old_cache.exists())
+        self.assertFalse(shared.exists())
+        self.assertTrue(live_expert.exists())
+        self.assertTrue(live_app.exists())
+        self.env["PRUNE_TEST_PROCESSES"] = ""
+        self.prune("--shared-caches", "--yes")
+        self.assertFalse(live_expert.exists())
+        self.assertFalse(live_app.exists())
+        self.assertFalse(current_workspace.exists())
+        self.assertTrue(installed.exists())
+        self.assertTrue(other_app.exists())
 
 
 if __name__ == "__main__":

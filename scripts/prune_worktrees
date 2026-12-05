@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/prune_worktrees [--dry-run | --yes] [--stale-days [N]] [--quiet]
+Usage: scripts/prune_worktrees [--dry-run | --yes] [--stale-days [N]] [--shared-caches] [--quiet]
 
 Removes finished worktrees. Without --yes it prints a dry run and changes nothing.
 
@@ -11,7 +11,9 @@ Ordinary clean removal requires every pull request for the branch to be merged o
 
 With --stale-days, any other worktree without an open PR qualifies when its HEAD activity and dirty changes are at least N days old (3 days by default). This includes closed or merged PRs, unpublished commits, staged changes, and detached HEADs. Staged changes are dated using the Git index; deletions are dated using the nearest remaining parent directory. The PR's merge time does not restrict local cleanup.
 
-Stale-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files (including ignored files) from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. The checkout is no longer registered with Git. Its disk space is not reclaimed until you delete the recovery directory yourself.
+Stale-worktree removal is opt-in: pass --stale-days together with --yes. It requires python3 and one filesystem for the checkout and Git metadata. The script prints a private recovery path under Git's common directory. Copy files from its checkout/ directory. The saved index is in gitdir/; use git --git-dir=<recovery-path>/gitdir show :<file> to extract staged content. Known ignored build, Expert, Xcode and temporary caches are discarded from completed recoveries, including previous ones; tracked and nonignored files are preserved. Remaining recovery data requires manual removal to reclaim its space.
+
+Stale cleanup also removes old orphaned Expert caches and Minga's global Xcode DerivedData for missing workspaces (or missing workspace metadata). Installed applications are never touched. Use --shared-caches to additionally clear the shared Minga Zig cache and live Expert and Xcode caches. Stop builds and Expert first; active tools prevent shared cache eviction.
 
 The shared ref refs/minga-prune-recovery/<recovery-directory-name> protects both the original HEAD and the saved index objects from pruning. It does not protect history reachable only from the saved reflogs. Keep the saved index.lock and the ref until the checkout and metadata are back in their original locations or you have extracted what you need. After restoring, remove index.lock from the restored metadata and run git worktree unlock. After restoring or extracting, delete the ref with git update-ref -d <ref> from the shared repository.
 
@@ -21,6 +23,7 @@ Options:
   --dry-run         Report only (the default).
   --yes             Remove eligible clean worktrees and move stale candidates to recovery when --stale-days is supplied.
   --stale-days [N]  Include any other worktree without an open PR after N days of inactivity (default 3).
+  --shared-caches   Also clear shared Zig and registered worktree Expert/Xcode caches when idle.
   --quiet           Print only removals, failures and the space freed.
 USAGE
 }
@@ -29,11 +32,13 @@ dry_run=1
 quiet=0
 stale_days=3
 stale_enabled=0
+shared_caches=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --dry-run) dry_run=1 ;;
     --yes) dry_run=0 ;;
     --quiet) quiet=1 ;;
+    --shared-caches) shared_caches=1 ;;
     --stale-days)
       stale_enabled=1
       if [[ $# -ge 2 && $2 != --* && $2 != -h ]]; then
@@ -76,10 +81,11 @@ if ! gh auth status >/dev/null 2>&1; then
 fi
 
 repo_root=$(git rev-parse --show-toplevel)
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 current_dir=$(pwd -P)
 # gh resolves the GitHub repository from the working directory.
 cd "$repo_root"
-if [[ $stale_enabled -eq 1 && $dry_run -eq 0 ]]; then
+if [[ $stale_enabled -eq 1 || $shared_caches -eq 1 ]]; then
   common_dir=$(git rev-parse --git-common-dir)
   common_dir=$(cd -- "$common_dir" && pwd -P)
 fi
@@ -470,10 +476,20 @@ while IFS=$'\t' read -r path branch head locked; do
   tail -n +2 "$work_dir/remove.log" >&2
 done <"$worktrees_file"
 
+if [[ $stale_enabled -eq 1 || $shared_caches -eq 1 ]]; then
+  cache_args=(--primary "$primary" --common "$common_dir" --current "$current_dir" --days "$stale_days")
+  if [[ $dry_run -eq 1 ]]; then cache_args+=(--dry-run); fi
+  if [[ $quiet -eq 1 ]]; then cache_args+=(--quiet); fi
+  if [[ $shared_caches -eq 1 ]]; then cache_args+=(--shared); fi
+  if ! python3 "$script_dir/prune_worktree_caches.py" "${cache_args[@]}"; then
+    failed=$((failed + 1))
+  fi
+fi
+
 if [[ $dry_run -eq 1 ]]; then
   git -C "$repo_root" worktree prune --dry-run --verbose | sed 's/^/prune   /' | while IFS= read -r line; do say "$line"; done
   say "Dry run: $removable removable, $stale_candidates stale candidates, $kept kept. Run with --yes to remove."
-  exit 0
+  exit "$((failed != 0))"
 fi
 
 git -C "$repo_root" worktree prune
