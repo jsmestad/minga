@@ -7,7 +7,7 @@ defmodule Minga.Test.ProtocolGolden do
   strips the on-wire framing down to the payload unit a generated decoder
   consumes, and records the field values the decoder must produce.
 
-  The companion Go test `go/tui/internal/protocol/golden_cross_lang_test.go`
+  The companion Go test `go/internal/protocol/golden_cross_lang_test.go`
   decodes each payload with the schema-generated Go decoder and compares the
   result field-by-field against the expected values here. Because both the
   payload bytes and the expected values come from the same Elixir model, any

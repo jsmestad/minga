@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
@@ -254,7 +254,7 @@ func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
 	if !ok {
 		return row, col
 	}
-	window := m.windows[windowID]
+	window := m.frames.Windows[windowID]
 	placement, ok := m.semanticWindowPlacement(window)
 	if !ok {
 		return row, col

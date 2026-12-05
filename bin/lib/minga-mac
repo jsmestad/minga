@@ -12,8 +12,9 @@ set -e
 
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
 . "$PROJECT_DIR/bin/lib/source-cli.sh"
+. "$PROJECT_DIR/bin/lib/frontend.sh"
 enter_source_tree
-if terminal_only "$@"; then
+if [ "$(launch_purpose "$@")" = cli ]; then
   exec mix minga -- "$@"
 fi
 DERIVED_DATA="$PROJECT_DIR/macos/DerivedData"

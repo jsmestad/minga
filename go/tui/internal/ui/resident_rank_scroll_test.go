@@ -7,8 +7,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/frame/frametest"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // An unwrapped resident store holds a row for every line, and a closed fold hides some of them by the BEAM's list.
@@ -18,7 +20,7 @@ const rankWindowID, rankEpoch, rankViewport = 7, 3, 4
 
 // rankWindow is an unwrapped resident window over rows, anchored at a line and a row offset in its group.
 func rankWindow(rows []protocol.WindowRow, anchorTop uint32, anchorOffset uint16) protocol.WindowContent {
-	_, _, countRow := referenceLines(rows)
+	_, _, countRow := frametest.ReferenceLines(rows)
 	lines := uint32(len(countRow))
 	return protocol.WindowContent{
 		ID: rankWindowID, ContentEpoch: rankEpoch, Rows: rows, ResidentRows: true, GeometrySet: true,
@@ -35,8 +37,8 @@ func rankWindow(rows []protocol.WindowRow, anchorTop uint32, anchorOffset uint16
 }
 
 // withHidden sends the hidden list of a shape with the window.
-func withHidden(window protocol.WindowContent, shape []shapeRow) protocol.WindowContent {
-	window.HiddenRows, window.HiddenRowsSet = hiddenRanges(shape), true
+func withHidden(window protocol.WindowContent, shape []frametest.ShapeRow) protocol.WindowContent {
+	window.HiddenRows, window.HiddenRowsSet = frametest.HiddenRanges(shape), true
 	return window
 }
 
@@ -44,7 +46,7 @@ func rankModel(t *testing.T, window protocol.WindowContent, extra ...protocol.Co
 	t.Helper()
 	commands := append([]protocol.Command{beginFrame(1, 0), testThemeCommand(), {Kind: protocol.CommandWindowContent, Window: window}}, extra...)
 	model := applyTo(t, New(40, 12, nil), append(commands, commitFrame(1))...)
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("resident frame was not applied: %v", model.lastFrameOutcome)
 	}
 	return model
@@ -53,7 +55,7 @@ func rankModel(t *testing.T, window protocol.WindowContent, extra ...protocol.Co
 // rankDelta commits a splice and the resulting hidden list, keeping the window's anchor, epoch and layout generation.
 func rankDelta(t *testing.T, model Model, seq uint32, base []protocol.WindowRow, splice protocol.WindowRowSplice, result []protocol.WindowRow, hidden []protocol.HiddenRowRange) Model {
 	t.Helper()
-	window := model.windows[rankWindowID]
+	window := model.frames.Windows[rankWindowID]
 	next := rankWindow(result, window.Scroll.AnchorTop, window.Scroll.AnchorVisualRowOffset)
 	delta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 		ID: rankWindowID, ContentEpoch: rankEpoch, GeometrySet: true, Geometry: next.Geometry, ScrollSet: true, Scroll: next.Scroll,
@@ -62,7 +64,7 @@ func rankDelta(t *testing.T, model Model, seq uint32, base []protocol.WindowRow,
 		RowSplices: []protocol.WindowRowSplice{splice},
 	}}
 	model = applyTo(t, model, beginFrame(seq, seq-1), delta, commitFrame(seq))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("splice frame was not applied: %v", model.lastFrameOutcome)
 	}
 	return model
@@ -75,7 +77,7 @@ func rankEcho(t *testing.T, model Model, seq uint32, rows []protocol.WindowRow, 
 	model = applyTo(t, model, beginFrame(seq, seq-1), protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 		ID: rankWindowID, ContentEpoch: rankEpoch, GeometrySet: true, Geometry: echo.Geometry, ScrollSet: true, Scroll: echo.Scroll,
 	}}, commitFrame(seq))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("echo frame was not applied: %v", model.lastFrameOutcome)
 	}
 	return model
@@ -83,7 +85,7 @@ func rankEcho(t *testing.T, model Model, seq uint32, rows []protocol.WindowRow, 
 
 func rankBounds(t *testing.T, model Model) residentScroll {
 	t.Helper()
-	bounds, ok := model.unwrappedResidentScroll(model.windows[rankWindowID])
+	bounds, ok := model.unwrappedResidentScroll(model.frames.Windows[rankWindowID])
 	if !ok {
 		t.Fatal("an unwrapped resident window has no rank bounds")
 	}
@@ -91,7 +93,7 @@ func rankBounds(t *testing.T, model Model) residentScroll {
 }
 
 func rankTop(model Model) int {
-	return model.presentationSourceStart(model.windows[rankWindowID], rankViewport)
+	return model.presentationSourceStart(model.frames.Windows[rankWindowID], rankViewport)
 }
 
 func rankScroll(model *Model, delta int) {
@@ -100,7 +102,7 @@ func rankScroll(model *Model, delta int) {
 		if delta < 0 {
 			step = -1
 		}
-		model.previewVerticalScroll(model.windows[rankWindowID], step)
+		model.previewVerticalScroll(model.frames.Windows[rankWindowID], step)
 	}
 }
 
@@ -109,7 +111,7 @@ func rankScroll(model *Model, delta int) {
 // storeOf and lineOf give each visible rank's store index and source line.
 func assertRankPointer(t *testing.T, model Model, storeOf, lineOf []int, anchor, top int) {
 	t.Helper()
-	window := model.windows[rankWindowID]
+	window := model.frames.Windows[rankWindowID]
 	model.textPresentations[rankWindowID] = 1
 	for bodyRow := range rankViewport {
 		x, y := model.layout.body.X+2, model.layout.body.Y+bodyRow
@@ -143,32 +145,32 @@ type rankAnchorCase struct {
 // rankShapes are the store shapes every rank test runs on, with anchors before, on and after each fold.
 func rankShapes() []struct {
 	name    string
-	shape   []shapeRow
+	shape   []frametest.ShapeRow
 	anchors []rankAnchorCase
 } {
 	type anchorCase = rankAnchorCase
 	return []struct {
 		name    string
-		shape   []shapeRow
+		shape   []frametest.ShapeRow
 		anchors []rankAnchorCase
 	}{
-		{"fold in the middle", foldShape(plainShape(15), 4, 8), []anchorCase{
+		{"fold in the middle", frametest.FoldShape(frametest.PlainShape(15), 4, 8), []anchorCase{
 			{"before the fold", 2, 0, 2}, {"on the fold", 4, 0, 4}, {"after the fold", 10, 0, 6},
 		}},
-		{"fold at the start", foldShape(plainShape(12), 0, 4), []anchorCase{
+		{"fold at the start", frametest.FoldShape(frametest.PlainShape(12), 0, 4), []anchorCase{
 			{"on the fold", 0, 0, 0}, {"after the fold", 6, 0, 2},
 		}},
-		{"fold at the end", foldShape(plainShape(12), 7, 11), []anchorCase{
+		{"fold at the end", frametest.FoldShape(frametest.PlainShape(12), 7, 11), []anchorCase{
 			{"before the fold", 3, 0, 3}, {"on the fold", 7, 0, 7},
 		}},
-		{"two adjacent folds", foldShape(foldShape(plainShape(15), 3, 6), 7, 9), []anchorCase{
+		{"two adjacent folds", frametest.FoldShape(frametest.FoldShape(frametest.PlainShape(15), 3, 6), 7, 9), []anchorCase{
 			{"before the folds", 1, 0, 1}, {"on the first fold", 3, 0, 3}, {"on the second fold", 7, 0, 4}, {"after the folds", 10, 0, 5},
 		}},
-		{"fold hiding virtual rows", []shapeRow{n(), v(), f(1), v(), h(), hv(), h(), v(), n(), n(), n(), n()}, []anchorCase{
+		{"fold hiding virtual rows", []frametest.ShapeRow{frametest.N(), frametest.V(), frametest.F(1), frametest.V(), frametest.H(), frametest.HV(), frametest.H(), frametest.V(), frametest.N(), frametest.N(), frametest.N(), frametest.N()}, []anchorCase{
 			// The row above line 4 belongs to hidden line 3's group but shows, so an anchor may name it.
 			{"on the fold", 1, 0, 2}, {"row below the header", 1, 1, 3}, {"row above the next line", 3, 1, 4}, {"after the fold", 4, 0, 5},
 		}},
-		{"leading and interior virtual rows", []shapeRow{v(), v(), n(), n(), n(), v(), n(), n(), n(), n(), n()}, []anchorCase{
+		{"leading and interior virtual rows", []frametest.ShapeRow{frametest.V(), frametest.V(), frametest.N(), frametest.N(), frametest.N(), frametest.V(), frametest.N(), frametest.N(), frametest.N(), frametest.N(), frametest.N()}, []anchorCase{
 			{"line 0 group start", 0, 0, 0}, {"line 0 count row", 0, 2, 2}, {"interior virtual row", 2, 1, 5}, {"after the virtual row", 3, 0, 6},
 		}},
 	}
@@ -176,15 +178,15 @@ func rankShapes() []struct {
 
 func TestUnwrappedResidentScrollWorksInRanks(t *testing.T) {
 	for _, tc := range rankShapes() {
-		rows := shapeRows(1, tc.shape...)
-		storeOf, lineOf := referenceVisible(tc.shape)
+		rows := frametest.ShapeRows(1, tc.shape...)
+		storeOf, lineOf := frametest.ReferenceVisible(tc.shape)
 		visible := len(storeOf)
 		// Scroll-past-end: the last visible row, not the last line index, may come to the top.
 		maxTop := visible - 1
 		for _, anchor := range tc.anchors {
 			t.Run(tc.name+"/"+anchor.name, func(t *testing.T) {
 				model := rankModel(t, withHidden(rankWindow(rows, anchor.line, anchor.offset), tc.shape))
-				window := model.windows[rankWindowID]
+				window := model.frames.Windows[rankWindowID]
 
 				bounds := rankBounds(t, model)
 				if bounds.anchor != anchor.rank || bounds.maxTop != maxTop {
@@ -233,30 +235,30 @@ func TestUnwrappedResidentScrollWorksInRanks(t *testing.T) {
 
 // The scrollbar of a folded store counts visible rows: 30 of 50 rows in a 10-row viewport.
 func TestUnwrappedResidentScrollbarCountsRows(t *testing.T) {
-	shape := foldShape(plainShape(50), 10, 30)
-	window := withHidden(rankWindow(shapeRows(1, shape...), 5, 0), shape)
+	shape := frametest.FoldShape(frametest.PlainShape(50), 10, 30)
+	window := withHidden(rankWindow(frametest.ShapeRows(1, shape...), 5, 0), shape)
 	window.Geometry.ContentRect.Height, window.Geometry.ViewportRows = 10, 10
 	model := rankModel(t, window)
 	// By store rows this would be a two-cell thumb; by visible rows it is three cells.
 	want := scrollbarState{active: true, thumbTop: 1, thumbBot: 4}
-	if got := model.computeScrollbar(model.windows[rankWindowID], 10, 5); got != want {
+	if got := model.computeScrollbar(model.frames.Windows[rankWindowID], 10, 5); got != want {
 		t.Fatalf("scrollbar = %+v, want rows 1 to 4", got)
 	}
 	// A frame without a scroll section positions the thumb from the viewport top, still in ranks.
 	window.ScrollSet, window.Scroll, window.Geometry.ViewportTop = false, protocol.ScrollPresentation{}, 5
 	model = rankModel(t, window)
-	if got := model.computeScrollbar(model.windows[rankWindowID], 10, 0); got != want {
+	if got := model.computeScrollbar(model.frames.Windows[rankWindowID], 10, 0); got != want {
 		t.Fatalf("scrollbar without a scroll section = %+v, want rows 1 to 4", got)
 	}
 }
 
 func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 	plain := func(firstID uint64, count int) []protocol.WindowRow {
-		shape := make([]shapeRow, count)
+		shape := make([]frametest.ShapeRow, count)
 		for i := range shape {
-			shape[i] = n()
+			shape[i] = frametest.N()
 		}
-		return shapeRows(firstID, shape...)
+		return frametest.ShapeRows(firstID, shape...)
 	}
 	concat := func(parts ...[]protocol.WindowRow) []protocol.WindowRow {
 		var out []protocol.WindowRow
@@ -267,12 +269,12 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 	}
 	// The shown top row before and after the commit, by id and current line.
 	shownTop := func(model Model) (uint64, uint32) {
-		row, _, _ := model.windowVisibleRow(model.windows[rankWindowID], rankTop(model))
+		row, _, _ := model.windowVisibleRow(model.frames.Windows[rankWindowID], rankTop(model))
 		return row.ID, row.BufferLine
 	}
 
 	// A fold over lines 2 to 6: the header replaces line 2's row and lines 3 to 6 hide.
-	foldHidden := hiddenRanges(foldShape(plainShape(30), 2, 6))
+	foldHidden := frametest.HiddenRanges(frametest.FoldShape(frametest.PlainShape(30), 2, 6))
 
 	t.Run("closing a fold above the viewport keeps the top row", func(t *testing.T) {
 		base := plain(1, 30)
@@ -289,7 +291,7 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 	})
 
 	t.Run("opening a fold above the viewport keeps the top row", func(t *testing.T) {
-		fold := shapeRows(3, f(1))[0]
+		fold := frametest.ShapeRows(3, frametest.F(1))[0]
 		base := concat(plain(1, 2), []protocol.WindowRow{fold}, plain(4, 27))
 		opened := plain(100, 1)
 		result := concat(plain(1, 2), opened, plain(4, 27))
@@ -331,7 +333,7 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 			t.Fatalf("top before the commit = %d, want 29", top)
 		}
 		model = rankDelta(t, model, 2, base, protocol.WindowRowSplice{StartIndex: 26, DeleteCount: 1, InsertRows: []protocol.WindowRow{fold}}, result,
-			hiddenRanges(foldShape(plainShape(30), 26, 29)))
+			frametest.HiddenRanges(frametest.FoldShape(frametest.PlainShape(30), 26, 29)))
 		if top := rankTop(model); top != 26 {
 			t.Fatalf("top after the commit = %d, want the new last row 26", top)
 		}
@@ -363,12 +365,12 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 		next := rankWindow(result, 18, 0)
 		delta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 			ID: rankWindowID, ContentEpoch: rankEpoch, GeometrySet: true, Geometry: next.Geometry, ScrollSet: true, Scroll: next.Scroll,
-			HiddenRows: hiddenRanges(foldShape(plainShape(40), 18, 30)), HiddenRowsSet: true,
+			HiddenRows: frametest.HiddenRanges(frametest.FoldShape(frametest.PlainShape(40), 18, 30)), HiddenRowsSet: true,
 			RowSplicesSet: true, BaseRowCount: uint32(len(base)), ResultRowCount: uint32(len(result)),
 			RowSplices: []protocol.WindowRowSplice{{StartIndex: 18, DeleteCount: 1, InsertRows: []protocol.WindowRow{fold}}},
 		}}
 		model = applyTo(t, model, beginFrame(2, 1), delta, commitFrame(2))
-		if model.lastFrameOutcome != frameOutcomeApplied {
+		if model.lastFrameOutcome != renderframe.Applied {
 			t.Fatalf("frame was not applied: %v", model.lastFrameOutcome)
 		}
 		if _, pending := model.localPresentation.scrolls[rankWindowID]; pending || rankTop(model) != 18 {
@@ -377,7 +379,7 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 	})
 
 	t.Run("an anchor that moves within its group retires the offset", func(t *testing.T) {
-		base := shapeRows(1, n(), n(), v(), v(), n(), n(), n(), n(), n(), n())
+		base := frametest.ShapeRows(1, frametest.N(), frametest.N(), frametest.V(), frametest.V(), frametest.N(), frametest.N(), frametest.N(), frametest.N(), frametest.N(), frametest.N())
 		model := rankModel(t, rankWindow(base, 1, 0))
 		rankScroll(&model, 1)
 		// The echo of that scroll moves the anchor to the next row of line 1's group.
@@ -396,9 +398,9 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 	head := generated.TwistHead.Token().Glyph
 	for _, tc := range rankShapes() {
-		rows := shapeRows(1, tc.shape...)
-		storeLines, _, countRow := referenceLines(rows)
-		storeOf, lineOf := referenceVisible(tc.shape)
+		rows := frametest.ShapeRows(1, tc.shape...)
+		storeLines, _, countRow := frametest.ReferenceLines(rows)
+		storeOf, lineOf := frametest.ReferenceVisible(tc.shape)
 		window := withHidden(rankWindow(rows, 0, 0), tc.shape)
 		window.Geometry.ContentRect.Height, window.Geometry.ViewportRows = uint16(len(storeOf)), uint16(len(storeOf))
 		// A one-line authored region on every fold header, or on the first line when there is no fold.
@@ -418,7 +420,7 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 		for cursorLine := range countRow {
 			// The line the cursor presents on: its own, or the line of the last row that shows before its hidden row.
 			shown := cursorLine
-			for index := countRow[cursorLine]; tc.shape[index].hidden; index-- {
+			for index := countRow[cursorLine]; tc.shape[index].Hidden; index-- {
 				shown = storeLines[index-1]
 			}
 			t.Run(fmt.Sprintf("%s/cursor on line %d", tc.name, cursorLine), func(t *testing.T) {
@@ -431,10 +433,10 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 				gutter.Chrome.WindowGutter.CursorDiagnostic = "boom"
 				gutter.Chrome.WindowGutter.AuthorshipUpdate = &protocol.GutterAuthorshipUpdate{Kind: protocol.GutterAuthorshipSnapshot, Revision: 1, Added: regions}
 				model := applyTo(t, New(40, uint16(len(rows)+8), nil), beginFrame(1, 0), testThemeCommand(), protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, gutter, commitFrame(1))
-				if model.lastFrameOutcome != frameOutcomeApplied {
+				if model.lastFrameOutcome != renderframe.Applied {
 					t.Fatalf("frame was not applied: %v", model.lastFrameOutcome)
 				}
-				lines := stripRenderedLines(model.renderWindowRows(model.windows[rankWindowID]))
+				lines := stripRenderedLines(model.renderWindowRows(model.frames.Windows[rankWindowID]))
 				for rank, index := range storeOf {
 					row := rows[index]
 					counted := row.SourceLines > 0
@@ -468,10 +470,10 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 // A closed fold over lines 10 to 20 with the cursor on hidden line 12: distances count from line 12, and the header is the current row.
 // A hybrid gutter shows the header's own absolute number there; a relative gutter shows the header's distance from the cursor.
 func TestResidentGutterNumbersCountFromTheHiddenCursorLine(t *testing.T) {
-	plainFile := plainShape(30)
-	foldedShape := foldShape(plainFile, 10, 20)
-	render := func(shape []shapeRow, style byte) []string {
-		rows := shapeRows(1, shape...)
+	plainFile := frametest.PlainShape(30)
+	foldedShape := frametest.FoldShape(plainFile, 10, 20)
+	render := func(shape []frametest.ShapeRow, style byte) []string {
+		rows := frametest.ShapeRows(1, shape...)
 		window := withHidden(rankWindow(rows, 0, 0), shape)
 		window.Geometry.ContentRect.Height, window.Geometry.ViewportRows = uint16(len(rows)), uint16(len(rows))
 		gutter := residentGutterCommand(rankWindowID, rankEpoch, 30, false, nil)
@@ -479,10 +481,10 @@ func TestResidentGutterNumbersCountFromTheHiddenCursorLine(t *testing.T) {
 		gutter.Chrome.WindowGutter.LineNumberStyle = style
 		gutter.Chrome.WindowGutter.CursorLine = 12
 		model := applyTo(t, New(40, 40, nil), beginFrame(1, 0), testThemeCommand(), protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, gutter, commitFrame(1))
-		if model.lastFrameOutcome != frameOutcomeApplied {
+		if model.lastFrameOutcome != renderframe.Applied {
 			t.Fatalf("frame was not applied: %v", model.lastFrameOutcome)
 		}
-		return model.renderWindowRows(model.windows[rankWindowID])
+		return model.renderWindowRows(model.frames.Windows[rankWindowID])
 	}
 	number := func(line string) string { return strings.Fields(stripRenderedLines([]string{line})[0])[0] }
 	numberStyle := func(line string) styleRun {
@@ -519,12 +521,12 @@ func TestResidentGutterNumbersCountFromTheHiddenCursorLine(t *testing.T) {
 
 // A plain file keeps line arithmetic: rank, line and the old line-based scrollbar agree.
 func TestUnwrappedResidentPlainFileMatchesLineArithmetic(t *testing.T) {
-	shape := plainShape(20)
-	rows := shapeRows(1, shape...)
+	shape := frametest.PlainShape(20)
+	rows := frametest.ShapeRows(1, shape...)
 	for _, anchor := range []uint32{0, 7, 16, 19} {
 		t.Run(fmt.Sprintf("anchor %d", anchor), func(t *testing.T) {
 			model := rankModel(t, rankWindow(rows, anchor, 0))
-			window := model.windows[rankWindowID]
+			window := model.frames.Windows[rankWindowID]
 			if bounds := rankBounds(t, model); bounds.anchor != int(anchor) || rankTop(model) != int(anchor) {
 				t.Fatalf("anchor rank = %d top = %d, want line %d", bounds.anchor, rankTop(model), anchor)
 			}
@@ -540,7 +542,7 @@ func TestUnwrappedResidentPlainFileMatchesLineArithmetic(t *testing.T) {
 				step = -1
 			}
 			rankScroll(&model, step)
-			storeOf, lineOf := referenceVisible(shape)
+			storeOf, lineOf := frametest.ReferenceVisible(shape)
 			assertRankPointer(t, model, storeOf, lineOf, int(anchor), int(anchor)+step)
 
 			// Scroll-past-end: the last line can come to the top, as before.

@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestFileTreeIconUsesTransmittedColorOnlyWhenUnselected(t *testing.T) {

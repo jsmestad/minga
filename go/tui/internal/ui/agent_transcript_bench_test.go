@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 var transcriptBenchmarkView string

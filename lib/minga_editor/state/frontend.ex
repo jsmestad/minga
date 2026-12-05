@@ -15,7 +15,7 @@ defmodule MingaEditor.State.Frontend do
   alias MingaEditor.State.ResourcePressure
   alias MingaEditor.Viewport
 
-  @type backend :: :tui | :gui | :native_gui | :headless
+  @type backend :: :tui | :gui | :gtk | :native_gui | :headless
   @type rendering_policy :: :enabled | :disabled
   @type file_dialog_request_id :: 0..0xFFFFFFFF
   @type file_dialog_request ::

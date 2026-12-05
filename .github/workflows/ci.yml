@@ -28,6 +28,7 @@ jobs:
       native_detection: ${{ steps.classify.outcome }}
       full_suite: ${{ steps.classify.outputs.full_suite }}
       swift: ${{ steps.classify.outputs.swift }}
+      gtk: ${{ steps.classify.outputs.gtk }}
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
@@ -51,6 +52,12 @@ jobs:
 
           # fnmatch's "*" also matches "/", so "dir/**" covers every file below dir.
           ALWAYS = [".github/workflows/ci.yml", ".github/workflows/elixir-suite.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
+
+          GTK = ALWAYS + [
+              "go/gtk4/**", "go/internal/**", "go/go.*", "bin/**", "Makefile", "zig/**",
+              "lib/**", "mix/**", "generated/**", "config/**", "sdk/lib/declarations/**",
+              "scripts/dev_profile.py", "scripts/smoke-gtk4-source",
+          ]
 
           # Swift correctness and protocol integration: native sources plus every BEAM input they build or replay (protocol codegen, GUI encoders, render model, native IPC, renderer recovery, conformance corpus).
           SWIFT = ALWAYS + [
@@ -154,7 +161,11 @@ jobs:
               "mix/release_erts.ex",
               "mix/tasks/release.tui.ex",
               "rel/**",
-              "macos/Resources/bin/minga-tui",
+              "bin/lib/**",
+              "bin/minga*",
+              "scripts/dev_profile.py",
+              "go/gtk4/**",
+              "macos/Resources/bin/minga*",
               "test/scripts/release_erts_producer_test.py",
               "test/scripts/release_contents_test.py",
               "test/scripts/release_candidate_test.py",
@@ -167,6 +178,10 @@ jobs:
               "packaging/linux/**",
               "test/scripts/render_aur_pkgbuild_test.py",
               "scripts/smoke-linux-packages",
+              "scripts/smoke-linux-gtk-package",
+              "scripts/smoke-fedora-gtk-package",
+              "scripts/smoke-installed-linux-gtk",
+              "test/scripts/frontend_launcher_test.py",
               "scripts/linux-packaging-toolchain",
               "scripts/build-package-repos",
               "scripts/test-package-repos",
@@ -224,6 +239,7 @@ jobs:
           decisions = {
               "full_suite": changed is None,
               "swift": recovery or required(SWIFT),
+              "gtk": required(GTK),
               "swift_performance": swift_performance_enabled and required(SWIFT_PERFORMANCE),
               "recovery": recovery,
               "release": event != "schedule" and required(RELEASE),
@@ -336,7 +352,7 @@ jobs:
       - name: Reject stale or uncommitted generated sources
         run: |
           mix codegen
-          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
+          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
           if [ -n "$changes" ]; then
             printf 'Run mix codegen and commit the generated source changes:\n%s\n' "$changes"
             exit 1
@@ -639,22 +655,22 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/tui/go.mod
-          cache-dependency-path: go/tui/go.sum
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
 
       - name: Check Go formatting
         run: |
-          cd go/tui
+          cd go
           test -z "$(gofmt -l .)"
 
       - name: Check Go module files
         run: |
-          cd go/tui
+          cd go
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
       - name: Run Go tests
-        run: cd go/tui && go test ./...
+        run: cd go && go test ./...
 
       - uses: erlef/setup-beam@v1
         with:
@@ -673,6 +689,42 @@ jobs:
       # This proves startup and sizing, not rendered output; scripts/go_tui_capture.py supplies terminal-output evidence.
       - name: Boot Go frontend and verify ready protocol packet
         run: python3 scripts/go_tui_boot_smoke.py
+
+  test-gtk4:
+    name: GTK4 editor smoke
+    needs: changes
+    if: needs.changes.outputs.gtk == 'true'
+    runs-on: ubuntu-24.04
+    # Cold GTK bindings and dev dependencies build outside the smoke's own deadline.
+    timeout-minutes: 30
+    env:
+      MIX_ENV: dev
+      MINGA_SKIP_GO_TUI_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/gtk4/go.sum
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: elixir-native-support
+      - name: Install GTK and X11 smoke tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libgirepository1.0-dev xvfb xauth xdotool fonts-dejavu-core
+      - run: mix deps.get
+      - run: mix native.build.support
+      - run: make native.gtk
+        env:
+          CGO_CFLAGS: -O0 -g0
+      - run: mix compile --warnings-as-errors
+      - run: bash scripts/smoke-gtk4-source
 
   swift-tests:
     name: Swift (macOS worker)
@@ -853,6 +905,7 @@ jobs:
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio desktop-file-utils
           python3 -B test/scripts/build_tui_packages_test.py
+          python3 -B test/scripts/frontend_launcher_test.py
       - name: Build signed package repositories and install from them
         if: runner.arch == 'X64'
         run: test/scripts/package_repos_e2e.sh
@@ -1009,6 +1062,7 @@ jobs:
       - conformance
       - test-zig
       - test-go-tui
+      - test-gtk4
       - swift-tests
       - swift-performance
       - dialyzer
@@ -1040,6 +1094,7 @@ jobs:
           linux_release_jobs = ("release-prerequisites-linux-x64", "release-prerequisites-linux-arm64")
           skippable = {
               "swift-tests": no_swift,
+              "test-gtk4": native_valid and decisions.get("gtk") == "false",
               "swift-performance": no_swift_performance,
               **dict.fromkeys(linux_release_jobs, no_release),
               "release-prerequisites-macos": no_release,

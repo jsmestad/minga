@@ -15,7 +15,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 const (
@@ -99,7 +100,7 @@ func storyModel(t *testing.T, window protocol.WindowContent, out chan []byte) Mo
 		commands = append(commands, wrappedTestSemantics(window))
 	}
 	model := applyTo(t, New(storyCols, storyRows+4, out), append(commands, commitFrame(1))...)
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("the realistic store was not applied: %v", model.lastFrameOutcome)
 	}
 	drainOutboundPackets(out)
@@ -114,7 +115,7 @@ func storyCommit(t *testing.T, model Model, seq uint32, window protocol.WindowCo
 		ScrollSet: true, Scroll: window.Scroll,
 	}}
 	model = applyTo(t, model, beginFrame(seq, seq-1), delta, commitFrame(seq))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("frame %d was not applied: %v", seq, model.lastFrameOutcome)
 	}
 	return model
@@ -137,13 +138,13 @@ func storyWheel(t *testing.T, model Model, out chan []byte, ticks int) (Model, [
 }
 
 func storyTop(model Model) int {
-	return model.presentationSourceStart(model.windows[storyWindowID], storyRows)
+	return model.presentationSourceStart(model.frames.Windows[storyWindowID], storyRows)
 }
 
 // storyPainted is the text of each row the TUI paints for the window, without padding or the scrollbar thumb the
 // TUI shows while the wheel turns.
 func storyPainted(model Model) []string {
-	painted := stripRenderedLines(model.renderWindowRows(model.windows[storyWindowID]))
+	painted := stripRenderedLines(model.renderWindowRows(model.frames.Windows[storyWindowID]))
 	for i, row := range painted {
 		painted[i] = strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(row, " "), "▐"))
 	}

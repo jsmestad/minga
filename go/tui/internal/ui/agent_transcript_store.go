@@ -4,7 +4,7 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 const transcriptPageSize = 64

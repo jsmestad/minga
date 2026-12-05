@@ -23,8 +23,9 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // storyboardTranscript is one recorded scenario capture, as test/support/storyboard/render.ex writes it.
@@ -119,7 +120,7 @@ func renderStoryboardTranscript(t *testing.T, transcript storyboardTranscript) (
 	if model.protocolError != "" {
 		t.Fatalf("%s: protocol error: %s", transcript.Scenario, model.protocolError)
 	}
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("%s: the last frame was not applied (outcome %v)", transcript.Scenario, model.lastFrameOutcome)
 	}
 	// The BEAM laid the scenario out for the grid the TUI reports below its header; a different grid means the frame would place BEAM surfaces (overlay bands, which-key) over the header or the modeline.

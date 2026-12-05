@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func msg(id uint32, text string) protocol.AgentChatMessage {

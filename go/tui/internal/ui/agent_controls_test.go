@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func approvalControlTarget(suffix string) protocol.AgentApprovalTarget {
@@ -49,16 +49,16 @@ func decodedApprovalControlTranscript(t *testing.T, target protocol.AgentApprova
 
 func commitAgentControlTranscript(t *testing.T, model Model, command protocol.Command) Model {
 	t.Helper()
-	seq := model.lastCommittedSeq + 1
+	seq := model.frames.Sequence() + 1
 	updated, _ := model.Update(port.PacketMsg{Commands: []protocol.Command{
-		beginFrame(seq, model.lastCommittedSeq),
+		beginFrame(seq, model.frames.Sequence()),
 		command,
 		focusOwnerCommand(0, 2),
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: protocol.AgentPromptWindowID, PresentationID: 900}},
 		commitFrame(seq),
 	}})
 	model = updated.(Model)
-	if model.lastCommittedSeq != seq {
+	if model.frames.Sequence() != seq {
 		t.Fatalf("agent controls frame %d rejected", seq)
 	}
 	return model

@@ -13,7 +13,7 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/port"
+	"github.com/getminga/minga/go/internal/port"
 )
 
 // TestOpenFileReplay replays the frontend packets `bench/open_file_pipeline.exs` captured for the Go TUI and reports,

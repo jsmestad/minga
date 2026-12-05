@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // agentComposerPlacement is the one physical transform used for drawing, pointer input, fit observations and the terminal insertion cursor.
@@ -101,7 +101,7 @@ func (m Model) renderAgentComposerWithLimit(chat protocol.AgentChat, width, budg
 		title = fit(title, max(width-lipgloss.Width(rounded.TopLeft+rounded.TopRight), 0))
 		lines = append(lines, base.Render(border.Render(rounded.TopLeft+title+strings.Repeat(rounded.Top, max(width-lipgloss.Width(rounded.TopLeft+title+rounded.TopRight), 0))+rounded.TopRight)))
 	}
-	window, committed := m.windows[protocol.AgentPromptWindowID]
+	window, committed := m.frames.Windows[protocol.AgentPromptWindowID]
 	start := m.presentationSourceStart(window, placement.rows)
 	var painted presentedRows
 	if committed {
@@ -296,7 +296,7 @@ func (m *Model) reportAgentPromptFit() {
 		m.agent.lastPromptFit = protocol.AgentPromptFit{}
 		return
 	}
-	if _, ok := m.windows[protocol.AgentPromptWindowID]; !ok {
+	if _, ok := m.frames.Windows[protocol.AgentPromptWindowID]; !ok {
 		return
 	}
 	fit := protocol.AgentPromptFit{WindowID: protocol.AgentPromptWindowID, Generation: generation, Columns: uint16(min(p.width, 65535)), MaxRows: uint16(min(p.maxRows, 65535))}
@@ -307,7 +307,7 @@ func (m *Model) reportAgentPromptFit() {
 
 func (m Model) agentPromptCursor() *tea.Cursor {
 	p, ok := m.agentPromptPlacement()
-	window, exists := m.windows[protocol.AgentPromptWindowID]
+	window, exists := m.frames.Windows[protocol.AgentPromptWindowID]
 	if !ok || !exists || !window.CursorVisible || int(window.CursorRow) >= p.rows || int(window.CursorCol) > p.width {
 		return nil
 	}
@@ -435,7 +435,7 @@ func (m Model) agentComposerControlPacket(msg tea.MouseMsg) ([]byte, bool) {
 
 func (m Model) agentPromptTextTargetAt(screenX, screenY int, captured bool) (editorTextTarget, bool) {
 	p, ok := m.agentPromptPlacement()
-	window, exists := m.windows[protocol.AgentPromptWindowID]
+	window, exists := m.frames.Windows[protocol.AgentPromptWindowID]
 	generation := m.textPresentations[protocol.AgentPromptWindowID]
 	if !ok || !exists || generation == 0 || p.rows <= 0 {
 		return editorTextTarget{}, false

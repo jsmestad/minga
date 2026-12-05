@@ -419,7 +419,7 @@ defmodule Minga.MixProject do
           &clean_release/1,
           :assemble,
           &prepare_release_artifacts/1,
-          &install_tui_launcher/1
+          &install_standalone_launcher/1
         ]
       ],
       # macOS GUI release: plain OTP release embedded inside Minga.app bundle.
@@ -441,12 +441,13 @@ defmodule Minga.MixProject do
     apply(Mix.Tasks.Release.Tui, :erts_path!, [])
   end
 
-  @spec install_tui_launcher(Mix.Release.t()) :: Mix.Release.t()
-  defp install_tui_launcher(release) do
-    destination = Path.join(release.path, "launchers/minga")
-    File.mkdir_p!(Path.dirname(destination))
-    File.cp!(Path.join(__DIR__, "macos/Resources/bin/minga-tui"), destination)
-    File.chmod!(destination, 0o755)
+  @spec install_standalone_launcher(Mix.Release.t()) :: Mix.Release.t()
+  defp install_standalone_launcher(release) do
+    destination = Path.join(release.path, "launchers")
+    File.mkdir_p!(destination)
+    File.cp!(Path.join(__DIR__, "macos/Resources/bin/minga-tui"), Path.join(destination, "minga"))
+    File.cp!(Path.join(__DIR__, "bin/lib/frontend.sh"), Path.join(destination, "frontend.sh"))
+    File.chmod!(Path.join(destination, "minga"), 0o755)
     release
   end
 
@@ -510,13 +511,22 @@ defmodule Minga.MixProject do
               System.halt(0)
             :none ->
               Minga.SafeMode.put(Minga.CLI.safe_args?(argv))
-              unless Minga.CLI.terminal_command_args?(argv), do: Application.put_env(:minga, :start_editor, true)
-              if System.get_env(\"MINGA_GUI_RENDERER\"), do: Application.put_env(:minga, :backend, :gui)
+              unless Minga.CLI.headless_args?(argv) or Minga.CLI.terminal_command_args?(argv) do
+                Application.put_env(:minga, :start_editor, true)
+              end
+              cond do
+                System.get_env(\"MINGA_LAUNCH_BACKEND\") == \"gtk\" -> Application.put_env(:minga, :backend, :gtk)
+                System.get_env(\"MINGA_GUI_RENDERER\") -> Application.put_env(:minga, :backend, :gui)
+                true -> :ok
+              end
               if System.get_env(\"MINGA_PORT_MODE\") == \"connected\", do: Minga.LoggerHandler.install()
               Minga.CLI.prepare_startup(argv, Minga.CLI.terminal_launch())
               # The launch is recorded. No child process inherits the directory a launcher recorded for this start.
               System.delete_env(\"MINGA_LAUNCH_DIR\")
-              Application.ensure_all_started(:minga)
+              case Application.ensure_all_started(:minga) do
+                {:ok, _} -> :ok
+                {:error, reason} -> Mix.raise(\"Could not start Minga: \#{inspect(reason)}\")
+              end
               Minga.CLI.main(argv)
           end
         '"

@@ -15,6 +15,9 @@ if [[ $# -ne 2 ]]; then
 fi
 tree=$(cd "$1" && pwd)
 version=$2
+scripts=$(cd "$(dirname "$0")" && pwd)
+gtk=false
+if [[ -f $tree/apt/pool/main/minga-gtk_${version}_amd64.deb ]]; then gtk=true; fi
 fingerprint=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["fingerprint"])' "$tree/repo.json")
 network=minga-repo-test-$$
 server=minga-repo-server-$$
@@ -38,7 +41,8 @@ run() {
   local image=$1 script=$2
   echo "::group::$image"
   docker run --rm --platform linux/amd64 --network "$network" \
-    -e VERSION="$version" -e FINGERPRINT="$fingerprint" -e TEST_URL="$test_url" -e PRODUCTION_URL="$production_url" \
+    -v "$scripts/smoke-installed-linux-gtk:/smoke-gtk:ro" \
+    -e VERSION="$version" -e FINGERPRINT="$fingerprint" -e TEST_URL="$test_url" -e PRODUCTION_URL="$production_url" -e GTK="$gtk" \
     "$image" bash -euo pipefail -c "$fetch
 $script"
   echo "::endgroup::"
@@ -55,7 +59,14 @@ for image in ubuntu:24.04 debian:13; do
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq minga >/dev/null
     [ \"\$(dpkg-query -W -f='\${Version}' minga)\" = \"\${VERSION/-dev./~dev.}\" ]
-    $check"
+    $check
+    if [ \"\$GTK\" = true ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends minga-gtk >/dev/null
+      test \"\$(dpkg-query -W -f='\${Version}' minga-gtk)\" = \"\${VERSION/-dev./~dev.}\"
+      test -x \"/usr/lib/minga/lib/minga-\$VERSION/priv/minga-renderer-gtk\"
+      grep -Fx 'Terminal=false' /usr/share/applications/minga-gtk.desktop
+      test \"\$(minga --version)\" = \"minga \$VERSION\"
+    fi"
 done
 
 run fedora:latest "
@@ -64,7 +75,17 @@ run fedora:latest "
   rpm -q --qf '%{VERSION}\n' minga | grep -Fx \"\${VERSION/-dev./~dev.}\"
   # gpgcheck=1 made dnf verify it; also confirm the package carries the repository key's signature.
   rpm -q --qf '%{RSAHEADER:pgpsig}\n' minga | grep -qi \"key id \${FINGERPRINT: -16}\"
-  $check"
+  $check
+  if [ \"\$GTK\" = true ]; then
+    if rpm -q gtk4; then echo 'Core installed GTK on Fedora' >&2; exit 1; fi
+    dnf install -y -q minga-gtk xorg-x11-server-Xvfb xorg-x11-xauth xdotool dejavu-sans-fonts desktop-file-utils diffutils
+    [ \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' minga-gtk)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' minga)\" ]
+    rpm -q --qf '%{RSAHEADER:pgpsig}\n' minga-gtk | grep -qi \"key id \${FINGERPRINT: -16}\"
+    bash /smoke-gtk \"\$VERSION\"
+    dnf remove -y -q minga-gtk
+    test ! -e \"/usr/lib/minga/lib/minga-\$VERSION/priv/minga-renderer-gtk\"
+    test \"\$(minga --tui --version)\" = \"minga \$VERSION\"
+  fi"
 
 run archlinux:base-devel "
   # pacman's download sandbox cannot apply seccomp inside a container; real hosts keep it.
@@ -76,4 +97,13 @@ run archlinux:base-devel "
   fetch \$TEST_URL/arch/minga.conf | localize >> /etc/pacman.conf
   pacman -Sy --noconfirm minga >/dev/null
   [ \"\$(pacman -Q minga | cut -d ' ' -f 2)\" = \"\${VERSION/-dev./dev.}-1\" ]
-  $check"
+  $check
+  if [ \"\$GTK\" = true ]; then
+    if pacman -Q gtk4; then echo 'Core installed GTK on Arch' >&2; exit 1; fi
+    pacman -S --noconfirm minga-gtk xorg-server-xvfb xorg-xauth xdotool ttf-dejavu desktop-file-utils >/dev/null
+    [ \"\$(pacman -Q minga-gtk | cut -d ' ' -f 2)\" = \"\$(pacman -Q minga | cut -d ' ' -f 2)\" ]
+    bash /smoke-gtk \"\$VERSION\"
+    pacman -R --noconfirm minga-gtk >/dev/null
+    test ! -e \"/usr/lib/minga/lib/minga-\$VERSION/priv/minga-renderer-gtk\"
+    test \"\$(minga --tui --version)\" = \"minga \$VERSION\"
+  fi"

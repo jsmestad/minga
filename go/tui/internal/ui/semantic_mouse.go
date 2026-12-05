@@ -11,7 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 const (
@@ -138,7 +138,7 @@ func (m *Model) scrollWindowByWheel(mouse tea.Mouse, delta int, horizontal bool)
 	if !ok {
 		return false
 	}
-	window := m.windows[windowID]
+	window := m.frames.Windows[windowID]
 	delta = clampInt(delta, -0x8000, 0x7FFF)
 	if horizontal {
 		m.sendHorizontalPan(window, delta)
@@ -245,7 +245,7 @@ func (m Model) presentationScrollWindowAtBody(x int, y int) (uint16, bool) {
 		if id == protocol.AgentPromptWindowID {
 			continue
 		}
-		placement, ok := m.semanticWindowPlacement(m.windows[id])
+		placement, ok := m.semanticWindowPlacement(m.frames.Windows[id])
 		if !ok {
 			continue
 		}

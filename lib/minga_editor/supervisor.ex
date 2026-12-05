@@ -7,7 +7,7 @@ defmodule MingaEditor.Supervisor do
       MingaEditor.Supervisor (rest_for_one)
       ├── Minga.Parser.Pool (one_for_all) tree-sitter parser programs
       │   └── Minga.Parser.Worker × n     one minga-parser Port each
-      ├── MingaEditor.Frontend.Manager    Zig/Metal frontend Port
+      ├── MingaEditor.Frontend.Manager    frontend Port
       ├── MingaEditor.Renderer.Server     Async render pipeline
       ├── MingaEditor.GenerationSupervisor (one_for_all)
       │   ├── MingaEditor.EffectTaskSupervisor
@@ -31,6 +31,9 @@ defmodule MingaEditor.Supervisor do
 
   use Supervisor
 
+  alias MingaEditor.Frontend.Manager
+  alias MingaEditor.Frontend.Resolve
+
   @typedoc "Options for starting the editor supervisor."
   @type start_opt ::
           {:name, GenServer.name()}
@@ -49,15 +52,12 @@ defmodule MingaEditor.Supervisor do
     Minga.Telemetry.StartupTimer.mark(:editor_supervisor_init)
     backend = Keyword.get(opts, :backend, :tui)
 
-    alias MingaEditor.Frontend.Resolve
-    renderer_path = Resolve.renderer_path(backend)
-    tty_path = Resolve.tty_path()
+    opts = frontend_options(backend, Resolve.renderer_path(backend))
 
     children =
       [
         Minga.Parser.Pool,
-        {MingaEditor.Frontend.Manager,
-         [backend: backend, renderer_path: renderer_path, tty_path: tty_path]}
+        {Manager, opts}
       ]
       |> Enum.concat(renderer_children())
       |> Enum.concat(generation_children(backend, Keyword.get(opts, :task_mcp)))
@@ -65,6 +65,18 @@ defmodule MingaEditor.Supervisor do
 
     Supervisor.init(children, strategy: :rest_for_one)
   end
+
+  @spec frontend_options(Manager.backend(), String.t()) :: [Manager.start_opt()]
+  defp frontend_options(:gtk, path) do
+    if not File.regular?(path) do
+      raise "GTK4 renderer not found at #{path}. Install minga-gtk or run `make native.gtk`."
+    end
+
+    [backend: :gtk, renderer_path: path, port_mode: :spawn, renderer_env: fn -> [] end]
+  end
+
+  defp frontend_options(backend, path),
+    do: [backend: backend, renderer_path: path, tty_path: Resolve.tty_path()]
 
   @spec renderer_children() :: [module()]
   defp renderer_children, do: [MingaEditor.Renderer.Server]

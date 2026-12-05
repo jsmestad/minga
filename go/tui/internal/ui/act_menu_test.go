@@ -11,8 +11,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func reviewActMenuFixture() generated.GuiActMenuFields {
@@ -244,7 +244,7 @@ func TestReviewRibbonActUsesPaintedStickyHeadNotItsBody(t *testing.T) {
 		},
 	}
 	model := applyTo(t, New(32, 12, out), beginFrame(1, 0), testThemeCommand(), window, gutter, commitFrame(1))
-	model.previewVerticalScroll(model.windows[windowID], 1)
+	model.previewVerticalScroll(model.frames.Windows[windowID], 1)
 	model = settle(model)
 	view := model.View()
 	markX := int(window.Window.Geometry.ContentRect.Col) + gutterRenderWidth(gutter.Chrome.WindowGutter) - 1
@@ -393,7 +393,7 @@ func caretActMenuModel(t *testing.T, textRow uint16) Model {
 	model.width, model.height = 40, 24
 	window.Geometry.ContentRect.Row, window.Geometry.TextRect.Row = textRow, textRow
 	window.Geometry.ContentRect.Width, window.Geometry.TextRect.Width = 40, 40
-	model.windows[7] = window
+	model.frames.Windows[7] = window
 	model.localPresentation.scrolls[7] = presentationScroll{contentEpoch: 9, layoutGeneration: 1, rowOffset: 3}
 	model.layout = model.computeLayout()
 	menu := reviewActMenuFixture()

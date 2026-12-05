@@ -96,9 +96,13 @@ def release_assets(version):
     )
 
 
-def local_assets(bundle, version):
+def local_assets(bundle, version, with_gtk=False):
     assets = {}
-    for name in release_assets(version):
+    names = release_assets(version)
+    if with_gtk:
+        names += tuple(f"minga-gtk_{version}_{arch}.deb" for arch in ("amd64", "arm64"))
+        names += tuple(f"minga-gtk-{version}.{arch}.rpm" for arch in ("x86_64", "aarch64"))
+    for name in names:
         path = bundle / name
         require(path.is_file(), f"missing bundle asset: {path}")
         with path.open("rb") as file:
@@ -138,9 +142,9 @@ def missing_assets(release_id, expected, *, draft_tag=None, sha=None):
     return [name for name in expected if name not in seen]
 
 
-def publish(bundle, version, sha):
+def publish(bundle, version, sha, with_gtk=False):
     tag = f"v{version}"
-    expected = local_assets(bundle, version)
+    expected = local_assets(bundle, version, with_gtk)
     release = public_release(tag, missing_ok=True)
     if release is not None:
         require(release["draft"] is False, f"published lookup returned a draft for {tag}")
@@ -222,6 +226,7 @@ def main():
     parser.add_argument("bundle", type=Path, metavar="BUNDLE")
     parser.add_argument("version", metavar="VERSION")
     parser.add_argument("source_sha", metavar="SOURCE_SHA")
+    parser.add_argument("--with-gtk", action="store_true", help="require both tested Linux GTK4 companions")
     args = parser.parse_args()
     if not ROLLING_VERSION.fullmatch(args.version):
         parser.error("VERSION must be BASE-dev.N with a positive decimal N")
@@ -235,7 +240,7 @@ def main():
         if args.check_order:
             print(publication_order(args.version, args.source_sha))
         else:
-            publish(args.bundle.resolve(), args.version, args.source_sha)
+            publish(args.bundle.resolve(), args.version, args.source_sha, args.with_gtk)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f"{parser.prog}: {error}", file=sys.stderr)
         return 1

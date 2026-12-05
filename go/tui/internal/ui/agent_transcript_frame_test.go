@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestTranscriptPlanLateFrameFailuresPreserveCompleteOwner(t *testing.T) {
@@ -20,14 +20,13 @@ func TestTranscriptPlanLateFrameFailuresPreserveCompleteOwner(t *testing.T) {
 		{name: "row splice", command: protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{ID: 7, ContentEpoch: 9, RowSplicesSet: true, BaseRowCount: 8, ResultRowCount: 8, RowSplices: []protocol.WindowRowSplice{{StartIndex: 99, DeleteCount: 1}}}}, reason: protocol.RejectInvalidRowSplice},
 		{name: "gutter decode", command: protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiGutter, WindowGutter: protocol.Gutter{WindowID: 7, DecodeError: "malformed gutter"}}}, reason: protocol.RejectDecodeFailure},
 		{name: "gutter extent", command: protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiGutter, WindowGutter: protocol.Gutter{WindowID: 7, Resident: &protocol.ResidentGutterEntries{ContentEpoch: 9, LineCount: 9}}}}, reason: protocol.RejectInvalidRetainedRows},
-		{name: "semantic resource bound", command: protocol.Command{Kind: protocol.CommandResidentSemantics, ResidentSemantics: protocol.ResidentSemantics{ResidentSemanticsHeader: protocol.ResidentSemanticsHeader{Version: 1, Mode: 0, WindowID: 7, ContentEpoch: 9, Revision: 2, TargetRowRevision: 1, RowCount: maxResidentSemanticRows + 1}}}, reason: protocol.RejectInvalidRetainedRows},
+		{name: "semantic resource bound", command: protocol.Command{Kind: protocol.CommandResidentSemantics, ResidentSemantics: protocol.ResidentSemantics{ResidentSemanticsHeader: protocol.ResidentSemanticsHeader{Version: 1, Mode: 0, WindowID: 7, ContentEpoch: 9, Revision: 2, TargetRowRevision: 1, RowCount: 65_537}}}, reason: protocol.RejectInvalidRetainedRows},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			model, _ := residentSemanticFixture(t)
 			out := make(chan []byte, 16)
 			model.out = out
-			model.lastCommittedSeq = 1
 			model.transcript.apply(replaceFrame(1, msg(0, "zero"), msg(7, "first"), msg(7, "second"), msg(9, "footer")))
 			model.transcript.pinned = false
 			model.transcript.anchor = transcriptAnchor{slot: model.transcript.entry(2).slot, row: 5}
@@ -47,7 +46,7 @@ func TestTranscriptPlanLateFrameFailuresPreserveCompleteOwner(t *testing.T) {
 				test.command,
 				commitFrame(2),
 			})
-			if model.transcript != owner || !reflect.DeepEqual(model.transcript, before) || model.lastCommittedSeq != 1 {
+			if model.transcript != owner || !reflect.DeepEqual(model.transcript, before) || model.frames.Sequence() != 1 {
 				t.Fatal("later command failure changed transcript pages, indexes, resource totals, identity, or reading state")
 			}
 			for number, page := range pages {
@@ -92,7 +91,7 @@ func TestTranscriptFrameCommitsSoleOwnerAndDropsConsumedChromePayload(t *testing
 		transcriptCommand(replaceFrame(7, msg(0, "zero"), msg(1, "revised seed"), msg(2, "new footer"))),
 		commitFrame(1),
 	})
-	if model.transcript != owner || model.lastCommittedSeq != 1 {
+	if model.transcript != owner || model.frames.Sequence() != 1 {
 		t.Fatal("frame replaced the sole transcript owner or failed to commit")
 	}
 	if _, retained := model.chrome[generated.OPGuiAgentTranscript]; retained {
@@ -102,10 +101,8 @@ func TestTranscriptFrameCommitsSoleOwnerAndDropsConsumedChromePayload(t *testing
 		t.Fatalf("mixed committed commands=%v", got)
 	}
 	assertTranscriptIndexes(t, owner)
-	model.staging = &frameStaging{base: 1, commands: []protocol.Command{{Kind: protocol.CommandSetTitle, Title: "no transcript"}}}
-	plan, reason := model.prepareTranscriptPlan()
+	plan, reason := model.prepareTranscriptPlan([]protocol.Command{{Kind: protocol.CommandSetTitle, Title: "no transcript"}})
 	if plan != nil || reason != transcriptApplied {
 		t.Fatal("transcript-free frame constructed a retained-history plan")
 	}
-	model.staging = nil
 }

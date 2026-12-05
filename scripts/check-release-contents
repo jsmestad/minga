@@ -147,12 +147,16 @@ def check(release, target, app=None, *, rolling_version=None, source_tree=None):
     require_file(release / "bin" / entry_name, executable=True)
     if app is None:
         require_file(release / "launchers/minga", executable=True)
+        if source_tree is not None and (source_tree / "bin/lib/frontend.sh").is_file():
+            require_file(release / "launchers/frontend.sh")
     require_file(release / "releases/start_erl.data")
     runtime_version, app_version = (release / "releases/start_erl.data").read_text().split()
     if erts.name != "erts-" + runtime_version:
         raise ValueError("Release metadata does not match packaged ERTS")
     if priv.parent.name != "minga-" + app_version:
         raise ValueError("Release metadata does not match packaged application")
+    if (priv / "minga-renderer-gtk").exists():
+        raise ValueError("GTK4 renderer belongs in the GUI companion package, not the core release")
     if rolling_version is not None and (app is None or rolling_version != app_version):
         raise ValueError("Rolling GUI version differs from embedded release")
     require_file(single(release.glob("releases/*/start.boot"), "release boot file"))
@@ -225,6 +229,16 @@ def check(release, target, app=None, *, rolling_version=None, source_tree=None):
                     native.append(path)
     print(f"Package resources and {len(native)} native headers passed for selected target {target}; not whole-package universal support; no installed/UI/X0 qualification claimed")
     return release, erts, native
+
+
+def check_gtk_renderer(renderer, target):
+    require_file(renderer, executable=True)
+    if not target.startswith("linux_") or native_targets(renderer) != {target}:
+        raise ValueError(f"GTK4 renderer must be a native {target} executable: {renderer}")
+    dynamic = _inspect_native(["readelf", "-dW", renderer], time.monotonic() + 10)
+    if not re.search(r"\(NEEDED\).* \[libgtk-4\.so\.1\]", dynamic):
+        raise ValueError(f"GTK4 renderer is not linked to the system GTK4 library: {renderer}")
+
 
 def _inspect_native(command, deadline):
     remaining = min(10.0, deadline - time.monotonic())
@@ -398,12 +412,16 @@ def main():
     parser.add_argument("--rolling-version")
     parser.add_argument("--source-tree", type=Path)
     parser.add_argument("--runtime-receipt", type=Path)
+    parser.add_argument("--gtk-renderer", type=Path, help="validate a separate Linux GUI companion renderer")
     args = parser.parse_args()
     try:
         if args.target not in TARGETS:
             raise ValueError("Unsupported native host; pass an explicit supported --target")
         release, erts, native = check(Path(args.release_dir), args.target, args.app,
                                       rolling_version=args.rolling_version, source_tree=args.source_tree)
+        if args.gtk_renderer:
+            require_file(release / "launchers/frontend.sh")
+            check_gtk_renderer(args.gtk_renderer, args.target)
         if args.runtime_receipt is not None:
             _check_runtime_abi(release, erts, native, args.target, args.runtime_receipt, args.source_tree)
     except (OSError, ValueError) as error:

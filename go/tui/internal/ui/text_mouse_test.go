@@ -7,9 +7,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestEditorTextHitAgreesWithZeroWidthPaint(t *testing.T) {
@@ -224,14 +224,14 @@ func TestEditorTextInitialHitDefersToVisiblePlacedOverlay(t *testing.T) {
 func TestTextPresentationLifecycleActivatesBeforeDiscardingPastPresentation(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := New(20, 5, out)
-	model.textPresentations[7] = 70
 	commands := []protocol.Command{
 		{Kind: protocol.CommandBeginFrame, FrameSeq: 2, BaseFrameSeq: 1, Generation: 1},
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 71}},
 		{Kind: protocol.CommandCommitFrame, FrameSeq: 2},
 	}
-	model.lastCommittedSeq = 1
-	model.lastCommittedGeneration = 1
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), commitFrame(1))
+	model.textPresentations[7] = 70
+	drainOutboundPackets(out)
 	updated, _ := model.Update(port.PacketMsg{Commands: commands})
 	model = updated.(Model)
 
@@ -251,9 +251,9 @@ func TestTextPresentationLifecycleActivatesBeforeDiscardingPastPresentation(t *t
 func TestTextPresentationLifecycleSkipsIntermediateCommittedModelInOneUpdate(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := New(20, 5, out)
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), commitFrame(1))
 	model.textPresentations[7] = 70
-	model.lastCommittedSeq = 1
-	model.lastCommittedGeneration = 1
+	drainOutboundPackets(out)
 	commands := []protocol.Command{
 		{Kind: protocol.CommandBeginFrame, FrameSeq: 2, BaseFrameSeq: 1, Generation: 1},
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 71}},
@@ -279,13 +279,14 @@ func TestTextPresentationLifecycleSkipsIntermediateCommittedModelInOneUpdate(t *
 func TestRejectedTextPresentationIsDiscardedWithoutReplacingInputModel(t *testing.T) {
 	out := make(chan []byte, 16)
 	model := New(20, 5, out)
-	model.textPresentations[7] = 70
 	commands := []protocol.Command{
 		{Kind: protocol.CommandBeginFrame, FrameSeq: 3, BaseFrameSeq: 99, Generation: 1},
 		{Kind: protocol.CommandTextPresentation, TextPresentation: protocol.TextPresentation{WindowID: 7, PresentationID: 72}},
 		{Kind: protocol.CommandCommitFrame, FrameSeq: 3},
 	}
-	model.lastCommittedSeq = 1
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), commitFrame(1))
+	model.textPresentations[7] = 70
+	drainOutboundPackets(out)
 	updated, _ := model.Update(port.PacketMsg{Commands: commands})
 	model = updated.(Model)
 

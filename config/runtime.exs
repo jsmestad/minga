@@ -31,7 +31,10 @@ config :minga, port_mode: port_mode
 # invocations are intentionally excluded so they keep stdout/stderr logging.
 standalone_release? = System.get_env("MINGA_STANDALONE_TUI") == "1"
 
-standalone_tui? = standalone_release? and System.get_env("MINGA_STANDALONE_EDITOR") == "1"
+standalone_gui? = standalone_release? and System.get_env("MINGA_LAUNCH_BACKEND") == "gtk"
+
+standalone_tui? =
+  standalone_release? and not standalone_gui? and System.get_env("MINGA_STANDALONE_EDITOR") == "1"
 
 if port_mode == :connected or standalone_tui? do
   log_dir = Minga.UserPaths.data_dir()
@@ -57,5 +60,5 @@ end
 if standalone_release? do
   config :minga,
     start_editor: System.get_env("MINGA_STANDALONE_EDITOR") == "1",
-    backend: :tui
+    backend: if(standalone_gui?, do: :gtk, else: :tui)
 end

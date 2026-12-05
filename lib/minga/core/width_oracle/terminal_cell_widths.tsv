@@ -1,4 +1,4 @@
-# Generated from go/tui/go.mod's displaywidth: cd go/tui && go run ./cmd/terminal-width > ../../lib/minga/core/width_oracle/terminal_cell_widths.tsv
+# Generated from go/go.mod's displaywidth: cd go/tui && go run ./cmd/terminal-width > ../../lib/minga/core/width_oracle/terminal_cell_widths.tsv
 0	1F	0
 7F	9F	0
 AD	AD	0

@@ -12,9 +12,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/terminal"
 	"github.com/getminga/minga/go/tui/internal/ui"
 )
@@ -126,10 +126,12 @@ func runSession(program *tea.Program, reader io.ReadCloser, writer io.Writer, ou
 		ended <- workerResult{name: "ui", err: err}
 	}()
 
-	readerDone := port.StartReader(program, reader)
 	readerJoined := make(chan error, 1)
 	go func() {
-		err := <-readerDone
+		err := port.ReadPackets(reader,
+			func(packet port.PacketMsg) { program.Send(packet) },
+			func(log port.LogMsg) { program.Send(log) },
+		)
 		readerJoined <- err
 		ended <- workerResult{name: "input", err: err}
 	}()

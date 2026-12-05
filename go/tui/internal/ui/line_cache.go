@@ -4,7 +4,8 @@ import (
 	"hash/fnv"
 	"sort"
 
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // lineCache memoizes the rendered string of each window body row so that a
@@ -292,11 +293,11 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 	if residentSemantics != nil {
 		// What a resident row reads from the semantics is in its key (residentRowDigest); only window-wide settings
 		// stay here, so an edit or a cursor move recomposes only the rows it changed.
-		writeUint(uint64(residentSemantics.contentEpoch))
-		writeUint(uint64(residentSemantics.tabWidth))
-		writeUint(uint64(residentSemantics.activeGuideCol))
-		writeUint(uint64(len(residentSemantics.guideCols)))
-		for _, col := range residentSemantics.guideCols {
+		writeUint(uint64(residentSemantics.ContentEpoch()))
+		writeUint(uint64(residentSemantics.TabWidth))
+		writeUint(uint64(residentSemantics.ActiveGuideCol))
+		writeUint(uint64(len(residentSemantics.GuideCols)))
+		for _, col := range residentSemantics.GuideCols {
 			writeUint(uint64(col))
 		}
 	} else {
@@ -307,7 +308,7 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 		// Without resident semantics a row's overlays follow its offset from the visible top, which a hidden-list change moves.
 		// Resident semantics name store indices, which the list never moves, so those rows stay cached.
 		if store, ok := m.paintedStore(window.ID); ok {
-			writeUint(store.hidden.digest)
+			writeUint(store.Hidden().Digest())
 		}
 		writeUint(uint64(window.Cursorline.Row))
 		writeUint(uint64(window.Cursorline.BG))
@@ -363,7 +364,7 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 		writeUint(uint64(gutter.CursorLine))
 		// A hidden-list change can move the row that presents the cursor line without changing that row.
 		if store, ok := m.paintedStore(window.ID); ok {
-			writeUint(uint64(store.shownLine(int(gutter.CursorLine))))
+			writeUint(uint64(store.ShownLine(int(gutter.CursorLine))))
 		}
 		writeUint(uint64(gutter.ContentHeight))
 		writeUint(uint64(gutter.EntryCount()))
@@ -426,7 +427,7 @@ func (m Model) paletteFingerprint() uint64 {
 // residentRowDigest folds everything a resident row's render reads from the window's semantics, at store index row:
 // the cursorline (applyWindowOverlaysAt, cursorlineForRow), the selection, diagnostics and annotations on that row,
 // and the row's indent guide level. Window-wide guide settings are in the context fingerprint.
-func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
+func residentRowDigest(semantics *renderframe.ResidentSemantics, row uint32) uint64 {
 	h := fnv.New64a()
 	var buf [8]byte
 	write := func(v uint64) {
@@ -443,14 +444,14 @@ func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
 		return outside
 	}
 
-	if semantics.cursorline.Present && semantics.cursorline.Row == row {
+	if semantics.Cursorline.Present && semantics.Cursorline.Row == row {
 		write(1)
-		write(uint64(semantics.cursorline.BG))
+		write(uint64(semantics.Cursorline.BG))
 	} else {
 		write(0)
 	}
 
-	selection := semantics.selection
+	selection := semantics.Selection
 	if selection.Present && row >= selection.StartRow && row <= selection.EndRow {
 		write(uint64(selection.Type))
 		write(edge(row == selection.StartRow, selection.StartCol))
@@ -459,7 +460,7 @@ func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
 		write(outside)
 	}
 
-	for _, diagnostic := range semantics.rowDiagnostics(row) {
+	for _, diagnostic := range semantics.RowDiagnostics(row) {
 		write(uint64(diagnostic.Severity))
 		write(edge(row == diagnostic.StartRow, diagnostic.StartCol))
 		write(edge(row == diagnostic.EndRow, diagnostic.EndCol))
@@ -469,7 +470,7 @@ func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
 	}
 	write(outside)
 
-	for _, annotation := range semantics.rowAnnotations(row) {
+	for _, annotation := range semantics.RowAnnotations(row) {
 		write(uint64(annotation.Kind))
 		write(uint64(annotation.FG))
 		write(uint64(annotation.BG))
@@ -478,7 +479,7 @@ func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
 	}
 	write(outside)
 
-	if level, ok := semantics.guideLevel(row); ok {
+	if level, ok := semantics.GuideLevel(row); ok {
 		write(uint64(level))
 	} else {
 		write(outside)

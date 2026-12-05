@@ -13,9 +13,9 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // These fixtures cross the production wire decoder and atomic frame commit.
@@ -81,7 +81,7 @@ func decodedPromptCommand(t *testing.T, rows []protocol.WindowRow, cursorRow, cu
 	geometry = binary.BigEndian.AppendUint16(geometry, uint16(min(len(rows), 8)))
 	geometry = binary.BigEndian.AppendUint16(geometry, 100)
 	geometry = binary.BigEndian.AppendUint32(geometry, lastLine+1)
-	geometry = binary.BigEndian.AppendUint16(geometry, continuation)
+	geometry = binary.BigEndian.AppendUint32(geometry, uint32(continuation))
 	geometry = binary.BigEndian.AppendUint32(geometry, uint32(len(rows)))
 	geometry = append(geometry, 0, 0, 0, 0, 0)
 	body := []byte{5}
@@ -106,7 +106,7 @@ func decodedPromptCommand(t *testing.T, rows []protocol.WindowRow, cursorRow, cu
 func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command protocol.Command, presentation uint64) Model {
 	t.Helper()
 	chat.PromptPresentation = presentation
-	seq := model.lastCommittedSeq + 1
+	seq := model.frames.Sequence() + 1
 	decode := func(packet []byte) protocol.Command {
 		command, err := protocol.DecodeCommand(packet)
 		if err != nil {
@@ -115,14 +115,14 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 		return command
 	}
 	begin := binary.BigEndian.AppendUint32([]byte{generated.OPBeginFrame}, seq)
-	begin = binary.BigEndian.AppendUint32(begin, model.lastCommittedSeq)
+	begin = binary.BigEndian.AppendUint32(begin, model.frames.Sequence())
 	begin = binary.BigEndian.AppendUint32(begin, 1)
 	identity := binary.BigEndian.AppendUint16([]byte{generated.OPGuiTextPresentation}, protocol.AgentPromptWindowID)
 	identity = binary.BigEndian.AppendUint64(identity, presentation)
 	commit := binary.BigEndian.AppendUint32([]byte{generated.OPCommitFrame}, seq)
 	commit = binary.BigEndian.AppendUint32(commit, 0)
 	commands := []protocol.Command{decode(begin)}
-	if model.lastCommittedSeq == 0 {
+	if model.frames.Sequence() == 0 {
 		commands = append(commands, testThemeCommand())
 	}
 	commands = append(commands, command,
@@ -132,10 +132,10 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 	)
 	updated, _ := model.Update(port.PacketMsg{Commands: commands})
 	model = updated.(Model)
-	if model.lastCommittedSeq != seq {
+	if model.frames.Sequence() != seq {
 		t.Fatalf("prompt frame %d rejected: %s", seq, renderedBody(model))
 	}
-	if model.windows[protocol.AgentPromptWindowID].ResidentRows {
+	if model.frames.Windows[protocol.AgentPromptWindowID].ResidentRows {
 		t.Fatal("wrapped prompt falsely marked unwrapped resident")
 	}
 	return model
@@ -262,10 +262,10 @@ func TestPromptUnicodeSelectionAndPointerUseCommittedSourceRows(t *testing.T) {
 	}{{0, 0}, {1, 1}, {2, 1}, {3, 2}, {4, 4}, {5, 4}, {6, 6}} {
 		assertTextTarget(t, model, model.layout.body.X+p.col+cell.col, model.layout.body.Y+p.row, protocol.AgentPromptWindowID, 0x123456789, 1, rows[1].ID, cell.units)
 	}
-	window := model.windows[protocol.AgentPromptWindowID]
+	window := model.frames.Windows[protocol.AgentPromptWindowID]
 	selectedBody := model.content()
 	window.Selection = protocol.Selection{}
-	model.windows[protocol.AgentPromptWindowID] = window
+	model.frames.Windows[protocol.AgentPromptWindowID] = window
 	if selectedBody == model.content() {
 		t.Fatal("cross-wrap selection did not affect production composer")
 	}
@@ -631,7 +631,7 @@ func TestInvalidPromptFrameCannotPublishRowsOrSourceIdentity(t *testing.T) {
 		commitFrame(2),
 	}})
 	model = updated.(Model)
-	if model.lastCommittedSeq != 1 || model.textPresentations[protocol.AgentPromptWindowID] != 816 || model.content() != previous {
+	if model.frames.Sequence() != 1 || model.textPresentations[protocol.AgentPromptWindowID] != 816 || model.content() != previous {
 		t.Fatal("invalid prompt transaction partially published")
 	}
 	for _, packet := range drainOutboundPackets(out) {
@@ -666,7 +666,7 @@ func TestConversationSplitKeepsSourcePointerAndCursor(t *testing.T) {
 	source.CursorVisible = true
 	model.putWindow(source)
 	model.textPresentations[7] = 123
-	promptWindow := model.windows[protocol.AgentPromptWindowID]
+	promptWindow := model.frames.Windows[protocol.AgentPromptWindowID]
 	promptWindow.CursorVisible = false
 	model.putWindow(promptWindow)
 
@@ -847,8 +847,8 @@ func TestComposerClickDispatchesCommandAcrossCommittedModesAndFocus(t *testing.T
 					}})
 					model = updated.(Model)
 					component, _ := model.focusedComponent()
-					if model.lastCommittedSeq != 2 || component != "agent" {
-						t.Fatalf("agent focus frame not admitted: seq=%d component=%q", model.lastCommittedSeq, component)
+					if model.frames.Sequence() != 2 || component != "agent" {
+						t.Fatalf("agent focus frame not admitted: seq=%d component=%q", model.frames.Sequence(), component)
 					}
 					label := "Send"
 					if status != 0 {

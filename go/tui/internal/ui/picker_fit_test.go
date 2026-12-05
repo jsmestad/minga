@@ -9,8 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // fitPicker opens a focused picker with count results in a terminal of the given size.
@@ -321,7 +321,7 @@ func TestPickerReturnWaitsForSelectionAfterLeavingTheOfferedWindow(t *testing.T)
 	}}
 	applySelection := func(input []byte) {
 		commands := frame(selection)
-		commands[0].FrameSeq = model.lastCommittedSeq + 1
+		commands[0].FrameSeq = model.frames.Sequence() + 1
 		commands[len(commands)-1].FrameSeq = commands[0].FrameSeq
 		commands[len(commands)-1].InputSeq = binary.BigEndian.Uint32(input[6:10])
 		model = applyTo(t, model, commands...)

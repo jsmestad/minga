@@ -1,5 +1,5 @@
 .PHONY: help clean done lint lint.full lint.format lint.credo lint.credo.changed lint.compile lint.dialyzer lint.dialyzer.incremental lint.ex-dna lint.reach lint.fix test test.llm \
-       native.support native.tui native.go-tui xcodegen-install xcodegen-generate \
+       native.support native.tui native.go-tui native.gtk xcodegen-install xcodegen-generate \
        release release-tui release-mac install install-tui install-mac uninstall
 
 .DEFAULT_GOAL := help
@@ -9,8 +9,9 @@ help:
 	@printf "\033[1;35m│\033[0m  \033[1mMinga developer commands\033[0m                 \033[1;35m│\033[0m\n"
 	@printf "\033[1;35m╰────────────────────────────────────────────╯\033[0m\n\n"
 	@printf "\033[1;36mRun the editor\033[0m\n"
-	@printf "  \033[1mbin/minga\033[0m          Launch the Go/Bubble Tea TUI\n"
-	@printf "  \033[1mbin/minga +gui\033[0m     Launch the native macOS GUI\n\n"
+	@printf "  \033[1mbin/minga\033[0m          Launch the native GUI when installed, otherwise the terminal editor\n"
+	@printf "  \033[1mbin/minga +gui\033[0m     Require the platform's native GUI\n"
+	@printf "  \033[1mbin/minga --tui\033[0m    Use the Go/Bubble Tea TUI\n\n"
 	@printf "  \033[1mmake clean\033[0m         Reset this worktree's Minga development profile\n\n"
 	@printf "\033[1;36mQuality checks\033[0m\n"
 	@printf "  \033[1mmake done\033[0m          Optional local sweep: lint, non-heavy tests, and applicable site/macOS checks\n"
@@ -23,6 +24,7 @@ help:
 	@printf "  \033[1mmake native.support\033[0m Build parser and native helper binaries for tests and source runs\n"
 	@printf "  \033[1mmake native.tui\033[0m     Build the TUI binaries (Go renderer, parser)\n"
 	@printf "  \033[1mmake native.go-tui\033[0m  Build only the Go TUI renderer\n"
+	@printf "  \033[1mmake native.gtk\033[0m     Build and install the Linux GTK4 renderer in priv\n"
 	@printf "  \033[1mmake xcodegen-install\033[0m Install the pinned XcodeGen locally\n"
 	@printf "  \033[1mmake xcodegen-generate\033[0m Regenerate the macOS Xcode project\n\n"
 	@printf "\033[1;36mBuild and install\033[0m\n"
@@ -120,6 +122,14 @@ native.tui:
 
 native.go-tui:
 	mix native.build.go_tui
+
+native.gtk:
+	@test "$(OS)" = Linux || { echo "make native.gtk is only available on Linux." >&2; exit 1; }
+	@pkg-config --atleast-version=4.14 gtk4 && pkg-config --exists gobject-introspection-1.0 || { \
+		echo "Install GTK 4.14+ and GObject Introspection development packages and pkg-config." >&2; exit 1; \
+	}
+	cd go/gtk4 && CGO_ENABLED=1 go build ./cmd/minga-renderer-gtk
+	install -m 755 go/gtk4/minga-renderer-gtk priv/minga-renderer-gtk
 
 # ── XcodeGen ────────────────────────────────────────────────────────────
 

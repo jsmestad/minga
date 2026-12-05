@@ -8,8 +8,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 	"github.com/rivo/uniseg"
 )
 
@@ -23,7 +24,7 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, [
 		return strings.Join(lines, "\n"), hits, nil
 	}
 	var lines []string
-	if len(m.windows) > 0 || m.agentChatVisible() {
+	if len(m.frames.Windows) > 0 || m.agentChatVisible() {
 		lines = m.semanticLines(gutterHits)
 	} else {
 		// Startup/teardown still composes chrome over the empty semantic canvas.
@@ -76,7 +77,7 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 		if id == protocol.AgentPromptWindowID {
 			continue // The composer draws these rows inside its own aperture.
 		}
-		window := m.windows[id]
+		window := m.frames.Windows[id]
 		placement, ok := m.semanticWindowPlacement(window)
 		if !ok {
 			fallback = append(fallback, m.renderWindowRows(window)...)
@@ -187,15 +188,15 @@ func fileTreeWidth(totalWidth int, tree protocol.FileTree) int {
 // Only an unwrapped resident store hides rows, so for every other store it is the row count.
 func (m Model) windowVisibleRowCount(window protocol.WindowContent) int {
 	if store, ok := m.paintedStore(window.ID); ok {
-		return store.visibleCount()
+		return store.VisibleCount()
 	}
 	return len(window.Rows)
 }
 
 // windowRow returns the row at a store index.
 func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.WindowRow, bool) {
-	if store, ok := m.residentRows[window.ID]; ok {
-		return store.get(index)
+	if store, ok := m.frames.Rows[window.ID]; ok {
+		return store.Get(index)
 	}
 	if index < 0 || index >= len(window.Rows) {
 		return protocol.WindowRow{}, false
@@ -208,7 +209,7 @@ type presentedRows struct {
 	top     int
 	rows    []protocol.WindowRow
 	indices []int
-	hidden  hiddenRows
+	hidden  renderframe.HiddenRows
 }
 
 // row returns the row that shows offset rows below the top.
@@ -225,15 +226,15 @@ func (p presentedRows) index(offset int) int {
 	if offset >= 0 && offset < len(p.indices) {
 		return p.indices[offset]
 	}
-	return p.hidden.indexOf(p.top + offset)
+	return p.hidden.IndexOf(p.top + offset)
 }
 
 // windowVisibleRows returns up to count rows that show from a visible rank.
 // A resident store fetches each run of consecutive visible rows with one descent, so painting never descends the store per row or visits a hidden row.
 func (m Model) windowVisibleRows(window protocol.WindowContent, top, count int) presentedRows {
 	if store, ok := m.paintedStore(window.ID); ok {
-		rows, indices := store.visibleRows(top, count)
-		return presentedRows{top: top, rows: rows, indices: indices, hidden: store.hidden}
+		rows, indices := store.VisibleRows(top, count)
+		return presentedRows{top: top, rows: rows, indices: indices, hidden: store.Hidden()}
 	}
 	start := max(top, 0)
 	end := min(start+max(count, 0), len(window.Rows))
@@ -256,8 +257,8 @@ func (m Model) windowVisibleRow(window protocol.WindowContent, rank int) (protoc
 
 // windowResident reports whether the window's rows form a complete resident store.
 func (m Model) windowResident(window protocol.WindowContent) bool {
-	store, ok := m.residentRows[window.ID]
-	return ok && store.complete()
+	store, ok := m.frames.Rows[window.ID]
+	return ok && store.Complete()
 }
 
 func (m Model) renderWindowRows(window protocol.WindowContent) []string {
@@ -269,7 +270,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	cursor := wireGutterCursor(gutter)
 	if store, ok := m.paintedStore(window.ID); ok {
 		// The gutter names the cursor's source line; a line whose row is hidden shows on the row that presents it.
-		cursor.row = uint32(store.shownLine(int(cursor.line)))
+		cursor.row = uint32(store.ShownLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	if width == 0 || height == 0 {
@@ -483,8 +484,8 @@ func (m Model) documentLastTop(window protocol.WindowContent) int {
 // before it, that line is the last line of text, as RenderSnapshot.last_text_line/1 decides on the BEAM.
 func (m Model) lastTextLineRank(window protocol.WindowContent) int {
 	count := m.windowVisibleRowCount(window)
-	if store, ok := m.paintedStore(window.ID); ok && store.complete() {
-		return store.lastTextLineRank()
+	if store, ok := m.paintedStore(window.ID); ok && store.Complete() {
+		return store.LastTextLineRank()
 	}
 	// A windowed payload carries ordered buffer lines, so the last line's row and the row that shows the line before it
 	// are at its end. That row is the line's own, or the header of a closed fold that ends on it: the payload covers
@@ -538,7 +539,7 @@ func (r residentScroll) top(offset int) int {
 // It reports false for every other store, which keeps its own bounds.
 func (m Model) unwrappedResidentScroll(window protocol.WindowContent) (residentScroll, bool) {
 	store, ok := m.paintedStore(window.ID)
-	if !ok || store.mode != residentMode || !window.ScrollSet {
+	if !ok || store.Mode() != renderframe.Resident || !window.ScrollSet {
 		return residentScroll{}, false
 	}
 	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: m.documentLastTop(window)}, true
@@ -586,7 +587,7 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 	if !window.ScrollSet || !window.GeometrySet {
 		return false
 	}
-	if store, ok := m.residentRows[window.ID]; ok && store.complete() {
+	if store, ok := m.frames.Rows[window.ID]; ok && store.Complete() {
 		return true
 	}
 	if window.Geometry.TotalLines == 0 {
@@ -619,18 +620,18 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 		return 0
 	}
 	if store, ok := m.paintedStore(window.ID); ok {
-		if store.mode == residentWrappedMode {
-			anchor, _ := store.anchorRank(window.Scroll)
+		if store.Mode() == renderframe.Wrapped {
+			anchor, _ := store.AnchorRank(window.Scroll)
 			return anchor
 		}
 		// The anchor is a store index; presentation counts visible ranks.
-		anchor := store.lowerBoundBufferLine(window.Scroll.AnchorTop) + int(window.Scroll.AnchorVisualRowOffset)
-		if anchor < store.count() {
-			return store.hidden.rankAtOrAfter(anchor)
+		anchor := store.LowerBoundBufferLine(window.Scroll.AnchorTop) + int(window.Scroll.AnchorVisualRowOffset)
+		if anchor < store.Count() {
+			return store.Hidden().RankAtOrAfter(anchor)
 		}
-		visible := store.lowerBoundBufferLine(window.Scroll.VisibleStartLine)
-		if visible < store.count() {
-			return store.hidden.rankAtOrAfter(visible)
+		visible := store.LowerBoundBufferLine(window.Scroll.VisibleStartLine)
+		if visible < store.Count() {
+			return store.Hidden().RankAtOrAfter(visible)
 		}
 	}
 	return scrollOverscanBefore(window.Scroll)
@@ -724,9 +725,9 @@ func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, s
 	}
 	totalRows := int(window.Geometry.TotalLines)
 	scrollTop := int(window.Geometry.ViewportTop)
-	if store, ok := m.paintedStore(window.ID); ok && store.mode == residentMode {
+	if store, ok := m.paintedStore(window.ID); ok && store.Mode() == renderframe.Resident {
 		// A closed fold hides rows of a resident store, so its extent and position are visible ranks.
-		totalRows, scrollTop = store.visibleCount(), store.hidden.rankAtOrAfter(store.lowerBoundBufferLine(window.Geometry.ViewportTop))
+		totalRows, scrollTop = store.VisibleCount(), store.Hidden().RankAtOrAfter(store.LowerBoundBufferLine(window.Geometry.ViewportTop))
 		if window.ScrollSet {
 			scrollTop = m.presentationPayloadStart(window)
 		}
@@ -777,7 +778,7 @@ func (m Model) lineCacheKeyFor(window protocol.WindowContent, row protocol.Windo
 		return lineCacheKey{}, false
 	}
 	position := 0
-	_, hasGutter := m.gutters[window.ID]
+	_, hasGutter := m.frames.Gutters[window.ID]
 	_, hasIndentGuides := m.indentGuides[window.ID]
 	if m.residentSemanticsFor(window) != nil || hasGutter || hasIndentGuides || window.Cursorline.Visible || window.SelectionSet || window.SearchSet || window.DiagnosticsSet || window.HighlightsSet || window.AnnotationsSet {
 		position = rowIndex
@@ -940,11 +941,11 @@ func (m Model) applyWindowOverlaysAt(style lipgloss.Style, window protocol.Windo
 	if semantics := m.residentSemanticsFor(window); semantics != nil {
 		row := uint32(sourceRowIndex)
 		column := uint16(col)
-		selection := semantics.selection
+		selection := semantics.Selection
 		if selection.Present && residentSelectionContains(selection, row, column) {
 			style = style.Background(m.palette().Selection())
 		}
-		for _, diagnostic := range semantics.rowDiagnostics(row) {
+		for _, diagnostic := range semantics.RowDiagnostics(row) {
 			if residentRangeContains(diagnostic.StartRow, diagnostic.StartCol, diagnostic.EndRow, diagnostic.EndCol, row, column) {
 				style = m.diagnosticStyle(style, diagnostic.Severity)
 				break
@@ -990,7 +991,7 @@ func (m Model) renderRowAnnotationsAt(window protocol.WindowContent, sourceRowIn
 	annotations := window.Annotations
 	if semantics := m.residentSemanticsFor(window); semantics != nil {
 		annotations = make([]protocol.LineAnnotation, 0)
-		for _, annotation := range semantics.rowAnnotations(uint32(sourceRowIndex)) {
+		for _, annotation := range semantics.RowAnnotations(uint32(sourceRowIndex)) {
 			annotations = append(annotations, protocol.LineAnnotation{Kind: annotation.Kind, FG: annotation.FG, BG: annotation.BG, Text: annotation.Text})
 		}
 	}
@@ -1010,17 +1011,17 @@ func (m Model) renderRowAnnotationsAt(window protocol.WindowContent, sourceRowIn
 	return strings.Join(parts, "")
 }
 
-func (m Model) residentSemanticsFor(window protocol.WindowContent) *residentSemanticStore {
-	store, ok := m.residentRows[window.ID]
-	if !ok || !store.complete() {
+func (m Model) residentSemanticsFor(window protocol.WindowContent) *renderframe.ResidentSemantics {
+	store, ok := m.frames.Rows[window.ID]
+	if !ok || !store.Complete() {
 		return nil
 	}
-	return m.residentSemantics[window.ID]
+	return m.frames.Semantics[window.ID]
 }
 
 func (m Model) cursorlineForRow(window protocol.WindowContent, sourceRowIndex int, contentRowIndex int) (bool, uint32) {
 	if semantics := m.residentSemanticsFor(window); semantics != nil {
-		return semantics.cursorline.Present && uint32(sourceRowIndex) == semantics.cursorline.Row, semantics.cursorline.BG
+		return semantics.Cursorline.Present && uint32(sourceRowIndex) == semantics.Cursorline.Row, semantics.Cursorline.BG
 	}
 	return window.Cursorline.Visible && contentRowIndex == int(window.Cursorline.Row), window.Cursorline.BG
 }

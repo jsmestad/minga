@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/getminga/minga/go/tui/internal/protocol"
+import "github.com/getminga/minga/go/internal/protocol"
 
 type textPresentationRef struct {
 	windowID       uint16
@@ -59,11 +59,11 @@ func (m *Model) publishTextPresentationInputModel() {
 	clear(m.pendingTextPresentationDiscard)
 }
 
-func (m *Model) discardStagedTextPresentations() {
-	if m.staging == nil {
+func (m *Model) discardStagedTextPresentations(commands []protocol.Command) {
+	if len(commands) == 0 {
 		return
 	}
-	next, unused := stagedTextPresentations(m.staging.commands)
+	next, unused := stagedTextPresentations(commands)
 	for windowID, presentationID := range next {
 		m.queueTextPresentationDiscard(textPresentationRef{windowID: windowID, presentationID: presentationID})
 	}

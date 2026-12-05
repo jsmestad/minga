@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Minga
+GenericName=Text Editor
+Comment=Modal code editor with built-in AI agents
+Exec=minga +gui %f
+Icon=minga
+Terminal=false
+Categories=Development;TextEditor;
+Keywords=editor;vim;modal;code;agent;
+MimeType=text/plain;
+StartupNotify=false

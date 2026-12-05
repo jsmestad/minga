@@ -8,8 +8,9 @@ import (
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func residentSemanticFixture(t *testing.T) (Model, protocol.WindowContent) {
@@ -26,9 +27,7 @@ func residentSemanticFixture(t *testing.T) (Model, protocol.WindowContent) {
 		ScrollSet: true,
 		Scroll:    protocol.ScrollPresentation{WindowID: 7, ContentEpoch: 9, LayoutGeneration: 1, VisibleStartLine: 0, VisibleEndLine: 3, OverscanStartLine: 0, OverscanEndLine: 8},
 	}
-	model := New(12, 8, nil)
-	model.putWindow(window)
-	semantic, err := applyResidentSemantics(nil, protocol.ResidentSemantics{
+	semantic := protocol.ResidentSemantics{
 		ResidentSemanticsHeader: protocol.ResidentSemanticsHeader{
 			Version: 1, Mode: 0, WindowID: 7, ContentEpoch: 9, Revision: 1, TargetRowRevision: 1,
 			RowCount: 8, FirstRowID: 1, LastRowID: 8,
@@ -46,11 +45,13 @@ func residentSemanticFixture(t *testing.T) (Model, protocol.WindowContent) {
 		ResidentAnnotationUpdate: protocol.ResidentAnnotationUpdate{
 			AnnotationMode: 1, Annotations: []protocol.ResidentAnnotation{{Row: 4, Kind: 0, FG: 0xABCDEF, Text: "hint"}},
 		},
-	}, window, model.residentRows[7])
-	if err != nil {
-		t.Fatalf("keyframe: %v", err)
 	}
-	model.residentSemantics[7] = semantic
+	model := applyTo(t, New(12, 8, nil), beginFrame(1, 0), testThemeCommand(),
+		protocol.Command{Kind: protocol.CommandWindowContent, Window: window},
+		protocol.Command{Kind: protocol.CommandResidentSemantics, ResidentSemantics: semantic}, commitFrame(1))
+	if model.frames.Sequence() != 1 {
+		t.Fatal("resident fixture did not commit")
+	}
 	return model, window
 }
 
@@ -112,18 +113,18 @@ func TestResidentRecoveryKeyframeAcceptsPositiveRowRevisionAndPointDiagnostic(t 
 		ResidentAnnotationUpdate: protocol.ResidentAnnotationUpdate{AnnotationMode: 1},
 	}
 
-	recovered, err := applyResidentSemantics(model.residentSemantics[7], recovery, window, model.residentRows[7])
+	recovered, err := renderframe.ApplyResidentSemantics(model.frames.Semantics[7], recovery, window, model.frames.Rows[7])
 	if err != nil {
 		t.Fatalf("recovery keyframe with point diagnostic: %v", err)
 	}
-	if recovered.rowRevision != 7 || len(recovered.rowDiagnostics(4)) != 1 {
+	if recovered.RowRevision != 7 || len(recovered.RowDiagnostics(4)) != 1 {
 		t.Fatalf("recovery keyframe did not publish canonical revision and diagnostic: %+v", recovered)
 	}
 }
 
 func TestResidentTextSpansRemainSearchAndDocumentHighlightAuthority(t *testing.T) {
 	model, window := residentSemanticFixture(t)
-	row, _ := model.residentRows[7].get(4)
+	row, _ := model.frames.Rows[7].Get(4)
 	withBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil, "")
 	row.Spans = nil
 	withoutBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil, "")
@@ -165,14 +166,14 @@ func TestResidentHoverOverlayFollowsLocalScrollAndClearsWithRowsRetained(t *test
 
 	delta := protocol.WindowContent{ID: 7, ContentEpoch: 9, CursorShape: 1, HighlightsSet: true,
 		Highlights: []protocol.DocumentHighlight{{StartRow: 2, StartCol: 2, EndRow: 2, EndCol: 5, Kind: documentHighlightHover}}}
-	window = mergeWindowDelta(window, delta)
+	window = renderframe.MergeWindowDelta(window, delta)
 	withHover := model.renderWindowRows(window)
 	if withHover[0] != before[0] || withHover[2] != before[2] ||
 		withHover[1] == before[1] || xansi.Strip(withHover[1]) != xansi.Strip(before[1]) {
 		t.Fatalf("hover should mark only the source on local row 1: before %q, after %q", before, withHover)
 	}
 
-	window = mergeWindowDelta(window, protocol.WindowContent{ID: 7, ContentEpoch: 9, CursorShape: 1})
+	window = renderframe.MergeWindowDelta(window, protocol.WindowContent{ID: 7, ContentEpoch: 9, CursorShape: 1})
 	if after := model.renderWindowRows(window); !reflect.DeepEqual(after, before) {
 		t.Fatalf("empty overlay left stale source paint: before %q, after %q", before, after)
 	}
@@ -180,8 +181,8 @@ func TestResidentHoverOverlayFollowsLocalScrollAndClearsWithRowsRetained(t *test
 
 func TestResidentSemanticOnlyUpdatePreservesRowsAndRejectedUpdatePreservesStore(t *testing.T) {
 	model, window := residentSemanticFixture(t)
-	beforeRows := model.residentRows[7].materialize()
-	base := model.residentSemantics[7]
+	beforeRows := model.frames.Rows[7].Materialize()
+	base := model.frames.Semantics[7]
 	delta := protocol.ResidentSemantics{
 		ResidentSemanticsHeader: protocol.ResidentSemanticsHeader{
 			Version: 1, Mode: 1, WindowID: 7, ContentEpoch: 9, BaseRevision: 1, Revision: 2, TargetRowRevision: 1,
@@ -190,11 +191,11 @@ func TestResidentSemanticOnlyUpdatePreservesRowsAndRejectedUpdatePreservesStore(
 		Cursor:              protocol.ResidentCursor{Row: 4},
 		ResidentGuideUpdate: protocol.ResidentGuideUpdate{TabWidth: 2, GuideCols: []uint16{0}},
 	}
-	next, err := applyResidentSemantics(base, delta, window, model.residentRows[7])
+	next, err := renderframe.ApplyResidentSemantics(base, delta, window, model.frames.Rows[7])
 	if err != nil {
 		t.Fatalf("semantic-only delta: %v", err)
 	}
-	if !reflect.DeepEqual(beforeRows, model.residentRows[7].materialize()) {
+	if !reflect.DeepEqual(beforeRows, model.frames.Rows[7].Materialize()) {
 		t.Fatal("semantic-only delta changed resident text identities or hashes")
 	}
 	for name, mutate := range map[string]func(*protocol.ResidentSemantics){
@@ -205,13 +206,13 @@ func TestResidentSemanticOnlyUpdatePreservesRowsAndRejectedUpdatePreservesStore(
 	} {
 		t.Run(name, func(t *testing.T) {
 			invalid := delta
-			invalid.BaseRevision = next.revision
-			invalid.Revision = next.revision + 1
+			invalid.BaseRevision = next.Revision
+			invalid.Revision = next.Revision + 1
 			mutate(&invalid)
-			if _, err := applyResidentSemantics(next, invalid, window, model.residentRows[7]); err == nil {
+			if _, err := renderframe.ApplyResidentSemantics(next, invalid, window, model.frames.Rows[7]); err == nil {
 				t.Fatal("invalid candidate was accepted")
 			}
-			if next.revision != 2 || base.revision != 1 {
+			if next.Revision != 2 || base.Revision != 1 {
 				t.Fatal("rejected candidate mutated committed semantic revisions")
 			}
 		})
@@ -220,18 +221,24 @@ func TestResidentSemanticOnlyUpdatePreservesRowsAndRejectedUpdatePreservesStore(
 
 func TestResidentTextChangeRequiresMatchingSemanticCandidateAfterInitialization(t *testing.T) {
 	model, _ := residentSemanticFixture(t)
-	beforeRows := model.residentRows[7].materialize()
+	beforeRows := model.frames.Rows[7].Materialize()
 	replacement := protocol.WindowRow{ID: 99, BufferLine: 4, ContentHash: 99, SourceLines: 1, Text: "replacement"}
 	textDelta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 		ID: 7, ContentEpoch: 9, RowSplicesSet: true, BaseRowCount: 8, ResultRowCount: 8,
 		RowSplices: []protocol.WindowRowSplice{{StartIndex: 4, DeleteCount: 1, InsertRows: []protocol.WindowRow{replacement}}},
 	}}
 
-	model.staging = &frameStaging{base: 1, commands: []protocol.Command{textDelta}}
-	if _, failure := model.validateWindowReferences(); failure == nil || failure.reason != protocol.RejectInvalidRetainedRows {
-		t.Fatalf("resident text delta without A9 must reject: %+v", failure)
+	prepare := func(commands ...protocol.Command) renderframe.Result {
+		model.frames.Push(beginFrame(2, 1))
+		for _, command := range commands {
+			model.frames.Push(command)
+		}
+		return model.frames.Prepare(model.frames.Push(commitFrame(2)).Candidate)
 	}
-	if !reflect.DeepEqual(beforeRows, model.residentRows[7].materialize()) || model.residentSemantics[7].revision != 1 {
+	if result := prepare(textDelta); result.Rejection == nil || result.Rejection.Reason != protocol.RejectInvalidRetainedRows {
+		t.Fatalf("resident text delta without A9 must reject: %+v", result)
+	}
+	if !reflect.DeepEqual(beforeRows, model.frames.Rows[7].Materialize()) || model.frames.Semantics[7].Revision != 1 {
 		t.Fatal("rejected text delta changed the committed text or semantic store")
 	}
 
@@ -247,22 +254,22 @@ func TestResidentTextChangeRequiresMatchingSemanticCandidateAfterInitialization(
 			GuideReplacements: []protocol.ResidentGuideReplacement{{Start: 4, End: 5, Runs: []protocol.ResidentGuideRun{{Start: 4, End: 5, Level: 2}}}},
 		},
 	}}
-	model.staging = &frameStaging{base: 1, commands: []protocol.Command{textDelta, semanticDelta}}
-	snapshot, failure := model.validateWindowReferences()
-	if failure != nil {
-		t.Fatalf("matching text and semantic candidates must validate: %+v", failure)
+	result := prepare(textDelta, semanticDelta)
+	if result.Candidate == nil {
+		t.Fatalf("matching text and semantic candidates must validate: %+v", result)
 	}
-	row, ok := snapshot.stores[7].get(4)
-	if !ok || row.ID != 99 || snapshot.semantics[7].revision != 2 {
-		t.Fatalf("validated candidates did not pair atomically: row=%+v semantic=%+v", row, snapshot.semantics[7])
+	snapshot := result.Candidate.Snapshot
+	row, ok := snapshot.Rows[7].Get(4)
+	if !ok || row.ID != 99 || snapshot.Semantics[7].Revision != 2 {
+		t.Fatalf("validated candidates did not pair atomically: row=%+v semantic=%+v", row, snapshot.Semantics[7])
 	}
 }
 
 func TestResidentStructuralSpliceAndSparseDiagnosticReplacement(t *testing.T) {
 	model, window := residentSemanticFixture(t)
-	base := model.residentSemantics[7]
+	base := model.frames.Semantics[7]
 	inserted := protocol.WindowRow{ID: 99, BufferLine: 2, ContentHash: 99, SourceLines: 1, Text: "new"}
-	rows, _, err := model.residentRows[7].splice(protocol.WindowContent{BaseRowCount: 8, ResultRowCount: 9, RowSplices: []protocol.WindowRowSplice{{StartIndex: 2, InsertRows: []protocol.WindowRow{inserted}}}}, model.renderWork)
+	rows, _, err := model.frames.Rows[7].Splice(protocol.WindowContent{BaseRowCount: 8, ResultRowCount: 9, RowSplices: []protocol.WindowRowSplice{{StartIndex: 2, InsertRows: []protocol.WindowRow{inserted}}}}, nil)
 	if err != nil {
 		t.Fatalf("row splice: %v", err)
 	}
@@ -284,14 +291,14 @@ func TestResidentStructuralSpliceAndSparseDiagnosticReplacement(t *testing.T) {
 		},
 		ResidentAnnotationUpdate: protocol.ResidentAnnotationUpdate{AnnotationMode: 2},
 	}
-	next, err := applyResidentSemantics(base, delta, window, rows)
+	next, err := renderframe.ApplyResidentSemantics(base, delta, window, rows)
 	if err != nil {
 		t.Fatalf("semantic splice: %v", err)
 	}
-	if got := next.rowAnnotations(5); len(got) != 1 || got[0].Text != "hint" {
+	if got := next.RowAnnotations(5); len(got) != 1 || got[0].Text != "hint" {
 		t.Fatalf("annotation suffix did not shift: %+v", got)
 	}
-	if got := next.rowDiagnostics(5); len(got) != 1 || got[0].Severity != 1 {
+	if got := next.RowDiagnostics(5); len(got) != 1 || got[0].Severity != 1 {
 		t.Fatalf("sparse diagnostic replacement did not publish at shifted rank: %+v", got)
 	}
 }
@@ -323,11 +330,11 @@ func TestResidentRowCacheFollowsEverySemanticInput(t *testing.T) {
 			},
 		}
 		edit(&value)
-		semantic, err := applyResidentSemantics(nil, value, window, model.residentRows[7])
+		semantic, err := renderframe.ApplyResidentSemantics(nil, value, window, model.frames.Rows[7])
 		if err != nil {
 			t.Fatalf("keyframe %d: %v", revision, err)
 		}
-		model.residentSemantics[7] = semantic
+		model.frames.Semantics[7] = semantic
 	}
 	assertFresh := func(name string) {
 		t.Helper()

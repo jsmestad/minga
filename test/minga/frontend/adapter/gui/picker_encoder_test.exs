@@ -20,7 +20,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
 
     # Byte-exactness against the schema-generated codec is proven by the
     # cross-language golden tests (test/support/protocol_golden.ex +
-    # go/tui/internal/protocol/golden_cross_lang_test.go), which replaced the
+    # go/internal/protocol/golden_cross_lang_test.go), which replaced the
     # former hand-written ProtocolGUI.encode_gui_picker parity oracle for this
     # family. The case below decodes the production wire format and asserts on
     # every section's decoded fields, preserving the coverage the oracle-anchored

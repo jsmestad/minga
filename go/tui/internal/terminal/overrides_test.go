@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/internal/generated"
 )
 
 func TestOverridesForceAFeatureOnOrOff(t *testing.T) {

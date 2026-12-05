@@ -9,7 +9,8 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$PROJECT_DIR/bin/lib/source-cli.sh"
-if terminal_only "$@"; then
+source "$PROJECT_DIR/bin/lib/frontend.sh"
+if [ "$(launch_purpose "$@")" = cli ]; then
   exec mix minga -- "$@"
 fi
 cd "$PROJECT_DIR"
@@ -40,7 +41,8 @@ build_renderer() {
 }
 
 renderer_fingerprint() {
-  find go/tui/cmd/minga-renderer-go go/tui/internal -name '*.go' -type f \
+  find go/tui/cmd/minga-renderer-go go/tui/internal go/internal go/go.mod go/go.sum \
+    -type f \( -name '*.go' -o -name '*.mod' -o -name '*.sum' \) \
     ! -name '*_test.go' -exec stat -f '%N:%m' {} + 2>/dev/null | sort
 }
 

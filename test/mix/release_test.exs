@@ -55,7 +55,7 @@ defmodule Minga.ReleaseTest do
       Enum.each(@native_artifacts ++ @resources, &write_file(priv, &1))
 
       leftovers =
-        ~w(minga-test-harness minga-renderer minga-renderer-gui scratch/output.dSYM/Contents/debug extensions/example/extension.ex)
+        ~w(minga-test-harness minga-renderer minga-renderer-gui minga-renderer-gtk scratch/output.dSYM/Contents/debug extensions/example/extension.ex)
 
       Enum.each(leftovers, &write_file(priv, &1))
       watcher_priv = Path.join(release.path, "lib/file_system-1.1.1/priv")

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // Catppuccin Frappé, as the BEAM sends a closed fold's capsule and count.
@@ -33,12 +33,12 @@ func foldTail(col uint16, count string) []generated.Span {
 func renderFoldWindow(t *testing.T, name string, rows []protocol.WindowRow, entries []protocol.GutterEntry, cursor uint32, cursorRow uint16) *lipgloss.Canvas {
 	t.Helper()
 	model := applyTo(t, New(48, uint16(len(rows)+2), nil), beginFrame(1, 0), testThemeCommand(), commitFrame(1))
-	model.gutters = map[uint16]protocol.Gutter{7: {
+	model.frames.Gutters = map[uint16]protocol.Gutter{7: {
 		WindowID: 7, ContentHeight: uint16(len(rows)), CursorLine: cursor, LineNumberStyle: 1,
 		LineNumberWidth: 3, SignColWidth: 3, Entries: entries,
 	}}
 	model.putWindow(protocol.WindowContent{ID: 7, Rows: rows, Cursorline: protocol.Cursorline{Visible: true, Row: cursorRow, BG: 0x414559}})
-	lines := model.renderWindowRows(model.windows[7])
+	lines := model.renderWindowRows(model.frames.Windows[7])
 	canvas := lipgloss.NewCanvas(48, len(lines)).Compose(lipgloss.NewLayer(strings.Join(lines, "\n")))
 	if dir := os.Getenv("MINGA_FOLD_CAPTURE_DIR"); dir != "" {
 		var grid strings.Builder

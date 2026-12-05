@@ -17,7 +17,7 @@
 
 **A programmable workbench where text is the interface.**
 
-Minga is a native macOS and terminal code editor built on Elixir and the Erlang VM (BEAM) for editing code alongside parallel AI agents. Your open files, language servers, extensions, MCP servers, and agent sessions each run in isolated BEAM processes behind thin native frontends: a Swift and Metal desktop app on macOS and a Go/Bubble Tea client in the terminal.
+Minga is a code editor built on Elixir and the Erlang VM (BEAM) for editing alongside parallel AI agents. Your open files, language servers, extensions, MCP servers, and agent sessions each run in isolated BEAM processes behind thin frontends: Swift and Metal on macOS, GTK4 on Linux, and Go and Bubble Tea in the terminal.
 
 > **Status:** Pre-release, building toward v0.1.0 ([roadmap & release gates](https://github.com/getminga/minga/issues/3542) · [ADR-0006](docs/adr/0006-the-spine.md) · [ADR-0004](docs/adr/0004-products-are-root-applets-over-a-fixed-engine.md)). Zero files are ever written to your Git repo; try it alongside your current editor with zero lock-in.
 
@@ -36,6 +36,8 @@ sudo apt install minga   # or: sudo dnf install minga, sudo pacman -Syu minga
 ```
 
 [Get Started](https://mingacode.dev/getting-started#install) is the one place install steps live. It has the repository setup and signing key for each distribution, the terminal client for macOS, and the source build for older Linux and Intel Macs.
+
+On Linux, `minga` opens a GTK4 window when the optional renderer is installed and a display is available. Ubuntu builds publish a matching `minga-gtk` companion package. Use `minga --tui` to open the terminal editor even on a graphical desktop.
 
 Press `Space` in Normal mode to open mnemonic menus (`SPC f f` find file, `SPC b b` switch buffer, `SPC s p` project search, `SPC a v` agent view, `SPC a a` tasks). The [key reference](docs/AGENTIC-KEYMAP.md) lists what the keys do, by where you are. Get Started continues from there: connect a model and review your first staged edit.
 

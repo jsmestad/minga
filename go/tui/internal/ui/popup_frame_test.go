@@ -8,8 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 var allSpaceSteps = []space{spacePixel, spaceHairline, spaceXS, spaceSM, spaceMD, spaceLG, spaceXL, spaceXXL, spacePanel, spaceSection}

@@ -2,7 +2,9 @@
 """Exercise the real Debian and RPM builder; the synthetic payload does not boot ERTS."""
 
 import io
+import platform
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,7 @@ LAUNCHER = REPO / "macos/Resources/bin/minga-tui"
 # Release architecture -> (Debian architecture, RPM architecture, checker target).
 TARGETS = {"x86_64": ("amd64", "x86_64", "linux_x86_64"), "aarch64": ("arm64", "aarch64", "linux_aarch64")}
 TOOLS = shutil.which("dpkg-deb") and shutil.which("rpmbuild") and shutil.which("rpm")
+GTK_RPM_TOOLS = TOOLS and all(shutil.which(tool) for tool in ("cc", "rpm2cpio", "cpio"))
 
 
 class BuildTuiPackagesTest(unittest.TestCase):
@@ -42,6 +45,7 @@ class BuildTuiPackagesTest(unittest.TestCase):
         self.put("erts-17.1.1/bin/beam.smp", native, mode=0o755)
         self.put("lib/exqlite-0.27/priv/sqlite3_nif.so", native)
         self.put("launchers/minga", LAUNCHER.read_bytes(), mode=0o755)
+        self.put("launchers/frontend.sh", (REPO / "bin/lib/frontend.sh").read_bytes())
         self.put("bin/minga", b"#!/bin/sh\nprintf 'fixture release received %s\\n' \"$1\"\n", mode=0o755)
         self.put("releases/start_erl.data", f"17.1.1 {version}\n".encode())
         self.put(f"releases/{version}/start.boot")
@@ -57,11 +61,11 @@ class BuildTuiPackagesTest(unittest.TestCase):
             for member in extra:
                 archive.addfile(member, io.BytesIO(b""))
 
-    def build(self, arch="x86_64", version="0.1.0", failure=None, output=None):
+    def build(self, arch="x86_64", version="0.1.0", failure=None, output=None, extra=()):
         output = output or self.output
         result = subprocess.run(
             [sys.executable, SCRIPT, self.archive, "--version", version,
-             "--arch", arch, "--output", output],
+             "--arch", arch, "--output", output, *extra],
             capture_output=True, text=True, timeout=120, umask=0o077,
         )
         if failure:
@@ -95,6 +99,11 @@ class BuildTuiPackagesTest(unittest.TestCase):
         return subprocess.check_output(["rpm", "-qp", "--nosignature", "--queryformat", query, artifact],
                                        text=True, stderr=subprocess.DEVNULL)
 
+    def extract_rpm(self, artifact, destination):
+        destination.mkdir()
+        payload = subprocess.run(["rpm2cpio", artifact], check=True, capture_output=True).stdout
+        subprocess.run(["cpio", "-idm", "--quiet"], input=payload, cwd=destination, check=True)
+
     @unittest.skipUnless(TOOLS, "dpkg-deb, rpmbuild and rpm are required for package inspection")
     def test_builds_both_architectures_and_runs_the_real_public_launcher(self):
         for arch, (deb_arch, rpm_arch, _) in TARGETS.items():
@@ -121,16 +130,65 @@ class BuildTuiPackagesTest(unittest.TestCase):
                                  f"minga 0.1.0 1 {rpm_arch}")
                 # rpmbuild always adds rpmlib() feature requirements; scanning is off, so nothing else.
                 requires = self.rpm_query(rpm, "[%{REQUIRENAME} %{REQUIREVERSION}\n]").splitlines()
-                self.assertEqual([line for line in requires if not line.startswith("rpmlib(")], ["glibc 2.39"])
+                self.assertEqual([line.rstrip() for line in requires if not line.startswith("rpmlib(")],
+                                 ["glibc 2.39", "procps-ng"])
                 owners = set(self.rpm_query(rpm, "[%{FILEUSERNAME}:%{FILEGROUPNAME}\n]").split())
                 self.assertEqual(owners, {"root:root"})
                 extracted = self.root / f"rpm-{arch}"
-                extracted.mkdir()
-                payload = subprocess.run(["rpm2cpio", rpm], check=True, capture_output=True).stdout
-                subprocess.run(["cpio", "-idm", "--quiet"], input=payload, cwd=extracted, check=True)
+                self.extract_rpm(rpm, extracted)
                 self.assert_installed_tree(extracted, arch)
                 self.assertEqual((extracted / "usr/share/licenses/minga/LICENSE").read_bytes(),
                                  (REPO / "LICENSE").read_bytes())
+
+    @unittest.skipUnless(GTK_RPM_TOOLS, "a C compiler and RPM build/extraction tools are required")
+    def test_gtk_rpm_uses_exact_core_evr_and_native_runtime_dependencies(self):
+        arch = platform.machine()
+        if arch not in TARGETS:
+            self.skipTest("GTK renderer fixture needs a supported native architecture")
+        release_version = "0.1.0-dev.7"
+        self.make_fixture(arch, version=release_version)
+        self.pack()
+        _, core = self.build(arch=arch, version=release_version)
+
+        # Link a tiny fixture with real ELF NEEDED entries without needing
+        # GTK headers or distro-specific runtime packages on the test host.
+        libraries = ("libgtk-4.so.1", "libpangocairo-1.0.so.0")
+        for library in libraries:
+            subprocess.run(["cc", "-shared", "-x", "c", "/dev/null", f"-Wl,-soname,{library}",
+                            "-o", self.root / library], check=True)
+        renderer = self.root / "linked renderer"
+        subprocess.run(["cc", "-x", "c", "-", "-o", renderer, "-L", self.root, "-Wl,--no-as-needed",
+                        *(f"-l:{library}" for library in libraries)],
+                       input=b"int main(void) { return 0; }\n", check=True)
+
+        builder = runpy.run_path(SCRIPT)
+        gtk = self.output / f"minga-gtk-{release_version}.{arch}.rpm"
+        builder["build_gtk_rpm"](renderer, release_version, builder["package_version"](release_version),
+                                 arch, 1700000000, gtk)
+        evr = self.rpm_query(core, "%{EVR}")
+        self.assertEqual(self.rpm_query(gtk, "%{NAME} %{EVR} %{ARCH}"), f"minga-gtk {evr} {arch}")
+        isa = subprocess.check_output(["rpm", "--target", f"{arch}-linux", "--eval", "%{?_isa}"],
+                                      text=True).strip()
+        requires = subprocess.check_output(["rpm", "-qp", "--requires", gtk], text=True).splitlines()
+        self.assertEqual([line for line in requires if line.startswith("minga")], [f"minga{isa} = {evr}"])
+        self.assertIn("(gtk4 >= 4.14 or libgtk-4-1 >= 4.14)", requires)
+        self.assertIn("libGLESv2.so.2()(64bit)", requires)
+        for library in libraries:
+            self.assertIn(f"{library}()(64bit)", requires)
+        self.assertTrue(any(line.startswith("libc.so.6(GLIBC_") for line in requires))
+        self.assertFalse(any(line.startswith(("libc6", "libpango-1.0-0")) for line in requires))
+
+        binary = f"usr/lib/minga/lib/minga-{release_version}/priv/minga-renderer-gtk"
+        desktop = "usr/share/applications/minga-gtk.desktop"
+        license_file = "usr/share/licenses/minga-gtk/LICENSE"
+        self.assertEqual(set(self.rpm_query(gtk, "[%{FILENAMES}\n]").splitlines()),
+                         {f"/{path}" for path in (binary, desktop, license_file)})
+        extracted = self.root / "gtk rpm"
+        self.extract_rpm(gtk, extracted)
+        self.assertEqual((extracted / binary).read_bytes(), renderer.read_bytes())
+        self.assertEqual((extracted / binary).stat().st_mode & 0o777, 0o755)
+        self.assertEqual((extracted / desktop).read_bytes(),
+                         (REPO / "packaging/linux/minga-gtk.desktop").read_bytes())
 
     @unittest.skipUnless(TOOLS, "dpkg-deb, rpmbuild and rpm are required for package inspection")
     def test_rolling_versions_sort_before_the_stable_release(self):
@@ -162,13 +220,15 @@ class BuildTuiPackagesTest(unittest.TestCase):
                 self.assertEqual(one.read_bytes(), two.read_bytes())
 
     @unittest.skipUnless(shutil.which("desktop-file-validate"), "desktop-file-validate is required")
-    def test_desktop_entry_is_valid_and_opens_minga_in_a_terminal(self):
-        entry = REPO / "packaging/linux/minga.desktop"
-        subprocess.run(["desktop-file-validate", entry], check=True)
-        fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
-        self.assertEqual((fields["Exec"], fields["Icon"], fields["Terminal"]), ("minga %f", "minga", "true"))
-        # Freedesktop MIME types for source code, scripts, JSON and Markdown are subclasses of text/plain.
-        self.assertEqual(fields["MimeType"], "text/plain;")
+    def test_desktop_entries_request_their_frontends(self):
+        for name, command, terminal in (("minga", "minga --tui %f", "true"),
+                                        ("minga-gtk", "minga +gui %f", "false")):
+            with self.subTest(name=name):
+                entry = REPO / "packaging/linux" / (name + ".desktop")
+                subprocess.run(["desktop-file-validate", entry], check=True)
+                fields = dict(line.split("=", 1) for line in entry.read_text().splitlines() if "=" in line)
+                self.assertEqual((fields["Exec"], fields["Icon"], fields["Terminal"]), (command, "minga", terminal))
+                self.assertEqual(fields["MimeType"], "text/plain;")
 
     def test_rejects_wrong_version_architecture_and_damaged_release(self):
         self.make_fixture("x86_64")
@@ -180,6 +240,14 @@ class BuildTuiPackagesTest(unittest.TestCase):
         (self.release / "launchers/minga").chmod(0o644)
         self.pack()
         self.build(failure="Packaged executable is not executable")
+
+    def test_rejects_wrong_architecture_gtk_companion(self):
+        self.make_fixture("x86_64")
+        self.pack()
+        renderer = self.root / "minga-renderer-gtk"
+        renderer.write_bytes(header("linux_aarch64"))
+        renderer.chmod(0o755)
+        self.build(extra=("--gtk-renderer", renderer), failure="GTK4 renderer must be a native linux_x86_64")
 
     def test_rejects_unsafe_archive_paths_and_member_types(self):
         self.make_fixture("x86_64")

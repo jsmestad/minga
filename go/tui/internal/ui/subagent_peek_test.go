@@ -8,9 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func peekChromeForTest(index uint16, flags byte) protocol.Command {
@@ -47,11 +47,11 @@ func TestSubagentPeekSwitchDoesNotReuseAnotherChildEpoch(t *testing.T) {
 	m.applyCommands([]protocol.Command{beginFrame(2, 1),
 		transcriptCommand(appendFrame(7, 0, 1, msg(4, "parent must not commit"))),
 		peekChromeForTest(2, peekFocused), peekTranscriptForTest(appendFrame(7, 0, 1, msg(4, "child B cannot append to A"))), commitFrame(2)})
-	if m.lastCommittedSeq != 1 || m.peekToken != "child-a" || m.peekTranscript.len() != 1 || m.transcript.len() != 1 {
+	if m.frames.Sequence() != 1 || m.peekToken != "child-a" || m.peekTranscript.len() != 1 || m.transcript.len() != 1 {
 		t.Fatal("invalid child update mutated a committed pane or the parent")
 	}
 	m.applyCommands([]protocol.Command{beginFrame(3, 1), peekChromeForTest(2, peekFocused), commitFrame(3)})
-	if m.lastCommittedSeq != 3 || m.peekTranscript.len() != 0 || m.subagentPeek().Panes[0].Token != "child-b" {
+	if m.frames.Sequence() != 3 || m.peekTranscript.len() != 0 || m.subagentPeek().Panes[0].Token != "child-b" {
 		t.Fatal("waiting for sibling B shows sibling A or rejects the new pane")
 	}
 	m.applyCommands([]protocol.Command{beginFrame(4, 3), peekTranscriptForTest(replaceFrame(7, msg(3, "child B reply"))), commitFrame(4)})

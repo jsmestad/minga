@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // renderedComposerControl finds the visible label in the full terminal frame without consulting allocation or hit-test geometry.
@@ -61,7 +61,7 @@ func TestComposerSGRClickTargetsRenderedControlAfterResize(t *testing.T) {
 					commitFrame(2),
 				}})
 				model = updated.(Model)
-				if model.lastCommittedSeq != 2 {
+				if model.frames.Sequence() != 2 {
 					t.Fatal("two-header transcript frame rejected")
 				}
 				updated, _ = model.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
@@ -140,7 +140,7 @@ func TestWorkingModelineLeavesRenderedStopReachable(t *testing.T) {
 					commitFrame(2),
 				}})
 				model = updated.(Model)
-				if model.lastCommittedSeq != 2 {
+				if model.frames.Sequence() != 2 {
 					t.Fatal("working modeline frame rejected")
 				}
 				if _, y := renderedComposerControl(t, model, "Minga working"); y != model.layout.footer.Y {

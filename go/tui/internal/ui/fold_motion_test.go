@@ -14,9 +14,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/frame/frametest"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // foldScene is an unwrapped resident window of plain lines with one fold, from line first to line last, that the
@@ -26,16 +28,16 @@ type foldScene struct {
 	anchor                       uint32
 }
 
-func (s foldScene) shape(closed bool) []shapeRow {
-	shape := plainShape(s.lines)
+func (s foldScene) shape(closed bool) []frametest.ShapeRow {
+	shape := frametest.PlainShape(s.lines)
 	if closed {
-		shape = foldShape(shape, s.first, s.last)
+		shape = frametest.FoldShape(shape, s.first, s.last)
 	}
 	return shape
 }
 
 func (s foldScene) rows(closed bool) []protocol.WindowRow {
-	rows := shapeRows(1, s.shape(closed)...)
+	rows := frametest.ShapeRows(1, s.shape(closed)...)
 	if closed {
 		rows[s.first] = capsuleHeader(rows[s.first])
 	}
@@ -77,7 +79,7 @@ func (s foldScene) model(t *testing.T, closed bool) Model {
 	t.Helper()
 	model := applyTo(t, animatedModel(40, uint16(s.viewport+8)), beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: s.window(closed)}, commitFrame(1))
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("keyframe was not applied: %v", model.lastFrameOutcome)
 	}
 	model.capabilities.Resolve(generated.TerminalFeatureTrueColor, true)
@@ -90,7 +92,7 @@ func commit(t *testing.T, model Model, seq uint32, commands ...protocol.Command)
 	frame := append([]protocol.Command{beginFrame(seq, seq-1)}, commands...)
 	updated, cmd := model.Update(port.PacketMsg{Commands: append(frame, commitFrame(seq))})
 	model = updated.(Model)
-	if model.lastFrameOutcome != frameOutcomeApplied {
+	if model.lastFrameOutcome != renderframe.Applied {
 		t.Fatalf("frame %d was not applied: %v", seq, model.lastFrameOutcome)
 	}
 	return model, cmd
@@ -107,7 +109,7 @@ func tick(model Model) (Model, tea.Cmd) {
 
 // paintedGrid is the window's text, one line per row, without colour or trailing blanks.
 func paintedGrid(model Model) []string {
-	lines := stripRenderedLines(model.renderWindowRows(model.windows[foldWindowID]))
+	lines := stripRenderedLines(model.renderWindowRows(model.frames.Windows[foldWindowID]))
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, " ▐")
 	}
@@ -239,13 +241,20 @@ func TestFoldRevealOfATenThousandRowFoldFetchesOnlyTheViewport(t *testing.T) {
 		t.Fatalf("the reveal shows up to %d rows; want the 7 below the header", model.foldMotion.reveal)
 	}
 	for frame := 0; model.foldMotion.animates(foldWindowID); frame++ {
-		window := model.windows[foldWindowID]
+		window := model.frames.Windows[foldWindowID]
 		top := model.presentationSourceStart(window, scene.viewport)
-		if painted := model.windowVisibleRows(window, top, scene.viewport+1); len(painted.rows) > scene.viewport+1 {
+		painted := model.windowVisibleRows(window, top, scene.viewport+1)
+		if len(painted.rows) > scene.viewport+1 {
 			t.Fatalf("frame %d fetched %d rows; want at most the viewport and one more", frame, len(painted.rows))
 		}
-		if runs := model.foldMotion.painted.runs(top, scene.viewport); len(runs) > 2 {
-			t.Fatalf("frame %d paints %d runs; want the rows down to the fold edge and the rows after it", frame, len(runs))
+		gaps := 0
+		for i := 1; i < len(painted.indices); i++ {
+			if painted.indices[i] != painted.indices[i-1]+1 {
+				gaps++
+			}
+		}
+		if gaps > 1 {
+			t.Fatalf("frame %d skips %d ranges; want at most the hidden portion of the fold", frame, gaps)
 		}
 		model.renderWork.reset()
 		model.renderWindowRows(window)
@@ -318,21 +327,21 @@ func TestFoldChangesThatSnapShowTheCommittedFrameAtOnce(t *testing.T) {
 			return command
 		}, nil},
 		{"a local scroll is pending", func(model Model) Model {
-			model.previewVerticalScroll(model.windows[foldWindowID], 1)
+			model.previewVerticalScroll(model.frames.Windows[foldWindowID], 1)
 			return model
 		}, func() protocol.Command { return scene.toggle(true) }, nil},
 		{"two folds close", nil, func() protocol.Command {
 			command := scene.toggle(true)
-			second := plainShape(scene.lines)
-			second = foldShape(foldShape(second, scene.first, scene.last), 20, 24)
-			command.Window.HiddenRows = hiddenRanges(second)
-			header := shapeRows(1, second...)[20]
+			second := frametest.PlainShape(scene.lines)
+			second = frametest.FoldShape(frametest.FoldShape(second, scene.first, scene.last), 20, 24)
+			command.Window.HiddenRows = frametest.HiddenRanges(second)
+			header := frametest.ShapeRows(1, second...)[20]
 			return withSplice(command, protocol.WindowRowSplice{StartIndex: 20, DeleteCount: 1, InsertRows: []protocol.WindowRow{header}})
 		}, nil},
 		{"the fold's first hidden row is replaced too", nil, func() protocol.Command {
 			command := scene.toggle(true)
 			command.Window.RowSplices[0].DeleteCount = 2
-			replaced := shapeRows(900, h())[0]
+			replaced := frametest.ShapeRows(900, frametest.H())[0]
 			command.Window.RowSplices[0].InsertRows = append(command.Window.RowSplices[0].InsertRows, replaced)
 			return command
 		}, nil},
@@ -350,7 +359,7 @@ func TestFoldChangesThatSnapShowTheCommittedFrameAtOnce(t *testing.T) {
 			if model.foldMotion.run.animating() {
 				t.Fatalf("the frame started a reveal: %+v", model.foldMotion)
 			}
-			if store := model.residentRows[foldWindowID]; model.windowVisibleRowCount(model.windows[foldWindowID]) != store.visibleCount() {
+			if store := model.frames.Rows[foldWindowID]; model.windowVisibleRowCount(model.frames.Windows[foldWindowID]) != store.VisibleCount() {
 				t.Fatal("the paint does not count the committed rows")
 			}
 		})
@@ -361,10 +370,10 @@ func TestFoldRevealOfAnEditAboveTheFoldNeverAnimates(t *testing.T) {
 	scene := foldScene{lines: 40, first: 10, last: 16, viewport: 8, anchor: 6}
 	model := scene.model(t, true)
 	// A typed line above the fold moves every range down a row; the list changes but no fold opened or closed.
-	inserted := shapeRows(500, n())[0]
-	shape := append(append(plainShape(8), n()), foldShape(plainShape(scene.lines), scene.first, scene.last)[8:]...)
+	inserted := frametest.ShapeRows(500, frametest.N())[0]
+	shape := append(append(frametest.PlainShape(8), frametest.N()), frametest.FoldShape(frametest.PlainShape(scene.lines), scene.first, scene.last)[8:]...)
 	command := scene.toggle(true)
-	command.Window.HiddenRows = hiddenRanges(shape)
+	command.Window.HiddenRows = frametest.HiddenRanges(shape)
 	command.Window.ResultRowCount++
 	command.Window.Geometry.TotalLines++
 	command.Window.Geometry.TotalVisualRows++
@@ -409,7 +418,7 @@ func TestFoldRevealEndsAtTheCommittedStateOnInput(t *testing.T) {
 			if ended := !model.foldMotion.run.animating(); ended != tc.ends {
 				t.Fatalf("the reveal ended %t; want %t", ended, tc.ends)
 			}
-			if tc.ends && model.windowVisibleRowCount(model.windows[foldWindowID]) != scene.lines {
+			if tc.ends && model.windowVisibleRowCount(model.frames.Windows[foldWindowID]) != scene.lines {
 				t.Fatal("the input met a layout other than the committed one")
 			}
 		})
@@ -512,7 +521,7 @@ func TestFoldRevealPressNamesThePaintedRow(t *testing.T) {
 			if index, id, _ := sentTextEvent(t, out); index != tc.index || id != uint64(tc.index)+1 {
 				t.Fatalf("the press named store row %d (id %d); want the painted row %d (id %d)", index, id, tc.index, tc.index+1)
 			}
-			if count := model.windowVisibleRowCount(model.windows[foldWindowID]); count != tc.committedRows {
+			if count := model.windowVisibleRowCount(model.frames.Windows[foldWindowID]); count != tc.committedRows {
 				t.Fatalf("after the press %d rows show; want the committed %d", count, tc.committedRows)
 			}
 			assertRevealEnded(t, model, paintedGrid(scene.model(t, tc.closed)))
@@ -593,7 +602,7 @@ func TestFoldRevealLeavesNoStaleCachedRow(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		model, _ := commit(t, scene.model(t, !closed), 2, scene.toggle(closed))
 		for model.foldMotion.animates(foldWindowID) {
-			window := model.windows[foldWindowID]
+			window := model.frames.Windows[foldWindowID]
 			cached := model.renderWindowRows(window)
 			model.lineCache.reset()
 			if fresh := model.renderWindowRows(window); !slices.Equal(cached, fresh) {
@@ -601,9 +610,9 @@ func TestFoldRevealLeavesNoStaleCachedRow(t *testing.T) {
 			}
 			model, _ = tick(model)
 		}
-		settled := model.renderWindowRows(model.windows[foldWindowID])
+		settled := model.renderWindowRows(model.frames.Windows[foldWindowID])
 		want := scene.model(t, closed)
-		if fresh := want.renderWindowRows(want.windows[foldWindowID]); !slices.Equal(settled, fresh) {
+		if fresh := want.renderWindowRows(want.frames.Windows[foldWindowID]); !slices.Equal(settled, fresh) {
 			t.Fatalf("closed=%t: the settled frame differs from a fresh compose of the committed state", closed)
 		}
 	}
@@ -612,9 +621,9 @@ func TestFoldRevealLeavesNoStaleCachedRow(t *testing.T) {
 // headerTint returns the background of the capsule's middle cell on the header row, or "" when the header has no capsule.
 func headerTint(t *testing.T, model Model, scene foldScene) string {
 	t.Helper()
-	lines := model.renderWindowRows(model.windows[foldWindowID])
+	lines := model.renderWindowRows(model.frames.Windows[foldWindowID])
 	canvas := lipgloss.NewCanvas(40, len(lines)).Compose(lipgloss.NewLayer(strings.Join(lines, "\n")))
-	text := gutterRenderWidth(model.gutters[foldWindowID])
+	text := gutterRenderWidth(model.frames.Gutters[foldWindowID])
 	// "row 4", one unpainted cell, then the capsule: its ⋯ is the capsule's middle cell.
 	row, col := scene.first-int(scene.anchor), text+len(fmt.Sprintf("row %d", scene.first+1))+2
 	if cell := canvas.CellAt(col, row); cell == nil || cell.Content != "⋯" {
@@ -689,7 +698,7 @@ func TestFoldRevealStartsOnTheBEAMsFoldFrames(t *testing.T) {
 			frame = []protocol.Command{beginFrame(seq, 0), testThemeCommand(), command, commitFrame(seq)}
 		}
 		model = applyTo(t, model, frame...)
-		if model.lastFrameOutcome != frameOutcomeApplied {
+		if model.lastFrameOutcome != renderframe.Applied {
 			t.Fatalf("step %d (%s) was not applied: %v", i, step.Note, model.lastFrameOutcome)
 		}
 		if model.foldMotion.run.animating() {
@@ -750,11 +759,11 @@ func TestFoldRevealWithResidentSemanticsKeepsTheCursorAndFadesIntoTheCursorLine(
 			if !closed {
 				strength = 1 - strength
 			}
-			header, _ := model.foldHeaderRow(foldWindowID, scene.first, model.residentRows[foldWindowID].materialize()[scene.first], true, cursorlineBG)
+			header, _ := model.foldHeaderRow(foldWindowID, scene.first, model.frames.Rows[foldWindowID].Materialize()[scene.first], true, cursorlineBG)
 			if capsule := header.Spans[0]; capsule.BG != mixRGB(cursorlineBG, capsuleBG, strength) {
 				t.Fatalf("closed=%t: the capsule is #%06X at strength %.3f; want a blend toward the cursor line", closed, capsule.BG, strength)
 			}
-			window := model.windows[foldWindowID]
+			window := model.frames.Windows[foldWindowID]
 			cached := model.renderWindowRows(window)
 			model.lineCache.reset()
 			if fresh := model.renderWindowRows(window); !slices.Equal(cached, fresh) {
@@ -773,7 +782,7 @@ func TestFoldRevealPaintsRowsTheCommittedListHidesBesideLegacyIndentGuides(t *te
 	model.indentGuides[foldWindowID] = protocol.IndentGuides{WindowID: foldWindowID, TabWidth: 2, GuideCols: []uint16{0, 2}, IndentLevels: make([]byte, scene.viewport)}
 	model, _ = commit(t, model, 2, scene.toggle(true))
 	for model.foldMotion.animates(foldWindowID) {
-		window := model.windows[foldWindowID]
+		window := model.frames.Windows[foldWindowID]
 		cached := model.renderWindowRows(window)
 		model.lineCache.reset()
 		if fresh := model.renderWindowRows(window); !slices.Equal(cached, fresh) {

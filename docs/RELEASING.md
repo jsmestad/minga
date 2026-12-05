@@ -26,6 +26,8 @@ After byte verification, a separate `linux-packages` job stages the verified Lin
 
 The job keeps the tested packages and a record of its packaging tool versions (`scripts/linux-packaging-toolchain`). The publisher first checks that its own tools match that record, then rebuilds the packages from the staged, verified tarballs and requires byte-identical results before it uploads anything. A mismatch fails publication, so the release always carries the exact packages that passed the install test. If the packaging job fails on a Docker pull or a distribution mirror, use **Re-run failed jobs**: the candidate stays verified and nothing is rebuilt. If the publisher reports that the packaging tools changed, re-run the whole workflow instead.
 
+The Linux GTK build also retains a tested `minga-gtk` `.deb` and `.rpm` for each architecture. These optional packages are published alongside the eight core assets; neither changes the dependencies of the terminal package.
+
 ### Release assets and the AUR
 
 After all artifacts pass the release checks and byte verification, a protected `main` push publishes a versioned GitHub prerelease without making it the latest stable release. It carries eight assets: the Apple Silicon TUI archive and DMG, both Linux archives, and the `.deb` and `.rpm` for each Linux architecture. The publisher uses the built-in GitHub token to publish and the existing `HOMEBREW_TAP_TOKEN` to advance the formula and cask together. The tap token needs Contents write access to `getminga/homebrew-minga`. GitHub can reject tagging an older commit if workflow files have changed since that commit. If that happens, publish a newer qualified build or configure an optional `HOMEBREW_RELEASE_TOKEN` with Contents and Workflows write access scoped to `getminga/minga`. No Cloudflare account is needed.
@@ -39,6 +41,7 @@ The `publish-package-repos` job serves signed apt, dnf and pacman repositories a
 1. It downloads the release's Linux assets and checks each one against the digest GitHub reports for it.
 2. `scripts/build-package-repos` builds the repository tree in containers. The `.deb` files are published unchanged, the `.rpm` files gain an embedded signature, and the pacman packages are built from the release tarballs with `scripts/render-aur-pkgbuild --pkgname minga`, so `makepkg` checks their digests. apt's `InRelease`, each `repomd.xml`, every pacman package and each pacman database are signed. apt indexes are also published by hash (`Acquire-By-Hash`), so an `apt update` during an upload never sees an index whose hash disagrees with `InRelease`. The build fails if the signing key's fingerprint differs from the one in the install docs.
 3. `scripts/test-package-repos` serves the tree on a private Docker network. It installs Minga on Ubuntu 24.04, Debian 13, Fedora and Arch with the same key and configuration files users install, and runs `minga --version`.
+   When the release has GTK companions, it also installs the Fedora and Arch companions by name and drives the installed GUI through edit, save and quit.
 4. `scripts/upload-package-repos` uploads in order: packages, then secondary indexes and configuration, then the signed top-level indexes, and `repo.json` last. A client never reads an index that names a missing file. Every object is served with `Cache-Control: no-cache`, because a rerun for the same version re-signs and changes bytes. The uploader skips a version older than the one already served, keeps the previous version's files for clients still using its indexes, and deletes older files.
 
 If this run uploaded, its last step compares the served signed indexes byte for byte with what it built. If the uploader skipped because the same or a newer version is already served, as on a rerun, the step only checks that with `scripts/upload-package-repos --check-served`.
@@ -75,7 +78,7 @@ Runner labels are configuration, not architecture evidence. Each job checks its 
 
 ### Toolchains and app construction
 
-`.tool-versions` pins Elixir, OTP, Go, and native Zig. Preparation checks those versions against the trusted workflow pins. The `go/tui/go.mod` directive sets the minimum Go version for the terminal renderer. macOS jobs select Xcode 26.3 explicitly and verify the actual native host.
+`.tool-versions` pins Elixir, OTP, Go, and native Zig. Preparation checks those versions against the trusted workflow pins. The `go/go.mod` directive sets the minimum Go version for the terminal renderer. macOS jobs select Xcode 26.3 explicitly and verify the actual native host.
 
 The TUI ships as a native Mix release tarball. The GUI still embeds the plain `minga_macos` release in `Minga.dmg`.
 
@@ -189,6 +192,23 @@ scripts/smoke-linux-packages "$smoke" 0.1.0
 ```
 
 Before release approval, also install and remove the ARM64 `.deb` and `.rpm` on clean ARM64 hosts. Test the generated formula on Apple Silicon against the exact asset it names. Do not update the tap or the AUR until those assets are available and their SHA-256 hashes match the recipes.
+
+### Prepare the Linux GTK4 companion
+
+The `minga-gtk` companion opens Minga in a native desktop window without changing the core package or its terminal command. Build the renderer from the same source as the core on Ubuntu 24.04, natively on each target architecture. Install `libgtk-4-dev`, `libgirepository1.0-dev`, `pkg-config`, `dpkg-dev`, and `rpm` first. For amd64:
+
+```bash
+make native.gtk
+scripts/build-tui-packages "$assets/minga_linux_x86_64.tar.gz" \
+  --version 0.1.0 --arch x86_64 --output "$assets" \
+  --gtk-renderer "$PWD/priv/minga-renderer-gtk"
+scripts/smoke-linux-gtk-package "$assets" 0.1.0 amd64
+scripts/smoke-fedora-gtk-package "$assets" 0.1.0 x86_64
+```
+
+On ARM64 use the `minga_linux_aarch64.tar.gz` input and `--arch aarch64`, then pass `arm64` to the Debian smoke and `aarch64` to the Fedora smoke. The checks install the exact matching packages, confirm the core alone does not install GTK, and use the installed editor to save a real file on X11. They do not replace Wayland, IME, accessibility, or agent workflow qualification.
+
+`scripts/build-package-repos` indexes and signs the Fedora companion alongside the core RPM. It also builds the Arch and Omarchy companion with `makepkg`, reusing and verifying the renderer bytes from the tested Debian package. `scripts/test-package-repos` installs both companions from the signed repositories and repeats the editor smoke. Users who want only the terminal keep `minga`; users who install both can still use `minga --tui`.
 
 ## Running the standalone TUI
 

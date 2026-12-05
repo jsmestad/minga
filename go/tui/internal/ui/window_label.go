@@ -6,8 +6,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 // windowLabelRect translates the BEAM's reserved grid row to the screen.
@@ -86,7 +86,7 @@ func (m Model) windowLabelContains(x, y int) bool {
 		return false
 	}
 	for _, id := range m.windowOrder {
-		if m.windowLabelRect(m.windows[id]).Contains(x, y) {
+		if m.windowLabelRect(m.frames.Windows[id]).Contains(x, y) {
 			return true
 		}
 	}
@@ -108,7 +108,7 @@ func (m Model) presentedWindowLabelHandler(layers []*lipgloss.Layer) (func(tea.M
 	var hits []windowLabelHit
 	var stamp uint64
 	for _, id := range m.windowOrder {
-		window := m.windows[id]
+		window := m.frames.Windows[id]
 		if box := m.windowLabelRect(window); box.Width > 0 && box.Height > 0 {
 			hit := windowLabelHit{box: box, id: id, generation: window.AccessibilityGeneration}
 			hits = append(hits, hit)
@@ -118,7 +118,7 @@ func (m Model) presentedWindowLabelHandler(layers []*lipgloss.Layer) (func(tea.M
 	if len(hits) == 0 {
 		return nil, 0
 	}
-	// Capture value targets, not m.windows: the view on screen can outlive a commit.
+	// Capture value targets, not m.frames.Windows: the view on screen can outlive a commit.
 	return func(click tea.MouseClickMsg) ([]byte, bool) {
 		for _, hit := range hits {
 			if !hit.box.Contains(click.X, click.Y) {

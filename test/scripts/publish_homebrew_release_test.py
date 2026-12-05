@@ -160,9 +160,9 @@ class PublishHomebrewReleaseTest(unittest.TestCase):
     def state(self):
         return json.loads(self.state_path.read_text())
 
-    def run_publisher(self, version=VERSION, sha=SHA, **env):
+    def run_publisher(self, version=VERSION, sha=SHA, extra=(), **env):
         return subprocess.run(
-            [SCRIPT, self.bundle, version, sha], env={**self.env, **env},
+            [SCRIPT, self.bundle, version, sha, *extra], env={**self.env, **env},
             text=True, capture_output=True, timeout=20,
         )
 
@@ -192,6 +192,18 @@ class PublishHomebrewReleaseTest(unittest.TestCase):
         repeated = self.run_publisher()
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertEqual(self.mutations(), ["create-draft", *UPLOADS, "publish"])
+
+    def test_gtk_release_requires_both_architectures_before_contacting_github(self):
+        (self.bundle / f"minga-gtk_{VERSION}_amd64.deb").write_bytes(b"qualified gtk package")
+        self.assert_failure(self.run_publisher(extra=("--with-gtk",)), f"minga-gtk_{VERSION}_arm64.deb")
+        self.assertEqual(self.state()["events"], [])
+
+    def test_gtk_release_refuses_a_missing_fedora_companion(self):
+        for name in (f"minga-gtk_{VERSION}_amd64.deb", f"minga-gtk_{VERSION}_arm64.deb",
+                     f"minga-gtk-{VERSION}.x86_64.rpm"):
+            (self.bundle / name).write_bytes(b"qualified gtk package")
+        self.assert_failure(self.run_publisher(extra=("--with-gtk",)), f"minga-gtk-{VERSION}.aarch64.rpm")
+        self.assertEqual(self.state()["events"], [])
 
     def test_resumes_pinned_draft_and_uploads_only_the_missing_asset(self):
         present = [asset(name) for name in ALL if name != TUI]

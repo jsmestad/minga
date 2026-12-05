@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func (m Model) minibuffer() (protocol.Minibuffer, bool) {
@@ -72,7 +72,7 @@ func (m Model) statusBar() (protocol.StatusBar, bool) {
 }
 
 func (m Model) windowGutter(windowID uint16) (protocol.Gutter, bool) {
-	gutter, ok := m.gutters[windowID]
+	gutter, ok := m.frames.Gutters[windowID]
 	if ok && (gutter.EntryCount() > 0 || gutter.LineNumberWidth > 0 || gutter.SignColWidth > 0 || gutter.CursorDiagnostic != "") {
 		return gutter, true
 	}

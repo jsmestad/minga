@@ -177,9 +177,11 @@ def build_identity(binary, deadline):
             target[key] = {"unavailable": str(error)}
     # These files belong to this capture checkout, not necessarily --binary's build.
     sources = {}
-    for path in sorted((root / "go/tui").rglob("*")):
-        if path.is_file() and path.suffix in (".go", ".mod", ".sum"):
+    for directory in ("go/tui", "go/internal"):
+        for path in (root / directory).rglob("*.go"):
             sources[str(path.relative_to(root))] = sha256_file(path)
+    for name in ("go/go.mod", "go/go.sum"):
+        sources[name] = sha256_file(root / name)
     checkout["go_tui_source_sha256"] = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
     checkout["driver_sources"] = {name: sha256_file(root / "scripts" / name) for name in (
         "go_tui_capture.py", "go_tui_boot_smoke.py", "go_tui_capture_requirements.txt")}

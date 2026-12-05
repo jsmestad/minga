@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+profile_launcher=$(cd "$(dirname "$0")" && pwd)/dev_profile.py
+profile=$(mktemp -d)
+trap 'rm -rf -- "$profile"' EXIT
+export TMPDIR="$profile"
+export GDK_BACKEND=x11 MINGA_SKIP_NATIVE_LAUNCH_BUILD=1
+unset WAYLAND_DISPLAY
+cd "$profile"
+printf 'original\n' > 'review draft.txt'
+
+if ! timeout 60 xvfb-run -a bash -euo pipefail -c '
+  python3 "$1" fresh minga --safe --editor "$PWD/review draft.txt" > editor.log 2>&1 &
+  editor=$!
+  trap "kill $editor 2>/dev/null || true" EXIT
+  until window=$(xdotool search --onlyvisible --name "review draft[.]txt" | head -n 1); do
+    kill -0 "$editor"
+    sleep 0.05
+  done
+  xdotool windowfocus --sync "$window"
+  xdotool key --clearmodifiers i
+  xdotool type "GTK smoke "
+  xdotool key Escape colon w q Return
+  wait "$editor"
+' bash "$profile_launcher"; then
+  if [[ -f editor.log ]]; then cat editor.log >&2; fi
+  exit 1
+fi
+printf 'GTK smoke original\n' | cmp - 'review draft.txt'
+echo 'GTK4 opened, edited, saved, and quit successfully.'

@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func visibleAgentChat() protocol.AgentChat {
@@ -535,8 +535,8 @@ func TestReplacementPinIntentReportingThroughUpdate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			out := make(chan []byte, 16)
 			model := residentModel(t, 100)
+			model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), commitFrame(1))
 			model.out = out
-			model.lastCommittedSeq = 1
 			test.prepare(&model)
 			anchor := model.transcript.anchor
 			frame := test.frame(model)

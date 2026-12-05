@@ -8,9 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/getminga/minga/go/tui/internal/generated"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing.T) {
@@ -36,8 +36,8 @@ func TestComposerHiddenSidebarMetadataMatchesRenderedInputCoordinates(t *testing
 						commitFrame(2),
 					}})
 					model = updated.(Model)
-					if model.lastCommittedSeq != 2 {
-						t.Fatal("hidden-sidebar frame rejected")
+					if model.frames.Sequence() != 2 {
+						t.Fatal("hidden-sidebar header frame rejected")
 					}
 					updated, _ = model.Update(tea.WindowSizeMsg{Width: int(width), Height: 24})
 					model = updated.(Model)

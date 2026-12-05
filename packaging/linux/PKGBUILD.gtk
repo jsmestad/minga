@@ -1,0 +1,25 @@
+# Repository-only companion. Run makepkg with the matching core package's
+# pkgver-pkgrel as CORE_PACKAGE_VERSION, the release VERSION, and the tested
+# Debian companion's extracted payload in debian/ beside this PKGBUILD.
+pkgname=minga-gtk
+_release=${VERSION:?set the release version}
+_core_version=${CORE_PACKAGE_VERSION:?set the minga package version}
+pkgver=${_core_version%-*}
+pkgrel=${_core_version##*-}
+pkgdesc='Minga modal editor (GTK4 interface)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/getminga/minga'
+license=('MIT')
+depends=("minga=$_core_version" 'gtk4>=4.14' 'glibc>=2.39' 'cairo' 'gdk-pixbuf2'
+         'glib2' 'graphene' 'libgirepository-1.0.so=1-64' 'pango')
+options=('!strip' '!debug')
+
+package() {
+  local payload="$startdir/debian"
+  local renderer="usr/lib/minga/lib/minga-$_release/priv/minga-renderer-gtk"
+  local desktop='usr/share/applications/minga-gtk.desktop'
+
+  install -Dm755 "$payload/$renderer" "$pkgdir/$renderer"
+  install -Dm644 "$payload/$desktop" "$pkgdir/$desktop"
+  install -Dm644 "$payload/usr/share/doc/minga-gtk/copyright" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,10 +13,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/generated"
+	renderframe "github.com/getminga/minga/go/internal/frame"
+	"github.com/getminga/minga/go/internal/generated"
+	"github.com/getminga/minga/go/internal/port"
+	"github.com/getminga/minga/go/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/latency"
-	"github.com/getminga/minga/go/tui/internal/port"
-	"github.com/getminga/minga/go/tui/internal/protocol"
 	"github.com/getminga/minga/go/tui/internal/terminal"
 )
 
@@ -64,24 +64,19 @@ type Model struct {
 	actMenuHitRevision uint64
 	gutterHitRevision  uint64
 	gutterHits         []gutterActHit
-	windows            map[uint16]protocol.WindowContent
-	// residentRows is the indexed, value-semantic authority for window rows.
-	// WindowContent.Rows is retained only as a small-fixture compatibility view.
-	residentRows      map[uint16]residentRows
-	residentSemantics map[uint16]*residentSemanticStore
-	windowOrder       []uint16
-	chrome            map[byte]protocol.ChromePayload
-	activePalette     palette
-	themeApplied      bool
-	gutters           map[uint16]protocol.Gutter
-	indentGuides      map[uint16]protocol.IndentGuides
-	cursorRow         uint16
-	cursorCol         uint16
-	cursorShape       byte
-	title             string
-	bg                uint32
-	cursorlineChrome  protocol.CursorlineChrome
-	pendingClipboard  string
+	frames             renderframe.State
+	windowOrder        []uint16
+	chrome             map[byte]protocol.ChromePayload
+	activePalette      palette
+	themeApplied       bool
+	indentGuides       map[uint16]protocol.IndentGuides
+	cursorRow          uint16
+	cursorCol          uint16
+	cursorShape        byte
+	title              string
+	bg                 uint32
+	cursorlineChrome   protocol.CursorlineChrome
+	pendingClipboard   string
 	// protocolError holds the reason from a protocol_error (0x18) command. The
 	// BEAM emits it when this frontend's handshake protocol_version does not
 	// match the BEAM's, so the frontend never reaches ready. While set, the UI
@@ -140,20 +135,6 @@ type Model struct {
 	// resize (width/height).
 	layout       uiLayout
 	reportedGrid gridSize
-	// staging holds the open frame transaction (#2219). It is non-nil only
-	// between a begin_frame and its commit_frame: semantic/chrome commands
-	// accumulate here instead of mutating the live model, so View() never paints
-	// a partially-applied frame. commit_frame validates seq/base and replays the
-	// buffer through the live per-command mutation switch in one shot; any
-	// invalidation discards it. nil between commits means the live model is the
-	// last cleanly committed frame.
-	staging *frameStaging
-	// lastCommittedSeq is the frame_seq of the most recently committed (applied)
-	// transaction. It validates a delta transaction's base_frame_seq and is the
-	// last_good_frame_seq carried by request_keyframe. 0 means no frame committed
-	// yet (only a base-0 keyframe is valid until then).
-	lastCommittedSeq        uint32
-	lastCommittedGeneration uint32
 	// resyncPending is set when the model rejected a transaction. It drives a
 	// subtle footer indicator while the BEAM performs typed-status recovery, and
 	// clears when a valid commit applies.
@@ -162,8 +143,7 @@ type Model struct {
 	modelineHoverSegment int
 	// lastFrameOutcome is set by the production transaction gate itself. Corpus
 	// tests observe it after submission; they never infer or pre-populate status.
-	lastFrameOutcome      frameOutcome
-	lastTerminalRejection *terminalRejection
+	lastFrameOutcome renderframe.Outcome
 	// surfacePlacements is the BEAM's per-frame rect+z list from gui_surface_layout.
 	// The BEAM hit-tests these rects in primary-grid coordinates. The frontend
 	// translates them to screen coordinates for compositing and pointer input.
@@ -201,32 +181,6 @@ type Model struct {
 	queueViewport   agentQueueViewport
 }
 
-// terminalRejection deduplicates an identical deterministic terminal status.
-type terminalRejection struct {
-	generation uint32
-	frameSeq   uint32
-	lastGood   uint32
-	reason     byte
-}
-
-// frameStaging is the open frame transaction buffer (#2219). It lives only
-// between begin_frame and commit_frame. Memory is one frame's worth of decoded
-// commands (the same commands the model would otherwise apply immediately);
-// it is released at commit or discard, so nothing accumulates between frames.
-type frameStaging struct {
-	// seq is the begin_frame's frame_seq; commit_frame must echo it.
-	seq uint32
-	// base is the begin_frame's base_frame_seq; 0 means keyframe (always valid),
-	// otherwise it must equal lastCommittedSeq.
-	base uint32
-	// generation is echoed on every status event.
-	generation uint32
-	// staleGeneration marks a delayed transaction from an older recovery lineage.
-	staleGeneration bool
-	// commands are the buffered semantic/chrome commands in arrival order.
-	commands []protocol.Command
-}
-
 func New(width, height uint16, out chan<- []byte) Model {
 	return NewWithTransport(width, height, out, nil)
 }
@@ -249,12 +203,9 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 		zones:                          newZoneManager(),
 		presentedClick:                 &presentedMouseClick{},
 		tasksKeyboard:                  &tasksKeyboardPresentation{},
-		windows:                        map[uint16]protocol.WindowContent{},
-		residentRows:                   map[uint16]residentRows{},
-		residentSemantics:              map[uint16]*residentSemanticStore{},
+		frames:                         renderframe.New(),
 		chrome:                         map[byte]protocol.ChromePayload{},
 		activePalette:                  bootstrapPalette(),
-		gutters:                        map[uint16]protocol.Gutter{},
 		indentGuides:                   map[uint16]protocol.IndentGuides{},
 		extensionRuntimes:              map[string]protocol.ExtensionRuntimePayload{},
 		latency:                        latency.New(),
@@ -329,7 +280,7 @@ func (m Model) ForcedColorProfile(detected colorprofile.Profile) (colorprofile.P
 // pending unless the terminal is a known one that is taken to have it. It follows the ready packet, so the BEAM knows
 // from the start that this frontend has a host terminal.
 func (m Model) TerminalReportPacket() []byte {
-	return protocol.EncodeTerminalReport(m.capabilities)
+	return terminal.EncodeTerminalReport(m.capabilities)
 }
 
 func (m *Model) reportGridResize() {
@@ -418,7 +369,7 @@ func (m *Model) observeTerminal(msg tea.Msg) {
 	if m.capabilities != before || m.terminalInBackground != wasInBackground {
 		m.lineCache.reset()
 	}
-	if m.capabilities != m.reportedCapabilities && !m.capabilities.Pending() && m.send(protocol.EncodeTerminalReport(m.capabilities)) {
+	if m.capabilities != m.reportedCapabilities && !m.capabilities.Pending() && m.send(terminal.EncodeTerminalReport(m.capabilities)) {
 		m.reportedCapabilities = m.capabilities
 	}
 }
@@ -1040,7 +991,7 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		if id == protocol.AgentPromptWindowID {
 			continue
 		}
-		window := m.windows[id]
+		window := m.frames.Windows[id]
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
@@ -1076,13 +1027,13 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 // A window without them (a windowed payload: the first frame of a newly eligible window, a document over the resident limit) carries the cursor in its header, as a row counted from the committed viewport top, the way the macOS renderer reads it; it shows only when the header says it is visible.
 func (m Model) windowCursorRankAndColumn(window protocol.WindowContent) (int, int, bool) {
 	if semantics := m.residentSemanticsFor(window); semantics != nil {
-		if !semantics.cursor.Eligible {
+		if !semantics.Cursor.Eligible {
 			return 0, 0, false
 		}
 		// The cursor names a store index; a hidden row has no rank and draws no cursor.
 		store, _ := m.paintedStore(window.ID)
-		row, shown := store.hidden.rankOf(int(semantics.cursor.Row))
-		return row, int(semantics.cursor.Col), shown
+		row, shown := store.Hidden().RankOf(int(semantics.Cursor.Row))
+		return row, int(semantics.Cursor.Col), shown
 	}
 	if !window.CursorVisible {
 		return 0, 0, false
@@ -1140,638 +1091,6 @@ func (m Model) cursorStyleSequence() string {
 	}
 }
 
-// applyCommands routes a decoded batch through the frame-transaction state
-// machine (#2219). begin_frame opens a staging buffer; semantic/chrome commands
-// accumulate in it without touching the live model; commit_frame validates and
-// replays the buffer atomically. Out-of-band commands (set_title/set_window_bg, clipboard writes, no-op compatibility commands, protocol_error, transport survivors) apply directly with no open transaction; the same command inside a transaction stages and applies at commit. A semantic/chrome command with NO open transaction, or any stream
-// error / invalidation, is a protocol violation under the staged model and
-// triggers typed frame rejection instead of a partial paint.
-func (m *Model) applyCommands(commands []protocol.Command) tea.Cmd {
-	cmds := make([]tea.Cmd, 0, 1)
-	for _, command := range commands {
-		switch command.Kind {
-		case protocol.CommandBeginFrame:
-			if m.staging != nil {
-				// A new begin while one is open means the prior transaction was
-				// truncated before its commit. Discard it and resync (#2219).
-				cmds = m.invalidateStaging(cmds, "truncated frame transaction (begin while open)")
-			}
-			m.staging = &frameStaging{
-				seq:             command.FrameSeq,
-				base:            command.BaseFrameSeq,
-				generation:      command.Generation,
-				staleGeneration: m.lastCommittedGeneration != 0 && command.Generation < m.lastCommittedGeneration,
-				commands:        make([]protocol.Command, 0, 16),
-			}
-		case protocol.CommandCommitFrame:
-			cmds = m.commitStaging(cmds, command)
-		case protocol.CommandStreamError:
-			// The reader hit a sizing/decode failure: byte boundaries inside an
-			// open transaction are no longer trustworthy, so abort it and resync.
-			// Out of band it is harmless (warned already), so only act when staging.
-			if m.staging != nil {
-				cmds = m.invalidateStaging(cmds, "stream error inside open frame transaction")
-			}
-		case protocol.CommandProtocolError:
-			// Out-of-band by design (#2219): the BEAM rejected this frontend's
-			// handshake protocol_version, so it never enters a transaction. Latch
-			// the reason so View renders a blocking error surface (ticket #2237).
-			// Do not write diagnostics to stderr: the TUI owns the terminal, so raw
-			// stderr can corrupt the rendered frame. Send them back to BEAM so they
-			// land in Minga's *Messages* buffer instead.
-			m.protocolError = command.ProtocolError
-			m.logToMessages(protocol.LogLevelErr, "Go TUI protocol error: %s", command.ProtocolError)
-		case protocol.CommandAgentAlert:
-			// Out of band: a task started needing you while the terminal is in the background, and the user asked for
-			// the bell (:agent_notify_terminal). A withdrawal has nothing to undo.
-			if command.AgentAlertNeedsYou {
-				cmds = append(cmds, tea.Raw("\a"))
-			}
-		case protocol.CommandRendererShutdown:
-			// Out of band: the BEAM is stopping and waits for this process to
-			// exit. Quitting lets Bubble Tea restore the terminal; any open
-			// transaction is abandoned with the session.
-			m.staging = nil
-			if m.farewell != nil {
-				m.farewell.Store(true)
-			}
-			cmds = append(cmds, tea.Quit)
-		case protocol.CommandNoop:
-			// Sized-but-ignored compatibility commands, such as font setup, can arrive out of band during startup. They do not mutate the Go TUI and should not be treated as frame-transaction violations.
-			continue
-		case protocol.CommandSetTitle, protocol.CommandSetWindowBg, protocol.CommandClipboardWrite:
-			// Sanctioned out-of-band side channels (emit.ex send_title/send_window_bg and command helpers can write these outside the begin/commit bracket). If one arrives inside an open transaction it still stages so the swap stays atomic; outside one it applies directly.
-			if m.staging != nil {
-				m.staging.commands = append(m.staging.commands, command)
-			} else {
-				m.applyMutation(command)
-			}
-		default:
-			// Semantic/chrome commands. These are only legitimate inside a
-			// transaction. Outside one they are a protocol violation under the
-			// staged model, so resync rather than partially paint (#2219).
-			if m.staging == nil {
-				cmds = m.invalidateStaging(cmds, "semantic command outside frame transaction")
-				continue
-			}
-			m.staging.commands = append(m.staging.commands, command)
-		}
-	}
-	return tea.Batch(cmds...)
-}
-
-func stagingThemeValidation(commands []protocol.Command) (found bool, missing []byte) {
-	for _, command := range commands {
-		if command.Kind == protocol.CommandChrome && command.Chrome.Opcode == generated.OPGuiTheme {
-			found = true
-			missing = missingThemeSlots(command.Chrome.Theme)
-			if len(missing) > 0 {
-				return true, missing
-			}
-		}
-	}
-	return found, nil
-}
-
-// commitStaging validates the open transaction against the commit and, if valid,
-// replays its buffered commands through the live mutation switch in one shot,
-// then fires the commit-gated behaviors (latency resolve). An invalid or missing
-// transaction discards staging and emits typed rejection (#2219), except a missing theme on a keyframe latches a protocol error because the BEAM must own theme selection.
-func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cmd {
-	if m.staging != nil && m.staging.staleGeneration {
-		m.discardStagedTextPresentations()
-		m.staging = nil
-		m.lastFrameOutcome = frameOutcomeStale
-		return cmds
-	}
-	if m.staging == nil {
-		// commit with no open begin: the begin was lost or truncated. Resync.
-		return m.invalidateStaging(cmds, "commit_frame with no open transaction")
-	}
-	if command.FrameSeq != m.staging.seq {
-		return m.invalidateStaging(cmds, "commit_frame seq mismatch")
-	}
-	// base 0 is a keyframe and always valid; a non-zero base must match the last
-	// committed frame_seq, otherwise this delta assumes a frame we never applied.
-	if m.staging.base != 0 && m.staging.base != m.lastCommittedSeq {
-		return m.invalidateStaging(cmds, "frame base mismatch")
-	}
-
-	// Resync safety (#2288 AC 5): gui_theme must be complete before any frame
-	// promotes. Keyframes must also carry gui_theme at all because the BEAM owns
-	// theme selection; otherwise the frontend would silently keep using
-	// bootstrap colors and hide a startup bug.
-	found, missing := stagingThemeValidation(m.staging.commands)
-	if found && len(missing) > 0 {
-		if m.staging.base == 0 {
-			m.protocolError = fmt.Sprintf("missing gui_theme slots in keyframe: %s", formatMissingThemeSlots(missing))
-			return m.invalidateStaging(cmds, "missing gui_theme slots in keyframe")
-		}
-		m.protocolError = fmt.Sprintf("missing gui_theme slots: %s", formatMissingThemeSlots(missing))
-		return m.invalidateStaging(cmds, "missing gui_theme slots")
-	}
-	if m.staging.base == 0 {
-		if !found {
-			m.protocolError = "missing gui_theme in keyframe"
-			return m.invalidateStaging(cmds, "missing gui_theme in keyframe")
-		}
-	}
-
-	transcriptPlan, transcriptFailure := m.prepareTranscriptPlan()
-	if transcriptFailure != transcriptApplied {
-		return m.rejectStaging(
-			cmds,
-			protocol.RejectTranscriptDesync,
-			fmt.Sprintf("transcript frame rejected: %s", transcriptFailure),
-		)
-	}
-	peek, peekFailure := m.preparePeekTranscript()
-	if peekFailure != transcriptApplied {
-		return m.rejectStaging(cmds, protocol.RejectTranscriptDesync, fmt.Sprintf("subagent transcript rejected: %s", peekFailure))
-	}
-
-	// Validate every window reference against a temporary snapshot before any
-	// publication. Missing refs use targeted recovery; wrong epochs reject the
-	// entire frame through the generation-aware status contract.
-	windowSnapshot, failure := m.validateWindowReferences()
-	if failure != nil {
-		if failure.targeted {
-			m.lastFrameOutcome = frameOutcomeRecoveryRequired
-			generation, seq := m.staging.generation, m.staging.seq
-			m.send(protocol.EncodeWindowRefMiss(generation, seq, m.lastCommittedSeq, failure.windowID))
-			m.discardStagedTextPresentations()
-			m.staging = nil
-			return cmds
-		}
-		description := "window epoch mismatch"
-		switch failure.reason {
-		case protocol.RejectInvalidRetainedRows:
-			description = "invalid retained rows or resident semantics"
-		case protocol.RejectInvalidRowSplice:
-			description = "invalid row splice"
-		}
-		return m.rejectStaging(cmds, failure.reason, description)
-	}
-
-	gutterCandidate, gutterFailure := m.prepareGutterCandidate(windowSnapshot)
-	if gutterFailure != nil {
-		if gutterFailure.targeted {
-			m.lastFrameOutcome = frameOutcomeRecoveryRequired
-			generation, seq := m.staging.generation, m.staging.seq
-			m.send(protocol.EncodeWindowRefMiss(generation, seq, m.lastCommittedSeq, gutterFailure.windowID))
-			m.discardStagedTextPresentations()
-			m.staging = nil
-			return cmds
-		}
-		return m.rejectStaging(cmds, gutterFailure.reason, gutterFailure.description)
-	}
-
-	if transcriptPlan != nil {
-		transcriptPlan.commit()
-	}
-	m.commitPeekTranscript(peek)
-	if m.staging.base == 0 {
-		delete(m.chrome, generated.OPGuiSubagentPeek)
-		delete(m.chrome, generated.OPGuiActMenu)
-		m.reconcilePeekMetadata(generated.GuiSubagentPeekFields{})
-		m.retireMissingWindows(windowSnapshot.windows)
-		m.lineCache.reset()
-		m.renderWork.fullResets++
-	}
-
-	// Publish the validated row roots; replay only the remaining mutations.
-	generation, seq := m.staging.generation, m.staging.seq
-	nextTextPresentations, unusedTextPresentations := stagedTextPresentations(m.staging.commands)
-	for id := range windowSnapshot.updated {
-		before := m.foldBasis(id)
-		m.publishWindow(windowSnapshot.windows[id], windowSnapshot.stores[id])
-		m.beginFoldMotion(before, windowSnapshot.windows[id], !windowSnapshot.replaced[id])
-	}
-	if len(windowSnapshot.updated) > 0 {
-		m.refreshCursorFromWindows()
-	}
-	resetOutput := m.staging.base == 0
-	for _, staged := range m.staging.commands {
-		if staged.Kind == protocol.CommandChrome && staged.Chrome.Opcode == generated.OPGuiOutputDrawer {
-			if m.staging.base == 0 && staged.Chrome.OutputDrawer.Offer != 0 && staged.Chrome.OutputDrawer.ReplaceRows == 0 {
-				continue // A keyframe cannot extend the preceding row base.
-			}
-			resetOutput = false
-		}
-		if staged.Kind == protocol.CommandWindowDelta {
-			m.renderWork.rowUpdates += len(staged.Window.RowSplices)
-		}
-		if staged.Kind == protocol.CommandWindowContent || staged.Kind == protocol.CommandWindowDelta {
-			continue
-		}
-		m.applyMutation(staged)
-	}
-	if resetOutput {
-		m.output = outputDrawerState{}
-	}
-	if inputSeqCovers(command.InputSeq, m.completionPendingInputSeq) {
-		m.completionPendingInputSeq = 0
-		m.localPresentation.discardIdentity(presentationCompletion)
-	}
-	if inputSeqCovers(command.InputSeq, m.pickerPendingInputSeq) {
-		m.pickerPendingInputSeq = 0
-		m.localPresentation.discardIdentity(presentationPicker)
-	}
-	if component, _ := m.focusedComponent(); component == "act_menu" {
-		m.localPresentation.discardIdentity(presentationPicker)
-	}
-	m.scrollAgentHelp(0)
-	// Gutter state is prepared as a detached frame candidate so retain updates,
-	// keyframe clears, and structural replacements publish atomically.
-	m.gutters = gutterCandidate
-	m.residentSemantics = windowSnapshot.semantics
-	m.queueCommittedTextPresentations(nextTextPresentations, unusedTextPresentations)
-	m.lastCommittedSeq = seq
-	m.lastCommittedGeneration = generation
-	m.staging = nil
-	m.lastTerminalRejection = nil
-	// A clean commit clears any pending resync indicator: the frontend is back
-	// in sync with the BEAM (#2219).
-	m.resyncPending = false
-	m.lastFrameOutcome = frameOutcomeApplied
-
-	// Commit-gated behaviors: the frame is fully applied and about to be written
-	// to the terminal, so resolve the keystroke-to-write latency sample now for
-	// the echoed correlation sequence (ticket #2215, resolved on commit).
-	m.latency.Resolve(command.InputSeq)
-	m.send(protocol.EncodeFrameApplied(generation, seq))
-	return cmds
-}
-
-// prepareTranscriptPlan simulates every transcript command in arrival order.
-// Its overlay contains only affected entries; all resident pages stay read-only.
-func (m *Model) prepareTranscriptPlan() (*transcriptPlan, transcriptDropReason) {
-	var plan *transcriptPlan
-	for _, command := range m.staging.commands {
-		if command.Kind != protocol.CommandChrome || command.Chrome.Opcode != generated.OPGuiAgentTranscript {
-			continue
-		}
-		if plan == nil {
-			plan = m.transcript.prepare()
-		}
-		if reason := plan.apply(command.Chrome.AgentTranscript); reason != transcriptApplied {
-			return nil, reason
-		}
-	}
-	return plan, transcriptApplied
-}
-
-// invalidateStaging discards any open transaction and emits one typed
-// frame_rejected status. It is the single sink for every invalidation: truncation,
-// seq mismatch, base mismatch, a stream error inside a transaction, and an
-// out-of-transaction semantic command. The live model keeps the last committed
-// frame, so View() never paints a partial. request_keyframe remains reserved for
-// an explicit manual retry rather than duplicating automatic typed recovery.
-func (m *Model) invalidateStaging(cmds []tea.Cmd, reason string) []tea.Cmd {
-	return m.rejectStaging(cmds, rejectionCode(reason), reason)
-}
-
-func (m *Model) rejectStaging(cmds []tea.Cmd, reason byte, description string) []tea.Cmd {
-	return m.rejectStagingWithDisposition(cmds, reason, protocol.DefaultRejectionDisposition(reason), description)
-}
-
-func (m *Model) rejectStagingWithDisposition(cmds []tea.Cmd, reason byte, disposition protocol.RejectionDisposition, description string) []tea.Cmd {
-	m.lastFrameOutcome = frameOutcomeRejected
-	generation, frameSeq := uint32(0), uint32(0)
-	if m.staging != nil {
-		generation, frameSeq = m.staging.generation, m.staging.seq
-	}
-	terminal := terminalRejection{generation: generation, frameSeq: frameSeq, lastGood: m.lastCommittedSeq, reason: reason}
-	if disposition != protocol.DispositionTerminal || m.lastTerminalRejection == nil || *m.lastTerminalRejection != terminal {
-		m.send(protocol.EncodeFrameRejected(generation, frameSeq, m.lastCommittedSeq, reason, disposition))
-	}
-	if disposition == protocol.DispositionTerminal {
-		m.lastTerminalRejection = &terminal
-	}
-	m.discardStagedTextPresentations()
-	m.staging = nil
-	// Typed rejection is the automatic recovery trigger. Keep diagnostics and
-	// the visible resync state debounced while stale frames from the old credit
-	// drain, but never send a second recovery trigger automatically.
-	if !m.resyncPending {
-		m.resyncPending = true
-		m.logToMessages(protocol.LogLevelWarn, "Go TUI frame invalidated (%s), awaiting recovery from %d", description, m.lastCommittedSeq)
-	}
-	return cmds
-}
-
-func rejectionCode(reason string) byte {
-	switch {
-	case strings.Contains(reason, "begin while open"):
-		return protocol.RejectTruncation
-	case strings.Contains(reason, "commit_frame"):
-		return protocol.RejectCommitSequence
-	case strings.Contains(reason, "base mismatch"):
-		return protocol.RejectBaseSequence
-	case strings.Contains(reason, "missing gui_theme slots"):
-		return protocol.RejectIncompleteTheme
-	case strings.Contains(reason, "missing gui_theme"):
-		return protocol.RejectMissingTheme
-	case strings.Contains(reason, "stream error"):
-		return protocol.RejectDecodeFailure
-	case strings.Contains(reason, "outside frame transaction"):
-		return protocol.RejectOutOfTransaction
-	default:
-		return 255
-	}
-}
-
-type frameOutcome byte
-
-const (
-	frameOutcomeUnknown frameOutcome = iota
-	frameOutcomeApplied
-	frameOutcomeRecoveryRequired
-	frameOutcomeStale
-	frameOutcomeRejected
-)
-
-type windowReferenceFailure struct {
-	windowID uint16
-	reason   byte
-	targeted bool
-}
-
-type windowReferenceSnapshot struct {
-	windows   map[uint16]protocol.WindowContent
-	stores    map[uint16]residentRows
-	semantics map[uint16]*residentSemanticStore
-	updated   map[uint16]bool
-	// replaced marks a window whose rows this frame replaced (0x80 or A1) rather than only spliced (A2).
-	replaced map[uint16]bool
-}
-
-type wrappedSemanticBasis struct {
-	hydration bool
-	splices   []protocol.WindowRowSplice
-}
-
-type gutterReferenceFailure struct {
-	windowID    uint16
-	reason      byte
-	targeted    bool
-	description string
-}
-
-// validateWindowReferences resolves deltas against a temporary window snapshot.
-// It performs no observable writes, so any failure is reported before publication.
-func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowReferenceFailure) {
-	retained := 0
-	if m.staging.base != 0 {
-		retained = len(m.windows)
-	}
-	working := make(map[uint16]protocol.WindowContent, retained)
-	stores := make(map[uint16]residentRows, retained)
-	semantics := make(map[uint16]*residentSemanticStore, retained)
-	initializedSemantics := make(map[uint16]bool, retained)
-	pendingSemantics := make(map[uint16]bool)
-	updated := make(map[uint16]bool)
-	replaced := make(map[uint16]bool)
-	wrappedUpdates := make(map[uint16]wrappedSemanticBasis)
-	if m.staging.base != 0 {
-		for id, window := range m.windows {
-			working[id] = window
-		}
-		for id, store := range m.residentRows {
-			stores[id] = store
-		}
-		for id, semantic := range m.residentSemantics {
-			semantics[id] = semantic
-			initializedSemantics[id] = true
-		}
-	}
-	for _, command := range m.staging.commands {
-		switch command.Kind {
-		case protocol.CommandWindowContent:
-			store, err := buildWindowRowStore(command.Window)
-			if err != nil {
-				return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
-			}
-			id := command.Window.ID
-			window := command.Window
-			window.Rows = compatibilityRows(store)
-			working[id], stores[id], updated[id], replaced[id] = window, store, true, true
-			if store.mode == residentWrappedMode {
-				wrappedUpdates[id] = wrappedSemanticBasis{hydration: true}
-			} else {
-				delete(wrappedUpdates, id)
-			}
-			if !store.complete() {
-				delete(semantics, id)
-				delete(pendingSemantics, id)
-			} else if store.mode == residentWrappedMode || initializedSemantics[id] || semantics[id] != nil {
-				pendingSemantics[id] = true
-			}
-		case protocol.CommandWindowDelta:
-			previous, ok := working[command.Window.ID]
-			if !ok {
-				return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
-			}
-			if previous.ContentEpoch != command.Window.ContentEpoch {
-				return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectWindowEpoch}
-			}
-			if command.Window.RowSplicesSet {
-				store, exists := stores[command.Window.ID]
-				if !exists {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
-				}
-				if store.mode == residentWrappedMode && len(command.Window.RowSplices) > 0 {
-					if _, pending := wrappedUpdates[command.Window.ID]; pending {
-						return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
-					}
-					wrappedUpdates[command.Window.ID] = wrappedSemanticBasis{splices: command.Window.RowSplices}
-				}
-				next, refMiss, err := store.splice(command.Window, m.renderWork)
-				if err != nil {
-					if refMiss {
-						return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
-					}
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
-				}
-				if next, err = next.withHiddenRows(command.Window); err != nil {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
-				}
-				stores[command.Window.ID] = next
-				if len(command.Window.RowSplices) > 0 {
-					previous.Rows = compatibilityRows(next)
-				}
-				if next.complete() && (next.mode == residentMode || len(command.Window.RowSplices) > 0) &&
-					(initializedSemantics[command.Window.ID] || semantics[command.Window.ID] != nil) {
-					pendingSemantics[command.Window.ID] = true
-				}
-			} else if command.Window.Rows != nil {
-				store, exists := stores[command.Window.ID]
-				if !exists {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
-				}
-				if store.mode == residentWrappedMode {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
-				}
-				next, refMiss, err := store.resolveRows(command.Window.Rows)
-				if err != nil {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: refMiss}
-				}
-				replaced[command.Window.ID] = true
-				if next, err = next.withHiddenRows(command.Window); err != nil {
-					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
-				}
-				stores[command.Window.ID] = next
-				previous.Rows = compatibilityRows(next)
-				if next.complete() && (initializedSemantics[command.Window.ID] || semantics[command.Window.ID] != nil) {
-					pendingSemantics[command.Window.ID] = true
-				}
-			}
-			working[command.Window.ID] = mergeWindowDelta(previous, command.Window)
-			updated[command.Window.ID] = true
-		case protocol.CommandResidentSemantics:
-			wire := command.ResidentSemantics
-			window, windowOK := working[wire.WindowID]
-			store, storeOK := stores[wire.WindowID]
-			if !windowOK || !storeOK {
-				return nil, &windowReferenceFailure{windowID: wire.WindowID, reason: protocol.RejectInvalidRetainedRows}
-			}
-			if store.mode == residentWrappedMode {
-				basis := wrappedUpdates[wire.WindowID]
-				if (basis.hydration && wire.Mode != 0) || !residentSplicesMatch(basis.splices, wire.RowSplices) {
-					return nil, &windowReferenceFailure{windowID: wire.WindowID, reason: protocol.RejectInvalidRetainedRows}
-				}
-				delete(wrappedUpdates, wire.WindowID)
-			}
-			next, err := applyResidentSemantics(semantics[wire.WindowID], wire, window, store)
-			if err != nil {
-				return nil, &windowReferenceFailure{windowID: wire.WindowID, reason: protocol.RejectInvalidRetainedRows}
-			}
-			semantics[wire.WindowID] = next
-			initializedSemantics[wire.WindowID] = true
-			delete(pendingSemantics, wire.WindowID)
-		}
-	}
-	for id, window := range working {
-		store := stores[id]
-		if err := store.validateComplete(window); err != nil {
-			return nil, &windowReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows}
-		}
-		if store.mode == residentWrappedMode {
-			anchorRank, anchorOK := store.anchorRank(window.Scroll)
-			// A scroll stops earlier (documentLastTop), but following the cursor in a short pane may leave the anchor on any row.
-			maxAnchorRank := max(store.count()-1, 0)
-			if !window.ScrollSet || !window.Scroll.Wrapped || !anchorOK || store.count() > maxResidentSemanticRows ||
-				window.Scroll.AnchorTop != window.Geometry.ViewportTop ||
-				uint32(window.Scroll.AnchorVisualRowOffset) != window.Geometry.VisualRowOffset ||
-				anchorRank > maxAnchorRank {
-				return nil, &windowReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows}
-			}
-		}
-		if semantic, ok := semantics[id]; ok {
-			firstID, lastID := uint64(0), uint64(0)
-			if store.count() > 0 {
-				first, firstOK := store.get(0)
-				last, lastOK := store.get(store.count() - 1)
-				if !firstOK || !lastOK {
-					return nil, &windowReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows}
-				}
-				firstID, lastID = first.ID, last.ID
-			}
-			if semantic.rowCount != uint32(store.count()) || semantic.firstRowID != firstID || semantic.lastRowID != lastID {
-				return nil, &windowReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows}
-			}
-		}
-	}
-	var pendingWindowID uint16
-	hasPendingWindow := false
-	for id := range pendingSemantics {
-		if !hasPendingWindow || id < pendingWindowID {
-			pendingWindowID = id
-			hasPendingWindow = true
-		}
-	}
-	if hasPendingWindow {
-		return nil, &windowReferenceFailure{windowID: pendingWindowID, reason: protocol.RejectInvalidRetainedRows}
-	}
-	return &windowReferenceSnapshot{windows: working, stores: stores, semantics: semantics, updated: updated, replaced: replaced}, nil
-}
-
-func residentSplicesMatch(text []protocol.WindowRowSplice, semantics []protocol.ResidentRowSplice) bool {
-	if len(text) != len(semantics) {
-		return false
-	}
-	for i, splice := range semantics {
-		if splice.Start != text[i].StartIndex || splice.DeleteCount != text[i].DeleteCount || int(splice.InsertCount) != len(text[i].InsertRows) {
-			return false
-		}
-	}
-	return true
-}
-
-// prepareGutterCandidate resolves resident gutter updates against the frame's
-// already-validated window snapshot. A keyframe starts from an empty gutter
-// set; a delta starts from the last committed set. Nothing here mutates live
-// state, so a failed retain key or document extent cannot partially publish.
-func (m *Model) prepareGutterCandidate(snapshot *windowReferenceSnapshot) (map[uint16]protocol.Gutter, *gutterReferenceFailure) {
-	candidate := make(map[uint16]protocol.Gutter, len(m.gutters))
-	if m.staging.base != 0 {
-		for id, gutter := range m.gutters {
-			candidate[id] = gutter
-		}
-	}
-
-	for _, command := range m.staging.commands {
-		if command.Kind != protocol.CommandChrome || command.Chrome.Opcode != generated.OPGuiGutter {
-			continue
-		}
-		next := command.Chrome.WindowGutter
-		if next.DecodeError != "" {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, reason: protocol.RejectDecodeFailure, description: next.DecodeError}
-		}
-		var previous protocol.Gutter
-		if m.staging.base != 0 {
-			previous = m.gutters[next.WindowID]
-		}
-		// The previous frame remains usable until every command has validated.
-		authorship, validAuthorship := next.ResolveAuthorship(previous)
-		if !validAuthorship {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, targeted: true}
-		}
-		next.Authorship = authorship
-		next.AuthorshipUpdate = nil
-		if next.Resident == nil {
-			candidate[next.WindowID] = next
-			continue
-		}
-
-		window, windowOK := snapshot.windows[next.WindowID]
-		store, storeOK := snapshot.stores[next.WindowID]
-		if !windowOK || !storeOK {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, targeted: true}
-		}
-		if window.ContentEpoch != next.Resident.ContentEpoch {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, reason: protocol.RejectWindowEpoch, description: "gutter content epoch mismatch"}
-		}
-		if !store.complete() {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, reason: protocol.RejectInvalidRetainedRows, description: "resident gutter requires a complete row store"}
-		}
-		if store.lineCount() != int(next.Resident.LineCount) {
-			return nil, &gutterReferenceFailure{windowID: next.WindowID, reason: protocol.RejectInvalidRetainedRows, description: "gutter line count mismatch"}
-		}
-
-		if next.Resident.RetainOverrides {
-			previous, ok := m.gutters[next.WindowID]
-			if m.staging.base == 0 || !ok || previous.Resident == nil || previous.Resident.ContentEpoch != next.Resident.ContentEpoch || previous.Resident.LineCount != next.Resident.LineCount {
-				return nil, &gutterReferenceFailure{windowID: next.WindowID, targeted: true}
-			}
-			// The cache uses the immutable overrides snapshot as its identity.
-			next.Resident = previous.Resident
-		}
-		candidate[next.WindowID] = next
-	}
-	return candidate, nil
-}
-
 // applyMutation handles commands that have no prepared resident snapshot.
 func (m *Model) applyMutation(command protocol.Command) {
 	switch command.Kind {
@@ -1789,9 +1108,11 @@ func (m *Model) applyMutation(command protocol.Command) {
 	case protocol.CommandExtensionRuntime:
 		m.applyExtensionRuntime(command.ExtensionRuntime)
 	case protocol.CommandChrome:
-		// Transcript commands were consumed by the sole resident owner after
-		// validation. Never replay or retain their decoded payload in chrome.
-		if command.Chrome.Opcode == generated.OPGuiAgentTranscript || command.Chrome.Opcode == generated.OPGuiSubagentPeekTranscript {
+		// The resident owners consume these commands at preparation. Never replay
+		// their wire payloads into terminal chrome.
+		if command.Chrome.Opcode == generated.OPGuiAgentTranscript ||
+			command.Chrome.Opcode == generated.OPGuiSubagentPeekTranscript ||
+			command.Chrome.Opcode == generated.OPGuiGutter {
 			return
 		}
 		if command.Chrome.Opcode == generated.OPGuiAgentHelp {
@@ -1858,8 +1179,6 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.queueScroll.dirty = true
 		case generated.OPGuiCursorline:
 			m.cursorlineChrome = command.Chrome.CursorlineChrome
-		case generated.OPGuiGutter:
-			m.gutters[command.Chrome.WindowGutter.WindowID] = command.Chrome.WindowGutter
 		case generated.OPGuiIndentGuides:
 			m.indentGuides[command.Chrome.IndentGuides.WindowID] = command.Chrome.IndentGuides
 		case generated.OPGuiFileTree:
@@ -1904,116 +1223,17 @@ func (m *Model) applyExtensionRuntime(payload protocol.ExtensionRuntimePayload) 
 	m.extensionRuntimes[payload.ExtensionID] = payload
 }
 
-func buildWindowRowStore(window protocol.WindowContent) (residentRows, error) {
-	mode := windowedMode
-	if window.WrappedResidentRows {
-		if window.ResidentRows {
-			return residentRows{}, fmt.Errorf("conflicting resident row modes")
-		}
-		mode = residentWrappedMode
-	} else if window.ResidentRows {
-		mode = residentMode
-	}
-	store, err := newResidentRows(window.Rows, mode)
-	if err != nil {
-		return residentRows{}, err
-	}
-	return store.withHiddenRows(window)
-}
-
-func (m *Model) publishWindow(window protocol.WindowContent, store residentRows) {
-	previous, hadWindow := m.residentRows[window.ID]
-	if hadWindow && (previous.mode != store.mode || (store.mode == residentWrappedMode && previous.root != store.root)) {
-		m.localPresentation.removeWindow(window.ID)
-		m.lineCache.dropWindow(window.ID)
-	}
-	// Any new store, hidden list or scroll for a window ends its fold reveal; the frame shows as committed.
-	if m.foldMotion.animates(window.ID) && (!hadWindow || previous.root != store.root ||
-		previous.hidden.digest != store.hidden.digest || !sameScrollBasis(m.windows[window.ID], window)) {
-		m.endFoldMotion()
-	}
-	m.residentRows[window.ID] = store
-	if _, ok := m.windows[window.ID]; !ok {
-		m.windowOrder = append(m.windowOrder, window.ID)
-		sort.Slice(m.windowOrder, func(i, j int) bool { return m.windowOrder[i] < m.windowOrder[j] })
-	}
-	m.reconcilePresentationScroll(window)
-	window.Scroll.ResetRequired = false
-	// The store owns the applied hidden list; the window keeps no second copy that a later delta would leave stale.
-	window.HiddenRows, window.HiddenRowsSet = nil, false
-	m.windows[window.ID] = window
-}
-
-func mergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowContent {
-	window.CursorRow = delta.CursorRow
-	window.CursorCol = delta.CursorCol
-	window.CursorShape = delta.CursorShape
-	window.CursorVisible = delta.CursorVisible
-	window.ContentEpoch = delta.ContentEpoch
-	if delta.ScrollLeftSet {
-		window.ScrollLeft = delta.ScrollLeft
-	}
-	window.Cursorline = delta.Cursorline
-	if delta.SelectionSet {
-		window.Selection = delta.Selection
-		window.SelectionSet = true
-	}
-	if delta.SearchSet {
-		window.SearchMatches = delta.SearchMatches
-		window.SearchSet = true
-	}
-	if delta.DiagnosticsSet {
-		window.Diagnostics = delta.Diagnostics
-		window.DiagnosticsSet = true
-	}
-	// On resident windows the highlight section is a snapshot of the transient source.
-	if delta.HighlightsSet || window.ResidentRows || window.WrappedResidentRows {
-		window.Highlights = delta.Highlights
-		window.HighlightsSet = delta.HighlightsSet
-	}
-	if delta.AnnotationsSet {
-		window.Annotations = delta.Annotations
-		window.AnnotationsSet = true
-	}
-	if delta.GeometrySet {
-		window.Geometry = delta.Geometry
-		window.GeometrySet = true
-	}
-	if delta.AccessibilitySet {
-		window.AccessibilityGeneration = delta.AccessibilityGeneration
-		window.AccessibilitySet = true
-	}
-	if delta.FileIdentitySet {
-		window.FileIdentity = delta.FileIdentity
-		window.FileIdentitySet = true
-	}
-	rowsChanged := delta.Rows != nil || delta.RowSplicesSet
-	if !rowsChanged {
-		if delta.ScrollSet && delta.Scroll.WindowID == window.ID && delta.Scroll.ContentEpoch == window.ContentEpoch {
-			window.Scroll = delta.Scroll
-			window.ScrollSet = true
-		}
-	} else if delta.ScrollSet && delta.Scroll.WindowID == window.ID && delta.Scroll.ContentEpoch == window.ContentEpoch {
-		window.Scroll = delta.Scroll
-		window.ScrollSet = true
-	} else {
-		window.Scroll = protocol.ScrollPresentation{}
-		window.ScrollSet = false
-	}
-	return window
-}
-
 func (m *Model) reconcilePresentationScroll(window protocol.WindowContent) {
 	anchor := 0
 	if window.WrappedResidentRows {
-		anchor, _ = m.residentRows[window.ID].anchorRank(window.Scroll)
+		anchor, _ = m.frames.Rows[window.ID].AnchorRank(window.Scroll)
 	}
 	m.localPresentation.reconcileScroll(window, anchor)
 }
 
 func (m *Model) refreshCursorFromWindows() {
 	for _, id := range m.windowOrder {
-		window := m.windows[id]
+		window := m.frames.Windows[id]
 		if !window.CursorVisible {
 			continue
 		}
@@ -2023,11 +1243,7 @@ func (m *Model) refreshCursorFromWindows() {
 	}
 }
 
-func (m *Model) discardWindowState(id uint16) {
-	delete(m.windows, id)
-	delete(m.residentSemantics, id)
-	delete(m.residentRows, id)
-	delete(m.gutters, id)
+func (m *Model) discardWindowProjection(id uint16) {
 	delete(m.indentGuides, id)
 	m.localPresentation.removeWindow(id)
 	if m.textDrag != nil && m.textDrag.windowID == id {
@@ -2036,9 +1252,9 @@ func (m *Model) discardWindowState(id uint16) {
 }
 
 func (m *Model) retireMissingWindows(next map[uint16]protocol.WindowContent) {
-	for id := range m.windows {
+	for id := range m.frames.Windows {
 		if _, retained := next[id]; !retained {
-			m.discardWindowState(id)
+			m.discardWindowProjection(id)
 		}
 	}
 	order := m.windowOrder[:0]

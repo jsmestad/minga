@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/getminga/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/internal/protocol"
 )
 
 func TestKeyframeRetiresOmittedPaneOnlyAfterSuccessfulValidation(t *testing.T) {
@@ -51,7 +51,7 @@ func TestKeyframeRetiresOmittedPaneOnlyAfterSuccessfulValidation(t *testing.T) {
 		t.Fatalf("visible pane press did not capture text: point=(%d,%d) target=%+v available=%v drag=%+v", x, y, target, available, model.textDrag)
 	}
 	model.localPresentation.scrolls[retiredID] = presentationScroll{}
-	model.gutters[retiredID] = protocol.Gutter{WindowID: retiredID}
+	model.frames.Gutters[retiredID] = protocol.Gutter{WindowID: retiredID}
 	model.indentGuides[retiredID] = protocol.IndentGuides{WindowID: retiredID}
 
 	// Delta omission retains the complete pane and its input target.
@@ -72,7 +72,7 @@ func TestKeyframeRetiresOmittedPaneOnlyAfterSuccessfulValidation(t *testing.T) {
 		protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{ID: retiredID, ContentEpoch: 1}},
 		presentation(1, 101), commitFrame(3),
 	)
-	if model.lastCommittedSeq != 2 || !strings.Contains(ansi.Strip(model.View().Content), "retired_prompt") {
+	if model.frames.Sequence() != 2 || !strings.Contains(ansi.Strip(model.View().Content), "retired_prompt") {
 		t.Fatal("invalid keyframe changed the last-good pane set")
 	}
 	if model.textDrag == nil || model.textDrag.windowID != retiredID {
@@ -83,7 +83,7 @@ func TestKeyframeRetiresOmittedPaneOnlyAfterSuccessfulValidation(t *testing.T) {
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: kept},
 		presentation(1, 101), commitFrame(3),
 	)
-	if model.lastCommittedSeq != 3 || !strings.Contains(ansi.Strip(model.View().Content), "retained_review") {
+	if model.frames.Sequence() != 3 || !strings.Contains(ansi.Strip(model.View().Content), "retained_review") {
 		t.Fatal("valid replacement did not publish the retained review")
 	}
 	if strings.Contains(ansi.Strip(model.View().Content), "retired_prompt") {
@@ -95,13 +95,13 @@ func TestKeyframeRetiresOmittedPaneOnlyAfterSuccessfulValidation(t *testing.T) {
 	if model.textDrag != nil {
 		t.Fatal("retired pane retains pointer ownership")
 	}
-	if _, ok := model.windows[retiredID]; ok {
+	if _, ok := model.frames.Windows[retiredID]; ok {
 		t.Fatal("retired content remains installed")
 	}
-	if _, ok := model.residentRows[retiredID]; ok {
+	if _, ok := model.frames.Rows[retiredID]; ok {
 		t.Fatal("retired resident rows remain installed")
 	}
-	if _, ok := model.gutters[retiredID]; ok {
+	if _, ok := model.frames.Gutters[retiredID]; ok {
 		t.Fatal("retired gutter remains installed")
 	}
 	if _, ok := model.indentGuides[retiredID]; ok {
