@@ -235,6 +235,17 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         fn -> Decorations.buf_col_to_display_col(ctx.decorations, cursor_line, cursor_col) end
       )
 
+    aperture =
+      horizontal_aperture(
+        scroll,
+        resident_build_state,
+        content_kind,
+        state.intent.frame.capabilities
+      )
+
+    scroll = follow_resident_column(scroll, resident_cursor, aperture)
+    viewport = scroll.viewport
+
     # The committed viewport names the source line at its top. Row arithmetic for an unwrapped resident window
     # needs the top as a rank, which differs from that line once a fold is closed above it.
     row_viewport =
@@ -362,14 +373,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     geometry = build_geometry(state, scroll, content_kind, row_store_mode)
 
-    horizontal_pan_limit =
-      horizontal_pan_limit(
-        visual_entries,
-        geometry,
-        content_kind,
-        scroll.wrap_on,
-        state.intent.frame.capabilities
-      )
+    horizontal_pan_limit = horizontal_pan_limit(visual_entries, aperture)
 
     text_rows = text_presentation_rows(resident_build_state, resident_entries)
 
@@ -743,10 +747,61 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp resident_cursor(%ResidentBuild{store: store}, true, {line, byte}, _display_col),
     do: ResidentStore.source_position(store, line, byte, :start)
 
-  defp resident_cursor(%ResidentBuild{} = resident, false, {line, _byte}, display_col),
-    do: {resident_cursor_rank(resident, line), display_col.()}
+  defp resident_cursor(
+         %ResidentBuild{store: store, layout: layout},
+         false,
+         {line, byte},
+         display_col
+       ) do
+    shown_line = RowLayout.shown_line(layout, line)
+    index = RowLayout.store_line_index(layout, shown_line)
+
+    col =
+      if shown_line == line do
+        resident_caret_col(store, index, byte, display_col)
+      else
+        display_col.()
+      end
+
+    {index, col}
+  end
 
   defp resident_cursor(nil, _wrapped?, _position, _display_col), do: nil
+
+  @spec resident_caret_col(
+          ResidentStore.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          (-> non_neg_integer())
+        ) :: non_neg_integer()
+  defp resident_caret_col(store, index, byte, uncomposed_col) do
+    case ResidentStore.payload_at(store, index) do
+      {:ok, %VisualRow{source_offset_map: %{spans: [{:source, 0, _, 0, _}]}}} ->
+        uncomposed_col.()
+
+      {:ok, %VisualRow{} = entry} ->
+        VisualRow.display_col_at_composed(entry, cursor_composed_utf16(entry, byte))
+
+      :error ->
+        uncomposed_col.()
+    end
+  end
+
+  @spec follow_resident_column(
+          WindowScroll.t(),
+          {non_neg_integer(), non_neg_integer()} | nil,
+          pos_integer() | nil
+        ) :: WindowScroll.t()
+  defp follow_resident_column(
+         %WindowScroll{follow_resident_column?: true} = scroll,
+         {_, col},
+         width
+       )
+       when is_integer(width) do
+    %{scroll | viewport: Viewport.follow_column(scroll.viewport, col, width)}
+  end
+
+  defp follow_resident_column(scroll, _cursor, _capabilities), do: scroll
 
   # ── Full-document residence incremental build (#2658) ──────────────────────
 
@@ -3917,29 +3972,42 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     }
   end
 
-  @spec horizontal_pan_limit(
-          [VisualRow.t()],
-          PaneGeometry.t(),
-          RenderWindow.content_kind(),
-          boolean(),
-          term()
-        ) :: non_neg_integer()
-  defp horizontal_pan_limit(rows, %PaneGeometry{} = geometry, :buffer, false, capabilities) do
-    {_row, _col, width, height} = geometry.text_rect
-    width = pan_aperture_width(width, height, geometry.viewport, capabilities)
+  @spec horizontal_pan_limit([VisualRow.t()], pos_integer() | nil) :: non_neg_integer()
+  defp horizontal_pan_limit(_rows, nil), do: 0
+
+  defp horizontal_pan_limit(rows, width) do
     widest = Enum.reduce(rows, 0, fn row, acc -> max(row.row_width, acc) end)
     min(max(widest - width, 0), 0xFFFF)
   end
 
-  defp horizontal_pan_limit(_rows, _geometry, _kind, _wrapped, _capabilities), do: 0
+  @spec horizontal_aperture(
+          WindowScroll.t(),
+          ResidentBuild.t() | nil,
+          RenderWindow.content_kind(),
+          term()
+        ) :: pos_integer() | nil
+  defp horizontal_aperture(
+         %WindowScroll{wrap_on: false, content_w: width} = scroll,
+         resident,
+         :buffer,
+         %{frontend_type: :tui}
+       )
+       when width > 1 do
+    # Go fits its scrollbar against the number of rows that show, rather than
+    # the number of source lines. A resident store can add or hide rows.
+    total_rows =
+      case resident do
+        %ResidentBuild{layout: layout} -> RowLayout.total_rows(layout)
+        nil -> scroll.snapshot.line_count
+      end
 
-  @spec pan_aperture_width(non_neg_integer(), non_neg_integer(), RenderViewport.t(), term()) ::
-          pos_integer()
-  defp pan_aperture_width(width, height, %{total_lines: lines}, %{frontend_type: :tui})
-       when width > 1 and height > 0 and lines > height,
-       do: width - 1
+    if total_rows > Viewport.content_rows(scroll.viewport), do: width - 1, else: width
+  end
 
-  defp pan_aperture_width(width, _height, _viewport, _capabilities), do: max(width, 1)
+  defp horizontal_aperture(%WindowScroll{wrap_on: false, content_w: width}, _, :buffer, _),
+    do: width
+
+  defp horizontal_aperture(_scroll, _resident, _content_kind, _capabilities), do: nil
 
   @spec gutter_metrics(WindowScroll.t(), RenderWindow.content_kind()) :: GutterMetrics.t()
   defp gutter_metrics(%WindowScroll{} = scroll, content_kind)

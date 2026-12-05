@@ -221,7 +221,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       build_window_model_with_slot_reset(state, scroll, window, render_ctx, plan)
 
     {window_model, window, viewport} = finalize_buffer_presentation(window_model, window, scroll)
-    cursor_info = model_cursor(window_model, scroll, render_ctx.decorations)
+    cursor_info = model_cursor(window_model, scroll, viewport, render_ctx.decorations)
 
     presentation =
       TextPresentation.settle_scroll(build_result.text_presentation, window_model.scroll_seq)
@@ -291,24 +291,35 @@ defmodule MingaEditor.RenderPipeline.Content do
   defp finalize_buffer_presentation(model, window, %WindowScroll{wrap_on: true} = scroll),
     do: {model, window, scroll.viewport}
 
+  defp finalize_buffer_presentation(model, window, %WindowScroll{full_residence: true} = scroll) do
+    viewport =
+      scroll.viewport
+      |> Viewport.put_left(model.scroll_left)
+      |> Viewport.put_horizontal_pan_limit(model.horizontal_pan_limit)
+
+    window = window |> Window.set_viewport(viewport) |> Window.settle_scroll_seq()
+    model = %{model | scroll_seq: Window.scroll_seq(window)}
+    {model, window, viewport}
+  end
+
   defp finalize_buffer_presentation(model, window, scroll) do
     viewport = Viewport.put_horizontal_pan_limit(scroll.viewport, model.horizontal_pan_limit)
     {model, Window.set_viewport(window, viewport), viewport}
   end
 
-  defp model_cursor(model, scroll, decorations) do
+  defp model_cursor(model, scroll, viewport, decorations) do
     if scroll.is_active and model.cursor_visible do
       {row, col, _width, _height} = scroll.win_layout.content
 
       cursor_col =
-        if scroll.wrap_on do
-          model.cursor_col
-        else
+        if not scroll.wrap_on and model.row_store_mode == :windowed do
           Decorations.buf_col_to_display_col(decorations, scroll.cursor_line, scroll.cursor_col)
+        else
+          model.cursor_col
         end
 
       if scroll.wrap_on or
-           Viewport.includes_column?(scroll.viewport, cursor_col, scroll.content_w) do
+           Viewport.includes_column?(viewport, cursor_col, scroll.content_w) do
         Cursor.new(
           row + model.cursor_row,
           col + scroll.gutter_w + cursor_col - model.scroll_left,

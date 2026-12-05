@@ -102,6 +102,20 @@ defmodule MingaEditor.Viewport do
   def includes_column?(%__MODULE__{left: left}, column, width),
     do: column >= left and column < left + width
 
+  @doc "Stores a horizontal offset without changing the viewport's vertical anchor."
+  @spec put_left(t(), non_neg_integer()) :: t()
+  def put_left(%__MODULE__{} = viewport, left), do: %{viewport | left: left}
+
+  @doc "Keeps a display column visible without moving the viewport vertically."
+  @spec follow_column(t(), non_neg_integer(), pos_integer()) :: t()
+  def follow_column(%__MODULE__{left: left} = viewport, column, width) do
+    cond do
+      includes_column?(viewport, column, width) -> viewport
+      column < width -> put_left(viewport, 0)
+      true -> put_left(viewport, adjust_left(left, column, width))
+    end
+  end
+
   @doc "Stores the rightmost horizontal pan position for the last rendered viewport."
   @spec put_horizontal_pan_limit(t(), non_neg_integer()) :: t()
   def put_horizontal_pan_limit(%__MODULE__{} = viewport, limit),
