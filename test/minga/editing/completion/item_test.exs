@@ -15,25 +15,42 @@ defmodule Minga.Editing.Completion.ItemTest do
 
   describe "follow_cursor/3" do
     test "moves a request-line range past text typed or deleted at the cursor" do
-      for {range, request_col, cursor_col, expected} <- [
+      request = {7, "    hanxx(1)"}
+
+      for {range, current, expected} <- [
             # Nothing changed.
-            {{4, 7}, 7, 7, {4, 7}},
+            {{4, 7}, request, {4, 7}},
             # One character typed: an end at the request column follows the cursor.
-            {{4, 7}, 7, 8, {4, 8}},
+            {{4, 7}, {8, "    handxx(1)"}, {4, 8}},
             # One character deleted.
-            {{4, 7}, 7, 6, {4, 6}},
+            {{4, 7}, {6, "    haxx(1)"}, {4, 6}},
             # An end past the request column keeps its distance from the cursor.
-            {{4, 9}, 7, 8, {4, 10}},
-            {{4, 9}, 7, 5, {4, 7}},
+            {{4, 9}, {8, "    handxx(1)"}, {4, 10}},
+            {{4, 9}, {5, "    hxx(1)"}, {4, 7}},
             # An insertion at the request column also replaces what was typed after it.
-            {{7, 7}, 7, 9, {7, 9}},
+            {{7, 7}, {9, "    handlxx(1)"}, {7, 9}},
             # A start inside deleted text lands at the cursor.
-            {{6, 7}, 7, 4, {4, 4}},
+            {{6, 7}, {4, "    xx(1)"}, {4, 4}},
             # A range entirely after the request column moves with the cursor.
-            {{8, 10}, 7, 9, {10, 12}}
+            {{8, 10}, {9, "    handlxx(1)"}, {10, 12}}
           ] do
-        assert Item.follow_cursor(range, request_col, cursor_col) == expected,
-               "#{inspect(range)} from #{request_col} to #{cursor_col}"
+        assert Item.follow_cursor(range, request, current) == {:ok, expected},
+               "#{inspect(range)} from #{inspect(request)} to #{inspect(current)}"
+      end
+    end
+
+    test "rejects cursor movement and edits outside the typed prefix" do
+      request = {7, "    hanxx(1)"}
+
+      for current <- [
+            {6, "    hanxx(1)"},
+            {8, "    hanxx(1)"},
+            {7, "    hanx(1)"},
+            {7, "    hanxx(2)"},
+            {7, "\t   hanxx(1)"},
+            {8, "    hanxx(1) "}
+          ] do
+        assert Item.follow_cursor({4, 9}, request, current) == {:error, :stale_edit}
       end
     end
   end

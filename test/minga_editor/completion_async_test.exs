@@ -154,6 +154,70 @@ defmodule MingaEditor.CompletionAsyncTest do
     end
   end
 
+  @tag :tmp_dir
+  test "moving right across an existing suffix cannot extend a completion edit", %{tmp_dir: dir} do
+    path = Path.join(dir, "completion.ex")
+    File.write!(path, "    d(1)")
+    ctx = start_editor("    d(1)", file_path: path)
+    client = start_completion_client()
+    Minga.LSP.SyncServer.put_clients(ctx.buffer, [client])
+    on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(ctx.buffer) end)
+
+    send_keys_sync(ctx, "wihan")
+    assert buffer_content(ctx) == "    hand(1)"
+    assert buffer_cursor(ctx) == {0, 7}
+
+    assert_receive {^client, {:async_request, "textDocument/completion", params, caller, ref}},
+                   @sync_timeout
+
+    assert params["position"] == %{"line" => 0, "character" => 7}
+
+    raw = %{
+      "label" => "handle",
+      "textEdit" => %{
+        "range" => %{
+          "start" => %{"line" => 0, "character" => 4},
+          "end" => %{"line" => 0, "character" => 8}
+        },
+        "newText" => "handle"
+      }
+    }
+
+    send(caller, {:lsp_response, ref, {:ok, [raw]}})
+
+    wait_until(ctx, fn state ->
+      match?(%Completion{}, ModalWorkflow.completion(state))
+    end)
+
+    send_key_sync(ctx, 57_351)
+    assert buffer_cursor(ctx) == {0, 8}
+    assert buffer_content(ctx) == "    hand(1)"
+
+    state = send_key_sync(ctx, 9)
+    assert buffer_content(ctx) == "    hand(1)"
+    assert NoticeWorkflow.message(state) == "Completion failed: :stale_edit"
+  end
+
+  defp start_completion_client do
+    parent = self()
+    start_supervised!({Task, fn -> completion_client_loop(parent) end}, id: make_ref())
+  end
+
+  defp completion_client_loop(parent) do
+    receive do
+      {:"$gen_call", from, :capabilities} ->
+        GenServer.reply(from, %{"completionProvider" => %{"triggerCharacters" => ["."]}})
+
+      {:"$gen_call", from, :encoding} ->
+        GenServer.reply(from, :utf16)
+
+      {:"$gen_cast", message} ->
+        send(parent, {self(), message})
+    end
+
+    completion_client_loop(parent)
+  end
+
   describe "accepting an LSP text edit after editing since the request" do
     test "a character deleted since the request shortens the range, keeping the text after it" do
       {ctx, state} = open_text_edit_menu("    han(1)", 7, {4, 7}, "handle")

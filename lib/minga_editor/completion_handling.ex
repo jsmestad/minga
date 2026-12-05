@@ -503,9 +503,9 @@ defmodule MingaEditor.CompletionHandling do
 
     with :ok <- same_line(request_line, line),
          {:ok, columns} <-
-           Item.byte_columns(edit, request_line, request_text, provider_encoding(provider_id)) do
-      {start_col, end_col} = Item.follow_cursor(columns, request_col, cursor_col)
-
+           Item.byte_columns(edit, request_line, request_text, provider_encoding(provider_id)),
+         {:ok, {start_col, end_col}} <-
+           Item.follow_cursor(columns, {request_col, request_text}, {cursor_col, line_text}) do
       buf
       |> Buffer.replace_byte_range_if_version(
         version,
