@@ -805,6 +805,20 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:replace_content_if_version, expected_version, new_content, source})
   end
 
+  @doc "Replaces content only while the exact file and snapshot revision still match."
+  @spec replace_content_if_snapshot(
+          GenServer.server(),
+          Minga.Buffer.TextSnapshot.identity(),
+          String.t(),
+          BufState.edit_source()
+        ) :: {:ok, non_neg_integer()} | {:error, :read_only | :stale}
+  def replace_content_if_snapshot(server, {path, version, sequence} = identity, content, source)
+      when (is_nil(path) or is_binary(path)) and is_integer(version) and version >= 0 and
+             is_integer(sequence) and sequence >= 0 and is_binary(content) and
+             is_undo_source(source) do
+    GenServer.call(server, {:replace_content_if_snapshot, identity, content, source})
+  end
+
   @doc "Replaces buffer content bypassing read-only. For programmatic panel updates."
   @spec replace_generated_content(GenServer.server(), String.t()) :: :ok
   def replace_generated_content(server, new_content) do
@@ -1090,6 +1104,10 @@ defmodule Minga.Buffer.Process do
   @spec sync_revision(GenServer.server()) ::
           {non_neg_integer(), Minga.Buffer.ChangeLog.sequence()}
   def sync_revision(server), do: GenServer.call(server, :sync_revision)
+
+  @doc "Returns the exact file and snapshot identity, without copying the text."
+  @spec file_sync_revision(GenServer.server()) :: Minga.Buffer.TextSnapshot.identity()
+  def file_sync_revision(server), do: GenServer.call(server, :file_sync_revision)
 
   @typedoc "Reads the text of a line, without its line break, or returns `nil` past the last line."
   @type line_reader :: (non_neg_integer() -> String.t() | nil)
@@ -2770,6 +2788,24 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call(
+        {:replace_content_if_snapshot, _identity, _content, _source},
+        _from,
+        %{read_only: true} = state
+      ) do
+    {:reply, {:error, :read_only}, state}
+  end
+
+  def handle_call({:replace_content_if_snapshot, identity, content, source}, _from, state) do
+    if {state.file_path, BufState.version(state), ChangeLog.sequence(state.change_log)} ==
+         identity do
+      new_state = replace_content_at_version(state, content, source)
+      {:reply, {:ok, BufState.version(new_state)}, new_state}
+    else
+      {:reply, {:error, :stale}, state}
+    end
+  end
+
   # Force replace bypasses read_only. Used by panel buffers (file tree, agent)
   # that are read-only to the user but need programmatic content updates.
   def handle_call({:replace_generated_content, new_content}, _from, state) do
@@ -2859,7 +2895,8 @@ defmodule Minga.Buffer.Process do
     snapshot = %Minga.Buffer.TextSnapshot{
       content: Document.content(state.document),
       version: BufState.version(state),
-      sequence: ChangeLog.sequence(state.change_log)
+      sequence: ChangeLog.sequence(state.change_log),
+      file_path: state.file_path
     }
 
     {:reply, snapshot, state}
@@ -3368,6 +3405,11 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:sync_revision, _from, state) do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
+  end
+
+  def handle_call(:file_sync_revision, _from, state) do
+    {:reply, {state.file_path, BufState.version(state), ChangeLog.sequence(state.change_log)},
+     state}
   end
 
   def handle_call({:delete_range, _from_pos, _to_pos}, _from, %{read_only: true} = state) do

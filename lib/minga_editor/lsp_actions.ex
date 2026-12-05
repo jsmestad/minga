@@ -30,6 +30,7 @@ defmodule MingaEditor.LspActions do
   alias Minga.Core.Plural
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Commands
+  alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.HoverPopup
   alias MingaEditor.LspDecorations
   alias MingaEditor.LspLocationNavigation
@@ -44,6 +45,7 @@ defmodule MingaEditor.LspActions do
   alias MingaEditor.VimState
   alias Minga.Log
   alias Minga.LSP.BufferEdit
+  alias Minga.LSP.Client.OpenDocument
   alias Minga.LSP.Client
   alias Minga.LSP.DocumentContext
   alias Minga.LSP.Location
@@ -370,6 +372,8 @@ defmodule MingaEditor.LspActions do
           {non_neg_integer(), non_neg_integer()}
         ) :: state()
   defp admit_code_action_request(state, buf, client, revision, params, cursor) do
+    open_targets = capture_open_targets(state)
+
     case SyncServer.request_document(
            buf,
            client,
@@ -378,6 +382,8 @@ defmodule MingaEditor.LspActions do
            params
          ) do
       {:ok, ref, context} ->
+        context = DocumentContext.with_open_targets(context, open_targets)
+
         track_workspace_response_request(
           state,
           ref,
@@ -464,8 +470,12 @@ defmodule MingaEditor.LspActions do
   @spec admit_rename_request(state(), pid(), pid(), non_neg_integer(), map(), Operation.t()) ::
           state()
   defp admit_rename_request(state, buf, client, revision, params, operation) do
+    open_targets = capture_open_targets(state)
+
     case SyncServer.request_document(buf, client, revision, "textDocument/rename", params) do
       {:ok, ref, context} ->
+        context = DocumentContext.with_open_targets(context, open_targets)
+
         state
         |> track_workspace_operation_request(
           ref,
@@ -1915,17 +1925,16 @@ defmodule MingaEditor.LspActions do
          label,
          context
        ) do
-    path = document.path
-    st = ensure_buffer_open(st, path)
-    counts = {st, requested + 1, fc, ec, errors}
+    case open_edit_target(st, document, context) do
+      {:ok, st, pid, acquisition} ->
+        counts = {st, requested + 1, fc, ec, errors}
+        apply_buffer_edits(pid, document, counts, label, context, acquisition)
 
-    case find_buffer_by_path(st, path) do
-      nil ->
-        Log.warning(:lsp, "#{label}: could not open buffer for #{path}")
-        {st, requested + 1, fc, ec, ["#{path}: could not open buffer" | errors]}
+      {:error, reason} ->
+        Log.warning(:lsp, "#{label}: could not open target #{document.path}: #{inspect(reason)}")
 
-      pid ->
-        apply_buffer_edits(pid, document, counts, label, context)
+        {st, requested + 1, fc, ec,
+         ["#{document.path}: #{format_workspace_error(reason)}" | errors]}
     end
   end
 
@@ -1942,28 +1951,29 @@ defmodule MingaEditor.LspActions do
          label,
          context
        ) do
-    case find_buffer_by_path(state, document.path) do
-      nil ->
+    validation =
+      case Buffer.editable_file_owner(document.path) do
+        {:ok, pid} ->
+          validate_target_version(context, document, pid, Buffer.text_snapshot(pid), :existing)
+
+        :not_found ->
+          {:error, :unknown_document_version}
+
+        {:error, _reason} = error ->
+          error
+      end
+
+    case validation do
+      :ok ->
+        counts
+
+      {:error, reason} ->
         empty_file_edit_error(
           document,
           {state, requested + 1, file_count, edit_count, errors},
           label,
-          :unknown_document_version
+          reason
         )
-
-      pid ->
-        case validate_target_version(context, document, pid, Buffer.text_snapshot(pid)) do
-          :ok ->
-            counts
-
-          {:error, reason} ->
-            empty_file_edit_error(
-              document,
-              {state, requested + 1, file_count, edit_count, errors},
-              label,
-              reason
-            )
-        end
     end
   catch
     :exit, reason ->
@@ -2002,7 +2012,8 @@ defmodule MingaEditor.LspActions do
           WorkspaceEdit.Document.t(),
           {state(), non_neg_integer(), non_neg_integer(), non_neg_integer(), [String.t()]},
           String.t(),
-          DocumentContext.t() | nil
+          DocumentContext.t() | nil,
+          :existing | :started
         ) ::
           {state(), non_neg_integer(), non_neg_integer(), non_neg_integer(), [String.t()]}
   defp apply_buffer_edits(
@@ -2010,14 +2021,16 @@ defmodule MingaEditor.LspActions do
          %WorkspaceEdit.Document{} = document,
          {state, requested, file_count, edit_count, errors},
          label,
-         context
+         context,
+         acquisition
        ) do
-    %TextSnapshot{content: content, version: revision} = text = Buffer.text_snapshot(pid)
+    text = Buffer.text_snapshot(pid)
     encoding = if context, do: context.encoding, else: :utf16
 
-    with :ok <- validate_target_version(context, document, pid, text),
+    with :ok <- validate_target_path(document.path, text.file_path),
+         :ok <- validate_target_version(context, document, pid, text, acquisition),
          {:ok, _new_revision} <-
-           BufferEdit.apply(pid, {content, revision}, document.edits, encoding, :lsp) do
+           BufferEdit.apply(pid, text, document.edits, encoding, :lsp) do
       {state, requested, file_count + 1, edit_count + Enum.count(document.edits), errors}
     else
       {:error, reason} ->
@@ -2043,7 +2056,8 @@ defmodule MingaEditor.LspActions do
   defp validate_workspace_origin(state, %DocumentContext{} = context) do
     if state.workspace.buffers.active == context.buffer and Client.context_current?(context) and
          context.client in SyncServer.clients_for_buffer(context.buffer) and
-         Buffer.version(context.buffer) == context.buffer_revision do
+         Buffer.sync_revision(context.buffer) ==
+           {context.buffer_revision, context.buffer_sequence} do
       :ok
     else
       {:error, :stale_origin}
@@ -2052,35 +2066,222 @@ defmodule MingaEditor.LspActions do
     :exit, _ -> {:error, :stale_origin}
   end
 
-  # The server's version must name the text read here, by its revision and change sequence together.
+  @spec validate_target_path(String.t(), String.t() | nil) :: :ok | {:error, :stale_target}
+  defp validate_target_path(path, path), do: :ok
+
+  defp validate_target_path(path, observed) when is_binary(observed) do
+    if Buffer.file_identity(path) == Buffer.file_identity(observed),
+      do: :ok,
+      else: {:error, :stale_target}
+  end
+
+  defp validate_target_path(_path, nil), do: {:error, :stale_target}
+
+  # Unversioned ranges need their request-time target identity; numeric versions
+  # still name the producing client's exact current snapshot.
   @spec validate_target_version(
           DocumentContext.t() | nil,
           WorkspaceEdit.Document.t(),
           pid(),
-          TextSnapshot.t()
+          TextSnapshot.t(),
+          :existing | :started
         ) :: :ok | {:error, atom()}
-  defp validate_target_version(_context, %WorkspaceEdit.Document{version: nil}, _pid, _text),
-    do: :ok
+  defp validate_target_version(
+         nil,
+         %WorkspaceEdit.Document{version: nil},
+         _pid,
+         _text,
+         _acquisition
+       ),
+       do: :ok
+
+  defp validate_target_version(
+         %DocumentContext{} = context,
+         %WorkspaceEdit.Document{version: nil} = document,
+         pid,
+         %TextSnapshot{} = text,
+         acquisition
+       ) do
+    observed = Map.get(context.open_targets, Buffer.file_identity(document.path))
+
+    case {observed, synchronized_target(context, document, pid)} do
+      {:unavailable, _baseline} ->
+        {:error, :stale_target}
+
+      {{owner, {path, _, _}}, _baseline} when owner != pid or path != text.file_path ->
+        {:error, :stale_target}
+
+      {_observed, %OpenDocument{buffer: buffer} = baseline} when is_pid(buffer) ->
+        case OpenDocument.validate(baseline, baseline.version, pid, text.version, text.sequence) do
+          :ok -> :ok
+          {:error, _reason} -> {:error, :stale_target}
+        end
+
+      {_observed, _baseline} ->
+        validate_local_target(context, document, pid, text, acquisition)
+    end
+  end
 
   defp validate_target_version(
          %DocumentContext{client: client},
          %WorkspaceEdit.Document{uri: uri, version: version},
          pid,
-         %TextSnapshot{version: revision, sequence: sequence}
+         %TextSnapshot{version: revision, sequence: sequence},
+         _acquisition
        ) do
     Client.validate_document_version(client, uri, version, pid, revision, sequence)
   catch
     :exit, _ -> {:error, :client_unavailable}
   end
 
-  defp validate_target_version(nil, %WorkspaceEdit.Document{}, _pid, _text),
+  defp validate_target_version(nil, %WorkspaceEdit.Document{}, _pid, _text, _acquisition),
     do: {:error, :unknown_document_version}
+
+  @spec synchronized_target(DocumentContext.t(), WorkspaceEdit.Document.t(), pid()) ::
+          OpenDocument.t() | nil
+  defp synchronized_target(context, document, pid) do
+    case Map.fetch(context.workspace_baselines, document.uri) do
+      {:ok, baseline} ->
+        baseline
+
+      :error ->
+        synchronized_alias(context, document.path, pid)
+    end
+  end
+
+  @spec synchronized_alias(DocumentContext.t(), String.t(), pid()) :: OpenDocument.t() | nil
+  defp synchronized_alias(context, path, pid) do
+    # An alternate URI may name the same observed local file. Do not
+    # reuse a server record merely because the buffer has the same PID.
+    case Map.get(context.open_targets, Buffer.file_identity(path)) do
+      {^pid, _identity} ->
+        Enum.find_value(context.workspace_baselines, fn
+          {_uri, %OpenDocument{buffer: ^pid} = baseline} -> baseline
+          _other -> nil
+        end)
+
+      _unobserved ->
+        nil
+    end
+  end
+
+  @spec validate_local_target(
+          DocumentContext.t(),
+          WorkspaceEdit.Document.t(),
+          pid(),
+          TextSnapshot.t(),
+          :existing | :started
+        ) :: :ok | {:error, :stale_target}
+  defp validate_local_target(context, document, pid, text, acquisition) do
+    identity = TextSnapshot.identity(text)
+
+    case Map.fetch(context.open_targets, Buffer.file_identity(document.path)) do
+      {:ok, {^pid, ^identity}} -> :ok
+      {:ok, _changed} -> {:error, :stale_target}
+      :error when acquisition == :started -> :ok
+      :error -> {:error, :stale_target}
+    end
+  end
+
+  @spec capture_open_targets(state()) :: DocumentContext.open_targets()
+  defp capture_open_targets(state) do
+    Enum.reduce(BufferRegistry.buffer_inventory(state), %{}, &capture_open_target/2)
+  end
+
+  @spec capture_open_target(pid(), DocumentContext.open_targets()) ::
+          DocumentContext.open_targets()
+  defp capture_open_target(buffer, targets) do
+    keys = Buffer.file_identities(buffer)
+
+    case observe_target(buffer, keys) do
+      {key, identity} ->
+        Map.update(targets, key, {buffer, identity}, fn _other -> :unavailable end)
+
+      nil ->
+        Enum.reduce(keys, targets, &Map.put(&2, &1, :unavailable))
+    end
+  end
+
+  @spec observe_target(pid(), [String.t()]) :: {String.t(), TextSnapshot.identity()} | nil
+  defp observe_target(_buffer, []), do: nil
+
+  defp observe_target(buffer, _keys) do
+    case Buffer.file_sync_revision(buffer) do
+      {path, _, _} = identity when is_binary(path) ->
+        {Buffer.file_identity(path), identity}
+
+      _scratch ->
+        nil
+    end
+  catch
+    :exit, _reason -> nil
+  end
+
+  @spec known_open_target?(DocumentContext.t() | nil, WorkspaceEdit.Document.t()) :: boolean()
+  defp known_open_target?(
+         %DocumentContext{} = context,
+         %WorkspaceEdit.Document{version: nil} = document
+       ) do
+    match?(
+      %OpenDocument{buffer: buffer} when is_pid(buffer),
+      Map.get(context.workspace_baselines, document.uri)
+    ) or
+      Map.has_key?(context.open_targets, Buffer.file_identity(document.path))
+  end
+
+  defp known_open_target?(_context, _document), do: false
+
+  @spec open_edit_target(state(), WorkspaceEdit.Document.t(), DocumentContext.t() | nil) ::
+          {:ok, state(), pid(), :existing | :started} | {:error, term()}
+  defp open_edit_target(state, document, context) do
+    case Buffer.editable_file_owner(document.path) do
+      {:ok, buffer} ->
+        {:ok, register_edit_target(state, buffer), buffer, :existing}
+
+      :not_found ->
+        if known_open_target?(context, document),
+          do: {:error, :stale_target},
+          else: acquire_edit_target(state, document.path)
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  @spec acquire_edit_target(state(), String.t()) ::
+          {:ok, state(), pid(), :existing | :started} | {:error, term()}
+  defp acquire_edit_target(state, path) do
+    options = state.interaction.options_server || Minga.Config.Options.default_server()
+
+    case MingaEditor.HugeFile.oversize(path, MingaEditor.HugeFile.limit(options)) do
+      :ok ->
+        case Buffer.acquire_file(path, state.extension_surfaces.events_registry,
+               options_server: options
+             ) do
+          {:ok, buffer, acquisition} ->
+            {:ok, register_edit_target(state, buffer), buffer, acquisition}
+
+          {:error, _reason} ->
+            {:error, :target_unavailable}
+        end
+
+      {:refuse, _, _} ->
+        {:error, :target_unavailable}
+    end
+  end
+
+  @spec register_edit_target(state(), pid()) :: state()
+  defp register_edit_target(state, buffer) do
+    if buffer in state.workspace.buffers.list, do: state, else: Commands.add_buffer(state, buffer)
+  end
 
   @spec format_workspace_error(term()) :: String.t()
   defp format_workspace_error(:unsupported_resource_operation),
     do: "unsupported resource operation"
 
   defp format_workspace_error(:stale_origin), do: "source document changed"
+  defp format_workspace_error(:stale_target), do: "target document changed"
+  defp format_workspace_error(:target_unavailable), do: "could not open buffer"
   defp format_workspace_error(reason), do: inspect(reason)
 
   # ── Hover text extraction ──────────────────────────────────────────────────
@@ -2830,29 +3031,4 @@ defmodule MingaEditor.LspActions do
   end
 
   defp extract_inlay_label(_), do: ""
-
-  @spec ensure_buffer_open(state(), String.t()) :: state()
-  defp ensure_buffer_open(state, path) do
-    case find_buffer_by_path(state, path) do
-      nil ->
-        case Commands.start_buffer(path, state.interaction.options_server) do
-          {:ok, pid} -> Commands.add_buffer(state, pid)
-          {:error, _} -> state
-        end
-
-      _pid ->
-        state
-    end
-  end
-
-  @spec find_buffer_by_path(state(), String.t()) :: pid() | nil
-  defp find_buffer_by_path(state, path) do
-    Enum.find(state.workspace.buffers.list, fn buf ->
-      try do
-        Buffer.file_path(buf) == path
-      catch
-        :exit, _ -> false
-      end
-    end)
-  end
 end

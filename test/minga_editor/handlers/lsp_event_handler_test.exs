@@ -14,6 +14,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.CompletionTrigger
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Frontend.Protocol.GUI, as: ProtocolGUI
+  alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Handlers.LspEventHandler
@@ -40,6 +41,9 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.State.Mouse
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.ModalOverlay.Completion, as: CompletionPayload
+  alias MingaEditor.State.Tab
+  alias MingaEditor.State.Tab.Context, as: TabContext
+  alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.VimState
   alias MingaEditor.UI.Picker.CodeActionSource
@@ -413,6 +417,361 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert OperationFeedback.selected(state.feedback.operation_feedback).message ==
                "No references found"
+    end
+
+    test "rename preserves newer edits in an open secondary target with an unversioned response" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client(1, workspace_baselines([target]))
+      register_lsp_client(origin, client)
+      register_lsp_client(target, client)
+      state = MingaEditor.LspActions.rename(state, "renamed")
+
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+      :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+      current = Minga.Buffer.content(target)
+      revision = Minga.Buffer.sync_revision(target)
+
+      edit = %{
+        "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+      status = OperationFeedback.selected(result.feedback.operation_feedback)
+      assert status.status == :error
+      assert status.message =~ "target document changed"
+      assert Minga.Buffer.content(target) == current
+      assert current == "# pending review\n  active()\n"
+      assert Minga.Buffer.sync_revision(target) == revision
+    end
+
+    test "rename does not use a newer local snapshot in place of an older synchronized target" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      observed = workspace_baselines([target])
+      :ok = Minga.Buffer.insert_text(target, "# local change already made\n")
+      client = start_fake_lsp_client(1, observed)
+      register_lsp_client(origin, client)
+      register_lsp_client(target, client)
+
+      state = MingaEditor.LspActions.rename(state, "renamed")
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+
+      edit = %{
+        "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+      feedback = OperationFeedback.selected(result.feedback.operation_feedback)
+      assert feedback.status == :error
+      assert feedback.message =~ "target document changed"
+      assert Minga.Buffer.content(target) == "# local change already made\n  active()\n"
+    end
+
+    for {version, expected_status} <- [{nil, :success}, {1, :success}, {2, :error}] do
+      test "rename honors an unchanged secondary TextDocumentEdit with version #{inspect(version)}" do
+        {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+        [target, origin] = state.workspace.buffers.list
+        client = start_fake_lsp_client(1, workspace_baselines([target]))
+        register_lsp_client(origin, client)
+        register_lsp_client(target, client)
+        state = MingaEditor.LspActions.rename(state, "renamed")
+
+        assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+        version = unquote(version)
+        expected_status = unquote(expected_status)
+        uri = Minga.LSP.SyncServer.path_to_uri(target_path)
+
+        edit = %{
+          "documentChanges" => [
+            %{
+              "textDocument" => %{"uri" => uri, "version" => version},
+              "edits" => [rename_target_edit()]
+            }
+          ]
+        }
+
+        {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+        feedback = OperationFeedback.selected(result.feedback.operation_feedback)
+        assert feedback.status == expected_status
+
+        case feedback.status do
+          :success ->
+            assert Minga.Buffer.content(target) == "  renamed()\n"
+            Minga.Buffer.undo(target)
+            assert Minga.Buffer.content(target) == "  active()\n"
+
+          :error ->
+            assert feedback.message =~ "version_mismatch"
+            assert Minga.Buffer.content(target) == "  active()\n"
+        end
+      end
+    end
+
+    test "unversioned rename still applies to an unchanged locally observed secondary target" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client()
+      register_lsp_client(origin, client)
+      state = MingaEditor.LspActions.rename(state, "renamed")
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+
+      edit = %{
+        "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+      assert OperationFeedback.selected(result.feedback.operation_feedback).status == :success
+      assert Minga.Buffer.content(target) == "  renamed()\n"
+      Minga.Buffer.undo(target)
+      assert Minga.Buffer.content(target) == "  active()\n"
+    end
+
+    test "unversioned rename refuses a secondary file opened and edited after dispatch" do
+      state = file_buffer_state("active()\n")
+      target_path = tmp_lsp_path("opened-after-request")
+      File.write!(target_path, "  active()\n")
+      on_exit(fn -> File.rm(target_path) end)
+      client = start_fake_lsp_client()
+      register_lsp_client(state.workspace.buffers.active, client)
+      state = MingaEditor.LspActions.rename(state, "renamed")
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+
+      target =
+        start_supervised!({BufferProcess, file_path: target_path, content: "  active()\n"},
+          id: {:buffer, make_ref()}
+        )
+
+      :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+      buffers = Buffers.add_background(state.workspace.buffers, target)
+      state = %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+
+      edit = %{
+        "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+      feedback = OperationFeedback.selected(result.feedback.operation_feedback)
+      assert feedback.status == :error
+      assert feedback.message =~ "target document changed"
+      assert Minga.Buffer.content(target) == "# pending review\n  active()\n"
+    end
+
+    test "rename keeps ordered partial application when an independent secondary target is stale" do
+      {state, target_path, origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client()
+      register_lsp_client(origin, client)
+
+      # No synchronized record for this target: its local request-time identity must still protect it.
+      state = MingaEditor.LspActions.rename(state, "renamed")
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+      :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+
+      source_edit =
+        put_in(rename_target_edit(), ["range"], %{
+          "start" => %{"line" => 0, "character" => 0},
+          "end" => %{"line" => 0, "character" => 6}
+        })
+
+      edit = %{
+        "documentChanges" => [
+          %{
+            "textDocument" => %{
+              "uri" => Minga.LSP.SyncServer.path_to_uri(origin_path),
+              "version" => nil
+            },
+            "edits" => [source_edit]
+          },
+          %{
+            "textDocument" => %{
+              "uri" => Minga.LSP.SyncServer.path_to_uri(target_path),
+              "version" => nil
+            },
+            "edits" => [rename_target_edit()]
+          }
+        ]
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+      feedback = OperationFeedback.selected(result.feedback.operation_feedback)
+      assert feedback.status == :error
+      assert feedback.message =~ "applied 1 edit across 1 of 2 files"
+      assert feedback.message =~ "target document changed"
+      assert Minga.Buffer.content(origin) == "renamed\n"
+      assert Minga.Buffer.content(target) == "# pending review\n  active()\n"
+    end
+
+    test "rename rejects a replacement target with identical text and counters" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client(1, workspace_baselines([target]))
+      register_lsp_client(origin, client)
+      register_lsp_client(target, client)
+      state = MingaEditor.LspActions.rename(state, "renamed")
+      assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+      revision = Minga.Buffer.sync_revision(target)
+      assert {:ok, ^target_path} = Minga.Buffer.close_if_clean(target)
+
+      reopened =
+        start_supervised!({BufferProcess, file_path: target_path, content: "  active()\n"},
+          id: {:buffer, make_ref()}
+        )
+
+      assert Minga.Buffer.sync_revision(reopened) == revision
+      buffers = Buffers.replace_list(state.workspace.buffers, [reopened, origin], 1)
+      state = %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+
+      edit = %{
+        "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+      }
+
+      {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+      assert OperationFeedback.selected(result.feedback.operation_feedback).status == :error
+      assert Minga.Buffer.content(reopened) == "  active()\n"
+    end
+
+    for placement <- [:inactive_tab, :retained] do
+      test "rename applies an unchanged unsynchronized secondary in #{placement}" do
+        {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+        [target, origin] = state.workspace.buffers.list
+        state = place_secondary_outside_active_tab(state, target, unquote(placement))
+        client = start_fake_lsp_client()
+        register_lsp_client(origin, client)
+        state = MingaEditor.LspActions.rename(state, "renamed")
+        assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+
+        edit = %{
+          "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+        }
+
+        {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+        assert OperationFeedback.selected(result.feedback.operation_feedback).status == :success
+        assert Minga.Buffer.content(target) == "  renamed()\n"
+        Minga.Buffer.undo(target)
+        assert Minga.Buffer.content(target) == "  active()\n"
+      end
+
+      test "rename does not reopen a retired unsynchronized secondary in #{placement}" do
+        {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+        [target, origin] = state.workspace.buffers.list
+        state = place_secondary_outside_active_tab(state, target, unquote(placement))
+        client = start_fake_lsp_client()
+        register_lsp_client(origin, client)
+        state = MingaEditor.LspActions.rename(state, "renamed")
+        assert_receive {:lsp_request, "textDocument/rename", _params, _caller, ref}
+
+        :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+        assert :ok = Minga.Buffer.save(target)
+        assert {:ok, ^target_path} = Minga.Buffer.close_if_clean(target)
+        state = EditorState.remove_buffer(state, target)
+
+        edit = %{
+          "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+        }
+
+        {result, _effects} = LspEventHandler.handle(state, {:lsp_response, ref, {:ok, edit}})
+
+        feedback = OperationFeedback.selected(result.feedback.operation_feedback)
+        assert feedback.status == :error
+        assert feedback.message =~ "target document changed"
+        assert Minga.Buffer.editable_file_owner(target_path) == :not_found
+        assert File.read!(target_path) == "# pending review\n  active()\n"
+        assert result.workspace.buffers.active == origin
+      end
+    end
+
+    test "selecting a rename-like code action protects a secondary target edited during the picker" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client(1, workspace_baselines([target]))
+      register_lsp_client(origin, client)
+      register_lsp_client(target, client)
+      state = MingaEditor.LspActions.code_action(state)
+      assert_receive {:lsp_request, "textDocument/codeAction", _params, _caller, ref}
+
+      action = %{
+        "title" => "Rename call",
+        "edit" => %{
+          "changes" => %{Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]}
+        },
+        "command" => %{"command" => "test.must_not_run"}
+      }
+
+      {picker_state, _effects} =
+        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, [action]}})
+
+      assert {:picker, %{picker_ui: %{picker: picker}}} = picker_state.shell_runtime.state.modal
+      item = MingaEditor.UI.Picker.selected_item(picker)
+      :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+      result = CodeActionSource.on_select(item, picker_state)
+
+      assert NoticeWorkflow.message(result) =~ "target document changed"
+      refute_receive {:lsp_request, "workspace/executeCommand", _params, _caller, _ref}
+      assert Minga.Buffer.content(target) == "# pending review\n  active()\n"
+    end
+
+    test "a deferred code action retains its initial secondary target revision through resolve" do
+      {state, target_path, _origin_path} = two_file_buffer_state("  active()\n")
+      [target, origin] = state.workspace.buffers.list
+      client = start_fake_lsp_client(1, workspace_baselines([target]))
+      register_lsp_client(origin, client)
+      register_lsp_client(target, client)
+
+      task_supervisor = start_supervised!({Task.Supervisor, []})
+
+      scheduler =
+        start_supervised!(
+          {MingaEditor.EffectScheduler, task_supervisor: task_supervisor, observer: self()}
+        )
+
+      :ok = MingaEditor.EffectScheduler.attach(scheduler, self())
+
+      state = %{
+        state
+        | effect_scheduler: scheduler,
+          frontend: %{state.frontend | rendering: :disabled}
+      }
+
+      state = MingaEditor.LspActions.code_action(state)
+      assert_receive {:lsp_request, "textDocument/codeAction", _params, _caller, ref}
+      action = %{"title" => "Resolve rename", "data" => %{"id" => 1}}
+
+      {picker_state, _effects} =
+        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, [action]}})
+
+      assert {:picker, %{picker_ui: %{picker: picker}}} = picker_state.shell_runtime.state.modal
+
+      state =
+        CodeActionSource.on_select(MingaEditor.UI.Picker.selected_item(picker), picker_state)
+
+      assert_receive {:lsp_request, "codeAction/resolve", ^action, worker, resolve_ref}, 2_000
+      :ok = Minga.Buffer.insert_text(target, "# pending review\n")
+
+      resolved =
+        Map.merge(action, %{
+          "edit" => %{
+            "changes" => %{
+              Minga.LSP.SyncServer.path_to_uri(target_path) => [rename_target_edit()]
+            }
+          },
+          "command" => %{"command" => "test.must_not_run"}
+        })
+
+      send(worker, {:lsp_response, resolve_ref, {:ok, resolved}})
+      assert_receive {:effect_result, ^scheduler, %MingaEditor.Effect.Outcome{} = outcome}, 2_000
+
+      assert {:noreply, result} =
+               MingaEditor.handle_info({:effect_result, scheduler, outcome}, state)
+
+      assert NoticeWorkflow.message(result) =~ "target document changed"
+      refute_receive {:lsp_request, "workspace/executeCommand", _params, _caller, _ref}
+      assert Minga.Buffer.content(target) == "# pending review\n  active()\n"
     end
 
     test "rename uses one structured identity from request through no-result response" do
@@ -2329,14 +2688,35 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   end
 
   defp document_context(client, buffer) do
+    snapshot = Minga.Buffer.text_snapshot(buffer)
+    uri = Minga.LSP.SyncServer.path_to_uri(Minga.Buffer.file_path(buffer))
+
     %Minga.LSP.DocumentContext{
       client: client,
       buffer: buffer,
-      uri: Minga.LSP.SyncServer.path_to_uri(Minga.Buffer.file_path(buffer)),
-      buffer_revision: Minga.Buffer.version(buffer),
-      buffer_sequence: 0,
+      uri: uri,
+      buffer_revision: snapshot.version,
+      buffer_sequence: snapshot.sequence,
       lsp_version: 1,
+      workspace_baselines: workspace_baselines([buffer]),
       encoding: :utf16
+    }
+  end
+
+  defp workspace_baselines(buffers) do
+    Map.new(buffers, fn buffer ->
+      uri = buffer |> Minga.Buffer.file_path() |> Minga.LSP.SyncServer.path_to_uri()
+      {uri, Minga.LSP.Client.OpenDocument.open(uri, buffer, Minga.Buffer.text_snapshot(buffer))}
+    end)
+  end
+
+  defp rename_target_edit do
+    %{
+      "range" => %{
+        "start" => %{"line" => 0, "character" => 2},
+        "end" => %{"line" => 0, "character" => 8}
+      },
+      "newText" => "renamed"
     }
   end
 
@@ -2428,6 +2808,33 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
     MingaEditor.Mouse.handle_text_event(state, event, target)
   end
 
+  defp place_secondary_outside_active_tab(state, buffer, placement) do
+    buffers = Buffers.replace_list(state.workspace.buffers, [state.workspace.buffers.active], 0)
+    state = %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+
+    case placement do
+      :inactive_tab ->
+        tabs = TabBar.new(Tab.new_file(1, "active.ex"))
+        {tabs, secondary} = TabBar.insert(tabs, :file, "secondary.ex")
+
+        tabs =
+          TabBar.update_context(tabs, secondary.id, TabContext.snapshot(workspace_for(buffer)))
+
+        tabs = TabBar.update_context(tabs, 1, TabContext.snapshot(state.workspace))
+
+        shell =
+          MingaEditor.Shell.Traditional.State.install_tab_bar(
+            Runtime.state(state.shell_runtime),
+            tabs
+          )
+
+        %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
+
+      :retained ->
+        BufferRegistry.retain_unplaced_file(state, buffer)
+    end
+  end
+
   defp file_buffer_state(content) do
     path =
       Path.join(
@@ -2452,17 +2859,17 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
     }
   end
 
-  defp two_file_buffer_state do
+  defp two_file_buffer_state(target_content \\ "inactive\n") do
     inactive_path = tmp_lsp_path("inactive")
     active_path = tmp_lsp_path("active")
-    File.write!(inactive_path, "inactive\n")
+    File.write!(inactive_path, target_content)
     File.write!(active_path, "active\n")
     on_exit(fn -> File.rm(inactive_path) end)
     on_exit(fn -> File.rm(active_path) end)
 
     inactive_buffer =
       start_supervised!(
-        {BufferProcess, file_path: inactive_path, content: "inactive\n"},
+        {BufferProcess, file_path: inactive_path, content: target_content},
         id: {:buffer, make_ref()}
       )
 
@@ -2561,16 +2968,16 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
     }
   end
 
-  defp start_fake_lsp_client(valid_wire_version \\ 1) do
+  defp start_fake_lsp_client(valid_wire_version \\ 1, workspace_baselines \\ %{}) do
     parent = self()
 
     start_supervised!(
-      {Task, fn -> fake_lsp_client_loop(parent, valid_wire_version) end},
+      {Task, fn -> fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines) end},
       id: {:fake_lsp_client, make_ref()}
     )
   end
 
-  defp fake_lsp_client_loop(parent, valid_wire_version) do
+  defp fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines) do
     receive do
       {:"$gen_call", from, :capabilities} ->
         GenServer.reply(from, %{
@@ -2580,18 +2987,25 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           "selectionRangeProvider" => true
         })
 
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_call", from, :encoding} ->
         GenServer.reply(from, :utf16)
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_call", from, :ready_encoding} ->
         GenServer.reply(from, {:ok, :utf16})
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_call", from,
        {:request_document, uri, buffer, snapshot, method, params, caller, ref}} ->
+        workspace_baselines =
+          Map.put(
+            workspace_baselines,
+            uri,
+            Minga.LSP.Client.OpenDocument.open(uri, buffer, snapshot)
+          )
+
         context = %Minga.LSP.DocumentContext{
           client: self(),
           buffer: buffer,
@@ -2599,29 +3013,30 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           buffer_revision: snapshot.version,
           buffer_sequence: snapshot.sequence,
           lsp_version: 1,
-          encoding: :utf16
+          encoding: :utf16,
+          workspace_baselines: workspace_baselines
         }
 
         send(parent, {:lsp_request, method, params, caller, ref})
         GenServer.reply(from, {:ok, ref, context})
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_call", from,
        {:validate_document_version, _uri, wire_version, _buffer, _revision, _sequence}} ->
         result = if wire_version == valid_wire_version, do: :ok, else: {:error, :version_mismatch}
         GenServer.reply(from, result)
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_cast", {:cancel_request, ref}} ->
         send(parent, {:lsp_cancel, ref})
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       {:"$gen_cast", {:async_request, method, params, caller, ref}} ->
         send(parent, {:lsp_request, method, params, caller, ref})
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
 
       _other ->
-        fake_lsp_client_loop(parent, valid_wire_version)
+        fake_lsp_client_loop(parent, valid_wire_version, workspace_baselines)
     end
   end
 end

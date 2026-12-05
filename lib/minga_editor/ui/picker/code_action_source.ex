@@ -217,7 +217,8 @@ defmodule MingaEditor.UI.Picker.CodeActionSource do
   defp validate_context(state, %DocumentContext{} = context, generation) do
     if state.workspace.buffers.active == context.buffer and
          context.client in SyncServer.clients_for_buffer(context.buffer) and
-         Minga.Buffer.version(context.buffer) == context.buffer_revision and
+         Minga.Buffer.sync_revision(context.buffer) ==
+           {context.buffer_revision, context.buffer_sequence} and
          generation_current?(state, context, generation) and
          Client.context_current?(context) do
       :ok

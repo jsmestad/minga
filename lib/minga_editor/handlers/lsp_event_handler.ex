@@ -566,7 +566,8 @@ defmodule MingaEditor.Handlers.LspEventHandler do
   defp workspace_context_current?(state, context) do
     state.workspace.buffers.active == context.buffer and
       context.client in Minga.LSP.SyncServer.clients_for_buffer(context.buffer) and
-      buffer_value(context.buffer, &Minga.Buffer.version/1) == context.buffer_revision and
+      buffer_value(context.buffer, &Minga.Buffer.sync_revision/1) ==
+        {context.buffer_revision, context.buffer_sequence} and
       Minga.LSP.Client.context_current?(context)
   end
 
