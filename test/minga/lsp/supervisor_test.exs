@@ -82,7 +82,7 @@ defmodule Minga.LSP.SupervisorTest do
       Minga.Events.subscribe(:lsp_status_changed, events)
 
       root = Path.join(dir, "missing project")
-      uri = "file://#{root}"
+      uri = Minga.LSP.SyncServer.path_to_uri(dir) <> "/missing%20project"
       config = MockLSPServer.server_config()
       {:ok, peer} = LSPSupervisor.ensure_client(sup, config, dir)
       await_ready(peer)

@@ -628,13 +628,13 @@ defmodule MingaEditor.Handlers.EventDispatcher do
          %Events.LspStatusEvent{
            name: name,
            status: :ready,
-           uri: "file://" <> root = uri,
+           uri: "file://" <> _ = uri,
            reconciliation_ref: nil
          } = event
        ) do
     if LSPState.failed_server?(state.lsp, {name, uri}) do
       ref = make_ref()
-      SyncServer.reconcile_recovery({name, root}, ref)
+      SyncServer.reconcile_recovery({name, SyncServer.uri_to_path(uri)}, ref)
       LSPState.begin_reconciliation(state.lsp, {name, uri}, ref)
     else
       LSPState.update_server_status(state.lsp, event)

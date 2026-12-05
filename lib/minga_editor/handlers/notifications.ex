@@ -47,9 +47,10 @@ defmodule MingaEditor.Handlers.Notifications do
   def report_lsp_status(state, %LspStatusEvent{
         name: name,
         status: :crashed,
-        uri: "file://" <> root = uri
+        uri: "file://" <> _ = uri
       }) do
     id = "lsp:failure:#{System.unique_integer([:positive, :monotonic])}"
+    root = Minga.LSP.SyncServer.uri_to_path(uri)
     key = {name, root}
     feedback = Feedback.report_lsp_notice(state.feedback, {name, uri}, id)
     restart = recovery_action(state, "restart", "Restart", :lsp_restart)

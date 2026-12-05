@@ -1114,13 +1114,17 @@ defmodule Minga.LSP.SyncServer do
   """
   @spec path_to_uri(String.t()) :: String.t()
   def path_to_uri(path) when is_binary(path) do
-    "file://" <> Path.expand(path)
+    # Preserve path separators and legal path characters, never a literal percent escape, query or fragment.
+    encoded =
+      URI.encode(Path.expand(path), &(URI.char_unreserved?(&1) or &1 in ~c"/:@!$&'()*+,;="))
+
+    "file://" <> encoded
   end
 
   @doc """
   Converts a `file://` URI back to a file system path.
   """
   @spec uri_to_path(String.t()) :: String.t()
-  def uri_to_path("file://" <> path), do: path
+  def uri_to_path("file://" <> path), do: URI.decode(path)
   def uri_to_path(uri), do: uri
 end

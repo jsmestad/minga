@@ -3,13 +3,13 @@ defmodule MingaAgent.Tools.LspBridgeTest do
 
   alias MingaAgent.Tools.LspBridge
 
-  test "definition results project file URIs to paths without normalizing them" do
+  test "definition results decode a file URI to its local path" do
     location = %{
       "uri" => "file:///home/dev/lib/with%20space.ex",
       "range" => %{"start" => %{"line" => 10, "character" => 5}}
     }
 
-    assert LspBridge.parse_location([location]) == {"/home/dev/lib/with%20space.ex", 10, 5}
+    assert LspBridge.parse_location([location]) == {"/home/dev/lib/with space.ex", 10, 5}
     assert LspBridge.parse_location([%{}, location]) == nil
   end
 
@@ -18,9 +18,9 @@ defmodule MingaAgent.Tools.LspBridgeTest do
     test "skips unknown references but keeps order, duplicates, paths, and context", %{
       tmp_dir: tmp_dir
     } do
-      path = Path.join(tmp_dir, "references.ex")
+      path = Path.join(tmp_dir, "my references.ex")
       File.write!(path, "first\n  second  \n")
-      uri = "file://#{path}"
+      uri = "file://" <> URI.encode(tmp_dir) <> "/my%20references.ex"
 
       link = %{
         "targetUri" => uri,

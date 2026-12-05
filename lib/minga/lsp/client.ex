@@ -60,6 +60,7 @@ defmodule Minga.LSP.Client do
   alias Minga.LSP.JsonRpc
   alias Minga.LSP.PositionEncoding
   alias Minga.LSP.SemanticTokens
+  alias Minga.LSP.SyncServer
   alias Minga.Log
 
   @request_timeout 30_000
@@ -815,7 +816,7 @@ defmodule Minga.LSP.Client do
   @spec handle_info(term(), State.t()) ::
           {:noreply, State.t()} | {:stop, term(), State.t()}
   def handle_info(:send_initialize, state) do
-    root_uri = "file://#{state.root_path}"
+    root_uri = SyncServer.path_to_uri(state.root_path)
 
     params = %{
       "processId" => System.pid() |> String.to_integer(),
@@ -1324,7 +1325,7 @@ defmodule Minga.LSP.Client do
         end)
 
       if matched do
-        [%{"uri" => "file://" <> path, "type" => change_type_to_lsp(change_type)}]
+        [%{"uri" => SyncServer.path_to_uri(path), "type" => change_type_to_lsp(change_type)}]
       else
         []
       end

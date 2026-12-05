@@ -60,6 +60,27 @@ defmodule MingaEditor.LspActions.RenameTest do
   end
 
   describe "handle_rename_response/3" do
+    @tag :tmp_dir
+    test "a rename for a spaced filename does not edit the literal percent-spelled sibling", %{
+      tmp_dir: dir
+    } do
+      dir = Path.expand(dir)
+      path = Path.join(dir, "my notes.ex")
+      sibling = Path.join(dir, "my%20notes.ex")
+      File.write!(path, "old name")
+      File.write!(sibling, "old sibling")
+      state = file_state(path)
+      other = file_state(sibling).workspace.buffers.active
+      uri = "file://" <> URI.encode(dir) <> "/my%20notes.ex"
+      edit = %{"changes" => %{uri => [text_edit(0, 0, 0, 3, "new")]}}
+
+      assert {:ok, result, _} = LspActions.apply_workspace_edit_result(state, edit, "Rename")
+      assert BufferProcess.content(result.workspace.buffers.active) == "new name"
+      assert BufferProcess.content(other) == "old sibling"
+      assert SyncServer.path_to_uri(path) == uri
+      assert SyncServer.path_to_uri(sibling) == "file://" <> URI.encode(dir) <> "/my%2520notes.ex"
+    end
+
     test "applies exclusive LSP ranges without consuming adjacent text" do
       cases = [
         {"abc!", text_edit(0, 1, 0, 2, "Z"), "aZc!"},
