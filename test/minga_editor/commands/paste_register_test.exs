@@ -31,6 +31,38 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     assert buffer_content(before_ctx) == "X\nXXabc\n"
   end
 
+  test "a leading line terminator selects the last character before the inserted break" do
+    for terminator <- ["\n", "\r\n"], keys <- [~S["ap], ~S[l"aP]] do
+      ctx = start_editor("界bcd")
+      payload = terminator <> "β"
+
+      :sys.replace_state(ctx.editor, fn state ->
+        MingaEditor.Commands.Helpers.put_in_register(state, "a", payload, :charwise)
+      end)
+
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == "界" <> payload <> "bcd"
+      assert buffer_cursor(ctx) == {0, 0}
+    end
+  end
+
+  test "characterwise puts stay on the same row across CRLF terminators" do
+    for {content, keys, expected, cursor} <- [
+          {"X\r\n\r\nabc", "xjp", "\r\nX\r\nabc", {1, 0}},
+          {"X\r\n\r\nabc", "xjP", "\r\nX\r\nabc", {1, 0}},
+          {"X\r\n", "xjp", "\r\nX", {1, 0}},
+          {"X\r\n", "xjP", "\r\nX", {1, 0}},
+          {"X\r\nab界\r\nnext", "xj$p", "\r\nab界X\r\nnext", {1, 5}}
+        ] do
+      ctx = start_editor(content)
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == expected
+      assert buffer_cursor(ctx) == cursor
+    end
+  end
+
   test "counted puts preserve repeated blank line payloads" do
     cases = [
       {~S[gg"ayyj"a2p], "\nTARGET\n\n\nTAIL\n"},
