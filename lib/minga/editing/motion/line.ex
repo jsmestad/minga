@@ -35,12 +35,36 @@ defmodule Minga.Editing.Motion.Line do
   """
   @spec line_end(Readable.t(), position()) :: position()
   def line_end(buf, {line, _col}) do
+    last_content_character(buf, line) || {line, 0}
+  end
+
+  @doc """
+  Returns the inclusive position of a line's final content grapheme, or `nil`
+  if the line has none. Unlike the cursor motion, an empty line has no
+  selectable content. A CR immediately before LF belongs to the terminator.
+  """
+  @spec last_content_character(Readable.t(), non_neg_integer()) :: position() | nil
+  def last_content_character(buf, line) do
     case Readable.line_at(buf, line) do
-      nil -> {line, 0}
-      "" -> {line, 0}
-      text -> {line, Unicode.last_grapheme_byte_offset(text)}
+      nil ->
+        nil
+
+      text ->
+        text = content_text(text, line + 1 < Readable.line_count(buf))
+
+        if text == "", do: nil, else: {line, Unicode.last_grapheme_byte_offset(text)}
     end
   end
+
+  # Readable lines exclude LF, but can retain the CR of a CRLF terminator.
+  @spec content_text(String.t(), boolean()) :: String.t()
+  defp content_text(text, true) when byte_size(text) > 0 do
+    if :binary.last(text) == ?\r,
+      do: binary_part(text, 0, byte_size(text) - 1),
+      else: text
+  end
+
+  defp content_text(text, _terminated?), do: text
 
   @doc """
   Move to the first non-blank character on the current line (Vim's `^`).
