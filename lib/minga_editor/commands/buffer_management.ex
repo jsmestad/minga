@@ -29,7 +29,9 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Frontend.Capabilities, as: FrontendCapabilities
   alias MingaEditor.Frontend.Protocol
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.KeyDispatch
   alias MingaEditor.MessageLog
+  alias MingaEditor.ModeTransitions
   alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.HighlightSync
   alias MingaEditor.PickerUI
@@ -3374,34 +3376,50 @@ defmodule MingaEditor.Commands.BufferManagement do
   end
 
   @spec feed_keys_to_fsm(state(), [Mode.key()]) :: state()
-  defp feed_keys_to_fsm(%{workspace: %{editing: vim}} = state, key_tuples) do
-    vim = VimState.normalize(vim)
-
-    {final_vim, final_state} =
-      Enum.reduce(key_tuples, {vim, state}, fn key_tuple, {vim_state, acc_state} ->
-        {new_mode, commands, new_mode_state} =
-          Minga.Mode.process(vim_state.mode, key_tuple, vim_state.mode_state)
-
-        updated_vim =
-          if new_mode == vim_state.mode do
-            VimState.set_mode_state(vim_state, new_mode_state)
-          else
-            VimState.transition(vim_state, new_mode, new_mode_state)
-          end
-
-        updated_state =
-          Enum.reduce(List.wrap(commands), acc_state, fn cmd, s ->
-            Commands.execute(s, cmd)
-          end)
-
-        {updated_vim, updated_state}
-      end)
-
-    %{
-      final_state
-      | workspace: MingaEditor.Session.State.set_editing(final_state.workspace, final_vim)
-    }
+  defp feed_keys_to_fsm(state, key_tuples) do
+    key_tuples
+    |> Enum.reduce(install_normal_input(state), &feed_normal_key(&2, &1))
+    |> finish_normal_input()
   end
+
+  # On entry from the command line the current mode is Normal, but the submitting
+  # command can still see the old CommandState. Each addressed row starts in Normal.
+  @spec install_normal_input(state()) :: state()
+  defp install_normal_input(state) do
+    %{state | workspace: MingaEditor.Session.State.transition_mode(state.workspace, :normal)}
+  end
+
+  @spec feed_normal_key(state(), Mode.key()) :: state()
+  defp feed_normal_key(%{workspace: %{editing: vim}} = state, key) do
+    {mode, commands, ms} = Mode.process(vim.mode, key, vim.mode_state)
+    ms = ModeTransitions.adjust(ms, vim.mode, mode, state)
+    workspace = MingaEditor.Session.State.transition_mode(state.workspace, mode, ms)
+
+    next =
+      Enum.reduce(
+        commands,
+        %{state | workspace: workspace},
+        &KeyDispatch.dispatch_command(&2, &1)
+      )
+
+    editing = VimState.normalize(next.workspace.editing)
+    %{next | workspace: MingaEditor.Session.State.set_editing(next.workspace, editing)}
+  end
+
+  @spec finish_normal_input(state()) :: state()
+  defp finish_normal_input(%{workspace: %{editing: %{mode: mode}}} = state)
+       when mode in [:normal, :visual] do
+    state
+    |> MingaEditor.Editing.update_mode_state(&Mode.clear_pending/1)
+    |> MingaEditor.Editing.reset_active_register()
+  end
+
+  defp finish_normal_input(%{workspace: %{editing: %{mode: mode}}} = state)
+       when mode in [:insert, :replace, :operator_pending, :search, :command] do
+    state |> feed_normal_key({27, 0}) |> MingaEditor.Editing.reset_active_register()
+  end
+
+  defp finish_normal_input(state), do: state
 
   @spec string_to_key_tuple(String.t()) :: Minga.Mode.key()
   defp string_to_key_tuple(key_str) do

@@ -129,7 +129,7 @@ defmodule Minga.Mode do
   @doc """
   Drops everything a Normal mode state has pending: a count, a leader sequence, a multi-key prefix, a single-key operation waiting for its target (`r`, `f`, `m`) and a describe-key walk. The next key then starts fresh, as if nothing had been typed.
 
-  Other mode states only lose a pending leader sequence.
+  A Visual selection keeps its anchor and type, but loses pending movement and text-object prefixes. Other modes only lose a pending leader sequence.
   """
   @spec clear_pending(state()) :: state()
   def clear_pending(%Minga.Mode.State{} = state) do
@@ -141,6 +141,10 @@ defmodule Minga.Mode do
         pending: nil,
         describe_key: nil
     }
+  end
+
+  def clear_pending(%Minga.Mode.VisualState{} = state) do
+    %{cancel_leader(state) | count: nil, pending_g: false, text_object_modifier: nil}
   end
 
   def clear_pending(state), do: cancel_leader(state)
