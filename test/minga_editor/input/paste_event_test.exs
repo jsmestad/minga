@@ -349,6 +349,50 @@ defmodule MingaEditor.Input.PasteEventTest do
   end
 
   describe "focused input ownership" do
+    test "pasted answers neither edit the file nor advance the substitute confirmation" do
+      ctx = start_editor("one foo foo")
+      send_keys_sync(ctx, ":%s/foo/bar/gc<CR>")
+      assert editor_mode(ctx) == :substitute_confirm
+      cursor = Buffer.cursor(ctx.buffer)
+
+      paste(ctx, "a")
+
+      assert editor_mode(ctx) == :substitute_confirm
+      assert buffer_content(ctx) == "one foo foo"
+      assert Buffer.cursor(ctx.buffer) == cursor
+      refute Buffer.dirty?(ctx.buffer)
+
+      send_keys_sync(ctx, "ny")
+      assert editor_mode(ctx) == :normal
+      assert buffer_content(ctx) == "one foo bar"
+    end
+
+    test "tool, extension and file deletion questions reject pasted answers" do
+      alias Minga.Mode.{DeleteConfirmState, ExtensionConfirmState, ToolConfirmState}
+      alias MingaEditor.Input.Paste
+      alias MingaEditor.Session.State, as: SessionState
+
+      ctx = start_editor("unchanged")
+      state = editor_state(ctx)
+      deletion = DeleteConfirmState.new("/notes", "notes", false, {1, 0, 42, :regular})
+
+      for {mode, question} <- [
+            {:tool_confirm, %ToolConfirmState{pending: [:pyright]}},
+            {:extension_confirm, %ExtensionConfirmState{updates: []}},
+            {:delete_confirm, deletion},
+            {:delete_confirm, DeleteConfirmState.to_permanent(deletion)}
+          ] do
+        asking = %{
+          state
+          | workspace: SessionState.transition_mode(state.workspace, mode, question)
+        }
+
+        assert Paste.handle(asking, "y") == asking
+        assert buffer_content(ctx) == "unchanged"
+        refute Buffer.dirty?(ctx.buffer)
+      end
+    end
+
     test "command and search minibuffers receive paste without mutating the document" do
       command = start_editor("abc")
       send_key_sync(command, ?:)
