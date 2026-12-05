@@ -153,8 +153,8 @@ defmodule Minga.Mode.NormalMovementDispatchTest do
     end
 
     test "repeat find keys return repeat command tuples" do
-      assert_commands(?;, [:repeat_find_char])
-      assert_commands(?,, [:repeat_find_char_reverse])
+      assert_commands(?;, [{:repeat_find_char, 1}])
+      assert_commands(?,, [{:repeat_find_char_reverse, 1}])
     end
   end
 
@@ -174,6 +174,6 @@ defmodule Minga.Mode.NormalMovementDispatchTest do
     {:normal, [], state} = Mode.process(:normal, {prefix, 0}, Mode.initial_state())
 
     assert Mode.process(:normal, {?a, 0}, state) ==
-             {:normal, [{:find_char, direction, "a"}], Mode.initial_state()}
+             {:normal, [{:find_char, direction, "a", 1}], Mode.initial_state()}
   end
 end

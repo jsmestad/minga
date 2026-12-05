@@ -627,7 +627,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer("banana split")
       state = build_state(buf)
 
-      state = Movement.execute(state, {:find_char, :f, "a"})
+      state = Movement.execute(state, {:find_char, :f, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 1}
 
       state = Movement.execute(state, :repeat_find_char)
@@ -644,13 +644,16 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer("x_abc_abc_end")
       state = build_state(buf)
 
-      state = Movement.execute(state, {:find_char, :t, "a"})
+      state = Movement.execute(state, {:find_char, :t, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 1}
 
-      state = Movement.execute(state, {:find_char, :f, "a"})
-      assert BufferProcess.cursor(buf) == {0, 2}
+      state = Movement.execute(state, :repeat_find_char)
+      assert BufferProcess.cursor(buf) == {0, 5}
 
-      Movement.execute(state, {:find_char, :t, "a"})
+      state = Movement.execute(state, :repeat_find_char_reverse)
+      assert BufferProcess.cursor(buf) == {0, 3}
+
+      Movement.execute(state, :repeat_find_char)
       assert BufferProcess.cursor(buf) == {0, 5}
     end
 
@@ -661,7 +664,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       execute_all(state, [:move_to_line_end])
       assert elem(BufferProcess.cursor(buf), 1) > 0
 
-      state = Movement.execute(state, {:find_char, :F, "a"})
+      state = Movement.execute(state, {:find_char, :F, "a", 1})
       assert BufferProcess.cursor(buf) == {0, 5}
 
       Movement.execute(state, :repeat_find_char)
