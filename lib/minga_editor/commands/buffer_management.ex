@@ -3281,8 +3281,9 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   @spec execute_global(state(), pid(), String.t(), String.t()) :: state()
   defp execute_global(state, buf, pattern, command) do
-    content = Buffer.content(buf)
-    lines = String.split(content, "\n")
+    %{content: content, sequence: sequence} = Buffer.text_snapshot(buf)
+    lines = String.splitter(content, ["\r\n", "\n"])
+    lines = if String.ends_with?(content, "\n"), do: Stream.drop(lines, -1), else: lines
 
     matches? =
       case Regex.compile(pattern) do
@@ -3300,14 +3301,36 @@ defmodule MingaEditor.Commands.BufferManagement do
         )
 
       indexes ->
-        nested_command = {:execute_ex_command, Minga.Command.Parser.parse(command)}
+        case Buffer.start_line_traversal(buf, sequence, indexes) do
+          {:ok, traversal} ->
+            nested_command = {:execute_ex_command, Minga.Command.Parser.parse(command)}
 
-        Enum.reduce(indexes, state, fn index, acc_state ->
-          Buffer.move_to(buf, {index, 0})
-          execute(acc_state, nested_command)
-        end)
+            try do
+              visit_global_lines(state, buf, traversal, nested_command)
+            after
+              Buffer.end_line_traversal(buf, traversal)
+            end
+
+          :stale ->
+            NoticeWorkflow.publish(state, "Buffer changed during global command")
+        end
     end
   end
+
+  @spec visit_global_lines(state(), pid(), reference(), {:execute_ex_command, term()}) :: state()
+  defp visit_global_lines(
+         %{workspace: %{buffers: %{active: buf}}} = state,
+         buf,
+         traversal,
+         command
+       ) do
+    case Buffer.visit_next_line(buf, traversal) do
+      :done -> state
+      :ok -> state |> execute(command) |> visit_global_lines(buf, traversal, command)
+    end
+  end
+
+  defp visit_global_lines(state, _buf, _traversal, _command), do: state
 
   # ── :normal command ────────────────────────────────────────────────────────
 

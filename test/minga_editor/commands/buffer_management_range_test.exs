@@ -104,12 +104,12 @@ defmodule MingaEditor.Commands.BufferManagementRangeTest do
     assert NoticeWorkflow.message(state) == "Pattern not found: ^match$"
   end
 
-  test "global visits original matching indexes in order even when nested edits shift lines" do
+  test "global deletes original matching lines and keeps their nonmatching neighbors" do
     buffer = start_buffer("head\nhit one\nfirst neighbor\nhit two\nsecond neighbor\nfoot")
 
     execute_ex(buffer, "g/^hit/.normal dd")
 
-    assert Buffer.content(buffer) == "head\nfirst neighbor\nhit two\nfoot"
+    assert Buffer.content(buffer) == "head\nfirst neighbor\nsecond neighbor\nfoot"
   end
 
   test "normal runs a key sequence on the selected lines and carries mode state between them" do

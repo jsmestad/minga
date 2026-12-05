@@ -60,6 +60,7 @@ defmodule Minga.Credo.DependencyDirectionCheck do
     "Minga.Buffer.KeptReview.Proof",
     "Minga.Buffer.KeptReview.Source",
     "Minga.Buffer.Lines",
+    "Minga.Buffer.LineTraversal",
     "Minga.Buffer.LocalMarks",
     "Minga.Buffer.Position",
     "Minga.Buffer.Provenance",

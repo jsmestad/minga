@@ -1299,13 +1299,21 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     refreshed =
       wait_until(ctx, fn state ->
-        match?({%TaskReview{}, {^review, ^id, ^source}}, TaskReviewWorkflow.focused(state)) and
-          Buffer.content(review) =~ "L4:1 replaced"
+        # The generated buffer may already contain the refreshed text while
+        # this editor state still describes the previous offer.
+        case TaskReviewWorkflow.focused(state) do
+          {model, {^review, ^id, ^source}} ->
+            match?({_, _, _, offer, _} when offer != old_offer, TaskReview.selected(model))
+
+          _ ->
+            false
+        end
       end)
 
     {after_edit, _} = TaskReviewWorkflow.focused(refreshed)
     assert {{^buffer, ^unit}, ^path, {3, 0}, new_offer, _} = TaskReview.selected(after_edit)
     refute old_offer == new_offer
+    assert Buffer.content(review) =~ "L4:1 replaced"
 
     assert %{^source => %{path: ^path, ordinal: 1, total: 1}} =
              review_headers(refreshed, [source])

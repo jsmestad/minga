@@ -31,6 +31,7 @@ defmodule Minga.Buffer.Process do
     GitAuthorship,
     InspectionSnapshot,
     Lines,
+    LineTraversal,
     LocalMarks,
     Operation,
     Persistence,
@@ -1079,6 +1080,19 @@ defmodule Minga.Buffer.Process do
           {:ok, Document.position(), Document.position()} | :unset
   def jump_to_local_mark(server, name, kind),
     do: GenServer.call(server, {:jump_to_local_mark, name, kind})
+
+  @spec start_line_traversal(GenServer.server(), ChangeLog.sequence(), [non_neg_integer()]) ::
+          {:ok, reference()} | :stale
+  def start_line_traversal(server, sequence, lines),
+    do: GenServer.call(server, {:start_line_traversal, sequence, lines})
+
+  @spec visit_next_line(GenServer.server(), reference()) :: :ok | :done
+  def visit_next_line(server, traversal),
+    do: GenServer.call(server, {:visit_next_line, traversal})
+
+  @spec end_line_traversal(GenServer.server(), reference()) :: :ok
+  def end_line_traversal(server, traversal),
+    do: GenServer.cast(server, {:end_line_traversal, traversal})
 
   @doc "Returns the cursor and the change sequence it belongs to in one observation."
   @spec cursor_checkpoint(GenServer.server()) :: Cursor.checkpoint()
@@ -3271,6 +3285,28 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call({:start_line_traversal, sequence, lines}, {owner, _}, state) do
+    if ChangeLog.sequence(state.change_log) == sequence do
+      traversal = Process.monitor(owner)
+      traversals = Map.put(state.line_traversals, traversal, LineTraversal.new(lines))
+      {:reply, {:ok, traversal}, %{state | line_traversals: traversals}}
+    else
+      {:reply, :stale, state}
+    end
+  end
+
+  def handle_call({:visit_next_line, traversal}, _from, state) do
+    case LineTraversal.take(Map.get(state.line_traversals, traversal)) do
+      :done ->
+        {:reply, :done, state}
+
+      {line, remaining} ->
+        document = Cursor.place(state.document, {line, 0})
+        traversals = Map.put(state.line_traversals, traversal, remaining)
+        {:reply, :ok, %{state | document: document, line_traversals: traversals}}
+    end
+  end
+
   def handle_call(:cursor_checkpoint, _from, state) do
     {:reply, {Document.cursor(state.document), ChangeLog.sequence(state.change_log)}, state}
   end
@@ -4203,6 +4239,7 @@ defmodule Minga.Buffer.Process do
                 options: reseed_options(state, filetype),
                 decorations: Decorations.new(),
                 local_marks: %{},
+                line_traversals: Map.new(state.line_traversals, fn {ref, _} -> {ref, nil} end),
                 undo_history: UndoHistory.reset(state.undo_history, document)
             }
             |> publish_change_log(ChangeLog.clear(state.change_log))
@@ -5405,6 +5442,12 @@ defmodule Minga.Buffer.Process do
   # ── Deferred broadcasts (avoid deadlock in handle_call) ──
 
   @impl true
+  def handle_cast({:end_line_traversal, traversal}, state) do
+    Process.demonitor(traversal, [:flush])
+    {:noreply, %{state | line_traversals: Map.delete(state.line_traversals, traversal)}}
+  end
+
+  @impl true
   def handle_info(
         {:restore_local_file_navigation_cursor, path, cursor},
         %BufState{storage: :local, buffer_type: :file, file_path: path} = state
@@ -5554,6 +5597,11 @@ defmodule Minga.Buffer.Process do
 
     state = %{state | kept_proof: nil}
     {:noreply, if(queued?, do: reconcile_kept(state), else: state)}
+  end
+
+  def handle_info({:DOWN, monitor, :process, _worker, _reason}, state)
+      when is_map_key(state.line_traversals, monitor) do
+    {:noreply, %{state | line_traversals: Map.delete(state.line_traversals, monitor)}}
   end
 
   def handle_info({:DOWN, monitor, :process, worker, reason}, state)
@@ -7698,8 +7746,17 @@ defmodule Minga.Buffer.Process do
 
       {:ok, restore, undo_history} ->
         log_undo_source(operation, restore.source)
-        next = install_restore(%{state | local_marks: %{}}, restore, undo_history)
-        {:reply, :ok, %{next | local_marks: restore.local_marks}}
+        # History knows which rows were actually removed or restored. A text
+        # diff cannot distinguish identical rows and must not move these marks.
+        next =
+          install_restore(
+            %{state | local_marks: %{}, line_traversals: %{}},
+            restore,
+            undo_history
+          )
+
+        traversals = adjust_line_traversals(state.line_traversals, restore.mark_changes)
+        {:reply, :ok, %{next | local_marks: restore.local_marks, line_traversals: traversals}}
     end
   end
 
@@ -9215,8 +9272,17 @@ defmodule Minga.Buffer.Process do
     %{
       state
       | local_marks: LocalMarks.apply_changes(state.local_marks, changes),
+        line_traversals: adjust_line_traversals(state.line_traversals, changes),
         undo_history: UndoHistory.record_local_mark_changes(state.undo_history, changes)
     }
+  end
+
+  @spec adjust_line_traversals(%{reference() => LineTraversal.t()}, [LocalMarks.change()]) ::
+          %{reference() => LineTraversal.t()}
+  defp adjust_line_traversals(traversals, []), do: traversals
+
+  defp adjust_line_traversals(traversals, changes) do
+    Map.new(traversals, fn {ref, tree} -> {ref, LineTraversal.adjust(tree, changes)} end)
   end
 
   # Moves decoration anchors with one edit.
