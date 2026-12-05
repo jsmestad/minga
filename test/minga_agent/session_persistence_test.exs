@@ -1991,6 +1991,7 @@ defmodule MingaAgent.SessionPersistenceTest do
       %FileChange{
         identity: historical_key,
         path: historical_source.path,
+        source_verified?: true,
         before: :absent,
         after: :unavailable
       },

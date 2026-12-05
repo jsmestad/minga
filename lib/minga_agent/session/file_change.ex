@@ -11,10 +11,16 @@ defmodule MingaAgent.Session.FileChange do
 
   @type side :: :absent | :unavailable | Reference.t()
   @type identity :: {String.t(), String.t(), String.t()}
-  @type t :: %__MODULE__{identity: identity(), path: String.t(), before: side(), after: side()}
+  @type t :: %__MODULE__{
+          identity: identity(),
+          path: String.t(),
+          before: side(),
+          after: side(),
+          source_verified?: boolean()
+        }
 
   @enforce_keys [:identity, :path, :before, :after]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [source_verified?: false]
 
   @doc "Captures both committed sides under delivery keys distinct from the tool output."
   @spec capture(GenServer.server() | nil, identity(), FileMutationResult.t()) :: t() | nil
@@ -31,7 +37,8 @@ defmodule MingaAgent.Session.FileChange do
       identity: identity,
       path: path,
       before: capture_side(store, identity, "before", receipt.before),
-      after: capture_side(store, identity, "after", receipt.after)
+      after: capture_side(store, identity, "after", receipt.after),
+      source_verified?: receipt.path == path
     }
   end
 
@@ -103,18 +110,21 @@ defmodule MingaAgent.Session.FileChange do
       "identity" => [request, checkpoint, call],
       "path" => change.path,
       "before" => encode_side(change.before),
-      "after" => encode_side(change.after)
+      "after" => encode_side(change.after),
+      "source_verified" => change.source_verified?
     }
   end
 
   @doc "Restores a change without confusing an absent path with unavailable content."
   @spec decode(term()) :: {:ok, t()} | {:error, :invalid_file_change}
-  def decode(%{
-        "identity" => [request, checkpoint, call],
-        "path" => path,
-        "before" => before_side,
-        "after" => after_side
-      })
+  def decode(
+        %{
+          "identity" => [request, checkpoint, call],
+          "path" => path,
+          "before" => before_side,
+          "after" => after_side
+        } = encoded
+      )
       when is_binary(request) and is_binary(checkpoint) and is_binary(call) and
              is_binary(path) and byte_size(path) > 0 do
     with {:ok, before_side} <- decode_side(before_side),
@@ -124,7 +134,8 @@ defmodule MingaAgent.Session.FileChange do
          identity: {request, checkpoint, call},
          path: path,
          before: before_side,
-         after: after_side
+         after: after_side,
+         source_verified?: Map.get(encoded, "source_verified") == true
        }}
     end
   end

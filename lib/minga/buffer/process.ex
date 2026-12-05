@@ -4690,7 +4690,8 @@ defmodule Minga.Buffer.Process do
          target,
          {checked, admission}
        ) do
-    receipt = FileMutation.Receipt.committed(read, new)
+    path = committed_local_destination(state.storage, checked)
+    receipt = FileMutation.Receipt.committed(read, new, path)
 
     case disk_operation(read, new) do
       {content, :replace} when content == elem(read, 1) ->
@@ -4715,6 +4716,11 @@ defmodule Minga.Buffer.Process do
         end
     end
   end
+
+  @spec committed_local_destination(BufState.storage(), FileMutation.target() | nil) ::
+          String.t() | nil
+  defp committed_local_destination(:local, {{entry, _backing}, _resolve}), do: entry
+  defp committed_local_destination(_storage, _checked), do: nil
 
   @spec report_minga_write(
           {:ok, state()} | {:error, term(), state()},

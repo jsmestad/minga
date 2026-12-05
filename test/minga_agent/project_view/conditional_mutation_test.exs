@@ -18,7 +18,7 @@ defmodule MingaAgent.ProjectView.ConditionalMutationTest do
       {:ok, view} = create.(dir)
       token = revision(view, "file.txt", "original\n")
 
-      assert {:ok, %Minga.Buffer.FileMutation.Receipt{before: "original\n", after: "draft\n"}} =
+      assert {:ok, %FileMutation.Receipt{path: nil, before: "original\n", after: "draft\n"}} =
                ProjectView.conditional_mutate(
                  view,
                  "file.txt",

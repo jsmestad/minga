@@ -463,7 +463,7 @@ defmodule MingaAgent.Tools do
     root = Path.expand(context.project_root)
     {requested, canonical} = checked_tool_path!(root, args["path"], :both)
     shown = Path.relative_to(requested, root)
-    path = if operation == :delete, do: requested, else: canonical
+    fallback_path = if operation == :delete, do: requested, else: canonical
 
     expected =
       if args["expected_revision"] == "absent", do: :absent, else: args["expected_revision"]
@@ -476,6 +476,8 @@ defmodule MingaAgent.Tools do
            Context.file_mutation_options(context, shown)
          ) do
       {:ok, %Minga.Buffer.FileMutation.Receipt{} = receipt} ->
+        path = receipt.path || fallback_path
+
         text =
           maybe_append_diagnostics(
             path,
@@ -490,11 +492,11 @@ defmodule MingaAgent.Tools do
             {:ok, text}
 
           {_session, _invocation} ->
-            {:ok, MingaAgent.Tool.FileMutationResult.new(path, receipt, text)}
+            {:ok, MingaAgent.Tool.FileMutationResult.new(fallback_path, receipt, text)}
         end
 
       {:error, reason} ->
-        {:error, mutation_refusal(path, shown, operation, reason)}
+        {:error, mutation_refusal(fallback_path, shown, operation, reason)}
     end
   end
 

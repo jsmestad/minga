@@ -863,6 +863,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       session = start_session(context, [tool_calls: [read_other()]] ++ opts)
       assert :ok = Session.load_session(session, record)
       refute read_only_line?(session)
+      assert Session.source_project_root(session) == project
 
       assert :ok = Session.send_prompt(session, "read lib/other.ex")
       await_done(session, "read_file")
@@ -880,6 +881,7 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
       assert MingaAgent.Providers.Native.working_folder(provider) == {:project, context.project}
 
       assert :ok = Session.load_session(session, record)
+      assert is_nil(Session.source_project_root(session))
 
       line =
         "This conversation can only be read here. Start a new conversation, or restore it in " <>

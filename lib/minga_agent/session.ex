@@ -1003,6 +1003,10 @@ defmodule MingaAgent.Session do
     GenServer.call(session, :metadata)
   end
 
+  @doc "The local folder this conversation can currently work in; read-only restored history has none."
+  @spec source_project_root(GenServer.server()) :: String.t() | nil
+  def source_project_root(session), do: GenServer.call(session, :source_project_root)
+
   @doc "Subscribes the calling process to session events."
   @spec subscribe(GenServer.server()) :: :ok | {:error, :invalid_role}
   def subscribe(session) do
@@ -2604,6 +2608,11 @@ defmodule MingaAgent.Session do
     {:reply, meta, state}
   end
 
+  def handle_call(:source_project_root, _from, state) do
+    root = if state.working_folder, do: MingaAgent.WorkingFolder.root(state.working_folder)
+    {:reply, root, state}
+  end
+
   def handle_call({:respond_to_approval_as, client_pid, target, decision}, _from, state) do
     if driver_allowed?(state, client_pid) do
       handle_approval_response(target, decision, state)
@@ -3410,7 +3419,10 @@ defmodule MingaAgent.Session do
           ToolCall.source() | nil
   defp completed_effect_source(
          %Continuation{tool_checkpoint: %{calls: calls}},
-         [%FileChange{identity: identity, path: path, after: after_side} | _],
+         [
+           %FileChange{identity: identity, path: path, after: after_side, source_verified?: true}
+           | _
+         ],
          {_, _, tool_call_id} = identity,
          %ReqLLM.Message{metadata: %{tool_outcome: :complete, is_error: false}}
        )

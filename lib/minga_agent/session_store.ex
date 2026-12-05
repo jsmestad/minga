@@ -1663,7 +1663,7 @@ defmodule MingaAgent.SessionStore do
     non_empty_string?(message["id"]) and non_empty_string?(message["name"]) and
       is_map(message["args"]) and valid_tool_terminal?(message, version) and
       valid_recovery_text?(message) and
-      valid_tool_source?(message) and
+      valid_tool_invocation?(message, version) and
       (is_nil(message["result"]) or is_binary(message["result"])) and
       is_boolean(message["is_error"]) and is_boolean(message["collapsed"]) and
       valid_persisted_output?(message, version)
@@ -1699,27 +1699,20 @@ defmodule MingaAgent.SessionStore do
 
   defp valid_recovery_text?(message), do: is_nil(message["recovery_text"])
 
-  defp valid_tool_source?(message) do
+  defp valid_tool_invocation?(message, @version) do
     case message["invocation_key"] do
       nil ->
-        is_nil(message["source"])
+        true
 
-      [request, checkpoint, call] = key ->
-        non_empty_string?(request) and non_empty_string?(checkpoint) and
-          call == message["id"] and valid_source_reference?(message, key)
+      [request, checkpoint, call] ->
+        non_empty_string?(request) and non_empty_string?(checkpoint) and call == message["id"]
 
       _invalid ->
         false
     end
   end
 
-  defp valid_source_reference?(
-         %{"status" => "complete", "source" => %{"identity" => key, "path" => path}},
-         key
-       ),
-       do: non_empty_string?(path) and Path.type(path) == :absolute
-
-  defp valid_source_reference?(message, _key), do: is_nil(message["source"])
+  defp valid_tool_invocation?(_message, _legacy), do: true
 
   defp valid_tool_reason?("error", {:ok, "approval_timeout"}), do: true
   defp valid_tool_reason?("denied", {:ok, "no_working_folder"}), do: true
@@ -2280,9 +2273,11 @@ defmodule MingaAgent.SessionStore do
   @spec deserialize(map()) :: {:ok, session_data()} | {:error, term()}
   defp deserialize(data) do
     timestamp = string_or_default(data["timestamp"], "")
-    transcript = deserialize_transcript(data, timestamp)
 
-    with {:ok, continuation} <- ContinuationCodec.decode(data["continuation"]),
+    with {:ok, changes} <- decode_file_changes(data["file_changes"]),
+         source_paths = receipt_source_paths(data["version"], changes),
+         transcript = deserialize_transcript(data, timestamp, source_paths, &Transcript.restore/7),
+         {:ok, continuation} <- ContinuationCodec.decode(data["continuation"]),
          {:ok, continuation} <-
            Continuation.restore_tool_outcomes(continuation, data["version"], transcript),
          session =
@@ -2291,7 +2286,6 @@ defmodule MingaAgent.SessionStore do
            |> Map.put(:continuation, continuation),
          {:ok, session} <- restore_checklist(session, data),
          {:ok, session} <- restore_checklist_archive(session, data),
-         {:ok, changes} <- decode_file_changes(data["file_changes"]),
          {:ok, ledger} <- decode_jobs(data["jobs"]) do
       session
       |> Map.put(:file_changes, changes)
@@ -2325,6 +2319,25 @@ defmodule MingaAgent.SessionStore do
   end
 
   defp decode_file_changes(_invalid), do: {:error, :invalid_file_change}
+
+  # A duplicate identity is ambiguous even if both receipts name the same path.
+  # Compare the historical canonical path verbatim, without consulting today's filesystem.
+  @spec receipt_source_paths(pos_integer(), [FileChange.t()]) ::
+          %{FileChange.identity() => String.t() | nil} | nil
+  defp receipt_source_paths(@version, changes) do
+    Enum.reduce(changes, %{}, fn change, paths ->
+      Map.update(paths, change.identity, linkable_receipt_path(change), fn _previous -> nil end)
+    end)
+  end
+
+  defp receipt_source_paths(_legacy, _changes), do: nil
+
+  defp linkable_receipt_path(%FileChange{path: path, after: after_side, source_verified?: true})
+       when after_side != :absent do
+    if Path.type(path) == :absolute and Path.expand(path) == path, do: path
+  end
+
+  defp linkable_receipt_path(%FileChange{}), do: nil
 
   @spec restore_pending_inputs(session_data(), map()) :: {:ok, session_data()} | {:error, term()}
   defp restore_pending_inputs(session, %{"pending_inputs" => encoded}) do
@@ -2394,7 +2407,7 @@ defmodule MingaAgent.SessionStore do
   @spec deserialize_legacy(map(), String.t() | nil) :: deserialized_transcript_session()
   defp deserialize_legacy(data, notice \\ nil) do
     timestamp = string_or_default(data["timestamp"], "")
-    transcript = deserialize_transcript(data, timestamp, &Transcript.restore_legacy/7)
+    transcript = deserialize_transcript(data, timestamp, nil, &Transcript.restore_legacy/7)
 
     transcript =
       case notice do
@@ -2405,11 +2418,11 @@ defmodule MingaAgent.SessionStore do
     deserialize_session(data, timestamp, transcript)
   end
 
-  @spec deserialize_transcript(map(), String.t(), function()) :: Transcript.t()
-  defp deserialize_transcript(data, timestamp, restore \\ &Transcript.restore/7) do
-    messages = Enum.map(data["messages"] || [], &deserialize_message/1)
+  @spec deserialize_transcript(map(), String.t(), map() | nil, function()) :: Transcript.t()
+  defp deserialize_transcript(data, timestamp, source_paths, restore) do
+    messages = Enum.map(data["messages"] || [], &deserialize_message(&1, source_paths))
     message_ids = data["message_ids"]
-    branches = Enum.map(data["branches"] || [], &deserialize_branch/1)
+    branches = Enum.map(data["branches"] || [], &deserialize_branch(&1, source_paths))
 
     changed_at = parse_datetime(timestamp)
 
@@ -2460,27 +2473,35 @@ defmodule MingaAgent.SessionStore do
   defp deserialize_pinned_ids(ids) when is_list(ids), do: MapSet.new(ids)
   defp deserialize_pinned_ids(_), do: MapSet.new()
 
-  @spec deserialize_message(map()) :: MingaAgent.Message.t()
-  defp deserialize_message(%{"type" => "user", "text" => text, "attachments" => attachments})
+  @spec deserialize_message(map(), map() | nil) :: MingaAgent.Message.t()
+  defp deserialize_message(
+         %{"type" => "user", "text" => text, "attachments" => attachments},
+         _paths
+       )
        when is_list(attachments) do
     {:user, text, Enum.map(attachments, &deserialize_attachment/1)}
   end
 
-  defp deserialize_message(%{"type" => "user", "text" => text}), do: {:user, text}
-  defp deserialize_message(%{"type" => "assistant", "text" => text}), do: {:assistant, text}
+  defp deserialize_message(%{"type" => "user", "text" => text}, _paths), do: {:user, text}
 
-  defp deserialize_message(%{"type" => "thinking", "text" => text, "collapsed" => collapsed}) do
+  defp deserialize_message(%{"type" => "assistant", "text" => text}, _paths),
+    do: {:assistant, text}
+
+  defp deserialize_message(
+         %{"type" => "thinking", "text" => text, "collapsed" => collapsed},
+         _paths
+       ) do
     {:thinking, text, collapsed}
   end
 
-  defp deserialize_message(%{"type" => "tool_call"} = raw) do
+  defp deserialize_message(%{"type" => "tool_call"} = raw, source_paths) do
     tool_call =
       MingaAgent.ToolCall.restore(
         id: raw["id"],
         name: raw["name"],
         args: raw["args"] || %{},
-        invocation_key: deserialize_invocation_key(raw["invocation_key"]),
-        source: deserialize_tool_source(raw["source"]),
+        invocation_key: deserialize_invocation_key(raw["invocation_key"], source_paths),
+        source: deserialize_tool_source(raw, source_paths),
         status: deserialize_tool_status(raw["status"]),
         terminal_reason: deserialize_terminal_reason(raw["terminal_reason"]),
         recovery_text: raw["recovery_text"],
@@ -2497,25 +2518,39 @@ defmodule MingaAgent.SessionStore do
     {:tool_call, tool_call}
   end
 
-  defp deserialize_message(%{"type" => "system", "text" => text, "level" => level}) do
+  defp deserialize_message(%{"type" => "system", "text" => text, "level" => level}, _paths) do
     {:system, text, deserialize_system_level(level)}
   end
 
-  defp deserialize_message(%{"type" => "usage", "data" => data}) do
+  defp deserialize_message(%{"type" => "usage", "data" => data}, _paths) do
     {:usage, deserialize_turn_usage(data)}
   end
 
-  defp deserialize_message(%{"type" => type}) do
+  defp deserialize_message(%{"type" => type}, _paths) do
     raise ArgumentError, "unsupported persisted message type: #{inspect(type)}"
   end
 
-  defp deserialize_invocation_key(nil), do: nil
-  defp deserialize_invocation_key([request, checkpoint, call]), do: {request, checkpoint, call}
+  defp deserialize_invocation_key([request, checkpoint, call], paths) when is_map(paths),
+    do: {request, checkpoint, call}
 
-  defp deserialize_tool_source(nil), do: nil
+  defp deserialize_invocation_key(_raw, _paths), do: nil
 
-  defp deserialize_tool_source(%{"identity" => identity, "path" => path}),
-    do: %{identity: deserialize_invocation_key(identity), path: path}
+  defp deserialize_tool_source(
+         %{
+           "status" => "complete",
+           "is_error" => false,
+           "invocation_key" => [request, checkpoint, call] = identity,
+           "source" => %{"identity" => identity, "path" => path}
+         },
+         paths
+       )
+       when is_map(paths) and is_binary(path) do
+    key = {request, checkpoint, call}
+
+    if Map.get(paths, key) == path, do: %{identity: key, path: path}
+  end
+
+  defp deserialize_tool_source(_raw, _paths), do: nil
 
   @spec deserialize_output(map() | nil) :: Output.t() | nil
   defp deserialize_output(nil), do: nil
@@ -2612,9 +2647,9 @@ defmodule MingaAgent.SessionStore do
     }
   end
 
-  @spec deserialize_branch(map()) :: Transcript.restore_branch()
-  defp deserialize_branch(data) do
-    messages = Enum.map(data["messages"] || [], &deserialize_message/1)
+  @spec deserialize_branch(map(), map() | nil) :: Transcript.restore_branch()
+  defp deserialize_branch(data, source_paths) do
+    messages = Enum.map(data["messages"] || [], &deserialize_message(&1, source_paths))
     ids = if is_list(data["message_ids"]), do: data["message_ids"], else: []
 
     {data["name"] || "branch", messages, ids, parse_datetime(data["created_at"])}
