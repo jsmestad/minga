@@ -210,8 +210,12 @@ defmodule MingaEditor.WindowTree do
   @doc """
   Finds the neighbor window id when moving from `from_id` in the given direction.
 
-  Uses the layout to determine spatial adjacency. Returns `{:ok, neighbor_id}`
-  or `:error` if there is no neighbor in that direction.
+  Only windows sharing the requested edge (across the separator for left/right)
+  are eligible. If several share it, prefer the pane nearest the midpoint of
+  that edge, breaking ties in layout order. This is a geometric policy, not
+  Vim's cursor-position tie break.
+
+  Returns `{:ok, neighbor_id}` or `:error` if there is no neighbor.
   """
   @spec focus_neighbor(t(), Window.id(), nav_direction(), rect()) :: {:ok, Window.id()} | :error
   def focus_neighbor(tree, from_id, direction, screen_rect) do
@@ -222,48 +226,56 @@ defmodule MingaEditor.WindowTree do
         :error
 
       {_id, from_rect} ->
-        candidates = neighbor_candidates(layouts, from_id, from_rect, direction)
-
-        case candidates do
-          [] -> :error
-          _ -> {:ok, best_candidate(candidates, from_rect, direction)}
-        end
+        best_neighbor(layouts, from_rect, direction, :error)
     end
   end
 
-  defp find_layout(layouts, id) do
-    Enum.find(layouts, fn {wid, _rect} -> wid == id end)
-  end
+  defp find_layout([], _id), do: nil
+  defp find_layout([{id, _rect} = entry | _rest], id), do: entry
+  defp find_layout([_entry | rest], id), do: find_layout(rest, id)
 
-  defp neighbor_candidates(layouts, from_id, {fr, fc, fw, fh}, direction) do
-    from_center_row = fr + div(fh, 2)
-    from_center_col = fc + div(fw, 2)
+  defp best_neighbor([], _from_rect, _direction, :error), do: :error
+  defp best_neighbor([], _from_rect, _direction, {id, _score}), do: {:ok, id}
 
-    layouts
-    |> Enum.reject(fn {id, _} -> id == from_id end)
-    |> Enum.filter(fn {_id, {r, c, w, h}} ->
-      case direction do
-        :left -> c + w <= fc
-        :right -> c >= fc + fw
-        :up -> r + h <= fr
-        :down -> r >= fr + fh
+  defp best_neighbor([{id, rect} | rest], from_rect, direction, best) do
+    best =
+      case neighbor_distance(from_rect, rect, direction) do
+        nil -> best
+        distance -> prefer_neighbor(best, id, distance)
       end
-    end)
-    |> Enum.map(fn {id, {r, c, w, h} = rect} ->
-      center_row = r + div(h, 2)
-      center_col = c + div(w, 2)
 
-      distance =
-        abs(center_row - from_center_row) + abs(center_col - from_center_col)
-
-      {id, rect, distance}
-    end)
+    best_neighbor(rest, from_rect, direction, best)
   end
 
-  defp best_candidate(candidates, _from_rect, _direction) do
-    {id, _rect, _dist} = Enum.min_by(candidates, fn {_id, _rect, dist} -> dist end)
-    id
+  defp prefer_neighbor(:error, id, score), do: {id, score}
+  defp prefer_neighbor({_previous, score}, id, better) when better < score, do: {id, better}
+  defp prefer_neighbor(best, _id, _score), do: best
+
+  defp neighbor_distance({_fr, _fc, fw, fh}, {_r, _c, w, h}, _direction)
+       when fw <= 0 or fh <= 0 or w <= 0 or h <= 0,
+       do: nil
+
+  defp neighbor_distance({fr, fc, _fw, fh}, {r, c, w, h}, :left) when c + w + 1 == fc,
+    do: edge_distance(fr, fh, r, h)
+
+  defp neighbor_distance({fr, fc, fw, fh}, {r, c, _w, h}, :right) when fc + fw + 1 == c,
+    do: edge_distance(fr, fh, r, h)
+
+  defp neighbor_distance({fr, fc, fw, _fh}, {r, c, w, h}, :up) when r + h == fr,
+    do: edge_distance(fc, fw, c, w)
+
+  defp neighbor_distance({fr, fc, fw, fh}, {r, c, w, _h}, :down) when fr + fh == r,
+    do: edge_distance(fc, fw, c, w)
+
+  defp neighbor_distance(_from_rect, _rect, _direction), do: nil
+
+  defp edge_distance(from, from_size, start, size)
+       when from < start + size and start < from + from_size do
+    midpoint = from + div(from_size, 2)
+    max(max(start - midpoint, midpoint - (start + size - 1)), 0)
   end
+
+  defp edge_distance(_from, _from_size, _start, _size), do: nil
 
   # ── Hit testing ────────────────────────────────────────────────────────────
 
