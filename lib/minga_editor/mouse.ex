@@ -570,26 +570,7 @@ defmodule MingaEditor.Mouse do
 
           origin_window == target.window_id and buffer == target.buffer and
               source_version == target.source_version ->
-            case validate_target(target) do
-              {:ok, position} ->
-                # Record edge scrolling against the resulting selection cursor, after follow.
-                state
-                |> update_drag_selection(
-                  target.buffer,
-                  anchor,
-                  click_count,
-                  position,
-                  &move_target(target, &1)
-                )
-                |> follow_target_cursor(target)
-                |> text_drag_auto_scroll(origin_window, event.scroll_x, event.scroll_y)
-
-              {:error, :stale} ->
-                update_mouse(state, &MouseState.retire_drag/1)
-
-              {:error, _reason} ->
-                state
-            end
+            apply_captured_text_drag(state, event, target, anchor, click_count)
 
           origin_window != 65_534 and Buffer.version(buffer) != source_version ->
             update_mouse(state, &MouseState.retire_drag/1)
@@ -603,6 +584,37 @@ defmodule MingaEditor.Mouse do
     end
   catch
     :exit, _reason -> update_mouse(state, &MouseState.retire_drag/1)
+  end
+
+  @spec apply_captured_text_drag(
+          state(),
+          TextEvent.t(),
+          TextTarget.t(),
+          text_position(),
+          pos_integer()
+        ) ::
+          state()
+  defp apply_captured_text_drag(state, event, target, anchor, click_count) do
+    case validate_target(target) do
+      {:ok, position} ->
+        # Record edge scrolling against the resulting selection cursor, after follow.
+        state
+        |> update_drag_selection(
+          target.buffer,
+          anchor,
+          click_count,
+          position,
+          &move_target(target, &1)
+        )
+        |> follow_target_cursor(target)
+        |> text_drag_auto_scroll(target.window_id, event.scroll_x, event.scroll_y)
+
+      {:error, :stale} ->
+        update_mouse(state, &MouseState.retire_drag/1)
+
+      {:error, _reason} ->
+        state
+    end
   end
 
   @spec text_drag_auto_scroll(state(), Window.id(), -1 | 0 | 1, -1 | 0 | 1) :: state()

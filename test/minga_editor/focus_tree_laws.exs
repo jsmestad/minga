@@ -82,7 +82,7 @@ defmodule MingaEditor.FocusTreeLaws do
   # Concrete 80x24 geometry of a two-pane layout, with a one-cell divider. IDs
   # and scrollability match the production focus-tree builders. This isolates
   # traversal; the layout builder and frame cache are not part of these laws.
-  defp split_tree do
+  defp split_tree(overlays \\ []) do
     %TreeNode{
       id: :viewport,
       content_type: :viewport,
@@ -96,7 +96,7 @@ defmodule MingaEditor.FocusTreeLaws do
           children: [window(1, {1, 0, 40, 21}), window(2, {1, 41, 39, 21})]
         },
         %TreeNode{id: :status_bar, content_type: :status_bar, rect: {22, 0, 80, 1}},
-        %TreeNode{id: :minibuffer, content_type: :minibuffer, rect: {23, 0, 80, 1}}
+        %TreeNode{id: :minibuffer, content_type: :minibuffer, rect: {23, 0, 80, 1}} | overlays
       ]
     }
   end
@@ -120,48 +120,34 @@ defmodule MingaEditor.FocusTreeLaws do
   end
 
   defp overlaid_tree do
-    tree = split_tree()
-
-    %{
-      tree
-      | children:
-          tree.children ++
-            [
-              %TreeNode{
-                id: :hover_popup,
-                content_type: :hover_popup,
-                rect: {6, 30, 30, 8},
-                scrollable?: true
-              },
-              %TreeNode{id: :signature_help, content_type: :signature_help, rect: {8, 40, 25, 2}}
-            ]
-    }
+    split_tree([
+      %TreeNode{
+        id: :hover_popup,
+        content_type: :hover_popup,
+        rect: {6, 30, 30, 8},
+        scrollable?: true
+      },
+      %TreeNode{id: :signature_help, content_type: :signature_help, rect: {8, 40, 25, 2}}
+    ])
   end
 
   defp modal_tree do
-    tree = split_tree()
-
-    %{
-      tree
-      | children:
-          tree.children ++
-            [
-              %TreeNode{
-                id: :picker_backdrop,
-                content_type: :picker_backdrop,
-                rect: tree.rect,
-                scrollable?: true,
-                children: [
-                  %TreeNode{
-                    id: :picker,
-                    content_type: :picker,
-                    rect: {8, 20, 40, 8},
-                    scrollable?: true
-                  }
-                ]
-              }
-            ]
-    }
+    split_tree([
+      %TreeNode{
+        id: :picker_backdrop,
+        content_type: :picker_backdrop,
+        rect: {0, 0, 80, 24},
+        scrollable?: true,
+        children: [
+          %TreeNode{
+            id: :picker,
+            content_type: :picker,
+            rect: {8, 20, 40, 8},
+            scrollable?: true
+          }
+        ]
+      }
+    ])
   end
 
   defp paths(tree, row, col) do
