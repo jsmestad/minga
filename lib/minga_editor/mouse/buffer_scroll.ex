@@ -329,7 +329,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
           Reader.windowed_wrap_counts(reader, window.id, buffer, snapshot.version, basis)
 
         {lines, _matches} =
-          SearchHighlight.maybe_substitute_preview(preview, snapshot.lines, first)
+          SearchHighlight.maybe_substitute_preview(preview, snapshot.lines, first, snapshot)
 
         counts =
           snapshot

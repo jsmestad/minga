@@ -1218,6 +1218,38 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {reused, _state} = build_frame(state)
       assert reused.row_delta.splices == []
     end
+
+    for address <- [:numeric, :visual] do
+      test "#{address} substitute preview does not survive an edit outside its addressed lines" do
+        state = warm(resident_state(300))
+        buffer = state.editor.workspace.buffers.active
+
+        command =
+          case unquote(address) do
+            :numeric ->
+              CommandState.new("221s/line 221:/replacement/g")
+
+            :visual ->
+              CommandState.for_visual(buffer, BufferProcess.version(buffer), 220, 220)
+              |> CommandState.replace_input("'<,'>s/line 221:/replacement/g")
+          end
+
+        workspace = SessionState.transition_mode(state.editor.workspace, :command, command)
+        {preview, state} = build_frame(%{state | editor: %{state.editor | workspace: workspace}})
+        assert Enum.at(preview.rows, 220).text =~ "replacement"
+
+        state = perform_presentation_operation(state, :insert)
+        {incremental, state} = build_frame(state)
+        rows = apply_row_update(preview.rows, incremental)
+        fresh = fresh_resident_frame(state.editor)
+
+        assert Enum.at(rows, 221).text =~ "line 221:"
+        refute Enum.any?(rows, &String.contains?(&1.text, "replacement"))
+
+        assert Enum.map(rows, &{&1.text, &1.spans}) ==
+                 Enum.map(fresh.rows, &{&1.text, &1.spans})
+      end
+    end
   end
 
   describe "closed folds (#4388)" do

@@ -232,8 +232,8 @@ defmodule Minga.Mode.CommandTest do
       assert state.cursor == 10
 
       assert {:execute_then_transition,
-              [{:execute_ex_command, {:substitute, "foo", "bar", [:global]}}], :normal,
-              %{input: "", cursor: 0}} = Command.handle_key({@enter, 0}, state)
+              [{:execute_ex_command, {:substitute, :whole_buffer, "foo", "bar", [:global]}}],
+              :normal, %{input: "", cursor: 0}} = Command.handle_key({@enter, 0}, state)
     end
 
     test "backspace at the start preserves nonempty input and command mode" do

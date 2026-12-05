@@ -428,16 +428,21 @@ defmodule Minga.Editing.Search do
   @spec substitute(String.t(), String.t(), String.t(), boolean(), search_opts()) ::
           substitute_result()
   def substitute(content, pattern, replacement, global?, opts \\ []) do
-    matcher = compile_matcher(pattern, opts)
     lines = :binary.split(content, "\n", [:global])
+    {new_lines, count} = substitute_lines(lines, pattern, replacement, global?, opts)
+    {Enum.join(new_lines, "\n"), count}
+  end
 
-    {new_lines, total_count} =
-      Enum.map_reduce(lines, 0, fn line, count ->
-        {new_line, line_count} = substitute_line(line, matcher, replacement, global?)
-        {new_line, count + line_count}
-      end)
+  @doc "Substitutes the supplied lines without joining or splitting the surrounding text."
+  @spec substitute_lines([String.t()], String.t(), String.t(), boolean(), search_opts()) ::
+          {[String.t()], non_neg_integer()}
+  def substitute_lines(lines, pattern, replacement, global?, opts \\ []) do
+    matcher = compile_matcher(pattern, opts)
 
-    {Enum.join(new_lines, "\n"), total_count}
+    Enum.map_reduce(lines, 0, fn line, count ->
+      {new_line, line_count} = substitute_line(line, matcher, replacement, global?)
+      {new_line, count + line_count}
+    end)
   end
 
   @doc """
@@ -466,15 +471,14 @@ defmodule Minga.Editing.Search do
   end
 
   @doc "Returns the nonoverlapping matches a substitution would replace, in document order."
-  @spec substitution_matches(String.t(), String.t(), boolean()) :: [match()]
-  def substitution_matches(_content, "", _global?), do: []
+  @spec substitution_matches([String.t()], non_neg_integer(), String.t(), boolean()) :: [match()]
+  def substitution_matches(_lines, _first_line, "", _global?), do: []
 
-  def substitution_matches(content, pattern, global?) do
+  def substitution_matches(lines, first_line, pattern, global?) do
     matcher = compile_matcher(pattern, [])
 
-    content
-    |> :binary.split("\n", [:global])
-    |> Enum.with_index()
+    lines
+    |> Enum.with_index(first_line)
     |> Enum.flat_map(fn {text, line} ->
       text
       |> substitution_line_matches(matcher, global?)

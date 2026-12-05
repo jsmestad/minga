@@ -270,7 +270,7 @@ defmodule MingaEditor.Renderer.MixedLayout do
 
     with {:ok, snapshot} <- fetch_source(request, first, count) do
       {lines, preview_matches} =
-        SearchHighlight.maybe_substitute_preview(request.preview, snapshot.lines, first)
+        SearchHighlight.maybe_substitute_preview(request.preview, snapshot.lines, first, snapshot)
 
       sources =
         measure_run(run, lines, snapshot.lines, snapshot.first_line_byte_offset, request, sources)
