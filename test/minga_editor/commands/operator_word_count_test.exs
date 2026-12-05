@@ -49,6 +49,20 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     end
   end
 
+  test "counted forward operators handle the final one-character word" do
+    ctx = start_editor("a b c")
+    send_keys_sync(ctx, "d2w")
+
+    assert buffer_content(ctx) == "c"
+    assert unnamed_register(ctx) == {"a b ", :charwise}
+
+    ctx = start_editor("a b c")
+    send_keys_sync(ctx, "c2wX<Esc>")
+
+    assert buffer_content(ctx) == "X c"
+    assert unnamed_register(ctx) == {"a b", :charwise}
+  end
+
   test "counted changes handle whitespace and one-character words" do
     for {keys, content, register} <- [
           {"c2wX<Esc>", "X c", "a b"},
