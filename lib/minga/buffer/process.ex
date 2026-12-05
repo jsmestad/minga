@@ -901,6 +901,13 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:accept_saved_content, new_content}, @file_io_call_timeout)
   end
 
+  @doc "Conditionally reloads an offered file after rechecking the buffer and disk in one buffer call."
+  @spec reload_if_offered(GenServer.server(), Minga.Buffer.TextSnapshot.identity(), binary()) ::
+          :ok | {:error, term()}
+  def reload_if_offered(server, identity, offered) do
+    GenServer.call(server, {:reload_if_offered, identity, offered}, @file_io_call_timeout)
+  end
+
   @doc """
   Marks the buffer saved when its content already equals the file on disk.
 
@@ -2891,6 +2898,27 @@ defmodule Minga.Buffer.Process do
     reload_disk_reply(state, Persistence.read_content(state, state.file_path), nil, :ok)
   end
 
+  def handle_call({:reload_if_offered, _identity, _offered}, _from, %{file_path: nil} = state),
+    do: {:reply, {:error, :no_file_path}, state}
+
+  def handle_call({:reload_if_offered, _identity, _offered}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:reload_if_offered, identity, offered}, _from, state) do
+    if file_snapshot_identity(state) == identity do
+      with {:ok, %{mtime: mtime, size: size}} when size == byte_size(offered) <-
+             Persistence.file_info(state, state.file_path),
+           {:ok, ^offered} <- Persistence.read_content(state, state.file_path) do
+        reload_disk_reply(state, {:ok, offered}, {mtime, size}, :ok)
+      else
+        {:ok, _different} -> {:reply, {:error, :stale}, state}
+        {:error, _reason} = error -> {:reply, error, state}
+      end
+    else
+      {:reply, {:error, :stale}, state}
+    end
+  end
+
   def handle_call({:external_change, path, source}, _from, state) do
     if not is_binary(state.file_path) or Path.expand(state.file_path) != Path.expand(path) or
          BufState.mtime(state) == nil do
@@ -3044,8 +3072,7 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call({:replace_content_if_snapshot, identity, content, source}, _from, state) do
-    if {state.file_path, BufState.version(state), ChangeLog.sequence(state.change_log)} ==
-         identity do
+    if file_snapshot_identity(state) == identity do
       new_state = replace_content_at_version(state, content, source)
       {:reply, {:ok, BufState.version(new_state)}, new_state}
     else
@@ -3681,8 +3708,7 @@ defmodule Minga.Buffer.Process do
   end
 
   def handle_call(:file_sync_revision, _from, state) do
-    {:reply, {state.file_path, BufState.version(state), ChangeLog.sequence(state.change_log)},
-     state}
+    {:reply, file_snapshot_identity(state), state}
   end
 
   def handle_call({:delete_range, _from_pos, _to_pos}, _from, %{read_only: true} = state) do
@@ -4634,6 +4660,10 @@ defmodule Minga.Buffer.Process do
         {:reply, error, state}
     end
   end
+
+  @spec file_snapshot_identity(state()) :: Minga.Buffer.TextSnapshot.identity()
+  defp file_snapshot_identity(state),
+    do: {state.file_path, BufState.version(state), ChangeLog.sequence(state.change_log)}
 
   @spec reload_text(state(), binary()) :: state()
   defp reload_text(state, text), do: reload_text(state, text, nil)

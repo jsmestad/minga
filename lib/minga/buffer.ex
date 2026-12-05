@@ -882,6 +882,10 @@ defmodule Minga.Buffer do
   @spec accept_saved_content(t(), String.t()) :: :ok
   defdelegate accept_saved_content(server, new_content), to: BufferProcess
 
+  @doc "Reloads only the offered file bytes and only over the buffer revision that raised the conflict."
+  @spec reload_if_offered(t(), TextSnapshot.identity(), binary()) :: :ok | {:error, term()}
+  defdelegate reload_if_offered(server, identity, offered), to: BufferProcess
+
   @doc "Marks the buffer saved when its content already equals the file on disk."
   @spec mark_saved_if_disk_matches(t()) :: :ok | {:error, term()}
   defdelegate mark_saved_if_disk_matches(server), to: BufferProcess
