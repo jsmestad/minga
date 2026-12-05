@@ -22,9 +22,9 @@ g.put(1,x0,"You",BLUE,None,"b"); g.put(2,x0,"Show the plan limit and when it res
 g.put(4,x0,"Minga",PURPLE,None,"b")
 g.put(5,x0,"A 429 with usage_limit_reached is its own case. I'll carry the plan,",CODE)
 g.put(6,x0,"window and reset time on the error and say it once.",CODE)
-g.segs(8,x0,[("● ",GREEN),("Read ",SUB),("native.ex",SUB,None,"lk"),(" and found where 429s are classified",SUB)])
+g.segs(8,x0,[("● ",GREEN),("Read native.ex and found where 429s are classified",SUB)])
 g.segs(9,x0,[("● ",GREEN),("Edited ",SUB),("retry.ex",SUB,None,"lk"),(" so a usage limit is not retried  ",SUB),("+12",GREEN),(" −3",RED)])
-g.segs(10,x0,[("◆ ",RED),("Test run failed · ",RED),("retry_test.exs:31",RED,None,"lk"),("   ",RED),("o",TXT,None,"b"),(" output",DIM)])
+g.segs(10,x0,[("◆ ",RED),("Test run failed · retry_test.exs:31",RED),("   ",RED),("o",TXT,None,"b"),(" output",DIM)])
 g.segs(11,x0,[("○ ",DIM),("File listing stopped. This conversation has no working folder.",SUB)])
 g.segs(12,x0+2,[("New conversation in folder…",BLUE,None,"lk"),("  SPC a S f",DIM)])
 # queue panel
@@ -68,7 +68,7 @@ annot="""<h4>What renders what</h4>
 <div class="it"><span class="k">Conversation</span> a bordered <code>viewport</code> on <code>Surface</code>: speaker labels in their colour, plain prose, tool steps as one line with a state glyph. No bubbles, no rails.</div>
 <div class="it"><span class="k">Queue</span> a small bordered buffer on <code>SurfaceAlt</code>, editable with dd and p; its keys sit in its border.</div>
 <div class="it"><span class="k">Composer</span> <code>bubbles/textarea</code> in a <code>RoundedBorder</code> that turns the focus colour while focused. Hints live in its bottom border and only while focused. ⌘. has no terminal key, so stop is <code>SPC a s</code>.</div>
-<div class="it"><span class="k">Links</span> file names and <code>file:line</code> in tool steps are OSC 8 hyperlinks (Lip Gloss v2 <code>Hyperlink</code>).</div>
+<div class="it"><span class="k">Source links</span> an underlined filename in a verified completed edit opens that exact local file inside Minga. <code>gf</code> in transcript Normal mode chooses the same offered steps. External web links may use OSC 8; an assistant's local URL is not a source action.</div>
 <div class="it"><span class="k">Find file</span> floats as a layer over the dimmed editor with a soft half-block drop shadow (<code>lipgloss.NewLayer</code> / <code>Canvas</code>, already used in go/tui). <code>bubbles/textinput</code> prompt, results as a sectioned list, matched characters bold and underlined in your blue, full-width selection bar.</div>
 <div class="it"><span class="k">Editor behind</span> dimmed while a drawer has focus.</div>"""
 open(OUT_DIR+"/V41TuiTalkOpen.dc.html","w").write(page("TUI: talk and find file",body,annot))
