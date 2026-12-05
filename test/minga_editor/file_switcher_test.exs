@@ -20,23 +20,56 @@ defmodule MingaEditor.FileSwitcherTest do
     File.write!(Path.join(root, "mix.exs"), "defmodule P.MixProject do\nend\n")
     File.write!(Path.join(root, "lib/a.ex"), "alpha\n")
     File.write!(Path.join(root, "lib/b.ex"), "bravo\n")
-    %{root: root, sessions: Path.join(dir, "sessions")}
+    {:ok, root} = Minga.Project.Root.canonical_path(root)
+    %{root: root, sessions: Path.join(Path.dirname(root), "sessions")}
   end
 
   defp open_project(ctx, opts \\ []) do
-    start_editor(
-      "",
-      Keyword.merge(
-        [
-          empty: true,
-          project_root: ctx.root,
-          session_dir: ctx.sessions,
-          home: [place: :project, recents: [], git: nil],
-          rendering: :disabled
-        ],
-        opts
+    project =
+      start_supervised!(
+        {Minga.Project,
+         name: nil,
+         subscribe: false,
+         command_frecency: %{},
+         startup_directory: ctx.root,
+         file_find_module: Minga.Project.SlowFileFind},
+        id: make_ref()
       )
-    )
+
+    paths =
+      ctx.root
+      |> Path.join("**/*")
+      |> Path.wildcard()
+      |> Enum.filter(&File.regular?/1)
+      |> Enum.map(&Path.relative_to(&1, ctx.root))
+
+    %{rebuild_pid: worker} = :sys.get_state(project)
+    :ok = Minga.Project.SlowFileFind.complete(worker, {:ok, paths})
+
+    editor =
+      start_editor(
+        "",
+        Keyword.merge(
+          [
+            empty: true,
+            project_root: ctx.root,
+            project_server: project,
+            session_dir: ctx.sessions,
+            home: [place: :project, recents: [], git: nil],
+            rendering: :disabled
+          ],
+          opts
+        )
+      )
+
+    wait_until(editor, fn _state ->
+      match?(
+        %Minga.Project.WorkspaceSnapshot{rebuilding?: false},
+        Minga.Project.snapshot(project)
+      )
+    end)
+
+    editor
   end
 
   defp path(ctx, relative), do: Path.join(ctx.root, relative)
@@ -94,7 +127,7 @@ defmodule MingaEditor.FileSwitcherTest do
 
   test "leader and mode-pill switcher cover a drawer, restoring the same diagnostics offer",
        ctx do
-    editor = open_project(ctx)
+    editor = open_project(ctx, rendering: :enabled)
     open_file(editor, path(ctx, "lib/a.ex"))
     send_keys_sync(editor, "<Space>cx")
     send_keys_sync(editor, "j")
@@ -144,7 +177,7 @@ defmodule MingaEditor.FileSwitcherTest do
   end
 
   test "an output drawer reappears with its reading position and a fresh control offer", ctx do
-    editor = open_project(ctx)
+    editor = open_project(ctx, rendering: :enabled)
     open_file(editor, path(ctx, "lib/a.ex"))
 
     for text <- ["Older switcher message", "Newer switcher message"] do
@@ -182,10 +215,9 @@ defmodule MingaEditor.FileSwitcherTest do
     assert %{offer: ^restored} = output_drawer(editor)
   end
 
-  test "opening a switcher row in a split keeps the original file in place", ctx do
+  test "opening a switcher row in a split preserves the original file in the other pane", ctx do
     editor = open_project(ctx)
     open_file(editor, path(ctx, "lib/a.ex"))
-    origin = active_window_id(editor)
     open_switcher(editor)
     send_keys_sync(editor, "b.ex")
     assert active_path(editor) == path(ctx, "lib/a.ex")
@@ -193,7 +225,12 @@ defmodule MingaEditor.FileSwitcherTest do
     refute picker_open?(editor)
     assert active_path(editor) == path(ctx, "lib/b.ex")
     assert window_count(editor) == 2
-    assert %{content: {:buffer, pid}} = editor_state(editor).workspace.windows.map[origin]
+
+    assert [{_, %{content: {:buffer, pid}}}] =
+             editor_state(editor).workspace.windows.map
+             |> Map.delete(active_window_id(editor))
+             |> Map.to_list()
+
     assert Minga.Buffer.file_path(pid) == path(ctx, "lib/a.ex")
   end
 
@@ -205,10 +242,10 @@ defmodule MingaEditor.FileSwitcherTest do
       File.mkdir_p!(Path.dirname(web))
       File.write!(api, "api original\n")
       File.write!(web, "web original\n")
-      editor = open_project(ctx)
+      editor = open_project(ctx, rendering: :enabled)
       open_file(editor, api)
       sibling = active_window_id(editor)
-      send_keys_sync(editor, ":vsplit<CR>")
+      send_keys_sync(editor, ":vsplit<CR><Space>wl")
       focused = active_window_id(editor)
       assert sibling != focused
 
@@ -256,7 +293,9 @@ defmodule MingaEditor.FileSwitcherTest do
   test "a no-match switcher presents the source's next steps without preview", ctx do
     editor = open_project(ctx)
     open_switcher(editor)
+    assert modal_picker!(editor).picker_ui.load_status == :ready
     send_keys_sync(editor, "no-such-file.txt")
+    assert picker_state(editor).query == "no-such-file.txt"
     state = editor_state(editor)
     model = PickerBuilder.build(Context.from_editor_state(state))
     assert model.presentation == :switcher

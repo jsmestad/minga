@@ -123,7 +123,7 @@ public struct PickerOverlay: View {
 
     private func switcherDrawer(availableHeight: CGFloat) -> some View {
         let height = max(availableHeight * TasksDrawerMetrics.defaultShare, TasksDrawerMetrics.minimumHeight)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             Rectangle()
                 .fill(theme.popupBorder)
                 .frame(height: Spacing.pixel)
