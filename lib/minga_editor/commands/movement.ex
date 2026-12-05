@@ -1155,13 +1155,16 @@ defmodule MingaEditor.Commands.Movement do
       {_vrow_idx, vrow_col} = VisualLine.source_byte_to_visual(wrap_entry, col, opts)
       vrow_col
     else
-      Unicode.display_col(line_text, col)
+      VisualLine.display_col_at_byte(line_text, col, unwrapped_column_opts(state, buf))
     end
   end
 
   @spec non_wrapped_vertical_move(GenServer.server(), state(), :up | :down, non_neg_integer()) ::
           state()
   defp non_wrapped_vertical_move(buf, state, direction, desired_col) do
+    column_opts = unwrapped_column_opts(state, buf)
+    endpoint = if state.workspace.editing.mode == :normal, do: :grapheme, else: :caret
+
     Buffer.apply_motion(buf, fn doc, {line, _col} ->
       target_line =
         case direction do
@@ -1170,11 +1173,16 @@ defmodule MingaEditor.Commands.Movement do
         end
 
       target_text = Document.line_at(doc, target_line)
-      byte_col = Unicode.display_col_to_byte(target_text, desired_col)
+      byte_col = VisualLine.byte_at_display_col(target_text, desired_col, endpoint, column_opts)
       {target_line, byte_col}
     end)
 
     skip_folded_line(state, buf, direction)
+  end
+
+  @spec unwrapped_column_opts(state(), GenServer.server()) :: VisualLine.wrap_opts()
+  defp unwrapped_column_opts(state, buf) do
+    [oracle: width_oracle(state), tab_width: Buffer.get_option(buf, :tab_width)]
   end
 
   @spec visual_line_edge(GenServer.server(), state(), :start | :end) :: state()

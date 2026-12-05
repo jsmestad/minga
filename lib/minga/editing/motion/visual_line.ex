@@ -165,6 +165,26 @@ defmodule Minga.Editing.Motion.VisualLine do
     {idx, visual_col}
   end
 
+  @doc "Returns the display column at a source byte boundary in an unwrapped line."
+  @spec display_col_at_byte(String.t(), non_neg_integer(), wrap_opts()) :: non_neg_integer()
+  def display_col_at_byte(text, source_byte, opts) do
+    display_col_at_byte(text, source_byte, 0, opts)
+  end
+
+  @doc """
+  Returns the source byte of the grapheme covering a display column.
+
+  At or past the line end, `:caret` permits the end byte while `:grapheme`
+  stops at the last grapheme. An empty line returns byte zero in either case.
+  """
+  @spec byte_at_display_col(String.t(), non_neg_integer(), :caret | :grapheme, wrap_opts()) ::
+          non_neg_integer()
+  def byte_at_display_col(_text, 0, _endpoint, _opts), do: 0
+
+  def byte_at_display_col(text, display_col, endpoint, opts) do
+    do_display_col_to_byte(text, display_col, 0, 0, endpoint, opts)
+  end
+
   # Converts a display column within a visual row to a byte offset
   # within that visual row's text.
   @spec byte_col_in_vrow(WrapMap.visual_row(), non_neg_integer(), wrap_opts()) ::
@@ -175,6 +195,7 @@ defmodule Minga.Editing.Motion.VisualLine do
       target_display_col,
       indent_width(vrow),
       0,
+      :caret,
       opts
     )
   end
@@ -227,19 +248,30 @@ defmodule Minga.Editing.Motion.VisualLine do
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
+          :caret | :grapheme,
           wrap_opts()
         ) :: non_neg_integer()
-  defp do_display_col_to_byte("", _target_col, _col, bytes, _opts), do: bytes
+  defp do_display_col_to_byte("", _target_col, _col, bytes, _endpoint, _opts), do: bytes
 
-  defp do_display_col_to_byte(text, target_col, col, bytes, opts) do
+  defp do_display_col_to_byte(text, target_col, col, bytes, endpoint, opts) do
     case String.next_grapheme(text) do
+      {_last, ""} when endpoint == :grapheme ->
+        bytes
+
       {grapheme, rest} ->
         next_col = col + grapheme_advance(grapheme, col, opts)
 
         if next_col > target_col do
           bytes
         else
-          do_display_col_to_byte(rest, target_col, next_col, bytes + byte_size(grapheme), opts)
+          do_display_col_to_byte(
+            rest,
+            target_col,
+            next_col,
+            bytes + byte_size(grapheme),
+            endpoint,
+            opts
+          )
         end
 
       nil ->
