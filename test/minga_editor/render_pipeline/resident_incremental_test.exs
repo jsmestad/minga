@@ -180,6 +180,28 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     state
   end
 
+  test "an unwrapped resident caret follows the tab cells in its displayed source row" do
+    editor = gui_state(content: "\tX\nnext", rows: 12, cols: 40, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    _ = BufferProcess.set_option(buffer, :wrap, false)
+    _ = BufferProcess.set_option(buffer, :tab_width, 4)
+
+    _ =
+      BufferProcess.add_virtual_text(buffer, {0, 0},
+        segments: [{"note", Minga.Core.Face.new()}],
+        placement: :above
+      )
+
+    state = warm(editor)
+    {on_tab, state} = build_frame(Map.put(state, :keyframe?, true))
+    assert Enum.map(on_tab.rows, & &1.text) == ["note", "    X", "next"]
+    assert %{row: 1, col: 0} = on_tab.resident_semantics.cursor
+
+    :ok = BufferProcess.move_to(buffer, {0, 1})
+    {after_tab, _state} = build_frame(state)
+    assert %{row: 1, col: 4} = after_tab.resident_semantics.cursor
+  end
+
   test "an unchanged resident pane sends full rows when it is absent from a nonzero frontend base" do
     {initial, state} = build_frame(resident_state(64))
     {_model, state} = build_frame(state)

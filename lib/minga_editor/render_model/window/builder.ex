@@ -768,10 +768,45 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp resident_cursor(%ResidentBuild{store: store}, true, {line, byte}, _display_col),
     do: ResidentStore.source_position(store, line, byte, :start)
 
-  defp resident_cursor(%ResidentBuild{} = resident, false, {line, _byte}, display_col),
-    do: {resident_cursor_rank(resident, line), display_col.()}
+  defp resident_cursor(
+         %ResidentBuild{store: store, layout: layout},
+         false,
+         {line, byte},
+         display_col
+       ) do
+    shown_line = RowLayout.shown_line(layout, line)
+    index = RowLayout.store_line_index(layout, shown_line)
+
+    col =
+      if shown_line == line do
+        resident_caret_col(store, index, byte, display_col)
+      else
+        display_col.()
+      end
+
+    {index, col}
+  end
 
   defp resident_cursor(nil, _wrapped?, _position, _display_col), do: nil
+
+  @spec resident_caret_col(
+          ResidentStore.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          (-> non_neg_integer())
+        ) :: non_neg_integer()
+  defp resident_caret_col(store, index, byte, uncomposed_col) do
+    case ResidentStore.payload_at(store, index) do
+      {:ok, %VisualRow{source_offset_map: %{spans: [{:source, 0, _, 0, _}]}}} ->
+        uncomposed_col.()
+
+      {:ok, %VisualRow{} = entry} ->
+        VisualRow.display_col_at_composed(entry, cursor_composed_utf16(entry, byte))
+
+      :error ->
+        uncomposed_col.()
+    end
+  end
 
   # ── Full-document residence incremental build (#2658) ──────────────────────
 
