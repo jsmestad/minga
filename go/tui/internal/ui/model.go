@@ -548,7 +548,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.send(pastePacket(msg)) {
 			component, _ := m.focusedComponent()
 			if component == "completion" || m.completionInputPending() {
-				m.fenceCompletionPaste()
+				m.discardUnsequencedCompletionPreview()
 			}
 			if component == "picker" {
 				m.pickerAwaitingPaste = true
@@ -604,8 +604,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if hit.fileTreeRow != nil {
 				m.mouseDrag = hit.fileTreeRow.dragOrigin()
 			}
-			if hit.packet != nil {
-				m.send(hit.packet)
+			if hit.packet != nil && m.send(hit.packet) && hit.completionWheel {
+				m.discardUnsequencedCompletionPreview()
 			}
 			break
 		}

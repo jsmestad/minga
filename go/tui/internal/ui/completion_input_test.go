@@ -205,3 +205,78 @@ func TestCompletionClickLeavesEnterRawUntilTheCloseFrame(t *testing.T) {
 		t.Fatalf("outbound packets\n got %x\nwant %x", got, want)
 	}
 }
+
+func TestVerticalWheelTargetsPaintedCompletionOrUncoveredPane(t *testing.T) {
+	out := make(chan []byte, 16)
+	window := textMouseWindow(7, 0, "under the menu", 91)
+	window.Geometry.ContentRect = protocol.Rect{Width: 72, Height: 18}
+	window.Geometry.TextRect = window.Geometry.ContentRect
+	window.Geometry.ViewportRows = 18
+	placement := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode: generated.OPGuiSurfaceLayout,
+		Placements: []generated.SurfacePlacement{
+			{SurfaceID: surfaceIDCompletionMenu, Rect: generated.Rect{Row: 4, Col: 4, Width: 30, Height: 6}, Z: 301, HitKind: 8},
+		},
+	}}
+	model := applyTo(t, New(80, 24, out), frame(protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, protocol.Command{Kind: protocol.CommandChrome, Chrome: completionChrome(3, 0)}, placement, focusOwnerCommand(0, 9))...)
+	view := model.View()
+	item := waitForZone(t, model, zoneIDCompletionItem(1))
+	x, y := item.StartX+1, item.StartY
+	col, row := model.layout.grid.Translate(x, y)
+	drainOutboundPackets(out)
+	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	model = updated.(Model)
+	if _, ready := model.localPresentation.identityPreview(presentationCompletion); !ready {
+		t.Fatal("Down did not establish a preview for Enter")
+	}
+	drainOutboundPackets(out)
+	updated, _ = updateFromPublishedView(model, model.View(), tea.MouseWheelMsg{X: x, Y: y, Button: tea.MouseWheelDown})
+	updated.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	want := [][]byte{protocol.EncodeMouseEvent(int16(row), int16(col), 0x41, 0, protocol.MousePress, 1), protocol.EncodeKeyPress(13, 0, 2)}
+	if got := drainOutboundPackets(out); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Fatalf("Enter before the wheel receipt must follow BEAM selection: got %x, want %x", got, want)
+	}
+
+	for _, tc := range []struct {
+		x      int
+		button tea.MouseButton
+		want   []byte
+	}{
+		{x, tea.MouseWheelDown, protocol.EncodeMouseEvent(int16(row), int16(col), 0x41, 0, protocol.MousePress, 1)},
+		{x, tea.MouseWheelUp, protocol.EncodeMouseEvent(int16(row), int16(col), 0x40, 0, protocol.MousePress, 1)},
+		{50, tea.MouseWheelDown, protocol.EncodeScrollBatch(window.ID, 1, 0)},
+	} {
+		updated, _ := updateFromPublishedView(model, view, tea.MouseWheelMsg{X: tc.x, Y: y, Button: tc.button})
+		model = updated.(Model)
+		if got := drainOutboundPackets(out); len(got) != 1 || !bytes.Equal(got[0], tc.want) {
+			t.Fatalf("wheel %v at (%d,%d): got %x, want only %x", tc.button, tc.x, y, got, tc.want)
+		}
+	}
+
+	model = applyTo(t, model, beginFrame(2, 1), actMenuCommand(reviewActMenuFixture()), commitFrame(2))
+	covered := model.View()
+	drainOutboundPackets(out)
+	updateFromPublishedView(model, covered, tea.MouseWheelMsg{X: x, Y: y, Button: tea.MouseWheelDown})
+	if got := drainOutboundPackets(out); len(got) != 0 {
+		t.Fatalf("a modal over the completion allowed a wheel through: %x", got)
+	}
+
+	which := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{Opcode: generated.OPGuiWhichKey, Which: protocol.WhichKey{
+		Visible: true, Path: "SPC", Entries: []generated.WhichKeyEntry{{Key: "f", Label: "file"}},
+	}}}
+	model = applyTo(t, model, beginFrame(3, 2), actMenuCommand(generated.GuiActMenuFields{}), which, commitFrame(3))
+	model.View()
+	box := model.zones.whichKey.box
+	placement.Chrome.Placements[0].Rect = generated.Rect{Row: uint16(box.Y), Col: uint16(box.X), Width: 30, Height: 3}
+	model = applyTo(t, model, beginFrame(4, 3), placement, commitFrame(4))
+	covered = model.View()
+	item = waitForZone(t, model, zoneIDCompletionItem(1))
+	x, y = item.StartX+1, item.StartY
+	if !box.Contains(x, y) {
+		t.Fatalf("which-key %v does not cover the completion item at (%d,%d)", box, x, y)
+	}
+	covered.OnMouse(tea.MouseWheelMsg{X: x, Y: y, Button: tea.MouseWheelDown})
+	if hit := model.presentedClick.take(); hit.completionWheel {
+		t.Fatal("covered completion item claimed a wheel from which-key")
+	}
+}
