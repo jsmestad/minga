@@ -21,6 +21,11 @@
           "rows": 45,
           "prompt": {"cols": 84, "rows": 8}
         },
+        "agent_chat+edit_timeline": {
+          "cols": 183,
+          "rows": 44,
+          "prompt": {"cols": 84, "rows": 8}
+        },
         "agent_chat+subagent_peek": {
           "cols": 183,
           "rows": 45,
