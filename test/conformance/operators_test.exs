@@ -65,6 +65,46 @@ defmodule Minga.Conformance.OperatorsTest do
       compare: @compare
     },
     %{
+      name: "J places the cursor on the inserted separator",
+      type: :operator,
+      content: "hello\n  world",
+      cursor: %{line: 0, col: 1},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J places the cursor at the byte boundary after multibyte text",
+      type: :operator,
+      content: "é界\n  world",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J with an empty first line leaves the cursor at the start",
+      type: :operator,
+      content: "\n  world",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J with an empty next line leaves the cursor on the last character",
+      type: :operator,
+      content: "hello界\n\nnext",
+      cursor: %{line: 0, col: 0},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
+      name: "J on the final line leaves the cursor unchanged",
+      type: :operator,
+      content: "hello\nworld",
+      cursor: %{line: 1, col: 1},
+      keys: "J",
+      compare: [:content, :cursor, :mode]
+    },
+    %{
       name: "dollar delete removes to end of line",
       type: :operator,
       content: "one two",

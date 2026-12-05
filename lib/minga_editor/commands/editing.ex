@@ -210,6 +210,9 @@ defmodule MingaEditor.Commands.Editing do
 
       if end_col > 0 and trimmed != "" do
         Buffer.insert_char(buf, " ")
+        Buffer.move_to(buf, {line, end_col})
+      else
+        Buffer.move_to(buf, {line, Document.last_grapheme_byte_offset(current_line)})
       end
     end
 
