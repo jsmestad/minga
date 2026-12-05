@@ -20,7 +20,7 @@ defmodule MingaAgent.Session.FileChange do
         }
 
   @enforce_keys [:identity, :path, :before, :after]
-  defstruct @enforce_keys ++ [source_verified?: false]
+  defstruct [:identity, :path, :before, :after, source_verified?: false]
 
   @doc "Captures both committed sides under delivery keys distinct from the tool output."
   @spec capture(GenServer.server() | nil, identity(), FileMutationResult.t()) :: t() | nil

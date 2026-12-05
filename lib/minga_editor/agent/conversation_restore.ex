@@ -256,9 +256,8 @@ defmodule MingaEditor.Agent.ConversationRestore do
       root = Session.source_project_root(session)
 
       # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
-      {:ok,
-       {Conversation.in_project(entry(id, session), root),
-        {:local, Session.metadata(session).title}}}
+      title = Session.metadata(session).title
+      {:ok, {Conversation.in_project(entry(id, session), root), {:local, title}}}
     end
   catch
     :exit, reason -> {:error, reason}

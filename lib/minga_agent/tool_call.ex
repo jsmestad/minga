@@ -20,7 +20,7 @@ defmodule MingaAgent.ToolCall do
   @type terminal_reason :: :approval_timeout | :no_working_folder | nil
 
   @typedoc "Exact historical file receipt for a successfully committed tool occurrence."
-  @type source :: %{identity: MingaAgent.Session.FileChange.identity(), path: String.t()}
+  @type source :: %{identity: MingaAgent.Tool.Invocation.key(), path: String.t()}
 
   defguardp valid_terminal_outcome?(outcome, reason)
             when (is_nil(reason) and outcome in [:complete, :denied, :cancelled, :error]) or

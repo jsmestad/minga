@@ -397,7 +397,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           source_placement()
         ) :: project_open_result()
   defp open_project_source(state, path, {root, activation}, origin, placement) do
-    with true <- source_origin?(state, origin, placement),
+    with :ok <- source_origin(state, origin, placement),
          {:ok, %Conversation{session: session}} when is_pid(session) <-
            Conversations.fetch(state, origin),
          :ok <- current_project(state, root, activation),
@@ -409,11 +409,21 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  @spec source_origin?(state(), Conversation.id(), source_placement()) :: boolean()
-  defp source_origin?(state, origin, :replace), do: Conversations.focused_id(state) == origin
+  @spec source_origin(state(), Conversation.id(), source_placement()) ::
+          :ok | {:error, :conversation_unavailable}
+  defp source_origin(state, origin, :replace) do
+    case Conversations.focused_id(state) do
+      ^origin -> :ok
+      _unavailable -> {:error, :conversation_unavailable}
+    end
+  end
 
-  defp source_origin?(state, origin, {:verified, origin}),
-    do: not is_nil(Windows.find_conversation(state.workspace.windows, origin))
+  defp source_origin(state, origin, {:verified, origin}) do
+    case Windows.find_conversation(state.workspace.windows, origin) do
+      {_id, _window} -> :ok
+      nil -> {:error, :conversation_unavailable}
+    end
+  end
 
   @doc "Opens a provenance source in the ordinary editor without replacing its conversation."
   @spec open_conversation_source(state(), String.t()) :: project_open_result()
@@ -866,33 +876,33 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   defp verified_source_window(windows, origin, candidates) do
     launcher = source_launcher(windows, origin)
 
-    matches? = fn
-      %Window{content: {:buffer, buffer}} = window ->
-        Windows.ordinary?(window) and buffer in candidates
+    if ordinary_source_window?(launcher, candidates),
+      do: launcher,
+      else: first_ordinary_source(windows, candidates)
+  end
 
-      _window ->
-        false
-    end
+  @spec ordinary_source_window?(Window.t() | nil, [pid()]) :: boolean()
+  defp ordinary_source_window?(%Window{content: {:buffer, buffer}} = window, candidates),
+    do: Windows.ordinary?(window) and buffer in candidates
 
-    if matches?.(launcher) do
-      launcher
-    else
-      windows.tree
-      |> WindowTree.leaves()
-      |> Enum.find_value(fn id ->
-        window = Map.fetch!(windows.map, id)
-        if matches?.(window), do: window
-      end)
-    end
+  defp ordinary_source_window?(_window, _candidates), do: false
+
+  @spec first_ordinary_source(Windows.t(), [pid()]) :: Window.t() | nil
+  defp first_ordinary_source(windows, candidates) do
+    windows.tree
+    |> WindowTree.leaves()
+    |> Enum.find_value(fn id ->
+      window = Map.fetch!(windows.map, id)
+      if ordinary_source_window?(window, candidates), do: window
+    end)
   end
 
   @spec source_launcher(Windows.t(), Conversation.id()) :: Window.t() | nil
   defp source_launcher(windows, origin) do
     with {_id, %Window{launched_from: id}} when is_integer(id) <-
            Windows.find_conversation(windows, origin),
-         {:ok, window} <- Windows.fetch(windows, id),
-         true <- Windows.ordinary?(window) do
-      window
+         {:ok, window} <- Windows.fetch(windows, id) do
+      if Windows.ordinary?(window), do: window
     else
       _unavailable -> nil
     end

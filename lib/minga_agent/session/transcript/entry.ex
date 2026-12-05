@@ -55,8 +55,7 @@ defmodule MingaAgent.Session.Transcript.Entry do
   defp same_content?({:thinking, text, _}, {:thinking, text, _}), do: true
 
   defp same_content?({:tool_call, %ToolCall{} = old}, {:tool_call, %ToolCall{} = new}) do
-    old.id == new.id and old.name == new.name and old.args == new.args and
-      old.invocation_key == new.invocation_key and old.source == new.source and
+    same_tool_identity?(old, new) and
       old.status == new.status and old.terminal_reason == new.terminal_reason and
       old.result == new.result and old.output == new.output and
       old.is_error == new.is_error and old.auto_approved_scope == new.auto_approved_scope and
@@ -64,4 +63,10 @@ defmodule MingaAgent.Session.Transcript.Entry do
   end
 
   defp same_content?(old, new), do: old == new
+
+  @spec same_tool_identity?(ToolCall.t(), ToolCall.t()) :: boolean()
+  defp same_tool_identity?(old, new) do
+    old.id == new.id and old.name == new.name and old.args == new.args and
+      old.invocation_key == new.invocation_key and old.source == new.source
+  end
 end

@@ -41,7 +41,7 @@ defmodule MingaEditor.UI.Picker.AgentTranscriptSource do
   @spec on_select(Item.t(), State.t()) :: State.t()
   def on_select(%Item{id: %TranscriptSourceTarget{} = target}, state) do
     with {:ok, _root, _projection, rows} <- resident_sources(state),
-         true <- Enum.any?(rows, fn {offered, _step} -> offered == target end) do
+         {^target, _step} <- Enum.find(rows, fn {offered, _step} -> offered == target end) do
       TranscriptSourceTarget.open(state, target)
     else
       _stale ->
