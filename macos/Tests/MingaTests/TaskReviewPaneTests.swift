@@ -5,7 +5,7 @@ import MingaProtocol
 import SwiftUI
 import Testing
 
-@Suite("Native task Review pane")
+@Suite("Native task Review pane", .serialized)
 @MainActor
 struct TaskReviewPaneTests {
     private typealias Node = Wire.TaskReview.Node
@@ -228,6 +228,183 @@ struct TaskReviewPaneTests {
         #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: beforeReplacement) == nil)
     }
 
+    @Test("Empty Review shows both next steps and follows the committed resident cursor at the 1440 and 480 storyboard pane sizes",
+          arguments: [CGFloat(1432.5), 477.5])
+    func emptyActionsDraw(width: CGFloat) async throws {
+        let gui = GUIState()
+        let state = gui.taskReviewPaneState
+        let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
+        let recorder = AnatomyPartRecorder()
+        AnatomyPartRecorder.shared = recorder
+        defer { AnatomyPartRecorder.shared = nil }
+        func action(_ line: UInt32, key: String, label: String, primary: Bool) -> Node {
+            Node(id: "empty-\(line)", parentID: "", kind: .emptyAction, line: line, flags: 0, fields: [
+                Field(role: primary ? .primaryKey : .key, state: 0, action: 3,
+                      firstByte: 0, lastByte: UInt32(key.utf8.count), text: key),
+                Field(role: primary ? .primaryAction : .action, state: 0, action: 3,
+                      firstByte: UInt32(key.utf8.count), lastByte: UInt32(key.utf8.count + label.utf8.count), text: label)
+            ])
+        }
+        let show = action(3, key: "SPC a a", label: " Show tasks", primary: true)
+        let create = action(4, key: "SPC a n", label: " New task", primary: false)
+        let why = "Minga’s changes appear here when a task finishes or asks you to look."
+        let nodes = [
+            Node(id: "header", parentID: "", kind: .header, line: 0xFFFFFFF0, flags: 0, fields: [
+                Field(role: .title, state: 0, action: 0, firstByte: 0, lastByte: 14, text: "*minga-review*"),
+                Field(role: .meta, state: 0, action: 0, firstByte: 14, lastByte: 25, text: " · SPC a r")
+            ]),
+            Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: [
+                Field(role: .key, state: 0, action: 3, firstByte: 0, lastByte: 1, text: "q"),
+                Field(role: .action, state: 0, action: 3, firstByte: 1, lastByte: 7, text: " Close")
+            ]),
+            Node(id: "title", parentID: "", kind: .outcome, line: 0, flags: 0, fields: [
+                Field(role: .plain, state: 0, action: 0, firstByte: 0, lastByte: 2, text: "  "),
+                Field(role: .title, state: 0, action: 0, firstByte: 2, lastByte: 20, text: "Nothing to review.")
+            ]),
+            Node(id: "why", parentID: "", kind: .outcome, line: 1, flags: 0, fields: [
+                Field(role: .plain, state: 0, action: 0, firstByte: 0, lastByte: 2, text: "  "),
+                Field(role: .meta, state: 0, action: 0, firstByte: 2, lastByte: 2 + UInt32(why.utf8.count), text: why)
+            ]),
+            Node(id: "blank", parentID: "", kind: .outcome, line: 2, flags: 0, fields: []),
+            show, create
+        ]
+        // Like the recorded empty Review frames, this document has a
+        // nonzero offer identity despite having no selected change.
+        let review = Wire.TaskReview(windowID: 7, generation: 1, offer: 101,
+            selectedLine: nil, closedGroups: [], replaceNodes: true, nodes: nodes)
+        let texts = ["  Nothing to review.", "  " + why, "", "SPC a a Show tasks", "SPC a n New task"]
+        let content = try windowContent(anchor: 0, resident: true, texts: texts, cursorVisible: false)
+        let count = UInt32(texts.count)
+        func semantics(row: UInt32, revision: UInt32, eligible: Bool = true) -> GUIResidentSemanticsUpdate {
+            let keyframe = revision == 1
+            return GUIResidentSemanticsUpdate(
+                version: 1, mode: keyframe ? 0 : 1, windowId: 7, contentEpoch: 1,
+                baseRevision: revision - 1, revision: revision, targetRowRevision: 1,
+                rowCount: count, firstRowId: 1, lastRowId: UInt64(count),
+                cursor: GUIResidentCursor(eligible: eligible, row: row, col: 0), cursorline: nil,
+                selection: nil, tabWidth: 2, activeGuideCol: 0, guideCols: [], rowSplices: [],
+                guideReplacements: keyframe ? [GUIResidentGuideReplacement(start: 0, end: count, runs: [
+                    GUIResidentGuideRun(start: 0, end: count, level: 0)
+                ])] : [],
+                diagnostics: keyframe ? .replace([]) : .retain,
+                annotations: keyframe ? .replace([]) : .retain)
+        }
+        let slots = CommandDispatcher.requiredThemeSlots.map { ($0, $0, $0, $0) }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: slots))
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 3, revision: 1)))
+        dispatcher.dispatch(.guiTaskReview(review))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let pane = try #require(state.panes.first)
+        #expect(!pane.content.cursorVisible)
+        var sent: [TaskReviewPaneView.Action] = []
+        let view = TaskReviewPaneView(pane: pane, state: state, focused: true, theme: ThemeColors()) { sent.append($0) }
+        let host = NSHostingView(rootView: MountedReview(state: state))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 160),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func awaitSelection(_ label: String?) async throws {
+            func matches() -> Bool {
+                let parts = recorder.frames
+                guard parts.contains(where: { $0.text == " Show tasks" }),
+                      parts.contains(where: { $0.text == " New task" }) else { return false }
+                let selections = parts.filter { $0.name == "review.emptySelection" }
+                guard let label else { return selections.isEmpty }
+                guard let labelPart = parts.first(where: { $0.text == label }) else { return false }
+                return selections.count == 1 && selections[0].frame.contains(labelPart.frame)
+            }
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                if matches() { return }
+                await Task.yield()
+            }
+            try #require(matches())
+        }
+        try await awaitSelection(" Show tasks")
+        let parts = recorder.frames
+        let paneFrame = try #require(parts.first { $0.name == "review.pane" }).frame
+        let header = try #require(parts.first { $0.name == "review.header" }).frame
+        #expect(paneFrame.height == 160)
+        #expect(header.height == TaskReviewFit.rowPitch)
+        let selected = try #require(parts.first { $0.name == "review.emptySelection" })
+        for (node, key, label) in [(show, "SPC a a", " Show tasks"), (create, "SPC a n", " New task")] {
+            let keyPart = try #require(parts.first { $0.text == key })
+            let labelPart = try #require(parts.first { $0.text == label })
+            #expect(keyPart.frame.width > 0 && labelPart.frame.width > 0)
+            #expect(paneFrame.contains(keyPart.frame) && paneFrame.contains(labelPart.frame))
+            #expect(labelPart.frame.minY >= header.maxY && abs(keyPart.frame.midY - labelPart.frame.midY) < 2)
+            #expect(selected.frame.contains(labelPart.frame) == (node.id == show.id))
+            view.press(node, index: 0)
+        }
+        #expect(sent.filter { if case .intent(_, _, _, .field) = $0 { return true }; return false } == [
+            .intent(windowID: 7, generation: 1, offer: review.offer, intent: .field(line: 3, index: 0)),
+            .intent(windowID: 7, generation: 1, offer: review.offer, intent: .field(line: 4, index: 0))
+        ])
+
+        // A cursor-only A9 commit changes neither the document nor its row
+        // store. The mounted pane must still move its selection to New task.
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 4, revision: 2)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        try await awaitSelection(" New task")
+        #expect(state.panes.first?.content.renderIdentity == pane.content.renderIdentity)
+
+        // Hiding the committed cursor cannot restore the primary action's tint.
+        dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
+        dispatcher.dispatch(.guiResidentSemantics(data: semantics(row: 4, revision: 3, eligible: false)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
+        try await awaitSelection(nil)
+    }
+
+    @Test("The native Review toolbar retains labeled decisions and Hide diff beside source",
+          arguments: [CGFloat(460), 234])
+    func compactDecisionsDraw(width: CGFloat) throws {
+        let recorder = AnatomyPartRecorder()
+        AnatomyPartRecorder.shared = recorder
+        defer { AnatomyPartRecorder.shared = nil }
+        let original = update()
+        var fields: [Field] = []
+        var offset: UInt32 = 0
+        let pairs: [(String, String, Wire.TaskReview.Role, UInt8)] = [
+            ("y", " Keep", .keepKey, 4), ("n", " Reject", .rejectKey, 4),
+            ("=", " Hide diff", .key, 4), ("Y", " Keep all", .key, 3),
+            ("]h", " Next", .key, 3), ("↩", " Go to", .key, 4), ("q", " Close", .key, 3)
+        ]
+        for (key, label, role, command) in pairs {
+            for (text, fieldRole) in [(key, role), (label, Wire.TaskReview.Role.action)] {
+                let end = offset + UInt32(text.utf8.count)
+                fields.append(Field(role: fieldRole, state: 0, action: command, firstByte: offset, lastByte: end, text: text))
+                offset = end
+            }
+        }
+        let actions = Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: fields)
+        let document = try #require(Wire.TaskReviewDocument(update: .init(windowID: 7, generation: 1, offer: 101,
+            selectedLine: 1, closedGroups: [], replaceNodes: true,
+            nodes: original.nodes.map { $0.kind == .actions ? actions : $0 }), previous: nil))
+        let state = TaskReviewPaneState()
+        let pane = TaskReviewPane(document: document, content: try windowContent(anchor: 0, resident: true))
+        state.publish([pane])
+        let host = NSHostingView(rootView: TaskReviewPaneView(pane: pane, state: state, focused: true, theme: ThemeColors(), sendAction: nil))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        for (key, label) in [("y", " Keep"), ("n", " Reject"), ("=", " Hide diff")] {
+            let keyPart = try #require(recorder.frames.first { $0.name == "review.hintKey" && $0.text == key })
+            let labelPart = try #require(recorder.frames.first { $0.name == "review.hintLabel" && $0.text == label })
+            let font = NSFont.systemFont(ofSize: Typography.Step.small.rawValue)
+            let textWidth = (label.trimmingCharacters(in: .whitespaces) as NSString).size(withAttributes: [.font: font]).width
+            #expect(labelPart.frame.width >= textWidth - 1)
+            #expect(keyPart.frame.minX >= 0 && labelPart.frame.maxX <= width)
+            #expect(abs(keyPart.frame.midY - labelPart.frame.midY) < 2)
+        }
+    }
+
     private struct MountedReview: View {
         let state: TaskReviewPaneState
         var body: some View {
@@ -254,19 +431,23 @@ struct TaskReviewPaneTests {
                      closedGroups: closed, replaceNodes: replace, nodes: replace ? nodes : [])
     }
 
-    private func windowContent(anchor: UInt32, hidden: HiddenRowRanges = .empty, resident: Bool = false) throws -> GUIWindowContent {
+    private func windowContent(anchor: UInt32, hidden: HiddenRowRanges = .empty, resident: Bool = false,
+                               texts: [String] = ["aé中", "@@ 1", "lib/b.ex"],
+                               cursorVisible: Bool = true) throws -> GUIWindowContent {
         let rect = GUICellRect(row: 0, col: 0, width: 30, height: 12)
+        let count = UInt32(texts.count)
         let geometry = GUIPaneGeometry(windowId: 7, totalRect: rect, contentRect: rect, textRect: rect,
             gutterRect: .init(row: 0, col: 0, width: 0, height: 12), clipRect: rect,
-            viewport: .init(top: anchor, left: 0, rows: 3, cols: 30, totalLines: 3, visualRowOffset: 0, totalVisualRows: 3),
+            viewport: .init(top: anchor, left: 0, rows: UInt16(count), cols: 30, totalLines: count, visualRowOffset: 0, totalVisualRows: count),
             gutterMetrics: .init(lineNumberWidth: 0, signColWidth: 0), hitRegions: [])
         let scroll = GUIScrollPresentation(windowId: 7, resetRequired: false, anchorTop: anchor, anchorLeft: 0,
-            anchorVisualRowOffset: 0, visibleStartLine: anchor, visibleEndLine: 3, overscanStartLine: 0,
-            overscanEndLine: 3, contentEpoch: 1, layoutGeneration: 1)
-        let rows = ["aé中", "@@ 1", "lib/b.ex"].enumerated().map { index, text in
+            anchorVisualRowOffset: 0, visibleStartLine: anchor, visibleEndLine: count, overscanStartLine: 0,
+            overscanEndLine: count, contentEpoch: 1, layoutGeneration: 1)
+        let rows = texts.enumerated().map { index, text in
             GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index), contentHash: UInt32(index), text: text, spans: [])
         }
-        return try GUIWindowContent(windowId: 7, fullRefresh: true, contentEpoch: 1, cursorRow: 0, cursorCol: 0,
+        return try GUIWindowContent(windowId: 7, fullRefresh: true, contentEpoch: 1, cursorVisible: cursorVisible,
+            cursorRow: 0, cursorCol: 0,
             cursorShape: .block, rowStoreMode: resident ? .resident : .windowed, rows: rows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: hidden)

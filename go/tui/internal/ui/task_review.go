@@ -312,13 +312,13 @@ func (m Model) taskReviewBorderLabels(review taskReviewState, box uiRect, room, 
 			default:
 				continue
 			}
-			// The bottom border prioritizes decision, close, and diff controls
-			// on a compact pane, never a second row or a bare list of keys.
+			// Keep the selected change's labeled decisions together. Bulk,
+			// close, and navigation can use the space left on the border.
 			priority := 2
 			switch field.Text {
-			case "y", "n", "Y", "q":
+			case "y", "n", "=":
 				priority = 0
-			case "=", "]h":
+			case "Y", "q":
 				priority = 1
 			}
 			label := strings.TrimSpace(node.Fields[i+1].Text)

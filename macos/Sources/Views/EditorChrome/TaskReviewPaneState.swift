@@ -6,21 +6,37 @@ import Observation
 public struct TaskReviewPane: Identifiable, Equatable {
     public let document: Wire.TaskReviewDocument
     public let content: GUIWindowContent
+    private let residentCursor: GUIResidentCursor?
+    /// Resolve the actual committed cursor against the same ranks as the body rows.
+    var cursorViewportRow: Int? {
+        if let cursor = residentCursor {
+            guard cursor.eligible,
+                  let rank = content.hiddenRows.visibleRank(ofStoreIndex: Int(cursor.row)),
+                  rank >= content.presentationRowOrigin else { return nil }
+            return rank - content.presentationRowOrigin
+        }
+        return content.cursorVisible ? Int(content.cursorRow) : nil
+    }
+    var cursorColumn: Int { Int(residentCursor?.col ?? content.cursorCol) }
     public var id: UInt16 { document.windowID }
     public var selectedFileID: String? {
         if let selected = document.selectedFileID { return selected }
-        guard let row = content.row(atPresentationRow: Int(content.cursorRow))?.row,
+        guard let cursorRow = cursorViewportRow,
+              let row = content.row(atPresentationRow: cursorRow)?.row,
               let node = document.nodes[row.bufLine], node.kind == .file else { return nil }
         return node.id
     }
 
-    public init(document: Wire.TaskReviewDocument, content: GUIWindowContent) {
+    public init(document: Wire.TaskReviewDocument, content: GUIWindowContent,
+                residentCursor: GUIResidentCursor? = nil) {
         self.document = document
         self.content = content
+        self.residentCursor = residentCursor
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.content.renderIdentity == rhs.content.renderIdentity && lhs.document == rhs.document
+        lhs.content.renderIdentity == rhs.content.renderIdentity && lhs.document == rhs.document &&
+            lhs.residentCursor == rhs.residentCursor
     }
 
     /// Use the window store's visible ranks, including its committed folds and anchor.

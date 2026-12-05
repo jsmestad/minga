@@ -300,6 +300,45 @@ func TestTaskReviewBulkOfferDoesNotRequireSelectedChange(t *testing.T) {
 	}
 }
 
+func TestTaskReviewCompactFooterKeepsDecisionAndDiffLabels(t *testing.T) {
+	for _, diff := range []string{"Diff", "Hide diff"} {
+		t.Run(diff, func(t *testing.T) {
+			model, chrome := reviewTreeFixture(t, nil) // 80×24, Review beside source
+			actions := reviewNode("actions", "", 0xfffffff1, generated.TaskReviewNodeKindActions, 0,
+				reviewField(generated.TaskReviewFieldRoleKeepKey, "y", protocol.TaskReviewSelectedCommand), reviewField(generated.TaskReviewFieldRolePrimaryAction, " Keep", protocol.TaskReviewSelectedCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleRejectKey, "n", protocol.TaskReviewSelectedCommand), reviewField(generated.TaskReviewFieldRolePrimaryAction, " Reject", protocol.TaskReviewSelectedCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleKey, "=", protocol.TaskReviewSelectedCommand), reviewField(generated.TaskReviewFieldRoleAction, " "+diff, protocol.TaskReviewSelectedCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleKey, "Y", protocol.TaskReviewCommand), reviewField(generated.TaskReviewFieldRoleAction, " Keep all", protocol.TaskReviewCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleKey, "]h", protocol.TaskReviewCommand), reviewField(generated.TaskReviewFieldRoleAction, " Next", protocol.TaskReviewCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleKey, "↩", protocol.TaskReviewSelectedCommand), reviewField(generated.TaskReviewFieldRoleAction, " Go to", protocol.TaskReviewSelectedCommand),
+				reviewField(generated.TaskReviewFieldRolePlain, " ", 0),
+				reviewField(generated.TaskReviewFieldRoleKey, "q", protocol.TaskReviewCommand), reviewField(generated.TaskReviewFieldRoleAction, " Close", protocol.TaskReviewCommand))
+			chrome.Chrome.TaskReview.ReplaceNodes = 0
+			chrome.Chrome.TaskReview.Nodes = []generated.TaskReviewNode{actions}
+			model = applyTo(t, model, beginFrame(2, 1), chrome, commitFrame(2))
+			view := model.View()
+			footer := strings.Split(renderedBody(model), "\n")[7]
+			if !strings.Contains(footer, "y Keep n Reject = "+diff+" Y all") {
+				t.Fatalf("compact Review lost labeled actions: %q", footer)
+			}
+			for _, index := range []uint16{0, 1, 3, 4, 6, 7, 9, 10} {
+				hit := findTaskReviewHit(t, model, actions.Line, index)
+				view.OnMouse(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: hit.box.X + hit.box.Width - 1, Y: hit.box.Y}))
+				click := model.presentedClick.take()
+				want := protocol.EncodeTaskReviewField(rankWindowID, reviewTestGeneration, 100, actions.Line, index)
+				if !click.claimed || !bytes.Equal(click.packet, want) {
+					t.Fatalf("visible field %d sent %x, want %x", index, click.packet, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTaskReviewEmptyAndCompletedDrawersStayBesideSource(t *testing.T) {
 	for _, test := range []struct {
 		message, key, label string

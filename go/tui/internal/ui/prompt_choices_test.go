@@ -105,6 +105,41 @@ func TestReviewPromptFrameFitsTheScopeAndExactChoices(t *testing.T) {
 	}
 }
 
+func TestReviewConfirmationShowsWholeKeepAllConsequenceAt80x24(t *testing.T) {
+	model := New(80, 24, nil)
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 7}}
+	mini := protocol.Minibuffer{Visible: true, Mode: reviewConfirmationMode, Generation: 73, CursorPos: 0xFFFF,
+		Prompt: "Keep all 3 changes in 2 files? Kept changes stay marked until your next commit.",
+		Items: []protocol.MinibufferCandidate{
+			{ID: "Yes", Label: "Yes", Annotation: "y"},
+			{ID: "No", Label: "No", Annotation: "n / Esc"},
+		},
+	}
+	shown := renderPromptChoiceFixture(&model, mini)
+	lines := strings.Split(shown, "\n")
+	if len(lines) != 24 || model.layout.footer.Height != 4 ||
+		!strings.Contains(lines[20], "Keep all 3 changes in 2 files?") ||
+		!strings.Contains(lines[21], "Kept changes stay marked until your next commit.") ||
+		!strings.Contains(lines[22], "y Yes n / Esc No") {
+		t.Fatalf("80×24 confirmation lost scope, consequence or choices:\n%s", shown)
+	}
+	presented, _ := model.presentedPromptReviewHandler()
+	for _, item := range mini.Items {
+		zone := waitForZone(t, model, zoneIDPromptChoice(mini.Generation, item.ID))
+		click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: zone.EndX, Y: zone.StartY})
+		packet, ok := presented(click)
+		want := protocol.EncodeGUISemanticItemActivate(4, 1, mini.Generation, []byte(item.ID))
+		if !ok || !bytes.Equal(packet, want) {
+			t.Fatalf("visible %s choice sent %x, want %x", item.ID, packet, want)
+		}
+	}
+	if model.reviewConfirmationInput() == nil ||
+		model.reviewConfirm.keys.capture(tea.KeyPressMsg{Code: 'y', Text: "y"}) != (presentedReviewChoice{73, "Yes"}) ||
+		model.reviewConfirm.keys.capture(tea.KeyPressMsg{Code: 'n', Text: "n"}) != (presentedReviewChoice{73, "No"}) {
+		t.Fatal("fully displayed question cannot be answered with its keys")
+	}
+}
+
 func TestReviewConfirmationCarriesOnlyTheQuestionAcquiredBeforeInput(t *testing.T) {
 	model := New(80, 24, nil)
 	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 7}}
