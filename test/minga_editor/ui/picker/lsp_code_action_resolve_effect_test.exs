@@ -45,13 +45,17 @@ defmodule MingaEditor.UI.Picker.LspCodeActionResolveEffectTest do
     SyncServer.put_clients(buffer, [client])
     on_exit(fn -> SyncServer.remove_buffer(buffer) end)
 
+    snapshot = Minga.Buffer.text_snapshot(buffer)
+    uri = SyncServer.path_to_uri(path)
+
     context = %DocumentContext{
       client: client,
       buffer: buffer,
-      uri: SyncServer.path_to_uri(path),
-      buffer_revision: Minga.Buffer.version(buffer),
-      buffer_sequence: 0,
+      uri: uri,
+      buffer_revision: snapshot.version,
+      buffer_sequence: snapshot.sequence,
       lsp_version: 1,
+      workspace_baselines: %{uri => Minga.LSP.Client.OpenDocument.open(uri, buffer, snapshot)},
       encoding: :utf16
     }
 

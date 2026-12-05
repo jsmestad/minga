@@ -228,6 +228,8 @@ defmodule Minga.LSP.Client do
   Admits and registers a document request against one exact buffer state.
 
   `snapshot` is the buffer's text with the version and change sequence it was read at. The request is admitted when the server holds the text at that sequence. When the server holds older text, the snapshot's text is sent as a full change first; the didChange and the request are emitted from the same Client callback, which gives them one mailbox ordering authority. When the server already holds newer text, the request is refused with `:stale_document`.
+
+  The returned document context also carries the synchronized workspace identities at dispatch for callers that receive workspace edits.
   """
   @spec request_document(
           GenServer.server(),
@@ -626,7 +628,11 @@ defmodule Minga.LSP.Client do
         state = put_pending(state, id, method, {:async, caller, ref})
 
         baseline =
-          if scope == :workspace, do: state.open_documents, else: document_context(state, doc)
+          if scope == :workspace do
+            state.open_documents
+          else
+            %{document_context(state, doc) | workspace_baselines: state.open_documents}
+          end
 
         {:reply, {:ok, ref, baseline}, state}
 

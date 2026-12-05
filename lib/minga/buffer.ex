@@ -19,6 +19,7 @@ defmodule Minga.Buffer do
   alias Minga.Buffer.FileMutation
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.SaveIntent
+  alias Minga.Buffer.TextSnapshot
 
   @type t :: GenServer.server()
   @type server :: t()
@@ -714,6 +715,16 @@ defmodule Minga.Buffer do
   defdelegate replace_content_if_version(server, expected_version, new_content, source \\ :user),
     to: BufferProcess
 
+  @doc "Atomically replaces content only while this exact file and snapshot revision are current."
+  @spec replace_content_if_snapshot(
+          t(),
+          TextSnapshot.identity(),
+          String.t(),
+          Minga.Buffer.State.edit_source()
+        ) :: {:ok, non_neg_integer()} | {:error, :read_only | :stale}
+  defdelegate replace_content_if_snapshot(server, identity, new_content, source),
+    to: BufferProcess
+
   @doc "Atomically replaces a half-open byte range as its own undo entry when `expected_version` is current."
   @spec replace_byte_range_if_version(
           t(),
@@ -1168,6 +1179,10 @@ defmodule Minga.Buffer do
   @doc "Returns the atomic content version and monotonic change sequence."
   @spec sync_revision(t()) :: {non_neg_integer(), ChangeLog.sequence()}
   defdelegate sync_revision(server), to: BufferProcess
+
+  @doc "Returns the file and exact snapshot identity without reading or copying its text."
+  @spec file_sync_revision(t()) :: TextSnapshot.identity()
+  defdelegate file_sync_revision(server), to: BufferProcess
 
   @doc """
   Runs `fun` in the buffer process on the text at change sequence `sequence` without waiting for it: it receives the line count and a line reader, and only its result crosses back, as `{:buffer_lines, tag, {:ok, result} | :stale}` to `reply_to`. `:stale` means the buffer is at another sequence.

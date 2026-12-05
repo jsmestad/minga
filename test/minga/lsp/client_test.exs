@@ -412,6 +412,63 @@ defmodule Minga.LSP.ClientTest do
       assert_receive {:lsp_response, ^ref, {:ok, "eleven"}}, @event_timeout
     end
 
+    test "document request keeps the producing client's secondary snapshots at dispatch", %{
+      client: client
+    } do
+      origin = self()
+      secondary = start_supervised!({BufferProcess, content: "secondary"})
+      secondary_uri = "file:///tmp/secondary.ex"
+      old = BufferProcess.text_snapshot(secondary)
+      Client.did_open(client, secondary_uri, "elixir", secondary, old)
+      Client.did_open(client, @uri, "elixir", origin, snapshot("one", 7, 3))
+
+      assert {:ok, ref, context} =
+               Client.request_document(
+                 client,
+                 @uri,
+                 origin,
+                 snapshot("one", 7, 3),
+                 "mock/document_text",
+                 %{"textDocument" => %{"uri" => @uri}}
+               )
+
+      :ok = BufferProcess.insert_text(secondary, "local_")
+      newer = BufferProcess.text_snapshot(secondary)
+      Client.did_change(client, secondary_uri, secondary, newer)
+
+      assert :ok =
+               Client.validate_document_version(
+                 client,
+                 secondary_uri,
+                 2,
+                 secondary,
+                 newer.version,
+                 newer.sequence
+               )
+
+      assert_receive {:lsp_response, ^ref, {:ok, "one"}}, @event_timeout
+
+      baseline = Map.fetch!(context.workspace_baselines, secondary_uri)
+
+      assert :ok =
+               Minga.LSP.Client.OpenDocument.validate(
+                 baseline,
+                 1,
+                 secondary,
+                 old.version,
+                 old.sequence
+               )
+
+      assert {:error, :version_mismatch} =
+               Minga.LSP.Client.OpenDocument.validate(
+                 baseline,
+                 1,
+                 secondary,
+                 newer.version,
+                 newer.sequence
+               )
+    end
+
     test "reopen replaces document identity and resets the wire mapping", %{client: client} do
       first_buffer = spawn(fn -> receive do: (:stop -> :ok) end)
       second_buffer = spawn(fn -> receive do: (:stop -> :ok) end)
