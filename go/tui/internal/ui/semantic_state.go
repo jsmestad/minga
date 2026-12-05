@@ -255,7 +255,7 @@ func (m Model) completionInputPending() bool {
 	return m.completionPendingInputSeq != 0 || m.completionAwaitingSequence
 }
 
-// Paste and activation carry no sequence. Only the receipt of a later sequenced key can cover them.
+// Paste, pointer navigation, and activation carry no sequence. Only a later sequenced key receipt can cover them.
 func (m *Model) fenceCompletionInput(seq uint32) {
 	m.completionAwaitingSequence = seq == 0
 	m.completionPendingInputSeq = seq
@@ -268,14 +268,14 @@ func (m *Model) sendSemanticInput(packet []byte) {
 	}
 }
 
-func (m *Model) fenceCompletionPaste() {
+func (m *Model) discardUnsequencedCompletionPreview() {
 	m.fenceCompletionInput(0)
 	m.localPresentation.discardIdentity(presentationCompletion)
 }
 
 func (m *Model) previewCompletionKey(msg tea.KeyPressMsg, packet []byte, seq uint32, focused bool) {
 	if packet[0] == generated.OPPasteEvent {
-		m.fenceCompletionPaste()
+		m.discardUnsequencedCompletionPreview()
 		return
 	}
 	if focused && !m.completionInputPending() {

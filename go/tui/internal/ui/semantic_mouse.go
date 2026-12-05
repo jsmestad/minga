@@ -521,15 +521,16 @@ func (m Model) completionMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 }
 
 type presentedMouseClick struct {
-	packet         []byte
-	output         outputDrawerPress
-	claimed        bool
-	maskedGit      bool
-	openSidebarHit bool // The published sidebar was not covered by a modal.
-	sidebarModal   bool
-	fileTreeRow    *fileTreeRowHit
-	epoch          *atomic.Uint64
-	observedEpoch  uint64
+	packet          []byte
+	output          outputDrawerPress
+	claimed         bool
+	maskedGit       bool
+	openSidebarHit  bool // The published sidebar was not covered by a modal.
+	sidebarModal    bool
+	fileTreeRow     *fileTreeRowHit
+	epoch           *atomic.Uint64
+	observedEpoch   uint64
+	completionWheel bool
 }
 
 func (c *presentedMouseClick) take() presentedMouseClick {
@@ -586,9 +587,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 		output = outputDrawerPresentation{}
 	}
 	hover, hoverStamp := m.presentedHoverHandler()
-	hoverWheel := m.presentedHoverWheel(layers)
+	popupWheel, wheelSurface := m.presentedPopupWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && popupWheel == nil && windowLabel == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -607,10 +608,11 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 				claim.openSidebarHit = true
 			}
 		}
-		if hoverWheel != nil {
-			if packet := hoverWheel(msg); packet != nil {
+		if popupWheel != nil {
+			if packet := popupWheel(msg); packet != nil {
 				claim.claimed = true
 				claim.packet = packet
+				claim.completionWheel = wheelSurface == surfaceIDCompletionMenu
 				return nil
 			}
 		}
@@ -675,12 +677,12 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ output.stamp()
 }
 
-func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
+func (m Model) presentedPopupWheel(layers []*lipgloss.Layer) (func(tea.MouseMsg) []byte, uint16) {
 	winner, ok := m.overlayWinner()
-	if !ok || winner.surfaceID != surfaceIDHoverPopup {
-		return nil
+	if !ok || (winner.surfaceID != surfaceIDHoverPopup && winner.surfaceID != surfaceIDCompletionMenu) {
+		return nil, 0
 	}
-	grid, hoverZ := m.layout.grid, winner.order+2
+	grid, popupZ := m.layout.grid, winner.order+2
 	return func(msg tea.MouseMsg) []byte {
 		mouse := msg.Mouse()
 		delta, horizontal := wheelScroll(mouse)
@@ -694,7 +696,7 @@ func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) 
 				topZ = max(topZ, layer.GetZ())
 			}
 		}
-		if topZ != hoverZ {
+		if topZ != popupZ {
 			return nil
 		}
 		button := byte(0x40)
@@ -703,7 +705,7 @@ func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) 
 		}
 		col, row := grid.Translate(mouse.X, mouse.Y)
 		return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), protocol.MousePress, 1)
-	}
+	}, winner.surfaceID
 }
 
 type gutterActHit struct {
