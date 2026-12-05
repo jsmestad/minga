@@ -153,12 +153,11 @@ defmodule Minga.Storyboard.RegistryTest do
   end
 
   @tag scenario: "minga.conversation.source_link"
-  test "the actual completed edit opens its exact file and returns to the unsent draft" do
+  test "the source picker and filename open the same completed edit and return to the draft" do
     entry = Registry.fetch!("minga.conversation.source_link")
 
-    Explorer.with_session(
-      fn -> Registry.drive(entry) end,
-      fn session ->
+    for action <- [:keyboard, :pointer] do
+      Explorer.with_session(fn -> Registry.drive(entry) end, fn session ->
         session =
           session
           |> Session.press("i")
@@ -166,6 +165,8 @@ defmodule Minga.Storyboard.RegistryTest do
           |> Session.press("esc")
 
         model = Session.model(session)
+        assert model.mode == :normal
+        assert model.ui.agent_chat.input_focused
 
         [{id, offer}] =
           Enum.flat_map(model.ui.agent_chat.resident_messages, fn
@@ -174,9 +175,34 @@ defmodule Minga.Storyboard.RegistryTest do
             _other -> []
           end)
 
-        target = MingaEditor.Agent.TranscriptSourceTarget.new(offer, id)
+        opened =
+          case action do
+            :keyboard ->
+              transcript = Session.press(session, "esc")
+              transcript_model = Session.model(transcript)
+              assert transcript_model.mode == :normal
+              assert transcript_model.focus.surface == :agent
+              refute transcript_model.ui.agent_chat.input_focused
 
-        opened = Session.click(session, {:gui_action, {:agent_open_transcript_source, target}})
+              choosing = Session.press(transcript, "gf")
+              picker = Session.model(choosing)
+
+              assert picker.focus.surface == :picker
+              assert picker.picker_title == "Open source from completed step"
+
+              assert [%{label: "lib/retry.ex", description: "Edited · step " <> step}] =
+                       picker.ui.picker.items
+
+              assert step == Integer.to_string(id)
+              assert picker.ui.picker.enter_selects?
+              Session.press(choosing, "↩")
+
+            :pointer ->
+              target = MingaEditor.Agent.TranscriptSourceTarget.new(offer, id)
+              Session.click(session, {:gui_action, {:agent_open_transcript_source, target}})
+          end
+
+        assert Registry.classify(Session.model(opened)) == "edit.plain"
         state = Minga.Test.EditorCase.editor_state(opened.ctx)
 
         assert %{content: {:buffer, buffer}} =
@@ -190,6 +216,19 @@ defmodule Minga.Storyboard.RegistryTest do
 
         returned = opened |> Session.press("SPC a v") |> Session.model()
         assert returned.ui.agent_chat.prompt == "An unsent follow-up"
+      end)
+    end
+  end
+
+  @tag scenario: "minga.conversation.source_link"
+  test "q in transcript Normal closes the completed conversation and restores source focus" do
+    Explorer.with_session(
+      fn -> Registry.drive("minga.conversation.source_link") end,
+      fn session ->
+        closed = session |> Session.press("q") |> Session.model()
+        refute closed.ui.agent_chat.visible?
+        assert closed.focus.window_id == session.home_window
+        assert Registry.classify(closed) == "edit.plain"
       end
     )
   end

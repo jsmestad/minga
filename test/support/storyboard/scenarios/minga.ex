@@ -593,10 +593,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
             turn: :completed
           ]
         ],
-        reach: "SPC a v esc",
+        reach: "SPC a v esc esc",
         recognize: fn
-          %Model{focus: %{surface: :agent}, mode: :normal, conversation: %{blocks: blocks}} =
-              model ->
+          %Model{
+            focus: %{surface: :agent},
+            mode: :normal,
+            conversation: %{blocks: blocks},
+            ui: %{agent_chat: %{input_focused: false}}
+          } = model ->
             conversation?(model, :working) and {:source_link, "Edited", "retry.ex"} in blocks
 
           %Model{} ->
