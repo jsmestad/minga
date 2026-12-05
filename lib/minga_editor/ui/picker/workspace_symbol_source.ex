@@ -19,7 +19,6 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
 
   @request_timeout 5_000
 
@@ -92,12 +91,6 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
     end
 
     state
-  end
-
-  @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state) do
-    Source.restore_or_keep(state)
   end
 
   # ── Private ────────────────────────────────────────────────────────────────

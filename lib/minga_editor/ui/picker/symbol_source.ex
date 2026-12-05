@@ -14,7 +14,6 @@ defmodule MingaEditor.UI.Picker.SymbolSource do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
 
   @doc """
   Opens the picker on the active buffer's document symbols.
@@ -48,10 +47,6 @@ defmodule MingaEditor.UI.Picker.SymbolSource do
   end
 
   def on_select(_item, state), do: state
-
-  @impl true
-  @spec on_cancel(EditorState.t()) :: EditorState.t()
-  def on_cancel(state), do: Source.restore_or_keep(state)
 
   @spec format_candidate(Symbol.t()) :: Item.t()
   defp format_candidate(%Symbol{kind: kind, name: name, range: {row, col, _end_row, _end_col}}) do

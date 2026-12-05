@@ -72,6 +72,4 @@ defmodule MingaEditor.UI.Picker.RecentFileSource do
   @impl true
   @spec on_action(term(), Item.t(), term()) :: term()
   def on_action(action, item, state), do: FileSource.on_action(action, item, state)
-  @impl true
-  def on_cancel(state), do: Source.restore_or_keep(state)
 end

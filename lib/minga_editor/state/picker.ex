@@ -3,7 +3,7 @@ defmodule MingaEditor.State.Picker do
   Groups picker-related fields from EditorState.
 
   Tracks the current picker instance, the source module providing candidates,
-  and the buffer index to restore on cancel.
+  and the exact editor location to restore on cancel.
   """
 
   alias MingaEditor.State.Picker.ActivationOffer
@@ -45,12 +45,19 @@ defmodule MingaEditor.State.Picker do
   @typedoc "Where a landing fetch leaves the selection: at the same position, or on the same item."
   @type fetch_selection :: :position | :item
 
+  @typedoc "The buffer, pane and cursor checkpoint from which the picker opened."
+  @type origin :: %{
+          tab: MingaEditor.State.Tab.id() | nil,
+          window: MingaEditor.Window.id(),
+          buffer: pid(),
+          cursor: Minga.Buffer.Cursor.checkpoint()
+        }
+
   @type t :: %__MODULE__{
           picker: MingaEditor.UI.Picker.t() | nil,
           source: module() | nil,
           callback_source: callback_source(),
-          restore: non_neg_integer() | nil,
-          restore_cursor: Minga.Buffer.position() | nil,
+          restore: origin() | nil,
           restore_theme: MingaEditor.UI.Theme.t() | nil,
           context: map() | nil,
           extension: Extension.t() | nil,
@@ -70,7 +77,6 @@ defmodule MingaEditor.State.Picker do
             source: nil,
             callback_source: nil,
             restore: nil,
-            restore_cursor: nil,
             restore_theme: nil,
             context: nil,
             extension: nil,
@@ -95,7 +101,7 @@ defmodule MingaEditor.State.Picker do
           MingaEditor.UI.Picker.t(),
           module(),
           callback_source(),
-          non_neg_integer() | nil,
+          origin() | nil,
           MingaEditor.UI.Theme.t() | nil,
           map() | nil,
           MingaEditor.UI.Picker.Source.layout()
@@ -116,15 +122,6 @@ defmodule MingaEditor.State.Picker do
   end
 
   @doc """
-  Remembers the cursor of the buffer the picker restores, so restoring the origin also returns the cursor that a preview moved.
-
-  It is also where a confirmed pick's jump starts in the jump list.
-  """
-  @spec remember_origin_cursor(t(), Minga.Buffer.position() | nil) :: t()
-  def remember_origin_cursor(%__MODULE__{} = picker_state, cursor),
-    do: %{picker_state | restore_cursor: cursor}
-
-  @doc """
   Opens a child picker in place of `parent` and keeps `parent` to return to.
 
   The child starts a fresh query session so frontends show its empty query. The parent keeps its rows, query, and selection unchanged.
@@ -137,7 +134,6 @@ defmodule MingaEditor.State.Picker do
       source: source,
       callback_source: callback_source,
       restore: parent.restore,
-      restore_cursor: parent.restore_cursor,
       restore_theme: parent.restore_theme,
       context: context,
       layout: layout,
@@ -156,9 +152,22 @@ defmodule MingaEditor.State.Picker do
     do: begin_query_session(parent)
 
   @doc "Builds a picker session with immutable callback arguments and no built-in context."
-  @spec extension_loading(Picker.t(), module(), PublicSource.owner(), Extension.t()) :: t()
-  def extension_loading(picker, source, owner, %Extension{} = extension) do
-    %__MODULE__{picker: picker, source: source, callback_source: owner, extension: extension}
+  @spec extension_loading(
+          Picker.t(),
+          module(),
+          PublicSource.owner(),
+          Extension.t(),
+          origin() | nil
+        ) ::
+          t()
+  def extension_loading(picker, source, owner, %Extension{} = extension, origin) do
+    %__MODULE__{
+      picker: picker,
+      source: source,
+      callback_source: owner,
+      extension: extension,
+      restore: origin
+    }
     |> begin_query_session()
   end
 

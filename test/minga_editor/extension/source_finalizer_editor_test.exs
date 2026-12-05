@@ -554,7 +554,7 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
             picker,
             BlockingSource,
             source,
-            state.workspace.buffers.active_index,
+            MingaEditor.UI.Picker.Source.capture_origin(state),
             state.appearance.theme,
             %{test_pid: test_pid},
             :bottom
@@ -664,7 +664,7 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
             picker,
             BlockingSource,
             source,
-            state.workspace.buffers.active_index,
+            MingaEditor.UI.Picker.Source.capture_origin(state),
             state.appearance.theme,
             %{test_pid: test_pid},
             :bottom

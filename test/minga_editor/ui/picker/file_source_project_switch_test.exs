@@ -260,7 +260,7 @@ defmodule MingaEditor.UI.Picker.FileSourceProjectSwitchTest do
     picker_state = %PickerState{
       picker: Picker.new([item], title: "Files"),
       source: FileSource,
-      restore: state.workspace.buffers.active_index
+      restore: MingaEditor.UI.Picker.Source.capture_origin(state)
     }
 
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
@@ -277,7 +277,7 @@ defmodule MingaEditor.UI.Picker.FileSourceProjectSwitchTest do
       %PickerState{
         picker: picker,
         source: FileSource,
-        restore: state.workspace.buffers.active_index
+        restore: MingaEditor.UI.Picker.Source.capture_origin(state)
       }
       |> PickerState.begin_query_session()
 

@@ -13,7 +13,7 @@ defmodule MingaEditor.State.ModalOverlayTest do
   alias MingaEditor.UI.Picker, as: UIPicker
 
   defp picker_payload(label \\ "test") do
-    PickerPayload.new(%Picker{picker: UIPicker.new([], title: label), source: nil, restore: 7},
+    PickerPayload.new(%Picker{picker: UIPicker.new([], title: label), source: nil},
       opened_at: 1_000
     )
   end

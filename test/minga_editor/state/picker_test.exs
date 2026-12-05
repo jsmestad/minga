@@ -170,12 +170,13 @@ defmodule MingaEditor.State.PickerTest do
       target_picker = Picker.new([], title: "Search")
       theme = Theme.get!(Theme.default())
       stale_revision = make_ref()
+      origin = %{tab: 1, window: 3, buffer: self(), cursor: {{2, 4}, 0}}
 
       state =
         %PickerState{
           picker: original_picker,
           source: MingaEditor.UI.Picker.FileSource,
-          restore: 3,
+          restore: origin,
           restore_theme: theme,
           context: %{query: "needle"},
           query_generation: 7,
@@ -201,7 +202,7 @@ defmodule MingaEditor.State.PickerTest do
       assert PickerState.mode_prefix(switched) == "#"
       assert switched.load_status == :ready
       assert switched.fetch_revision == nil
-      assert switched.restore == 3
+      assert switched.restore == origin
       assert switched.restore_theme == theme
       assert switched.context == %{query: "needle"}
       assert switched.query_generation == 7
@@ -221,7 +222,7 @@ defmodule MingaEditor.State.PickerTest do
       assert restored.source == MingaEditor.UI.Picker.FileSource
       assert restored.source_switch == :original
       assert PickerState.mode_prefix(restored) == ""
-      assert restored.restore == 3
+      assert restored.restore == origin
       assert restored.restore_theme == theme
       assert restored.context == %{query: "needle"}
       assert restored.query_generation == 7
@@ -234,7 +235,7 @@ defmodule MingaEditor.State.PickerTest do
       source = {:extension, :picker_owner}
       picker = MingaEditor.UI.Picker.new([], title: "Owned")
 
-      state = PickerState.loading(picker, __MODULE__, source, 0, nil, %{query: "x"}, :bottom)
+      state = PickerState.loading(picker, __MODULE__, source, nil, nil, %{query: "x"}, :bottom)
       {state, revision} = PickerState.begin_fetch(state)
 
       assert PickerState.owned_by?(state, source)

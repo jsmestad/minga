@@ -34,6 +34,7 @@ defmodule MingaEditor.PickerUITest do
   alias MingaEditor.UI.Picker.FileSource
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
+  alias MingaEditor.UI.Picker.Source
   alias MingaEditor.VimState
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
@@ -60,7 +61,7 @@ defmodule MingaEditor.PickerUITest do
       %PickerState{
         picker: matching_buffer_picker(buffers.list),
         source: MingaEditor.UI.Picker.BufferSource,
-        restore: 0
+        restore: Source.capture_origin(state)
       }
       |> PickerState.begin_query_session()
 
@@ -100,7 +101,12 @@ defmodule MingaEditor.PickerUITest do
     picker_state = %PickerState{
       picker: picker,
       source: MingaEditor.UI.Picker.FileSource,
-      restore: 0
+      restore: %{
+        tab: 1,
+        window: win_id,
+        buffer: original_buf,
+        cursor: Minga.Buffer.cursor_checkpoint(original_buf)
+      }
     }
 
     state = %EditorState{
@@ -272,7 +278,7 @@ defmodule MingaEditor.PickerUITest do
     picker = Picker.new(items, title: "Test", max_visible: 10)
 
     picker_state =
-      %PickerState{picker: picker, source: source, restore: state.workspace.buffers.active_index}
+      %PickerState{picker: picker, source: source, restore: Source.capture_origin(state)}
       |> PickerState.begin_query_session()
 
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
@@ -286,7 +292,7 @@ defmodule MingaEditor.PickerUITest do
     state = TestHelpers.base_state(content: "initial")
 
     picker_state =
-      %PickerState{picker: picker, source: source, restore: 0}
+      %PickerState{picker: picker, source: source, restore: Source.capture_origin(state)}
       |> PickerState.begin_query_session()
 
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
@@ -311,7 +317,7 @@ defmodule MingaEditor.PickerUITest do
       %PickerState{
         picker: Picker.new([%Item{id: candidate, label: "kept.bin"}], title: "Find file"),
         source: FileSource,
-        restore: state.workspace.buffers.active_index
+        restore: Source.capture_origin(state)
       }
       |> PickerState.begin_query_session()
 
@@ -359,7 +365,7 @@ defmodule MingaEditor.PickerUITest do
     picker_state = %PickerState{
       picker: picker,
       source: FileSource,
-      restore: state.workspace.buffers.active_index
+      restore: Source.capture_origin(state)
     }
 
     %{
@@ -835,8 +841,7 @@ defmodule MingaEditor.PickerUITest do
 
       picker_state = %PickerState{
         picker: picker,
-        source: Minga.Test.DeleteActionPickerSource,
-        restore: 0
+        source: Minga.Test.DeleteActionPickerSource
       }
 
       state = %EditorState{
@@ -862,7 +867,7 @@ defmodule MingaEditor.PickerUITest do
         Picker.new([%Item{id: :delete_me, label: "Delete me"}], title: "Delete Action Test")
 
       picker_state =
-        %PickerState{picker: picker, source: Minga.Test.DeleteActionPickerSource, restore: 0}
+        %PickerState{picker: picker, source: Minga.Test.DeleteActionPickerSource}
         |> PickerState.begin_query_session()
 
       state = %EditorState{
@@ -1009,8 +1014,7 @@ defmodule MingaEditor.PickerUITest do
       picker_state =
         %PickerState{
           picker: picker,
-          source: MingaEditor.UI.Picker.CommandSource,
-          restore: 0
+          source: MingaEditor.UI.Picker.CommandSource
         }
         |> PickerState.begin_query_session()
 
@@ -1049,7 +1053,7 @@ defmodule MingaEditor.PickerUITest do
         )
 
       picker_state =
-        %PickerState{picker: picker, source: FileSource, restore: 0}
+        %PickerState{picker: picker, source: FileSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1070,7 +1074,7 @@ defmodule MingaEditor.PickerUITest do
       picker = Picker.new([first, second], title: "Test")
 
       picker_state =
-        %PickerState{picker: picker, source: NoBulkActionsSource, restore: 0}
+        %PickerState{picker: picker, source: NoBulkActionsSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1099,7 +1103,7 @@ defmodule MingaEditor.PickerUITest do
         Picker.new([%Item{id: :first, label: "first"}], title: "Test") |> Picker.filter("f")
 
       picker_state =
-        %PickerState{picker: picker, source: NoBulkActionsSource, restore: 0}
+        %PickerState{picker: picker, source: NoBulkActionsSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1120,7 +1124,7 @@ defmodule MingaEditor.PickerUITest do
       picker = Picker.new([%Item{id: :first, label: "first"}], title: "Test")
 
       picker_state =
-        %PickerState{picker: picker, source: NoBulkActionsSource, restore: 0}
+        %PickerState{picker: picker, source: NoBulkActionsSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1167,7 +1171,7 @@ defmodule MingaEditor.PickerUITest do
       picker = Picker.new([item], title: "Test")
 
       picker_state =
-        %PickerState{picker: picker, source: NoBulkActionsSource, restore: 0}
+        %PickerState{picker: picker, source: NoBulkActionsSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1193,7 +1197,7 @@ defmodule MingaEditor.PickerUITest do
         |> ModalWorkflow.open(
           {:picker,
            PickerPayload.new(
-             %PickerState{picker: picker, source: NoBulkActionsSource, restore: 0}
+             %PickerState{picker: picker, source: NoBulkActionsSource}
              |> PickerState.begin_query_session()
            )}
         )
@@ -1216,7 +1220,7 @@ defmodule MingaEditor.PickerUITest do
       picker = Picker.new([first, second], title: "Test")
 
       picker_state =
-        %PickerState{picker: picker, source: LargePreviewSource, restore: 0}
+        %PickerState{picker: picker, source: LargePreviewSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1240,7 +1244,7 @@ defmodule MingaEditor.PickerUITest do
       item = %Item{id: :first, label: "first", meta: %{revision: 1}}
 
       picker_state =
-        %PickerState{picker: Picker.new([item]), source: NoBulkActionsSource, restore: 0}
+        %PickerState{picker: Picker.new([item]), source: NoBulkActionsSource}
         |> PickerState.begin_query_session()
 
       state =
@@ -1276,7 +1280,7 @@ defmodule MingaEditor.PickerUITest do
         |> ModalWorkflow.open(
           {:picker,
            PickerPayload.new(
-             %PickerState{picker: picker, source: FailingActionSource, restore: 0}
+             %PickerState{picker: picker, source: FailingActionSource}
              |> PickerState.begin_query_session()
            )}
         )
@@ -1505,7 +1509,7 @@ defmodule MingaEditor.PickerUITest do
     end
 
     test "hash mode switches from file to project search through async loading" do
-      {state, _original_buf, _preview_buf} = preview_promotion_state()
+      {state, original_buf, _preview_buf} = preview_promotion_state()
       scheduled = state_with_scheduler()
 
       state =
@@ -1519,7 +1523,7 @@ defmodule MingaEditor.PickerUITest do
       assert switched_pui.source_switch ==
                {:switched, MingaEditor.UI.Picker.FileSource, "#"}
 
-      assert switched_pui.restore == 0
+      assert switched_pui.restore.buffer == original_buf
       assert switched_pui.load_status == :loading
       assert is_reference(switched_pui.fetch_revision)
       assert switched_pui.picker.items == []
@@ -1527,7 +1531,7 @@ defmodule MingaEditor.PickerUITest do
     end
 
     test "backspace from hash mode restores file and makes old project search results stale" do
-      {state, _original_buf, _preview_buf} = preview_promotion_state()
+      {state, original_buf, _preview_buf} = preview_promotion_state()
       scheduled = state_with_scheduler()
 
       state =
@@ -1541,7 +1545,7 @@ defmodule MingaEditor.PickerUITest do
       {:picker, %{picker_ui: reverted_pui}} = reverted_state.shell_runtime.state.modal
       assert reverted_pui.source == MingaEditor.UI.Picker.FileSource
       assert reverted_pui.source_switch == :original
-      assert reverted_pui.restore == 0
+      assert reverted_pui.restore.buffer == original_buf
       refute PickerState.current_fetch?(reverted_pui, old_revision)
 
       sentinel_items = [%Item{id: :sentinel, label: "sentinel"}]
@@ -1672,7 +1676,7 @@ defmodule MingaEditor.PickerUITest do
       picker_state = %PickerState{
         picker: picker,
         source: source,
-        restore: state.workspace.buffers.active_index
+        restore: Source.capture_origin(state)
       }
 
       ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
@@ -1792,7 +1796,7 @@ defmodule MingaEditor.PickerUITest do
       picker_state = %PickerState{
         picker: picker,
         source: MingaEditor.UI.Picker.FileSource,
-        restore: state.workspace.buffers.active_index
+        restore: Source.capture_origin(state)
       }
 
       ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})

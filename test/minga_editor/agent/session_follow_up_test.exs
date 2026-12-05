@@ -258,7 +258,7 @@ defmodule MingaEditor.Agent.SessionFollowUpTest do
       %PickerState{
         picker: Picker.new([choice], title: "Sessions"),
         source: AgentSessionSource,
-        restore: 0
+        restore: MingaEditor.UI.Picker.Source.capture_origin(state)
       }
       |> PickerState.begin_query_session()
 

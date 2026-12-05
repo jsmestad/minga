@@ -437,10 +437,6 @@ defmodule MingaEditor.UI.Picker.FileSource do
   def pin_path(%Item{}), do: nil
 
   @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state), do: Source.restore_or_keep(state)
-
-  @impl true
   @spec actions(Item.t()) :: [MingaEditor.UI.Picker.Source.action_entry()]
   def actions(_item) do
     [{"Open", :open}]

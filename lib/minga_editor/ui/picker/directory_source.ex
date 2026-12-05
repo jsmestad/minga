@@ -170,10 +170,6 @@ defmodule MingaEditor.UI.Picker.DirectorySource do
   end
 
   @impl true
-  @spec on_cancel(MingaEditor.State.t()) :: MingaEditor.State.t()
-  def on_cancel(state), do: MingaEditor.UI.Picker.Source.restore_or_keep(state)
-
-  @impl true
   @spec actions(Item.t()) :: [MingaEditor.UI.Picker.Source.action_entry()]
   def actions(%Item{id: %FilesystemCandidate{kind: :directory}}), do: [{"Open folder", :open}]
   def actions(%Item{id: %FilesystemCandidate{kind: :file}}), do: [{"Open", :open}]

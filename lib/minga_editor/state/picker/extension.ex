@@ -12,18 +12,17 @@ defmodule MingaEditor.State.Picker.Extension do
   @type t :: %__MODULE__{
           args: term(),
           preview?: boolean(),
-          live_origin: pid() | nil,
           preview: preview(),
           page: PublicSource.page(),
           item_ids: MapSet.t()
         }
 
-  @enforce_keys [:args, :preview?, :live_origin]
-  defstruct [:args, :preview?, :live_origin, :preview, page: :done, item_ids: MapSet.new()]
+  @enforce_keys [:args, :preview?]
+  defstruct [:args, :preview?, :preview, page: :done, item_ids: MapSet.new()]
 
-  @spec new(term(), boolean(), pid() | nil) :: t()
-  def new(args, preview?, live_origin) do
-    %__MODULE__{args: args, preview?: preview?, live_origin: live_origin}
+  @spec new(term(), boolean()) :: t()
+  def new(args, preview?) do
+    %__MODULE__{args: args, preview?: preview?}
   end
 
   @spec put_preview(t(), preview()) :: t()

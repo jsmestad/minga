@@ -18,7 +18,6 @@ defmodule MingaEditor.UI.Picker.TodoSearchSource do
   alias MingaEditor.LspLocationNavigation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
 
   @max_results 1_000
 
@@ -68,10 +67,6 @@ defmodule MingaEditor.UI.Picker.TodoSearchSource do
   end
 
   def on_select(_item, state), do: state
-
-  @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state), do: Source.restore_or_keep(state)
 
   @spec parse_records(binary(), output_format(), non_neg_integer(), [marker()]) :: [marker()]
   defp parse_records(_output, _format, 0, acc), do: Enum.reverse(acc)

@@ -279,6 +279,74 @@ defmodule MingaEditor.Extension.PickerTest do
     assert state.workspace.buffers.active == origin
   end
 
+  @tag :tmp_dir
+  test "cancelling a live file preview restores its opening split, not the newly focused split",
+       %{
+         state: state,
+         tmp_dir: tmp_dir
+       } do
+    path = Path.join(tmp_dir, "preview.txt")
+    File.write!(path, "captured file preview")
+    origin = state.workspace.buffers.active
+    state = MingaEditor.Commands.Movement.execute(state, :split_vertical)
+    %{active: opening_pane, map: panes} = state.workspace.windows
+    [other] = Map.keys(panes) -- [opening_pane]
+
+    state = MingaEditor.WindowFocus.focus(state, other)
+    Minga.Buffer.move_to(origin, {2, 0})
+    state = MingaEditor.WindowFocus.focus(state, opening_pane)
+    assert Minga.Buffer.cursor(origin) == {0, 0}
+
+    state =
+      state
+      |> open(args({:file, path}))
+      |> apply_result(:picker_fetch)
+      |> apply_result(:picker_preview)
+
+    assert Minga.Buffer.file_path(state.workspace.buffers.active) == path
+    state = MingaEditor.WindowFocus.focus(state, other)
+    assert Minga.Buffer.cursor(origin) == {2, 0}
+
+    canceled = PickerUI.handle_key(state, 27, 0)
+    assert canceled.workspace.windows.active == opening_pane
+    assert canceled.workspace.windows.map[opening_pane].content == {:buffer, origin}
+    assert canceled.workspace.windows.map[other].content == {:buffer, origin}
+    assert Minga.Buffer.cursor(origin) == {0, 0}
+    assert MingaEditor.WindowFocus.focus(canceled, other).workspace.windows.active == other
+    assert Minga.Buffer.cursor(origin) == {2, 0}
+  end
+
+  @tag :tmp_dir
+  test "a preview arriving after pane focus changes cannot replace that pane before acceptance",
+       %{
+         state: state,
+         tmp_dir: tmp_dir
+       } do
+    path = Path.join(tmp_dir, "preview.txt")
+    File.write!(path, "late file preview")
+    origin = state.workspace.buffers.active
+    state = MingaEditor.Commands.Movement.execute(state, :split_vertical)
+    %{active: opening_pane, map: panes} = state.workspace.windows
+    [other] = Map.keys(panes) -- [opening_pane]
+    args = args(:blocked_preview)
+
+    state = state |> open(args) |> apply_result(:picker_fetch)
+    assert_receive {:preview, ^args, :first, worker}
+    state = MingaEditor.WindowFocus.focus(state, other)
+    send(worker, {:finish_preview, {:file, path}})
+    state = apply_result(state, :picker_preview)
+
+    assert state.workspace.windows.active == other
+    assert state.workspace.windows.map[other].content == {:buffer, origin}
+    assert [[{"late file preview", _fg, false}]] = picker_model(state).preview_lines
+
+    selected = PickerUI.handle_key(state, 13, 0)
+    assert_receive {:selected, %Item{id: :first}, ^args, :none}
+    assert selected.workspace.windows.active == opening_pane
+    assert selected.workspace.windows.map[other].content == {:buffer, origin}
+    assert selected.workspace.buffers.active == origin
+  end
+
   test "a fallback is selectable after the initial fetch and disappears when candidates match", %{
     state: state
   } do

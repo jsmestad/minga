@@ -10,7 +10,7 @@ defmodule MingaEditor.UI.Picker.Source do
 
   - `candidates/1` — returns the list of picker items given some context
   - `on_select/2` — called when the user selects an item; returns new editor state
-  - `on_cancel/1` — optionally called when the user cancels; defaults to returning the editor state unchanged
+  - `on_cancel/1` — optionally rolls back source-specific state when cancelled; the picker restores its opening editor location itself
   - `preview?/0` — legacy live-navigation preview flag (default: false)
   - `live_preview?/0` — whether navigating the picker should temporarily run `on_select/2` for the highlighted item (default: `preview?/0` for backwards compatibility)
   - `gui_preview?/0` — whether the GUI preview pane should be shown for this source (default: false)
@@ -40,7 +40,15 @@ defmodule MingaEditor.UI.Picker.Source do
   alias Minga.Extension.CallbackInvoker
   alias Minga.Extension.ContributionCleanup
   alias Minga.Extension.InvocationContext
+  alias Minga.Buffer
+  alias MingaEditor.BufferActivation
   alias MingaEditor.Frontend.Emit.Context, as: EmitContext
+  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Buffers
+  alias MingaEditor.State.Picker, as: PickerState
+  alias MingaEditor.State.Tab
+  alias MingaEditor.WindowFocus
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Empty
@@ -235,20 +243,42 @@ defmodule MingaEditor.UI.Picker.Source do
     empty: 1
   ]
 
-  @doc """
-  Default `on_cancel` implementation: restores the buffer that was active
-  when the picker opened (stored in the picker payload's `restore` field),
-  or returns state unchanged if no restore index was saved.
-  """
-  @spec restore_or_keep(MingaEditor.State.t()) :: MingaEditor.State.t()
-  def restore_or_keep(%MingaEditor.State{} = state) do
-    case state.shell_runtime.state.modal do
-      {:picker, %{picker_ui: %{restore: idx} = picker_ui}} when is_integer(idx) ->
-        restore_origin(state, idx, picker_ui.restore_cursor)
+  @doc "Captures the exact buffer and pane owning the cursor when the picker opens."
+  @spec capture_origin(EditorState.t()) :: PickerState.origin() | nil
+  def capture_origin(
+        %EditorState{workspace: %{buffers: %{active: buffer}, windows: windows}} = state
+      ) do
+    case Map.get(windows.map, windows.active) do
+      %{content: {:buffer, ^buffer}} when is_pid(buffer) ->
+        %{
+          tab: active_tab_id(state),
+          window: windows.active,
+          buffer: buffer,
+          cursor: Buffer.cursor_checkpoint(buffer)
+        }
 
-      _ ->
-        state
+      _non_buffer_surface ->
+        nil
     end
+  catch
+    :exit, {:noproc, {GenServer, :call, [^buffer, _, _]}} -> nil
+  end
+
+  @doc "Whether a live preview may still show content in its opening pane."
+  @spec origin_focused?(EditorState.t(), PickerState.origin()) :: boolean()
+  def origin_focused?(%EditorState{} = state, %{window: window} = origin) do
+    state.workspace.windows.active == window and origin_available?(state, origin)
+  end
+
+  @spec origin_available?(EditorState.t(), PickerState.origin()) :: boolean()
+  defp origin_available?(state, %{tab: tab, window: window, buffer: buffer}) do
+    tab == active_tab_id(state) and buffer in state.workspace.buffers.list and
+      Process.alive?(buffer) and
+      case Map.get(state.workspace.windows.map, window) do
+        %{content: {:buffer, _}} -> true
+        %{content: {:empty, :semantic}} -> true
+        _ -> false
+      end
   end
 
   @doc """
@@ -256,17 +286,63 @@ defmodule MingaEditor.UI.Picker.Source do
 
   Restoring is not a jump, so it never adds to the jump list; previews only showed other places.
   """
-  @spec restore_origin(MingaEditor.State.t(), non_neg_integer(), Minga.Buffer.position() | nil) ::
-          MingaEditor.State.t()
-  def restore_origin(%MingaEditor.State{} = state, index, cursor) when is_integer(index) do
-    state = MingaEditor.BufferActivation.activate(state, index, record_jump?: false)
+  @spec restore_origin(EditorState.t(), PickerState.origin() | nil, keyword()) :: EditorState.t()
+  def restore_origin(state, origin, opts \\ [])
 
-    case {state.workspace.buffers.active, cursor} do
-      {buffer, {_, _}} when is_pid(buffer) -> Minga.Buffer.move_to(buffer, cursor)
-      _no_cursor -> :ok
+  def restore_origin(%EditorState{} = state, nil, _opts), do: state
+
+  def restore_origin(
+        %EditorState{} = state,
+        %{window: window, buffer: buffer, cursor: cursor} = origin,
+        opts
+      ) do
+    cond do
+      not origin_available?(state, origin) ->
+        state
+
+      state.workspace.windows.active == window and state.workspace.buffers.active == buffer and
+          Buffer.cursor_checkpoint(buffer) == cursor ->
+        state
+
+      true ->
+        case WindowFocus.focus_result(state, window) do
+          {:ok, focused} ->
+            restore_focused_origin(focused, buffer, cursor, opts)
+
+          {:error, _reason} ->
+            state
+        end
     end
+  catch
+    :exit, {:noproc, {GenServer, :call, [^buffer, _, _]}} -> state
+  end
+
+  @spec restore_focused_origin(
+          EditorState.t(),
+          pid(),
+          Minga.Buffer.Cursor.checkpoint(),
+          keyword()
+        ) ::
+          EditorState.t()
+  defp restore_focused_origin(state, buffer, cursor, opts) do
+    Buffer.restore_cursor(buffer, cursor)
 
     state
+    |> BufferActivation.activate(
+      Buffers.switch_to_pid(state.workspace.buffers, buffer),
+      Keyword.put(opts, :record_jump?, false)
+    )
+    |> WindowFocus.remember_active_cursor()
+  catch
+    :exit, {:noproc, {GenServer, :call, [^buffer, _, _]}} -> state
+  end
+
+  @spec active_tab_id(EditorState.t()) :: Tab.id() | nil
+  defp active_tab_id(state) do
+    case Runtime.active_tab(state.shell_runtime) do
+      %Tab{id: id} -> id
+      nil -> nil
+    end
   end
 
   @doc "Returns the authoritative contribution source installed at callback invocation."

@@ -119,7 +119,7 @@ defmodule MingaEditor.Input.Picker do
     {:picker, %{picker_ui: %{layout: layout}}} = state.shell_runtime.state.modal
 
     case layout do
-      :centered -> PickerUI.close(state)
+      :centered -> PickerUI.cancel(state)
       _bottom -> state
     end
   end
