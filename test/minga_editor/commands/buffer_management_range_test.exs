@@ -112,13 +112,12 @@ defmodule MingaEditor.Commands.BufferManagementRangeTest do
     assert Buffer.content(buffer) == "head\nfirst neighbor\nsecond neighbor\nfoot"
   end
 
-  test "normal runs a key sequence on the selected lines and carries mode state between them" do
+  test "each addressed line executes its own keys without completing the previous line's replacement" do
     buffer = start_buffer("head\nalpha\nbeta\nfoot\n")
 
-    # The first x deletes; the second x is the replacement requested by the first r.
     state = execute_ex(buffer, "2,3normal xr")
 
-    assert Buffer.content(buffer) == "head\nlpha\nxeta\nfoot\n"
+    assert Buffer.content(buffer) == "head\nlpha\neta\nfoot\n"
     assert NoticeWorkflow.message(state) == "Normal executed on 2-3"
   end
 

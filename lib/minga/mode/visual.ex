@@ -158,7 +158,7 @@ defmodule Minga.Mode.Visual do
   end
 
   def handle_key({?g, 0}, state) do
-    {:continue, Map.put(state, :pending_g, true)}
+    {:continue, %{state | pending_g: true}}
   end
 
   # WORD motions
