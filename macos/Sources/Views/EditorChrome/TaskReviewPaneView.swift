@@ -56,6 +56,7 @@ public struct TaskReviewPaneView: View {
                             if document.selectedLine == bodyRow.node.line,
                                let presentation = state.presentation(for: pane.id) {
                                 ApprovalKeyboardDrawProbe(state: presentation.selection, offer: document.offer, ownsKeyboard: focused)
+                                    .id(ReviewDrawIdentity(generation: document.generation, offer: document.offer))
                                     .allowsHitTesting(false)
                             }
                         }
@@ -89,6 +90,12 @@ public struct TaskReviewPaneView: View {
     private struct FitIdentity: Equatable {
         let generation: UInt64
         let fit: TaskReviewFit
+    }
+
+    /// A newly committed offer needs a new actual draw, even when its selected row occupies the same place.
+    private struct ReviewDrawIdentity: Hashable {
+        let generation: UInt64
+        let offer: UInt64
     }
 
     /// One logical row; proportional chrome and mono paths occupy the same pitch.

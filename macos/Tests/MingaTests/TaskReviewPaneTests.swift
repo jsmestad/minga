@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import MingaProtocol
 @testable import MingaUI
+import SwiftUI
 import Testing
 
 @Suite("Native task Review pane")
@@ -185,8 +186,59 @@ struct TaskReviewPaneTests {
         ])
     }
 
+    @Test("The mounted Review repaints the witness when a decision replaces the selected row at the same line")
+    func replacementSelectionDraw() async throws {
+        let state = TaskReviewPaneState()
+        let content = try windowContent(anchor: 0, resident: true)
+        let original = try #require(Wire.TaskReviewDocument(update: update(), previous: nil))
+        let next = try #require(Wire.TaskReviewDocument(
+            update: update(generation: 2, offer: 202, changeID: "change:b"),
+            previous: original
+        ))
+        state.publish([TaskReviewPane(document: original, content: content)])
+
+        let host = NSHostingView(rootView: MountedReview(state: state))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 350, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        func awaitDraw(_ offer: UInt64) async throws {
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                if state.presentedDecision(windowID: 7, intent: .reject, in: window,
+                                           receivedAt: ProcessInfo.processInfo.systemUptime)?.offer == offer { return }
+                await Task.yield()
+            }
+            try #require(state.presentedDecision(windowID: 7, intent: .reject, in: window,
+                                                  receivedAt: ProcessInfo.processInfo.systemUptime)?.offer == offer)
+        }
+
+        try await awaitDraw(101)
+        let beforeReplacement = ProcessInfo.processInfo.systemUptime
+        state.publish([TaskReviewPane(document: next, content: content)])
+        #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: beforeReplacement) == nil)
+
+        try await awaitDraw(202)
+        let reject = try #require(next.nodes[0xFFFFFFF1]?.fields[1])
+        #expect(state.admitsPointer(document: next, field: reject))
+        #expect(!state.admitsPointer(document: original, field: reject))
+        #expect(state.presentedDecision(windowID: 7, intent: .reject, in: window, receivedAt: beforeReplacement) == nil)
+    }
+
+    private struct MountedReview: View {
+        let state: TaskReviewPaneState
+        var body: some View {
+            if let pane = state.panes.first {
+                TaskReviewPaneView(pane: pane, state: state, focused: true, theme: ThemeColors(), sendAction: nil)
+            }
+        }
+    }
+
     private func update(generation: UInt64 = 1, offer: UInt64 = 101, selected: UInt32? = 1,
-                        closed: Set<UInt32> = [], replace: Bool = true) -> Wire.TaskReview {
+                        closed: Set<UInt32> = [], replace: Bool = true, changeID: String = "change:a") -> Wire.TaskReview {
         let nodes = [
             Node(id: "header", parentID: "", kind: .header, line: 0xFFFFFFF0, flags: 0, fields: []),
             Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: [
@@ -195,7 +247,7 @@ struct TaskReviewPaneTests {
                 Field(role: .key, state: 0, action: 3, firstByte: 2, lastByte: 3, text: "Y")
             ]),
             Node(id: "file:a", parentID: "pending", kind: .file, line: 0, flags: 1, fields: [.init(role: .file, state: 0, action: 1, firstByte: 0, lastByte: 6, text: "aé中")]),
-            Node(id: "change:a", parentID: "file:a", kind: .change, line: 1, flags: 0, fields: []),
+            Node(id: changeID, parentID: "file:a", kind: .change, line: 1, flags: 0, fields: []),
             Node(id: "file:b", parentID: "pending", kind: .file, line: 2, flags: 1, fields: [])
         ]
         return .init(windowID: 7, generation: generation, offer: offer, selectedLine: selected,
