@@ -1,6 +1,7 @@
 defmodule Minga.Mode.ReplaceTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer
   alias Minga.Mode
   alias Minga.Mode.Replace
   alias Minga.Mode.ReplaceState
@@ -46,7 +47,7 @@ defmodule Minga.Mode.ReplaceTest do
       {:execute, {:replace_overwrite, _char}, returned_state} =
         Replace.handle_key({?x, 0}, fresh_state())
 
-      # The mode state returned by handle_key is the same — original_chars
+      # The mode state returned by handle_key is the same — restoration history
       # update happens in the editor's execute_command, not in handle_key.
       assert returned_state == fresh_state()
     end
@@ -60,6 +61,18 @@ defmodule Minga.Mode.ReplaceTest do
     test "backspace (8) emits :replace_restore" do
       assert {:execute, :replace_restore, _} = Replace.handle_key({8, 0}, fresh_state())
     end
+  end
+
+  test "restoration history does not follow a different buffer with the same revision and cursor" do
+    first = start_supervised!({Minga.Buffer.Process, content: "text"}, id: :first)
+    second = start_supervised!({Minga.Buffer.Process, content: "text"}, id: :second)
+
+    assert {:ok, _, marker, receipt} = Buffer.overwrite_at_cursor(first, "x")
+    assert {:ok, _, ^marker, _} = Buffer.overwrite_at_cursor(second, "x")
+
+    history = ReplaceState.save_history(fresh_state(), {first, marker}, [receipt])
+    assert ReplaceState.receipts_at(history, {first, marker}) == [receipt]
+    assert ReplaceState.receipts_at(history, {second, marker}) == []
   end
 
   describe "arrow key movement" do

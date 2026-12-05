@@ -231,34 +231,17 @@ defmodule MingaEditor.Commands.Editing do
           state,
         {:replace_overwrite, char}
       ) do
-    {line, col} = Buffer.cursor(buf)
+    new_ms =
+      case Buffer.overwrite_at_cursor(buf, char) do
+        {:ok, before, committed, receipt} ->
+          receipts = ReplaceState.receipts_at(ms, {buf, before})
+          ReplaceState.save_history(ms, {buf, committed}, [receipt | receipts])
 
-    original =
-      case Buffer.lines(buf, line, 1) do
-        [text] when col < byte_size(text) ->
-          rest = binary_part(text, col, byte_size(text) - col)
-
-          case String.next_grapheme(rest) do
-            {g, _} -> g
-            nil -> " "
-          end
-
-        _ ->
-          " "
+        {:error, :read_only} ->
+          ReplaceState.clear_history(ms)
       end
 
-    Buffer.delete_at(buf)
-    Buffer.insert_char(buf, char)
-    new_ms = %{ms | original_chars: [original | ms.original_chars]}
-
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.set_editing(
-            state.workspace,
-            MingaEditor.VimState.set_mode_state(state.workspace.editing, new_ms)
-          )
-    }
+    MingaEditor.Editing.update_mode_state(state, fn _ -> new_ms end)
   end
 
   def execute(state, {:replace_overwrite, _char}), do: state
@@ -267,31 +250,28 @@ defmodule MingaEditor.Commands.Editing do
         %{
           workspace: %{
             buffers: %{active: buf},
-            editing: %{mode_state: %ReplaceState{original_chars: [orig | rest]} = ms}
+            editing: %{mode_state: %ReplaceState{history: {{buf, marker}, [receipt | rest]}} = ms}
           }
         } = state,
         :replace_restore
       ) do
-    Buffer.delete_before(buf)
-    Buffer.insert_char(buf, orig)
-    Buffer.move(buf, :left)
-    new_ms = %{ms | original_chars: rest}
+    new_ms =
+      case Buffer.restore_overwrite(buf, marker, receipt) do
+        {:ok, committed} ->
+          ReplaceState.save_history(ms, {buf, committed}, rest)
 
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.set_editing(
-            state.workspace,
-            MingaEditor.VimState.set_mode_state(state.workspace.editing, new_ms)
-          )
-    }
+        {:error, _reason} ->
+          ReplaceState.clear_history(ms)
+      end
+
+    MingaEditor.Editing.update_mode_state(state, fn _ -> new_ms end)
   end
 
   def execute(
-        %{workspace: %{editing: %{mode_state: %ReplaceState{original_chars: []}}}} = state,
+        %{workspace: %{editing: %{mode_state: %ReplaceState{history: {_, _}}}}} = state,
         :replace_restore
       ),
-      do: state
+      do: MingaEditor.Editing.update_mode_state(state, &ReplaceState.clear_history/1)
 
   def execute(state, :replace_restore), do: state
 

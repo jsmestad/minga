@@ -231,6 +231,24 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:insert_text, text, source})
   end
 
+  @typedoc "Text revision, monotonic edit sequence, and caret of a committed overwrite."
+  @type overwrite_marker :: {non_neg_integer(), non_neg_integer(), Document.position()}
+
+  @doc "Overwrites one character at the current caret and returns the before/after markers and restoration receipt from the same edit."
+  @spec overwrite_at_cursor(GenServer.server(), String.t()) ::
+          {:ok, overwrite_marker(), overwrite_marker(), Operation.overwrite_receipt()}
+          | {:error, :read_only}
+  def overwrite_at_cursor(server, text) when is_binary(text) and byte_size(text) > 0 do
+    GenServer.call(server, {:overwrite_at_cursor, text})
+  end
+
+  @doc "Restores an exact overwrite only if the expected revision and cursor are still current."
+  @spec restore_overwrite(GenServer.server(), overwrite_marker(), Operation.overwrite_receipt()) ::
+          {:ok, overwrite_marker()} | {:error, :stale | :read_only | :invalid_range}
+  def restore_overwrite(server, marker, receipt) do
+    GenServer.call(server, {:restore_overwrite, marker, receipt})
+  end
+
   @doc "Inserts newline-terminated text as complete lines above the cursor."
   @spec insert_lines_above(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
   def insert_lines_above(server, lines), do: GenServer.call(server, {:insert_lines_above, lines})
@@ -2237,6 +2255,34 @@ defmodule Minga.Buffer.Process do
     case Operation.replace_range(state.document, from_pos, to_pos, new_text) do
       {:error, _reason} = error -> {:reply, error, state}
       result -> {:reply, :ok, record_operation(state, result, source)}
+    end
+  end
+
+  def handle_call({:overwrite_at_cursor, _text}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:overwrite_at_cursor, text}, _from, state) do
+    before = current_overwrite_marker(state)
+    {receipt, result} = Operation.overwrite_at_cursor(state.document, text)
+    new_state = record_operation(state, result, EditSource.user())
+    {:reply, {:ok, before, current_overwrite_marker(new_state), receipt}, new_state}
+  end
+
+  def handle_call({:restore_overwrite, _marker, _receipt}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:restore_overwrite, marker, receipt}, _from, state) do
+    if current_overwrite_marker(state) == marker do
+      case Operation.restore_overwrite(state.document, receipt) do
+        {:edited, _doc, _delta} = result ->
+          new_state = record_operation(state, result, EditSource.user())
+          {:reply, {:ok, current_overwrite_marker(new_state)}, new_state}
+
+        {:error, _reason} = error ->
+          {:reply, error, state}
+      end
+    else
+      {:reply, {:error, :stale}, state}
     end
   end
 
@@ -6994,6 +7040,12 @@ defmodule Minga.Buffer.Process do
   @spec keep_unchanged_content(state(), Document.t()) :: state()
   defp keep_unchanged_content(state, new_document),
     do: %{state | document: Document.move_to(state.document, Document.cursor(new_document))}
+
+  @spec current_overwrite_marker(state()) :: overwrite_marker()
+  defp current_overwrite_marker(state),
+    do:
+      {BufState.version(state), ChangeLog.sequence(state.change_log),
+       Document.cursor(state.document)}
 
   @spec record_operation(state(), Operation.result(), EditSource.t()) :: state()
   defp record_operation(state, :unchanged, _event_source), do: state

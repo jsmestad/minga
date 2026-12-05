@@ -137,7 +137,7 @@ defmodule MingaEditor.Commands.Movement do
       Buffer.move_if_possible(buf, :left)
     end
 
-    reset_desired_col(state)
+    state |> reset_desired_col() |> discard_stale_replace_history()
   end
 
   def execute(
@@ -150,7 +150,7 @@ defmodule MingaEditor.Commands.Movement do
       Buffer.move_if_possible(buf, :right)
     end
 
-    reset_desired_col(state)
+    state |> reset_desired_col() |> discard_stale_replace_history()
   end
 
   def execute(%{workspace: %{buffers: %{active: buf}, editing: editing}} = state, :move_up) do
@@ -171,6 +171,7 @@ defmodule MingaEditor.Commands.Movement do
             MingaEditor.VimState.set_desired_col(state.workspace.editing, desired)
           )
     }
+    |> discard_stale_replace_history()
   end
 
   def execute(%{workspace: %{buffers: %{active: buf}, editing: editing}} = state, :move_down) do
@@ -191,6 +192,7 @@ defmodule MingaEditor.Commands.Movement do
             MingaEditor.VimState.set_desired_col(state.workspace.editing, desired)
           )
     }
+    |> discard_stale_replace_history()
   end
 
   def execute(
@@ -1137,6 +1139,24 @@ defmodule MingaEditor.Commands.Movement do
             MingaEditor.VimState.set_desired_col(state.workspace.editing, nil)
           )
     }
+
+  @spec discard_stale_replace_history(state()) :: state()
+  defp discard_stale_replace_history(
+         %{
+           workspace: %{
+             buffers: %{active: buf},
+             editing: %{mode_state: %Mode.ReplaceState{history: {_, _}} = ms}
+           }
+         } = state
+       ) do
+    if Mode.ReplaceState.at_cursor?(ms, buf, Buffer.cursor(buf)) do
+      state
+    else
+      MingaEditor.Editing.update_mode_state(state, &Mode.ReplaceState.clear_history/1)
+    end
+  end
+
+  defp discard_stale_replace_history(state), do: state
 
   @spec compute_desired_col(state(), GenServer.server()) :: non_neg_integer()
   defp compute_desired_col(state, buf) do

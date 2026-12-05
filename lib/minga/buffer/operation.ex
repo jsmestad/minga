@@ -22,6 +22,11 @@ defmodule Minga.Buffer.Operation do
   @typedoc "Result of replacing an explicitly byte-sized range."
   @type byte_range_result :: result() | {:error, :invalid_range}
 
+  @typedoc "The exact byte span inserted by one overwrite and the original bytes it replaced."
+  @type overwrite_receipt ::
+          {start_byte :: non_neg_integer(), Document.position(), inserted_bytes :: pos_integer(),
+           original :: String.t()}
+
   @typedoc "One indentation level to insert at, or remove from, the start of each line."
   @type line_shift :: {:indent, String.t()} | {:dedent, pos_integer()}
 
@@ -52,6 +57,72 @@ defmodule Minga.Buffer.Operation do
     delta = EditDelta.insertion(start_byte, start_position, text, Document.cursor(new_doc))
 
     {:edited, new_doc, delta}
+  end
+
+  @doc "Overwrites the character at the caret, or appends before a line separator, returning a receipt for restoration."
+  @spec overwrite_at_cursor(Document.t(), String.t()) ::
+          {overwrite_receipt(), {:edited, Document.t(), EditDelta.t()}}
+  def overwrite_at_cursor(%Document{} = doc, text) when is_binary(text) and byte_size(text) > 0 do
+    start = Document.cursor(doc)
+    start_byte = Document.cursor_offset(doc)
+    {without, original} = remove_overwritten_character(doc)
+    new_doc = Document.insert_text(without, text)
+
+    delta =
+      EditDelta.replacement(
+        start_byte,
+        start_byte + byte_size(original),
+        start,
+        Document.position_after_insert(start, original),
+        text,
+        Document.cursor(new_doc)
+      )
+
+    {{start_byte, start, byte_size(text), original}, {:edited, new_doc, delta}}
+  end
+
+  @doc "Restores only the bytes inserted by an overwrite and puts the caret back at its exact original position."
+  @spec restore_overwrite(Document.t(), overwrite_receipt()) :: byte_range_result()
+  def restore_overwrite(
+        %Document{before: before} = doc,
+        {start_byte, start, inserted_bytes, original}
+      )
+      when start_byte + inserted_bytes == byte_size(before) do
+    case Document.splice_byte_range(doc, start_byte, inserted_bytes, original, start) do
+      {:ok, restored} ->
+        new_doc =
+          if Document.cursor(restored) == start,
+            do: restored,
+            else: Document.new_at(Document.content(restored), start)
+
+        delta =
+          EditDelta.replacement(
+            start_byte,
+            start_byte + inserted_bytes,
+            start,
+            Document.cursor(doc),
+            original,
+            Document.position_after_insert(start, original)
+          )
+
+        {:edited, new_doc, delta}
+
+      {:error, _reason} ->
+        {:error, :invalid_range}
+    end
+  end
+
+  def restore_overwrite(%Document{}, _receipt), do: {:error, :invalid_range}
+
+  @spec remove_overwritten_character(Document.t()) :: {Document.t(), String.t()}
+  defp remove_overwritten_character(%Document{after: <<"\r\n", _::binary>>} = doc), do: {doc, ""}
+  defp remove_overwritten_character(%Document{after: <<"\n", _::binary>>} = doc), do: {doc, ""}
+  defp remove_overwritten_character(%Document{after: ""} = doc), do: {doc, ""}
+
+  defp remove_overwritten_character(doc) do
+    without = Document.delete_at(doc)
+    original = binary_part(doc.after, 0, byte_size(doc.after) - byte_size(without.after))
+    {without, original}
   end
 
   @doc """

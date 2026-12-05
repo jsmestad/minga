@@ -1578,6 +1578,26 @@ defmodule Minga.Buffer.ProcessTest do
   end
 
   describe "edit delta tracking" do
+    test "overwrite restoration refuses an intervening move or edit at the same cursor" do
+      pid = start_supervised!({BufferProcess, content: "ab\nNEXT"})
+      assert {:ok, _, marker, receipt} = BufferProcess.overwrite_at_cursor(pid, "X")
+
+      BufferProcess.move_to(pid, {1, 1})
+      assert {:error, :stale} = BufferProcess.restore_overwrite(pid, marker, receipt)
+      assert BufferProcess.content(pid) == "Xb\nNEXT"
+
+      BufferProcess.break_undo_coalescing(pid)
+      BufferProcess.apply_edit(pid, 0, 0, 0, 0, "Q")
+      BufferProcess.move_to(pid, {0, 1})
+      assert {:error, :stale} = BufferProcess.restore_overwrite(pid, marker, receipt)
+      assert BufferProcess.content(pid) == "Qb\nNEXT"
+
+      assert :ok = BufferProcess.undo(pid)
+      BufferProcess.move_to(pid, {0, 1})
+      assert {:error, :stale} = BufferProcess.restore_overwrite(pid, marker, receipt)
+      assert BufferProcess.content(pid) == "Xb\nNEXT"
+    end
+
     test "version-checked byte range replacement is Unicode-safe and undoable" do
       {:ok, pid} = BufferProcess.start_link(content: "one café two")
       version = BufferProcess.version(pid)
