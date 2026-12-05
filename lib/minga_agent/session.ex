@@ -3360,6 +3360,8 @@ defmodule MingaAgent.Session do
          result_message,
          worker
        ) do
+    source = completed_effect_source(state.continuation, changes, identity, result_message)
+
     candidate =
       %{
         state
@@ -3367,7 +3369,7 @@ defmodule MingaAgent.Session do
           file_changes: changes,
           live_effects: Map.delete(state.live_effects, tool_call_id)
       }
-      |> install_saved_tool_result(tool_call_id, result_message)
+      |> install_saved_tool_result(identity, result_message, source)
 
     case commit_effect_snapshot(state, candidate) do
       {:ok, committed} ->
@@ -3398,6 +3400,28 @@ defmodule MingaAgent.Session do
         {:reply, {:error, {:tool_outcome_persistence_failed, reason}}, failed}
     end
   end
+
+  @spec completed_effect_source(
+          Continuation.t(),
+          [FileChange.t()],
+          FileChange.identity(),
+          ReqLLM.Message.t()
+        ) ::
+          ToolCall.source() | nil
+  defp completed_effect_source(
+         %Continuation{tool_checkpoint: %{calls: calls}},
+         [%FileChange{identity: identity, path: path, after: after_side} | _],
+         {_, _, tool_call_id} = identity,
+         %ReqLLM.Message{metadata: %{tool_outcome: :complete, is_error: false}}
+       )
+       when after_side != :absent do
+    if Path.type(path) == :absolute and
+         Enum.any?(calls, &(&1.tool_call_id == tool_call_id and &1.status == :admitted)) do
+      %{identity: identity, path: path}
+    end
+  end
+
+  defp completed_effect_source(_continuation, _changes, _identity, _result), do: nil
 
   @spec acknowledge_foreground_report(state(), Invocation.key(), pid()) :: :ok
   defp acknowledge_foreground_report(%{session_manager: manager} = state, identity, worker)
@@ -3441,7 +3465,7 @@ defmodule MingaAgent.Session do
           state()
   defp mark_tool_outcome_persistence_failed(
          state,
-         {_request, _checkpoint, id} = key,
+         key,
          reason,
          result
        ) do
@@ -3461,7 +3485,7 @@ defmodule MingaAgent.Session do
       end
 
     transcript =
-      Transcript.update_tool_call(state.transcript, id, fn tool ->
+      Transcript.update_checkpoint_tool_call(state.transcript, key, fn tool ->
         output = Map.get(result.metadata, :output) || tool.output
         explanation = uncertain_tool_result_text(tool.result, result_message_text(result))
         ToolCall.result_persistence_failed(tool, explanation, output)
@@ -3478,10 +3502,16 @@ defmodule MingaAgent.Session do
       "Tool result persistence is uncertain; no durable outcome is confirmed.\n\n" <>
         partial <> "\n\nReturned result:\n" <> returned
 
-  @spec install_saved_tool_result(state(), String.t(), ReqLLM.Message.t()) :: state()
-  defp install_saved_tool_result(state, tool_call_id, result_message) do
+  @spec install_saved_tool_result(
+          state(),
+          Invocation.key(),
+          ReqLLM.Message.t(),
+          ToolCall.source() | nil
+        ) ::
+          state()
+  defp install_saved_tool_result(state, identity, result_message, source \\ nil) do
     transcript =
-      Transcript.update_tool_call(state.transcript, tool_call_id, fn tool ->
+      Transcript.update_checkpoint_tool_call(state.transcript, identity, fn tool ->
         {:tool_call, reconciled} =
           reconcile_transcript_tool_call(
             tool,
@@ -3489,7 +3519,7 @@ defmodule MingaAgent.Session do
             active_request_authored_text(state)
           )
 
-        reconciled
+        ToolCall.bind_source(reconciled, source)
       end)
 
     %{state | transcript: transcript}
@@ -5383,9 +5413,9 @@ defmodule MingaAgent.Session do
 
     candidate =
       state
+      |> reconcile_transcript_tool_calls(reconciliation, cause)
       |> Map.put(:continuation, continuation)
       |> freeze_checklist(transcript_id)
-      |> reconcile_transcript_tool_calls(reconciliation, cause)
       |> report_reconciliation(cause, indeterminate_count, not_executed_count)
 
     case commit_effect_snapshot(state, candidate) do
@@ -5418,10 +5448,16 @@ defmodule MingaAgent.Session do
   end
 
   @spec reconcile_transcript_tool_calls(state(), [map()], interruption()) :: state()
-  defp reconcile_transcript_tool_calls(state, reconciliation, cause) do
+  defp reconcile_transcript_tool_calls(
+         %{continuation: %{tool_checkpoint: checkpoint}} = state,
+         reconciliation,
+         cause
+       ) do
     transcript =
       Enum.reduce(reconciliation, state.transcript, fn result, transcript ->
-        Transcript.update_tool_call(transcript, result.tool_call_id, fn tool_call ->
+        identity = {checkpoint.request_id, checkpoint.checkpoint_id, result.tool_call_id}
+
+        Transcript.update_checkpoint_tool_call(transcript, identity, fn tool_call ->
           {:tool_call, reconciled} = reconcile_transcript_tool_call(tool_call, result)
           keep_stopped(reconciled, tool_call, cause)
         end)
@@ -5823,7 +5859,9 @@ defmodule MingaAgent.Session do
             %{candidate | transcript: transcript}
 
           {:already_completed, result} ->
-            install_saved_tool_result(state, id, result)
+            checkpoint = state.continuation.tool_checkpoint
+            identity = {checkpoint.request_id, checkpoint.checkpoint_id, id}
+            install_saved_tool_result(state, identity, result)
 
           {:error, reason} ->
             append_system_message(
@@ -5949,7 +5987,9 @@ defmodule MingaAgent.Session do
       |> ToolCall.set_auto_approved_scope(scope)
 
     event =
-      if event.invocation_key, do: %{event | entry_id: state.transcript.next_id}, else: event
+      if event.name == "subagent" and event.invocation_key,
+        do: %{event | entry_id: state.transcript.next_id},
+        else: event
 
     state = append_msg(state, {:tool_call, tool_call})
 
@@ -12329,9 +12369,9 @@ defmodule MingaAgent.Session do
 
         candidate =
           state
+          |> reconcile_transcript_tool_calls(reconciliation, :aborted)
           |> Map.put(:continuation, continuation)
           |> freeze_checklist(transcript_id)
-          |> reconcile_transcript_tool_calls(reconciliation, :aborted)
           |> append_system_message(message, if(indeterminate_count == 0, do: :info, else: :error))
 
         case commit_loaded_checkpoint_snapshot(state, candidate) do

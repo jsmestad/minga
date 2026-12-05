@@ -2107,7 +2107,8 @@ defmodule MingaAgent.Providers.Native do
       emit(lctx, %Event.ToolStart{
         tool_call_id: tool_call.id,
         name: tool_call.name,
-        invocation_key: subagent_invocation_key(lctx, checkpoint_id, tool_call),
+        invocation_key:
+          Invocation.key(lctx.request.request_id, checkpoint_id, to_string(tool_call.id)),
         args: tool_call.arguments || %{}
       })
     end)

@@ -15,6 +15,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   alias MingaEditor.Agent.SemanticUI.Registry, as: SemanticUIRegistry
   alias MingaEditor.Agent.StartFailure
   alias MingaEditor.Agent.WorkspaceStatus
+  alias MingaEditor.Agent.TranscriptSourceTarget
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Agent.UIState.TranscriptProjection
@@ -186,14 +187,17 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
     session = transcript_session(agent_ui)
     approval = pending_approval(shell_pending_approval(shell_state), session)
     scope = retained_scope(agent_ui.connection, session, identity)
+    source_scope = source_scope(intent.frame.transcript_source_scope, scope)
 
     %{
-      scope: scope,
+      scope: {scope, source_scope},
       approval: approval_target(approval),
       footer: resident_footer(identity, session),
       max_bytes: Minga.Config.get(:agent_transcript_resident_max_bytes),
       derive: fn item, decoration ->
-        item |> maybe_style_message(decoration) |> to_core_message({scope, recovery_hint})
+        item
+        |> maybe_style_message(decoration)
+        |> to_core_message({scope, source_scope, recovery_hint})
       end,
       measure: &measure_entry/1,
       tool_id: &item_tool_id/1,
@@ -435,6 +439,11 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
 
   defp retained_scope(_connection, _session, _generation), do: nil
 
+  @spec source_scope(TranscriptSourceTarget.scope() | nil, RetainedOutputTarget.scope() | nil) ::
+          TranscriptSourceTarget.scope() | nil
+  defp source_scope({scope, _project} = source, scope), do: source
+  defp source_scope(_source, _scope), do: nil
+
   @spec build_prompt_completion(MingaEditor.Agent.UIState.Panel.t()) :: PromptCompletion.t() | nil
   defp build_prompt_completion(%{mention_completion: %{candidates: candidates} = comp})
        when is_list(candidates) and candidates != [] do
@@ -515,7 +524,9 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
   # views the encoder serializes. After this pass the GUI encoder never sees a
   # MingaAgent struct.
 
-  @typep action_context :: {RetainedOutputTarget.scope() | nil, String.t()} | nil
+  @typep action_context ::
+           {RetainedOutputTarget.scope() | nil, TranscriptSourceTarget.scope() | nil, String.t()}
+           | nil
   @spec to_core_message({pos_integer(), term()}, action_context()) :: {pos_integer(), term()}
   defp to_core_message({id, {:tool_call, %ToolCall{} = tc}}, scope),
     do: {id, {:tool_call, tool_call_view(tc, scope, id)}}
@@ -543,7 +554,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
 
   @spec tool_call_view(ToolCall.t(), action_context(), pos_integer()) :: ToolCallView.t()
   defp tool_call_view(%ToolCall{} = tc, context, id) do
-    {scope, hint} = context || {nil, ""}
+    {scope, source_scope, hint} = context || {nil, nil, ""}
     recovery = MingaEditor.Agent.FolderRecovery.offer(scope, id, tc)
     preview = tc.preview || ToolApproval.build_transcript_preview(tc.name, tc.args)
     status = tool_call_status(tc)
@@ -563,6 +574,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
       preview_lines: Map.get(preview, :lines, []),
       folder_recovery:
         if(recovery, do: {recovery, MingaEditor.Agent.FolderRecovery.label(), hint}),
+      source_link: TranscriptSourceTarget.offer(source_scope, id, tc),
       retained_output_offer: RetainedOutputTarget.offer(scope, id, tc)
     }
   end

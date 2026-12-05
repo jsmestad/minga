@@ -19,6 +19,9 @@ defmodule MingaAgent.ToolCall do
   @type outcome :: :complete | :denied | :cancelled | :error
   @type terminal_reason :: :approval_timeout | :no_working_folder | nil
 
+  @typedoc "Exact historical file receipt for a successfully committed tool occurrence."
+  @type source :: %{identity: MingaAgent.Session.FileChange.identity(), path: String.t()}
+
   defguardp valid_terminal_outcome?(outcome, reason)
             when (is_nil(reason) and outcome in [:complete, :denied, :cancelled, :error]) or
                    (outcome == :error and reason == :approval_timeout) or
@@ -33,6 +36,7 @@ defmodule MingaAgent.ToolCall do
           name: String.t(),
           args: map(),
           invocation_key: MingaAgent.Tool.Invocation.key() | nil,
+          source: source() | nil,
           status: status(),
           terminal_reason: terminal_reason(),
           recovery_text: String.t() | nil,
@@ -51,6 +55,7 @@ defmodule MingaAgent.ToolCall do
             name: nil,
             args: %{},
             invocation_key: nil,
+            source: nil,
             status: :running,
             terminal_reason: nil,
             recovery_text: nil,
@@ -78,6 +83,17 @@ defmodule MingaAgent.ToolCall do
   @doc false
   @spec restore(keyword()) :: t()
   def restore(attrs) when is_list(attrs), do: struct!(__MODULE__, attrs)
+
+  @doc "Binds the admitted file receipt to its exact completed invocation."
+  @spec bind_source(t(), source() | nil) :: t()
+  def bind_source(
+        %__MODULE__{status: :complete, invocation_key: identity, source: nil} = tc,
+        %{identity: identity, path: path} = source
+      )
+      when is_tuple(identity) and is_binary(path) and byte_size(path) > 0,
+      do: %{tc | source: source}
+
+  def bind_source(%__MODULE__{} = tc, _source), do: tc
 
   @doc "Starts elapsed timing at the exact authorized approval decision, before work resumes."
   @spec approve_execution(t()) :: t()
@@ -215,6 +231,7 @@ defmodule MingaAgent.ToolCall do
     %{
       tc
       | status: outcome,
+        source: if(outcome == :complete, do: tc.source),
         terminal_reason: reason,
         recovery_text: if(reason == :no_working_folder, do: authored_text || recovery_text(tc)),
         result: result,
@@ -232,6 +249,7 @@ defmodule MingaAgent.ToolCall do
     %{
       tc
       | status: :error,
+        source: nil,
         terminal_reason: nil,
         recovery_text: nil,
         result: result,

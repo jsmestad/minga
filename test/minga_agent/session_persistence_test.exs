@@ -10,6 +10,7 @@ defmodule MingaAgent.SessionPersistenceTest do
   alias MingaAgent.DraftSnapshot
   alias MingaAgent.TranscriptEntry
   alias MingaAgent.Session.Continuation
+  alias MingaAgent.Session.FileChange
   alias MingaAgent.ToolCall
   alias MingaAgent.Tool.Output
   alias MingaAgent.Tool.Output.Range
@@ -1786,6 +1787,116 @@ defmodule MingaAgent.SessionPersistenceTest do
     refute_received {:agent_event, ^session, {:tool_ended, %Event.ToolEnd{}}}
   end
 
+  test "only successful admitted and saved file mutations receive source references", %{
+    tmp_dir: dir
+  } do
+    session =
+      start_test_session(
+        provider: Minga.Test.SessionContinuationProvider,
+        provider_opts: [test_pid: self()],
+        session_store_dir: dir,
+        persist?: true
+      )
+
+    assert :ok = Session.send_prompt(session, "mutate files")
+    assert_receive {:continuation_request, request}, @event_timeout
+
+    cases = [
+      {"failed", :error, :admitted, :unavailable},
+      {"denied", :denied, :pending, :unavailable},
+      {"unadmitted", :complete, :pending, :unavailable},
+      {"deleted", :complete, :admitted, :absent},
+      {"no-op", :complete, :admitted, nil},
+      {"unsaved", :complete, :admitted, :unavailable}
+    ]
+
+    args = %{"path" => "provider-argument.txt"}
+
+    calls =
+      for {id, _, _, _} <- cases, do: %{tool_call_id: id, name: "write_file", arguments: args}
+
+    assistant =
+      ReqLLM.Context.assistant("",
+        tool_calls:
+          Enum.map(calls, &ReqLLM.ToolCall.new(&1.tool_call_id, &1.name, JSON.encode!(args)))
+      )
+
+    assert {:ok, checkpoint_id} =
+             GenServer.call(
+               session,
+               {:checkpoint_tool_group, request.request_id, request.messages ++ [assistant],
+                calls}
+             )
+
+    for {id, outcome, admission, after_side} <- cases do
+      identity = {request.request_id, checkpoint_id, id}
+      path = Path.join(dir, id <> ".txt")
+
+      send_provider_event(session, %Event.ToolStart{
+        tool_call_id: id,
+        name: "write_file",
+        args: args,
+        invocation_key: identity
+      })
+
+      if admission == :admitted do
+        assert {:ok, _store} =
+                 GenServer.call(
+                   session,
+                   {:admit_tool_effect, request.request_id, checkpoint_id, id, "write_file", args}
+                 )
+      end
+
+      change =
+        if after_side do
+          %FileChange{
+            identity: identity,
+            path: path,
+            before: if(after_side == :absent, do: :unavailable, else: :absent),
+            after: after_side
+          }
+        end
+
+      result =
+        ReqLLM.Context.tool_result_message("write_file", id, "result #{id}", %{
+          tool_outcome: outcome,
+          is_error: outcome != :complete
+        })
+
+      completion =
+        {:complete_tool_effect, request.request_id, checkpoint_id, id, result, change}
+
+      if id == "unsaved" do
+        sessions_dir = SessionStore.sessions_dir(dir)
+        backup = sessions_dir <> ".before-mutation"
+        File.rename!(sessions_dir, backup)
+        File.write!(sessions_dir, "snapshot directory unavailable")
+
+        try do
+          assert {:error, {:tool_outcome_persistence_failed, _reason}} =
+                   GenServer.call(session, completion)
+        after
+          File.rm!(sessions_dir)
+          File.rename!(backup, sessions_dir)
+        end
+      else
+        assert :ok = GenServer.call(session, completion)
+      end
+
+      assert {:tool_call, %ToolCall{source: nil}} =
+               Enum.find(Session.messages(session), &match?({:tool_call, %{id: ^id}}, &1))
+    end
+
+    assert {:ok, saved} = SessionStore.load(Session.session_id(session), dir)
+    refute Enum.any?(saved.file_changes, &match?({_, _, "unsaved"}, &1.identity))
+
+    assert Enum.all?(saved.messages, fn
+             {:tool_call, %ToolCall{source: nil}} -> true
+             {:tool_call, _} -> false
+             _ -> true
+           end)
+  end
+
   test "restart installs each saved outcome before ToolEnd without reviving approvals" do
     dir = Minga.Test.TempDir.create!()
 
@@ -1862,9 +1973,34 @@ defmodule MingaAgent.SessionPersistenceTest do
 
     record_id = "saved-before-display"
 
+    historical_key = {"older-request", "older-checkpoint", "complete"}
+    historical_source = %{identity: historical_key, path: Path.join(dir, "previous.txt")}
+
+    historical_call =
+      ToolCall.new("complete", "write_file", arguments, historical_key)
+      |> ToolCall.complete("previous result")
+      |> ToolCall.bind_source(historical_source)
+
     messages =
       for %{tool_call_id: id} <- calls,
           do: {:tool_call, ToolCall.new(id, "write_file", arguments)}
+
+    messages = [{:tool_call, historical_call} | messages]
+
+    file_changes = [
+      %FileChange{
+        identity: historical_key,
+        path: historical_source.path,
+        before: :absent,
+        after: :unavailable
+      },
+      %FileChange{
+        identity: {request.request_id, checkpoint_id, "complete"},
+        path: Path.join(dir, "legacy.txt"),
+        before: :absent,
+        after: :unavailable
+      }
+    ]
 
     assert :ok =
              SessionStore.save(
@@ -1874,6 +2010,7 @@ defmodule MingaAgent.SessionPersistenceTest do
                  model_name: "test-model",
                  provider_name: "test",
                  messages: messages,
+                 file_changes: file_changes,
                  continuation: completed,
                  usage: %MingaAgent.TurnUsage{}
                },
@@ -1897,8 +2034,13 @@ defmodule MingaAgent.SessionPersistenceTest do
 
     for {id, outcome, reason} <- cases do
       result = "saved #{id}"
-      assert %ToolCall{status: ^outcome, terminal_reason: ^reason, result: ^result} = restored[id]
+
+      assert %ToolCall{status: ^outcome, terminal_reason: ^reason, result: ^result, source: nil} =
+               restored[id]
     end
+
+    assert [{:tool_call, %ToolCall{source: ^historical_source, result: "previous result"}} | _] =
+             Session.messages(session)
 
     assert Session.editor_snapshot(session).pending_approval == nil
     assert Session.editor_snapshot(session).display_status == :idle

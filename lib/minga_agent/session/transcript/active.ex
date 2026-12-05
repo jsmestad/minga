@@ -101,8 +101,8 @@ defmodule MingaAgent.Session.Transcript.Active do
   end
 
   @doc "Returns matching tool occurrences in source order without scanning other entries."
-  @spec tool_ordinals(t(), String.t()) :: [non_neg_integer()]
-  def tool_ordinals(%__MODULE__{} = active, id), do: occurrences(active.tools, id)
+  @spec tool_ordinals(t(), String.t() | MingaAgent.Tool.Invocation.key()) :: [non_neg_integer()]
+  def tool_ordinals(%__MODULE__{} = active, key), do: occurrences(active.tools, key)
 
   @doc "Returns the latest tool occurrence directly from its ordered index."
   @spec latest_tool_ordinal(t(), String.t()) :: non_neg_integer() | nil
@@ -220,15 +220,17 @@ defmodule MingaAgent.Session.Transcript.Active do
     Map.update(index, key, :gb_sets.singleton(ordinal), &:gb_sets.add(ordinal, &1))
   end
 
-  defp index_tool(index, {:tool_call, %ToolCall{id: id}}, ordinal),
-    do: add_occurrence(index, id, ordinal)
+  defp index_tool(index, {:tool_call, %ToolCall{id: id, invocation_key: key}}, ordinal) do
+    index = add_occurrence(index, id, ordinal)
+    if key, do: add_occurrence(index, key, ordinal), else: index
+  end
 
   defp index_tool(index, _message, _ordinal), do: index
 
   defp replace_tool_index(
          index,
-         {:tool_call, %ToolCall{id: id}},
-         {:tool_call, %ToolCall{id: id}},
+         {:tool_call, %ToolCall{id: id, invocation_key: key}},
+         {:tool_call, %ToolCall{id: id, invocation_key: key}},
          _ordinal
        ),
        do: index
@@ -237,10 +239,18 @@ defmodule MingaAgent.Session.Transcript.Active do
     index |> remove_tool(old, ordinal) |> index_tool(new, ordinal)
   end
 
-  defp remove_tool(index, {:tool_call, %ToolCall{id: id}}, ordinal) do
-    ordinals = :gb_sets.delete(ordinal, Map.fetch!(index, id))
-    if :gb_sets.is_empty(ordinals), do: Map.delete(index, id), else: Map.put(index, id, ordinals)
+  defp remove_tool(index, {:tool_call, %ToolCall{id: id, invocation_key: key}}, ordinal) do
+    index = remove_occurrence(index, id, ordinal)
+    if key, do: remove_occurrence(index, key, ordinal), else: index
   end
 
   defp remove_tool(index, _message, _ordinal), do: index
+
+  defp remove_occurrence(index, key, ordinal) do
+    ordinals = :gb_sets.delete(ordinal, Map.fetch!(index, key))
+
+    if :gb_sets.is_empty(ordinals),
+      do: Map.delete(index, key),
+      else: Map.put(index, key, ordinals)
+  end
 end

@@ -1663,6 +1663,7 @@ defmodule MingaAgent.SessionStore do
     non_empty_string?(message["id"]) and non_empty_string?(message["name"]) and
       is_map(message["args"]) and valid_tool_terminal?(message, version) and
       valid_recovery_text?(message) and
+      valid_tool_source?(message) and
       (is_nil(message["result"]) or is_binary(message["result"])) and
       is_boolean(message["is_error"]) and is_boolean(message["collapsed"]) and
       valid_persisted_output?(message, version)
@@ -1697,6 +1698,28 @@ defmodule MingaAgent.SessionStore do
        do: is_nil(message["recovery_text"]) or is_binary(message["recovery_text"])
 
   defp valid_recovery_text?(message), do: is_nil(message["recovery_text"])
+
+  defp valid_tool_source?(message) do
+    case message["invocation_key"] do
+      nil ->
+        is_nil(message["source"])
+
+      [request, checkpoint, call] = key ->
+        non_empty_string?(request) and non_empty_string?(checkpoint) and
+          call == message["id"] and valid_source_reference?(message, key)
+
+      _invalid ->
+        false
+    end
+  end
+
+  defp valid_source_reference?(
+         %{"status" => "complete", "source" => %{"identity" => key, "path" => path}},
+         key
+       ),
+       do: non_empty_string?(path) and Path.type(path) == :absolute
+
+  defp valid_source_reference?(message, _key), do: is_nil(message["source"])
 
   defp valid_tool_reason?("error", {:ok, "approval_timeout"}), do: true
   defp valid_tool_reason?("denied", {:ok, "no_working_folder"}), do: true
@@ -2207,6 +2230,7 @@ defmodule MingaAgent.SessionStore do
       "preview" => serialize_tool_preview(tc.preview)
     }
     |> put_recovery_text(MingaAgent.ToolCall.recovery_text(tc))
+    |> put_tool_source(tc)
   end
 
   defp serialize_message({:system, text, level}) do
@@ -2218,6 +2242,17 @@ defmodule MingaAgent.SessionStore do
 
   defp put_recovery_text(message, nil), do: message
   defp put_recovery_text(message, text), do: Map.put(message, "recovery_text", text)
+
+  defp put_tool_source(message, %{invocation_key: nil}), do: message
+
+  defp put_tool_source(message, %{invocation_key: identity, source: nil}),
+    do: Map.put(message, "invocation_key", Tuple.to_list(identity))
+
+  defp put_tool_source(message, %{invocation_key: identity, source: source}) do
+    message
+    |> Map.put("invocation_key", Tuple.to_list(identity))
+    |> Map.put("source", %{"identity" => Tuple.to_list(source.identity), "path" => source.path})
+  end
 
   defp serialize_terminal_reason(nil), do: nil
   defp serialize_terminal_reason(:approval_timeout), do: "approval_timeout"
@@ -2444,6 +2479,8 @@ defmodule MingaAgent.SessionStore do
         id: raw["id"],
         name: raw["name"],
         args: raw["args"] || %{},
+        invocation_key: deserialize_invocation_key(raw["invocation_key"]),
+        source: deserialize_tool_source(raw["source"]),
         status: deserialize_tool_status(raw["status"]),
         terminal_reason: deserialize_terminal_reason(raw["terminal_reason"]),
         recovery_text: raw["recovery_text"],
@@ -2471,6 +2508,14 @@ defmodule MingaAgent.SessionStore do
   defp deserialize_message(%{"type" => type}) do
     raise ArgumentError, "unsupported persisted message type: #{inspect(type)}"
   end
+
+  defp deserialize_invocation_key(nil), do: nil
+  defp deserialize_invocation_key([request, checkpoint, call]), do: {request, checkpoint, call}
+
+  defp deserialize_tool_source(nil), do: nil
+
+  defp deserialize_tool_source(%{"identity" => identity, "path" => path}),
+    do: %{identity: deserialize_invocation_key(identity), path: path}
 
   @spec deserialize_output(map() | nil) :: Output.t() | nil
   defp deserialize_output(nil), do: nil

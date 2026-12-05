@@ -114,6 +114,15 @@ defmodule MingaEditor.WindowFocus do
   @spec prepared_buffer_focus_state(prepared_buffer_focus()) :: EditorState.t()
   def prepared_buffer_focus_state({state, _old_buffer}), do: state
 
+  @doc "Restores the selected pane's cursor after a prepared file visit has passed its final checks."
+  @spec restore_prepared_buffer_cursor(prepared_buffer_focus()) ::
+          :ok | {:error, :buffer_unavailable}
+  def restore_prepared_buffer_cursor({state, _old_buffer}) do
+    state.workspace.windows
+    |> Windows.active_struct()
+    |> restore_target_cursor()
+  end
+
   @doc "Runs presentation effects for an accepted prepared focus transition."
   @spec commit_prepared_buffer_focus(prepared_buffer_focus(), EditorState.t()) :: EditorState.t()
   def commit_prepared_buffer_focus(

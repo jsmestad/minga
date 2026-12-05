@@ -21,8 +21,14 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias MingaAgent.SessionManager
   alias MingaAgent.Session.Continuation
   alias MingaAgent.SessionStore
+  alias MingaAgent.ToolCall
+  alias MingaAgent.Tool.Output
+  alias MingaAgent.Tool.Output.{Range, Reference}
   alias MingaEditor.Agent.ConversationRestore
+  alias MingaEditor.Agent.TranscriptSourceTarget
   alias MingaEditor.Agent.UIState
+  alias MingaEditor.Agent.UIState.Panel
+  alias MingaEditor.Agent.UIState.TranscriptProjection
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.Project, as: ProjectCommands
   alias MingaEditor.EffectScheduler
@@ -34,7 +40,10 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Input.Router
   alias MingaEditor.PickerUI
+  alias MingaEditor.RenderModel.UI.{AgentChatBuilder, AgentChatResident}
+  alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.TestHelpers
+  alias MingaEditor.Renderer.TranscriptUpdate
   alias MingaEditor.Remote.SessionClient.Attachment
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.ModalWorkflow
@@ -1283,6 +1292,455 @@ defmodule MingaEditor.FilesystemFindFileTest do
       on_exit(fn -> if Process.alive?(buffer), do: GenServer.stop(buffer) end)
       assert Conversations.focused_id(previewed) == b
     end
+  end
+
+  describe "verified step sources" do
+    test "plain and styled verified rows offer their exact occurrences alongside retained output",
+         %{tmp_dir: dir} do
+      api_path = project_file!(dir, "api/settings.txt", "API")
+      web_path = project_file!(dir, "web/settings.txt", "WEB")
+      api = start_supervised!({BufferProcess, file_path: api_path}, id: :api)
+      web = start_supervised!({BufferProcess, file_path: web_path}, id: :web)
+      assert :ok = Buffer.insert_text(api, "unsaved ")
+      assert :ok = Buffer.insert_text(web, "changed ")
+      assert :ok = Buffer.move_to(web, {0, 4})
+      manual = dir |> project_home() |> manual_split(api, web)
+      {first, a, draft_a} = add_conversation(manual, "Draft A")
+      {conversation, b, draft_b} = add_conversation(first, "Draft B")
+      newer = start_conversation_session()
+      c = Session.session_id(newer)
+
+      conversation =
+        Conversations.open(
+          conversation,
+          Conversation.new(c, UIState.new()) |> Conversation.attach(newer)
+        )
+
+      {:ok, token} = Reference.token(b, String.duplicate("a", 32))
+
+      {:ok, reference} =
+        Reference.new(
+          token: token,
+          media_type: "text/plain",
+          bytes: 3,
+          sha256: Reference.digest("old")
+        )
+
+      {:ok, range} = Range.new(:full, :bytes, 0, 3, 3)
+      {:ok, output} = Output.new("", :complete, range, reference: reference)
+
+      old = source_call("request-a", api_path, output)
+      latest = source_call("request-b", web_path, output)
+
+      legacy =
+        ToolCall.new("reused", "edit_file", %{"path" => api_path}) |> ToolCall.complete("Edited")
+
+      messages = [
+        {:tool_call, old},
+        {:tool_call, latest},
+        {:tool_call, legacy},
+        {:assistant, "[settings](file:#{api_path})"}
+      ]
+
+      styles = [nil, {:styled_lines, [[{"cached output", 0xBBC2CF, 0, 0}]]}, nil, nil]
+      state = install_source_projection(conversation, messages, styled_messages: styles)
+
+      {root, projection} = admit_source_projection(state)
+
+      assert {[
+                {1,
+                 {:tool_call,
+                  %{source_link: {old_offer, "settings.txt"}, retained_output_offer: old_output}}},
+                {2,
+                 {:styled_tool_call,
+                  %{
+                    source_link: {latest_offer, "settings.txt"},
+                    retained_output_offer: latest_output
+                  }, _}},
+                {3, {:tool_call, %{source_link: nil}}},
+                {4, {:assistant, _}}
+                | _
+              ], _} = AgentChatResident.resident_messages(root)
+
+      assert byte_size(old_output) == 16
+      assert byte_size(latest_output) == 16
+      refute old_offer == latest_offer
+      refute latest_offer == latest_output
+
+      old_target = TranscriptSourceTarget.new(old_offer, 1)
+      selected = TranscriptSourceTarget.new(latest_offer, 2)
+      assert {:ok, ^api_path, _, ^b} = TranscriptSourceTarget.resolve(state, old_target)
+      assert {:ok, ^web_path, _, ^b} = TranscriptSourceTarget.resolve(state, selected)
+
+      assert {:error, :stale_source} =
+               TranscriptSourceTarget.resolve(state, %{selected | offer: old_offer})
+
+      hidden = TranscriptProjection.set_display_start(projection, 1)
+
+      hidden_state =
+        TraditionalWorkflow.install_agent_panel(
+          state,
+          Panel.install_transcript(state.workspace.agent_ui.panel, hidden, :keep)
+        )
+
+      assert {:error, :stale_source} = TranscriptSourceTarget.resolve(hidden_state, old_target)
+
+      opened = TranscriptSourceTarget.open(state, selected)
+      assert %Window{id: 2, content: {:buffer, ^web}} = active_window(opened)
+      assert %Window{content: {:buffer, ^api}} = opened.workspace.windows.map[1]
+      assert Buffer.cursor(web) == {0, 4}
+      assert Buffer.content(api) == "unsaved API"
+      assert Buffer.content(web) == "changed WEB"
+      assert File.read!(api_path) == "API"
+      assert File.read!(web_path) == "WEB"
+      returned = keys(opened, " av")
+      assert Conversations.focused_id(returned) == b
+      assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
+      assert {:ok, %{ui: %{panel: %{prompt_buffer: ^draft_a}}}} = Conversations.fetch(returned, a)
+      assert Buffer.content(draft_b) == "Draft B"
+    end
+
+    test "source offers expire across receipt replacement, connection epoch, project activation and remote collision",
+         %{tmp_dir: dir} do
+      api_path = project_file!(dir, "api/settings.txt", "API")
+      web_path = project_file!(dir, "web/settings.txt", "WEB")
+
+      outside_path =
+        project_file!(Path.dirname(dir), "#{Path.basename(dir)}-outside.txt", "outside")
+
+      on_exit(fn -> File.rm(outside_path) end)
+      {state, b, draft} = dir |> project_home() |> add_conversation("Stay in B")
+      old = source_call("request-a", api_path)
+      latest = source_call("request-b", web_path)
+      outside = source_call("request-c", outside_path)
+      state = install_source_projection(state, [{:tool_call, old}, {:tool_call, outside}])
+      {root, projection} = admit_source_projection(state)
+
+      assert {[
+                {1, {:tool_call, %{source_link: {offer, "settings.txt"}}}},
+                {2, {:tool_call, %{source_link: nil}}}
+                | _
+              ], _} = AgentChatResident.resident_messages(root)
+
+      target = TranscriptSourceTarget.new(offer, 1)
+      scope = TranscriptSourceTarget.scope(state)
+
+      {reused_offer, "settings.txt"} =
+        TranscriptSourceTarget.offer(scope, 1, source_call("request-new", api_path))
+
+      refute reused_offer == offer
+
+      assert {:error, :stale_source} =
+               TranscriptSourceTarget.resolve(state, TranscriptSourceTarget.new(reused_offer, 1))
+
+      refreshed = install_source_projection(state, [{:tool_call, latest}])
+      assert {:error, :stale_source} = TranscriptSourceTarget.resolve(refreshed, target)
+      rejected = TranscriptSourceTarget.open(refreshed, target)
+      assert Conversations.focused_id(rejected) == b
+      assert Buffer.content(draft) == "Stay in B"
+
+      connection = state.workspace.agent_ui.connection
+      changed = %{connection | target: %{connection.target | epoch: make_ref()}}
+
+      epoch_state =
+        TraditionalWorkflow.install_agent_ui(
+          state,
+          UIState.project_connection(state.workspace.agent_ui, changed)
+        )
+
+      assert {:error, :stale_source} = TranscriptSourceTarget.resolve(epoch_state, target)
+
+      remote =
+        Conversations.update(
+          state,
+          b,
+          &Conversation.set_remote_session(&1, RemoteSession.new("remote", b))
+        )
+
+      assert TranscriptSourceTarget.scope(remote) == nil
+      assert {:error, :stale_source} = TranscriptSourceTarget.resolve(remote, target)
+      {remote_root, _} = admit_source_projection(remote)
+
+      assert {[{1, {:tool_call, %{source_link: nil}}} | _], _} =
+               AgentChatResident.resident_messages(remote_root)
+
+      {:ok, directory} = Root.directory(dir)
+      assert {:ok, _} = Project.activate(directory)
+      assert {:error, :stale_source} = TranscriptSourceTarget.resolve(state, target)
+
+      intent = Intent.from_editor_state(state)
+
+      update =
+        {:unchanged, projection.generation, 0,
+         TranscriptProjection.presentation_epoch(projection)}
+
+      assert {:ok, changed_root} = AgentChatBuilder.admit(root, update, intent)
+
+      assert {[{1, {:tool_call, %{source_link: {fresh_offer, "settings.txt"}}}} | _], _} =
+               AgentChatResident.resident_messages(changed_root)
+
+      refute fresh_offer == offer
+      fresh = TranscriptSourceTarget.new(fresh_offer, 1)
+      assert {:ok, ^api_path, _, ^b} = TranscriptSourceTarget.resolve(state, fresh)
+
+      File.rm!(api_path)
+      missing = TranscriptSourceTarget.open(state, fresh)
+      assert Conversations.focused_id(missing) == b
+      assert NoticeWorkflow.message(missing) =~ "no longer available"
+      File.ln_s!(web_path, api_path)
+      rejected = TranscriptSourceTarget.open(state, fresh)
+      assert Conversations.focused_id(rejected) == b
+      assert Buffer.content(draft) == "Stay in B"
+      assert :not_found = Buffer.pid_for_file(web_path)
+      assert File.read!(web_path) == "WEB"
+    end
+
+    test "two panes of the same dirty local file retain their distinct cursors and return to B",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "shared.txt", "the disk text")
+      file = start_supervised!({BufferProcess, file_path: path})
+      assert :ok = Buffer.insert_text(file, "dirty ")
+      assert :ok = Buffer.move_to(file, {0, 6})
+      manual = dir |> project_home() |> manual_split(file, file)
+      assert :ok = Buffer.move_to(file, {0, 2})
+      manual = MingaEditor.WindowFocus.focus(manual, 2)
+      {first, a, draft_a} = add_conversation(manual, "Draft A")
+      {conversation, b, draft_b} = add_conversation(first, "Draft B")
+
+      assert {:ok, opened} =
+               BufferRegistry.open_verified_source(conversation, path, project_scope(), b)
+
+      assert %Window{id: 2, content: {:buffer, ^file}} = active_window(opened)
+      assert Buffer.cursor(file) == {0, 6}
+      assert %Window{content: {:buffer, ^file}, cursor: {0, 2}} = opened.workspace.windows.map[1]
+      assert Buffer.dirty?(file)
+      assert Buffer.content(file) == "dirty the disk text"
+      assert File.read!(path) == "the disk text"
+      returned = keys(opened, " av")
+      assert Conversations.focused_id(returned) == b
+      assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
+      assert {:ok, %{ui: %{panel: %{prompt_buffer: ^draft_a}}}} = Conversations.fetch(returned, a)
+      assert Buffer.content(draft_a) == "Draft A"
+      assert Buffer.content(draft_b) == "Draft B"
+    end
+
+    test "a mounted exact path wins over the dirty launching pane with the same basename",
+         %{tmp_dir: dir} do
+      api_path = project_file!(dir, "api/settings.txt", "API")
+      web_path = project_file!(dir, "web/settings.txt", "WEB")
+      api = start_supervised!({BufferProcess, file_path: api_path}, id: :api)
+      web = start_supervised!({BufferProcess, file_path: web_path}, id: :web)
+      assert :ok = Buffer.insert_text(api, "unsaved ")
+      assert :ok = Buffer.insert_text(web, "changed ")
+      assert :ok = Buffer.move_to(web, {0, 4})
+      manual = dir |> project_home() |> manual_split(api, web)
+      {conversation, b, _draft} = add_conversation(manual, "Keep both")
+
+      assert {:ok, opened} =
+               BufferRegistry.open_verified_source(conversation, web_path, project_scope(), b)
+
+      assert %Window{id: 2, content: {:buffer, ^web}} = active_window(opened)
+      assert %Window{content: {:buffer, ^api}} = opened.workspace.windows.map[1]
+      assert Buffer.cursor(web) == {0, 4}
+      assert Buffer.content(api) == "unsaved API"
+      assert Buffer.content(web) == "changed WEB"
+      assert File.read!(api_path) == "API"
+      assert File.read!(web_path) == "WEB"
+      assert opened |> keys(" av") |> Conversations.focused_id() == b
+    end
+
+    test "an unmounted file cannot displace a dirty launcher or use its sibling instead",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "new.txt", "source")
+      launch_path = project_file!(dir, "launch.txt", "launch")
+      sibling_path = project_file!(dir, "sibling.txt", "sibling")
+      launcher = start_supervised!({BufferProcess, file_path: launch_path}, id: :launcher)
+      sibling = start_supervised!({BufferProcess, file_path: sibling_path}, id: :sibling)
+      assert :ok = Buffer.insert_text(launcher, "dirty ")
+      manual = dir |> project_home() |> manual_split(launcher, sibling)
+      {conversation, b, draft} = add_conversation(manual, "Stay here")
+      cursor = Buffer.cursor(launcher)
+
+      assert {:error, ^conversation, :source_pane_unavailable} =
+               BufferRegistry.open_verified_source(conversation, path, project_scope(), b)
+
+      tool = source_call("request", path)
+      offered = install_source_projection(conversation, [{:tool_call, tool}])
+
+      {offer, "new.txt"} =
+        TranscriptSourceTarget.offer(TranscriptSourceTarget.scope(offered), 1, tool)
+
+      refused = TranscriptSourceTarget.open(offered, TranscriptSourceTarget.new(offer, 1))
+      assert Conversations.focused_id(refused) == b
+      assert NoticeWorkflow.message(refused) =~ "without replacing an unsaved"
+
+      assert Buffer.cursor(launcher) == cursor
+      assert Buffer.content(launcher) == "dirty launch"
+      assert File.read!(launch_path) == "launch"
+      assert Buffer.content(sibling) == "sibling"
+      assert Buffer.content(draft) == "Stay here"
+      assert :not_found = Buffer.pid_for_file(path)
+    end
+
+    test "an absent local file pane opens from disk, not a remote or staged collision",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "source.txt", "local bytes")
+      launch_path = project_file!(dir, "launch.txt", "launch")
+      sibling_path = project_file!(dir, "sibling.txt", "sibling")
+      launcher = start_supervised!({BufferProcess, file_path: launch_path}, id: :launcher)
+      sibling = start_supervised!({BufferProcess, file_path: sibling_path}, id: :sibling)
+      assert :ok = Buffer.move_to(launcher, {0, 3})
+      assert :ok = Buffer.insert_text(sibling, "dirty ")
+      manual = dir |> project_home() |> manual_split(launcher, sibling)
+      {conversation, b, draft} = add_conversation(manual, "Return here")
+      {:ok, view} = ProjectView.overlay(Path.dirname(path))
+      on_exit(fn -> ProjectView.close(view) end)
+      assert :ok = ProjectView.write_file(view, "source.txt", "staged bytes")
+
+      remote =
+        start_supervised!({BufferProcess, file_path: path, storage: {:remote, node(), path}},
+          id: :remote
+        )
+
+      assert :ok = Buffer.insert_text(remote, "remote ")
+      conversation = BufferRegistry.retain_open_file(conversation, remote)
+
+      assert {:ok, opened} =
+               BufferRegistry.open_verified_source(conversation, path, project_scope(), b)
+
+      on_exit(fn -> stop_added_buffers(opened, conversation) end)
+      assert %Window{id: 1, content: {:buffer, local}} = active_window(opened)
+      assert local != remote
+      assert Buffer.storage(local) == :local
+      assert Buffer.file_path(local) == path
+      assert Buffer.content(local) == "local bytes"
+      assert Buffer.cursor(local) == {0, 0}
+      assert %Window{content: {:buffer, ^sibling}} = opened.workspace.windows.map[2]
+      assert Buffer.content(sibling) == "dirty sibling"
+      assert Buffer.cursor(launcher) == {0, 3}
+      assert Buffer.content(remote) == "remote local bytes"
+      assert {:ok, "staged bytes"} = ProjectView.read_file(view, "source.txt")
+      returned = keys(opened, " av")
+      assert Conversations.focused_id(returned) == b
+      assert Buffer.content(draft) == "Return here"
+    end
+
+    test "stale activation, replaced conversation, deleted and unavailable files cannot leave B",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "source.txt", "on disk")
+      binary = project_file!(dir, "unavailable.dat", <<255, 254, 253>>)
+      {first, a, _draft_a} = dir |> project_home() |> add_conversation("A")
+      {conversation, b, draft_b} = add_conversation(first, "B")
+      scope = project_scope()
+
+      assert {:error, ^conversation, :conversation_unavailable} =
+               BufferRegistry.open_verified_source(conversation, path, scope, a)
+
+      {:ok, root} = Root.directory(dir)
+      {:ok, _snapshot} = Project.activate(root)
+
+      assert {:error, ^conversation, :project_changed} =
+               BufferRegistry.open_verified_source(conversation, path, scope, b)
+
+      current_scope = project_scope()
+      File.rm!(path)
+
+      assert {:error, ^conversation, :enoent} =
+               BufferRegistry.open_verified_source(conversation, path, current_scope, b)
+
+      assert {:error, ^conversation, _reason} =
+               BufferRegistry.open_verified_source(conversation, binary, current_scope, b)
+
+      assert Buffer.content(draft_b) == "B"
+    end
+
+    for change <- [:activation, :delete] do
+      test "a #{change} during final admission cannot commit the prepared source focus",
+           %{tmp_dir: dir} do
+        path = project_file!(dir, "target.txt", "target")
+        launch_path = project_file!(dir, "launcher.txt", "launcher")
+        target = start_supervised!({BufferProcess, file_path: path}, id: :target)
+        launcher = start_supervised!({BufferProcess, file_path: launch_path}, id: :launcher)
+        assert :ok = Buffer.insert_text(target, "dirty ")
+        assert :ok = Buffer.move_to(target, {0, 3})
+        manual = dir |> project_home() |> manual_split(launcher, target)
+        {conversation, b, _draft} = add_conversation(manual, "Stay here")
+        assert :ok = Buffer.move_to(target, {0, 1})
+        scope = project_scope()
+        gate = :atomics.new(1, [])
+
+        {proxy, snapshot_ref} =
+          proxy_project_snapshot(self(), fn ->
+            if :atomics.get(gate, 1) == 1, do: {:ok, target}, else: :not_found
+          end)
+
+        buffer_ref = pause_buffer_call(target, {:validate_local_file_navigation, path})
+        state = %{conversation | interaction: %{conversation.interaction | project_server: proxy}}
+        task = Task.async(fn -> BufferRegistry.open_verified_source(state, path, scope, b) end)
+        assert_receive {:before_focus_commit, ^buffer_ref}, 1_000
+        :atomics.put(gate, 1, 1)
+        send(target, {:resume_focus, buffer_ref})
+        assert_receive {:staged_file, ^snapshot_ref, ^target}, 1_000
+
+        reason =
+          case unquote(change) do
+            :activation ->
+              {:ok, root} = Root.directory(dir)
+              assert {:ok, _} = Project.activate(root)
+              :project_changed
+
+            :delete ->
+              File.rm!(path)
+              :file_changed
+          end
+
+        :atomics.put(gate, 1, 0)
+        send(proxy, {:resume_focus, snapshot_ref})
+        assert {:error, ^state, ^reason} = Task.await(task)
+        assert Buffer.cursor(target) == {0, 1}
+        assert Buffer.content(target) == "dirty target"
+      end
+    end
+
+    test "without an ordinary pane an unmounted source is refused unchanged", %{tmp_dir: dir} do
+      path = project_file!(dir, "source.txt", "source")
+      {conversation, b, _draft} = dir |> project_home() |> add_conversation("Keep this")
+      windows = conversation.workspace.windows
+      {:ok, remaining} = Windows.remove_window(windows, Windows.first_ordinary(windows))
+      workspace = SessionState.set_windows(conversation.workspace, remaining)
+      only_chat = %{conversation | workspace: workspace}
+
+      assert {:error, ^only_chat, :source_pane_unavailable} =
+               BufferRegistry.open_verified_source(only_chat, path, project_scope(), b)
+    end
+  end
+
+  defp source_call(request, path, output \\ nil) do
+    identity = {request, "checkpoint", "reused"}
+
+    ToolCall.new("reused", "edit_file", %{"path" => "untrusted-name.txt"}, identity)
+    |> ToolCall.complete("Edited", output)
+    |> ToolCall.bind_source(%{identity: identity, path: path})
+  end
+
+  defp install_source_projection(state, messages, opts \\ []) do
+    %{connection: connection} = Session.editor_snapshot(Conversations.session(state))
+    projection = Minga.Test.TranscriptFixture.projection(messages, opts)
+    ui = UIState.project_connection(state.workspace.agent_ui, connection)
+    panel = Panel.install_transcript(ui.panel, projection, :keep)
+    TraditionalWorkflow.install_agent_ui(state, UIState.replace_panel(ui, panel))
+  end
+
+  defp admit_source_projection(state) do
+    projection = state.workspace.agent_ui.panel.transcript
+    intent = Intent.from_editor_state(state)
+    {:ok, root} = AgentChatBuilder.admit(nil, TranscriptUpdate.seed(projection, 0), intent)
+    {root, projection}
+  end
+
+  defp project_scope do
+    %WorkspaceSnapshot{root: %{path: root}, activation_id: activation} = Project.snapshot()
+    {root, activation}
   end
 
   defp project_home(dir) do

@@ -3,6 +3,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   alias Minga.RenderModel.UI.OutputDrawer
   alias MingaEditor.Agent.TaskWorkflow
+  alias MingaEditor.Agent.TranscriptSourceTarget
   alias MingaEditor.EffectScheduler
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.RenderModel.UI.DiagnosticsDrawerBuilder
@@ -54,6 +55,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
               [
                 home_tasks: [],
                 conversation_title: nil,
+                transcript_source_scope: nil,
                 tasks_drawer: nil,
                 diagnostics_drawer: nil,
                 quickfix_drawer: nil,
@@ -95,6 +97,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           presentation_target: MingaEditor.PresentationTarget.t() | nil,
           home_tasks: [MingaEditor.State.Launchpad.task()],
           conversation_title: String.t() | nil,
+          transcript_source_scope: TranscriptSourceTarget.scope() | nil,
           tasks_drawer: Minga.RenderModel.UI.TasksDrawer.t() | nil,
           diagnostics_drawer: Minga.RenderModel.UI.DiagnosticsDrawer.t() | nil,
           quickfix_drawer: Minga.RenderModel.UI.QuickfixDrawer.t() | nil,
@@ -143,6 +146,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       presentation_target: MingaEditor.PresentationTarget.from_editor_state(state),
       home_tasks: home_tasks(state),
       conversation_title: conversation_title(state),
+      transcript_source_scope: TranscriptSourceTarget.scope(state),
       tasks_drawer: tasks_drawer,
       diagnostics_drawer: diagnostics_drawer(state, focus_owner.surface == :diagnostics),
       quickfix_drawer: quickfix_drawer(state, focus_owner.surface == :quickfix),

@@ -98,6 +98,47 @@ defmodule MingaAgent.Session.TranscriptCursorTest do
            ] = Transcript.messages(next)
   end
 
+  test "a file source changes only the exact invocation's content revision" do
+    first_key = {"request", "first-checkpoint", "reused"}
+    second_key = {"request", "second-checkpoint", "reused"}
+    first = ToolCall.new("reused", "write_file", %{}, first_key) |> ToolCall.complete("first")
+    second = ToolCall.new("reused", "write_file", %{}, second_key) |> ToolCall.complete("second")
+    source = new([{:tool_call, first}, {:tool_call, second}])
+    receipt = %{identity: first_key, path: "/project/first.txt"}
+
+    changed =
+      Transcript.update_checkpoint_tool_call(
+        source,
+        first_key,
+        &ToolCall.bind_source(&1, receipt)
+      )
+
+    assert {:changes, %{entries: [entry]}} = Transcript.since(changed, Transcript.cursor(source))
+    assert %Entry{id: 1, content_revision: revision, message: {:tool_call, tool}} = entry
+    assert revision == changed.revision
+    assert %ToolCall{source: ^receipt, result: "first"} = tool
+    assert [{:tool_call, ^tool}, {:tool_call, ^second}] = Transcript.messages(changed)
+
+    # An exact key that does not occur (or occurs ambiguously) cannot mint a source.
+    ambiguous = Transcript.append(source, {:tool_call, first})
+
+    assert {:unchanged, _} =
+             ambiguous
+             |> Transcript.update_checkpoint_tool_call(
+               first_key,
+               &ToolCall.bind_source(&1, receipt)
+             )
+             |> Transcript.since(Transcript.cursor(ambiguous))
+
+    assert {:unchanged, _} =
+             source
+             |> Transcript.update_checkpoint_tool_call(
+               {"request", "missing-checkpoint", "reused"},
+               &ToolCall.bind_source(&1, receipt)
+             )
+             |> Transcript.since(Transcript.cursor(source))
+  end
+
   test "preview and collapse facts remain distinct from content revisions" do
     tool = %ToolCall{id: "tool", name: "shell"}
     source = new([{:tool_call, tool}, {:thinking, "reason", false}, {:assistant, "tail"}])
