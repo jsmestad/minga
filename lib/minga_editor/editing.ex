@@ -94,6 +94,15 @@ defmodule MingaEditor.Editing do
     )
   end
 
+  @doc "Appends and mirrors a named register entry, returning the updated state and entry."
+  @spec append_named_register(EditorState.t(), String.t(), Registers.entry()) ::
+          {EditorState.t(), Registers.entry()}
+  def append_named_register(%EditorState{} = state, name, entry) do
+    {reg, appended} = Registers.append_named(registers(state), name, entry)
+    vim = VimState.set_registers(state.workspace.editing, reg)
+    {install_editing(state, vim), appended}
+  end
+
   @doc "Resets the active register back to unnamed."
   @spec reset_active_register(EditorState.t()) :: EditorState.t()
   def reset_active_register(%EditorState{} = state) do

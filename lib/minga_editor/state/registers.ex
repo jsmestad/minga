@@ -41,18 +41,23 @@ defmodule MingaEditor.State.Registers do
     %{reg | registers: Map.put(reg.registers, name, {text, type})}
   end
 
-  @doc """
-  Appends two register entries. A linewise entry makes the result linewise;
-  characterwise text contributes its logical rows rather than merging into
-  an adjacent linewise row.
-  """
-  @spec append_entry(entry() | nil, entry()) :: entry()
-  def append_entry(nil, entry), do: entry
+  @doc "Appends to a named register and mirrors the complete entry to the unnamed register."
+  @spec append_named(t(), String.t(), entry()) :: {t(), entry()}
+  def append_named(%__MODULE__{} = reg, name, entry) do
+    appended = append_entry(get(reg, name), entry)
+    registers = reg.registers |> Map.put(name, appended) |> Map.put("", appended)
+    {%{reg | registers: registers}, appended}
+  end
 
-  def append_entry({left, :charwise}, {right, :charwise}),
+  # A linewise entry makes the result linewise; characterwise text contributes
+  # its logical rows rather than merging into an adjacent linewise row.
+  @spec append_entry(entry() | nil, entry()) :: entry()
+  defp append_entry(nil, entry), do: entry
+
+  defp append_entry({left, :charwise}, {right, :charwise}),
     do: {left <> right, :charwise}
 
-  def append_entry(left, right), do: {linewise_text(left) <> linewise_text(right), :linewise}
+  defp append_entry(left, right), do: {linewise_text(left) <> linewise_text(right), :linewise}
 
   @spec linewise_text(entry()) :: String.t()
   defp linewise_text({text, :linewise}), do: text
