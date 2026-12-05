@@ -289,6 +289,7 @@ defmodule Minga.Protocol.Opcodes do
   @spec gui_task_review() :: non_neg_integer()
   def gui_task_review, do: 0xB6
 
+
   # GUI action sub-opcodes (Frontend to BEAM)
   @spec gui_action_toggle_panel() :: non_neg_integer()
   def gui_action_toggle_panel, do: 0x07
@@ -460,4 +461,5 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_agent_folder_recovery, do: 0x7F
   @spec gui_action_task_review_action() :: non_neg_integer()
   def gui_action_task_review_action, do: 0x80
+
 end
