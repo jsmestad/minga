@@ -505,11 +505,8 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:execute_command, "redo"}),
     do: execute_history_command(state, :redo)
 
-  defp dispatch_action(state, {:execute_command, "select_all"}) do
-    if MingaEditor.FocusOwner.derive(state).surface == :tasks,
-      do: state,
-      else: execute_select_all(state)
-  end
+  defp dispatch_action(state, {:execute_command, "select_all"}),
+    do: execute_text_command(state, &normalize_command_result(Commands.execute(&1, :select_all)))
 
   # The header names its Agent surface even when another panel owns keyboard focus.
   defp dispatch_action(state, {:execute_command, "agent_toggle_help"}),
@@ -713,11 +710,11 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   end
 
   defp dispatch_action(state, :cmd_copy) do
-    MingaEditor.Agent.PromptInput.command(state, &Commands.Editing.execute(&1, :cmd_copy))
+    execute_text_command(state, &Commands.Editing.execute(&1, :cmd_copy))
   end
 
   defp dispatch_action(state, :cmd_cut) do
-    MingaEditor.Agent.PromptInput.command(state, &Commands.Editing.execute(&1, :cmd_cut))
+    execute_text_command(state, &Commands.Editing.execute(&1, :cmd_cut))
   end
 
   defp dispatch_action(state, {:git_open_file, panel_id, path, section}) do
@@ -825,31 +822,22 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   @spec execute_history_command(state(), :undo | :redo) :: state()
   defp execute_history_command(state, command) do
-    state
-    |> Commands.execute(command)
-    |> normalize_command_result()
-    |> CompletionHandling.dismiss()
-    |> SignatureHelpWorkflow.dismiss()
-  end
-
-  # Select All selects the draft while the composer has the keyboard,
-  # not the file behind the conversation.
-  @spec execute_select_all(state()) :: state()
-  defp execute_select_all(
-         %{workspace: %{keymap_scope: :agent, agent_ui: %{panel: %{input_focused: true}}}} =
-           state
-       ) do
-    MingaEditor.Input.AgentPanel.with_prompt_buffer(state, fn draft ->
-      draft
-      |> Commands.execute(:select_all)
+    execute_text_command(state, fn target ->
+      target
+      |> Commands.execute(command)
       |> normalize_command_result()
+      |> CompletionHandling.dismiss()
+      |> SignatureHelpWorkflow.dismiss()
     end)
   end
 
-  defp execute_select_all(state) do
-    state
-    |> Commands.execute(:select_all)
-    |> normalize_command_result()
+  @spec execute_text_command(state(), (state() -> state())) :: state()
+  defp execute_text_command(state, operation) do
+    case MingaEditor.FocusOwner.buffer_edit_target(state) do
+      :document -> operation.(state)
+      :composer -> MingaEditor.Input.AgentPanel.with_prompt_buffer(state, operation)
+      :none -> state
+    end
   end
 
   @spec dispatch_to_active_shell(EditorState.t(), term()) :: EditorState.t()

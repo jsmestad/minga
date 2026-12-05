@@ -127,6 +127,236 @@ defmodule MingaEditor.Frontend.NativeMenuUndoRedoTest do
     assert BufferProcess.last_redo_source(ctx.buffer) == nil
   end
 
+  for {keys, surface} <- [
+        {" bm", :output},
+        {" aa", :tasks},
+        {" cx", :diagnostics},
+        {":w", :command_completion}
+      ] do
+    test "native editing commands do not target a document under #{surface}" do
+      ctx = start_editor("original")
+      send_keys_sync(ctx, ":vsplit<CR>A!<Esc>")
+      assert buffer_content(ctx) == "original!"
+      assert has_split?(ctx)
+
+      send_keys_sync(ctx, unquote(keys))
+      before = editor_state(ctx)
+      assert MingaEditor.FocusOwner.derive(before).surface == unquote(surface)
+      cursor = buffer_cursor(ctx)
+
+      send_native_menu_command(ctx, "undo")
+      assert buffer_content(ctx) == "original!"
+      assert BufferProcess.last_undo_source(ctx.buffer) == :user
+
+      selected = send_native_menu_command(ctx, "select_all")
+      assert selected.workspace.editing == before.workspace.editing
+      assert buffer_cursor(ctx) == cursor
+
+      # Seed redo history through a real document-focused Undo, then return
+      # to the same non-document owner before invoking native Redo.
+      send_key_sync(ctx, 7)
+      assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :editor
+      send_native_menu_command(ctx, "undo")
+      assert buffer_content(ctx) == "original"
+
+      send_keys_sync(ctx, unquote(keys))
+      assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == unquote(surface)
+      send_native_menu_command(ctx, "redo")
+      assert buffer_content(ctx) == "original"
+      assert BufferProcess.last_redo_source(ctx.buffer) == :user
+    end
+  end
+
+  test "CUA history and selection chords cannot edit a file behind Output" do
+    ctx = start_editor("original", editing_model: :cua)
+    send_key_sync(ctx, ?!)
+    assert buffer_content(ctx) == "!original"
+    send_native_menu_command(ctx, "view_messages")
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :output
+
+    send_key_sync(ctx, ?z, 2)
+    assert buffer_content(ctx) == "!original"
+    cursor = buffer_cursor(ctx)
+    send_key_sync(ctx, ?a, 2)
+    assert buffer_cursor(ctx) == cursor
+
+    send_key_sync(ctx, 7)
+    send_key_sync(ctx, ?z, 2)
+    assert buffer_content(ctx) == "original"
+    send_native_menu_command(ctx, "view_messages")
+    send_key_sync(ctx, ?y, 2)
+    assert buffer_content(ctx) == "original"
+  end
+
+  test "Vim redo chord cannot edit a file behind Output" do
+    ctx = start_editor("original")
+    send_keys_sync(ctx, "A!<Esc>u bm")
+    assert buffer_content(ctx) == "original"
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :output
+
+    send_keys_sync(ctx, "<C-r>")
+    assert buffer_content(ctx) == "original"
+  end
+
+  test "native history follows a real composer, not the file in the other pane" do
+    ctx =
+      start_editor("original",
+        agent_provider_module: Minga.Test.StubProvider,
+        width: 120,
+        height: 40
+      )
+
+    send_keys_sync(ctx, "A!<Esc> av")
+
+    state =
+      wait_until(ctx, &is_pid(MingaEditor.State.Conversations.session(&1)), max_attempts: 100)
+
+    id = MingaEditor.State.Conversations.focused_id(state)
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
+    send_keys_sync(ctx, "draft")
+    assert has_split?(ctx)
+    prompt = editor_state(ctx).workspace.agent_ui.panel.prompt_buffer
+    assert Buffer.content(prompt) == "draft"
+
+    covered = send_native_menu_command(ctx, "agent_toggle_help")
+    assert MingaEditor.Input.AgentHelp.active?(covered)
+    assert covered.workspace.agent_ui.panel.input_focused
+    send_native_menu_command(ctx, "undo")
+    assert Buffer.content(prompt) == "draft"
+    assert buffer_content(ctx) == "original!"
+
+    selected = send_native_menu_command(ctx, "select_all")
+    assert selected.workspace.editing == covered.workspace.editing
+    send(ctx.editor, {:minga_input, {:gui_action, :cmd_cut}})
+
+    assert MingaEditor.Editing.registers(editor_state(ctx)) ==
+             MingaEditor.Editing.registers(covered)
+
+    assert Buffer.content(prompt) == "draft"
+    assert buffer_content(ctx) == "original!"
+
+    send_key_sync(ctx, 27)
+    refute MingaEditor.Input.AgentHelp.active?(editor_state(ctx))
+
+    send_native_menu_command(ctx, "undo")
+    assert Buffer.content(prompt) == ""
+    assert buffer_content(ctx) == "original!"
+
+    send_native_menu_command(ctx, "agent_toggle_help")
+    send_native_menu_command(ctx, "redo")
+    assert Buffer.content(prompt) == ""
+    assert buffer_content(ctx) == "original!"
+    send_key_sync(ctx, 27)
+
+    send_native_menu_command(ctx, "redo")
+    assert Buffer.content(prompt) == "draft"
+    assert buffer_content(ctx) == "original!"
+
+    send_keys_sync(ctx, "<Esc><Esc>")
+    refute editor_state(ctx).workspace.agent_ui.panel.input_focused
+    send_native_menu_command(ctx, "undo")
+    assert Buffer.content(prompt) == "draft"
+    assert buffer_content(ctx) == "original!"
+  end
+
+  test "native edit commands cannot target a file covered by Agent Help" do
+    ctx =
+      start_editor("original",
+        agent_provider_module: Minga.Test.StubProvider,
+        rendering: :enabled,
+        width: 120,
+        height: 40
+      )
+
+    send_keys_sync(ctx, "A!<Esc> av")
+
+    state =
+      wait_until(ctx, &is_pid(MingaEditor.State.Conversations.session(&1)), max_attempts: 100)
+
+    id = MingaEditor.State.Conversations.focused_id(state)
+    on_exit(fn -> MingaAgent.SessionManager.stop_session(id) end)
+
+    {_id, file_window} =
+      Enum.find(state.workspace.windows.map, fn {_id, window} ->
+        window.content == {:buffer, ctx.buffer}
+      end)
+
+    send_gui_action(ctx, {:focus_window, file_window.id, file_window.accessibility_generation})
+    assert active_window_id(ctx) == file_window.id
+
+    covered = send_native_menu_command(ctx, "agent_toggle_help")
+    assert MingaEditor.Input.AgentHelp.active?(covered)
+    assert active_window_id(ctx) == file_window.id
+
+    send_native_menu_command(ctx, "undo")
+    assert buffer_content(ctx) == "original!"
+    send_native_menu_command(ctx, "select_all")
+    assert editor_mode(ctx) == covered.workspace.editing.mode
+
+    send(ctx.editor, {:minga_input, {:gui_action, :cmd_cut}})
+    after_cut = editor_state(ctx)
+    assert MingaEditor.Editing.registers(after_cut) == MingaEditor.Editing.registers(covered)
+    assert buffer_content(ctx) == "original!"
+
+    send_key_sync(ctx, 27)
+    refute MingaEditor.Input.AgentHelp.active?(editor_state(ctx))
+    send_native_menu_command(ctx, "undo")
+    assert buffer_content(ctx) == "original"
+
+    send_native_menu_command(ctx, "agent_toggle_help")
+    send_native_menu_command(ctx, "redo")
+    assert buffer_content(ctx) == "original"
+    send_key_sync(ctx, 27)
+    send_native_menu_command(ctx, "redo")
+    assert buffer_content(ctx) == "original!"
+  end
+
+  test "global Save remains available while Output owns keyboard focus" do
+    path = Path.join(Minga.Test.TempDir.create!(), "document.txt")
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path)
+    send_keys_sync(ctx, "A!<Esc> bm")
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :output
+
+    send_key_sync(ctx, ?s, 2)
+    wait_until(ctx, fn _ -> File.read!(path) == "original!" end)
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :output
+  end
+
+  test "native history cannot edit either file when a captured Quickfix list has focus" do
+    root = Minga.Test.TempDir.create!()
+    first = Path.join(root, "first.txt")
+    second = Path.join(root, "second.txt")
+    File.write!(first, "first")
+    File.write!(second, "second")
+    ctx = start_editor("first", file_path: first, project_root: root)
+    send_keys_sync(ctx, ":vsplit<CR>")
+    assert :ok = MingaEditor.open_file(ctx.editor, second)
+    buffer = active_buffer(ctx)
+    refute buffer == ctx.buffer
+    send_keys_sync(ctx, "A!<Esc> ff")
+    await_picker_fetch(ctx)
+    send_keys_sync(ctx, "<C-q>")
+
+    wait_until(ctx, &(MingaEditor.FocusOwner.derive(&1).surface == :quickfix))
+    send_native_menu_command(ctx, "undo")
+    assert Buffer.content(buffer) == "second!"
+    assert buffer_content(ctx) == "first"
+    send_native_menu_command(ctx, "select_all")
+    assert editor_mode(ctx) == :normal
+  end
+
+  test "native Cut cannot delete an inactive file line" do
+    ctx = start_editor("first\nsecond")
+    send_keys_sync(ctx, " bm")
+    before = editor_state(ctx)
+    assert MingaEditor.FocusOwner.derive(before).surface == :output
+    send(ctx.editor, {:minga_input, {:gui_action, :cmd_cut}})
+    after_cut = editor_state(ctx)
+    assert MingaEditor.Editing.registers(after_cut) == MingaEditor.Editing.registers(before)
+    assert buffer_content(ctx) == "first\nsecond"
+  end
+
   for {label, editing_model} <- [{"Vim Insert", :vim}, {"CUA", :cua}] do
     test "native menu Undo dismisses active completion before the next Enter in #{label}" do
       ctx = start_editor("", editing_model: unquote(editing_model))

@@ -36,18 +36,11 @@ defmodule MingaEditor.Input.AgentPanel do
 
   @impl true
   @spec handle_paste(state(), String.t()) :: MingaEditor.Input.Handler.result()
-  def handle_paste(%{workspace: %{keymap_scope: :subagent_peek}} = state, _text),
-    do: {:passthrough, state}
-
-  def handle_paste(%{last_conversation: id, workspace: %{keymap_scope: :editor}} = state, _text)
-      when is_binary(id),
-      do: {:passthrough, state}
-
-  def handle_paste(%{workspace: %{agent_ui: %{panel: %{input_focused: true}}}} = state, text) do
-    {:handled, AgentCommands.input_paste(state, text)}
+  def handle_paste(state, text) do
+    if MingaEditor.FocusOwner.buffer_edit_target(state) == :composer,
+      do: {:handled, AgentCommands.input_paste(state, text)},
+      else: {:passthrough, state}
   end
-
-  def handle_paste(state, _text), do: {:passthrough, state}
 
   @spec route_panel_key(UIState.Panel.t(), EditorState.t(), non_neg_integer(), non_neg_integer()) ::
           MingaEditor.Input.Handler.result()

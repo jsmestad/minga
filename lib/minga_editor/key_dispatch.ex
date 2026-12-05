@@ -184,7 +184,11 @@ defmodule MingaEditor.KeyDispatch do
     motion_origin = replay_motion_origin(state, old_mode, commands)
 
     commands
-    |> Enum.reduce(state, fn cmd, acc -> dispatch_command(acc, cmd) end)
+    |> Enum.reduce(state, fn cmd, acc ->
+      if MingaEditor.FocusOwner.admits_buffer_edit_command?(acc, cmd),
+        do: dispatch_command(acc, cmd),
+        else: acc
+    end)
     |> abort_stationary_motion(motion_origin)
   end
 

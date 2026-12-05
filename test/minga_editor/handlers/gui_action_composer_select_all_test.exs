@@ -33,14 +33,16 @@ defmodule MingaEditor.Handlers.GuiActionComposerSelectAllTest do
       end
     end
 
-    test "selects the file when the composer does not have focus" do
+    test "does not select a hidden file when the conversation transcript has focus" do
       {state, prompt} = composer_state(:normal, false)
       file = state.workspace.buffers.active
+      file_cursor = Buffer.cursor(file)
       prompt_cursor = Buffer.cursor(prompt)
 
       selected = GuiActionHandler.dispatch(state, {:execute_command, "select_all"})
 
-      assert selected.workspace.editing.mode == :visual
+      assert selected.workspace.editing == state.workspace.editing
+      assert Buffer.cursor(file) == file_cursor
       assert Buffer.cursor(prompt) == prompt_cursor
       assert selected.workspace.buffers.active == file
     end
