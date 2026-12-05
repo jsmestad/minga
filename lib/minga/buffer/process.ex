@@ -24,6 +24,7 @@ defmodule Minga.Buffer.Process do
     ConflictIndex,
     Cursor,
     CursorContext,
+    CursorShift,
     Document,
     DraftOrigins,
     FileMutation,
@@ -210,6 +211,10 @@ defmodule Minga.Buffer.Process do
   def insert_text(server, text, source \\ EditSource.user()) do
     GenServer.call(server, {:insert_text, text, source})
   end
+
+  @doc "Inserts newline-terminated text as complete lines above the cursor."
+  @spec insert_lines_above(GenServer.server(), String.t()) :: :ok | {:error, :read_only}
+  def insert_lines_above(server, lines), do: GenServer.call(server, {:insert_lines_above, lines})
 
   @doc """
   Replaces a characterwise inclusive range with new text, as one undo entry.
@@ -575,6 +580,11 @@ defmodule Minga.Buffer.Process do
   def move_to(server, {line, col} = pos) when line >= 0 and col >= 0 do
     GenServer.call(server, {:move_to, pos})
   end
+
+  @doc "Restores a saved cursor, following intervening line edits before placing it."
+  @spec restore_cursor(GenServer.server(), Cursor.checkpoint()) :: :ok
+  def restore_cursor(server, checkpoint),
+    do: GenServer.call(server, {:restore_cursor, checkpoint})
 
   @doc "Moves to an exact byte position only while the expected content revision is current."
   @spec move_to_if_version(GenServer.server(), non_neg_integer(), Document.position()) ::
@@ -973,6 +983,10 @@ defmodule Minga.Buffer.Process do
   def cursor(server) do
     GenServer.call(server, :cursor)
   end
+
+  @doc "Returns the cursor and the change sequence it belongs to in one observation."
+  @spec cursor_checkpoint(GenServer.server()) :: Cursor.checkpoint()
+  def cursor_checkpoint(server), do: GenServer.call(server, :cursor_checkpoint)
 
   @doc "Returns one coherent cursor-local snapshot for completion and movement work."
   @spec cursor_context(GenServer.server()) :: CursorContext.t()
@@ -2093,6 +2107,20 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, record_operation(state, result, source)}
   end
 
+  def handle_call({:insert_lines_above, _lines}, _from, %{read_only: true} = state),
+    do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:insert_lines_above, lines}, _from, state) do
+    {line, _} = Document.cursor(state.document)
+    start = {line, 0}
+    original = Cursor.place(state.document, start)
+    {:edited, inserted, delta} = Operation.insert_at_cursor(original, lines)
+
+    result = {:edited, Cursor.place(inserted, start), EditDelta.mark_whole_line_splice(delta)}
+
+    {:reply, :ok, record_operation(%{state | document: original}, result, EditSource.user())}
+  end
+
   def handle_call(
         {:apply_edit, _from_pos, _to_pos, _text, _source},
         _from,
@@ -2438,6 +2466,12 @@ defmodule Minga.Buffer.Process do
   def handle_call({:move_to, pos}, _from, state) do
     new_buf = Cursor.place(state.document, pos)
     {:reply, :ok, %{state | document: new_buf}}
+  end
+
+  def handle_call({:restore_cursor, {position, sequence}}, _from, state) do
+    position = ChangeLog.restore_cursor(state.change_log, position, sequence)
+
+    {:reply, :ok, %{state | document: Cursor.place(state.document, position)}}
   end
 
   def handle_call({:move_to_review_unit, unit}, _from, state),
@@ -2950,6 +2984,10 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:cursor, _from, state) do
     {:reply, Document.cursor(state.document), state}
+  end
+
+  def handle_call(:cursor_checkpoint, _from, state) do
+    {:reply, {Document.cursor(state.document), ChangeLog.sequence(state.change_log)}, state}
   end
 
   def handle_call(:cursor_with_review_position, _from, state) do
@@ -6127,15 +6165,17 @@ defmodule Minga.Buffer.Process do
           state(),
           EditDelta.t() | nil,
           EditSource.t(),
-          ChangeLog.sequence()
+          ChangeLog.sequence(),
+          CursorShift.t() | nil
         ) :: :ok
-  defp defer_buffer_changed(state, delta, source, sequence) do
+  defp defer_buffer_changed(state, delta, source, sequence, shift \\ nil) do
     send(
       self(),
       {:deferred_broadcast, :buffer_changed,
        %Events.BufferChangedEvent{
          buffer: self(),
          delta: delta,
+         cursor_shift: shift,
          source: source,
          version: BufState.version(state),
          sequence: sequence
@@ -7079,6 +7119,7 @@ defmodule Minga.Buffer.Process do
   defp record_installed(state, previous, source) do
     case DocumentChange.describe(previous.document, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
+      {:cursor_only, shift} -> clear_edits(state, source, shift)
       :unchanged -> record_unchanged(state, previous, source)
       :too_large -> clear_edits(state, source)
     end
@@ -8349,8 +8390,8 @@ defmodule Minga.Buffer.Process do
   # Clear pending edits to force HighlightSync into full content sync.
   # Used for operations that publish no description of their change (a swap takeover, a committed snapshot, a
   # review decision), and for any other change too large to describe.
-  @spec clear_edits(state(), EditSource.t()) :: state()
-  defp clear_edits(state, source) do
+  @spec clear_edits(state(), EditSource.t(), CursorShift.t() | nil) :: state()
+  defp clear_edits(state, source, shift \\ nil) do
     state =
       %{
         state
@@ -8358,9 +8399,9 @@ defmodule Minga.Buffer.Process do
           review_position_index: nil,
           conflict_index: ConflictIndex.new(state.document)
       }
-      |> publish_change_log(ChangeLog.clear(state.change_log))
+      |> publish_change_log(ChangeLog.clear(state.change_log, shift))
 
-    defer_buffer_changed(state, nil, source)
+    defer_buffer_changed(state, nil, source, ChangeLog.sequence(state.change_log), shift)
     state
   end
 

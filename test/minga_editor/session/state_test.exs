@@ -122,7 +122,7 @@ defmodule MingaEditor.Session.StateTest do
         |> SessionState.set_cmd_hover_link({{0, 0}, {0, 4}})
         |> SessionState.set_cmd_hover_cell({3, 8})
 
-      focused = SessionState.focus_window(workspace, 2, {2, 3})
+      focused = SessionState.focus_window(workspace, 2, {{2, 3}, 0})
 
       assert focused.windows.active == 2
       assert Map.fetch!(focused.windows.map, 1).cursor == {2, 3}
@@ -133,7 +133,7 @@ defmodule MingaEditor.Session.StateTest do
       assert focused.hover_observation.cell == nil
       assert focused.launchpad == nil
 
-      agent_focused = SessionState.focus_window(focused, 3, {1, 2})
+      agent_focused = SessionState.focus_window(focused, 3, {{1, 2}, 0})
       assert agent_focused.windows.active == 3
       assert agent_focused.buffers.active == nil
       assert agent_focused.keymap_scope == :agent

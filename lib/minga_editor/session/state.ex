@@ -12,6 +12,7 @@ defmodule MingaEditor.Session.State do
   restored on tab switch.
   """
 
+  alias Minga.Buffer.Cursor
   alias MingaEditor.Agent.QueueSurface
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Renderer.WindowObservation
@@ -287,7 +288,7 @@ defmodule MingaEditor.Session.State do
   end
 
   @doc "Commits a pure window-focus transition after its required buffer calls succeed."
-  @spec focus_window(t(), Window.id(), position() | nil) :: t()
+  @spec focus_window(t(), Window.id(), Cursor.checkpoint() | nil) :: t()
 
   def focus_window(%__MODULE__{windows: %{active: active}} = workspace, target_id, _cursor)
       when target_id == active,
@@ -317,7 +318,7 @@ defmodule MingaEditor.Session.State do
   end
 
   @doc "Stores the active buffer cursor in its matching active window."
-  @spec remember_active_window_cursor(t(), position()) :: t()
+  @spec remember_active_window_cursor(t(), Cursor.checkpoint()) :: t()
 
   def remember_active_window_cursor(
         %__MODULE__{windows: windows, buffers: %{active: buffer}} = workspace,
@@ -391,8 +392,9 @@ defmodule MingaEditor.Session.State do
     |> set_launchpad(nil)
   end
 
-  @spec remember_outgoing_cursor(Windows.t(), Window.t(), position() | nil) :: Windows.t()
-  defp remember_outgoing_cursor(windows, %Window{content: {:buffer, _}}, {_, _} = cursor),
+  @spec remember_outgoing_cursor(Windows.t(), Window.t(), Cursor.checkpoint() | nil) ::
+          Windows.t()
+  defp remember_outgoing_cursor(windows, %Window{content: {:buffer, _}}, {{_, _}, _} = cursor),
     do:
       Windows.replace_window(
         windows,

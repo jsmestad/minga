@@ -63,6 +63,20 @@ defmodule Minga.Buffer.UndoPatch do
   """
   @spec from_documents(Document.t(), Document.t()) :: t()
   def from_documents(%Document{} = old_document, %Document{} = new_document) do
+    {start_byte, old_end, new_end} = changed_byte_span(old_document, new_document)
+
+    %__MODULE__{
+      start_byte: start_byte,
+      old_text: changed_fragment(old_document, start_byte, old_end - start_byte),
+      new_text: changed_fragment(new_document, start_byte, new_end - start_byte),
+      cursor: Document.cursor(old_document)
+    }
+  end
+
+  @doc "Finds the changed byte span between two documents without retaining either fragment."
+  @spec changed_byte_span(Document.t(), Document.t()) ::
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()}
+  def changed_byte_span(%Document{} = old_document, %Document{} = new_document) do
     old_size = Document.content_byte_size(old_document)
     new_size = Document.content_byte_size(new_document)
     shared_limit = min(old_size, new_size)
@@ -71,12 +85,7 @@ defmodule Minga.Buffer.UndoPatch do
     suffix_size =
       common_suffix_size(old_document, new_document, 0, shared_limit - start_byte)
 
-    %__MODULE__{
-      start_byte: start_byte,
-      old_text: changed_fragment(old_document, start_byte, old_size - start_byte - suffix_size),
-      new_text: changed_fragment(new_document, start_byte, new_size - start_byte - suffix_size),
-      cursor: Document.cursor(old_document)
-    }
+    {start_byte, old_size - suffix_size, new_size - suffix_size}
   end
 
   @doc """

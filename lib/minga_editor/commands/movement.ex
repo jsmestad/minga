@@ -893,17 +893,14 @@ defmodule MingaEditor.Commands.Movement do
   defp apply_split(state, ws, new_tree, active_id, new_id) do
     case Windows.fetch(ws, active_id) do
       {:ok, %Window{content: {:buffer, buffer}}} ->
-        cursor = Buffer.cursor(buffer)
+        checkpoint = Buffer.cursor_checkpoint(buffer)
+        new_window = Window.new(new_id, buffer, 24, 80) |> Window.remember_cursor(checkpoint)
 
-        # New window gets a copy of the current cursor position
-        new_window = Window.new(new_id, buffer, 24, 80, cursor)
-
-        # Also snapshot the current cursor into the active window
         new_windows =
           ws
           |> Windows.replace_window(
             active_id,
-            Window.set_cursor(Map.fetch!(ws.map, active_id), cursor)
+            Window.remember_cursor(Map.fetch!(ws.map, active_id), checkpoint)
           )
           |> Windows.set_tree(new_tree)
           |> Windows.add_window(new_window)
