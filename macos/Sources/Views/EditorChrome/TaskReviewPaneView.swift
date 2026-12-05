@@ -31,19 +31,32 @@ public struct TaskReviewPaneView: View {
         GeometryReader { geo in
             let titles = document.pinned.filter { $0.kind == .header }
             let actionRows = document.pinned.filter { $0.kind == .actions }
-            let fit = TaskReviewFit(size: geo.size, headerRows: titles.count + (actionRows.isEmpty ? 0 : 1), columnWidth: columnWidth)
+            // The empty drawer's close action shares its title row, leaving
+            // room for both committed next-step rows within the allocated split.
+            let inlineHeader = document.offer == 0 && document.nodes.values.contains { $0.kind == .emptyAction }
+            let fit = TaskReviewFit(size: geo.size, headerRows: titles.count + (actionRows.isEmpty || inlineHeader ? 0 : 1), columnWidth: columnWidth)
             let rows = pane.bodyRows(capacity: Int(fit.rows))
             let selectionVisible = rows.contains { $0.node.line == document.selectedLine }
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(titles) { node in row(node, bodyRow: nil, selectionVisible: selectionVisible) }
-                    if let primary = actionRows.first {
-                        ViewThatFits(in: .horizontal) {
+                    if inlineHeader, let primary = actionRows.first {
+                        HStack(spacing: 0) {
+                            ForEach(titles) { node in row(node, bodyRow: nil, selectionVisible: selectionVisible) }
                             headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: false, selectionVisible: selectionVisible)
                                 .fixedSize(horizontal: true, vertical: false)
-                            headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: true, selectionVisible: selectionVisible)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(titles) { node in row(node, bodyRow: nil, selectionVisible: selectionVisible) }
+                        if let primary = actionRows.first {
+                            ViewThatFits(in: .horizontal) {
+                                headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: false, selectionVisible: selectionVisible)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: true, selectionVisible: selectionVisible)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: true, minimal: true, selectionVisible: selectionVisible)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
                 .background(theme.roleColor(.surfaceRaised))
@@ -102,7 +115,12 @@ public struct TaskReviewPaneView: View {
     private func row(_ node: Wire.TaskReview.Node, bodyRow: TaskReviewBodyRow?, selectionVisible: Bool) -> some View {
         let selectedFile = node.kind == .file && pane.selectedFileID == node.id
         let selectedChange = node.kind == .change && document.selectedLine == node.line
-        let cursor = bodyRow.map { focused && pane.content.cursorVisible && Int(pane.content.cursorRow) == $0.viewportRow } ?? false
+        let selectedEmptyAction = node.kind == .emptyAction && bodyRow.map {
+            if pane.content.cursorVisible { return Int(pane.content.cursorRow) == $0.viewportRow }
+            // The BEAM supplies the primary empty-state action even when
+            // there is no visible editor cursor, e.g. an unfocused pane.
+            return node.fields.contains { $0.role == .primaryKey }
+        } == true
         let fields = node.fields.indices.filter { index in
             let field = node.fields[index]
             return !(field.role == .plain && field.text.allSatisfy(\.isWhitespace))
@@ -143,16 +161,17 @@ public struct TaskReviewPaneView: View {
         .frame(height: TaskReviewFit.rowPitch)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            if selectedFile || (cursor && node.kind == .emptyAction) {
+            if selectedFile || selectedEmptyAction {
                 RoundedRectangle(cornerRadius: Radius.sm)
                     .fill(theme.roleColor(.mingaShade).opacity(focused ? 1 : 0.5))
                     .padding(.horizontal, Spacing.xs)
+                    .anatomyPart("review.emptySelection", enabled: selectedEmptyAction)
             } else if node.kind == .diff, let sign = node.fields.first(where: { $0.role == .added || $0.role == .removed }) {
                 Rectangle().fill(ink(sign).opacity(0.10))
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(selectedFile || selectedChange ? .isSelected : [])
+        .accessibilityAddTraits(selectedFile || selectedChange || selectedEmptyAction ? .isSelected : [])
         .anatomyPart("listRow")
         .anatomyPart("review.row")
     }
@@ -235,8 +254,14 @@ public struct TaskReviewPaneView: View {
     }
 
     /// Keys and labels are adjacent semantic fields, not text parsed from a legend.
-    private func headerActions(_ node: Wire.TaskReview.Node, secondary: [Wire.TaskReview.Node], compact: Bool, selectionVisible: Bool) -> some View {
-        let keys = actionKeys(node)
+    private func headerActions(_ node: Wire.TaskReview.Node, secondary: [Wire.TaskReview.Node], compact: Bool,
+                               minimal: Bool = false, selectionVisible: Bool) -> some View {
+        let allKeys = actionKeys(node)
+        let keys = minimal ? allKeys.filter { index in
+            let field = node.fields[index]
+            return essentialHint(field) || field.isReviewBulkDecision
+        } : allKeys
+        let overflow = allKeys.filter { !keys.contains($0) }
         return HStack(spacing: compact ? Spacing.sm : Spacing.md) {
             ForEach(keys, id: \.self) { index in
                 let key = node.fields[index]
@@ -247,8 +272,8 @@ public struct TaskReviewPaneView: View {
                             .font(Typography.font(.small, weight: .semibold, design: .monospaced))
                             .foregroundStyle(ink(key))
                             .anatomyPart("review.hintKey", text: key.text, font: .small)
-                        if !compact, let label {
-                            Text(label.text)
+                        if (!compact || essentialHint(key)), let label {
+                            Text(label.text.trimmingCharacters(in: .whitespaces))
                                 .font(Typography.font(.small))
                                 .foregroundStyle(theme.roleColor(.textMuted))
                                 .anatomyPart("review.hintLabel", text: label.text, font: .small)
@@ -269,10 +294,10 @@ public struct TaskReviewPaneView: View {
                 }
                 .id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))
             }
-            if !secondary.isEmpty {
+            if !secondary.isEmpty || !overflow.isEmpty {
                 Menu {
-                    ForEach(secondary) { group in
-                        ForEach(actionKeys(group), id: \.self) { index in
+                    ForEach([node] + secondary) { group in
+                        ForEach(group.id == node.id ? overflow : actionKeys(group), id: \.self) { index in
                             let key = group.fields[index]
                             Button("\(actionLabel(group, keyIndex: index)?.text ?? key.text)  \(key.text)") {
                                 press(group, index: index)
@@ -296,6 +321,10 @@ public struct TaskReviewPaneView: View {
         .padding(.horizontal, Spacing.lg)
         .frame(height: TaskReviewFit.rowPitch)
         .clipped()
+    }
+
+    private func essentialHint(_ field: Wire.TaskReview.Field) -> Bool {
+        field.role == .keepKey || field.role == .rejectKey || field.text == "="
     }
 
     private func actionKeys(_ node: Wire.TaskReview.Node) -> [Int] {

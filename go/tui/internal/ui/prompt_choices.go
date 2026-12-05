@@ -79,7 +79,30 @@ func (m Model) reviewConfirmationChoices(mini protocol.Minibuffer) (yes, no *zon
 }
 
 func (m Model) completeReviewQuestion(mini protocol.Minibuffer) bool {
-	return displayWidth(gap(spaceSM)+sanitizeTerminalText(mini.Prompt)) <= max(0, m.width-2)
+	_, complete := m.reviewQuestionLines(mini)
+	return complete
+}
+
+// Use the top border for the first line when the question needs two rows.
+// The committed prompt retains its existing three-row frame and choice row;
+// an affirmative choice still requires the entire question to be displayed.
+func (m Model) reviewQuestionLines(mini protocol.Minibuffer) ([]string, bool) {
+	room := max(0, m.width-2-spaceSM.cols())
+	question := sanitizeTerminalText(mini.Prompt)
+	if displayWidth(question) <= room {
+		return []string{question}, true
+	}
+	if room > 0 {
+		// Prefer a break between question and consequence if both fit.
+		if first, rest, ok := strings.Cut(question, "? "); ok && displayWidth(first+"?") <= room && displayWidth(rest) <= room {
+			return []string{first + "?", rest}, true
+		}
+		wrapped := strings.Split(ansi.WrapWc(question, room, ""), "\n")
+		if len(wrapped) <= 2 && displayWidth(wrapped[0]) <= room && displayWidth(wrapped[len(wrapped)-1]) <= room {
+			return wrapped, true
+		}
+	}
+	return []string{ansi.TruncateWc(question, room, "…")}, false
 }
 
 // On very short grids keep the single-row confirmation rather than hiding the editor.
@@ -95,15 +118,21 @@ func (m Model) renderReviewConfirmation(mini protocol.Minibuffer) []string {
 	text := surface.Foreground(palette.PopupText())
 	room := max(0, m.width-2)
 	inset := gap(spaceSM)
-	question := ansi.TruncateWc(inset+sanitizeTerminalText(mini.Prompt), room, "…")
+	question, complete := m.reviewQuestionLines(mini)
+	top := edge.Render(border.TopLeft + strings.Repeat(border.Top, room) + border.TopRight)
+	if len(question) == 2 {
+		title := inset + question[0]
+		top = edge.Render(border.TopLeft) + text.Render(title) +
+			edge.Render(strings.Repeat(border.Top, room-displayWidth(title))+border.TopRight)
+	}
 	lines := []string{
-		edge.Render(border.TopLeft + strings.Repeat(border.Top, room) + border.TopRight),
-		edge.Render(border.Left) + text.Render(fitStyled(question, room)) + edge.Render(border.Right),
+		top,
+		edge.Render(border.Left) + text.Render(fitStyled(inset+question[len(question)-1], room)) + edge.Render(border.Right),
 	}
 	choices := make([]string, 0, len(mini.Items))
 	used := 0
 	for _, item := range mini.Items {
-		if item.ID == "Yes" && !m.completeReviewQuestion(mini) {
+		if item.ID == "Yes" && !complete {
 			continue
 		}
 		label := sanitizeTerminalText(item.Annotation + " " + item.Label)
