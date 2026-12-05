@@ -544,6 +544,50 @@ defmodule Minga.Buffer.Operation do
     end
   end
 
+  @doc """
+  Clears the contents of selected lines, preserving the last selected line's terminator.
+
+  A trailing empty row is the position after the file's final terminator. When a range also
+  selects earlier lines, that terminator is retained rather than changing an ended file into
+  an unterminated one. Changing the empty row on its own still starts editing at EOF.
+  """
+  @spec change_lines(Document.t(), non_neg_integer(), non_neg_integer()) :: {String.t(), result()}
+  def change_lines(%Document{} = doc, start_line, end_line)
+      when start_line >= 0 and end_line >= 0 do
+    final_line = Document.line_count(doc) - 1
+    first = min(min(start_line, end_line), final_line)
+    last = min(max(start_line, end_line), final_line)
+
+    last =
+      if first < last and last == final_line and
+           Lines.start_of(doc, last) == Document.content_byte_size(doc),
+         do: last - 1,
+         else: last
+
+    first_byte = Lines.start_of(doc, first)
+    end_col = Lines.content_length(doc, last)
+    last_byte = Lines.start_of(doc, last) + end_col
+    text = Selection.linewise_register_text(doc, first, last)
+
+    result =
+      if first_byte == last_byte do
+        case clear_empty_line(doc, first) do
+          :unchanged -> :unchanged
+          {:edited, "", new_doc, delta} -> {:edited, new_doc, delta}
+        end
+      else
+        position = {first, 0}
+
+        new_doc =
+          Document.replace_at_byte_range(doc, first_byte, last_byte - first_byte, "", position)
+
+        delta = EditDelta.deletion(first_byte, last_byte, position, {last, end_col})
+        {:edited, new_doc, delta}
+      end
+
+    {text, result}
+  end
+
   @doc "Deletes the character at the cursor."
   @spec delete_forward(Document.t()) :: result()
   def delete_forward(%Document{} = doc) do

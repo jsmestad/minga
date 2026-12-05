@@ -675,6 +675,11 @@ defmodule Minga.Buffer do
   @spec clear_line(t(), non_neg_integer()) :: {:ok, String.t()}
   defdelegate clear_line(server, line), to: BufferProcess
 
+  @doc "Clears selected lines for replacement, preserving their final terminator and returning linewise register text."
+  @spec change_lines(t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, String.t()} | {:error, :read_only}
+  defdelegate change_lines(server, first_line, last_line), to: BufferProcess
+
   @doc "Replace the entire buffer content."
   @spec replace_content(t(), String.t(), Minga.Buffer.State.edit_source()) ::
           :ok | {:error, term()}

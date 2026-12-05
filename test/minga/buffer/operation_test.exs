@@ -355,6 +355,62 @@ defmodule Minga.Buffer.OperationTest do
     end
   end
 
+  describe "change_lines/3" do
+    property "preserves the selected range's final separator, yanks full logical rows, and restores exact bytes" do
+      check all(
+              reversed_rows <-
+                list_of(tuple({member_of(["", "a", "日", "e\u0301"]), member_of(["\n", "\r\n"])}),
+                  max_length: 8
+                ),
+              final <- member_of(["last", "", "終", "bare\r"]),
+              first <- integer(0..length(reversed_rows)),
+              last <- integer(first..length(reversed_rows)),
+              reversed? <- boolean()
+            ) do
+        rows = Enum.reverse(reversed_rows, [{final, ""}])
+        render = fn rows -> Enum.map_join(rows, fn {text, sep} -> text <> sep end) end
+        content = render.(rows)
+        {prefix, rest} = Enum.split(rows, first)
+
+        # A range including real rows and the final empty EOF position ends on
+        # the last terminated row; selecting that empty position alone is valid.
+        selected_last =
+          if final == "" and last == length(reversed_rows) and first < last,
+            do: last - 1,
+            else: last
+
+        {earlier_selected, [{last_text, last_separator} | suffix]} =
+          Enum.split(rest, selected_last - first)
+
+        expected = render.(prefix) <> last_separator <> render.(suffix)
+
+        expected_register =
+          Enum.map_join(earlier_selected, fn {text, _} -> text <> "\n" end) <> last_text <> "\n"
+
+        doc = Document.new(content)
+        {from, to} = if reversed?, do: {last, first}, else: {first, last}
+
+        assert {^expected_register, result} = Operation.change_lines(doc, from, to)
+
+        case result do
+          :unchanged ->
+            assert content == expected
+            assert Document.cursor(doc) == {first, 0}
+
+          {:edited, changed, delta} ->
+            assert Document.content(changed) == expected
+            assert Document.cursor(changed) == {first, 0}
+            assert replay(content, [delta]) == expected
+
+            assert {:ok, restored} =
+                     delta |> UndoPatch.from_delta(doc) |> UndoPatch.apply(changed)
+
+            assert Document.content(restored) == content
+        end
+      end
+    end
+  end
+
   defp assert_deletion(original, new_doc, delta, {start, stop}, {start_position, stop_position}) do
     assert {delta.start_byte, delta.old_end_byte, delta.new_end_byte} == {start, stop, start}
 

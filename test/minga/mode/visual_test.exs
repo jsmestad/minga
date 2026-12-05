@@ -69,7 +69,7 @@ defmodule Minga.Mode.VisualTest do
       cases = [
         {?d, :normal, [:delete_visual_selection]},
         {?x, :normal, [:delete_visual_selection]},
-        {?c, :insert, [:delete_visual_selection]},
+        {?c, :insert, [:change_visual_selection]},
         {?y, :normal, [:yank_visual_selection]},
         {?>, :normal, [:indent_visual_selection]},
         {?<, :normal, [:dedent_visual_selection]}

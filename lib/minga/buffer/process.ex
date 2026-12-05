@@ -1630,6 +1630,13 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:clear_line, line})
   end
 
+  @doc "Clears selected lines as one edit and returns their linewise register text."
+  @spec change_lines(GenServer.server(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, String.t()} | {:error, :read_only}
+  def change_lines(server, first_line, last_line) when first_line >= 0 and last_line >= 0 do
+    GenServer.call(server, {:change_lines, first_line, last_line})
+  end
+
   @doc """
   Undoes your most recent edit group. Minga's edits are never undone this way.
 
@@ -3485,6 +3492,15 @@ defmodule Minga.Buffer.Process do
 
         {:reply, {:ok, yanked}, state}
     end
+  end
+
+  def handle_call({:change_lines, _first, _last}, _from, %{read_only: true} = state) do
+    {:reply, {:error, :read_only}, state}
+  end
+
+  def handle_call({:change_lines, first, last}, _from, state) do
+    {text, result} = Operation.change_lines(state.document, first, last)
+    {:reply, {:ok, text}, record_operation(state, result, EditSource.user())}
   end
 
   def handle_call(operation, _from, state) when operation in [:undo, :redo] do
@@ -9062,6 +9078,12 @@ defmodule Minga.Buffer.Process do
   defp apply_review_object(state, :range, {_kind, start, last}),
     do: {:reply, {:range, start, last}, state}
 
+  defp apply_review_object(state, :change, {:linewise, {first, _} = start, {last, _} = stop}) do
+    {text, result} = Operation.change_lines(state.document, first, last)
+    state = record_operation(state, result, EditSource.user())
+    {:reply, {:operated, :linewise, text, {start, stop}}, state}
+  end
+
   defp apply_review_object(state, action, {kind, start, last}) do
     doc = state.document
 
@@ -9098,27 +9120,6 @@ defmodule Minga.Buffer.Process do
       Operation.delete_lines(state.document, first, last),
       EditSource.user()
     )
-  end
-
-  defp operate_review_object(state, :change, :linewise, {first, _}, {last, _}) do
-    state =
-      if first < last do
-        record_operation(
-          state,
-          Operation.delete_lines(state.document, first + 1, last),
-          EditSource.user()
-        )
-      else
-        state
-      end
-
-    case Operation.clear_line(state.document, first) do
-      {:edited, _text, doc, delta} ->
-        record_operation(state, {:edited, doc, delta}, EditSource.user())
-
-      :unchanged ->
-        state
-    end
   end
 
   @spec review_byte_bounds(Document.t(), non_neg_integer(), non_neg_integer(), pos_integer()) ::
