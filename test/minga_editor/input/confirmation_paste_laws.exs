@@ -19,6 +19,8 @@ defmodule MingaEditor.Input.ConfirmationPasteLaws do
     # A cutoff cannot return successfully. These are effect boundaries, not mocks that ignore edits.
     cutoff(Minga.Buffer)
     cutoff(MingaEditor.Editing)
+    # Confirmation must return before even asking which buffer could accept an edit.
+    cutoff(&MingaEditor.FocusOwner.buffer_edit_target/1)
     cutoff(MingaEditor.KeyDispatch)
     cutoff(Minga.Mode.CommandState)
     cutoff(MingaEditor.Shell.Traditional.NoticeWorkflow)
