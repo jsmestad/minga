@@ -66,7 +66,7 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
   test "counted changes handle whitespace and one-character words" do
     for {keys, content, register} <- [
           {"c2wX<Esc>", "X c", "a b"},
-          {"lc2wX<Esc>", "a X", "b c"},
+          {"lc2wX<Esc>", "aXc", " b "},
           {"cwX<Esc>", "X b c", "a"}
         ] do
       ctx = start_editor("a b c")
@@ -123,6 +123,27 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
 
     assert buffer_content(ctx) == " εζ"
     assert unnamed_register(ctx) == {"αβ γδ", :charwise}
+  end
+
+
+  test "counted word operators preserve multiline ranges and linewise boundaries" do
+    ctx = start_editor("one two\nthree four")
+    send_keys_sync(ctx, "d2w")
+
+    assert buffer_content(ctx) == "\nthree four"
+    assert unnamed_register(ctx) == {"one two", :charwise}
+
+    ctx = start_editor("one\ntwo three")
+    send_keys_sync(ctx, "y2w")
+
+    assert buffer_content(ctx) == "one\ntwo three"
+    assert unnamed_register(ctx) == {"one\ntwo ", :charwise}
+
+    ctx = start_editor("one two\nthree")
+    send_keys_sync(ctx, "j0d2b")
+
+    assert buffer_content(ctx) == "three"
+    assert unnamed_register(ctx) == {"one two\n", :linewise}
   end
 
   defp unnamed_register(ctx) do

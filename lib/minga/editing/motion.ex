@@ -52,6 +52,10 @@ defmodule Minga.Editing.Motion do
   @spec word_forward(Readable.t(), position()) :: position()
   defdelegate word_forward(buf, pos), to: Word
 
+  @spec word_forward_result(Readable.t(), position()) ::
+          {position(), :found | :line_end} | nil
+  defdelegate word_forward_result(buf, pos), to: Word
+
   @doc """
   Move backward to the start of the previous word (like Vim's `b`).
 
@@ -76,6 +80,26 @@ defmodule Minga.Editing.Motion do
   @spec word_end(Readable.t(), position()) :: position()
   defdelegate word_end(buf, pos), to: Word
 
+  @spec operator_word_end(Readable.t(), position()) :: position()
+  defdelegate operator_word_end(buf, pos), to: Word
+
+  @spec operator_word_end_big(Readable.t(), position()) :: position()
+  defdelegate operator_word_end_big(buf, pos), to: Word
+
+  @spec operator_word_end_result(Readable.t(), position()) ::
+          {position(), :operator_word | :operator_whitespace}
+  defdelegate operator_word_end_result(buf, pos), to: Word
+
+  @spec operator_word_end_big_result(Readable.t(), position()) ::
+          {position(), :operator_word | :operator_whitespace}
+  defdelegate operator_word_end_big_result(buf, pos), to: Word
+
+  @spec operator_word_end_with_whitespace(Readable.t(), position()) :: position()
+  defdelegate operator_word_end_with_whitespace(buf, pos), to: Word
+
+  @spec operator_word_end_with_whitespace_big(Readable.t(), position()) :: position()
+  defdelegate operator_word_end_with_whitespace_big(buf, pos), to: Word
+
   @doc """
   Move forward to the start of the next WORD (Vim's `W`).
 
@@ -87,6 +111,10 @@ defmodule Minga.Editing.Motion do
   """
   @spec word_forward_big(Readable.t(), position()) :: position()
   defdelegate word_forward_big(buf, pos), to: Word
+
+  @spec word_forward_big_result(Readable.t(), position()) ::
+          {position(), :found | :line_end} | nil
+  defdelegate word_forward_big_result(buf, pos), to: Word
 
   @doc """
   Move backward to the start of the previous WORD (Vim's `B`).

@@ -131,21 +131,29 @@ defmodule Minga.Editing.Motion.Word do
   # ── Forward word starts ──────────────────────────────────────────────────
 
   @spec move_forward(Readable.t(), position(), forward_policy()) :: position()
-  defp move_forward(buf, {line, col} = pos, policy) do
+  defp move_forward(buf, pos, policy) do
+    case move_forward_result(buf, pos, policy) do
+      {target, _status} -> target
+      nil -> pos
+    end
+  end
+
+  @spec move_forward_result(Readable.t(), position(), forward_policy()) ::
+          {position(), :found | :line_end} | nil
+  defp move_forward_result(buf, {line, col} = pos, policy) do
     case Readable.line_at(buf, line) do
       nil ->
-        pos
+        {pos, :line_end}
 
       "" ->
-        # An empty starting line stays put if there is no following word.
-        scan_next_lines(buf, line + 1, nil, 0) || pos
+        scan_next_lines_result(buf, line + 1, nil, 0, policy)
 
       text ->
         target = min(col, byte_size(text) - 1)
 
         case scan_from_cursor(text, 0, target, policy) do
-          {:found, next_col} -> {line, next_col}
-          {:line_end, last_col} -> scan_next_lines(buf, line + 1, line, last_col)
+          {:found, next_col} -> {{line, next_col}, :found}
+          {:line_end, last_col} -> scan_next_lines_result(buf, line + 1, line, last_col, policy)
         end
     end
   end
@@ -191,29 +199,30 @@ defmodule Minga.Editing.Motion.Word do
     if Helpers.whitespace?(grapheme), do: :whitespace, else: :word
   end
 
-  # A nonempty starting line falls back to the last grapheme seen, even whitespace.
-  @spec scan_next_lines(
+
+  @spec scan_next_lines_result(
           Readable.t(),
           non_neg_integer(),
           non_neg_integer() | nil,
-          non_neg_integer()
-        ) :: position() | nil
-  defp scan_next_lines(buf, line, last_line, last_col) do
+          non_neg_integer(),
+          forward_policy()
+        ) :: {position(), :found | :line_end} | nil
+  defp scan_next_lines_result(buf, line, last_line, last_col, policy) do
     case Readable.line_at(buf, line) do
       nil when is_nil(last_line) ->
         nil
 
       nil ->
-        {last_line, last_col}
+        {{last_line, last_col}, :line_end}
 
       "" ->
-        scan_next_lines(buf, line + 1, last_line, last_col)
+        scan_next_lines_result(buf, line + 1, last_line, last_col, policy)
 
       text ->
-        case scan_forward_line(text, 0, 0, :big_word, :whitespace) do
-          {:found, col} -> {line, col}
-          {:line_end, _col} when is_nil(last_line) -> scan_next_lines(buf, line + 1, nil, 0)
-          {:line_end, col} -> scan_next_lines(buf, line + 1, line, col)
+        case scan_forward_line(text, 0, 0, policy, :whitespace) do
+          {:found, col} -> {{line, col}, :found}
+          {:line_end, _col} when is_nil(last_line) -> scan_next_lines_result(buf, line + 1, nil, 0, policy)
+          {:line_end, col} -> scan_next_lines_result(buf, line + 1, line, col, policy)
         end
     end
   end
@@ -331,6 +340,10 @@ defmodule Minga.Editing.Motion.Word do
   @spec word_forward(Readable.t(), position()) :: position()
   def word_forward(buf, pos), do: move_forward(buf, pos, :word)
 
+  @spec word_forward_result(Readable.t(), position()) ::
+          {position(), :found | :line_end} | nil
+  def word_forward_result(buf, pos), do: move_forward_result(buf, pos, :word)
+
   # ── word_backward (b) ─────────────────────────────────────────────────────
 
   @doc """
@@ -445,6 +458,112 @@ defmodule Minga.Editing.Motion.Word do
     end
   end
 
+  @spec operator_word_end(Readable.t(), position()) :: position()
+  def operator_word_end(buf, pos), do: operator_word_end(buf, pos, :word)
+
+  @spec operator_word_end_big(Readable.t(), position()) :: position()
+  def operator_word_end_big(buf, pos), do: operator_word_end(buf, pos, :big_word)
+
+  @spec operator_word_end_result(Readable.t(), position()) ::
+          {position(), :operator_word | :operator_whitespace}
+  def operator_word_end_result(buf, {line, col} = pos) do
+    kind =
+      case Readable.line_at(buf, line) do
+        text when is_binary(text) and col < byte_size(text) ->
+          {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+          if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
+
+        _ ->
+          :operator_word
+      end
+
+    {operator_word_end(buf, pos), kind}
+  end
+
+  @spec operator_word_end_big_result(Readable.t(), position()) ::
+          {position(), :operator_word | :operator_whitespace}
+  def operator_word_end_big_result(buf, {line, col} = pos) do
+    kind =
+      case Readable.line_at(buf, line) do
+        text when is_binary(text) and col < byte_size(text) ->
+          {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+          if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
+
+        _ ->
+          :operator_word
+      end
+
+    {operator_word_end_big(buf, pos), kind}
+  end
+
+  @spec operator_word_end_with_whitespace(Readable.t(), position()) :: position()
+  def operator_word_end_with_whitespace(buf, pos),
+    do: operator_word_end_with_whitespace(buf, pos, :word)
+
+  @spec operator_word_end_with_whitespace_big(Readable.t(), position()) :: position()
+  def operator_word_end_with_whitespace_big(buf, pos),
+    do: operator_word_end_with_whitespace(buf, pos, :big_word)
+
+  @spec operator_word_end_with_whitespace(Readable.t(), position(), forward_policy()) :: position()
+  defp operator_word_end_with_whitespace(buf, pos, policy) do
+    target = operator_word_end(buf, pos, policy)
+    {line, col} = target
+    text = Readable.line_at(buf, line) || ""
+    extend_through_whitespace(text, line, col, target)
+  end
+
+  @spec extend_through_whitespace(String.t(), non_neg_integer(), non_neg_integer(), position()) :: position()
+  defp extend_through_whitespace(text, line, col, target) when col < byte_size(text) do
+    {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+    next_col = col + byte_size(grapheme)
+
+    if next_col < byte_size(text) do
+      {next_grapheme, _rest} = String.next_grapheme(binary_part(text, next_col, byte_size(text) - next_col))
+
+      if Helpers.whitespace?(next_grapheme) do
+        extend_through_whitespace(text, line, next_col, {line, next_col})
+      else
+        target
+      end
+    else
+      target
+    end
+  end
+
+  defp extend_through_whitespace(_text, _line, _col, target), do: target
+
+  @spec operator_word_end(Readable.t(), position(), forward_policy()) :: position()
+  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
+  defp operator_word_end(buf, {line, col} = pos, policy) do
+    case Readable.line_at(buf, line) do
+      nil ->
+        pos
+      line_text ->
+        {gs, bos} = line_graphemes(line_text)
+        total = tuple_size(gs)
+
+        if total == 0 do
+          pos
+        else
+          g_idx = clamped_gidx(bos, col, total)
+          grapheme = elem(gs, g_idx)
+
+          if Helpers.whitespace?(grapheme) do
+            move_forward(buf, pos, policy)
+          else
+            class = if policy == :word, do: Helpers.classify_char(grapheme), else: :word
+
+            end_idx =
+              if policy == :word,
+                do: run_end(gs, g_idx, total - 1, class),
+                else: big_run_end(gs, g_idx, total - 1)
+
+            pos_at(line, bos, end_idx, byte_size(line_text))
+          end
+        end
+    end
+  end
+
   # ── word_forward_big (W) ──────────────────────────────────────────────────
 
   @doc """
@@ -458,6 +577,10 @@ defmodule Minga.Editing.Motion.Word do
   """
   @spec word_forward_big(Readable.t(), position()) :: position()
   def word_forward_big(buf, pos), do: move_forward(buf, pos, :big_word)
+
+  @spec word_forward_big_result(Readable.t(), position()) ::
+          {position(), :found | :line_end} | nil
+  def word_forward_big_result(buf, pos), do: move_forward_result(buf, pos, :big_word)
 
   # ── word_backward_big (B) ─────────────────────────────────────────────────
 

@@ -14,7 +14,6 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Core.Unicode
   alias Minga.Editing, as: CoreEditing
   alias Minga.Editing.Motion.Line
-  alias Minga.Editing.Motion.Helpers, as: MotionHelpers
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Registers
@@ -449,7 +448,7 @@ defmodule MingaEditor.Commands.Helpers do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
     effective_motion = operator_motion(action, motion)
-    start_pos = change_start_position(gb, cursor, action, effective_motion, buf, state)
+    start_pos = cursor
 
     case resolve_operator_motion_target(
            gb,
@@ -501,11 +500,12 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
+  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
   def apply_operator_motion_counted(buf, state, motion, count, action) when count > 1 do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
     effective_motion = operator_motion(action, motion)
-    start_pos = change_start_position(gb, cursor, action, effective_motion, buf, state)
+    start_pos = cursor
 
     case repeated_motion_target(
            gb,
@@ -532,57 +532,57 @@ defmodule MingaEditor.Commands.Helpers do
               status
             )
 
-          apply_operator_range(
-            buf,
-            gb,
-            state,
-            range_start,
-            end_pos,
-            action,
-            action == :delete
-          )
+          {_ignored_start, range_end} = sort_positions(range_start, end_pos)
+
+          if action in [:delete, :yank] and
+               effective_motion in [:word_backward, :word_backward_big] and
+               elem(start_pos, 1) == 0 and elem(target, 0) < elem(start_pos, 0) do
+            start_line = elem(target, 0)
+            end_line = elem(start_pos, 0) - 1
+            apply_counted_linewise(buf, state, start_line, 0, end_line, action)
+          else
+            apply_operator_range(
+              buf,
+              gb,
+              state,
+              range_start,
+              range_end,
+              action,
+              action == :delete
+            )
+          end
         end
     end
   end
 
-  @spec repeated_motion_target(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          atom(),
-          pid(),
-          GenServer.server(),
-          pos_integer()
-        ) :: repeated_motion_result() | nil
+  # credo:disable-for-next-line Credo.Check.Refactor.Nesting
   defp repeated_motion_target(gb, cursor, motion, buf, parser_manager, count) do
-    case resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
+    case resolve_operator_motion_step(gb, cursor, motion, buf, parser_manager) do
       nil ->
         nil
 
-      ^cursor when motion in [:change_word_end, :change_word_end_big] ->
-        next_motion = if motion == :change_word_end, do: :word_end, else: :word_end_big
+      {target, :line_end} when motion in [:word_forward, :word_forward_big] ->
+        {target, :saturated}
 
-        case resolve_motion_target(gb, cursor, next_motion, buf, parser_manager) do
-          nil ->
-            nil
+      {target, kind} when kind in [:operator_word, :operator_whitespace] ->
+        if count == 1 do
+          {target, :landed}
+        else
+          next_motion =
+            case {motion, kind} do
+              {:change_word_end, :operator_whitespace} -> :change_word_end_whitespace
+              {:change_word_end_big, :operator_whitespace} -> :change_word_end_whitespace_big
+              {:change_word_end, :operator_word} -> :word_end
+              {:change_word_end_big, :operator_word} -> :word_end_big
+            end
 
-          ^cursor ->
-            {cursor, :saturated}
-
-          target ->
-            repeat_motion_target(
-              gb,
-              target,
-              motion,
-              buf,
-              parser_manager,
-              max(count - 2, 0)
-            )
+          repeat_motion_target(gb, target, next_motion, buf, parser_manager, count - 1)
         end
 
-      ^cursor ->
+      {target, _status} when target == cursor ->
         {cursor, :saturated}
 
-      target ->
+      {target, _status} ->
         repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
     end
   end
@@ -688,82 +688,65 @@ defmodule MingaEditor.Commands.Helpers do
           pid(),
           GenServer.server()
         ) :: CoreEditing.Motion.position() | nil
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end, buf, parser_manager) do
-    change_word_end_target(gb, cursor, :word_end, buf, parser_manager)
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end(gb, cursor)
   end
 
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_big, buf, parser_manager) do
-    change_word_end_target(gb, cursor, :word_end_big, buf, parser_manager)
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_big, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_big(gb, cursor)
   end
 
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_current, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end(gb, cursor)
+  end
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_current_big, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_big(gb, cursor)
+  end
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_whitespace, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_with_whitespace(gb, cursor)
+  end
+
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_whitespace_big, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_with_whitespace_big(gb, cursor)
+  end
   defp resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
     resolve_motion_target(gb, cursor, motion, buf, parser_manager)
   end
 
-  @spec change_word_end_target(
+  @spec resolve_operator_motion_step(
           Buffer.document(),
           CoreEditing.Motion.position(),
-          :word_end | :word_end_big,
-          pid(),
-          GenServer.server()
-        ) :: CoreEditing.Motion.position() | nil
-  defp change_word_end_target(gb, cursor, motion, buf, parser_manager) do
-    line_text = Document.line_at(gb, elem(cursor, 0)) || ""
-    col = elem(cursor, 1)
-
-    if current_word_is_single_grapheme?(line_text, col) do
-      cursor
-    else
-      resolve_motion_target(gb, cursor, motion, buf, parser_manager)
-    end
-  end
-
-  @spec current_word_is_single_grapheme?(String.t(), non_neg_integer()) :: boolean()
-  defp current_word_is_single_grapheme?(text, col) when col < byte_size(text) do
-    {grapheme, rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-
-    not MotionHelpers.whitespace?(grapheme) and
-      (rest == "" or MotionHelpers.whitespace?(elem(String.next_grapheme(rest), 0)))
-  end
-
-  defp current_word_is_single_grapheme?(_text, _col), do: false
-
-  @spec change_start_position(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          operator_action(),
           atom(),
           pid(),
-          state()
-        ) :: CoreEditing.Motion.position()
-  defp change_start_position(gb, cursor, :change, motion, buf, state)
-       when motion in [:change_word_end, :change_word_end_big] do
-    if whitespace_at?(gb, cursor) do
-      start_motion =
-        if motion == :change_word_end, do: :word_forward, else: :word_forward_big
+          GenServer.server()
+        ) ::
+          {CoreEditing.Motion.position(),
+           :found | :line_end | :landed | :operator_word | :operator_whitespace}
+          | nil
+  defp resolve_operator_motion_step(gb, cursor, :word_forward, _buf, _parser_manager) do
+    CoreEditing.Motion.word_forward_result(gb, cursor)
+  end
 
-      resolve_motion_target(gb, cursor, start_motion, buf, state.parser.parser_manager) || cursor
-    else
-      cursor
+  defp resolve_operator_motion_step(gb, cursor, :word_forward_big, _buf, _parser_manager) do
+    CoreEditing.Motion.word_forward_big_result(gb, cursor)
+  end
+
+  defp resolve_operator_motion_step(gb, cursor, :change_word_end, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_result(gb, cursor)
+  end
+
+  defp resolve_operator_motion_step(gb, cursor, :change_word_end_big, _buf, _parser_manager) do
+    CoreEditing.Motion.operator_word_end_big_result(gb, cursor)
+  end
+
+  defp resolve_operator_motion_step(gb, cursor, motion, buf, parser_manager) do
+    case resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
+      nil -> nil
+      target -> {target, :landed}
     end
   end
 
-  defp change_start_position(_gb, cursor, _action, _motion, _buf, _state), do: cursor
 
-  @spec whitespace_at?(Buffer.document(), CoreEditing.Motion.position()) :: boolean()
-  defp whitespace_at?(gb, {line, col}) do
-    case Document.line_at(gb, line) do
-      nil ->
-        false
-
-      text when col < byte_size(text) ->
-        {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-        MotionHelpers.whitespace?(grapheme)
-
-      _ ->
-        false
-    end
-  end
 
   @spec counted_operator_target(
           Buffer.document(),
@@ -772,6 +755,7 @@ defmodule MingaEditor.Commands.Helpers do
           CoreEditing.Motion.position(),
           :landed | :saturated
         ) :: CoreEditing.Motion.position()
+
   defp counted_operator_target(gb, motion, cursor, target, status) do
     cond do
       motion in [:word_forward, :word_forward_big] and status == :saturated ->
@@ -780,7 +764,8 @@ defmodule MingaEditor.Commands.Helpers do
       motion in [:word_forward, :word_forward_big] ->
         previous_position(gb, target)
 
-      motion in [:word_backward, :word_backward_big] and cursor > target ->
+      motion in [:word_backward, :word_backward_big] and cursor > target and
+          not (elem(cursor, 1) == 0 and elem(target, 1) == 0) ->
         previous_position(gb, cursor)
 
       true ->
