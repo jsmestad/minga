@@ -14,15 +14,17 @@ extension EditorGeometry {
     init(editorNSView: EditorNSView?) {
         if let v = editorNSView {
             let presented = v.presentedActMenuGeometry
+            let committed = v.dispatcher.committedEditorSnapshot
             self.init(
                 cellWidth: v.cellWidth,
                 cellHeight: v.cellHeight,
                 viewportWidth: v.bounds.width,
-                gutterCol: Int(v.dispatcher.committedEditorSnapshot?.gutterCol ?? 0),
+                gutterCol: Int(committed?.gutterCol ?? 0),
                 gutterLeftMargin: CoreTextMetalRenderer.gutterLeftMarginPt,
                 gutterRightGap: CoreTextMetalRenderer.gutterRightGapPt,
                 actMenuGridCellSize: presented?.cellSize,
-                presentedCaret: presented?.caret
+                presentedCaret: presented?.caret,
+                verticalSeparators: committed?.metadata.verticalSeparators
             )
         } else {
             self.init(

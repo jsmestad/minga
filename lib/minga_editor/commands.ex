@@ -339,7 +339,12 @@ defmodule MingaEditor.Commands do
     end)
   end
 
-  def execute(state, {:find_char, _, _} = cmd) do
+  def execute(state, {:find_char, _, _, _} = cmd) do
+    guard_buffer(state, fn -> Movement.execute(state, cmd) end)
+  end
+
+  def execute(state, {command, _count} = cmd)
+      when command in [:repeat_find_char, :repeat_find_char_reverse] do
     guard_buffer(state, fn -> Movement.execute(state, cmd) end)
   end
 

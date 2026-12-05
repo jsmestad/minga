@@ -236,6 +236,9 @@ defmodule Minga.Buffer do
 
   The caller publishes a new buffer only if it accepts or retains it; an
   already-open buffer is unchanged.
+
+  Pass `reuse_backing_file: true` to prefer the exact path but reuse a buffer
+  visiting the same file through another spelling if the exact path is not open.
   """
   @spec stage_existing_file(String.t(), Minga.Events.registry(), keyword()) ::
           {:ok, pid(), :existing | :started} | {:error, term()}
@@ -243,7 +246,12 @@ defmodule Minga.Buffer do
     options_server = Keyword.fetch!(opts, :options_server)
     buffer_opts = [allow_missing: false] ++ Keyword.take(opts, [:swap_dir])
 
-    case pid_for_path(path) do
+    existing =
+      if Keyword.get(opts, :reuse_backing_file, false),
+        do: file_buffer(path),
+        else: pid_for_path(path)
+
+    case existing do
       {:ok, pid} ->
         {:ok, pid, :existing}
 

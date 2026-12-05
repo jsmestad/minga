@@ -149,15 +149,17 @@ defmodule MingaEditor.OpenInFocusedWindowTest do
     assert tab_count(editor) == 1
   end
 
-  test "an LSP jump to another file opens it in the focused window and keeps the split", ctx do
+  test "an already-resolved byte location opens in the focused window and keeps the split", ctx do
     editor = split_editor(ctx)
     uri = Minga.LSP.SyncServer.path_to_uri(path(ctx, "c"))
+    File.write!(path(ctx, "c"), "first\n😀c second\n")
 
     :sys.replace_state(editor.editor, fn state ->
-      MingaEditor.LspActions.open_location(state, uri, 1, 0)
+      MingaEditor.LspActions.open_location(state, uri, 1, 4)
     end)
 
     assert layout(editor) == {["c.ex", "a.ex"], "c.ex"}
-    assert Minga.Buffer.cursor(editor_state(editor).workspace.buffers.active) == {1, 0}
+    assert Minga.Buffer.cursor(active_buffer(editor)) == {1, 4}
+    assert active_content(editor) == "first\n😀c second\n"
   end
 end

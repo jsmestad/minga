@@ -280,14 +280,17 @@ defmodule MingaEditor.HoverPopupTest do
       assert no_tc.open_action == {:open_session, "s", nil}
     end
 
-    test "still accepts goto_location and atom actions" do
+    test "labels the goto_location and atom actions" do
       goto =
-        HoverPopup.with_open_action(Builder.new("x", 1, 1), {:goto_location, "f.ex", 0, 0})
+        HoverPopup.with_open_action(
+          Builder.new("x", 1, 1),
+          {:goto_location, "f.ex", 0, 0, :utf16}
+        )
 
-      assert goto.open_action == {:goto_location, "f.ex", 0, 0}
+      assert HoverPopup.open_action_label(goto.open_action) == "Open location"
 
       atom = HoverPopup.with_open_action(Builder.new("x", 1, 1), :some_command)
-      assert atom.open_action == :some_command
+      assert HoverPopup.open_action_label(atom.open_action) == "Open"
     end
   end
 
@@ -303,7 +306,7 @@ defmodule MingaEditor.HoverPopupTest do
         "initial"
         |> Builder.new(1, 1)
         |> HoverPopup.resolve_code(lines)
-        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0})
+        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0, :utf16})
         |> HoverPopup.focus()
 
       assert HoverPopup.enter_runs_open?(focused)
@@ -314,7 +317,10 @@ defmodule MingaEditor.HoverPopupTest do
   describe "open_action_key/1" do
     test "names Enter only where Enter runs the Open action" do
       unfocused =
-        HoverPopup.with_open_action(Builder.new("x", 1, 1), {:goto_location, "f.ex", 0, 0})
+        HoverPopup.with_open_action(
+          Builder.new("x", 1, 1),
+          {:goto_location, "f.ex", 0, 0, :utf16}
+        )
 
       assert HoverPopup.open_action_key(unfocused) == nil
       assert HoverPopup.open_action_key(%{unfocused | focused: true}) == "↩"
@@ -342,7 +348,7 @@ defmodule MingaEditor.HoverPopupTest do
         "initial"
         |> Builder.new(1, 1)
         |> HoverPopup.resolve_code(lines)
-        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0})
+        |> HoverPopup.with_open_action({:goto_location, "f.ex", 0, 0, :utf16})
         |> HoverPopup.focus()
 
       assert HoverPopup.open_action_key(focused) == "↩"
