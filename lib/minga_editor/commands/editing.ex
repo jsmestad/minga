@@ -512,7 +512,7 @@ defmodule MingaEditor.Commands.Editing do
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :cmd_copy) when is_pid(buf) do
     {line, _col} = Buffer.cursor(buf)
-    yanked = Buffer.content_on_lines(buf, line, line) <> "\n"
+    yanked = Buffer.linewise_register_text(buf, line, line)
     Helpers.put_register_and_sync(state, yanked, :yank, :linewise)
   end
 
@@ -540,7 +540,7 @@ defmodule MingaEditor.Commands.Editing do
       MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Buffer is read-only")
     else
       {line, _col} = Buffer.cursor(buf)
-      yanked = Buffer.content_on_lines(buf, line, line) <> "\n"
+      yanked = Buffer.linewise_register_text(buf, line, line)
       Buffer.delete_lines(buf, line, line)
       Helpers.put_register_and_sync(state, yanked, :delete, :linewise)
     end
@@ -1154,13 +1154,21 @@ defmodule MingaEditor.Commands.Editing do
         text
       end
 
+    {line, _col} = Buffer.cursor(buf)
+    separator = Buffer.line_separator_for_insert(buf, line)
+
+    content =
+      if separator == "\n",
+        do: content,
+        else: :binary.replace(content, "\n", separator, [:global])
+
     case direction do
       :after ->
-        Buffer.insert_lines_below(buf, String.duplicate("\n" <> content, count))
+        Buffer.insert_lines_below(buf, String.duplicate(separator <> content, count))
         move_to_first_nonblank(buf)
 
       :before ->
-        Buffer.insert_lines_above(buf, String.duplicate(content <> "\n", count))
+        Buffer.insert_lines_above(buf, String.duplicate(content <> separator, count))
         move_to_first_nonblank(buf)
     end
 
@@ -1240,7 +1248,7 @@ defmodule MingaEditor.Commands.Editing do
         {cursor_line, _} = cursor
         start_line = min(anchor_line, cursor_line)
         end_line = max(anchor_line, cursor_line)
-        {Buffer.content_on_lines(buf, start_line, end_line) <> "\n", :linewise}
+        {Buffer.linewise_register_text(buf, start_line, end_line), :linewise}
     end
   end
 
@@ -1258,9 +1266,9 @@ defmodule MingaEditor.Commands.Editing do
         {cursor_line, _} = cursor
         start_line = min(anchor_line, cursor_line)
         end_line = max(anchor_line, cursor_line)
-        text = Buffer.content_on_lines(buf, start_line, end_line)
+        text = Buffer.linewise_register_text(buf, start_line, end_line)
         Buffer.delete_lines(buf, start_line, end_line)
-        {text <> "\n", :linewise}
+        {text, :linewise}
     end
   end
 

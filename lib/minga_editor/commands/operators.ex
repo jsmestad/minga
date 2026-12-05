@@ -81,9 +81,9 @@ defmodule MingaEditor.Commands.Operators do
       {line, _col} = Buffer.cursor(buf)
       total = Buffer.line_count(buf)
       end_line = min(line + count - 1, total - 1)
-      yanked = Buffer.content_on_lines(buf, line, end_line)
+      yanked = Buffer.linewise_register_text(buf, line, end_line)
       Buffer.delete_lines(buf, line, end_line)
-      Helpers.put_register(state, yanked <> "\n", :delete, :linewise)
+      Helpers.put_register(state, yanked, :delete, :linewise)
     end
   end
 
@@ -101,12 +101,12 @@ defmodule MingaEditor.Commands.Operators do
       end_line = min(line + count - 1, total - 1)
 
       # Yank all lines first, then clear/delete
-      yanked = Buffer.content_on_lines(buf, line, end_line)
+      yanked = Buffer.linewise_register_text(buf, line, end_line)
 
       # Delete extra lines (all but the first), then clear the remaining one
       delete_trailing_lines(buf, line, end_line)
       {:ok, _} = Buffer.clear_line(buf, line)
-      Helpers.put_register(state, yanked <> "\n", :delete, :linewise)
+      Helpers.put_register(state, yanked, :delete, :linewise)
     end
   end
 
@@ -119,8 +119,8 @@ defmodule MingaEditor.Commands.Operators do
     {line, _col} = Buffer.cursor(buf)
     total = Buffer.line_count(buf)
     end_line = min(line + count - 1, total - 1)
-    yanked = Buffer.content_on_lines(buf, line, end_line)
-    state = Helpers.put_register(state, yanked <> "\n", :yank, :linewise)
+    yanked = Buffer.linewise_register_text(buf, line, end_line)
+    state = Helpers.put_register(state, yanked, :yank, :linewise)
     Helpers.maybe_start_yank_flash(state, buf, {line, 0}, {end_line, 0}, :linewise)
   end
 

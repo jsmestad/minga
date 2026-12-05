@@ -7,7 +7,8 @@ defmodule MingaEditor.State.Registers do
 
   Each register entry is a `{text, type}` tuple where type is `:charwise`
   or `:linewise`. Linewise entries (from `yy`, `dd`, visual-line yank)
-  paste as new lines; charwise entries paste inline at the cursor.
+  contain LF-separated logical rows with a final LF and paste as new lines;
+  charwise entries paste inline at the cursor.
   """
 
   @typedoc "Whether register content should paste as whole lines or inline text."
@@ -39,6 +40,25 @@ defmodule MingaEditor.State.Registers do
   def put(%__MODULE__{} = reg, name, text, type \\ :charwise) do
     %{reg | registers: Map.put(reg.registers, name, {text, type})}
   end
+
+  @doc """
+  Appends two register entries. A linewise entry makes the result linewise;
+  characterwise text contributes its logical rows rather than merging into
+  an adjacent linewise row.
+  """
+  @spec append_entry(entry() | nil, entry()) :: entry()
+  def append_entry(nil, entry), do: entry
+
+  def append_entry({left, :charwise}, {right, :charwise}),
+    do: {left <> right, :charwise}
+
+  def append_entry(left, right), do: {linewise_text(left) <> linewise_text(right), :linewise}
+
+  @spec linewise_text(entry()) :: String.t()
+  defp linewise_text({text, :linewise}), do: text
+
+  defp linewise_text({text, :charwise}),
+    do: :binary.replace(text, "\r\n", "\n", [:global]) <> "\n"
 
   @doc "Gets the entry for the named register `name`. Returns `{text, type}` or `nil`."
   @spec get(t(), String.t()) :: entry() | nil

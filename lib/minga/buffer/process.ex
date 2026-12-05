@@ -1594,6 +1594,14 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:content_on_lines, start_line, end_line})
   end
 
+  @doc "Returns logical rows for a linewise register, each followed by LF."
+  @spec linewise_register_text(GenServer.server(), non_neg_integer(), non_neg_integer()) ::
+          String.t()
+  def linewise_register_text(server, start_line, end_line)
+      when start_line >= 0 and end_line >= 0 do
+    GenServer.call(server, {:linewise_register_text, start_line, end_line})
+  end
+
   @doc "Returns a byte-bounded line range, total lines, and mutation version atomically."
   @spec content_on_lines_with_version(
           GenServer.server(),
@@ -3443,6 +3451,10 @@ defmodule Minga.Buffer.Process do
   def handle_call({:content_on_lines, start_line, end_line}, _from, state) do
     result = Document.content_on_lines(state.document, start_line, end_line)
     {:reply, result, state}
+  end
+
+  def handle_call({:linewise_register_text, start_line, end_line}, _from, state) do
+    {:reply, Selection.linewise_register_text(state.document, start_line, end_line), state}
   end
 
   def handle_call(
@@ -8917,7 +8929,7 @@ defmodule Minga.Buffer.Process do
     text =
       case kind do
         :charwise -> Document.content_between_inclusive(doc, start, last)
-        :linewise -> Selection.line_contents(doc, elem(start, 0), elem(last, 0)) <> "\n"
+        :linewise -> Selection.linewise_register_text(doc, elem(start, 0), elem(last, 0))
       end
 
     state = operate_review_object(state, action, kind, start, last)

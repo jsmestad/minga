@@ -58,9 +58,9 @@ defmodule MingaEditor.Commands.Visual do
           {cursor_line, _} = cursor
           start_line = min(anchor_line, cursor_line)
           end_line = max(anchor_line, cursor_line)
-          text = Buffer.content_on_lines(buf, start_line, end_line)
+          text = Buffer.linewise_register_text(buf, start_line, end_line)
           Buffer.delete_lines(buf, start_line, end_line)
-          {text <> "\n", :linewise}
+          {text, :linewise}
       end
 
     put_register(state, yanked, :delete, reg_type)
@@ -85,7 +85,7 @@ defmodule MingaEditor.Commands.Visual do
           {cursor_line, _} = cursor
           start_line = min(anchor_line, cursor_line)
           end_line = max(anchor_line, cursor_line)
-          {Buffer.content_on_lines(buf, start_line, end_line) <> "\n", :linewise}
+          {Buffer.linewise_register_text(buf, start_line, end_line), :linewise}
       end
 
     state = put_register(state, yanked, :yank, reg_type)

@@ -100,16 +100,11 @@ defmodule MingaEditor.Commands.Helpers do
         lower = String.downcase(name)
         reg = Editing.registers(state)
 
-        {existing_text, _existing_type} =
-          case Registers.get(reg, lower) do
-            {t, ty} -> {t, ty}
-            nil -> {"", :charwise}
-          end
-
-        appended = existing_text <> text
+        {appended, appended_type} =
+          Registers.append_entry(Registers.get(reg, lower), {text, reg_type})
 
         state
-        |> put_in_register(lower, appended, reg_type)
+        |> put_in_register(lower, appended, appended_type)
         |> write_unnamed(text, reg_type)
         |> maybe_write_yank(text, kind, reg_type)
         |> maybe_sync_clipboard(text, clipboard)
@@ -506,7 +501,7 @@ defmodule MingaEditor.Commands.Helpers do
           operator_action()
         ) :: state()
   defp apply_counted_linewise(buf, state, start_line, start_col, end_line, action) do
-    text = Buffer.content_on_lines(buf, start_line, end_line) <> "\n"
+    text = Buffer.linewise_register_text(buf, start_line, end_line)
 
     case action do
       :delete ->
@@ -669,7 +664,7 @@ defmodule MingaEditor.Commands.Helpers do
        ) do
     first_line = min(start_line, end_line)
     last_line = max(start_line, end_line)
-    text = Buffer.content_on_lines(buf, first_line, last_line) <> "\n"
+    text = Buffer.linewise_register_text(buf, first_line, last_line)
 
     case action do
       :delete ->

@@ -91,6 +91,32 @@ defmodule Minga.Buffer.Selection do
     doc |> Lines.slice(first_line, count) |> Enum.join("\n")
   end
 
+  @doc """
+  Returns the selected logical rows for a linewise register, each followed by LF.
+
+  Only actual line terminators are converted. An unterminated final row,
+  including any literal trailing CR, receives a synthetic LF afterwards.
+  """
+  @spec linewise_register_text(Document.t(), non_neg_integer(), non_neg_integer()) :: String.t()
+  def linewise_register_text(%Document{} = doc, start_line, end_line)
+      when start_line >= 0 and end_line >= 0 do
+    {first_line, last_line} = ordered_lines(start_line, end_line)
+    final_line = Document.line_count(doc) - 1
+    first = Lines.start_of(doc, first_line)
+
+    stop =
+      if last_line < final_line,
+        do: Lines.start_of(doc, last_line + 1),
+        else: Document.content_byte_size(doc)
+
+    text =
+      doc
+      |> Document.slice_byte_range(first, stop - first)
+      |> :binary.replace("\r\n", "\n", [:global])
+
+    if last_line < final_line, do: text, else: text <> "\n"
+  end
+
   @doc "Deletes a selection and places the cursor where that selection began."
   @spec delete(Document.t(), t()) :: Document.t()
   def delete(%Document{} = doc, %__MODULE__{} = selection) do

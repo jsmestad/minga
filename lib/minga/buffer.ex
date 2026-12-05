@@ -437,6 +437,10 @@ defmodule Minga.Buffer do
   @spec content_on_lines(t(), non_neg_integer(), non_neg_integer()) :: String.t()
   defdelegate content_on_lines(server, start_line, end_line), to: BufferProcess
 
+  @doc "Logical rows for a linewise register, each followed by LF."
+  @spec linewise_register_text(t(), non_neg_integer(), non_neg_integer()) :: String.t()
+  defdelegate linewise_register_text(server, start_line, end_line), to: BufferProcess
+
   @doc "A byte-bounded line range and mutation version captured atomically."
   @spec content_on_lines_with_version(
           t(),
