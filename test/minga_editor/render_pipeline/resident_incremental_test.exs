@@ -202,42 +202,67 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     assert %{row: 1, col: 4} = after_tab.resident_semantics.cursor
   end
 
-  test "cursor-only motion follows expanded tabs past the right edge and back" do
-    tabs = String.duplicate("\t", 12)
-    editor = gui_state(content: tabs <> "X\n0123456789", rows: 8, cols: 26, filetype: :text)
-    buffer = editor.workspace.buffers.active
-    _ = BufferProcess.set_option(buffer, :wrap, false)
-    _ = BufferProcess.set_option(buffer, :tab_width, 4)
-    {_first, state} = build_frame(editor)
-    {initial, state} = build_frame(state)
-    initial_presentation = ScrollPresentation.from_window(initial)
+  for {name, virtual_rows, scrollbar_width} <- [
+        {"without a scrollbar", 0, 0},
+        {"with virtual rows and a scrollbar", 8, 1}
+      ] do
+    test "cursor-only motion follows expanded tabs past the right edge and back #{name}" do
+      tabs = String.duplicate("\t", 12)
 
-    adapter = AdapterCaches.record_window_rows(AdapterCaches.new(), initial)
-    state = put_in(state.renderer.caches.adapter_gui_caches, adapter)
-    state = Map.put(state, :base_frame_seq, 1)
+      editor =
+        base_state(
+          content: tabs <> "X\n0123456789",
+          rows: 8,
+          cols: 26,
+          filetype: :text,
+          capabilities: %MingaEditor.Frontend.Capabilities{frontend_type: :tui, semantic_ui: true}
+        )
 
-    :ok = BufferProcess.move_to(buffer, {0, byte_size(tabs)})
-    {right, state} = build_frame(state)
-    expected_left = 48 - right.geometry.viewport.cols + 1
-    assert %{row: 0, col: 48} = right.resident_semantics.cursor
-    assert right.geometry.viewport.left == expected_left
-    assert right.scroll_seq == initial.scroll_seq + 1
-    assert right.rows == []
+      buffer = editor.workspace.buffers.active
+      _ = BufferProcess.set_option(buffer, :wrap, false)
+      _ = BufferProcess.set_option(buffer, :tab_width, 4)
 
-    assert %{anchor_left: ^expected_left, layout_generation: generation} =
-             ScrollPresentation.from_window(right)
+      for index <- 1..unquote(virtual_rows)//1 do
+        BufferProcess.add_virtual_text(buffer, {1, 0},
+          segments: [{"virtual row #{index}", Minga.Core.Face.new()}],
+          placement: :below
+        )
+      end
 
-    assert generation == initial_presentation.layout_generation
+      {_first, state} = build_frame(editor)
+      {initial, state} = build_frame(state)
+      initial_presentation = ScrollPresentation.from_window(initial)
 
-    :ok = BufferProcess.move_to(buffer, {0, 0})
-    {returned, _state} = build_frame(state)
-    assert %{row: 0, col: 0} = returned.resident_semantics.cursor
+      adapter = AdapterCaches.record_window_rows(AdapterCaches.new(), initial)
+      state = put_in(state.renderer.caches.adapter_gui_caches, adapter)
+      state = Map.put(state, :base_frame_seq, 1)
 
-    assert %{anchor_left: 0, layout_generation: ^generation} =
-             ScrollPresentation.from_window(returned)
+      :ok = BufferProcess.move_to(buffer, {0, byte_size(tabs)})
+      {right, state} = build_frame(state)
+      expected_left = 49 - right.geometry.viewport.cols + unquote(scrollbar_width)
+      assert %{row: 0, col: 48} = right.resident_semantics.cursor
+      assert right.geometry.viewport.left == expected_left
+      assert right.scroll_seq == initial.scroll_seq + 1
+      assert right.rows == []
 
-    assert returned.scroll_seq == right.scroll_seq + 1
-    assert returned.rows == []
+      assert %{
+               anchor_left: ^expected_left,
+               horizontal_pan_limit: ^expected_left,
+               layout_generation: generation
+             } = ScrollPresentation.from_window(right)
+
+      assert generation == initial_presentation.layout_generation
+
+      :ok = BufferProcess.move_to(buffer, {0, 0})
+      {returned, _state} = build_frame(state)
+      assert %{row: 0, col: 0} = returned.resident_semantics.cursor
+
+      assert %{anchor_left: 0, layout_generation: ^generation} =
+               ScrollPresentation.from_window(returned)
+
+      assert returned.scroll_seq == right.scroll_seq + 1
+      assert returned.rows == []
+    end
   end
 
   test "an unchanged resident pane sends full rows when it is absent from a nonzero frontend base" do
