@@ -19,10 +19,11 @@ defmodule Minga.Buffer.ChangeLog do
   @type sequence_changes ::
           {:ok, sequence(), [EditDelta.t()]} | {:reset_required, sequence()}
 
+  @enforce_keys [:cursor_shifts]
   defstruct sequence: 0,
             entries: [],
             consumer_cursors: %{},
-            cursor_shifts: :gb_trees.empty(),
+            cursor_shifts: nil,
             cursor_floor: 0
 
   @opaque t :: %__MODULE__{
@@ -35,7 +36,7 @@ defmodule Minga.Buffer.ChangeLog do
 
   @doc "Creates an empty change log."
   @spec new() :: t()
-  def new, do: %__MODULE__{}
+  def new, do: %__MODULE__{cursor_shifts: :gb_trees.empty()}
 
   @doc "Records a new edit delta."
   @spec record_change(t(), EditDelta.t()) :: t()
