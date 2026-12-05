@@ -1781,14 +1781,43 @@ defmodule MingaEditor.FilesystemFindFileTest do
       path = project_file!(dir, "source.txt", "source")
       other = Path.join(dir, "other")
       File.mkdir_p!(other)
+      File.write!(Path.join(other, "mix.exs"), "")
       link = Path.join(dir, "other-alias")
       File.ln_s!(other, link)
       {:ok, canonical_other} = Root.canonical_path(other)
+      assert {:project, ^link} = working_folder = MingaAgent.WorkingFolder.at(link)
+      manager = start_conversation_manager()
+      fixture = MingaAgent.Test.ModelSelectionFixture
+
+      assert {:ok, b, session} =
+               SessionManager.start_session(manager,
+                 provider: MingaAgent.Providers.Native,
+                 credentials_snapshot_fn: fn ->
+                   MingaAgent.Credentials.Snapshot.new(%{"openai" => :env}, nil)
+                 end,
+                 provider_opts: [
+                   model: fixture.model_intent(),
+                   model_resolver_opts: fixture.resolver_opts(),
+                   credential_opts: [env: %{"OPENAI_API_KEY" => "fixture-openai-key"}],
+                   working_folder: working_folder,
+                   project_root: link,
+                   tools: [],
+                   mcp_enabled?: false
+                 ],
+                 persist?: false,
+                 hooks_enabled?: false
+               )
+
+      assert Session.source_project_root(session) == link
+
       home = project_home(dir)
-      {conversation, b, _draft} = add_conversation(home, "Draft B")
-      {:ok, existing} = Conversations.fetch(conversation, b)
-      restored = Conversation.in_project(existing, link)
-      state = ConversationRestore.register(conversation, {restored, {:local, "Restored"}})
+      {conversation, ^b, _draft} = add_conversation(home, "Draft B", session)
+      context = %{ConversationRestore.context(conversation) | manager: manager}
+
+      assert {:ok, {%Conversation{project_root: ^canonical_other}, {:local, _title}} = attachment} =
+               ConversationRestore.acquire(context, {b, nil})
+
+      state = ConversationRestore.register(conversation, attachment)
       state = install_source_projection(state, [{:tool_call, source_call("request", path)}])
 
       assert {:ok, %Conversation{project_root: ^canonical_other}} = Conversations.fetch(state, b)

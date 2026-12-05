@@ -136,7 +136,7 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
   defp encode_tool_step(writer, %ToolCallView{state: state, step: step}) do
     writer
     |> Writer.uint8(:state, Tokens.state_wire(state))
-    |> Writer.string16(:step, step || "")
+    |> Writer.string16(:step, step)
   end
 
   @spec tool_message_header(Writer.t(), byte(), byte(), <<_::128>> | nil) :: Writer.t()

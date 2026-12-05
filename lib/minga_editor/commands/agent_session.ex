@@ -68,10 +68,7 @@ defmodule MingaEditor.Commands.AgentSession do
         Keyword.get(opts, :follow_up)
       )
 
-    explicit_folder = Keyword.get(opts, :launch_folder)
-
-    entry =
-      Conversation.new(id, UIState.toggle(UIState.new()), start_root(state, explicit_folder))
+    entry = Conversation.new(id, UIState.toggle(UIState.new()))
 
     state =
       state
@@ -99,10 +96,6 @@ defmodule MingaEditor.Commands.AgentSession do
     |> seed_draft(id, Keyword.get(opts, :draft, ""))
     |> begin_start(id, request)
   end
-
-  @spec start_root(state(), WorkingFolder.launch_selection() | nil) :: String.t() | nil
-  defp start_root(state, nil), do: state.workspace.file_tree.project_root
-  defp start_root(_state, {folder, _identity}), do: WorkingFolder.root(folder)
 
   @spec seed_draft(state(), String.t(), String.t()) :: state()
   defp seed_draft(state, _id, ""), do: state

@@ -19,6 +19,7 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.AgentConnection
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.Conversations
 
   @no_folder "This conversation has no working folder."
 
@@ -71,6 +72,25 @@ defmodule MingaEditor.Agent.SessionWorkingFolderTest do
 
     assert opts |> Keyword.fetch!(:provider_opts) |> Keyword.fetch!(:working_folder) ==
              {:folder, Path.join(outside, "second")}
+  end
+
+  test "the editor records the canonical directory from the actual pinned project selection", %{
+    outside: outside
+  } do
+    root = Path.join(outside, "lib")
+    File.write!(Path.join(root, "mix.exs"), "")
+    link = Path.join(outside, "project-alias")
+    File.ln_s!(root, link)
+    selection = WorkingFolder.pin_launch(WorkingFolder.at(link))
+    assert {{:project, ^link}, {:ok, ^root, _identity}} = selection
+    manager = recording_manager()
+
+    opened = manager |> state() |> AgentSession.start_in_folder(selection, "Draft")
+    assert_receive {:start_requested, ^manager, _opts}
+    id = Conversations.focused_id(opened)
+
+    assert {:ok, %{project_root: ^root, launch_folder: ^selection}} =
+             Conversations.fetch(opened, id)
   end
 
   test "a folder replaced after the editor requests the start cannot start a session",
