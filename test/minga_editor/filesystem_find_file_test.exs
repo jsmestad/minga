@@ -1405,6 +1405,145 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.content(draft_b) == "Draft B"
     end
 
+    test "gf offers resident occurrences, rejects an evicted choice and returns to B's draft",
+         %{tmp_dir: dir} do
+      options_server = start_supervised!({Options, name: nil})
+      Process.put(:minga_config_options, options_server)
+      api_path = project_file!(dir, "api/settings.txt", "API")
+      web_path = project_file!(dir, "web/settings.txt", "WEB")
+      web = start_supervised!({BufferProcess, file_path: web_path})
+      assert :ok = Buffer.insert_text(web, "dirty ")
+      assert :ok = Buffer.move_to(web, {0, 6})
+      manual = dir |> project_home() |> manual_split(web, web)
+      assert :ok = Buffer.move_to(web, {0, 2})
+      manual = MingaEditor.WindowFocus.focus(manual, 2)
+      {first, _a, _draft_a} = add_conversation(manual, "Draft A")
+      {conversation, b, draft_b} = add_conversation(first, "Draft B")
+      newer = start_conversation_session()
+      c = Session.session_id(newer)
+
+      conversation =
+        Conversations.open(
+          conversation,
+          Conversation.new(c, UIState.new()) |> Conversation.attach(newer)
+        )
+
+      state =
+        install_source_projection(
+          conversation,
+          [
+            {:assistant, "[settings](file:#{web_path})"},
+            {:tool_call, source_call("request-a", api_path)},
+            {:tool_call, source_call("request-b", web_path)}
+          ],
+          styled_messages: [nil, nil, {:styled_lines, [[{"output", 0xBBC2CF, 0, 0}]]}]
+        )
+
+      {root, _projection} = admit_source_projection(state)
+      {messages, false} = AgentChatResident.resident_messages(root)
+
+      picked = keys(state, "gf")
+      picker = picker_state(picked)
+
+      assert [
+               %Item{id: %TranscriptSourceTarget{message_id: 2} = old, label: "api/settings.txt"},
+               %Item{
+                 id: %TranscriptSourceTarget{message_id: 3} = latest,
+                 label: "web/settings.txt",
+                 description: "Edited · step 3"
+               }
+             ] = picker.picker.items
+
+      assert {:ok, ^api_path, _, ^b} = TranscriptSourceTarget.resolve(state, old)
+      assert {:ok, ^web_path, _, ^b} = TranscriptSourceTarget.resolve(state, latest)
+
+      retained_bytes =
+        messages
+        |> Enum.drop_while(fn {id, _body} -> id != 3 end)
+        |> Enum.reduce(0, fn msg, acc ->
+          acc + Minga.Frontend.Adapter.GUI.AgentChatMessageCodec.resident_entry_size(msg)
+        end)
+
+      assert :ok = Minga.Config.set(:agent_transcript_resident_max_bytes, retained_bytes)
+      rejected = keys(picked, "\r")
+      assert Conversations.focused_id(rejected) == b
+      assert NoticeWorkflow.message(rejected) =~ "source step changed"
+      assert :not_found = Buffer.pid_for_file(api_path)
+
+      # Reopening now lists only the source whose inline link survived the resident cap.
+      fresh = keys(rejected, "gf")
+      assert [%Item{id: ^latest}] = picker_state(fresh).picker.items
+
+      opened = keys(fresh, "\r")
+      assert %Window{id: 2, content: {:buffer, ^web}} = active_window(opened)
+      assert Buffer.cursor(web) == {0, 6}
+      assert %Window{content: {:buffer, ^web}, cursor: {0, 2}} = opened.workspace.windows.map[1]
+      assert Buffer.content(web) == "dirty WEB"
+      assert File.read!(web_path) == "WEB"
+
+      returned = keys(opened, " av")
+      assert Conversations.focused_id(returned) == b
+      assert returned.workspace.agent_ui.panel.prompt_buffer == draft_b
+      assert Buffer.content(draft_b) == "Draft B"
+    end
+
+    test "gf cannot activate a captured choice after picker, transcript, connection or project replacement",
+         %{tmp_dir: dir} do
+      api_path = project_file!(dir, "api/settings.txt", "API")
+      web_path = project_file!(dir, "web/settings.txt", "WEB")
+      {conversation, b, draft} = dir |> project_home() |> add_conversation("Stay in B")
+
+      state =
+        install_source_projection(conversation, [{:tool_call, source_call("request-a", api_path)}])
+
+      picked = keys(state, "gf")
+      offer = picker_state(picked).activation_offer
+      assert [{id, _, _}] = offer.items
+      replacement = picked |> PickerUI.close() |> keys("gf")
+
+      picked =
+        GuiActionHandler.dispatch(replacement, %Target{
+          surface: :picker,
+          intent: :activate_item,
+          generation: offer.generation,
+          item_id: <<id::32>>
+        })
+
+      assert picker_state(picked).activation_offer.generation != offer.generation
+      assert Conversations.focused_id(picked) == b
+      assert :not_found = Buffer.pid_for_file(api_path)
+
+      replaced =
+        install_source_projection(picked, [{:tool_call, source_call("request-b", web_path)}])
+
+      rejected = keys(replaced, "\r")
+      assert Conversations.focused_id(rejected) == b
+      assert :not_found = Buffer.pid_for_file(api_path)
+      assert :not_found = Buffer.pid_for_file(web_path)
+
+      picked = keys(rejected, "gf")
+      connection = picked.workspace.agent_ui.connection
+      changed = %{connection | target: %{connection.target | epoch: make_ref()}}
+
+      epoch_state =
+        TraditionalWorkflow.install_agent_ui(
+          picked,
+          UIState.project_connection(picked.workspace.agent_ui, changed)
+        )
+
+      epoch_rejected = keys(epoch_state, "\r")
+      assert Conversations.focused_id(epoch_rejected) == b
+      assert :not_found = Buffer.pid_for_file(web_path)
+
+      picked = keys(rejected, "gf")
+      {:ok, directory} = Root.directory(dir)
+      assert {:ok, _} = Project.activate(directory)
+      rejected = keys(picked, "\r")
+      assert Conversations.focused_id(rejected) == b
+      assert Buffer.content(draft) == "Stay in B"
+      assert :not_found = Buffer.pid_for_file(web_path)
+    end
+
     test "source offers expire across receipt replacement, connection epoch, project activation and remote collision",
          %{tmp_dir: dir} do
       api_path = project_file!(dir, "api/settings.txt", "API")

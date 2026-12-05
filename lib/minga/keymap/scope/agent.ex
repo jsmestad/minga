@@ -247,7 +247,7 @@ defmodule Minga.Keymap.Scope.Agent do
     # g-prefix: domain + vim standard commands
     |> Bindings.bind(~k(g g), :move_to_document_start, "Go to top")
     |> Bindings.bind(~k(g .), :act_menu, "Act on the current target")
-    |> Bindings.bind(~k(g f), :agent_open_code_block, "Open code block in editor")
+    |> Bindings.bind(~k(g f), :agent_open_transcript_source, "Open source from completed step")
     |> Bindings.bind(~k(g a), :agent_apply_code_block, "Compare proposed code")
     |> Bindings.bind(~k(g p), :agent_pin_message, "Pin/unpin message")
     |> Bindings.bind(~k(g d), :goto_definition, "Go to definition")
@@ -372,6 +372,7 @@ defmodule Minga.Keymap.Scope.Agent do
       {"Jump",
        [
          {"]c / [c", "Next / prev code block"},
+         {"gf", "Open source from completed step"},
          {"gb", "Back to source line (after SPC a W)"}
        ]},
       {"Copy",
