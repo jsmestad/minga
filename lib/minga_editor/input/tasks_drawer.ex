@@ -9,6 +9,7 @@ defmodule MingaEditor.Input.TasksDrawer do
 
   alias Minga.Editing
   alias Minga.Keymap
+  alias MingaEditor.FocusOwner
   alias MingaEditor.Input
   alias MingaEditor.Shell.Traditional.TasksDrawerWorkflow
   alias MingaEditor.State, as: EditorState
@@ -37,6 +38,14 @@ defmodule MingaEditor.Input.TasksDrawer do
     else
       {:passthrough, state}
     end
+  end
+
+  @impl true
+  @spec handle_paste(EditorState.t(), String.t()) :: Input.Handler.result()
+  def handle_paste(state, _text) do
+    if not Editing.minibuffer_mode?(state) and FocusOwner.derive(state).surface == :tasks,
+      do: {:handled, state},
+      else: {:passthrough, state}
   end
 
   @spec resolve(

@@ -301,6 +301,53 @@ defmodule MingaEditor.Frontend.NativeClipboardPasteTest do
     assert Buffer.content(target) == "x"
   end
 
+  test "native paste cannot edit the document while Tasks has focus", %{clipboard: clipboard} do
+    stub(Minga.Clipboard.Mock, :read, fn -> "α\nβ" end)
+    ctx = start_editor("document", clipboard_server: clipboard)
+    send_keys_sync(ctx, " aa")
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :tasks
+
+    ref = barrier(ctx, 214, fn -> paste(ctx) end)
+    assert {:ok, %{input_seq: 214}} = HeadlessPort.collect_frame(ref)
+    assert buffer_content(ctx) == "document"
+    refute Buffer.dirty?(ctx.buffer)
+  end
+
+  test "native Select All and paste in Tasks leave the underlying file alone", %{
+    clipboard: clipboard
+  } do
+    stub(Minga.Clipboard.Mock, :read, fn -> "α\nβ" end)
+    ctx = start_editor("first\nsecond", clipboard_server: clipboard)
+    send_keys_sync(ctx, "l aa")
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :tasks
+    cursor = buffer_cursor(ctx)
+
+    ref =
+      barrier(ctx, 215, fn ->
+        command(ctx, "select_all")
+        paste(ctx)
+      end)
+
+    assert {:ok, %{input_seq: 215}} = HeadlessPort.collect_frame(ref)
+    assert buffer_content(ctx) == "first\nsecond"
+    refute Buffer.dirty?(ctx.buffer)
+    assert buffer_cursor(ctx) == cursor
+    assert editor_mode(ctx) == :normal
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :tasks
+
+    send_key_sync(ctx, 7)
+    assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == :editor
+
+    ref =
+      barrier(ctx, 216, fn ->
+        command(ctx, "select_all")
+        paste(ctx)
+      end)
+
+    assert {:ok, %{input_seq: 216}} = HeadlessPort.collect_frame(ref)
+    assert buffer_content(ctx) == "α\nβ"
+  end
+
   test "native paste routes to the command line and not the document", %{clipboard: clipboard} do
     stub(Minga.Clipboard.Mock, :read, fn -> "echo hello" end)
     ctx = start_editor("document", clipboard_server: clipboard)

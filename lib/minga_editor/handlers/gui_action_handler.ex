@@ -499,18 +499,10 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:execute_command, "redo"}),
     do: execute_history_command(state, :redo)
 
-  # The Edit menu's Select All selects the text you are in. While the composer has
-  # the keys that text is the draft, not the file behind the conversation.
-  defp dispatch_action(
-         %{workspace: %{keymap_scope: :agent, agent_ui: %{panel: %{input_focused: true}}}} =
-           state,
-         {:execute_command, "select_all"}
-       ) do
-    MingaEditor.Input.AgentPanel.with_prompt_buffer(state, fn draft ->
-      draft
-      |> Commands.execute(:select_all)
-      |> normalize_command_result()
-    end)
+  defp dispatch_action(state, {:execute_command, "select_all"}) do
+    if MingaEditor.FocusOwner.derive(state).surface == :tasks,
+      do: state,
+      else: execute_select_all(state)
   end
 
   # The header names its Agent surface even when another panel owns keyboard focus.
@@ -832,6 +824,26 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     |> normalize_command_result()
     |> CompletionHandling.dismiss()
     |> SignatureHelpWorkflow.dismiss()
+  end
+
+  # Select All selects the draft while the composer has the keyboard,
+  # not the file behind the conversation.
+  @spec execute_select_all(state()) :: state()
+  defp execute_select_all(
+         %{workspace: %{keymap_scope: :agent, agent_ui: %{panel: %{input_focused: true}}}} =
+           state
+       ) do
+    MingaEditor.Input.AgentPanel.with_prompt_buffer(state, fn draft ->
+      draft
+      |> Commands.execute(:select_all)
+      |> normalize_command_result()
+    end)
+  end
+
+  defp execute_select_all(state) do
+    state
+    |> Commands.execute(:select_all)
+    |> normalize_command_result()
   end
 
   @spec dispatch_to_active_shell(EditorState.t(), term()) :: EditorState.t()
