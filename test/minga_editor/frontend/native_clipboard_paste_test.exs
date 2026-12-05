@@ -257,13 +257,13 @@ defmodule MingaEditor.Frontend.NativeClipboardPasteTest do
     assert :ok = GenServer.call(ctx.editor, {:api_execute_command, :project_add})
     {:prompt, %{prompt_ui: current}} = editor_state(ctx).shell_runtime.state.modal
 
-    ref = barrier(ctx, 212, fn -> :ok end)
+    ref = barrier(ctx, 212, fn -> send(ctx.editor, {:minga_input, {:key_press, ?x, 0, 212}}) end)
     send(worker, {:release, "from-first-prompt"})
     assert {:ok, %{input_seq: 212}} = HeadlessPort.collect_frame(ref)
 
     {:prompt, %{prompt_ui: after_paste}} = editor_state(ctx).shell_runtime.state.modal
     assert after_paste.generation == current.generation
-    assert after_paste.text == current.text
+    assert after_paste.text == "x"
   end
 
   test "a pending paste remains valid for the unchanged project prompt", %{clipboard: clipboard} do

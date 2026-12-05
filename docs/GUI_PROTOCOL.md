@@ -1674,7 +1674,7 @@ All integers use big-endian byte order. The payload is exactly 10 bytes; fronten
 | `responder` | `0` editor view, `1` picker query, `2` search query, `3` inline edit field |
 | `surface` | `0` editor, `1` file tree, `2` agent, `3` Git status, `4` conflict, `5` inline edit, `6` inline ask, `7` prompt, `8` picker, `9` completion, `10` command completion, `11` search, `12` focused hover popup, `13` empty launchpad, `14` the tasks drawer |
 | `window_id` | Active BEAM editor window ID, unsigned 32-bit |
-| `generation` | Picker activation, insert completion, command-completion presentation generation, or admitted file-tree edit token; zero for surfaces without a source generation, unsigned 32-bit |
+| `generation` | Prompt activation, picker activation, insert completion, command-completion presentation, or admitted file-tree edit generation; zero for surfaces without a source generation, unsigned 32-bit |
 
 The owner follows keyboard dispatch precedence: conflict, active inline edit, active inline ask, prompt, picker, populated insert-mode completion, command completion, active native search, focused hover, then the active keymap scope. A pending completion trigger without a populated popup does not claim input. A file-tree scope with an admitted edit token names the inline edit field; confirm and cancel restore the editor responder with file-tree surface. Other file-tree, agent, Git status, hover, launchpad, and editor input uses the editor view. Prompt, conflict, inline ask, completion, and command-completion keys also route through that view to the BEAM. Search keys remain in the native search field.
 
