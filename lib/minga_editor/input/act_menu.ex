@@ -3,6 +3,7 @@ defmodule MingaEditor.Input.ActMenu do
 
   @behaviour MingaEditor.Input.Handler
 
+  alias MingaEditor.FocusOwner
   alias MingaEditor.Input.Handler
   alias MingaEditor.Shell.Traditional.ActMenu
   alias MingaEditor.Shell.Traditional.ActMenuWorkflow
@@ -42,8 +43,13 @@ defmodule MingaEditor.Input.ActMenu do
   @spec bound_menu(State.t(), pos_integer()) :: ActMenu.t() | nil
   defp bound_menu(state, offer) do
     case ActMenuWorkflow.current(state) do
-      nil -> nil
-      menu -> if ActMenu.owns_bound_key?(menu, offer), do: menu
+      nil ->
+        nil
+
+      menu ->
+        if ActMenu.owns_bound_key?(menu, offer) and
+             match?(%{surface: :act_menu}, FocusOwner.derive(state)),
+           do: menu
     end
   end
 

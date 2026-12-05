@@ -677,6 +677,42 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
   end
 
   describe "acting on the task you saw" do
+    @tag :tmp_dir
+    test "presented Act menu keys and text cannot reach it behind a quit prompt", %{tmp_dir: root} do
+      path = Path.join(root, "draft.txt")
+      File.write!(path, "original\n")
+      ctx = start_editor("original\n", file_path: path)
+      :ok = Minga.Buffer.insert_text(ctx.buffer, "dirty ")
+      asking = FakeTaskSession.start(ctx.editor, "Task", :needs_you, observer: self())
+      send_keys_sync(ctx, "<Space>aa")
+      row = TasksDrawer.selected(drawer(ctx))
+      send_gui_action(ctx, {:act_menu_target, {:task, row.id, row.approval_offer}})
+
+      assert %Minga.RenderModel.UI.ActMenu{id: offer, bound_keys?: true} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      send_gui_action(ctx, {:execute_command, "quit_all"})
+      pending = editor_state(ctx)
+      assert %{surface: :prompt} = MingaEditor.FocusOwner.derive(pending)
+      assert pending.session.pending_quit != nil
+
+      send_gui_action(ctx, {:act_menu_key, offer, 13, 0, true})
+      refute_received {:fake_task_answered, ^asking, _, _}
+      send_gui_action(ctx, {:act_menu_filter_text, offer, "filter"})
+      send_gui_action(ctx, {:act_menu_key, offer, 27, 0, true})
+
+      still_pending = editor_state(ctx)
+      assert still_pending.session.pending_quit == pending.session.pending_quit
+
+      assert %{id: ^offer, query: ""} =
+               MingaEditor.Shell.Traditional.ActMenuWorkflow.current(still_pending)
+
+      send_keys_sync(ctx, "<Esc>")
+      assert %{surface: :act_menu} = MingaEditor.FocusOwner.derive(editor_state(ctx))
+      send_gui_action(ctx, {:act_menu_key, offer, 13, 0, true})
+      assert_receive {:fake_task_answered, ^asking, _, :approve}
+    end
+
     test "a clipped list can reveal the same request by key or pointer without deciding it", %{
       ctx: ctx
     } do
