@@ -444,6 +444,22 @@ exits = [
 notes = "Needs a click form: the prompt choices rendered as clickable text."
 
 [[scenario]]
+id = "edit.external_conflict"
+journey = "edit"
+title = "An open dirty file changes on disk"
+surfaces = ["minibuffer"]
+states = []
+frontends = ["macos", "tui"]
+status = "existing-only"
+reached_by = "another program writes to an open file with unsaved edits"
+transient = true
+exits = [
+  { key = "r", click = "Reload chip", to = "edit.plain" },
+  { key = "k", click = "Keep edits chip", to = "edit.plain" },
+]
+notes = "The confirmation names the file and stays visible until answered. An ordinary notice cannot hide it."
+
+[[scenario]]
 id = "edit.timeline"
 journey = "edit"
 title = "Edit timeline"

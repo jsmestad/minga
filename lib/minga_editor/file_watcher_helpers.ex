@@ -44,12 +44,9 @@ defmodule MingaEditor.FileWatcherHelpers do
             )
 
           :conflict ->
-            state
-            |> MingaEditor.Shell.Traditional.ModalWorkflow.open(
+            MingaEditor.Shell.Traditional.ModalWorkflow.open(
+              state,
               {:conflict, ConflictPayload.new(buf, path)}
-            )
-            |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-              "#{Path.basename(path)} changed on disk. [r]eload / [k]eep"
             )
 
           :ignored ->

@@ -14,6 +14,7 @@ defmodule MingaEditor.Target do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Picker.ActivationOffer
+  alias MingaEditor.State.ModalOverlay.Conflict
   alias MingaEditor.State.Prompt, as: PromptState
   alias MingaEditor.State.QuitPrompt
   alias MingaEditor.State.Tab
@@ -48,6 +49,7 @@ defmodule MingaEditor.Target do
           | {:command_completion, String.t()}
           | {:prompt, non_neg_integer(), binary()}
           | {:quit_prompt, QuitPrompt.choice()}
+          | {:conflict_prompt, Conflict.choice()}
           | {:timeline_entry, String.t(), EditTimeline.Entry.t()}
           | {:timeline_file, non_neg_integer(), String.t()}
 
@@ -134,6 +136,20 @@ defmodule MingaEditor.Target do
       ) do
     with {:ok, choice} <- QuitPrompt.resolve_activation(prompt, generation, id) do
       {:ok, {:quit_prompt, choice}}
+    end
+  end
+
+  def resolve(
+        %{shell_runtime: %{state: %{modal: {:conflict, %Conflict{} = conflict}}}},
+        %__MODULE__{
+          surface: :command_completion,
+          intent: :accept,
+          generation: generation,
+          item_id: id
+        }
+      ) do
+    with {:ok, choice} <- Conflict.resolve_activation(conflict, generation, id) do
+      {:ok, {:conflict_prompt, choice}}
     end
   end
 

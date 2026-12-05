@@ -18,6 +18,7 @@ defmodule MingaEditor.Input.ConflictPrompt do
   import Bitwise
 
   alias Minga.Buffer
+  alias MingaEditor.State.ModalOverlay.Conflict
 
   # An answer is a letter pressed without Control, Alt or Command.
   @chord_mods 0x0E
@@ -25,45 +26,13 @@ defmodule MingaEditor.Input.ConflictPrompt do
   @impl true
   @spec handle_key(state(), non_neg_integer(), non_neg_integer()) ::
           MingaEditor.Input.Handler.result()
-  def handle_key(
-        %{shell_runtime: %{state: %{modal: {:conflict, %{buffer: buf}}}}} = state,
-        ?r,
-        mods
-      )
-      when is_pid(buf) and band(mods, @chord_mods) == 0 do
-    name = Path.basename(Buffer.file_path(buf) || "buffer")
+  def handle_key(%{shell_runtime: %{state: %{modal: {:conflict, %Conflict{}}}}} = state, ?r, mods)
+      when band(mods, @chord_mods) == 0,
+      do: {:handled, answer(state, :reload)}
 
-    case Buffer.reload(buf) do
-      :ok ->
-        {:handled,
-         state
-         |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
-         |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-           "#{name} reloaded (changed on disk)"
-         )}
-
-      {:error, reason} ->
-        {:handled,
-         MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-           state,
-           "#{name} reload failed: #{inspect(reason)}"
-         )}
-    end
-  end
-
-  def handle_key(
-        %{shell_runtime: %{state: %{modal: {:conflict, %{buffer: buf}}}}} = state,
-        ?k,
-        mods
-      )
-      when is_pid(buf) and band(mods, @chord_mods) == 0 do
-    Buffer.acknowledge_disk_change(buf)
-
-    {:handled,
-     state
-     |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
-     |> MingaEditor.Shell.Traditional.NoticeWorkflow.dismiss()}
-  end
+  def handle_key(%{shell_runtime: %{state: %{modal: {:conflict, %Conflict{}}}}} = state, ?k, mods)
+      when band(mods, @chord_mods) == 0,
+      do: {:handled, answer(state, :keep)}
 
   def handle_key(%{shell_runtime: %{state: %{modal: {:conflict, _}}}} = state, _cp, _mods) do
     # Swallow all other keys while conflict prompt is active
@@ -80,4 +49,39 @@ defmodule MingaEditor.Input.ConflictPrompt do
     do: {:handled, state}
 
   def handle_paste(state, _text), do: {:passthrough, state}
+
+  @doc "Applies an answered choice from the keyboard or the current semantic prompt."
+  @spec answer(state(), Conflict.choice()) :: state()
+  def answer(
+        %{shell_runtime: %{state: %{modal: {:conflict, %Conflict{buffer: buf}}}}} = state,
+        :reload
+      ) do
+    name = Path.basename(Buffer.file_path(buf) || "buffer")
+
+    case Buffer.reload(buf) do
+      :ok ->
+        state
+        |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
+        |> MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          "#{name} reloaded (changed on disk)"
+        )
+
+      {:error, reason} ->
+        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
+          state,
+          "#{name} reload failed: #{inspect(reason)}"
+        )
+    end
+  end
+
+  def answer(
+        %{shell_runtime: %{state: %{modal: {:conflict, %Conflict{buffer: buf}}}}} = state,
+        :keep
+      ) do
+    Buffer.acknowledge_disk_change(buf)
+
+    state
+    |> MingaEditor.Shell.Traditional.ModalWorkflow.dismiss()
+    |> MingaEditor.Shell.Traditional.NoticeWorkflow.dismiss()
+  end
 end

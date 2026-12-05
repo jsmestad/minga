@@ -123,6 +123,32 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
         ]
       ),
       Entry.frontend("chrome.tooltip", "edit.working"),
+      Entry.built("edit.external_conflict",
+        start: [
+          file_name: "notes.txt",
+          content: "Original notes\n",
+          external_conflict: "External notes\n"
+        ],
+        reach: "",
+        recognize: &match?(%{focus: %{surface: :conflict}}, &1),
+        checks: [
+          Check.new("the prompt names the changed file and owns the keyboard", fn model ->
+            assert model.minibuffer_prompt == "Changed on disk: notes.txt"
+            assert_focus(model, :conflict)
+          end),
+          Check.new(
+            "reload and keep edits are clickable, with their keyboard shortcuts",
+            fn model ->
+              assert Enum.map(model.ui.minibuffer.candidates, &{&1.id, &1.annotation}) == [
+                       {"Reload", "r"},
+                       {"Keep edits", "k"}
+                     ]
+
+              model
+            end
+          )
+        ]
+      ),
       Entry.built("edit.command_line",
         reach: "1 :",
         recognize: &(&1.mode == :command and not Model.open?(&1, :which_key))

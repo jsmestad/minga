@@ -12,9 +12,11 @@ defmodule MingaEditor.FileChangeTest do
   alias Minga.Test.HeadlessPort
   alias MingaEditor.FileWatcherHelpers
   alias MingaEditor.Handlers.EventDispatcher
+  alias MingaEditor.MinibufferData
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
+  alias MingaEditor.Target
 
   @tag :tmp_dir
   test "unmodified buffer silently reloads on file change", %{tmp_dir: tmp_dir} do
@@ -138,7 +140,11 @@ defmodule MingaEditor.FileChangeTest do
     send(ctx.editor, {:file_changed_on_disk, path})
 
     assert {:ok, %{grid: grid}} = HeadlessPort.collect_frame(frame)
-    assert Enum.any?(grid, &(Enum.map_join(&1, fn cell -> cell.char end) =~ "[r]eload / [k]eep"))
+
+    assert Enum.any?(
+             grid,
+             &(Enum.map_join(&1, fn cell -> cell.char end) =~ "Changed on disk: conflict.txt")
+           )
 
     assert [%{text: "External change detected: conflict.txt", has_source: true}] =
              Enum.filter(
@@ -197,10 +203,10 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
-  test "failed conflict reload keeps prompt active", %{tmp_dir: tmp_dir} do
+  test "failed conflict reload keeps the question visible", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "vanished.txt")
     File.write!(path, "original")
-    ctx = start_editor("original", file_path: path)
+    ctx = start_editor("original", file_path: path, rendering: :enabled)
     send_keys_sync(ctx, "ix<Esc>")
 
     File.write!(path, "external")
@@ -211,6 +217,7 @@ defmodule MingaEditor.FileChangeTest do
     assert conflict_open?(ctx)
     assert String.contains?(buffer_content(ctx), "x")
     assert notice_message(ctx) =~ "reload failed"
+    wait_until_screen(ctx, fn -> screen_contains?(ctx, "Changed on disk: vanished.txt") end)
   end
 
   @tag :tmp_dir
@@ -266,17 +273,82 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
-  test "other keys during conflict prompt leave the prompt active", %{tmp_dir: tmp_dir} do
+  test "ignored keys leave the conflict question visible until keep, then r edits normally", %{
+    tmp_dir: tmp_dir
+  } do
     path = Path.join(tmp_dir, "ignore.txt")
     File.write!(path, "original")
-    ctx = start_editor("original", file_path: path)
+    ctx = start_editor("original", file_path: path, rendering: :enabled)
     send_keys_sync(ctx, "ix<Esc>")
 
     File.write!(path, "external modification")
     notify_file_changed(ctx, path)
+    wait_until_screen(ctx, fn -> screen_contains?(ctx, "Changed on disk: ignore.txt") end)
     send_key_sync(ctx, ?j)
 
     assert conflict_open?(ctx)
+    sync_screen(ctx)
+    assert screen_contains?(ctx, "Changed on disk: ignore.txt")
+    assert buffer_content(ctx) == "xoriginal"
+
+    send_keys_sync(ctx, "k0rX")
+    sync_screen(ctx)
+    refute conflict_open?(ctx)
+    refute screen_contains?(ctx, "Changed on disk: ignore.txt")
+    assert buffer_content(ctx) == "Xoriginal"
+    assert BufferProcess.dirty?(ctx.buffer)
+    assert File.read!(path) == "external modification"
+  end
+
+  @tag :tmp_dir
+  test "long Unicode filename has a rendered confirmation and only current offered clicks answer it",
+       %{tmp_dir: tmp_dir} do
+    name = String.duplicate("界", 80) <> ".txt"
+    path = Path.join(tmp_dir, name)
+    File.write!(path, "original")
+    ctx = start_editor("original", file_path: path, rendering: :enabled)
+    send_keys_sync(ctx, "ilocal<Esc>")
+
+    File.write!(path, "first external edit")
+    notify_file_changed(ctx, path)
+    wait_until_screen(ctx, fn -> screen_contains?(ctx, "Changed on disk:") end)
+
+    assert %{visible?: true, prompt: prompt} = HeadlessPort.minibuffer(ctx.port)
+    assert String.valid?(prompt)
+    assert String.ends_with?(prompt, "…")
+    assert byte_size(prompt) <= 255
+
+    first = MinibufferData.from_state(editor_state(ctx))
+
+    assert Enum.map(first.candidates, &{&1.label, &1.annotation}) == [
+             {"Reload", "r"},
+             {"Keep edits", "k"}
+           ]
+
+    File.write!(path, "second external edit")
+    notify_file_changed(ctx, path)
+    current = MinibufferData.from_state(editor_state(ctx))
+
+    send_gui_action(ctx, conflict_target(first.generation, "Reload"))
+    assert conflict_open?(ctx)
+    assert buffer_content(ctx) == "localoriginal"
+
+    send_gui_action(ctx, conflict_target(current.generation, "Keep edits"))
+    refute conflict_open?(ctx)
+    assert buffer_content(ctx) == "localoriginal"
+    assert File.read!(path) == "second external edit"
+
+    File.write!(path, "third external edit")
+    notify_file_changed(ctx, path)
+    current = MinibufferData.from_state(editor_state(ctx))
+    send_gui_action(ctx, conflict_target(current.generation, "Reload"))
+    refute conflict_open?(ctx)
+    assert buffer_content(ctx) == "third external edit"
+    refute BufferProcess.dirty?(ctx.buffer)
+  end
+
+  defp conflict_target(generation, id) do
+    %Target{surface: :command_completion, intent: :accept, generation: generation, item_id: id}
   end
 
   @tag :tmp_dir

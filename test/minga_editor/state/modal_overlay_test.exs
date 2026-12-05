@@ -34,7 +34,7 @@ defmodule MingaEditor.State.ModalOverlayTest do
   end
 
   defp conflict_payload(buffer \\ self()) do
-    ConflictPayload.new(buffer, "buffer changed on disk", opened_at: 1_004)
+    ConflictPayload.new(buffer, "/tmp/changed.txt", opened_at: 1_004)
   end
 
   test "queries distinguish the exclusive tagged variants" do

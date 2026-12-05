@@ -15,6 +15,7 @@ defmodule MingaEditor.MinibufferData do
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.ModalOverlay.Conflict
   alias MingaEditor.State.Prompt, as: PromptState
   alias MingaEditor.State.QuitPrompt
   alias Minga.Keymap
@@ -95,6 +96,12 @@ defmodule MingaEditor.MinibufferData do
 
   def visible?(%Input{intent: %{frame: %{quit_prompt: %QuitPrompt{}}}}), do: true
 
+  def visible?(%EditorState{shell_runtime: %Runtime{state: %{modal: {:conflict, %Conflict{}}}}}),
+    do: true
+
+  def visible?(%Input{intent: %{frame: %{shell_state: %{modal: {:conflict, %Conflict{}}}}}}),
+    do: true
+
   def visible?(%EditorState{
         shell_runtime: %Runtime{
           state: %{modal: {:prompt, %{prompt_ui: %PromptState{handler: handler}}}}
@@ -147,6 +154,16 @@ defmodule MingaEditor.MinibufferData do
 
   def from_state(%Input{intent: %{frame: %{quit_prompt: %QuitPrompt{} = prompt}}}),
     do: quit_prompt(prompt)
+
+  def from_state(%EditorState{
+        shell_runtime: %Runtime{state: %{modal: {:conflict, %Conflict{} = conflict}}}
+      }),
+      do: conflict_prompt(conflict)
+
+  def from_state(%Input{
+        intent: %{frame: %{shell_state: %{modal: {:conflict, %Conflict{} = conflict}}}}
+      }),
+      do: conflict_prompt(conflict)
 
   def from_state(%EditorState{
         shell_runtime: %Runtime{
@@ -331,6 +348,20 @@ defmodule MingaEditor.MinibufferData do
       input: "",
       context: "",
       selected_index: 0,
+      candidates: choices,
+      total_candidates: length(choices)
+    }
+  end
+
+  @spec conflict_prompt(Conflict.t()) :: t()
+  defp conflict_prompt(%Conflict{} = conflict) do
+    choices = for {_choice, label, key} <- Conflict.choices(), do: choice(label, "", key)
+
+    %__MODULE__{
+      visible: true,
+      generation: conflict.generation,
+      mode: @mode_text_prompt,
+      prompt: Conflict.question(conflict),
       candidates: choices,
       total_candidates: length(choices)
     }
