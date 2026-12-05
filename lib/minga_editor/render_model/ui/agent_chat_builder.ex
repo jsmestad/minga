@@ -563,7 +563,8 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
     %ToolCallView{
       name: tc.name,
       summary: tool_call_summary(tc),
-      step: tool_call_step(tc, status),
+      step:
+        if(source_link, do: ToolStep.completed_action(tc.name), else: tool_call_step(tc, status)),
       state: ToolStep.state(status),
       result: tc.result,
       status: status,

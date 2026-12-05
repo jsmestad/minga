@@ -1350,7 +1350,11 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert {[
                 {1,
                  {:tool_call,
-                  %{source_link: {old_offer, "settings.txt"}, retained_output_offer: old_output}}},
+                  %{
+                    source_link: {old_offer, "settings.txt"},
+                    retained_output_offer: old_output,
+                    step: "Edited"
+                  }}},
                 {2,
                  {:styled_tool_call,
                   %{
