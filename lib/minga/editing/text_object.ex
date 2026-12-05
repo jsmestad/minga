@@ -5,6 +5,7 @@ defmodule Minga.Editing.TextObject do
   Each function takes a `Readable.t()` and a cursor `position()` and returns
   a `{start_pos, end_pos}` range (both positions inclusive), or `nil` when no
   matching text object exists around the cursor.
+  An adjacent empty pair returns an inverted range to identify its insertion point.
 
   All positions use byte-indexed columns (`{line, byte_col}`).
 
@@ -37,7 +38,7 @@ defmodule Minga.Editing.TextObject do
 
   * `inner_parens/4` (`i(`, `i{`, `i[`) — content between the nearest
     enclosing open/close delimiter pair, excluding the delimiters. Handles
-    nesting: e.g. `i(` inside `(a (b) c)` with cursor on `b` selects `a (b) c`.
+    nesting: e.g. `i(` inside `(a (b) c)` with cursor on `b` selects `b`.
   * `a_parens/4` (`a(`, `a{`, `a[`) — same range including the delimiters.
 
   Delimiter search spans multiple lines.
@@ -51,7 +52,7 @@ defmodule Minga.Editing.TextObject do
   @typedoc "A zero-indexed `{line, byte_col}` position."
   @type position :: {non_neg_integer(), non_neg_integer()}
 
-  @typedoc "An inclusive `{start_pos, end_pos}` range, or `nil` when not found."
+  @typedoc "An inclusive range, an inverted range for an empty pair, or `nil` when not found."
   @type range :: {position(), position()} | nil
 
   @typep sentence_tokens :: tuple()
@@ -328,6 +329,7 @@ defmodule Minga.Editing.TextObject do
   to the nearest enclosing pair is tracked).
 
   Returns `nil` if no enclosing pair is found.
+  An adjacent open/close pair has no inner characters but returns its insertion point.
 
   Corresponds to Vim's `i(`, `i{`, `i[`, etc.
   """
@@ -338,6 +340,11 @@ defmodule Minga.Editing.TextObject do
       nil ->
         nil
 
+      {{line, open_col} = open_pos, {line, close_col} = close_pos}
+      when close_col == open_col + byte_size(open_char) ->
+        # A matched empty pair still has an insertion point between its delimiters.
+        {close_pos, open_pos}
+
       {{open_line, open_col}, {close_line, close_col}} ->
         start_pos = advance_position(buffer, {open_line, open_col})
         end_pos = retreat_position(buffer, {close_line, close_col})
@@ -345,9 +352,7 @@ defmodule Minga.Editing.TextObject do
         case {start_pos, end_pos} do
           {nil, _} -> nil
           {_, nil} -> nil
-          # An empty pair (e.g. `()`) advances the start past the retreated end,
-          # producing an inverted range. There is no inner content, so report no
-          # range; `ci(` still enters insert via the mode transition.
+          # Multiline ranges can also be inverted by the newline rules.
           {s, e} when s > e -> nil
           {s, e} -> {s, e}
         end
@@ -1106,7 +1111,7 @@ defmodule Minga.Editing.TextObject do
        when byte_size(open_char) == 1 and byte_size(close_char) == 1 do
     doc = align_document_cursor(buffer, position)
 
-    case find_open_in_before(doc.before, doc.cursor_line, doc.cursor_col, open_char, close_char) do
+    case find_open_in_document(doc, open_char, close_char) do
       nil ->
         nil
 
@@ -1149,28 +1154,34 @@ defmodule Minga.Editing.TextObject do
     end
   end
 
-  @spec find_open_in_before(
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          String.t(),
-          String.t()
-        ) ::
-          delimiter_open() | nil
-  defp find_open_in_before(before, line, col, open_char, close_char) do
-    case find_open_byte_before(
-           before,
-           byte_size(before) - 1,
-           line,
-           col,
-           :binary.first(open_char),
-           :binary.first(close_char),
-           0
-         ) do
-      {:found, open_pos, open_byte_offset} -> {open_pos, open_byte_offset}
-      {:miss, _depth} -> nil
+  @spec find_open_in_document(Document.t(), String.t(), String.t()) :: delimiter_open() | nil
+  defp find_open_in_document(doc, open_char, close_char) do
+    offset = byte_size(doc.before)
+    open_byte = :binary.first(open_char)
+
+    # An opening delimiter under the cursor belongs to the inner pair, not
+    # the surrounding pair. A closing delimiter still uses the backward scan.
+    if opening_byte_at?(doc.after, 0, open_byte) and not escaped_byte?(doc.before, offset) do
+      {{doc.cursor_line, doc.cursor_col}, offset}
+    else
+      case find_open_byte_before(
+             doc.before,
+             offset - 1,
+             doc.cursor_line,
+             doc.cursor_col,
+             open_byte,
+             :binary.first(close_char),
+             0
+           ) do
+        {:found, open_pos, open_byte_offset} -> {open_pos, open_byte_offset}
+        {:miss, _depth} -> nil
+      end
     end
   end
+
+  @spec opening_byte_at?(String.t(), non_neg_integer(), byte()) :: boolean()
+  defp opening_byte_at?(text, index, open_byte),
+    do: index < byte_size(text) and :binary.at(text, index) == open_byte
 
   @spec find_open_byte_before(
           String.t(),
@@ -1250,13 +1261,12 @@ defmodule Minga.Editing.TextObject do
          close_char
        ) do
     start_offset = open_byte_offset + byte_size(open_char)
-    before_tail = binary_part(doc.before, start_offset, byte_size(doc.before) - start_offset)
     open_byte = :binary.first(open_char)
     close_byte = :binary.first(close_char)
 
     case scan_forward_delimiter_bytes(
-           before_tail,
-           0,
+           doc.before,
+           start_offset,
            open_line,
            open_col + byte_size(open_char),
            open_byte,
@@ -1270,7 +1280,7 @@ defmodule Minga.Editing.TextObject do
       {:cont, line, col, depth, slash_run} ->
         case scan_forward_delimiter_bytes(
                doc.after,
-               0,
+               max(start_offset - byte_size(doc.before), 0),
                line,
                col,
                open_byte,
@@ -1430,15 +1440,20 @@ defmodule Minga.Editing.TextObject do
 
       line_text ->
         clamped_col = min(col, byte_size(line_text))
-        prefix = binary_part(line_text, 0, clamped_col)
         open_byte = :binary.first(open_char)
         close_byte = :binary.first(close_char)
 
+        # Include an opener under the cursor in the scan, but not a closer.
+        scan_col =
+          if opening_byte_at?(line_text, clamped_col, open_byte),
+            do: clamped_col + 1,
+            else: clamped_col
+
         case find_open_byte_before(
-               prefix,
-               byte_size(prefix) - 1,
+               line_text,
+               scan_col - 1,
                line,
-               clamped_col,
+               scan_col,
                open_byte,
                close_byte,
                depth

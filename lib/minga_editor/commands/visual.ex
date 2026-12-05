@@ -193,6 +193,9 @@ defmodule MingaEditor.Commands.Visual do
       nil ->
         state
 
+      {start_pos, end_pos} when start_pos > end_pos ->
+        state
+
       {start_pos, end_pos} ->
         # Move the cursor to the end, then install the visual anchor.
         Buffer.move_to(buf, end_pos)

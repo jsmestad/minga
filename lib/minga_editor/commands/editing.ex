@@ -455,6 +455,9 @@ defmodule MingaEditor.Commands.Editing do
       nil ->
         state
 
+      {start_pos, end_pos} when start_pos > end_pos ->
+        state
+
       {{start_line, _}, {end_line, _}} ->
         reindent_range({state, buf, {start_line, end_line}})
     end
