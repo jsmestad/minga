@@ -71,7 +71,7 @@ defmodule Minga.Command.Parser do
   * `{:read, filename}` — read file into buffer at cursor (`:read` / `:r`)
   * `{:shell_command, command}` — run shell command and show output (`:!ls`)
   * `{:global, pattern, command}` — run ex command on matching lines (`:g/pat/cmd`)
-  * `{:normal, range, keystrokes}` — execute normal mode keystrokes on a range of lines (`:normal`)
+  * `{:normal, :cursor | range, keystrokes}`: run normal mode keys once at the cursor, or at the start of each explicitly addressed line
   * `{:minga_review, range, decision}`: keep or reject the Minga units touching a line range
   * `{:unknown, raw}` — unrecognised command
   """
@@ -139,7 +139,7 @@ defmodule Minga.Command.Parser do
           | {:read, String.t()}
           | {:shell_command, String.t()}
           | {:global, String.t(), String.t()}
-          | {:normal, range(), String.t()}
+          | {:normal, :cursor | range(), String.t()}
           | {:minga_review, range(), :keep | :reject}
           | {:task_review, []}
           | {:quickfix_do, String.t()}
@@ -247,7 +247,7 @@ defmodule Minga.Command.Parser do
     {:sort, range, flags}
   end
 
-  defp apply_range_to_command(range, {:normal, :whole_buffer, keys}) do
+  defp apply_range_to_command(range, {:normal, :cursor, keys}) do
     {:normal, range, keys}
   end
 
@@ -402,7 +402,7 @@ defmodule Minga.Command.Parser do
     if trimmed == "" do
       {:unknown, "normal"}
     else
-      {:normal, :whole_buffer, trimmed}
+      {:normal, :cursor, trimmed}
     end
   end
 
@@ -412,7 +412,7 @@ defmodule Minga.Command.Parser do
     if trimmed == "" do
       {:unknown, "norm"}
     else
-      {:normal, :whole_buffer, trimmed}
+      {:normal, :cursor, trimmed}
     end
   end
 

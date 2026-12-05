@@ -64,6 +64,17 @@ defmodule MingaEditor.ResultListWorkflowTest do
     assert windows[active].content == {:buffer, target}
   end
 
+  test "cdo normal edits at the quickfix entry's column", %{tmp_dir: dir} do
+    path = Path.join(dir, "target.txt")
+    original = "zero\nneedle\nlast\n"
+    File.write!(path, original)
+    buffer = open_file(path)
+    {state, _list} = export(location(path, original, {1, 3}, {buffer, Buffer.version(buffer)}))
+
+    QuickfixWorkflow.each(state, "normal rX")
+    assert Buffer.content(buffer) == "zero\nneeXle\nlast\n"
+  end
+
   test "cdo does not run at an in-range location made stale by edits to the open buffer", %{
     tmp_dir: dir
   } do
