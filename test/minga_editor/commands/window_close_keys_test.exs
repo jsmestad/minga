@@ -62,6 +62,59 @@ defmodule MingaEditor.Commands.WindowCloseKeysTest do
     end
   end
 
+  @tag :tmp_dir
+  test "closing a split after killing its shared buffer keeps the replacement's cursor", %{
+    tmp_dir: dir
+  } do
+    ctx = start_editor(@content, width: 120, height: 40)
+    replacement = active_buffer(ctx)
+    send_keys_sync(ctx, "j2l")
+
+    retired = open_file(ctx, dir, "retired.txt", "first line\nsecond line\nthird line")
+    send_keys_sync(ctx, "2j4l<Space>wv<Space>wlgg")
+    assert active_buffer(ctx) == retired
+    assert Minga.Buffer.cursor(retired) == {0, 0}
+
+    send_keys_sync(ctx, "<Space>bd")
+    assert active_buffer(ctx) == replacement
+    assert Minga.Buffer.cursor(replacement) == {1, 2}
+    assert window_count(ctx) == 2
+    send_keys_sync(ctx, "k")
+    assert Minga.Buffer.cursor(replacement) == {0, 2}
+
+    send_keys_sync(ctx, ":close<CR>")
+    assert window_count(ctx) == 1
+    assert active_window_buffer(ctx) == replacement
+    assert Minga.Buffer.cursor(replacement) == {1, 2}
+    send_keys_sync(ctx, "iZ<Esc>")
+    assert active_content(ctx) == "abcdef\nghZijkl\nmnopqr"
+  end
+
+  @tag :tmp_dir
+  test "retargeting a killed shared buffer does not overwrite another pane's cursor", %{
+    tmp_dir: dir
+  } do
+    ctx = start_editor(@content, width: 120, height: 40)
+    replacement = active_buffer(ctx)
+    left = active_window_id(ctx)
+    send_keys_sync(ctx, "j2l<Space>wv<Space>wlgg4l")
+
+    retired = open_file(ctx, dir, "retired.txt", "first line\nsecond line\nthird line")
+    send_keys_sync(ctx, "2j3l<Space>ws<Space>wj")
+    assert active_buffer(ctx) == retired
+
+    send_keys_sync(ctx, "<Space>bd:close<CR>")
+    assert window_count(ctx) == 2
+    assert active_window_buffer(ctx) == replacement
+    assert Minga.Buffer.cursor(replacement) == {0, 4}
+
+    send_keys_sync(ctx, "<Space>wh")
+    assert active_window_id(ctx) == left
+    assert Minga.Buffer.cursor(replacement) == {1, 2}
+    send_keys_sync(ctx, "iZ<Esc>")
+    assert active_content(ctx) == "abcdef\nghZijkl\nmnopqr"
+  end
+
   defp open_file(ctx, dir, name, content) do
     path = Path.join(dir, name)
     File.write!(path, content)
