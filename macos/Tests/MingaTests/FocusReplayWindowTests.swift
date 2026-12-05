@@ -190,12 +190,40 @@ struct FocusReplayWindowTests {
         func settleScroll(where predicate: (NSScrollView) -> Bool) async throws -> NSScrollView {
             for _ in 0..<100 {
                 host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
                 if let scroll = scrollView(in: host), predicate(scroll) { return scroll }
                 try await Task.sleep(for: .milliseconds(10))
             }
             let scroll = try #require(scrollView(in: host), "The mounted drawer must have a native scroll view")
             try #require(predicate(scroll), "Drawer scroll did not settle: offset=\(distance(scroll))")
             return scroll
+        }
+        // A mounted scroll view can first expose the selected row before the
+        // programmatic reveal and its native layout finish. Wait for the actual
+        // clip and document geometry to agree across presented layout turns.
+        func settledAt(_ predicate: (NSScrollView) -> Bool) async throws -> NSScrollView {
+            var previous: (CGRect, CGSize)?
+            var stable = 0
+            return try await settleScroll { scroll in
+                let clip = scroll.contentView.bounds
+                let document = scroll.documentView?.bounds.size ?? .zero
+                if predicate(scroll), previous?.0 == clip, previous?.1 == document {
+                    stable += 1
+                } else {
+                    stable = 0
+                }
+                previous = (clip, document)
+                return stable >= 2
+            }
+        }
+        func wheelTo(_ offset: CGFloat, from scroll: NSScrollView) async throws {
+            let delta = Int32((offset - distance(scroll)).rounded())
+            try #require(delta != 0)
+            let wheel = try #require(CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -delta, wheel2: 0, wheel3: 0
+            ))
+            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+            _ = try await settleScroll { abs(distance($0) - offset) <= 0.5 }
         }
 
         func rowTitle(_ index: Int) -> String {
@@ -222,17 +250,13 @@ struct FocusReplayWindowTests {
         try commit(2, [drawerCommand(selected: 25), .guiFocusOwner(editorOwner)])
         _ = try await settlePart("drawer.title", text: title)
         let originalDrawer = try await settlePart("drawer")
-        let originalScroll = try await settleScroll { distance($0) > 0 }
+        _ = try await settlePart("listRow.selection", text: rowTitle(25))
+        let originalScroll = try await settledAt { distance($0) > 0 }
         try await waitForVisibleRow(25, in: originalDrawer)
         // Move the real clip view by wheel, not by selecting another task or result.
         // A non-row-aligned offset detects restorations that remember only the first row.
         let readingOffset: CGFloat = 917
-        let delta = Int32((readingOffset - distance(originalScroll)).rounded())
-        let wheel = try #require(CGEvent(
-            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -delta, wheel2: 0, wheel3: 0
-        ))
-        originalScroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
-        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
+        try await wheelTo(readingOffset, from: originalScroll)
         #expect(selectedID() == 25)
         // Let the scrolled row layout and geometry observation complete before the cover commit.
         try await waitForVisibleRow(40, in: originalDrawer)
@@ -284,20 +308,22 @@ struct FocusReplayWindowTests {
         _ = try await settle(kind: "editor_view", editor: editor, host: host, window: window,
                              application: application, observation: "switcher dismissed")
         _ = try await settlePart("drawer.title", text: title)
-        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
+        let restoredScroll = try await settledAt { abs(distance($0) - readingOffset) <= 0.5 }
         let restoredDrawer = try await settlePart("drawer")
         #expect(abs(restoredDrawer.frame.height - originalDrawer.frame.height) <= 2)
         #expect(selectedID() == 25)
         try await waitForVisibleRow(40, in: restoredDrawer)
         #expect(nativeFields(in: host).allSatisfy { $0.accessibilityIdentifier() != "minga.picker.query" })
 
-        // The existing reading position must also survive selecting an already
-        // visible row. The BEAM changes its selection, but revealSelection has
-        // no reason to move the native clip view and emits no viewport change.
-        try commit(6, [drawerCommand(selected: 40), .guiFocusOwner(editorOwner)])
-        _ = try await settlePart("listRow.selection", text: rowTitle(40))
-        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
-        #expect(selectedID() == 40)
+        // Reproduce the actual wheel-then-selection path. The BEAM changes its
+        // selection to a fully visible row, so the native geometry need not change.
+        let selectionReadingOffset: CGFloat = 941
+        try await wheelTo(selectionReadingOffset, from: restoredScroll)
+        try await waitForVisibleRow(42, in: restoredDrawer)
+        try commit(6, [drawerCommand(selected: 42), .guiFocusOwner(editorOwner)])
+        _ = try await settlePart("listRow.selection", text: rowTitle(42))
+        _ = try await settleScroll { abs(distance($0) - selectionReadingOffset) <= 0.5 }
+        #expect(selectedID() == 42)
         try commit(7, [hidden, switcher(query: "", selected: 1), .guiFocusOwner(pickerOwner)])
         _ = try await settle(kind: "picker_query", editor: editor, host: host, window: window,
                              application: application, observation: "switcher covers visible selection")
@@ -305,18 +331,18 @@ struct FocusReplayWindowTests {
             .guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, title: "", query: "",
                        hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
                        queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0),
-            drawerCommand(selected: 40),
+            drawerCommand(selected: 42),
             .guiFocusOwner(editorOwner)
         ])
         _ = try await settle(kind: "editor_view", editor: editor, host: host, window: window,
                              application: application, observation: "switcher restores visible selection")
-        _ = try await settlePart("listRow.selection", text: rowTitle(40))
-        _ = try await settleScroll { abs(distance($0) - readingOffset) <= 0.5 }
-        #expect(selectedID() == 40)
+        _ = try await settlePart("listRow.selection", text: rowTitle(42))
+        _ = try await settleScroll { abs(distance($0) - selectionReadingOffset) <= 0.5 }
+        #expect(selectedID() == 42)
 
         // A subsequent committed selection still takes precedence over the local reading position.
         try commit(9, [drawerCommand(selected: 80), .guiFocusOwner(editorOwner)])
-        _ = try await settleScroll { distance($0) > readingOffset + 300 }
+        _ = try await settleScroll { distance($0) > selectionReadingOffset + 300 }
         #expect(selectedID() == 80)
     }
 
