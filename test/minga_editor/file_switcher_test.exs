@@ -213,6 +213,21 @@ defmodule MingaEditor.FileSwitcherTest do
     refute restored == offer
     send_gui_action(editor, {:output_drawer_action, offer, stream, :close})
     assert %{offer: ^restored} = output_drawer(editor)
+
+    open_switcher(editor)
+    send_keys_sync(editor, "b.ex<CR>")
+    assert active_path(editor) == path(ctx, "lib/b.ex")
+
+    assert %{
+             offer: activated,
+             anchor_id: ^anchor,
+             selected_id: ^selected,
+             follow: false
+           } = output_drawer(editor)
+
+    refute activated in [offer, restored]
+    send_gui_action(editor, {:output_drawer_action, restored, stream, :close})
+    assert %{offer: ^activated} = output_drawer(editor)
   end
 
   test "opening a switcher row in a split preserves the original file in the other pane", ctx do

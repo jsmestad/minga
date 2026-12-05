@@ -31,7 +31,7 @@ defmodule MingaEditor.Shell.Traditional.OutputDrawerWorkflow do
 
     install(
       state,
-      ShellState.open_output(shell, OutputDrawer.next_offer(), preset, state.render.message_store)
+      ShellState.open_output(shell, next_offer(), preset, state.render.message_store)
     )
   end
 
@@ -41,8 +41,11 @@ defmodule MingaEditor.Shell.Traditional.OutputDrawerWorkflow do
   @spec offer_on_uncover(ShellState.t(), Drawers.kind()) :: OutputDrawer.offer() | nil
   def offer_on_uncover(%ShellState{} = shell, closing) do
     if Drawers.hidden_under(ShellState.drawers(shell), closing) == :output,
-      do: OutputDrawer.next_offer()
+      do: next_offer()
   end
+
+  @spec next_offer() :: OutputDrawer.offer()
+  defp next_offer, do: System.unique_integer([:positive, :monotonic])
 
   @doc "Applies a local keyboard action to the currently focused offer."
   @spec key(State.t(), local_action()) :: State.t()

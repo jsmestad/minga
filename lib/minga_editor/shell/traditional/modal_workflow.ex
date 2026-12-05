@@ -7,6 +7,7 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
   alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.WhichKeyWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.ModalOverlay
@@ -35,7 +36,7 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
     else
       state = suppress_lower_surfaces(state, variant)
       state = if variant == :picker, do: KeyDispatch.cancel_pending(state), else: state
-      update_shell_state(state, &ShellState.open_modal(&1, modal))
+      update_shell_state(state, &ShellState.open_modal(&1, modal, output_reveal_offer(&1, next)))
     end
   end
 
@@ -49,7 +50,7 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
       ) do
     state
     |> suppress_lower_surfaces(ModalOverlay.tag(modal))
-    |> update_shell_state(&ShellState.transition_modal(&1, modal))
+    |> update_shell_state(&ShellState.transition_modal(&1, modal, output_reveal_offer(&1, modal)))
   end
 
   def transition(%EditorState{} = state, _modal), do: state
@@ -59,7 +60,7 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
   def close(%EditorState{shell_runtime: %Runtime{state: %ShellState{}}} = state) do
     state
     |> WhichKeyWorkflow.dismiss_scope()
-    |> update_shell_state(&ShellState.close_modal/1)
+    |> update_shell_state(&ShellState.close_modal(&1, output_reveal_offer(&1, :none)))
   end
 
   def close(%EditorState{} = state), do: state
@@ -72,10 +73,17 @@ defmodule MingaEditor.Shell.Traditional.ModalWorkflow do
     state
     |> WhichKeyWorkflow.dismiss_scope()
     |> drop_completion_requests(modal)
-    |> update_shell_state(&ShellState.dismiss_modal/1)
+    |> update_shell_state(&ShellState.dismiss_modal(&1, output_reveal_offer(&1, :none)))
   end
 
   def dismiss(%EditorState{} = state), do: state
+
+  @spec output_reveal_offer(ShellState.t(), ModalOverlay.t()) ::
+          MingaEditor.OutputDrawer.offer() | nil
+  defp output_reveal_offer(shell, next) do
+    unless ShellState.switcher_modal?(next),
+      do: OutputDrawerWorkflow.offer_on_uncover(shell, :switcher)
+  end
 
   @doc "Returns the active inner completion value."
   @spec completion(EditorState.t() | Input.t()) :: Minga.Editing.Completion.t() | nil
