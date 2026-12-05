@@ -1351,7 +1351,7 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x0F | file_tree_collapse_all | (empty) | Collapse all directories in tree |
 | 0x10 | file_tree_refresh | (empty) | Refresh file tree |
 | 0x15 | agent_tool_toggle | message_id(4) | Toggle collapse/expand of the agent tool or thinking entry with the stable transcript message ID |
-| 0x16 | execute_command | name_len(2) + name(name_len) | Execute a named command from the BEAM command registry |
+| 0x16 | execute_command | name_len(2) + name(name_len) | Execute a named command or editor-owned semantic input request |
 | 0x18 | git_stage_file | panel_id(8) + path_len(2) + path(path_len) + section(1) | Stage the displayed file |
 | 0x19 | git_unstage_file | panel_id(8) + path_len(2) + path(path_len) + section(1) | Unstage the displayed file |
 | 0x1A | git_discard_file | panel_id(8) + path_len(2) + path(path_len) + section(1) | Discard the displayed working-tree changes |
@@ -1418,6 +1418,10 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x42 | git_open_diff | panel_id(8) + path_len(2) + path(path_len) + section(1) | Open a diff for the displayed file and section |
 | 0x7E | hover_focus | offer_id(8) | Focus the exact compact code hover the frontend presented (protocol version 76) |
 | 0x7F | agent_folder_recovery | message_id(4) + folder_recovery_offer(16) | Choose a folder from the exact blocked step. Both fields must be nonzero (protocol version 79). |
+
+Native Cmd+V and the Edit menu send `execute_command("paste_system_clipboard")` instead of sampling the general pasteboard in the frontend. The editor resolves the focused paste through its ordered system clipboard owner; later durable input, text-presentation lifecycle events and input barriers follow it in order. Native field editors keep their own Paste selector, and terminal and IME text still use their payload-bearing paste events.
+
+Git Status Copy Path sends `execute_command("copy_git_path:<panel_id>:<section>:<path>")`. The first two fields are decimal integers and the remainder is the exact offered path, which may contain colons. The editor verifies the row against the installed panel before copying through the same general clipboard owner.
 
 `hover_focus` requires a nonzero offer ID and no trailing bytes. The BEAM ignores it if the offer has been replaced or its source is no longer current. `hover_open_action` is unchanged: action `0` opens the target, `1` opens the Act menu, and `2` or higher activates the named documentation link.
 

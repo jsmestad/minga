@@ -931,7 +931,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   defp perform(state, _source, {:clipboard, :copy}), do: Editing.execute(state, :cmd_copy)
 
   defp perform(state, _source, {:clipboard, :paste}) do
-    case Minga.Clipboard.read() do
+    case Minga.Clipboard.read(state.interaction.clipboard_server) do
       text when is_binary(text) and text != "" -> Router.route_paste(state, text)
       _ -> NoticeWorkflow.publish(state, "The clipboard has no text")
     end

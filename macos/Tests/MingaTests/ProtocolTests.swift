@@ -1244,6 +1244,7 @@ struct FrontendActionCompositionTests {
         let gitTarget = GitStatusEntryTarget(panelID: 41, path: "lib/a.ex", section: 2)
         #expect(FrontendActionComposition.outbound(GitStatusView.Action.openDiff(gitTarget)) == .gitOpenDiff(gitTarget))
         #expect(FrontendActionComposition.outbound(GitStatusView.Action.discardFile(gitTarget)) == .gitDiscardFile(gitTarget))
+        #expect(FrontendActionComposition.outbound(GitStatusView.Action.copyPath(gitTarget)) == .executeCommand(name: "copy_git_path:41:2:lib/a.ex"))
         #expect(FrontendActionComposition.outbound(SettingsView.Action.update(key: "editor.font_size", value: .int(15))) == .configUpdate(key: "editor.font_size", value: .int(15)))
         #expect(FrontendActionComposition.outbound(FrontendExtensionViewContext.Action.invoke(extensionID: "outline", action: "open", payload: Data([1, 2]))) == .extensionAction(extensionID: "outline", action: "open", payload: Data([1, 2])))
         #expect(FrontendActionComposition.outbound(CompletionOverlay.Action.select(generation: 7, itemID: "cmp-1")) == .semanticItemActivate(surface: .completion, intent: 1, generation: 7, itemID: Data("cmp-1".utf8)))

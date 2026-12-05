@@ -193,6 +193,10 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case searchReplace(replacement: String)
     case searchReplaceAll(replacement: String)
     case searchDismiss
+
+    /// Ask the editor to paste from its ordered system clipboard owner.
+    /// Payload-bearing paste remains for text already acquired by IME or terminal input.
+    public static let pasteSystemClipboard = Self.executeCommand(name: "paste_system_clipboard")
 }
 
 /// A reason an outbound action was not admitted to the ordered transport.

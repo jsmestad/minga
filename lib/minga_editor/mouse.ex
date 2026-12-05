@@ -2101,11 +2101,11 @@ defmodule MingaEditor.Mouse do
     Buffer.content_on_lines(buf, min(a_line, c_line), max(a_line, c_line))
   end
 
-  defp maybe_copy_to_clipboard(%{workspace: %{buffers: %{active: buf}}}, text)
+  defp maybe_copy_to_clipboard(%{workspace: %{buffers: %{active: buf}}} = state, text)
        when is_pid(buf) and is_binary(text) and text != "" do
     case Buffer.get_option(buf, :clipboard) do
       :none -> :ok
-      _ -> Minga.Clipboard.write(text)
+      _ -> Minga.Clipboard.write_async(text, state.interaction.clipboard_server)
     end
   end
 

@@ -17,6 +17,8 @@ defmodule MingaEditor.State.Interaction do
           project_server: GenServer.server(),
           file_tree_duplicate_backend: MingaEditor.Commands.FileTree.DuplicateBackend.t(),
           file_tree_new_file_backend: MingaEditor.Commands.FileTree.NewFileBackend.t(),
+          clipboard_server: GenServer.server(),
+          clipboard_paste: MingaEditor.Input.ClipboardPaste.t() | nil,
           keystroke_history: KeystrokeHistory.t(),
           queued_input_edit: MingaEditor.Agent.QueuedInputEdit.edit() | nil,
           keep_requests: :gen_server.request_id_collection() | nil,
@@ -30,6 +32,8 @@ defmodule MingaEditor.State.Interaction do
             file_tree_duplicate_backend:
               {MingaEditor.Commands.FileTree.SystemDuplicateBackend, nil},
             file_tree_new_file_backend: MingaEditor.Commands.FileTree.SystemNewFileBackend,
+            clipboard_server: Minga.Clipboard,
+            clipboard_paste: nil,
             keystroke_history: KeystrokeHistory.new(),
             queued_input_edit: nil,
             keep_requests: nil,
@@ -43,6 +47,7 @@ defmodule MingaEditor.State.Interaction do
       keymap_server: Keyword.get(opts, :keymap_server, Minga.Keymap.Active),
       options_server: Keyword.get(opts, :options_server, Minga.Config.Options),
       project_server: Keyword.get(opts, :project_server, Minga.Project),
+      clipboard_server: Keyword.get(opts, :clipboard_server, Minga.Clipboard),
       file_tree_duplicate_backend:
         Keyword.get(
           opts,
@@ -57,6 +62,11 @@ defmodule MingaEditor.State.Interaction do
         )
     }
   end
+
+  @doc "Installs or clears the outstanding native paste continuation."
+  @spec put_clipboard_paste(t(), MingaEditor.Input.ClipboardPaste.t() | nil) :: t()
+  def put_clipboard_paste(%__MODULE__{} = interaction, paste),
+    do: %{interaction | clipboard_paste: paste}
 
   @doc "Commits keystroke history produced by the input recorder."
   @spec accept_keystroke_history(t(), KeystrokeHistory.t()) :: t()

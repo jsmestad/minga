@@ -14,6 +14,7 @@ public struct GitStatusView: View {
         case stageAll(panelID: UInt64)
         case openFile(GitStatusEntryTarget)
         case openDiff(GitStatusEntryTarget)
+        case copyPath(GitStatusEntryTarget)
         case stageFile(GitStatusEntryTarget)
         case unstageFile(GitStatusEntryTarget)
         case pull(panelID: UInt64)
@@ -462,7 +463,7 @@ public struct GitStatusView: View {
         case .discard:
             fileToDiscard = (entry.filename, target)
         case .copyPath:
-            copyToClipboard(entry.path)
+            sendAction?(.copyPath(target))
         case .revealInFinder:
             revealInFinder(entry)
         }
@@ -470,11 +471,6 @@ public struct GitStatusView: View {
 
     private func currentEntry(matching offeredEntry: GitStatusEntry) -> GitStatusEntry? {
         state.entries(for: offeredEntry.section).first { $0.id == offeredEntry.id && $0 == offeredEntry }
-    }
-
-    private func copyToClipboard(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
     }
 
     private func revealInFinder(_ entry: GitStatusEntry) {

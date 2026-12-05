@@ -520,6 +520,19 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     end
   end
 
+  defp dispatch_action(state, {:execute_command, "copy_git_path:" <> target}) do
+    panel = SidebarWorkflow.git_status_panel(state)
+
+    with [panel_text, section_text, path] <- String.split(target, ":", parts: 3),
+         {panel_id, ""} when panel_id > 0 <- Integer.parse(panel_text),
+         {section, ""} when section in 0..3 <- Integer.parse(section_text),
+         %Git.StatusEntry{path: ^path} <- GitStatusPanel.entry(panel, panel_id, path, section) do
+      Commands.Helpers.force_clipboard_sync(state, path)
+    else
+      _stale -> state
+    end
+  end
+
   defp dispatch_action(state, {:execute_command, name_str}) do
     command = String.to_existing_atom(name_str)
 

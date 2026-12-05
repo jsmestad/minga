@@ -137,6 +137,22 @@ struct KeyboardInputTests {
         #expect(spy.pasteCalls.isEmpty)
     }
 
+    @Test("Cmd-V requests ordered clipboard paste instead of sampling the pasteboard")
+    @MainActor func keyboardPasteRequestsEditorClipboard() throws {
+        let spy = SpyEncoder()
+        let view = try #require(makeRequiredView(spy: spy))
+        let paste = try #require(keyEvent(keyCode: 9, modifiers: .command, characters: "v", charactersIgnoringModifiers: "v"))
+        let before = spy.actions
+
+        // AppKit's menu owns the bare key equivalent. The editor view also
+        // has a keyDown fallback for a directly delivered shortcut.
+        #expect(!view.performKeyEquivalent(with: paste))
+        #expect(spy.actions == before)
+        view.keyDown(with: paste)
+        #expect(Array(spy.actions.dropFirst(before.count)) == [.executeCommand(name: "paste_system_clipboard")])
+        #expect(spy.pasteCalls.isEmpty)
+    }
+
     @Test("Tasks keys require the painted offer and never renew it on repeat")
     @MainActor func tasksKeysCarryPresentedOffer() throws {
         let spy = SpyEncoder()

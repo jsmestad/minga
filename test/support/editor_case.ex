@@ -170,6 +170,7 @@ defmodule Minga.Test.EditorCase do
       width: width,
       height: height,
       editing_model: editing_model,
+      clipboard_server: Keyword.get(opts, :clipboard_server, Minga.Clipboard),
       events_registry: events_registry,
       sidebar_registry: sidebar_registry,
       suppress_tool_prompts: Keyword.get(opts, :suppress_tool_prompts, true),
@@ -319,6 +320,7 @@ defmodule Minga.Test.EditorCase do
       width: width,
       height: height,
       editing_model: editing_model,
+      clipboard_server: Keyword.get(opts, :clipboard_server, Minga.Clipboard),
       events_registry: events_registry,
       sidebar_registry: sidebar_registry,
       suppress_tool_prompts: true

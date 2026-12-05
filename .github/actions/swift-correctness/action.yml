@@ -69,7 +69,8 @@ runs:
         path: |
           priv/minga-clone-tree
           priv/minga-lsp-guard
-        key: swift-zig-helpers-v1-${{ runner.arch }}-${{ inputs.macos-build }}-${{ inputs.xcode-build }}-${{ hashFiles('zig/src/clone_tree_main.zig', 'zig/src/lsp_guard.c', '.github/actions/swift-correctness/action.yml') }}
+          priv/minga-hook-runner
+        key: swift-zig-helpers-v2-${{ runner.arch }}-${{ inputs.macos-build }}-${{ inputs.xcode-build }}-${{ hashFiles('zig/src/clone_tree_main.zig', 'zig/src/lsp_guard.c', 'zig/src/hook_runner_main.zig', '.github/actions/swift-correctness/action.yml') }}
 
     - uses: mlugg/setup-zig@v2
       if: steps.zig-helpers.outputs.cache-hit != 'true'
@@ -83,6 +84,7 @@ runs:
       run: |
         (cd zig && zig build-exe src/clone_tree_main.zig -lc -femit-bin=../priv/minga-clone-tree)
         zig cc -std=c11 -Wall -Wextra -Werror zig/src/lsp_guard.c -o priv/minga-lsp-guard
+        (cd zig && zig build-exe src/hook_runner_main.zig -lc -femit-bin=../priv/minga-hook-runner)
 
     - name: Save built Zig helpers
       if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zig-helpers.outputs.cache-hit != 'true'
@@ -91,6 +93,7 @@ runs:
         path: |
           priv/minga-clone-tree
           priv/minga-lsp-guard
+          priv/minga-hook-runner
         key: ${{ steps.zig-helpers.outputs.cache-primary-key }}
 
     - name: Test real overlay clone helper against APFS
@@ -120,6 +123,15 @@ runs:
         XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
       shell: bash
       run: scripts/test_macos_unit --output-dir macos-unit-evidence
+
+    # Run after native units, which also use the worker's general pasteboard.
+    - name: Test native system clipboard exact text
+      env:
+        MINGA_NATIVE_CLIPBOARD_CONTRACT: "1"
+      shell: bash
+      run: |
+        codesign --force --sign - --identifier minga-hook-runner priv/minga-hook-runner
+        mix test --warnings-as-errors --trace test/minga/clipboard/system_test.exs --only native_clipboard_contract
 
     - name: Upload native unit test evidence
       if: ${{ !cancelled() }}

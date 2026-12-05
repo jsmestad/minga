@@ -23,6 +23,17 @@ defmodule Minga.Clipboard.SystemTest do
     :ok
   end
 
+  if :os.type() == {:unix, :darwin} do
+    @tag :native_clipboard_contract
+    @tag skip: System.get_env("MINGA_NATIVE_CLIPBOARD_CONTRACT") != "1"
+    test "the native plain-text clipboard preserves the exact Unicode and newline bytes" do
+      text = "{\\rtf1 literal λ界}\nsecond 😀 line\n"
+      assert :ok = ClipboardSystem.write(text)
+      assert ClipboardSystem.read() == text
+      assert :ok = ClipboardSystem.write("")
+    end
+  end
+
   describe "write/1" do
     test "writes literal UTF-8 promptly and can clear it with an empty string" do
       text = "{\\rtf1 literal λ界\t  \n}"

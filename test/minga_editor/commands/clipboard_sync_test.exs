@@ -22,14 +22,11 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
 
   setup :verify_on_exit!
 
-  # Start an Agent to act as in-memory clipboard storage for the duration
-  # of each test. Stubs route read/write through it.
-  #
-  # The mock stub sends {:clipboard_written, text} to the test process
-  # so tests can use assert_receive as a synchronization barrier. This is
-  # necessary because clipboard writes are now async (via Task.Supervisor).
+  # A private owner and in-memory backend keep real clipboard I/O and
+  # pending writes isolated across concurrent tests.
   setup do
-    {:ok, agent} = Agent.start_link(fn -> nil end)
+    Minga.Test.ClipboardFixture.start!()
+    agent = start_supervised!({Agent, fn -> nil end})
     test_pid = self()
 
     stub(Minga.Clipboard.Mock, :write, fn text ->
@@ -48,12 +45,94 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
   defp make_state do
     %State{
       frontend: %MingaEditor.State.Frontend{port_manager: nil},
+      interaction: Minga.Test.ClipboardFixture.interaction(),
       workspace: %MingaEditor.Session.State{}
     }
   end
 
   defp clipboard_contents(agent) do
     Agent.get(agent, & &1)
+  end
+
+  defp wait_for_settlement(worker) do
+    monitor = Process.monitor(worker)
+    assert_receive {:DOWN, ^monitor, :process, ^worker, _reason}
+    :sys.get_state(Minga.Test.ClipboardFixture.server())
+  end
+
+  for {first_result, expected_clipboard} <- [{:ok, "FIRST"}, {{:error, :denied}, "PREVIOUS"}] do
+    test "latest paste wins throughout queued writes (first result #{inspect(first_result)})", %{
+      clipboard: agent
+    } do
+      Agent.update(agent, fn _ -> "PREVIOUS" end)
+      test_pid = self()
+
+      stub(Minga.Clipboard.Mock, :write, fn text ->
+        send(test_pid, {:write_started, text, self()})
+
+        receive do
+          {:finish, :ok} ->
+            Agent.update(agent, fn _ -> text end)
+            :ok
+
+          {:finish, error} ->
+            error
+        end
+      end)
+
+      state =
+        Helpers.put_register_with_clipboard_override(
+          make_state(),
+          "FIRST",
+          :yank,
+          :charwise,
+          :unnamedplus
+        )
+
+      assert_receive {:write_started, "FIRST", first}
+      assert {"FIRST", :charwise, _} = Helpers.get_register(state, :unnamedplus)
+
+      state =
+        Helpers.put_register_with_clipboard_override(
+          state,
+          "SECOND",
+          :yank,
+          :linewise,
+          :unnamedplus
+        )
+
+      assert {"SECOND", :linewise, _} = Helpers.get_register(state, :unnamedplus)
+
+      state =
+        state
+        |> MingaEditor.Editing.set_active_register("+")
+        |> Helpers.put_register_with_clipboard_override("THIRD", :yank, :linewise, :none)
+
+      explicit = MingaEditor.Editing.set_active_register(state, "+")
+      assert {"THIRD", :charwise, _} = Helpers.get_register(explicit, :none)
+      assert {"THIRD", :linewise, _} = Helpers.get_register(state, :unnamedplus)
+      assert clipboard_contents(agent) == "PREVIOUS"
+
+      first_result = unquote(Macro.escape(first_result))
+      send(first, {:finish, first_result})
+      assert_receive {:write_started, "SECOND", second}
+      assert clipboard_contents(agent) == unquote(expected_clipboard)
+      assert {"THIRD", :linewise, _} = Helpers.get_register(state, :unnamedplus)
+
+      send(second, {:finish, :ok})
+      assert_receive {:write_started, "THIRD", third}
+      assert clipboard_contents(agent) == "SECOND"
+      assert {"THIRD", :charwise, _} = Helpers.get_register(explicit, :none)
+
+      send(third, {:finish, :ok})
+      wait_for_settlement(third)
+      assert clipboard_contents(agent) == "THIRD"
+      assert {"THIRD", :linewise, _} = Helpers.get_register(state, :unnamedplus)
+
+      Agent.update(agent, fn _ -> "EXTERNAL" end)
+      assert {"EXTERNAL", :charwise, _} = Helpers.get_register(state, :unnamedplus)
+      assert {"EXTERNAL", :charwise, _} = Helpers.get_register(explicit, :none)
+    end
   end
 
   describe "put_register with clipboard: :unnamedplus" do
@@ -221,6 +300,14 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
       state = make_state()
       internal = "internal-#{System.unique_integer([:positive])}"
       external = "external-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      stub(Minga.Clipboard.Mock, :write, fn text ->
+        Agent.update(agent, fn _ -> text end)
+        send(test_pid, {:clipboard_written, text, self()})
+        :ok
+      end)
+
       # Put something in the unnamed register
       state =
         Helpers.put_register_with_clipboard_override(
@@ -233,7 +320,8 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
 
       # Wait for the async clipboard write to complete before simulating
       # an external copy, otherwise the Task overwrites our external value.
-      assert_receive {:clipboard_written, ^internal}, 200
+      assert_receive {:clipboard_written, ^internal, worker}
+      wait_for_settlement(worker)
 
       # Simulate external copy by writing directly to the in-memory clipboard
       Agent.update(agent, fn _ -> external end)
@@ -255,8 +343,7 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
           :unnamedplus
         )
 
-      # Clipboard read returns nil until the async Task completes; nil falls
-      # back to the stored register value, so this is safe without synchronization.
+      # The internal register is used whether the system write is pending or settled.
       {text, _type, _state} = Helpers.get_register(state, :unnamedplus)
       assert text == sentinel
     end

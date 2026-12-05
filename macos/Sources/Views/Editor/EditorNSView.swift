@@ -1905,7 +1905,7 @@ final class EditorNSView: MTKView {
            let chars = event.charactersIgnoringModifiers,
            chars == "v"
         {
-            pasteFromClipboard()
+            encoder.send(.pasteSystemClipboard)
             return
         }
 
@@ -2290,11 +2290,6 @@ final class EditorNSView: MTKView {
             let (row, col) = cellPosition(from: event)
             encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_RELEASE, clickCount: 1))
         }
-    }
-
-    private func pasteFromClipboard() {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
-        encoder.send(.paste(text))
     }
 
     override func otherMouseDown(with event: NSEvent) {

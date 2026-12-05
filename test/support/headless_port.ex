@@ -41,6 +41,7 @@ defmodule Minga.Test.HeadlessPort do
   @op_gui_minibuffer Opcodes.gui_minibuffer()
   @op_gui_file_tree Opcodes.gui_file_tree()
   @op_gui_file_tree_selection Opcodes.gui_file_tree_selection()
+  @op_gui_text_presentation Opcodes.gui_text_presentation()
   @op_gui_agent_chat Opcodes.gui_agent_chat()
 
   @typedoc "A single cell in the screen grid."
@@ -613,6 +614,16 @@ defmodule Minga.Test.HeadlessPort do
     window = GUIWindowDecoder.decode(binary)
     row_cache = remember_rows(state.row_cache, window.window_id, window.rows)
     %{state | windows: Map.put(state.windows, window.window_id, window), row_cache: row_cache}
+  end
+
+  defp apply_command(
+         <<@op_gui_text_presentation, window_id::16, presentation_id::64>>,
+         state
+       ) do
+    windows =
+      Map.update!(state.windows, window_id, &Map.put(&1, :text_presentation_id, presentation_id))
+
+    %{state | windows: windows}
   end
 
   defp apply_command(<<opcode, _rest::binary>> = binary, state)

@@ -259,6 +259,7 @@ graph TD
     SVC --> INDEP["Services.Independent<br/><i>one_for_one</i>"]
     INDEP --> GIT["Git.Tracker"]
     INDEP --> TASKSUP["Eval.TaskSupervisor"]
+    INDEP --> CLIP["Clipboard<br/><i>ordered local system clipboard I/O</i>"]
     INDEP --> CMDREG["Command.Registry"]
     INDEP --> DIAG["Diagnostics"]
     INDEP --> RIXSUP["Session.ReviewIndex.Supervisor<br/><i>DynamicSupervisor</i>"]

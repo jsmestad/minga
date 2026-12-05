@@ -84,6 +84,10 @@ jobs:
               "zig/src/clone_tree_main.zig",
               "lib/minga_agent/changeset/overlay.ex",
               "lib/minga_agent/changeset/overlay/**",
+              "lib/minga/clipboard.ex",
+              "lib/minga/clipboard/**",
+              "test/minga/clipboard/system_test.exs",
+              "zig/src/hook_runner_main.zig",
               "test/minga_agent/changeset/overlay_clone_test.exs",
           ]
 
