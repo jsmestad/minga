@@ -341,25 +341,7 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   def node_disconnected(%EditorState{} = state, node) when is_atom(node),
     do: EditorState.forget_agent_node_tasks(state, node)
 
-  @doc """
-  Answers the approval task `session` is waiting on.
-
-  The session resolves the exact request the task showed. When it is no longer pending, because it was answered in the conversation, the drawer or a notification, the task's copy is cleared and the echo area says "Already answered in Minga".
-  """
-  @spec answer(EditorState.t(), pid(), decision()) :: EditorState.t()
-  def answer(%EditorState{} = state, session, decision) when is_pid(session) do
-    case Tasks.approval(state.agent_connection.tasks, session) do
-      %PendingApproval{approval: %PublicApproval{target: target}} ->
-        state
-        |> AgentSession.respond_to_approval_pid(session, target, decision)
-        |> answered(state, session, target)
-
-      nil ->
-        NoticeWorkflow.publish(state, @already_answered)
-    end
-  end
-
-  @doc "Answers only the exact pending request captured by a task menu."
+  @doc "Answers only the exact pending request captured by the presented control."
   @spec answer_presented(EditorState.t(), pid(), MingaAgent.ToolApproval.Target.t(), decision()) ::
           EditorState.t()
   def answer_presented(%EditorState{} = state, session, target, decision) do

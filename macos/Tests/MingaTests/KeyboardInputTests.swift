@@ -9,7 +9,7 @@
 /// context. These tests focus on the special key mapping and modifier
 /// encoding that bypass IME.
 
-import MingaUI
+@testable import MingaUI
 import Testing
 import Foundation
 import AppKit
@@ -135,6 +135,124 @@ struct KeyboardInputTests {
         #expect(spy.keyPressCalls.map(\.codepoint) == [32, 13, 118])
         #expect(spy.keyPressCalls.map(\.modifiers) == [0, 0, 0x08])
         #expect(spy.pasteCalls.isEmpty)
+    }
+
+    @Test("Tasks keys require the painted offer and never renew it on repeat")
+    @MainActor func tasksKeysCarryPresentedOffer() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        let probe = NSView(frame: NSRect(x: 8, y: 8, width: 12, height: 12))
+        view.addSubview(probe)
+        let detail = NSView(frame: NSRect(x: 8, y: 24, width: 120, height: 24))
+        view.addSubview(detail)
+        func paint(_ offer: UInt64?) {
+            let state = gui.tasksDrawerState.keyboardPresentation
+            state.keyboardPresentationDidDraw(offer, in: window, probe: probe, epoch: state.keyboardPresentationEpoch)
+            let request = gui.tasksDrawerState.requestPresentation
+            request.keyboardPresentationDidDraw(offer, in: window, probe: detail, epoch: request.keyboardPresentationEpoch)
+        }
+        let y = try #require(keyEvent(keyCode: 16, characters: "y", charactersIgnoringModifiers: "y"))
+        let heldY = try #require(keyEvent(keyCode: 16, characters: "y", charactersIgnoringModifiers: "y", isRepeat: true))
+        view.inputMethodEventHandlerForTesting = { [weak view] event in
+            view?.insertText(event.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+
+        func present(offer: UInt64) {
+            gui.tasksDrawerState.update(.init(
+                visible: true, focused: true, name: "*minga-tasks*", title: "Minga Tasks",
+                note: "", counts: [], hints: [], rows: [], keyOffer: offer
+            ))
+        }
+        present(offer: 81)
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: Wire.FocusOwner.tasksSurface, windowID: 1, generation: 0))
+        paint(81)
+        let setupActionCount = spy.actions.count
+        view.keyDown(with: y)
+        present(offer: 82)
+        view.keyDown(with: y)
+        paint(82)
+        view.keyDown(with: heldY)
+        view.keyUp(with: y)
+        view.keyDown(with: y)
+        detail.frame.origin.y = view.bounds.maxY + 1
+        view.keyDown(with: y)
+        let reveal = try #require(keyEvent(keyCode: 24, characters: "=", charactersIgnoringModifiers: "="))
+        view.keyDown(with: reveal)
+        detail.frame.origin.y = 24
+        paint(82)
+
+        // Old drawn Tasks chrome still tags the key, even when the commit says source.
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: 0, windowID: 1, generation: 0))
+        view.keyDown(with: y)
+        paint(nil)
+        view.keyDown(with: y)
+
+        let keys = Array(spy.actions.dropFirst(setupActionCount))
+        #expect(Array(keys.dropLast()) == [
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 81, targetVisible: true),
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 0),
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 0),
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 82, targetVisible: true),
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 82, targetVisible: false),
+            .tasksDrawerKey(codepoint: 61, modifiers: 0, offer: 82, targetVisible: false),
+            .tasksDrawerKey(codepoint: 121, modifiers: 0, offer: 0)
+        ])
+        guard case .keyPress(121, 0, _, 0)? = keys.last else {
+            Issue.record("Source typing must end with a single raw y")
+            return
+        }
+    }
+
+    @Test("Tasks consumes composed text; its Act menu filters it whole under the displayed offer")
+    @MainActor func tasksComposedTextDoesNotBecomeDecisionKeys() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        let probe = NSView(frame: NSRect(x: 8, y: 8, width: 12, height: 12))
+        view.addSubview(probe)
+        func paint(_ witness: ApprovalKeyboardPresentation, _ offer: UInt64) {
+            witness.keyboardPresentationDidDraw(offer, in: window, probe: probe, epoch: witness.keyboardPresentationEpoch)
+        }
+        func menu(_ offer: UInt64) {
+            gui.actMenuState.update(.init(offerID: offer, role: .minga, anchorRow: .max, anchorColumn: .max,
+                                          selectedID: 0, title: "Delete notes", query: "", lead: [], rows: [], boundKeys: true))
+        }
+        let text = "y\u{301}"
+        let replacement = NSRange(location: NSNotFound, length: 0)
+        gui.tasksDrawerState.update(.init(visible: true, focused: true, name: "*minga-tasks*", title: "Minga Tasks",
+                                          note: "", counts: [], hints: [], rows: [], keyOffer: 81))
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: Wire.FocusOwner.tasksSurface, windowID: 1, generation: 1))
+        paint(gui.tasksDrawerState.keyboardPresentation, 81)
+        let drawerStart = spy.actions.count
+        view.insertText(text, replacementRange: replacement)
+        #expect(spy.actions.count == drawerStart)
+
+        menu(82)
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: Wire.FocusOwner.actMenuSurface, windowID: 1, generation: 1))
+        paint(gui.actMenuState.keyboardPresentation, 82)
+        let menuStart = spy.actions.count
+        view.insertText(text, replacementRange: replacement)
+        menu(83)
+        view.insertText(text, replacementRange: replacement)
+        paint(gui.actMenuState.keyboardPresentation, 83)
+        view.insertText(text, replacementRange: replacement)
+        view.insertText("y", replacementRange: replacement)
+        paint(gui.actMenuState.requestPresentation, 83)
+        view.insertText("y", replacementRange: replacement)
+        #expect(Array(spy.actions.dropFirst(menuStart)) == [
+            .actMenuFilterText(offerID: 82, text: text),
+            .actMenuFilterText(offerID: 83, text: text),
+            .actMenuKey(offerID: 83, codepoint: 121, modifiers: 0, targetVisible: false),
+            .actMenuKey(offerID: 83, codepoint: 121, modifiers: 0, targetVisible: true)
+        ])
     }
 
     // MARK: - Special key mapping

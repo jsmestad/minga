@@ -699,7 +699,8 @@ public struct ContentView<EditorSurface: View>: View {
                 ActMenuOverlay(
                     state: gui.actMenuState, editorBounds: editorBounds, editorGeometry: editorGeometry,
                     sendAction: translatedAction { (action: ActMenuOverlay.Action) in
-                        .actMenuAction(offerID: action.offerID, actionID: action.actionID)
+                        .actMenuAction(offerID: action.offerID, actionID: action.actionID,
+                                       targetVisible: action.targetVisible)
                     }
                 )
                 .environment(\.themeColors, windowOverlayInput.currentTheme)

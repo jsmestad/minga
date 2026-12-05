@@ -134,7 +134,7 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
       approval = inject_pending_approval(session)
       state = session |> editor_state_with(approval) |> task_asks(session, approval)
 
-      answered = TaskWorkflow.answer(state, session, :approve)
+      answered = TaskWorkflow.answer_presented(state, session, approval.target, :approve)
 
       assert_receive {:tool_approval_response, "tc1", :approve}, @event_timeout
       assert Tasks.approval(answered.agent_connection.tasks, session) == nil
@@ -148,7 +148,7 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
       assert :ok = Session.respond_to_approval(session, approval.target, :approve)
       assert_receive {:tool_approval_response, "tc1", :approve}, @event_timeout
 
-      answered = TaskWorkflow.answer(state, session, :reject)
+      answered = TaskWorkflow.answer_presented(state, session, approval.target, :reject)
 
       assert Tasks.approval(answered.agent_connection.tasks, session) == nil
 
@@ -163,7 +163,7 @@ defmodule MingaEditor.Agent.IngestApprovalRegressionTest do
       approval = inject_pending_approval(session)
       state = editor_state_with(session, approval)
 
-      answered = TaskWorkflow.answer(state, session, :approve)
+      answered = TaskWorkflow.answer_presented(state, session, approval.target, :approve)
 
       assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(answered) ==
                "Already answered in Minga"

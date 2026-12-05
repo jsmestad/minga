@@ -614,7 +614,7 @@ func TestDecodeWhichKeyChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 }
 
 func TestDecodeActMenuIsBoundedByItsLength(t *testing.T) {
-	body := []byte{1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 4, 0, 5, 0, 17}
+	body := []byte{1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 0, 4, 0, 5, 0, 17}
 	body = append(body, string16("Target")...)
 	body = append(body, string16("ke")...)
 	body = append(body, 1, 0, 17, 1, 'y')
@@ -632,7 +632,7 @@ func TestDecodeActMenuIsBoundedByItsLength(t *testing.T) {
 		t.Fatalf("visible offer command decoded as %+v, err=%v; want size %d", visible, err, size)
 	}
 	menu := visible.Chrome.ActMenu
-	if menu.Visible != 1 || menu.OfferID != 0x0102030405060708 || menu.Role != 1 || menu.AnchorRow != 4 ||
+	if menu.Visible != 1 || menu.OfferID != 0x0102030405060708 || menu.Role != 1 || menu.BoundKeys != 1 || menu.AnchorRow != 4 ||
 		menu.AnchorColumn != 5 || menu.Selected != 17 || menu.Title != "Target" || menu.Query != "ke" || len(menu.Lead) != 1 {
 		t.Fatalf("menu offer lost identity or presentation data: %+v", menu)
 	}

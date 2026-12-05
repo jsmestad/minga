@@ -2,7 +2,7 @@ defmodule Minga.Test.FakeTaskSession do
   @moduledoc """
   A stand-in agent session for tests and storyboards that need tasks in the tasks drawer without a provider.
 
-  `start/2` starts one under the test supervisor and has it tell the editor about itself the way a real session tells a new subscriber, then replays the events that put it in the requested state. Answering its approval replies `:ok` and resolves the approval the way `MingaAgent.Session` does, and the answer is reported to `:observer` as `{:fake_task_answered, pid, decision}`.
+  `start/2` starts one under the test supervisor and replays the events that put it in the requested state. An answer replies `:ok`, resolves the approval and reports `{:fake_task_answered, pid, target, decision}` to `:observer`.
 
   Seeds, as `{title, state}`: `:needs_you`, `:waiting_for_save` (an edit that waits for you to save `lib/ledger.ex`), `:working`, `:waiting`, `:stopped`, `:failed`, `:done`, `{:working, subagents: [titles]}`, or `:opened`, a conversation that was opened and never prompted, so it has no goal and is not a task (its title is unused).
   """
@@ -156,7 +156,7 @@ defmodule Minga.Test.FakeTaskSession do
   @impl true
   def handle_call({:respond_to_approval, target, decision}, _from, state) do
     send(state.editor, {:agent_event, self(), {:approval_resolved, target, decision}})
-    if state.observer, do: send(state.observer, {:fake_task_answered, self(), decision})
+    if state.observer, do: send(state.observer, {:fake_task_answered, self(), target, decision})
     {:reply, :ok, state}
   end
 

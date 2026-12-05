@@ -16,7 +16,7 @@ nonisolated public enum ActMenuTarget: Equatable, Sendable {
     case fold(windowID: UInt16, generation: UInt64, sourceLine: UInt32)
     case fileTree(generation: UInt64, itemID: String)
     case approval(sessionID: String, requestID: String, toolCallID: String)
-    case tasksDrawer(rowID: String)
+    case tasksDrawer(rowID: String, offer: UInt64)
 }
 
 nonisolated public enum ReviewRibbonKind: UInt8, Equatable, Sendable {
@@ -100,8 +100,10 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case paste(String)
     case log(level: UInt8, message: String)
     case emptyStateActivate(id: String)
-    /// A click in the tasks drawer: the row's identity and what the click did there.
-    case tasksDrawerAction(rowID: String, action: String)
+    /// A pointer interaction with the committed row and its approval offer, if any.
+    case tasksDrawerAction(rowID: String, action: String, offer: UInt64, targetVisible: Bool = false)
+    /// A raw key in the committed Tasks drawer. The BEAM resolves the binding.
+    case tasksDrawerKey(codepoint: UInt32, modifiers: UInt8, offer: UInt64, targetVisible: Bool = false)
     /// A visit, dismissal or recovery from the exact Diagnostics offer.
     case diagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64)
     /// A jump to a row of, or the dismissal of, the exact quickfix list on screen. Row is the row id (its index plus one).
@@ -114,7 +116,9 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case hoverFocus(offer: UInt64)
     case pickerQueryChanged(generation: UInt32, editSequence: UInt32, text: String)
     case pickerItemActivate(generation: UInt32, activationID: UInt32)
-    case actMenuAction(offerID: UInt64, actionID: UInt16)
+    case actMenuAction(offerID: UInt64, actionID: UInt16, targetVisible: Bool? = nil)
+    case actMenuKey(offerID: UInt64, codepoint: UInt32, modifiers: UInt8, targetVisible: Bool)
+    case actMenuFilterText(offerID: UInt64, text: String)
     case actMenuTarget(ActMenuTarget)
     case reviewRibbonAct(windowID: UInt16, gutterRevision: UInt64, kind: ReviewRibbonKind, unit: UInt64, sourceLine: UInt32, byteColumn: UInt32, screenRow: UInt16, screenColumn: UInt16)
     /// The result rows the picker list of one picker generation shows. The BEAM pages the picker by `rows`.

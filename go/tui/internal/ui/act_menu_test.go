@@ -352,7 +352,8 @@ func TestActMenuRightClickUsesDisplayedPickerFileTreeAndApprovalTargets(t *testi
 		model.out = out
 		view := model.View()
 		zone := model.zones.Get(zoneIDTasksDrawerAction("t1", "n"))
-		assertActMenuOpeningPacket(t, model, view, out, actMenuRightClickAt(t, zone), []byte{0x07, 0x7a, 4, 0, 2, 't', '1'})
+		want := binary.BigEndian.AppendUint64([]byte{0x07, 0x7a, 4, 0, 2, 't', '1'}, 51)
+		assertActMenuOpeningPacket(t, model, view, out, actMenuRightClickAt(t, zone), want)
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/getminga/minga/go/tui/internal/protocol"
@@ -17,54 +18,64 @@ var sgrMouseTailPattern = regexp.MustCompile(`^<?(\d+);(\d+);(\d+)([Mm])$`)
 // commit_frame can resolve a keystroke-to-write sample. Paste packets carry no sequence.
 func keyPacket(msg tea.KeyPressMsg, seq uint32, composer ...uint64) ([]byte, bool) {
 	key := msg.Key()
-	switch key.Code {
-	case tea.KeyEnter, tea.KeyKpEnter:
-		if len(composer) > 0 && composer[0] != 0 {
-			return protocol.EncodeComposerKeyPress(13, keyModifiers(key), seq, composer[0]), true
+	if cp, mods, ok := keyIdentity(key); ok {
+		if len(composer) > 0 && composer[0] != 0 && (cp == 13 || cp == 'f' && key.Text == "f") {
+			return protocol.EncodeComposerKeyPress(cp, mods, seq, composer[0]), true
 		}
-		return protocol.EncodeKeyPress(13, keyModifiers(key), seq), true
-	case tea.KeyBackspace:
-		return protocol.EncodeKeyPress(127, keyModifiers(key), seq), true
-	case tea.KeyEsc:
-		return protocol.EncodeKeyPress(27, keyModifiers(key), seq), true
-	case tea.KeyTab:
-		return protocol.EncodeKeyPress(9, keyModifiers(key), seq), true
-	case tea.KeyUp:
-		return protocol.EncodeKeyPress(arrowUp, keyModifiers(key), seq), true
-	case tea.KeyDown:
-		return protocol.EncodeKeyPress(arrowDown, keyModifiers(key), seq), true
-	case tea.KeyLeft:
-		return protocol.EncodeKeyPress(arrowLeft, keyModifiers(key), seq), true
-	case tea.KeyRight:
-		return protocol.EncodeKeyPress(arrowRight, keyModifiers(key), seq), true
-	case tea.KeyHome:
-		return protocol.EncodeKeyPress(homeKeyCode, keyModifiers(key), seq), true
-	case tea.KeyEnd:
-		return protocol.EncodeKeyPress(endKeyCode, keyModifiers(key), seq), true
-	case tea.KeyPgUp:
-		return protocol.EncodeKeyPress(pageUp, keyModifiers(key), seq), true
-	case tea.KeyPgDown:
-		return protocol.EncodeKeyPress(pageDown, keyModifiers(key), seq), true
-	case tea.KeySpace:
-		return protocol.EncodeKeyPress(' ', keyModifiers(key), seq), true
+		return protocol.EncodeKeyPress(cp, mods, seq), true
 	}
-
 	if key.Text != "" {
-		runes := []rune(key.Text)
-		if len(runes) == 1 {
-			if len(composer) > 0 && composer[0] != 0 && runes[0] == 'f' {
-				return protocol.EncodeComposerKeyPress(runes[0], printableTextModifiers(key), seq, composer[0]), true
-			}
-			return protocol.EncodeKeyPress(runes[0], printableTextModifiers(key), seq), true
-		}
 		return protocol.EncodePaste(key.Text), true
 	}
-	// A key held with ⌃, ⌥ or ⌘ types no text, so it is identified by its code: ⌃C, ⌥F, ⌘S, and ⌃. which opens the
-	// act menu. Terminals report ⌘, and ⌃ with punctuation, only with the Kitty keyboard protocol.
-	if chordModifier(key) && isCharacterKey(key.Code) {
-		return protocol.EncodeKeyPress(key.Code, keyModifiers(key), seq), true
-	}
 	return nil, false
+}
+
+// keyIdentity resolves an ordinary key without encoding a packet or breaking up text.
+func keyIdentity(key tea.Key) (rune, byte, bool) {
+	var cp rune
+	switch key.Code {
+	case tea.KeyEnter, tea.KeyKpEnter:
+		cp = 13
+	case tea.KeyBackspace:
+		cp = 127
+	case tea.KeyEsc:
+		cp = 27
+	case tea.KeyTab:
+		cp = 9
+	case tea.KeyUp:
+		cp = arrowUp
+	case tea.KeyDown:
+		cp = arrowDown
+	case tea.KeyLeft:
+		cp = arrowLeft
+	case tea.KeyRight:
+		cp = arrowRight
+	case tea.KeyHome:
+		cp = homeKeyCode
+	case tea.KeyEnd:
+		cp = endKeyCode
+	case tea.KeyPgUp:
+		cp = pageUp
+	case tea.KeyPgDown:
+		cp = pageDown
+	case tea.KeySpace:
+		cp = ' '
+	default:
+		if key.Text != "" {
+			scalar, size := utf8.DecodeRuneInString(key.Text)
+			if size == len(key.Text) {
+				return scalar, printableTextModifiers(key), true
+			}
+			return 0, 0, false
+		}
+		// Terminals report Command and Control with punctuation only with Kitty.
+		if chordModifier(key) && isCharacterKey(key.Code) {
+			cp = key.Code
+		} else {
+			return 0, 0, false
+		}
+	}
+	return cp, keyModifiers(key), true
 }
 
 // chordModifier reports whether a key is held with a modifier that makes it a command instead of text.

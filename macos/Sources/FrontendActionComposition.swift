@@ -96,8 +96,9 @@ nonisolated public enum FrontendActionComposition {
 
     public static func outbound(_ action: TasksDrawerView.Action) -> OutboundAction {
         switch action {
-        case .rowAction(let rowID, let action): .tasksDrawerAction(rowID: rowID, action: action)
-        case .openActMenu(let rowID): .actMenuTarget(.tasksDrawer(rowID: rowID))
+        case .rowAction(let rowID, let action, let offer, let targetVisible):
+            .tasksDrawerAction(rowID: rowID, action: action, offer: offer, targetVisible: targetVisible)
+        case .openActMenu(let rowID, let offer): .actMenuTarget(.tasksDrawer(rowID: rowID, offer: offer))
         case .runCommand(let name): .executeCommand(name: name)
         }
     }

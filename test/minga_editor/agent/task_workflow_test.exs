@@ -103,7 +103,13 @@ defmodule MingaEditor.Agent.TaskWorkflowTest do
       asking = FakeTaskSession.start(ctx.editor, "Add tests", :needs_you)
       assert_receive {:minga_event, :agent_desktop_notification, %{kind: :needs_you, id: id}}
 
-      :sys.replace_state(ctx.editor, &MingaEditor.Agent.TaskWorkflow.answer(&1, asking, :approve))
+      target = FakeTaskSession.approval(asking).target
+
+      :sys.replace_state(
+        ctx.editor,
+        &MingaEditor.Agent.TaskWorkflow.answer_presented(&1, asking, target, :approve)
+      )
+
       _ = tasks(ctx)
 
       assert_receive {:minga_event, :agent_desktop_notification, %{kind: :withdrawn, id: ^id}}

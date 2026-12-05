@@ -408,6 +408,8 @@ final class CommandDispatcher {
         committedEditorSnapshot = nil
         visibleEditorPresentation = nil
         guiState.actMenuState.updatePresentedCaret(nil)
+        guiState.actMenuState.keyboardPresentation.reset()
+        guiState.actMenuState.requestPresentation.reset()
         pendingEditorPresentationFrame = nil
         openPresentationTarget = nil
         operationReadiness.replaceConnection()

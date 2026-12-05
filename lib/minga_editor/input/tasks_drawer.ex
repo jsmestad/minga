@@ -18,12 +18,22 @@ defmodule MingaEditor.Input.TasksDrawer do
   @impl true
   @spec handle_key(EditorState.t(), non_neg_integer(), non_neg_integer()) ::
           MingaEditor.Input.Handler.result()
-  def handle_key(%EditorState{} = state, cp, mods) do
+  def handle_key(%EditorState{} = state, cp, mods), do: handle_key(state, cp, mods, {0, false})
+
+  @doc "Resolves a drawer key carrying the offered identity captured by the frontend."
+  @spec handle_key(
+          EditorState.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          TasksDrawerWorkflow.presented()
+        ) ::
+          MingaEditor.Input.Handler.result()
+  def handle_key(%EditorState{} = state, cp, mods, offer) do
     if TasksDrawerWorkflow.focused?(state) and not Input.key_sequence_pending?(state) and
          Editing.binding_state(state) in [:normal, :cua] do
       prefix = TasksDrawerWorkflow.awaited_key(state)
       state = if prefix, do: TasksDrawerWorkflow.await_key(state, nil), else: state
-      state |> resolve(prefix, {cp, mods}) |> apply_binding(state, cp, mods)
+      state |> resolve(prefix, {cp, mods}) |> apply_binding(state, cp, mods, offer)
     else
       {:passthrough, state}
     end
@@ -43,28 +53,34 @@ defmodule MingaEditor.Input.TasksDrawer do
 
   defp resolve(_state, prefix, key), do: Keymap.Bindings.lookup(prefix, key)
 
-  @spec apply_binding(term(), EditorState.t(), non_neg_integer(), non_neg_integer()) ::
+  @spec apply_binding(
+          term(),
+          EditorState.t(),
+          non_neg_integer(),
+          non_neg_integer(),
+          TasksDrawerWorkflow.presented()
+        ) ::
           MingaEditor.Input.Handler.result()
-  defp apply_binding({:command, command}, state, _cp, _mods),
-    do: {:handled, execute(state, command)}
+  defp apply_binding({:command, command}, state, _cp, _mods, offer),
+    do: {:handled, execute(state, command, offer)}
 
-  defp apply_binding({:prefix, node}, state, _cp, _mods),
+  defp apply_binding({:prefix, node}, state, _cp, _mods, _offer),
     do: {:handled, TasksDrawerWorkflow.await_key(state, node)}
 
   # `:` opens the command line from Vim Normal; under CUA it would type, so the drawer keeps it.
-  defp apply_binding(_unbound, state, ?:, 0) do
+  defp apply_binding(_unbound, state, ?:, 0, _offer) do
     if Editing.binding_state(state) == :normal, do: {:passthrough, state}, else: {:handled, state}
   end
 
-  defp apply_binding(_unbound, state, cp, 0) when cp not in @passthrough_keys,
+  defp apply_binding(_unbound, state, cp, 0, _offer) when cp not in @passthrough_keys,
     do: {:handled, state}
 
-  defp apply_binding(_unbound, state, _cp, _mods), do: {:passthrough, state}
+  defp apply_binding(_unbound, state, _cp, _mods, _offer), do: {:passthrough, state}
 
-  @spec execute(EditorState.t(), atom()) :: EditorState.t()
-  defp execute(state, command) do
+  @spec execute(EditorState.t(), atom(), TasksDrawerWorkflow.presented()) :: EditorState.t()
+  defp execute(state, command, offer) do
     case Atom.to_string(command) do
-      "tasks_" <> _drawer -> TasksDrawerWorkflow.run(state, command)
+      "tasks_" <> _drawer -> TasksDrawerWorkflow.run(state, command, offer)
       _other -> MingaEditor.Commands.execute(state, command)
     end
   end

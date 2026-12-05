@@ -57,6 +57,7 @@ type Model struct {
 	fittedBody         []string
 	zones              *zoneManager
 	presentedClick     *presentedMouseClick
+	tasksKeyboard      *tasksKeyboardPresentation
 	gitStatusHits      *gitStatusHits
 	gitHitRevision     uint64
 	reviewHitRevision  uint64
@@ -247,6 +248,7 @@ func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, get
 		viewport:                       vp,
 		zones:                          newZoneManager(),
 		presentedClick:                 &presentedMouseClick{},
+		tasksKeyboard:                  &tasksKeyboardPresentation{},
 		windows:                        map[uint16]protocol.WindowContent{},
 		residentRows:                   map[uint16]residentRows{},
 		residentSemantics:              map[uint16]*residentSemanticStore{},
@@ -453,6 +455,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout = m.computeLayout()
 		m.fitOutputDrawer()
 		m.reportGridResize()
+	case presentedTasksKey:
+		m.endFoldMotionForInput(msg.key)
+		key := msg.key.Key()
+		cp, mods, ordinary := keyIdentity(key)
+		switch {
+		case msg.menu && msg.offer != 0 && ordinary:
+			m.sendSemanticInput(protocol.EncodeGUIActMenuKey(msg.offer, uint32(cp), mods, msg.targetVisible))
+		case msg.menu && msg.offer != 0 && key.Text != "":
+			m.sendSemanticInput(protocol.EncodeGUIActMenuFilterText(msg.offer, key.Text))
+		case !msg.menu && ordinary:
+			m.sendSemanticInput(protocol.EncodeGUITasksDrawerKey(uint32(cp), mods, msg.offer, msg.targetVisible))
+		}
+	case presentedTasksPaste:
+		if msg.offer != 0 && msg.text != "" {
+			m.sendSemanticInput(protocol.EncodeGUIActMenuFilterText(msg.offer, msg.text))
+		}
 	case tea.KeyPressMsg:
 		component, _ := m.focusedComponent()
 		if component == "agent_queue" || component == "act_menu" {
@@ -978,6 +996,10 @@ func (m Model) View() tea.View {
 		view.ForegroundColor = m.palette().Text()
 	}
 	view.OnMouse = onMouse
+	view.KeyboardEnhancements.ReportEventTypes = true
+	if binding := m.tasksKeyboardForView(paintedMenu); binding != nil {
+		view.InputBinding = binding.binding
+	}
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.
 	}
