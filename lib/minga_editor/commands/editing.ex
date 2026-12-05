@@ -173,42 +173,18 @@ defmodule MingaEditor.Commands.Editing do
   # ── Single-key editing ────────────────────────────────────────────────────
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :join_lines) do
-    {line, _col} = Buffer.cursor(buf)
-    total_lines = Buffer.line_count(buf)
+    {version, {line, _col}} = Buffer.inspection_marker(buf)
+    next_terminated? = line + 2 < Buffer.line_count(buf)
 
-    if line < total_lines - 1 do
-      current_line =
-        case Buffer.lines(buf, line, 1) do
-          [text] -> text
-          [] -> ""
-        end
+    case Buffer.lines(buf, line, 2) do
+      # A trailing terminator creates an empty cursor row, not another file line.
+      [first, second] when second != "" or next_terminated? ->
+        left = String.replace_suffix(first, "\r", "")
+        right = if next_terminated?, do: String.replace_suffix(second, "\r", ""), else: second
+        join_rows(buf, version, line, left, byte_size(first) - byte_size(left) + 1, right)
 
-      end_col = byte_size(current_line)
-      Buffer.move_to(buf, {line, end_col})
-      Buffer.delete_at(buf)
-
-      # After deleting the newline, the joined line contains current + next content.
-      joined_line =
-        case Buffer.lines(buf, line, 1) do
-          [text] -> text
-          [] -> ""
-        end
-
-      # The part after the original end is the next line's content.
-      suffix = binary_part(joined_line, end_col, byte_size(joined_line) - end_col)
-      trimmed = String.trim_leading(suffix)
-      spaces_to_delete = byte_size(suffix) - byte_size(trimmed)
-
-      for _ <- 1..max(spaces_to_delete, 0)//1 do
-        Buffer.delete_at(buf)
-      end
-
-      if end_col > 0 and trimmed != "" do
-        Buffer.insert_char(buf, " ")
-        Buffer.move_to(buf, {line, end_col})
-      else
-        Buffer.move_to(buf, {line, Document.last_grapheme_byte_offset(current_line)})
-      end
+      _no_next_line ->
+        :ok
     end
 
     state
@@ -1094,6 +1070,33 @@ defmodule MingaEditor.Commands.Editing do
         state
     end
   end
+
+  @spec join_rows(pid(), non_neg_integer(), non_neg_integer(), binary(), 1 | 2, binary()) ::
+          term()
+  defp join_rows(buf, version, line, left, terminator_size, right) do
+    remainder = trim_join_indent(right)
+    col = byte_size(left)
+    removed = terminator_size + byte_size(right) - byte_size(remainder)
+    separator = join_separator(left, remainder)
+
+    with {:ok, joined_version} <-
+           Buffer.replace_byte_range_if_version(buf, version, {line, col}, removed, separator) do
+      cursor_col = if remainder == "", do: Document.last_grapheme_byte_offset(left), else: col
+      Buffer.move_to_if_version(buf, joined_version, {line, cursor_col})
+    end
+  end
+
+  @spec trim_join_indent(binary()) :: binary()
+  defp trim_join_indent(<<char, rest::binary>>) when char in [?\s, ?\t],
+    do: trim_join_indent(rest)
+
+  defp trim_join_indent(text), do: text
+
+  @spec join_separator(binary(), binary()) :: binary()
+  defp join_separator("", _), do: ""
+  defp join_separator(_, ""), do: ""
+  defp join_separator(_, <<?), _::binary>>), do: ""
+  defp join_separator(left, _right), do: if(:binary.last(left) in [?\s, ?\t], do: "", else: " ")
 
   # ── Paste helpers ──────────────────────────────────────────────────────────
 
