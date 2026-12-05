@@ -146,6 +146,12 @@ defmodule MingaEditor.ChangeTracking do
     ChangeRecorder.buffer_pending_key(rec, key)
   end
 
+  # Register selection is an edit prefix, not a completed command.
+  defp do_update_normal_to_normal(rec, [{:select_register, _name}], {codepoint, _} = key)
+       when codepoint != 27 do
+    ChangeRecorder.buffer_pending_key(rec, key)
+  end
+
   defp do_update_normal_to_normal(rec, commands, key) do
     if Enum.any?(commands, &editing_command?/1) do
       rec

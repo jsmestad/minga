@@ -122,4 +122,46 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     assert buffer_content(ctx) ==
              "ALPHA\nBETA\nBETA\nBETA\nTARGET\nALPHA\nALPHA\n"
   end
+
+  test "dot repeats a named linewise put even when the unnamed register is characterwise" do
+    ctx = start_editor("ONE\nTWO\nTHREE")
+    send_keys_sync(ctx, ~S["ayyj"bywj"ap.])
+
+    assert buffer_content(ctx) == "ONE\nTWO\nTHREE\nONE\nONE"
+    assert buffer_cursor(ctx) == {4, 0}
+  end
+
+  test "dot overrides the count of a named put regardless of prefix order" do
+    for keys <- [~S["ayww"byww"a2p3.], ~S["ayww"byww2"ap3.]] do
+      ctx = start_editor("AAA BBB CCC")
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == "AAA BBB CAAA AAA AAA AAA AAA CC"
+      assert buffer_cursor(ctx) == {0, 28}
+    end
+  end
+
+  test "dot repeats a counted named put before the cursor" do
+    ctx = start_editor("AAA BBB CCC")
+    send_keys_sync(ctx, ~S["ayww"byww"a2P.])
+
+    assert buffer_content(ctx) == "AAA BBB AAA AAAAAA AAA  CCC"
+    assert buffer_cursor(ctx) == {0, 22}
+  end
+
+  test "dot repeats a multi-digit put count in original order" do
+    ctx = start_editor("X\nEND")
+    send_keys_sync(ctx, "xj12p.")
+
+    assert buffer_content(ctx) == "\nEXXXXXXXXXXXXXXXXXXXXXXXXND"
+    assert buffer_cursor(ctx) == {1, 24}
+  end
+
+  test "Escape cancels a selected register before a repeated put" do
+    ctx = start_editor("AAA BBB CCC")
+    send_keys_sync(ctx, ~S["ayww"byww"a<Esc>2p.])
+
+    assert buffer_content(ctx) == "AAA BBB CBBB BBB BBB BBB CC"
+    assert buffer_cursor(ctx) == {0, 24}
+  end
 end

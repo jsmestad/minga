@@ -22,10 +22,10 @@ defmodule MingaEditor.ChangeRecorderTest do
         |> ChangeRecorder.buffer_pending_key({?d, 0})
         |> ChangeRecorder.buffer_pending_key({?w, 0})
         |> ChangeRecorder.start_recording()
+        |> ChangeRecorder.record_key({?x, 0})
+        |> ChangeRecorder.stop_recording()
 
-      assert rec.phase == {:recording, [{?d, 0}, {?w, 0}]}
-      assert rec.pending_keys == []
-      assert ChangeRecorder.recording?(rec)
+      assert ChangeRecorder.get_last_change(rec) == [{?d, 0}, {?w, 0}, {?x, 0}]
     end
 
     test "record_key prepends keys while top-level recording" do
@@ -222,6 +222,12 @@ defmodule MingaEditor.ChangeRecorderTest do
     test "does not strip non-digit leading key" do
       keys = [{?d, 0}, {?3, 0}, {?w, 0}]
       assert ChangeRecorder.replace_count(keys, 2) == [{?2, 0}, {?d, 0}, {?3, 0}, {?w, 0}]
+    end
+
+    test "replaces counts surrounding a register without stripping the register name" do
+      keys = [{?1, 0}, {?2, 0}, {?", 0}, {?0, 0}, {?3, 0}, {?p, 0}]
+      assert ChangeRecorder.replace_count(keys, 2) == [{?2, 0}, {?", 0}, {?0, 0}, {?p, 0}]
+      assert ChangeRecorder.replace_count(keys, 1) == [{?", 0}, {?0, 0}, {?p, 0}]
     end
   end
 end

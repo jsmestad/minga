@@ -30,11 +30,11 @@ defmodule MingaEditor.ChangeRecorder do
 
   @spec start_recording(t()) :: t()
   def start_recording(%__MODULE__{phase: {:replaying, depth, _post}, pending_keys: pending} = rec) do
-    %{rec | phase: {:replaying, depth, {:recording, Enum.reverse(pending)}}, pending_keys: []}
+    %{rec | phase: {:replaying, depth, {:recording, pending}}, pending_keys: []}
   end
 
   def start_recording(%__MODULE__{pending_keys: pending} = rec) do
-    %{rec | phase: {:recording, Enum.reverse(pending)}, pending_keys: []}
+    %{rec | phase: {:recording, pending}, pending_keys: []}
   end
 
   @spec start_recording_if_not(t()) :: t()
@@ -64,11 +64,11 @@ defmodule MingaEditor.ChangeRecorder do
 
   @spec stop_recording(t()) :: t()
   def stop_recording(%__MODULE__{phase: {:recording, keys}} = rec) do
-    put_change(%{rec | phase: :idle}, Enum.reverse(keys))
+    put_change(%{rec | phase: :idle}, :lists.reverse(keys, []))
   end
 
   def stop_recording(%__MODULE__{phase: {:replaying, depth, {:recording, keys}}} = rec) do
-    put_change(%{rec | phase: {:replaying, depth, :idle}}, Enum.reverse(keys))
+    put_change(%{rec | phase: {:replaying, depth, :idle}}, :lists.reverse(keys, []))
   end
 
   def stop_recording(%__MODULE__{} = rec), do: rec
@@ -115,12 +115,23 @@ defmodule MingaEditor.ChangeRecorder do
 
   @spec replace_count([key()], non_neg_integer() | nil) :: [key()]
   def replace_count(keys, nil), do: keys
-  def replace_count(keys, 1), do: strip_leading_digits(keys)
+  def replace_count(keys, 1), do: strip_count(keys)
 
   def replace_count(keys, new_count) when is_integer(new_count) and new_count > 0 do
-    stripped = strip_leading_digits(keys)
+    stripped = strip_count(keys)
     digit_keys = count_to_digit_keys(new_count)
     digit_keys ++ stripped
+  end
+
+  @spec strip_count([key()]) :: [key()]
+  defp strip_count(keys) do
+    case strip_leading_digits(keys) do
+      [{?", 0} = quote, register | rest] ->
+        [quote, register | strip_count(rest)]
+
+      rest ->
+        rest
+    end
   end
 
   defp strip_leading_digits([{digit, 0} | rest]) when digit in ?0..?9 do
