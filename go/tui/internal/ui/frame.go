@@ -54,7 +54,7 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		lipgloss.NewLayer(content).X(0).Y(0).Z(1),
 	}, overlays...)
 	compositor := lipgloss.NewCompositor(layers...)
-	dimSource := m.tasksDrawerFocusDimming()
+	dimSource := m.switcherVisible() || m.tasksDrawerFocusDimming()
 	if menu == nil && len(m.gutterHits) == 0 && !indexed && !dimSource {
 		return compositor.Render(), layers[2:], nil
 	}
@@ -67,7 +67,7 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 		// Fade source cells before painting chrome/overlays, preserving the
 		// underlying content, cursor, and presented hit coordinates.
 		canvas.Compose(lipgloss.NewCompositor(layers[:2]...))
-		m.dimTasksSource(canvas)
+		m.dimEditorSource(canvas)
 		canvas.Compose(lipgloss.NewCompositor(overlays...))
 	} else {
 		canvas.Compose(compositor)
@@ -119,14 +119,14 @@ func (m Model) renderFrameCanvas(canvas *lipgloss.Canvas, indexed bool) string {
 	return canvas.Render()
 }
 
-// Only the visible, focused Tasks split dims the editor. A conversation beside
-// source, the modeline, the sidebar, and the drawer itself are not source.
+// A visible, focused Tasks split dims source (as does the switcher). A
+// conversation beside source, the modeline, sidebar and drawer are not source.
 func (m Model) tasksDrawerFocusDimming() bool {
 	drawer, visible := m.tasksDrawer()
 	return visible && drawer.Focused != 0 && m.layout.drawer.Width > 0 && m.layout.drawer.Height > 0
 }
 
-func (m Model) dimTasksSource(canvas *lipgloss.Canvas) {
+func (m Model) dimEditorSource(canvas *lipgloss.Canvas) {
 	text, background := m.palette().Text(), m.editorBackground()
 	type shadeKey struct{ fg, bg uint32 }
 	colors := make(map[shadeKey]color.Color)

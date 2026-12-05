@@ -744,6 +744,46 @@ func TestDecodePickerShortHeaderSectionStopsAtWindow(t *testing.T) {
 	}
 }
 
+func TestDecodeSwitcherPresentationAndActionHints(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tail []byte
+		want PickerPresentation
+	}{
+		{"absent", nil, PickerPopup},
+		{"popup", []byte{0}, PickerPopup},
+		{"switcher", []byte{1}, PickerSwitcher},
+		{"unknown", []byte{255}, PickerPopup},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := []byte{1, 0, 0, 0, 3, 0, 9, 0}
+			header = append(header, string16("Find file")...)
+			header = append(header, 0, 0, 0, 5, 0, 0, 0, 6)
+			header = append(header, tc.tail...)
+			hints := append([]byte{1}, string16("⌃T")...)
+			hints = append(hints, string16("pin")...)
+			packet := append([]byte{generated.OPGuiPicker, 2}, section32(0x01, header)...)
+			packet = append(packet, section32(0x0A, hints)...)
+			packet = append(packet, generated.OPCommitFrame, 0, 0, 0, 0, 0, 0, 0, 0)
+			command, err := DecodeCommand(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			picker := command.Chrome.Picker
+			if picker.Presentation != tc.want || picker.Generation != 5 || picker.ListRevision != 6 {
+				t.Fatalf("decoded picker presentation/identity incorrectly: %+v", picker)
+			}
+			if len(picker.Hints) != 1 || picker.Hints[0].Keys != "⌃T" || picker.Hints[0].Word != "pin" {
+				t.Fatalf("decoded hints incorrectly: %+v", picker.Hints)
+			}
+			next, err := DecodeCommand(packet[command.Size:])
+			if err != nil || next.Kind != CommandCommitFrame {
+				t.Fatalf("picker consumed following command: %+v, %v", next, err)
+			}
+		})
+	}
+}
+
 func TestDecodePickerWideKeyOfferAndRejectsMalformedBody(t *testing.T) {
 	const count = 11_000
 	keys := binary.BigEndian.AppendUint32(make([]byte, 0, 4+6*count), count)

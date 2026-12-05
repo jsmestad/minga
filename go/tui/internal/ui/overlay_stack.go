@@ -32,7 +32,15 @@ func (m Model) floatingOverlayLayers() []*lipgloss.Layer {
 		layers = append(layers, which)
 	}
 	if picker := m.floatingPickerLayer(); picker != nil {
-		layers = append(layers, popupShadow(picker)...)
+		if m.switcherVisible() && picker.GetX()+picker.Width() >= m.width {
+			return append(layers, picker) // No room for a side shadow.
+		}
+		shadow := popupShadow(picker)
+		if m.switcherVisible() && len(shadow) == 2 {
+			// Keep the side shadow, but do not paint below the modeline anchor.
+			shadow[0].Y(picker.GetY())
+		}
+		layers = append(layers, shadow...)
 	}
 	return layers
 }

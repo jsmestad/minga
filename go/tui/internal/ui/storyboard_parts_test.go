@@ -8,6 +8,7 @@ package ui
 // Frames are [column, row, width, height] in cells.
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -107,11 +108,106 @@ func storyboardParts(model Model, grid cellGrid) []storyboardPart {
 		parts = append(parts, modelineParts(status, grid)...)
 	}
 	parts = append(parts, storyboardAgentQueueParts(model, grid)...)
+	parts = append(parts, storyboardSwitcherParts(model, grid)...)
 	if model.actMenu().Visible == 1 {
 		parts = append(parts, storyboardActMenuPart(model, grid))
 	}
 	parts = append(parts, storyboardFoldParts(model, grid)...)
 	return parts
+}
+
+// Locate the switcher in the painted cells, with row identities from the
+// same zones that pointer input uses. A covered drawer is not measured.
+func storyboardSwitcherParts(model Model, grid cellGrid) []storyboardPart {
+	picker, visible := model.picker()
+	if !visible || picker.Presentation != protocol.PickerSwitcher || model.actMenu().Visible == 1 {
+		return nil
+	}
+	box := model.zones.picker.box
+	left, right := box.X+1, box.X+box.Width-1
+	top, bottom := box.Y, box.Y+box.Height-1
+	if box.Height < 3 || top < 0 || bottom >= len(grid) || right >= len(grid[top]) ||
+		grid[top][box.X] != "╭" || grid[top][right] != "╮" || grid[bottom][box.X] != "╰" {
+		return []storyboardPart{{Part: "drawer", Missing: true}}
+	}
+	parts := []storyboardPart{
+		{Part: "drawer", Frame: [4]int{box.X, top, box.Width, box.Height}},
+		{Part: "drawer.header", Frame: [4]int{box.X, top, box.Width, 1}},
+		{Part: "drawer.divider", Frame: [4]int{box.X, top, box.Width, 1}},
+	}
+	add := func(name, text string, y, from int, required bool) int {
+		if text == "" {
+			return from
+		}
+		x, width, truncated := switcherPartText(grid[y], from, right, text)
+		if x < 0 {
+			if required {
+				parts = append(parts, storyboardPart{Part: name, Text: text, Missing: true})
+			}
+			return from
+		}
+		parts = append(parts, storyboardPart{Part: name, Frame: [4]int{x, y, width, 1}, Text: text, Truncated: truncated, Ellipsis: truncated})
+		return x + width
+	}
+	titleEnd := add("drawer.title", picker.Title, top, left, true)
+	add("drawer.count", fmt.Sprintf("%d of %d", picker.Filtered, picker.Total), top, titleEnd, true)
+	promptEnd := add("prompt.label", "›", top+1, left, true)
+	add("prompt.query", picker.Query, top+1, promptEnd, false)
+	hintStart := left
+	for _, hint := range picker.Hints {
+		text := hint.Keys + gap(drawerKeyToHint) + hint.Word
+		if x, _, truncated := switcherPartText(grid[bottom], hintStart, right, text); x >= 0 && !truncated {
+			hintStart = add("drawer.hint", text, bottom, x, true)
+			keyEnd := add("drawer.hintKey", hint.Keys, bottom, x, true)
+			add("drawer.hintLabel", hint.Word, bottom, keyEnd, true)
+		}
+	}
+	startRow := top + 2
+	for slot, id := range model.zones.picker.items {
+		zone := model.zones.Get(pickerPointerZone(slot))
+		index := pickerItemIndex(picker, id)
+		if id == 0 || index < 0 || zone == nil {
+			continue
+		}
+		item := picker.Items[index]
+		y := zone.StartY
+		if y <= top || y >= bottom {
+			continue
+		}
+		for headerRow := startRow; headerRow < y; headerRow++ {
+			add("listRow.section", item.Group, headerRow, left, false)
+			add("listRow.section", item.Subgroup, headerRow, left, false)
+		}
+		startRow = y + 1
+		labelStart := add("listRow.selection", "▌", y, left, false)
+		labelEnd := add("listRow.title", item.Label, y, labelStart, true)
+		metaEnd := add("listRow.meta", item.Description, y, labelEnd, false)
+		metaEnd = add("listRow.meta", item.Annotation, y, metaEnd, false)
+		add("listRow.meta", item.Status, y, metaEnd, false)
+	}
+	return parts
+}
+
+// Find whole or ellipsized label text by painted cell, not by rune index:
+// a file icon and a Unicode filename may span several columns.
+func switcherPartText(row []string, from, to int, text string) (int, int, bool) {
+	for x := from; x < to; x++ {
+		remaining := text
+		for end := x; end < to; end++ {
+			cell := row[end]
+			if cell == "…" && remaining != text && remaining != "" && !strings.HasPrefix(remaining, cell) {
+				return x, end - x + 1, true
+			}
+			if !strings.HasPrefix(remaining, cell) {
+				break
+			}
+			remaining = strings.TrimPrefix(remaining, cell)
+			if remaining == "" {
+				return x, end - x + max(displayWidth(cell), 1), false
+			}
+		}
+	}
+	return -1, 0, false
 }
 
 // storyboardFoldParts finds the capsule, the closer and the count of every closed fold header a window shows. The

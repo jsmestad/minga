@@ -87,8 +87,8 @@ func (m Model) renderPickerSubgroupHeader(subgroup string, width int) string {
 }
 
 // renderPickerSectionHeader draws a non-selectable section header row. It carries no pointer zone, so a click on it activates nothing.
-func (m Model) renderPickerSectionHeader(group string, width int) string {
+func (m Model) renderPickerSectionHeader(group string, width, inset int) string {
 	theme := m.palette()
 	style := lipgloss.NewStyle().Bold(true).Foreground(theme.PopupMutedText()).Background(theme.PopupSurface()).Width(width).ColorWhitespace(true)
-	return renderPadded(style, gap(spaceXL)+ansi.TruncateWc(group, max(width-spaceXL.cols()-listRowTrailingInset.cols(), 1), "…"), width)
+	return renderPadded(style, strings.Repeat(" ", inset)+ansi.TruncateWc(group, max(width-inset-listRowTrailingInset.cols(), 1), "…"), width)
 }

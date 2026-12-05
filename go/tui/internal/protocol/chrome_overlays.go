@@ -129,6 +129,9 @@ func decodePicker(payload []byte) (Picker, string, int, error) {
 				picker.Total = h.TotalCount
 				picker.HasPreview = h.HasPreview != 0
 				picker.Title = h.Title
+				if h.Presentation == 1 {
+					picker.Presentation = PickerSwitcher
+				}
 			}
 		case 0x02: // Query
 			if q, _, err := generated.DecodeGuiPickerQuery(payload, sectionStart, sectionEnd); err == nil {
@@ -169,6 +172,10 @@ func decodePicker(payload []byte) (Picker, string, int, error) {
 			if keys, _, err := generated.DecodeGuiPickerEnterSelection(payload, sectionStart, sectionEnd); err == nil {
 				picker.EnterSelects = keys.Selects == 1
 			}
+		case 0x0A: // Action hints
+			if hints, _, err := generated.DecodeGuiPickerHints(payload, sectionStart, sectionEnd); err == nil {
+				picker.Hints = hints
+			}
 		}
 	}
 	summary := picker.Title
@@ -187,17 +194,18 @@ func mapPickerItems(items []generated.PickerItem) []PickerItem {
 	out := make([]PickerItem, 0, len(items))
 	for _, item := range items {
 		out = append(out, PickerItem{
-			IconColor:    item.IconColor,
-			ActivationID: item.ActivationID,
-			Flags:        item.Flags,
-			Label:        item.Label,
-			Description:  item.Description,
-			Annotation:   item.Annotation,
-			Active:       item.Flags&0x08 != 0,
-			Status:       item.Status,
-			StatusTone:   item.StatusTone,
-			Group:        item.Group,
-			Subgroup:     item.Subgroup,
+			IconColor:      item.IconColor,
+			ActivationID:   item.ActivationID,
+			Flags:          item.Flags,
+			Label:          item.Label,
+			Description:    item.Description,
+			Annotation:     item.Annotation,
+			MatchPositions: item.MatchPositions,
+			Active:         item.Flags&0x08 != 0,
+			Status:         item.Status,
+			StatusTone:     item.StatusTone,
+			Group:          item.Group,
+			Subgroup:       item.Subgroup,
 		})
 	}
 	return out

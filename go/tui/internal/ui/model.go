@@ -1042,8 +1042,8 @@ func (m Model) View() tea.View {
 	} else if binding := m.taskReviewKeyboard(layers); binding != nil {
 		view.InputBinding = binding
 	}
-	if paintedMenu.offer != 0 {
-		return view // The modal presents its committed filter; no caret behind it.
+	if paintedMenu.offer != 0 || m.switcherVisible() {
+		return view // The modal presents its committed query; no caret behind it.
 	}
 	if m.outputDrawerFocused() {
 		return view
