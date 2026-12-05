@@ -208,12 +208,14 @@ defmodule MingaEditor.Commands.Search do
           state,
         :substitute_confirm_advance
       ) do
-    case SubstituteConfirmState.current_match(ms) do
-      %Match{line: line, col: col} -> Buffer.move_to(buf, {line, col})
-      nil -> :ok
+    if buf == ms.buffer do
+      case move_to_offer(ms) do
+        :ok -> state
+        {:error, reason} -> reject_substitute_confirm(state, reason)
+      end
+    else
+      reject_substitute_confirm(state, :inactive)
     end
-
-    state
   end
 
   def execute(state, :substitute_confirm_advance), do: state
@@ -229,32 +231,10 @@ defmodule MingaEditor.Commands.Search do
           state,
         :apply_substitute_confirm
       ) do
-    case SubstituteConfirmState.accepted_matches(ms) do
-      [] ->
-        MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "No substitutions made")
-
-      accepted ->
-        new_content =
-          Minga.Editing.apply_substitutions(ms.original_content, accepted, ms.replacement)
-
-        Buffer.replace_content(buf, new_content)
-
-        cursor_line = SubstituteConfirmState.first_offered_line(ms)
-        total_lines = Buffer.line_count(buf)
-        safe_line = min(cursor_line, max(0, total_lines - 1))
-        Buffer.move_to(buf, {safe_line, 0})
-
-        {_ordinal, total} = SubstituteConfirmState.progress(ms)
-
-        msg =
-          case length(accepted) do
-            1 -> "1 substitution"
-            count -> "#{count} of #{Plural.count(total, "substitution", "substitutions")}"
-          end
-
-        state
-        |> record_substitution(ms.pattern)
-        |> NoticeWorkflow.publish(msg)
+    if buf == ms.buffer do
+      apply_confirmed_matches(state, ms)
+    else
+      reject_substitute_confirm(state, :inactive)
     end
   end
 
@@ -284,19 +264,8 @@ defmodule MingaEditor.Commands.Search do
   @doc "Starts substitute confirm mode by finding all matches and transitioning."
   @spec start_substitute_confirm(state(), pid(), String.t(), String.t(), boolean()) :: state()
   def start_substitute_confirm(state, buf, pattern, replacement, global?) do
-    content = Buffer.content(buf)
-    lines = String.split(content, "\n")
-    all_matches = Minga.Editing.search_all_in_range(lines, pattern, 0)
-
-    # When not global, keep only the first match per line
-    matches =
-      if global? do
-        all_matches
-      else
-        all_matches
-        |> Enum.dedup_by(& &1.line)
-        |> Enum.sort()
-      end
+    {content, version} = Buffer.content_with_version(buf)
+    matches = Minga.Editing.substitution_matches(content, pattern, global?)
 
     case matches do
       [] ->
@@ -305,23 +274,129 @@ defmodule MingaEditor.Commands.Search do
           "Pattern not found: #{pattern}"
         )
 
-      [%Match{line: first_line, col: first_col} | _] ->
-        Buffer.move_to(buf, {first_line, first_col})
+      [_ | _] ->
+        ms = SubstituteConfirmState.new(matches, pattern, replacement, content, buf, version)
 
-        ms = SubstituteConfirmState.new(matches, pattern, replacement, content)
+        case move_to_offer(ms) do
+          :ok ->
+            state = record_substitution(state, pattern)
 
-        state = record_substitution(state, pattern)
+            %{
+              state
+              | workspace:
+                  MingaEditor.Session.State.transition_mode(
+                    state.workspace,
+                    :substitute_confirm,
+                    ms
+                  )
+            }
 
-        %{
-          state
-          | workspace:
-              MingaEditor.Session.State.transition_mode(
-                state.workspace,
-                :substitute_confirm,
-                ms
-              )
-        }
+          {:error, reason} ->
+            reject_substitute_confirm(state, reason)
+        end
     end
+  end
+
+  @typep confirmation_error :: :stale | :read_only | :not_alive | :inactive
+
+  @spec move_to_offer(SubstituteConfirmState.t()) :: :ok | {:error, confirmation_error()}
+  defp move_to_offer(ms) do
+    %Match{line: line, col: col} = SubstituteConfirmState.current_match(ms)
+
+    case Buffer.move_to_if_version(ms.buffer, ms.version, {line, col}) do
+      {:ok, _position} ->
+        :ok
+
+      {:error, :position_out_of_range} ->
+        # Literal byte matches can start within a grapheme. Keep the original
+        # caret-clamping behavior without moving against a newer revision.
+        text = :binary.split(ms.original_content, "\n", [:global]) |> Enum.at(line)
+        clamped = Minga.Buffer.Cursor.caret_column(text, col)
+
+        case Buffer.move_to_if_version(ms.buffer, ms.version, {line, clamped}) do
+          {:ok, _position} -> :ok
+          {:error, _reason} -> {:error, :stale}
+        end
+
+      {:error, :stale} ->
+        {:error, :stale}
+    end
+  catch
+    :exit, _reason -> {:error, :not_alive}
+  end
+
+  @spec apply_confirmed_matches(state(), SubstituteConfirmState.t()) :: state()
+  defp apply_confirmed_matches(state, ms) do
+    accepted = SubstituteConfirmState.accepted_matches(ms)
+
+    case commit_substitute_confirm(ms, accepted) do
+      :unchanged ->
+        NoticeWorkflow.publish(state, "No substitutions made")
+
+      {:ok, version} ->
+        restore_substitution_cursor(ms, version)
+        {_ordinal, total} = SubstituteConfirmState.progress(ms)
+
+        msg =
+          case length(accepted) do
+            1 -> "1 substitution"
+            count -> "#{count} of #{Plural.count(total, "substitution", "substitutions")}"
+          end
+
+        state
+        |> record_substitution(ms.pattern)
+        |> NoticeWorkflow.publish(msg)
+
+      {:error, reason} ->
+        reject_substitute_confirm(state, reason)
+    end
+  end
+
+  @spec commit_substitute_confirm(SubstituteConfirmState.t(), [Match.t()]) ::
+          :unchanged | {:ok, non_neg_integer()} | {:error, confirmation_error()}
+  defp commit_substitute_confirm(ms, []) do
+    if Buffer.version(ms.buffer) == ms.version, do: :unchanged, else: {:error, :stale}
+  catch
+    :exit, _reason -> {:error, :not_alive}
+  end
+
+  defp commit_substitute_confirm(ms, accepted) do
+    new_content = Minga.Editing.apply_substitutions(ms.original_content, accepted, ms.replacement)
+    Buffer.replace_content_if_version(ms.buffer, ms.version, new_content)
+  catch
+    :exit, _reason -> {:error, :not_alive}
+  end
+
+  @spec restore_substitution_cursor(SubstituteConfirmState.t(), non_neg_integer()) :: :ok
+  defp restore_substitution_cursor(ms, version) do
+    Buffer.move_to_if_version(
+      ms.buffer,
+      version,
+      {SubstituteConfirmState.first_offered_line(ms), 0}
+    )
+
+    :ok
+  catch
+    # The replacement was committed; a subsequent close does not undo it.
+    :exit, _reason -> :ok
+  end
+
+  @spec reject_substitute_confirm(state(), confirmation_error()) :: state()
+  defp reject_substitute_confirm(state, reason) do
+    message =
+      case reason do
+        :stale -> "Buffer changed, substitution skipped"
+        :read_only -> "Buffer is read-only, substitution skipped"
+        :not_alive -> "Buffer closed, substitution skipped"
+        :inactive -> "Active buffer changed, substitution skipped"
+      end
+
+    state = %{
+      state
+      | workspace: MingaEditor.Session.State.transition_mode(state.workspace, :normal)
+    }
+
+    NoticeWorkflow.publish(state, message)
   end
 
   @doc "Executes a `:substitute` ex-command against the buffer."

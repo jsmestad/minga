@@ -90,7 +90,7 @@ defmodule Minga.Mode.PropertiesTest do
   defp default_mode_state(:search_prompt), do: %SearchPromptState{}
 
   defp default_mode_state(:substitute_confirm) do
-    SubstituteConfirmState.new([Match.new(0, 0, 1)], "x", "y", "x")
+    SubstituteConfirmState.new([Match.new(0, 0, 1)], "x", "y", "x", self(), 0)
   end
 
   defp default_mode_state(:extension_confirm) do

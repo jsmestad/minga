@@ -310,7 +310,7 @@ defmodule MingaEditor.MinibufferDataTest do
 
       mode_state =
         matches
-        |> SubstituteConfirmState.new("x", "foo", "x x x")
+        |> SubstituteConfirmState.new("x", "foo", "x x x", self(), 0)
         |> SubstituteConfirmState.skip()
 
       state = %{

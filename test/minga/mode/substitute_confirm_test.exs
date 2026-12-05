@@ -8,7 +8,7 @@ defmodule Minga.Mode.SubstituteConfirmTest do
   setup do
     matches = [Match.new(0, 0, 3), Match.new(0, 8, 3), Match.new(1, 5, 3)]
     [first, second, last] = matches
-    state = SubstituteConfirmState.new(matches, "foo", "bar", "foo and foo\nblah foo")
+    state = SubstituteConfirmState.new(matches, "foo", "bar", "foo and foo\nblah foo", self(), 0)
     %{state: state, first: first, second: second, last: last}
   end
 
