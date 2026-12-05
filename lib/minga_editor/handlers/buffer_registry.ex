@@ -230,7 +230,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       state
       |> release_buffer_monitor(pid)
       |> HighlightSync.close_buffer(pid)
-      |> EditorState.remove_buffer(pid)
+      |> remove_retired_buffer(pid)
 
     {runtime, workspace} =
       Runtime.route_buffer_died(transitioned.shell_runtime, transitioned.workspace, pid)
@@ -242,6 +242,42 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     # The file is reopened with that text once the dead buffer is gone.
     transitioned
     |> CrashRecovery.schedule(crash, was_active?)
+  end
+
+  @doc "Removes a retired buffer and initializes its live replacement panes at the new buffer's cursor."
+  @spec remove_retired_buffer(state(), pid()) :: state()
+  def remove_retired_buffer(%EditorState{} = state, buffer) when is_pid(buffer) do
+    retargeted =
+      for {id, %Window{content: {:buffer, ^buffer}}} <- state.workspace.windows.map, do: id
+
+    state
+    |> EditorState.remove_buffer(buffer)
+    |> initialize_retargeted_panes(retargeted)
+  end
+
+  @spec initialize_retargeted_panes(state(), [Window.id()]) :: state()
+  defp initialize_retargeted_panes(state, []), do: state
+
+  defp initialize_retargeted_panes(state, [first | _] = ids) do
+    # Retirement assigns the same replacement buffer to every affected pane.
+    case Windows.fetch(state.workspace.windows, first) do
+      {:ok, %Window{content: {:buffer, replacement}}} ->
+        checkpoint = Buffer.cursor_checkpoint(replacement)
+
+        workspace =
+          Enum.reduce(ids, state.workspace, fn id, workspace ->
+            window = Map.fetch!(workspace.windows.map, id)
+            SessionState.replace_window(workspace, id, Window.remember_cursor(window, checkpoint))
+          end)
+
+        %{state | workspace: workspace}
+
+      _empty ->
+        state
+    end
+  catch
+    # The replacement can also exit before its monitor notification is handled.
+    :exit, _reason -> state
   end
 
   @spec do_file_tree_open(state(), pid(), String.t(), FileTree.t()) :: state()

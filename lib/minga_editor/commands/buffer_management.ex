@@ -1429,7 +1429,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     state = MessageLog.log_file(state, "Closed", "Closed: #{buf_name}", source)
 
-    state = EditorState.remove_buffer(state, buf)
+    state = BufferRegistry.remove_retired_buffer(state, buf)
 
     case state.workspace.buffers.list do
       [] ->

@@ -153,7 +153,7 @@ defmodule MingaEditor.Window do
     %{window | content: Content.empty(), accessibility_generation: new_accessibility_generation()}
   end
 
-  @doc "Shows a different buffer without retaining the previous buffer's folds."
+  @doc "Shows a different buffer without retaining the previous buffer's cursor or folds."
   @spec show_buffer(t(), pid()) :: t()
   def show_buffer(%__MODULE__{content: {:buffer, buffer}} = window, buffer), do: window
 
@@ -162,6 +162,7 @@ defmodule MingaEditor.Window do
       window
       | content: Content.buffer(buffer),
         accessibility_generation: new_accessibility_generation(),
+        cursor: {0, 0},
         cursor_sequence: nil,
         fold_map: FoldMap.new(),
         extension_fold_ranges: [],
