@@ -577,7 +577,8 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
              Recovery.scan(swap_dir: ctx.swap_dir, pid_alive?: fn _pid -> true end)
 
     File.write!(path, "AFTER\nother\n")
-    assert :ok = Recovery.remove(held)
+    assert {:ok, source, _draft} = Recovery.read(held)
+    assert :ok = Recovery.discard_offered(source)
     assert {:ok, %{kind: :clean, held?: true}, ""} = Swap.read(held)
 
     restored = start_buffer(ctx)

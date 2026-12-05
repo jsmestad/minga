@@ -193,8 +193,14 @@ defmodule Minga.Session do
 
   `{:error, :enoent}` means the swap was already gone, for example because another editor recovered it.
   """
-  @spec discard_swap_file(String.t()) :: :ok | {:error, File.posix()}
-  defdelegate discard_swap_file(swap_path), to: Minga.Session.Swap.Recovery, as: :remove
+  @spec discard_swap_file(Minga.Session.Swap.identity()) :: :ok | {:error, term()}
+  defdelegate discard_swap_file(source), to: Minga.Session.Swap.Recovery, as: :discard_offered
+
+  @doc "Hands only the offered draft to the destination, isolated from later writes to the swap slot."
+  @spec recover_offered(Minga.Session.Swap.identity(), (Minga.Session.Swap.identity(), binary() ->
+                                                          {:ok, pid()} | {:error, term()})) ::
+          {:ok, pid()} | {:error, term()}
+  defdelegate recover_offered(source, adopt), to: Minga.Session.Swap.Recovery
 
   @doc "Reads the exact publication and unsaved text of a swap file without consuming it."
   @spec read_swap_file(String.t()) ::

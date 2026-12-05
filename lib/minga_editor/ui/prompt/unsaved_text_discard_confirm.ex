@@ -42,28 +42,32 @@ defmodule MingaEditor.UI.Prompt.UnsavedTextDiscardConfirm do
   @spec on_cancel(EditorState.t()) :: EditorState.t()
   def on_cancel(state), do: NoticeWorkflow.publish(state, "Kept the unsaved text")
 
-  @spec confirm(String.t(), EditorState.t(), {String.t(), String.t()} | nil) :: EditorState.t()
+  @spec confirm(String.t(), EditorState.t(), Minga.Session.Swap.identity() | nil) ::
+          EditorState.t()
   defp confirm(_text, state, nil), do: NoticeWorkflow.publish(state, "No unsaved text selected")
 
-  defp confirm(text, state, {path, swap_path}) do
+  defp confirm(text, state, %{path: path} = source) do
     if String.downcase(String.trim(text)) in ["y", "yes"] do
-      NoticeWorkflow.publish(state, discard(path, swap_path))
+      NoticeWorkflow.publish(state, discard(source))
     else
       NoticeWorkflow.publish(state, "Kept the unsaved text of #{name(path)}")
     end
   end
 
   # Deletes the swap and returns what to tell the user, which is only "deleted" when it was.
-  @spec discard(String.t(), String.t()) :: String.t()
-  defp discard(path, swap_path) do
-    case Session.discard_swap_file(swap_path) do
+  @spec discard(Minga.Session.Swap.identity()) :: String.t()
+  defp discard(%{path: path, swap_path: swap_path} = source) do
+    case Session.discard_swap_file(source) do
       :ok ->
         Minga.Log.info(:editor, "Deleted the unsaved text of #{path} (#{swap_path})")
         "Deleted the unsaved text of #{name(path)}"
 
       # Another editor, or a start of this one, took the text meanwhile. Nothing was deleted here.
-      {:error, :enoent} ->
+      {:error, reason} when reason in [:enoent, :no_unsaved_text] ->
         "The unsaved text of #{name(path)} is no longer waiting"
+
+      {:error, :stale_swap} ->
+        "The unsaved text of #{name(path)} changed. Open the list again."
 
       {:error, reason} ->
         Minga.Log.warning(
@@ -75,20 +79,13 @@ defmodule MingaEditor.UI.Prompt.UnsavedTextDiscardConfirm do
     end
   end
 
-  @spec target(map() | nil, EditorState.t()) :: {String.t(), String.t()} | nil
-  defp target(%{path: path, swap_path: swap_path}, _state)
-       when is_binary(path) and is_binary(swap_path),
-       do: {path, swap_path}
+  @spec target(map() | nil, EditorState.t()) :: Minga.Session.Swap.identity() | nil
+  defp target(%{source: source}, _state), do: source
 
-  defp target(_context, %{
-         shell_runtime: %{
-           state: %{
-             modal: {:prompt, %{prompt_ui: %{context: %{path: path, swap_path: swap_path}}}}
-           }
-         }
-       })
-       when is_binary(path) and is_binary(swap_path),
-       do: {path, swap_path}
+  defp target(nil, %{
+         shell_runtime: %{state: %{modal: {:prompt, %{prompt_ui: %{context: %{source: source}}}}}}
+       }),
+       do: source
 
   defp target(_context, _state), do: nil
 

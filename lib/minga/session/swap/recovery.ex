@@ -31,6 +31,7 @@ defmodule Minga.Session.Swap.Recovery do
   @type waiting_entry :: %{
           path: String.t(),
           swap_path: String.t(),
+          source: Swap.identity(),
           swap_mtime: integer(),
           changed_since?: boolean(),
           project: String.t() | nil,
@@ -160,17 +161,15 @@ defmodule Minga.Session.Swap.Recovery do
   @spec waiting([option()]) :: [waiting_entry()]
   def waiting(opts \\ []) do
     dir = Swap.swap_dir(opts)
-    pid_alive? = Keyword.get(opts, :pid_alive?, &Swap.pid_alive?/1)
     owner_alive? = owner_check(opts)
 
     case File.ls(dir) do
       {:ok, files} ->
-        dir
-        |> verdicts(files, pid_alive?, owner_alive?)
-        |> Enum.flat_map(fn
-          {:recoverable, entry} -> waiting_entry(entry)
-          _other -> []
-        end)
+        for name <- files,
+            String.ends_with?(name, ".swap"),
+            entry <- waiting_entry(Path.join(dir, name), owner_alive?) do
+          entry
+        end
         |> Enum.sort_by(& &1.swap_mtime, :desc)
 
       {:error, _} ->
@@ -488,6 +487,68 @@ defmodule Minga.Session.Swap.Recovery do
     end
   end
 
+  @doc "Discards only the publication shown in the waiting list, never a new occupant of its slot."
+  @spec discard_offered(Swap.identity()) :: :ok | {:error, term()}
+  def discard_offered(source) do
+    with {:ok, meta, _content} <- claim_offered(source) do
+      try do
+        discard_text(meta)
+      after
+        restore_slot(meta.swap_path, source.swap_path)
+      end
+    end
+  end
+
+  @doc "Claims the offered swap before opening a destination buffer. A failed adoption leaves the draft available."
+  @spec recover_offered(Swap.identity(), (Swap.identity(), binary() ->
+                                            {:ok, pid()} | {:error, term()})) ::
+          {:ok, pid()} | {:error, term()}
+  def recover_offered(source, adopt) do
+    with {:ok, meta, content} <- claim_offered(source) do
+      case adopt.(%{source | swap_path: meta.swap_path}, content) do
+        {:ok, _buffer} = adopted ->
+          adopted
+
+        {:error, _reason} = error ->
+          restore_slot(meta.swap_path, source.swap_path)
+          error
+      end
+    end
+  end
+
+  @spec claim_offered(Swap.identity()) :: {:ok, Swap.metadata(), binary()} | {:error, term()}
+  defp claim_offered(%{swap_path: slot} = source) do
+    with {:ok, ^source, _bytes} <- read(slot),
+         {:ok, held} <- Swap.hold(slot) do
+      verify_claim(source, held)
+    else
+      {:ok, _other, _bytes} -> {:error, :stale_swap}
+      error -> error
+    end
+  end
+
+  # A publisher might have replaced the slot since the first read.
+  @spec verify_claim(Swap.identity(), String.t()) ::
+          {:ok, Swap.metadata(), binary()} | {:error, term()}
+  defp verify_claim(source, held) do
+    expected = %{source | swap_path: held}
+
+    with {:ok, meta, content} = record <- Swap.read(held),
+         ^expected <- Swap.identity(meta, content) do
+      record
+    else
+      other ->
+        restore_slot(held, source.swap_path)
+        if is_map(other), do: {:error, :stale_swap}, else: other
+    end
+  end
+
+  # Never overwrite a new occupant. When the slot is taken, the held record remains recoverable.
+  @spec restore_slot(String.t(), String.t()) :: :ok | {:error, term()}
+  defp restore_slot(held, slot) do
+    with :ok <- File.ln(held, slot), do: File.rm(held)
+  end
+
   @spec discard_text(Swap.metadata()) :: :ok | {:error, term()}
   defp discard_text(%{kind: :dirty, review: %{saved: {_, _} = saved}, revision: {_, _, _}} = meta) do
     with {:ok, prepared} <- Swap.prepare_saved_only(meta, saved) do
@@ -593,8 +654,11 @@ defmodule Minga.Session.Swap.Recovery do
   @spec orphan_verdict(Swap.metadata(), binary()) :: verdict()
   defp orphan_verdict(%{kind: :clean}, _content), do: :left_alone
 
-  defp orphan_verdict(meta, content) do
-    case File.read(meta.path) do
+  defp orphan_verdict(meta, content), do: orphan_verdict(meta, content, File.read(meta.path))
+
+  @spec orphan_verdict(Swap.metadata(), binary(), {:ok, binary()} | {:error, term()}) :: verdict()
+  defp orphan_verdict(meta, content, disk) do
+    case disk do
       {:ok, ^content} ->
         if Map.has_key?(meta, :revision), do: :left_alone, else: {:saved, meta.swap_path}
 
@@ -685,27 +749,41 @@ defmodule Minga.Session.Swap.Recovery do
   defp canonical_missing(path, path), do: path
   defp canonical_missing(path, parent), do: Path.join(canonical(parent), Path.basename(path))
 
-  @spec waiting_entry(entry()) :: [waiting_entry()]
-  defp waiting_entry(entry) do
-    case Swap.read(entry.swap_path) do
+  @spec waiting_entry(String.t(), owner_check()) :: [waiting_entry()]
+  defp waiting_entry(path, owner_alive?) do
+    case Swap.read(path) do
       {:ok, %{kind: :clean}, _content} ->
         []
 
-      {:ok, _meta, content} ->
+      {:ok, meta, content} ->
+        if meta[:held?] || not owner_alive?.(meta),
+          do: describe_waiting(meta, content, File.read(meta.path)),
+          else: []
+
+      {:error, _reason} ->
+        []
+    end
+  end
+
+  @spec describe_waiting(Swap.metadata(), binary(), {:ok, binary()} | {:error, term()}) :: [
+          waiting_entry()
+        ]
+  defp describe_waiting(meta, content, disk) do
+    case orphan_verdict(meta, content, disk) do
+      {:recoverable, entry} ->
         unsaved = text_lines(content)
-        file = File.read(entry.path)
 
         [
           Map.merge(entry, %{
+            source: Swap.identity(meta, content),
             project: project_root(entry.path, nil),
-            file_exists?: match?({:ok, _text}, file),
+            file_exists?: match?({:ok, _}, disk),
             lines: length(unsaved),
-            changed_lines: changed_lines(file, unsaved)
+            changed_lines: changed_lines(disk, unsaved)
           })
         ]
 
-      # The swap went away between the listing and this read.
-      {:error, _reason} ->
+      _not_waiting ->
         []
     end
   end

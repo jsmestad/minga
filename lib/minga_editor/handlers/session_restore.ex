@@ -105,18 +105,18 @@ defmodule MingaEditor.Handlers.SessionRestore do
 
   This is the user's own choice from the list of waiting text, so it also applies to text that a start held back, and to a file or directory that no longer exists. The buffer becomes the owner of the text on disk. A buffer that has unsaved changes of its own keeps them, and the swap stays.
   """
-  @spec recover_waiting(state(), Session.swap_entry()) :: state()
-  def recover_waiting(state, %{path: path, swap_path: swap_path}) do
+  @spec recover_waiting(state(), Session.waiting_unsaved_text()) :: state()
+  def recover_waiting(state, %{source: %{path: path, swap_path: swap_path} = source}) do
     name = Path.basename(path)
 
-    with {:ok, %{path: ^path} = source, content} <- Session.read_swap_file(swap_path),
-         {:ok, buffer} <- adopt(state, source, content, :explicit) do
-      Minga.Log.info(:editor, "Recovered unsaved text: #{path}")
+    case Session.recover_offered(source, &adopt(state, &1, &2, :explicit)) do
+      {:ok, buffer} ->
+        Minga.Log.info(:editor, "Recovered unsaved text: #{path}")
 
-      state
-      |> show_in_front(buffer, path)
-      |> NoticeWorkflow.publish(recovered_notice(name, source))
-    else
+        state
+        |> show_in_front(buffer, path)
+        |> NoticeWorkflow.publish(recovered_notice(name, source))
+
       {:error, :modified} ->
         NoticeWorkflow.publish(
           state,
@@ -124,11 +124,11 @@ defmodule MingaEditor.Handlers.SessionRestore do
         )
 
       # The swap is gone: another editor or a start recovered or removed it after the list was read.
-      {:error, reason} when reason in [:enoent, :stale_swap, :no_unsaved_text] ->
+      {:error, reason} when reason in [:enoent, :no_unsaved_text] ->
         NoticeWorkflow.publish(state, "The unsaved text of #{name} is no longer waiting")
 
-      {:ok, _different_source, _bytes} ->
-        NoticeWorkflow.publish(state, "The unsaved text of #{name} is no longer waiting")
+      {:error, :stale_swap} ->
+        NoticeWorkflow.publish(state, "The unsaved text of #{name} changed. Open the list again.")
 
       {:error, reason} ->
         Minga.Log.warning(

@@ -95,7 +95,7 @@ defmodule MingaEditor.UI.Picker.UnsavedTextSource do
   def on_action(:discard, %Item{meta: %{entry: entry}}, state) do
     PromptUI.open(state, UnsavedTextDiscardConfirm,
       label: UnsavedTextDiscardConfirm.label(entry),
-      context: %{path: entry.path, swap_path: entry.swap_path}
+      context: %{source: entry.source}
     )
   end
 
@@ -104,7 +104,7 @@ defmodule MingaEditor.UI.Picker.UnsavedTextSource do
   @spec item(Session.waiting_unsaved_text(), integer()) :: Item.t()
   defp item(entry, now) do
     %Item{
-      id: entry.swap_path,
+      id: entry.source,
       label: label(entry),
       description: "#{difference(entry)} · #{age(now - entry.swap_mtime)}",
       group: group(entry),
