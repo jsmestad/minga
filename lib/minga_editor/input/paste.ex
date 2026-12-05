@@ -20,6 +20,10 @@ defmodule MingaEditor.Input.Paste do
 
   @doc "Applies a decoded paste to the active text input owner."
   @spec handle(EditorState.t(), String.t()) :: EditorState.t()
+  def handle(%{workspace: %{editing: %{mode: mode}}} = state, _text)
+      when mode in [:substitute_confirm, :tool_confirm, :extension_confirm, :delete_confirm],
+      do: state
+
   def handle(state, ""), do: state
 
   def handle(
