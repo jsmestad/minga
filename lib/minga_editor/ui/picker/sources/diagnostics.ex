@@ -117,8 +117,8 @@ defmodule MingaEditor.UI.Picker.Sources.Diagnostics do
         state
 
       buf ->
-        Buffer.move_to(buf, {line, col})
-        state
+        :ok = Buffer.move_to(buf, {line, col})
+        %{state | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)}
     end
   end
 

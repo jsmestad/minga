@@ -269,6 +269,7 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
          ^revision <- Diagnostics.revision(uri),
          {:ok, _point} <- Buffer.move_to_if_version(buffer, version, position) do
       next = prepared |> WindowFocus.prepared_buffer_focus_state() |> close()
+      next = %{next | workspace: SessionState.mark_authoritative_scroll(next.workspace)}
       WindowFocus.commit_prepared_buffer_focus(prepared, next)
     else
       _stale -> NoticeWorkflow.publish(state, "These diagnostics changed. Open the list again.")

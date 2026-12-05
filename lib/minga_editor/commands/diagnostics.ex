@@ -57,13 +57,15 @@ defmodule MingaEditor.Commands.Diagnostics do
         uri = SyncServer.path_to_uri(path)
         {version, cursor} = Buffer.inspection_marker(buf)
 
-        case destination(Diagnostics.for_uri(uri), buf, cursor, direction) do
-          nil ->
-            NoticeWorkflow.publish(state, "No diagnostics")
-
-          position ->
-            Buffer.move_to_if_version(buf, version, position)
+        with {_, _} = position <- destination(Diagnostics.for_uri(uri), buf, cursor, direction),
+             {:ok, _point} <- Buffer.move_to_if_version(buf, version, position) do
+          %{
             state
+            | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
+          }
+        else
+          nil -> NoticeWorkflow.publish(state, "No diagnostics")
+          {:error, _reason} -> state
         end
     end
   end
