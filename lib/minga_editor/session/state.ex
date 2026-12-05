@@ -13,6 +13,7 @@ defmodule MingaEditor.Session.State do
   """
 
   alias Minga.Buffer.Cursor
+  alias Minga.Mode.SearchState
   alias MingaEditor.Agent.QueueSurface
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Renderer.WindowObservation
@@ -287,6 +288,15 @@ defmodule MingaEditor.Session.State do
     )
   end
 
+  @doc "The original cursor of a live incremental search, before any preview moved it."
+  @spec pending_search_origin(t()) :: position() | nil
+  def pending_search_origin(%__MODULE__{
+        editing: %{mode: :search, mode_state: %SearchState{original_cursor: origin}}
+      }),
+      do: origin
+
+  def pending_search_origin(%__MODULE__{}), do: nil
+
   @doc "Commits a pure window-focus transition after its required buffer calls succeed."
   @spec focus_window(t(), Window.id(), Cursor.checkpoint() | nil) :: t()
 
@@ -297,6 +307,7 @@ defmodule MingaEditor.Session.State do
   def focus_window(%__MODULE__{windows: windows} = workspace, target_id, outgoing_cursor) do
     with {:ok, old_window} <- Windows.fetch(windows, windows.active),
          {:ok, target_window} <- Windows.fetch(windows, target_id) do
+      {workspace, outgoing_cursor} = cancel_departing_search(workspace, outgoing_cursor)
       windows = remember_outgoing_cursor(windows, old_window, outgoing_cursor)
       commit_focused_window(workspace, windows, target_id, target_window)
     else
@@ -310,10 +321,31 @@ defmodule MingaEditor.Session.State do
   def focus_surviving_window(%__MODULE__{} = workspace, %Windows{} = windows, target_id) do
     case Windows.fetch(windows, target_id) do
       {:ok, target_window} ->
+        {workspace, _} = cancel_departing_search(workspace, nil)
         commit_focused_window(workspace, windows, target_id, target_window)
 
       :error ->
         workspace
+    end
+  end
+
+  @spec cancel_departing_search(t(), Cursor.checkpoint() | nil) ::
+          {t(), Cursor.checkpoint() | nil}
+  defp cancel_departing_search(workspace, outgoing_cursor) do
+    case pending_search_origin(workspace) do
+      nil ->
+        {workspace, outgoing_cursor}
+
+      origin ->
+        # A search preview must not become the pane's saved cursor, including
+        # when both panes share the buffer process's single physical cursor.
+        cursor =
+          case outgoing_cursor do
+            {_preview, sequence} -> {origin, sequence}
+            nil -> nil
+          end
+
+        {transition_mode(workspace, :normal), cursor}
     end
   end
 

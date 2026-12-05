@@ -9,11 +9,16 @@ defmodule MingaEditor.Commands.SearchCommandTest do
   alias MingaEditor.Commands.Search
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
 
-  test "a failed backward search records the request without moving the cursor" do
-    buffer = start_buffer("empty")
-    assert :ok = Buffer.move_to(buffer, {0, 1})
-    search = %SearchState{input: "missing", direction: :backward, original_cursor: {0, 1}}
+  test "a failed backward search records the request and restores the original cursor" do
+    buffer = start_buffer("miss\nempty")
+    assert :ok = Buffer.move_to(buffer, {1, 1})
+    search = %SearchState{input: "miss", direction: :backward, original_cursor: {1, 1}}
     state = command_state(buffer, mode: :search, mode_state: search)
+
+    state = Search.execute(state, :incremental_search)
+    assert Buffer.cursor(buffer) == {0, 0}
+
+    state = MingaEditor.Editing.update_mode_state(state, &%{&1 | input: "missing"})
 
     state = Search.execute(state, :confirm_search)
     assert NoticeWorkflow.message(state) == "No matches for “missing” in this buffer"
@@ -21,7 +26,7 @@ defmodule MingaEditor.Commands.SearchCommandTest do
     assert [%{id: "search_project", key: "SPC s p", label: "search the project"}] =
              state.shell_runtime.state.notice.actions
 
-    assert Buffer.cursor(buffer) == {0, 1}
+    assert Buffer.cursor(buffer) == {1, 1}
 
     assert :ok = Buffer.replace_content(buffer, "missing middle missing")
     assert :ok = Buffer.move_to(buffer, {0, 8})
