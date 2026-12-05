@@ -46,7 +46,7 @@ public struct QuickfixDrawerView: View {
                 }
                 .modifier(RetainListDrawerViewport(
                     viewport: state.viewport,
-                    key: .quickfix(offer: drawer.offer, selected: drawer.selectedID)
+                    key: drawer.offer != 0 ? .quickfix(offer: drawer.offer, selected: drawer.selectedID) : nil
                 ) {
                     if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
                 })

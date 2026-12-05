@@ -61,8 +61,8 @@ public struct TasksDrawerView: View {
                     }
                     .modifier(RetainListDrawerViewport(
                         viewport: state.viewport,
-                        key: .tasks(view: drawer.view, title: drawer.viewTitle, offset: drawer.viewOffset,
-                                    selected: selectedID(drawer), emptySelection: drawer.empty?.selected)
+                        key: drawer.visible ? .tasks(view: drawer.view, title: drawer.viewTitle, offset: drawer.viewOffset,
+                                                   selected: selectedID(drawer), emptySelection: drawer.empty?.selected) : nil
                     ) {
                         if drawer.view == .list, let id = selectedID(drawer) { proxy.scrollTo(id) }
                     })
@@ -554,7 +554,7 @@ final class ListDrawerViewport {
 /// owns the actual scroll geometry; the BEAM continues to own the selection.
 struct RetainListDrawerViewport: ViewModifier {
     let viewport: ListDrawerViewport
-    let key: ListDrawerViewportKey
+    let key: ListDrawerViewportKey?
     let revealSelection: () -> Void
 
     @State private var position = ScrollPosition()
@@ -577,6 +577,14 @@ struct RetainListDrawerViewport: ViewModifier {
         content
             .scrollPosition($position)
             .onChange(of: key, initial: true) { _, next in
+                // The committed hidden model can reach SwiftUI before the shell
+                // removes this view. It is not a new list or selection.
+                guard let next else {
+                    installedKey = nil
+                    restoringOffset = nil
+                    viewport.detach(mount: mount)
+                    return
+                }
                 let remount = installedKey == nil
                 installedKey = next
                 if let saved = viewport.install(mount: mount, key: next, restore: remount) {
@@ -588,7 +596,7 @@ struct RetainListDrawerViewport: ViewModifier {
                 }
             }
             .onScrollGeometryChange(for: Geometry.self) { Geometry($0) } action: { _, geometry in
-                guard installedKey == key else { return }
+                guard let key, installedKey == key else { return }
                 // A new ScrollView first lays out at the top. Do not replace its
                 // saved reading position with that transient initial geometry.
                 if let restoringOffset {
@@ -599,7 +607,7 @@ struct RetainListDrawerViewport: ViewModifier {
                 viewport.record(offset: geometry.offset, for: key, mount: mount)
             }
             .onScrollPhaseChange { _, phase, context in
-                guard installedKey == key, phase == .interacting || phase == .decelerating || phase == .tracking else { return }
+                guard let key, installedKey == key, phase == .interacting || phase == .decelerating || phase == .tracking else { return }
                 // A new user gesture overrides a pending presentation restoration.
                 restoringOffset = nil
                 viewport.record(offset: Geometry(context.geometry).offset, for: key, mount: mount)

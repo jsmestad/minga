@@ -46,7 +46,8 @@ public struct DiagnosticsDrawerView: View {
                 }
                 .modifier(RetainListDrawerViewport(
                     viewport: state.viewport,
-                    key: .diagnostics(offer: drawer.offer, selected: drawer.selectedID, emptySelection: drawer.empty?.selected)
+                    key: drawer.offer != 0 ? .diagnostics(offer: drawer.offer, selected: drawer.selectedID,
+                                                        emptySelection: drawer.empty?.selected) : nil
                 ) {
                     if drawer.selectedID != 0 { proxy.scrollTo(drawer.selectedID) }
                     if let selected = drawer.empty?.selected { proxy.scrollTo(Int(selected)) }
