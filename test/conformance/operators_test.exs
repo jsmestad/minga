@@ -11,13 +11,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 0},
       keys: "dw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes one trailing character too many for `dw`.",
-        failures: [:content, :register],
-        actual: %{content: "wo", register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "dw deletes across punctuation",
@@ -25,14 +19,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one, two",
       cursor: %{line: 0, col: 0},
       keys: "dw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason:
-          "Minga still deletes one trailing character too many when `dw` crosses punctuation.",
-        failures: [:content, :register],
-        actual: %{content: " two", register: "one,"}
-      }
+      compare: @compare
     },
     %{
       name: "2dw deletes two words",
@@ -148,13 +135,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 0},
       keys: "yw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still yanks the wrong trailing span for `yw`.",
-        failures: [:register],
-        actual: %{register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "yy yanks line without changing content",
@@ -170,13 +151,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 0},
       keys: "dwp",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "The incorrect `dw` register span changes the paste position and text.",
-        failures: [:content, :cursor, :register],
-        actual: %{line: 0, content: "wone to", col: 5, register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "P pastes before deleted word",
@@ -184,13 +159,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 0},
       keys: "dwP",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "The incorrect `dw` register span makes `dwP` select a later character.",
-        failures: [:cursor, :register],
-        actual: %{line: 0, col: 4, register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "cw changes word",

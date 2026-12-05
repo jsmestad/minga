@@ -11,13 +11,7 @@ defmodule Minga.Conformance.DotRepeatTest do
       content: "one two three four",
       cursor: %{line: 0, col: 0},
       keys: "dw.",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes the wrong trailing span for `dw`, compounding on repeat.",
-        failures: [:content],
-        actual: %{content: "hree four"}
-      }
+      compare: @compare
     },
     %{
       name: "dot repeats dd",
@@ -33,14 +27,7 @@ defmodule Minga.Conformance.DotRepeatTest do
       content: "one two three",
       cursor: %{line: 0, col: 0},
       keys: "cwhello<Esc>w.",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason:
-          "Minga still changes the wrong trailing span for `cw`, compounding on dot repeat.",
-        failures: [:content, :cursor],
-        actual: %{content: "hellowo hello", line: 0, col: 12}
-      }
+      compare: @compare
     },
     %{
       name: "dot repeats insert",
@@ -56,14 +43,7 @@ defmodule Minga.Conformance.DotRepeatTest do
       content: "one two three four five",
       cursor: %{line: 0, col: 0},
       keys: "dw3.",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason:
-          "Minga still deletes the wrong trailing span for `dw`, count override compounds the error.",
-        failures: [:content],
-        actual: %{content: "ive"}
-      }
+      compare: @compare
     },
     %{
       name: "dot repeats right shift",

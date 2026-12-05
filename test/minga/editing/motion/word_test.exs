@@ -367,7 +367,7 @@ defmodule Minga.Editing.Motion.WordTest do
                {:charwise, {0, 0}, {0, 0}}
 
       assert Word.operator_range(buf("one\n"), {1, 0}, :delete, :word_forward, 1) ==
-               {:linewise, 1, 1}
+               :no_motion
     end
 
     test "stops a final forward word step at EOL before an indented next line" do
@@ -382,12 +382,12 @@ defmodule Minga.Editing.Motion.WordTest do
       assert Word.operator_range(buf("foo\n\ntwo"), {0, 0}, :yank, :word_forward, 2) == expected
     end
 
-    test "yank from an empty line is linewise while change stays characterwise" do
+    test "both yank and change of an empty first line select its newline" do
       assert Word.operator_range(buf("\n   two"), {0, 0}, :yank, :word_forward, 1) ==
                {:linewise, 0, 0}
 
       assert Word.operator_range(buf("\n   two"), {0, 0}, :change, :word_forward, 1) ==
-               {:charwise, {0, 0}, {0, 0}}
+               {:linewise, 0, 0}
     end
   end
 end

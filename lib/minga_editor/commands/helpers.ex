@@ -21,13 +21,25 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Mode.State, as: ModeState
   alias Minga.Parser.Manager, as: ParserManager
 
+  require Minga.Editing.Motion.Word, as: Word
+
   @typedoc "Internal editor state."
   @type state :: EditorState.t()
 
   @typedoc "Operator kind for register and range operations."
   @type operator_action :: :change | :delete | :yank
-  @typep repeated_motion_result ::
-           {CoreEditing.Motion.position(), :landed | :saturated}
+  @typep prepared_word ::
+           {:word_range, Buffer.document(),
+            {:charwise, Buffer.position(), Buffer.position()}
+            | {:linewise, non_neg_integer(), non_neg_integer()}}
+  @word_actions %{
+    delete_motion: :delete,
+    delete_motion_counted: :delete,
+    change_motion: :change,
+    change_motion_counted: :change,
+    yank_motion: :yank,
+    yank_motion_counted: :yank
+  }
 
   @typedoc "Text object action kind."
   @type text_object_action :: :delete | :yank | :change
@@ -429,8 +441,46 @@ defmodule MingaEditor.Commands.Helpers do
 
   # ── Operator helpers ────────────────────────────────────────────────────────
 
+  @doc "Resolves a word range before recording the command or entering Insert; unrelated commands pass through."
+  @spec prepare_operator_command(pid(), Minga.Mode.command()) :: :no_motion | Minga.Mode.command()
+  def prepare_operator_command(buf, cmd)
+      when is_tuple(cmd) and tuple_size(cmd) in [2, 3] and is_map_key(@word_actions, elem(cmd, 0)) and
+             Word.is_word_motion(elem(cmd, 1)) do
+    action = Map.fetch!(@word_actions, elem(cmd, 0))
+    count = if tuple_size(cmd) == 3, do: elem(cmd, 2), else: 1
+
+    case prepare_word(buf, elem(cmd, 1), count, action) do
+      :no_motion ->
+        :no_motion
+
+      prepared ->
+        # Before/around advice can move the cursor or select a different buffer. In that case resolve at execution.
+        if Minga.Config.Advice.advised?(elem(cmd, 0)), do: cmd, else: put_elem(cmd, 1, prepared)
+    end
+  end
+
+  def prepare_operator_command(_buf, cmd), do: cmd
+
+  @spec prepare_word(pid(), atom(), pos_integer(), operator_action()) ::
+          :no_motion | prepared_word()
+  defp prepare_word(buf, motion, count, action) do
+    doc = Buffer.snapshot(buf)
+
+    case Word.operator_range(doc, Document.cursor(doc), action, motion, count) do
+      :no_motion -> :no_motion
+      range -> {:word_range, doc, range}
+    end
+  end
+
   @doc "Applies a delete, change, or yank operator over a motion range."
-  @spec apply_operator_motion(pid(), state(), atom(), operator_action()) :: state()
+  @spec apply_operator_motion(pid(), state(), atom() | prepared_word(), operator_action()) ::
+          state()
+  def apply_operator_motion(buf, state, motion, action) when Word.is_word_motion(motion),
+    do: apply_word(buf, state, prepare_word(buf, motion, 1, action), action)
+
+  def apply_operator_motion(buf, state, {:word_range, _, _} = prepared, action),
+    do: apply_word(buf, state, prepared, action)
+
   def apply_operator_motion(buf, state, :line_end, action) do
     gb = Buffer.snapshot(buf)
     {line, _col} = cursor = Document.cursor(gb)
@@ -447,27 +497,23 @@ defmodule MingaEditor.Commands.Helpers do
   def apply_operator_motion(buf, state, motion, action) do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
-    effective_motion = operator_motion(action, motion)
-    start_pos = cursor
 
-    case resolve_operator_motion_target(
-           gb,
-           start_pos,
-           effective_motion,
-           buf,
-           state.parser.parser_manager
-         ) do
+    case resolve_motion_target(gb, cursor, motion, buf, state.parser.parser_manager) do
       nil ->
         state
 
       target ->
-        if target == start_pos and effective_motion in [:word_backward, :word_backward_big] do
-          state
-        else
-          {start_pos, end_pos} = sort_positions(start_pos, target)
-          end_pos = operator_target(gb, effective_motion, end_pos)
-          apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
-        end
+        {first, last} = sort_positions(cursor, target)
+
+        apply_operator_range(
+          buf,
+          gb,
+          state,
+          first,
+          operator_target(gb, motion, last),
+          action,
+          false
+        )
     end
   end
 
@@ -475,7 +521,7 @@ defmodule MingaEditor.Commands.Helpers do
   @spec apply_operator_motion_counted(
           pid(),
           state(),
-          atom(),
+          atom() | prepared_word(),
           pos_integer(),
           operator_action()
         ) :: state()
@@ -500,115 +546,33 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
-  def apply_operator_motion_counted(buf, state, motion, count, action) when count > 1 do
-    gb = Buffer.snapshot(buf)
-    cursor = Document.cursor(gb)
-    effective_motion = operator_motion(action, motion)
+  def apply_operator_motion_counted(buf, state, motion, count, action)
+      when Word.is_word_motion(motion) and count > 1,
+      do: apply_word(buf, state, prepare_word(buf, motion, count, action), action)
 
-    case repeated_motion_target(
-           gb,
-           cursor,
-           effective_motion,
-           buf,
-           state.parser.parser_manager,
-           count
-         ) do
-      nil ->
-        state
+  def apply_operator_motion_counted(buf, state, {:word_range, _, _} = prepared, count, action)
+      when count > 1,
+      do: apply_word(buf, state, prepared, action)
 
-      {target, status} ->
-        apply_counted_operator_result(
-          buf,
-          gb,
-          state,
-          cursor,
-          effective_motion,
-          target,
-          status,
-          action
-        )
-    end
-  end
+  @spec apply_word(pid(), state(), :no_motion | prepared_word(), operator_action()) :: state()
+  defp apply_word(_buf, state, :no_motion, _action), do: state
 
-  defp apply_counted_operator_result(
+  defp apply_word(
          buf,
-         gb,
          state,
-         start_pos,
-         motion,
-         target,
-         status,
-         action
+         {:word_range, doc, {:charwise, {line, 0} = pos, {line, 0}}},
+         :change
        ) do
-    if target == start_pos and motion in [:word_backward, :word_backward_big] do
-      state
-    else
-      end_pos = counted_operator_target(gb, motion, start_pos, target, status)
-      apply_counted_operator_range(buf, gb, state, start_pos, motion, target, end_pos, action)
-    end
+    if Document.line_at(doc, line) == "",
+      do: reset_active_register(state),
+      else: apply_operator_range(buf, doc, state, pos, pos, :change, false)
   end
 
-  defp apply_counted_operator_range(buf, gb, state, start_pos, motion, target, end_pos, action) do
-    {range_start, _} = sort_positions(start_pos, target)
-    {_, range_end} = sort_positions(range_start, end_pos)
+  defp apply_word(buf, state, {:word_range, doc, {:charwise, first, last}}, action),
+    do: apply_operator_range(buf, doc, state, first, last, action, action == :delete)
 
-    if action in [:delete, :yank] and
-         motion in [:word_backward, :word_backward_big] and
-         elem(start_pos, 1) == 0 and elem(target, 0) < elem(start_pos, 0) do
-      apply_counted_linewise(buf, state, elem(target, 0), 0, elem(start_pos, 0) - 1, action)
-    else
-      apply_operator_range(buf, gb, state, range_start, range_end, action, action == :delete)
-    end
-  end
-
-  defp repeated_motion_target(gb, cursor, motion, buf, parser_manager, count) do
-    case resolve_operator_motion_step(gb, cursor, motion, buf, parser_manager) do
-      nil ->
-        nil
-
-      {target, :line_end} when motion in [:word_forward, :word_forward_big] ->
-        {target, :saturated}
-
-      {target, kind} when kind in [:operator_word, :operator_whitespace] ->
-        repeat_change_motion(gb, target, motion, kind, buf, parser_manager, count)
-
-      {target, _status} when target == cursor ->
-        {cursor, :saturated}
-
-      {target, _status} ->
-        repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
-    end
-  end
-
-  defp repeat_change_motion(_gb, target, _motion, _kind, _buf, _parser_manager, 1),
-    do: {target, :landed}
-
-  defp repeat_change_motion(gb, target, motion, kind, buf, parser_manager, count) do
-    next_motion =
-      case {motion, kind} do
-        {:change_word_end, :operator_whitespace} -> :word_forward
-        {:change_word_end_big, :operator_whitespace} -> :word_forward_big
-        {:change_word_end, :operator_word} -> :word_end
-        {:change_word_end_big, :operator_word} -> :word_end_big
-      end
-
-    repeat_motion_target(gb, target, next_motion, buf, parser_manager, count - 1)
-  end
-
-  @spec repeat_motion_target(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          atom(),
-          pid(),
-          GenServer.server(),
-          non_neg_integer()
-        ) :: repeated_motion_result()
-  defp repeat_motion_target(_gb, target, _motion, _buf, _parser_manager, 0),
-    do: {target, :landed}
-
-  defp repeat_motion_target(gb, cursor, motion, buf, parser_manager, count) do
-    repeated_motion_target(gb, cursor, motion, buf, parser_manager, count)
-  end
+  defp apply_word(buf, state, {:word_range, _doc, {:linewise, first, last}}, action),
+    do: apply_counted_linewise(buf, state, first, 0, last, action)
 
   @spec counted_line_end_target(Buffer.document(), pos_integer()) ::
           CoreEditing.Motion.position()
@@ -632,6 +596,11 @@ defmodule MingaEditor.Commands.Helpers do
       :delete ->
         Buffer.delete_lines(buf, start_line, end_line)
         normalize_counted_delete_cursor(buf, {start_line, start_col})
+        put_register(state, text, :delete, :linewise)
+
+      :change ->
+        if end_line > start_line, do: Buffer.delete_lines(buf, start_line + 1, end_line)
+        {:ok, _} = Buffer.clear_line(buf, start_line)
         put_register(state, text, :delete, :linewise)
 
       :yank ->
@@ -682,103 +651,6 @@ defmodule MingaEditor.Commands.Helpers do
     {_, first_non_blank_col} = CoreEditing.first_non_blank(gb, {line, 0})
 
     col <= first_non_blank_col or Enum.all?(String.to_charlist(prefix), &(&1 in [?\s, ?\t]))
-  end
-
-  @spec operator_motion(operator_action(), atom()) :: atom()
-  defp operator_motion(:change, :word_forward), do: :change_word_end
-  defp operator_motion(:change, :word_forward_big), do: :change_word_end_big
-  defp operator_motion(_action, motion), do: motion
-
-  @spec resolve_operator_motion_target(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          atom(),
-          pid(),
-          GenServer.server()
-        ) :: CoreEditing.Motion.position() | nil
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end(gb, cursor)
-  end
-
-  defp resolve_operator_motion_target(gb, cursor, :change_word_end_big, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_big(gb, cursor)
-  end
-
-  defp resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
-    resolve_motion_target(gb, cursor, motion, buf, parser_manager)
-  end
-
-  @spec resolve_operator_motion_step(
-          Buffer.document(),
-          CoreEditing.Motion.position(),
-          atom(),
-          pid(),
-          GenServer.server()
-        ) ::
-          {CoreEditing.Motion.position(),
-           :found | :line_end | :landed | :operator_word | :operator_whitespace}
-          | nil
-  defp resolve_operator_motion_step(gb, cursor, :word_forward, _buf, _parser_manager) do
-    CoreEditing.Motion.word_forward_result(gb, cursor)
-  end
-
-  defp resolve_operator_motion_step(gb, cursor, :word_forward_big, _buf, _parser_manager) do
-    CoreEditing.Motion.word_forward_big_result(gb, cursor)
-  end
-
-  defp resolve_operator_motion_step(gb, cursor, :change_word_end, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_result(gb, cursor)
-  end
-
-  defp resolve_operator_motion_step(gb, cursor, :change_word_end_big, _buf, _parser_manager) do
-    CoreEditing.Motion.operator_word_end_big_result(gb, cursor)
-  end
-
-  defp resolve_operator_motion_step(gb, cursor, motion, buf, parser_manager) do
-    case resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
-      nil -> nil
-      target -> {target, :landed}
-    end
-  end
-
-  @spec counted_operator_target(
-          Buffer.document(),
-          atom(),
-          CoreEditing.Motion.position(),
-          CoreEditing.Motion.position(),
-          :landed | :saturated
-        ) :: CoreEditing.Motion.position()
-
-  defp counted_operator_target(gb, motion, cursor, target, status) do
-    cond do
-      motion in [:word_forward, :word_forward_big] and status == :saturated ->
-        target
-
-      motion in [:word_forward, :word_forward_big] ->
-        previous_position(gb, target)
-
-      motion in [:word_backward, :word_backward_big] and cursor > target and
-          not (elem(cursor, 1) == 0 and elem(target, 1) == 0) ->
-        previous_position(gb, cursor)
-
-      true ->
-        target
-    end
-  end
-
-  @spec previous_position(Buffer.document(), CoreEditing.Motion.position()) ::
-          CoreEditing.Motion.position()
-  defp previous_position(_gb, {0, 0}), do: {0, 0}
-
-  defp previous_position(gb, {line, col}) when col > 0 do
-    text = Document.line_at(gb, line) || ""
-    {line, Unicode.prev_grapheme_byte_offset(text, col)}
-  end
-
-  defp previous_position(gb, {line, 0}) do
-    previous_line = max(line - 1, 0)
-    text = Document.line_at(gb, previous_line) || ""
-    {previous_line, Unicode.last_grapheme_byte_offset(text)}
   end
 
   @spec operator_target(Buffer.document(), atom(), CoreEditing.Motion.position()) ::

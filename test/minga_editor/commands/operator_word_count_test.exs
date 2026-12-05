@@ -146,6 +146,44 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     assert unnamed_register(ctx) == {"one two\n", :linewise}
   end
 
+  test "deleting or changing an empty final line does not overwrite the previous delete" do
+    ctx = start_editor("kept\nx")
+    send_keys_sync(ctx, "Gxd2wc2wZ<Esc>")
+    assert buffer_content(ctx) == "kept\nZ"
+    assert unnamed_register(ctx) == {"x", :charwise}
+  end
+
+  test "a change that cannot move leaves Normal, the register, and the previous dot operation intact" do
+    ctx = start_editor("abc")
+    send_keys_sync(ctx, "xc2b")
+    assert editor_mode(ctx) == :normal
+    assert buffer_content(ctx) == "bc"
+    assert unnamed_register(ctx) == {"a", :charwise}
+    send_keys_sync(ctx, ".")
+    assert buffer_content(ctx) == "c"
+  end
+
+  test "a counted change records one undo and repeats against the next words" do
+    ctx = start_editor("one two three four five")
+    send_keys_sync(ctx, "c2wX<Esc>w.")
+    assert buffer_content(ctx) == "X X five"
+    send_keys_sync(ctx, "u")
+    assert buffer_content(ctx) == "X three four five"
+  end
+
+  test "EOF fallback and long changes from whitespace keep the Neovim range" do
+    for {content, keys, result, register} <- [
+          {"one two", "d2w", "", "one two"},
+          {"one two three four", "c3wX<Esc>", "X four", "one two three"},
+          {" one two three", "c3wX<Esc>", "Xthree", " one two "}
+        ] do
+      ctx = start_editor(content)
+      send_keys_sync(ctx, keys)
+      assert buffer_content(ctx) == result
+      assert unnamed_register(ctx) == {register, :charwise}
+    end
+  end
+
   defp unnamed_register(ctx) do
     ctx
     |> editor_state()

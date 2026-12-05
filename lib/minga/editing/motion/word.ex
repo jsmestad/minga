@@ -383,128 +383,107 @@ defmodule Minga.Editing.Motion.Word do
 
   defp forward_operator_range(buf, origin, action, policy, count) do
     repeated_forward(buf, origin, policy, count)
-    |> maybe_promote_delete_range(buf, action)
+    |> promote_whole_line_delete(buf, action)
   end
 
   defp repeated_forward(buf, origin, policy, count) do
-    {target, status} = repeat_forward(buf, origin, policy, count)
+    case repeat_forward(buf, origin, policy, count) do
+      {{line, 0} = target, :found} when line > elem(origin, 0) ->
+        if blank_prefix?(buf, elem(origin, 0), elem(origin, 1)),
+          do: {:linewise, elem(origin, 0), line - 1},
+          else: charwise_range(origin, previous_position(buf, target))
 
-    endpoint = if status == :found, do: previous_position(buf, target), else: target
-    charwise_range(origin, endpoint)
-  end
+      {^origin, :found} ->
+        charwise_range(origin, origin)
 
-  defp maybe_promote_delete_range(
-         {:charwise, {first_line, first_col}, {last_line, last_col}} = range,
-         buf,
-         action
-       ) do
-    whole_lines? =
-      first_line < last_line and blank_prefix?(buf, first_line, first_col) and
-        blank_suffix?(buf, last_line, last_col)
+      {target, :found} ->
+        charwise_range(origin, previous_position(buf, target))
 
-    empty_line? = first_line == last_line and line_empty?(buf, first_line)
-
-    cond do
-      action == :delete and (whole_lines? or empty_line?) ->
-        {:linewise, first_line, last_line}
-
-      action == :yank and line_empty?(buf, last_line) ->
-        {:linewise, first_line, last_line}
-
-      true ->
-        range
+      {target, :line_end} ->
+        charwise_range(origin, target)
     end
   end
 
-  defp maybe_promote_delete_range(range, _buf, _action), do: range
+  defp promote_whole_line_delete(
+         {:charwise, {first, col}, {last, end_col}} = range,
+         buf,
+         :delete
+       )
+       when first < last do
+    if blank_prefix?(buf, first, col) and blank_suffix?(buf, last, end_col),
+      do: {:linewise, first, last},
+      else: range
+  end
 
-  defp line_empty?(buf, line), do: Readable.line_at(buf, line) == ""
+  defp promote_whole_line_delete({:charwise, {line, 0}, {line, 0}} = range, buf, :delete) do
+    if Readable.line_at(buf, line) == "", do: :no_motion, else: range
+  end
+
+  defp promote_whole_line_delete(range, _buf, _action), do: range
 
   defp blank_prefix?(buf, line, col) do
     text = Readable.line_at(buf, line) || ""
-    prefix = binary_part(text, 0, min(col, byte_size(text)))
-    String.graphemes(prefix) |> Enum.all?(&Helpers.whitespace?/1)
+    blank?(binary_part(text, 0, col))
   end
 
   defp blank_suffix?(buf, line, col) do
     text = Readable.line_at(buf, line) || ""
 
-    suffix =
-      if col < byte_size(text) do
-        {grapheme, rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-        _ = grapheme
-        rest
-      else
-        ""
-      end
+    case binary_part(text, col, byte_size(text) - col) do
+      "" ->
+        true
 
-    String.graphemes(suffix) |> Enum.all?(&Helpers.whitespace?/1)
-  end
-
-  defp repeat_forward(buf, cursor, policy, 1), do: operator_forward_result(buf, cursor, policy)
-
-  defp repeat_forward(buf, cursor, policy, count) do
-    case operator_forward_result(buf, cursor, policy) do
-      {target, :line_end} -> {target, :line_end}
-      {target, :found} -> repeat_forward(buf, target, policy, count - 1)
+      selected_and_rest ->
+        {_, rest} = String.next_grapheme(selected_and_rest)
+        blank?(rest)
     end
   end
 
-  defp operator_forward_result(buf, {line, col} = pos, policy) do
-    case Readable.line_at(buf, line) do
-      nil ->
-        {pos, :line_end}
+  defp blank?(<<c, rest::binary>>) when c in [?\s, ?\t], do: blank?(rest)
+  defp blank?(text), do: text == ""
 
+  defp repeat_forward(buf, {line, col} = pos, policy, count) do
+    case Readable.line_at(buf, line) do
       "" ->
-        {pos, :line_end}
+        cond do
+          line + 1 == Readable.line_count(buf) -> {pos, :found}
+          count == 1 -> {{line + 1, 0}, :found}
+          true -> advance_operator_line(buf, line + 1, pos, policy, count)
+        end
 
       text ->
         target = min(col, byte_size(text) - 1)
 
         case scan_from_cursor(text, 0, target, policy) do
-          {:found, next_col} ->
+          {:found, next_col} when count == 1 ->
             {{line, next_col}, :found}
 
+          {:found, next_col} ->
+            repeat_forward(buf, {line, next_col}, policy, count - 1)
+
+          {:line_end, last_col} when count == 1 ->
+            {{line, last_col}, :line_end}
+
           {:line_end, last_col} ->
-            operator_forward_line_end(buf, line, text, target, last_col, policy)
+            advance_operator_line(buf, line + 1, {line, last_col}, policy, count)
         end
     end
   end
 
-  defp operator_forward_line_end(buf, line, text, target, last_col, policy) do
-    {gs, bos} = line_graphemes(text)
-    g_idx = byte_col_to_gidx(bos, target)
-
-    if nonblank_before?(gs, g_idx) do
-      {{line, last_col}, :line_end}
-    else
-      operator_forward_next_line(buf, line + 1, policy, {line, last_col})
-    end
-  end
-
-  defp operator_forward_next_line(buf, line, policy, fallback) do
+  defp advance_operator_line(buf, line, fallback, policy, count) do
     case Readable.line_at(buf, line) do
       nil ->
         {fallback, :line_end}
 
       "" ->
-        {{line, 0}, :found}
+        repeat_forward(buf, {line, 0}, policy, count - 1)
 
       text ->
         case scan_forward_line(text, 0, 0, policy, :whitespace) do
-          {:found, col} ->
-            {{line, col}, :found}
-
-          {:line_end, _} ->
-            {{line, 0}, :found}
+          {:found, col} -> repeat_forward(buf, {line, col}, policy, count - 1)
+          {:line_end, col} -> advance_operator_line(buf, line + 1, {line, col}, policy, count)
         end
     end
-  end
-
-  defp nonblank_before?(_gs, 0), do: false
-
-  defp nonblank_before?(gs, g_idx) do
-    Enum.any?(0..(g_idx - 1), &(not Helpers.whitespace?(elem(gs, &1))))
   end
 
   defp repeated_ending(_buf, target, _policy, 0), do: {:landed, target}
@@ -524,7 +503,7 @@ defmodule Minga.Editing.Motion.Word do
     {_status, target} = repeated_ending(buf, target, policy, count - 1)
 
     charwise_range(origin, target)
-    |> maybe_promote_delete_range(buf, action)
+    |> promote_whole_line_delete(buf, action)
   end
 
   defp backward_operator_range(buf, origin, policy, count) do
@@ -581,6 +560,9 @@ defmodule Minga.Editing.Motion.Word do
 
   defp whitespace_at?(buf, {line, col}) do
     case Readable.line_at(buf, line) do
+      "" ->
+        true
+
       text when is_binary(text) and col < byte_size(text) ->
         {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
         Helpers.whitespace?(grapheme)
@@ -627,10 +609,14 @@ defmodule Minga.Editing.Motion.Word do
   @spec word_backward(Readable.t(), position()) :: position()
   def word_backward(_buf, {0, 0}), do: {0, 0}
 
-  def word_backward(buf, {line, col} = pos) do
+  def word_backward(buf, pos), do: scan_backward(buf, pos, :word)
+
+  @spec scan_backward(Readable.t(), position(), forward_policy()) :: position()
+  defp scan_backward(buf, {line, col} = pos, policy) do
     case Readable.line_at(buf, line) do
       nil -> pos
-      line_text -> do_word_backward(buf, line, col, line_text)
+      line_text when policy == :word -> do_word_backward(buf, line, col, line_text)
+      line_text -> do_word_backward_big(buf, line, col, line_text)
     end
   end
 
@@ -798,12 +784,7 @@ defmodule Minga.Editing.Motion.Word do
   @spec word_backward_big(Readable.t(), position()) :: position()
   def word_backward_big(_buf, {0, 0}), do: {0, 0}
 
-  def word_backward_big(buf, {line, col} = pos) do
-    case Readable.line_at(buf, line) do
-      nil -> pos
-      line_text -> do_word_backward_big(buf, line, col, line_text)
-    end
-  end
+  def word_backward_big(buf, pos), do: scan_backward(buf, pos, :big_word)
 
   @spec do_word_backward_big(Readable.t(), non_neg_integer(), non_neg_integer(), String.t()) ::
           position()
