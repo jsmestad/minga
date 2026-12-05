@@ -21,11 +21,25 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Mode.State, as: ModeState
   alias Minga.Parser.Manager, as: ParserManager
 
+  require Minga.Editing.Motion.Word, as: Word
+
   @typedoc "Internal editor state."
   @type state :: EditorState.t()
 
   @typedoc "Operator kind for register and range operations."
   @type operator_action :: :change | :delete | :yank
+  @typep prepared_word ::
+           {:word_range, Buffer.document(),
+            {:charwise, Buffer.position(), Buffer.position()}
+            | {:linewise, non_neg_integer(), non_neg_integer()}}
+  @word_actions %{
+    delete_motion: :delete,
+    delete_motion_counted: :delete,
+    change_motion: :change,
+    change_motion_counted: :change,
+    yank_motion: :yank,
+    yank_motion_counted: :yank
+  }
 
   @typedoc "Text object action kind."
   @type text_object_action :: :delete | :yank | :change
@@ -427,8 +441,46 @@ defmodule MingaEditor.Commands.Helpers do
 
   # ── Operator helpers ────────────────────────────────────────────────────────
 
+  @doc "Resolves a word range before recording the command or entering Insert; unrelated commands pass through."
+  @spec prepare_operator_command(pid(), Minga.Mode.command()) :: :no_motion | Minga.Mode.command()
+  def prepare_operator_command(buf, cmd)
+      when is_tuple(cmd) and tuple_size(cmd) in [2, 3] and is_map_key(@word_actions, elem(cmd, 0)) and
+             Word.is_word_motion(elem(cmd, 1)) do
+    action = Map.fetch!(@word_actions, elem(cmd, 0))
+    count = if tuple_size(cmd) == 3, do: elem(cmd, 2), else: 1
+
+    case prepare_word(buf, elem(cmd, 1), count, action) do
+      :no_motion ->
+        :no_motion
+
+      prepared ->
+        # Before/around advice can move the cursor or select a different buffer. In that case resolve at execution.
+        if Minga.Config.Advice.advised?(elem(cmd, 0)), do: cmd, else: put_elem(cmd, 1, prepared)
+    end
+  end
+
+  def prepare_operator_command(_buf, cmd), do: cmd
+
+  @spec prepare_word(pid(), atom(), pos_integer(), operator_action()) ::
+          :no_motion | prepared_word()
+  defp prepare_word(buf, motion, count, action) do
+    doc = Buffer.snapshot(buf)
+
+    case Word.operator_range(doc, Document.cursor(doc), action, motion, count) do
+      :no_motion -> :no_motion
+      range -> {:word_range, doc, range}
+    end
+  end
+
   @doc "Applies a delete, change, or yank operator over a motion range."
-  @spec apply_operator_motion(pid(), state(), atom(), operator_action()) :: state()
+  @spec apply_operator_motion(pid(), state(), atom() | prepared_word(), operator_action()) ::
+          state()
+  def apply_operator_motion(buf, state, motion, action) when Word.is_word_motion(motion),
+    do: apply_word(buf, state, prepare_word(buf, motion, 1, action), action)
+
+  def apply_operator_motion(buf, state, {:word_range, _, _} = prepared, action),
+    do: apply_word(buf, state, prepared, action)
+
   def apply_operator_motion(buf, state, :line_end, action) do
     gb = Buffer.snapshot(buf)
     {line, _col} = cursor = Document.cursor(gb)
@@ -451,17 +503,25 @@ defmodule MingaEditor.Commands.Helpers do
         state
 
       target ->
-        {start_pos, end_pos} = sort_positions(cursor, target)
-        end_pos = operator_target(gb, motion, end_pos)
-        apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
+        {first, last} = sort_positions(cursor, target)
+
+        apply_operator_range(
+          buf,
+          gb,
+          state,
+          first,
+          operator_target(gb, motion, last),
+          action,
+          false
+        )
     end
   end
 
-  @doc "Applies a counted line-end operator over one range."
+  @doc "Applies a counted operator over one range."
   @spec apply_operator_motion_counted(
           pid(),
           state(),
-          :line_end,
+          atom() | prepared_word(),
           pos_integer(),
           operator_action()
         ) :: state()
@@ -486,6 +546,34 @@ defmodule MingaEditor.Commands.Helpers do
     end
   end
 
+  def apply_operator_motion_counted(buf, state, motion, count, action)
+      when Word.is_word_motion(motion) and count > 1,
+      do: apply_word(buf, state, prepare_word(buf, motion, count, action), action)
+
+  def apply_operator_motion_counted(buf, state, {:word_range, _, _} = prepared, count, action)
+      when count > 1,
+      do: apply_word(buf, state, prepared, action)
+
+  @spec apply_word(pid(), state(), :no_motion | prepared_word(), operator_action()) :: state()
+  defp apply_word(_buf, state, :no_motion, _action), do: state
+
+  defp apply_word(
+         buf,
+         state,
+         {:word_range, doc, {:charwise, {line, 0} = pos, {line, 0}}},
+         :change
+       ) do
+    if Document.line_at(doc, line) == "",
+      do: reset_active_register(state),
+      else: apply_operator_range(buf, doc, state, pos, pos, :change, false)
+  end
+
+  defp apply_word(buf, state, {:word_range, doc, {:charwise, first, last}}, action),
+    do: apply_operator_range(buf, doc, state, first, last, action, action == :delete)
+
+  defp apply_word(buf, state, {:word_range, _doc, {:linewise, first, last}}, action),
+    do: apply_counted_linewise(buf, state, first, 0, last, action)
+
   @spec counted_line_end_target(Buffer.document(), pos_integer()) ::
           CoreEditing.Motion.position()
   defp counted_line_end_target(gb, end_line) do
@@ -508,6 +596,11 @@ defmodule MingaEditor.Commands.Helpers do
       :delete ->
         Buffer.delete_lines(buf, start_line, end_line)
         normalize_counted_delete_cursor(buf, {start_line, start_col})
+        put_register(state, text, :delete, :linewise)
+
+      :change ->
+        if end_line > start_line, do: Buffer.delete_lines(buf, start_line + 1, end_line)
+        {:ok, _} = Buffer.clear_line(buf, start_line)
         put_register(state, text, :delete, :linewise)
 
       :yank ->

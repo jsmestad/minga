@@ -11,13 +11,7 @@ Each scenario is plain Elixir data in `*_test.exs`:
   content: "one two",
   cursor: %{line: 0, col: 0},
   keys: "dw",
-  compare: [:content, :cursor, :mode, :register, :register_type],
-  tags: [:known_divergence],
-  known_divergence: %{
-    reason: "Minga still deletes the wrong span and yanks the wrong unnamed register for word-delete motions.",
-    failures: [:content, :register],
-    actual: %{content: "wo", register: "one t"}
-  }
+  compare: [:content, :cursor, :mode, :register, :register_type]
 }
 ```
 

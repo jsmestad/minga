@@ -97,7 +97,7 @@ defmodule MingaEditor.KeyDispatch do
     {_, new_mode_state} = VimModel.to_editor(new_vim_state)
 
     {new_mode, commands, new_mode_state, state} =
-      cancel_invalid_counted_line_end(new_mode, commands, new_mode_state, state)
+      admit_operator(new_mode, commands, new_mode_state, state)
 
     # Record keys for dot repeat, unless we're currently replaying.
     state = ChangeTracking.maybe_record_change(state, old_mode, new_mode, commands, key)
@@ -239,13 +239,29 @@ defmodule MingaEditor.KeyDispatch do
 
   defp abort_stationary_motion(state, nil), do: state
 
-  @spec cancel_invalid_counted_line_end(
+  @spec admit_operator(
           Mode.mode(),
           [Mode.command()],
           Mode.state(),
           EditorState.t()
         ) :: {Mode.mode(), [Mode.command()], Mode.state(), EditorState.t()}
-  defp cancel_invalid_counted_line_end(new_mode, commands, mode_state, state) do
+  defp admit_operator(
+         new_mode,
+         [command],
+         mode_state,
+         %{workspace: %{editing: %{mode: :operator_pending}, buffers: %{active: buf}}} = state
+       )
+       when is_pid(buf) do
+    case Commands.Helpers.prepare_operator_command(buf, command) do
+      :no_motion -> {:normal, [], Mode.initial_state(), Editing.reset_active_register(state)}
+      prepared -> admit_counted_line_end(new_mode, [prepared], mode_state, state)
+    end
+  end
+
+  defp admit_operator(new_mode, commands, mode_state, state),
+    do: admit_counted_line_end(new_mode, commands, mode_state, state)
+
+  defp admit_counted_line_end(new_mode, commands, mode_state, state) do
     if counted_line_end_command?(commands) and counted_line_end_on_last_line?(state) do
       {:normal, [], Mode.initial_state(), Editing.reset_active_register(state)}
     else

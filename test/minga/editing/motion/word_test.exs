@@ -3,6 +3,7 @@ defmodule Minga.Editing.Motion.WordTest do
 
   alias Minga.Buffer.Document
   alias Minga.Editing.Motion
+  alias Minga.Editing.Motion.Word
 
   defp buf(text), do: Document.new(text)
 
@@ -305,6 +306,88 @@ defmodule Minga.Editing.Motion.WordTest do
     test "single character" do
       b = buf("x")
       assert Motion.word_end_big(b, {0, 0}) == {0, 0}
+    end
+  end
+
+  describe "operator_range/5" do
+    test "distinguishes EOF exhaustion from a forward landing" do
+      assert Word.operator_range(buf("one two"), {0, 0}, :delete, :word_forward, 2) ==
+               {:charwise, {0, 0}, {0, 6}}
+
+      assert Word.operator_range(buf("a b c"), {0, 0}, :delete, :word_forward, 2) ==
+               {:charwise, {0, 0}, {0, 3}}
+    end
+
+    test "uses current end then e for nonblank change-word counts" do
+      assert Word.operator_range(buf("one two three four"), {0, 0}, :change, :word_forward, 3) ==
+               {:charwise, {0, 0}, {0, 12}}
+    end
+
+    test "uses exclusive w transitions from whitespace for changes" do
+      assert Word.operator_range(buf(" one two three"), {0, 0}, :change, :word_forward, 3) ==
+               {:charwise, {0, 0}, {0, 8}}
+    end
+
+    test "rejects backward motion at BOF and promotes full lines at BOL" do
+      assert Word.operator_range(buf("one two"), {0, 0}, :change, :word_backward, 2) == :no_motion
+
+      assert Word.operator_range(buf("one two\nthree"), {1, 0}, :delete, :word_backward, 2) ==
+               {:linewise, 0, 0}
+    end
+
+    test "keeps partial previous-line backward ranges characterwise" do
+      assert Word.operator_range(
+               buf("save one two three\nnext"),
+               {1, 0},
+               :delete,
+               :word_backward,
+               2
+             ) ==
+               {:charwise, {0, 9}, {0, 17}}
+    end
+
+    test "promotes deleted whole multiline ranges but not yanks" do
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :delete, :word_end, 2) ==
+               {:linewise, 0, 1}
+
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :delete, :word_forward, 2) ==
+               {:linewise, 0, 1}
+
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :yank, :word_end, 2) ==
+               {:charwise, {0, 0}, {1, 2}}
+    end
+
+    test "does not promote a backward range from a nonzero origin column" do
+      assert Word.operator_range(buf("one two\nthree"), {1, 1}, :delete, :word_backward, 2) ==
+               {:charwise, {0, 4}, {1, 0}}
+    end
+
+    test "handles empty buffers and trailing empty lines without crashing" do
+      assert Word.operator_range(buf(""), {0, 0}, :change, :word_forward, 1) ==
+               {:charwise, {0, 0}, {0, 0}}
+
+      assert Word.operator_range(buf("one\n"), {1, 0}, :delete, :word_forward, 1) ==
+               :no_motion
+    end
+
+    test "stops a final forward word step at EOL before an indented next line" do
+      assert Word.operator_range(buf("one two\n  three"), {0, 0}, :delete, :word_forward, 2) ==
+               {:charwise, {0, 0}, {0, 6}}
+    end
+
+    test "promotes empty intermediate lines for delete and yank" do
+      expected = {:linewise, 0, 1}
+
+      assert Word.operator_range(buf("foo\n\ntwo"), {0, 0}, :delete, :word_forward, 2) == expected
+      assert Word.operator_range(buf("foo\n\ntwo"), {0, 0}, :yank, :word_forward, 2) == expected
+    end
+
+    test "both yank and change of an empty first line select its newline" do
+      assert Word.operator_range(buf("\n   two"), {0, 0}, :yank, :word_forward, 1) ==
+               {:linewise, 0, 0}
+
+      assert Word.operator_range(buf("\n   two"), {0, 0}, :change, :word_forward, 1) ==
+               {:linewise, 0, 0}
     end
   end
 end

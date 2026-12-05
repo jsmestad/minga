@@ -38,9 +38,7 @@ defmodule Minga.Mode.OperatorPending do
 
   ## Count semantics
 
-  `3dw` — the count `3` is saved as `:op_count` when Normal mode transitions
-  here; after the motion `w` is pressed, the total repeat count is
-  `op_count × (motion count || 1)`, and that many command copies are emitted.
+  `3dw` saves `3` as `:op_count`. Pressing `w` emits one delete command with the multiplied count, so the motion selects one range before the document changes.
 
   `d3w` — the `3` is accumulated as the ordinary `:count` in this mode;
   the same multiplication applies.
@@ -77,6 +75,8 @@ defmodule Minga.Mode.OperatorPending do
   alias Minga.Mode
   alias Minga.Mode.OperatorPendingState, as: OPState
   alias Minga.Mode.TextObjectKeys
+
+  require Minga.Editing.Motion.Word, as: Word
 
   require TextObjectKeys
 
@@ -295,7 +295,9 @@ defmodule Minga.Mode.OperatorPending do
     count = OPState.total_count(state)
 
     cmds =
-      if motion == :line_end and count > 1 and operator in [:delete, :change, :yank] do
+      if count > 1 and
+           operator in [:delete, :change, :yank] and
+           (motion == :line_end or Word.is_word_motion(motion)) do
         [counted_motion_command(operator, motion, count)]
       else
         List.duplicate(motion_command(operator, motion), count)

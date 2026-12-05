@@ -42,7 +42,7 @@ defmodule MingaEditor.Commands.Operators do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:change_motion, motion}) do
     if read_only?(buf),
       do: read_only_msg(state),
-      else: Helpers.apply_operator_motion(buf, state, motion, :delete)
+      else: Helpers.apply_operator_motion(buf, state, motion, :change)
   end
 
   def execute(
