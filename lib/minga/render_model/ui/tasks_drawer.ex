@@ -33,9 +33,11 @@ defmodule Minga.RenderModel.UI.TasksDrawer do
           empty: Minga.RenderModel.UI.EmptyList.t() | nil
         }
 
+  @buffer_name "*minga-tasks*"
+
   defstruct visible?: false,
             focused?: false,
-            name: "*minga-tasks*",
+            name: @buffer_name,
             title: "Minga Tasks",
             note: "",
             counts: [],
@@ -48,6 +50,10 @@ defmodule Minga.RenderModel.UI.TasksDrawer do
             key_offer: 0,
             prompt: "",
             empty: nil
+
+  @doc "The fixed name of the semantic Tasks surface."
+  @spec buffer_name() :: String.t()
+  def buffer_name, do: @buffer_name
 
   @doc "The drawer when it is not on screen."
   @spec hidden() :: t()

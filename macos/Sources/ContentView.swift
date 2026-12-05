@@ -802,7 +802,8 @@ public struct ContentView<EditorSurface: View>: View {
                     editorSurface(
                         focusedInput,
                         overlayInput: editorOverlayInput,
-                        metrics: metrics
+                        metrics: metrics,
+                        tasksFocused: input.tasksDrawerState.visible && input.tasksDrawerState.drawer.focused
                     )
                 }
 
@@ -885,7 +886,8 @@ public struct ContentView<EditorSurface: View>: View {
     private func editorSurface(
         _ input: EditorHostInput,
         overlayInput: EditorOverlayHostInput,
-        metrics: GUIFramePresentationMetrics
+        metrics: GUIFramePresentationMetrics,
+        tasksFocused: Bool
     ) -> some View {
         let geo = editorGeometry()
         return ZStack(alignment: .topLeading) {
@@ -893,6 +895,15 @@ public struct ContentView<EditorSurface: View>: View {
                 // The Metal surface is unconditional so its AppKit and resident identity survives.
                 makeEditorSurface()
                     .anchorPreference(key: ActMenuEditorBoundsKey.self, value: .bounds) { $0 }
+                    // A presentation tint only: the resident Metal view, cursor and mouse mapping stay intact.
+                    .overlay {
+                        if tasksFocused {
+                            input.currentTheme.editorBg.opacity(0.3)
+                                .anatomyPart("editor.tasksDimming")
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
 
                 if input.agentChatState.visible, let rect = input.agentChatState.conversationRect {
                     agentConversationSurface(input, rect: rect, geometry: geo)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
@@ -365,7 +366,7 @@ func TestTasksDrawerLongWordsNeverRunIntoTheActions(t *testing.T) {
 		Words:   "Failed · did not start: no model is set up (SPC a S m picks one) and more words here",
 		Actions: []generated.TasksDrawerHint{{Key: "o", Label: "Output"}},
 	}
-	line := ansi.Strip(model.tasksDrawerRowLines(row, 100, true)[0])
+	line := ansi.Strip(model.tasksDrawerRowLines(row, 100, true, tasksDrawerColumnsForRows([]generated.TasksDrawerRow{row}, 100))[0])
 	if ansi.StringWidth(line) != 100 || !strings.Contains(line, " o Output") {
 		t.Fatalf("the action keeps its gap and the row its width: %q", line)
 	}
@@ -415,7 +416,7 @@ func TestNarrowTasksDrawerRowsCutWithEllipsisAndKeepTheirGaps(t *testing.T) {
 		Words: "Waiting · rate limited, retry in 40 s", Age: "now",
 		Actions: []generated.TasksDrawerHint{{Key: "r", Label: "Retry now"}},
 	}
-	line := ansi.Strip(model.tasksDrawerRowLines(row, 60, true)[0])
+	line := ansi.Strip(model.tasksDrawerRowLines(row, 60, true, tasksDrawerColumnsForRows([]generated.TasksDrawerRow{row}, 60))[0])
 	if !strings.Contains(line, "…") {
 		t.Fatalf("a cut title or state reason ends in an ellipsis: %q", line)
 	}
@@ -435,7 +436,7 @@ func TestNarrowTasksDrawerRowsCutWithEllipsisAndKeepTheirGaps(t *testing.T) {
 			{Key: "t", Label: "This turn"}, {Key: "n", Label: "Deny"}, {Key: "=", Label: "Show diff"},
 		},
 	}
-	lines := model.tasksDrawerRowLines(asking, 50, true)
+	lines := model.tasksDrawerRowLines(asking, 50, true, tasksDrawerColumnsForRows([]generated.TasksDrawerRow{asking}, 50))
 	answers := make([]string, 0, len(lines))
 	for _, line := range lines[2:] {
 		answers = append(answers, ansi.Strip(line))
@@ -468,5 +469,102 @@ func TestNarrowTasksDrawerViewHeadingKeepsItsTrailingInset(t *testing.T) {
 	if ansi.StringWidth(heading) != 60 || !strings.HasSuffix(heading, " ") ||
 		!strings.Contains(continuation, "usage_limit_test.exs +86") {
 		t.Fatalf("wrapped target lost its trailing inset or filename: %q / %q", heading, continuation)
+	}
+}
+
+func TestTasksDrawerColumnsAndPresentedActionsAtWideAndCompactWidths(t *testing.T) {
+	for _, width := range []int{120, 80} {
+		model := tasksDrawerModel(t, 1)
+		model.width, model.layout.drawer.Width = width, width
+		drawer := model.chrome[generated.OPGuiTasksDrawer]
+		rows := drawer.TasksDrawer.Rows
+		rows[0].Title = strings.Repeat("Long goal ", 12)
+		rows[0].Actions = []generated.TasksDrawerHint{
+			{Key: "y", Label: "Approve once"},
+			{Key: "a", Label: "Always for this session"},
+			{Key: "t", Label: "This turn"},
+			{Key: "n", Label: "Deny"},
+			{Key: "=", Label: "Show diff"},
+			{Key: "↩", Label: "Open conversation"},
+		}
+		rows[1].Actions = []generated.TasksDrawerHint{{Key: "i", Label: "Inspect"}}
+		rows[2].Actions = []generated.TasksDrawerHint{{Key: "r", Label: "Retry now"}}
+		model.chrome[generated.OPGuiTasksDrawer] = drawer
+		view := model.View()
+		text := ansi.Strip(view.Content)
+		stateColumn := -1
+		actionColumn := -1
+		for _, line := range strings.Split(text, "\n") {
+			for _, label := range []string{"Needs you · wants to change a file", "Running edit_file", "Working"} {
+				if i := strings.Index(line, label); i >= 0 {
+					col := ansi.StringWidth(line[:i])
+					if stateColumn != -1 && stateColumn != col {
+						t.Fatalf("%d columns: %q at %d, wanted %d", width, label, col, stateColumn)
+					}
+					stateColumn = col
+				}
+			}
+			for _, label := range []string{"i Inspect", "r Retry now"} {
+				if i := strings.Index(line, label); i >= 0 {
+					col := ansi.StringWidth(line[:i])
+					if actionColumn != -1 && actionColumn != col {
+						t.Fatalf("%d columns: %q at %d, wanted %d", width, label, col, actionColumn)
+					}
+					actionColumn = col
+				}
+			}
+		}
+		for _, label := range []string{"…", "Needs you · wants to change a file", "Running edit_file", "Working", "i Inspect", "r Retry now"} {
+			if !strings.Contains(text, label) {
+				t.Fatalf("%d columns: %q missing:\n%s", width, label, text)
+			}
+		}
+		for _, action := range rows[0].Actions {
+			if !strings.Contains(text, action.Key+" "+action.Label) {
+				t.Fatalf("%d columns: action %q missing:\n%s", width, action.Label, text)
+			}
+			view.OnMouse(clickAt(waitForZone(t, model, zoneIDTasksDrawerAction(rows[0].ID, action.Key))))
+			if got := model.presentedClick.take(); !bytes.Equal(got.packet, protocol.EncodeGUITasksDrawerAction(rows[0].ID, action.Key, 51, true)) {
+				t.Fatalf("%d columns: action %q sent %x", width, action.Label, got.packet)
+			}
+		}
+	}
+}
+
+func TestFocusedTasksDrawerDimsSourceButKeepsCursorAndSelectedInk(t *testing.T) {
+	model := tasksDrawerModel(t, 0)
+	model.putWindow(protocol.WindowContent{
+		ID: 7, Rows: []protocol.WindowRow{{Text: "editor stays visible"}}, CursorVisible: true, CursorCol: 4,
+		GeometrySet: true, Geometry: protocol.PaneGeometry{
+			ContentRect: protocol.Rect{Width: 100, Height: 1}, TextRect: protocol.Rect{Width: 100, Height: 1},
+		},
+	})
+	model.viewport.SetContent(model.content())
+	source := model.View()
+	drawer := model.chrome[generated.OPGuiTasksDrawer]
+	drawer.TasksDrawer.Focused = 1
+	model.chrome[generated.OPGuiTasksDrawer] = drawer
+	focused := model.View()
+	drawer.TasksDrawer.Focused = 0
+	model.chrome[generated.OPGuiTasksDrawer] = drawer
+	restored := model.View()
+	before := lipgloss.NewCanvas(100, 24).Compose(lipgloss.NewLayer(source.Content))
+	after := lipgloss.NewCanvas(100, 24).Compose(lipgloss.NewLayer(focused.Content))
+	back := lipgloss.NewCanvas(100, 24).Compose(lipgloss.NewLayer(restored.Content))
+	a, b, c := before.CellAt(0, 0), after.CellAt(0, 0), back.CellAt(0, 0)
+	if a.Content != "e" || b.Content != a.Content || c.Content != a.Content || b.Style.Equal(&a.Style) || !c.Style.Equal(&a.Style) {
+		t.Fatalf("source cells did not dim and restore: %+v / %+v / %+v", a, b, c)
+	}
+	if source.Cursor == nil || focused.Cursor == nil || *source.Cursor != *focused.Cursor {
+		t.Fatalf("focused Tasks changed the source cursor: %+v / %+v", source.Cursor, focused.Cursor)
+	}
+	x, y := actMenuCell(t, focused, "Needs you · wants to change a file")
+	titleX, _ := actMenuCell(t, focused, "Add tests for the classifier")
+	if after.CellAt(x, y).Style.Fg != after.CellAt(titleX, y).Style.Fg ||
+		before.CellAt(x, y).Style.Fg != before.CellAt(titleX, y).Style.Fg {
+		t.Fatal("selected state words must have the same readable ink as the goal, even when unfocused")
+	}
+	if after.CellAt(x, y).Style.Bg == before.CellAt(x, y).Style.Bg {
+		t.Fatal("the selected fill must distinguish focused and unfocused Tasks")
 	}
 }

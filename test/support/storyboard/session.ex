@@ -26,6 +26,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaAgent.ToolApproval.{Public, Target}
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Effects.ActMenuReviewDiff
+  alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.MinibufferData
   alias MingaEditor.State.{Conversation, Conversations}
@@ -1432,11 +1433,15 @@ defmodule Minga.Test.Storyboard.Session do
   @spec presented(t()) :: presented()
   def presented(%__MODULE__{ctx: ctx} = session) do
     await_rendered!(ctx)
-    present(Minga.Test.HeadlessPort.window(ctx.port, window_id(session)))
+
+    present(
+      Minga.Test.HeadlessPort.window(ctx.port, window_id(session)),
+      Minga.Test.HeadlessPort.capabilities(ctx.port)
+    )
   end
 
-  @spec present(map()) :: presented()
-  defp present(%{rows: rows, geometry: %{viewport: viewport}} = window) do
+  @spec present(map(), Capabilities.t()) :: presented()
+  defp present(%{rows: rows, geometry: %{viewport: viewport}} = window, capabilities) do
     shown = shown_rows(rows, Map.get(window, :hidden_ranges, []))
     start = Enum.find_index(shown, &group_start?(&1, viewport.top)) || 0
     visible = Enum.slice(shown, start + viewport.visual_row_offset, viewport.rows)
@@ -1446,13 +1451,42 @@ defmodule Minga.Test.Storyboard.Session do
       row_offset: viewport.visual_row_offset,
       left: viewport.left,
       rows: viewport.rows,
-      text_cols: viewport.cols,
+      text_cols: text_columns(window, shown, capabilities),
       total_lines: viewport.total_lines,
       total_visual_rows: viewport.total_visual_rows,
       visible: Enum.map(visible, &presented_row/1),
       last_row_visible?: shown != [] and List.last(shown) in visible
     }
   end
+
+  # The wire text rectangle includes room for Go's one-cell vertical scrollbar unless a trailing margin was already
+  # authored. Like windowRowComposition/computeScrollbar in the Go frontend, count visible resident rows, not source
+  # lines, and leave the native GUI's text rectangle unchanged.
+  @spec text_columns(map(), [map()], Capabilities.t()) :: pos_integer()
+  defp text_columns(%{geometry: geometry} = window, shown, %{frontend_type: :tui}) do
+    %{
+      viewport: viewport,
+      content_rect: {_, content_col, content_width, _},
+      text_rect: {_, text_col, text_width, _}
+    } = geometry
+
+    total_rows =
+      case window do
+        %{wrapped_rows: true} -> viewport.total_visual_rows
+        %{scroll_presentation: %{wrapped: true}} -> 0
+        %{sequential_rows: true} -> length(shown)
+        _windowed -> viewport.total_lines
+      end
+
+    if total_rows > viewport.rows and content_col + content_width == text_col + text_width do
+      max(viewport.cols - 1, 1)
+    else
+      viewport.cols
+    end
+  end
+
+  defp text_columns(%{geometry: %{viewport: viewport}}, _shown, _capabilities),
+    do: viewport.cols
 
   @spec shown_rows([map()], [{non_neg_integer(), non_neg_integer()}]) :: [map()]
   defp shown_rows(rows, []), do: rows
@@ -1640,7 +1674,7 @@ defmodule Minga.Test.Storyboard.Session do
            MingaEditor.Session.State.active_window_struct(state.workspace),
          %{geometry: %{viewport: _viewport}} = window <-
            Minga.Test.HeadlessPort.window(ctx.port, id) do
-      presented = present(window)
+      presented = present(window, Minga.Test.HeadlessPort.capabilities(ctx.port))
 
       %{
         cursor: Buffer.cursor(buffer),
