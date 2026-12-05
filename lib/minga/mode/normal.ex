@@ -348,7 +348,7 @@ defmodule Minga.Mode.Normal do
       when dir in [:f, :F, :t, :T] and codepoint >= 32 and codepoint != 127 and
              codepoint not in 57_344..57_454 and codepoint not in 0xF700..0xF747 do
     char = <<codepoint::utf8>>
-    {:execute, {:find_char, dir, char}, %{state | pending: nil}}
+    {:execute, {:find_char, dir, char, state.count || 1}, %{state | pending: nil, count: nil}}
   end
 
   # Escape cancels the whole pending command: the find, its count, and a chosen register, as in Vim.
@@ -561,11 +561,11 @@ defmodule Minga.Mode.Normal do
   # ── Repeat find-char (;  ,) ─────────────────────────────────────────────
 
   def handle_key({?;, 0}, state) do
-    {:execute, :repeat_find_char, state}
+    {:execute, {:repeat_find_char, state.count || 1}, %{state | count: nil}}
   end
 
   def handle_key({?,, 0}, state) do
-    {:execute, :repeat_find_char_reverse, state}
+    {:execute, {:repeat_find_char_reverse, state.count || 1}, %{state | count: nil}}
   end
 
   # ── Bracket matching (%) ─────────────────────────────────────────────────

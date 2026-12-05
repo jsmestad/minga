@@ -402,18 +402,19 @@ defmodule MingaEditor.Commands.Helpers do
   def resolve_motion_target(buf, cursor, motion, buffer_pid, _parser_manager),
     do: resolve_motion(buf, cursor, motion, buffer_pid)
 
-  @doc "Applies a find-char motion in the given direction."
-  @spec apply_find_char(pid(), ModeState.find_direction(), String.t()) :: :ok
-  def apply_find_char(buf, dir, char) do
-    motion_fn =
-      case dir do
-        :f -> &CoreEditing.find_char_forward/3
-        :F -> &CoreEditing.find_char_backward/3
-        :t -> &CoreEditing.till_char_forward/3
-        :T -> &CoreEditing.till_char_backward/3
-      end
-
-    Buffer.apply_motion(buf, fn doc, cursor -> motion_fn.(doc, cursor, char) end)
+  @doc "Applies a counted find-char or repeat motion in the given direction."
+  @spec apply_find_char(
+          pid(),
+          ModeState.find_direction(),
+          String.t(),
+          pos_integer(),
+          :initial | :repeat
+        ) ::
+          :ok
+  def apply_find_char(buf, dir, char, count, kind) do
+    Buffer.apply_motion(buf, fn doc, cursor ->
+      CoreEditing.find_char(doc, cursor, dir, char, count, kind)
+    end)
   end
 
   @doc "Reverses a find-char direction (`f`↔`F`, `t`↔`T`)."
