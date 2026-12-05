@@ -118,17 +118,12 @@ defmodule MingaEditor.Commands.Helpers do
         |> reset_active_register()
 
       name when name >= "A" and name <= "Z" ->
-        lower = String.downcase(name)
-        reg = Editing.registers(state)
-
-        {appended, appended_type} =
-          Registers.append_entry(Registers.get(reg, lower), {text, reg_type})
+        {state, {appended, _appended_type}} =
+          Editing.append_named_register(state, String.downcase(name), {text, reg_type})
 
         state
-        |> put_in_register(lower, appended, appended_type)
-        |> write_unnamed(text, reg_type)
         |> maybe_write_yank(text, kind, reg_type)
-        |> maybe_sync_clipboard(text, clipboard)
+        |> maybe_sync_clipboard(appended, clipboard)
         |> reset_active_register()
 
       name when name >= "a" and name <= "z" ->

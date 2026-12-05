@@ -21,6 +21,34 @@ defmodule MingaEditor.Commands.PasteRegisterTest do
     assert buffer_content(ctx) == "A\nB\nTARGET\nA\nB\nA\nB\n"
   end
 
+  for {prefix, put, expected} <- [
+        {~S["ayyj"Ayts], "p", "界first\nβsecond\n界first\nβ\nthird"},
+        {~S["aytfj"Add], "p", "界first\nthird\n界\nβsecond"},
+        {~S["ayyj"AxG0], "p", "界first\nsecond\nthird\n界first\nβ"},
+        {~S["aytfj"Ayts], "p", "界first\nβ界βsecond\nthird"},
+        {~S["ayyj"Ayy], "p", "界first\nβsecond\n界first\nβsecond\nthird"},
+        {~S["ayyj"Ayy"_dd], "p", "界first\nthird\n界first\nβsecond"},
+        {~S["aytfj"Ayy], "P", "界first\n界\nβsecond\nβsecond\nthird"}
+      ] do
+    test "named and unnamed puts after #{inspect(prefix)} insert the same accumulated text" do
+      for separator <- ["\n", "\r\n"], reg <- ["", ~S["a]] do
+        ctx = start_editor(String.replace("界first\nβsecond\nthird", "\n", separator))
+
+        send_keys_sync(ctx, unquote(prefix) <> reg <> unquote(put))
+
+        assert buffer_content(ctx) == String.replace(unquote(expected), "\n", separator)
+      end
+    end
+  end
+
+  test "append deletes and black-hole yanks still leave register zero as the last yank" do
+    ctx = start_editor("界first\nβsecond\nthird")
+
+    send_keys_sync(ctx, ~S["ayyj"Ayts"AxG0"_yy"0p])
+
+    assert buffer_content(ctx) == "界first\nsecond\ntβhird"
+  end
+
   test "counted charwise p and P keep adjacent text together" do
     p_ctx = start_editor("X\nabc\n")
     send_keys_sync(p_ctx, ~S[gg0"ay$j0"a2p])

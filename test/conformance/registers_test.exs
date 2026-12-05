@@ -187,12 +187,12 @@ defmodule Minga.Conformance.RegistersTest do
       compare: @compare
     },
     %{
-      name: "uppercase register appends to named register",
+      name: "uppercase register append is also available through the unnamed put",
       type: :register,
       content: "first\nsecond\nthird",
       cursor: %{line: 0, col: 0},
-      keys: "\"ayyj\"Ayy",
-      capture_registers: ["a"],
+      keys: "\"ayyj\"Ayyp",
+      capture_registers: ["a", ""],
       compare: [:content, :cursor, :mode, :registers]
     },
     %{

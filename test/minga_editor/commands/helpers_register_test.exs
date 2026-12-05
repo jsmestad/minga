@@ -141,6 +141,8 @@ defmodule MingaEditor.Commands.HelpersRegisterTest do
       state = put_reg(state, "world\n", :yank, :linewise)
 
       assert get_reg(state, "a") == {"hello\nworld\n", :linewise}
+      assert get_reg(state, "") == {"hello\nworld\n", :linewise}
+      assert get_reg(state, "0") == {"world\n", :linewise}
     end
 
     test "appending to an empty register is the same as writing" do

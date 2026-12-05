@@ -196,6 +196,18 @@ defmodule MingaEditor.Commands.ClipboardSyncTest do
       assert clipboard_contents(agent) == sentinel
     end
 
+    test "named append synchronizes the accumulated unnamed register", %{clipboard: agent} do
+      state =
+        make_state()
+        |> Helpers.put_in_register("a", "界first\n", :linewise)
+        |> MingaEditor.Editing.set_active_register("A")
+        |> Helpers.put_register_with_clipboard_override("β", :yank, :charwise, :unnamedplus)
+
+      assert_receive {:clipboard_written, "界first\nβ\n"}, 200
+      assert clipboard_contents(agent) == "界first\nβ\n"
+      assert {"界first\nβ\n", :linewise, _} = Helpers.get_register(state, :unnamedplus)
+    end
+
     test "black hole register does not sync to clipboard", %{clipboard: agent} do
       sentinel = "blackhole-guard-#{System.unique_integer([:positive])}"
       Agent.update(agent, fn _ -> sentinel end)
