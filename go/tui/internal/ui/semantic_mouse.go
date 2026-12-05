@@ -572,7 +572,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			agent = m.presentedComposerHandler()
 		}
 	}
-	recovery, recoveryStamp := m.presentedAgentFolderRecoveryHandler(layers)
+	toolOffer, toolOfferStamp := m.presentedAgentToolOfferHandler(layers)
 	promptReview, promptReviewStamp := m.presentedPromptReviewHandler()
 	queue := m.presentedAgentQueueHandler(layers)
 	peek := m.presentedSubagentPeekHandler(layers)
@@ -590,7 +590,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	popupWheel, wheelSurface := m.presentedPopupWheel(layers)
 	taskReview, taskReviewStamp := m.presentedTaskReviewHandler(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && popupWheel == nil && windowLabel == nil && taskReview == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && toolOffer == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && popupWheel == nil && windowLabel == nil && taskReview == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -671,8 +671,8 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && peek != nil {
 				peek(click)
 			}
-			if !claim.claimed && recovery != nil {
-				recovery(click)
+			if !claim.claimed && toolOffer != nil {
+				toolOffer(click)
 			}
 			if !claim.claimed && agent != nil {
 				agent(click)
@@ -682,7 +682,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ taskReviewStamp ^ output.stamp()
+	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ toolOfferStamp ^ promptReviewStamp ^ taskReviewStamp ^ output.stamp()
 }
 
 func (m Model) presentedPopupWheel(layers []*lipgloss.Layer) (func(tea.MouseMsg) []byte, uint16) {

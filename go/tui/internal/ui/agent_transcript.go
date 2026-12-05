@@ -96,9 +96,12 @@ func (t *residentTranscript) apply(frame protocol.AgentTranscript) transcriptDro
 // linear in the number and encoded size of messages, including ID-zero input.
 func transcriptMessageKey(message protocol.AgentChatMessage) string {
 	size := len(message.Text) + len(message.Result) + len(message.Summary) +
-		len(message.ApprovalTarget.SessionID) + len(message.ApprovalTarget.RequestID) + len(message.ApprovalTarget.ToolCallID) + 64
+		len(message.ApprovalTarget.SessionID) + len(message.ApprovalTarget.RequestID) + len(message.ApprovalTarget.ToolCallID) + len(message.Step) + 85
 	if recovery := message.FolderRecovery; recovery != nil {
-		size += len(recovery.Offer) + len(recovery.Label) + len(recovery.KeyHint) + len(message.Step) + 25
+		size += len(recovery.Offer) + len(recovery.Label) + len(recovery.KeyHint) + 9
+	}
+	if source := message.SourceLink; source != nil {
+		size += len(source.Offer) + len(source.Label) + 5
 	}
 	key := make([]byte, 0, size)
 	key = binary.LittleEndian.AppendUint32(key, message.ID)
@@ -127,8 +130,14 @@ func transcriptMessageKey(message protocol.AgentChatMessage) string {
 		key = append(key, recovery.Offer[:]...)
 		key = appendTranscriptString(key, recovery.Label)
 		key = appendTranscriptString(key, recovery.KeyHint)
-		key = appendTranscriptString(key, message.Step)
-		key = append(key, message.State)
+	}
+	key = appendTranscriptString(key, message.Step)
+	key = append(key, message.State)
+	key = append(key, message.RetainedOutputOffer[:]...)
+	key = append(key, boolByte(message.SourceLink != nil))
+	if source := message.SourceLink; source != nil {
+		key = append(key, source.Offer[:]...)
+		key = appendTranscriptString(key, source.Label)
 	}
 	return string(key)
 }

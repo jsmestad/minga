@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/getminga/minga/go/tui/internal/generated"
 )
@@ -327,6 +328,43 @@ func decodeAgentMessageBody(id uint32, body []byte) (AgentChatMessage, bool) {
 		recovery.Label, recovery.KeyHint = label, hint
 		msg.Kind, msg.FolderRecovery = 0x04, &recovery
 		return decodeToolCallMessage(msg, body, next, false)
+	case 0x0E, 0x0F:
+		var source AgentTranscriptSourceLink
+		if id == 0 || len(body) < offset+len(source.Offer) {
+			return msg, false
+		}
+		copy(source.Offer[:], body[offset:])
+		if source.Offer == ([16]byte{}) {
+			return msg, false
+		}
+		label, next, ok := readString16(body, offset+len(source.Offer))
+		if !ok || label == "" || !utf8.ValidString(label) || len(body) <= next {
+			return msg, false
+		}
+		source.Label = label
+		present := body[next]
+		next++
+		switch present {
+		case 0:
+		case 1:
+			if len(body) < next+len(msg.RetainedOutputOffer) {
+				return msg, false
+			}
+			copy(msg.RetainedOutputOffer[:], body[next:])
+			if msg.RetainedOutputOffer == ([16]byte{}) {
+				return msg, false
+			}
+			next += len(msg.RetainedOutputOffer)
+		default:
+			return msg, false
+		}
+		styled := msg.Kind == 0x0F
+		msg.Kind = 0x04
+		if styled {
+			msg.Kind = 0x08
+		}
+		msg.SourceLink = &source
+		return decodeToolCallMessage(msg, body, next, styled)
 	}
 	return msg, true
 }
@@ -384,11 +422,7 @@ func decodeToolCallMessage(msg AgentChatMessage, body []byte, offset int, styled
 			msg.Result = text
 		}
 		next = afterLines
-		if len(body) > next {
-			msg.AutoApprovedScope = body[next]
-			next++
-		}
-		return decodeToolPreview(msg, body, next)
+		return decodeToolApprovalAndPreview(msg, body, next)
 	}
 
 	if len(body) < next+4 {
@@ -401,11 +435,23 @@ func decodeToolCallMessage(msg AgentChatMessage, body []byte, offset int, styled
 	}
 	msg.Result = string(body[next : next+resultLen])
 	next += resultLen
-	if len(body) > next {
-		msg.AutoApprovedScope = body[next]
-		next++
+	return decodeToolApprovalAndPreview(msg, body, next)
+}
+
+func decodeToolApprovalAndPreview(msg AgentChatMessage, body []byte, offset int) (AgentChatMessage, bool) {
+	// The source-bearing kinds always include the ordinary auto-approval byte.
+	// Older tool kinds retain their historical acceptance of an omitted byte.
+	if msg.SourceLink != nil && (offset == len(body) || body[offset] > 2) {
+		return msg, false
 	}
-	return decodeToolPreview(msg, body, next)
+	if offset < len(body) {
+		msg.AutoApprovedScope = body[offset]
+		offset++
+	}
+	if msg.SourceLink != nil && offset < len(body) && body[offset] > 3 {
+		return msg, false
+	}
+	return decodeToolPreview(msg, body, offset)
 }
 
 func decodeToolPreview(msg AgentChatMessage, body []byte, offset int) (AgentChatMessage, bool) {

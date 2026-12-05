@@ -21,6 +21,7 @@ const (
 	zonePrefixAgentApproval       = "agent:approval:"
 	zonePrefixAgentRetainedOutput = "agent:retained-output:"
 	zonePrefixAgentFolderRecovery = "agent:folder-recovery:"
+	zonePrefixAgentSourceLink     = "agent:source-link:"
 	// The failed-start action zone retains the remedy it displayed, so a click
 	// sends that remedy even if a later frame has changed the notice.
 	zonePrefixAgentStartRemedy = "agent:start-remedy:"
@@ -94,18 +95,35 @@ func agentToolOfferZoneTarget(identity string) (uint32, [16]byte) {
 	return uint32(messageID), offer
 }
 
-var agentFolderRecoveryHitSeed = maphash.MakeSeed()
+var agentToolOfferHitSeed = maphash.MakeSeed()
 
-func (m Model) presentedAgentFolderRecoveryHandler(layers []*lipgloss.Layer) (func(tea.MouseClickMsg), uint64) {
+func (m Model) presentedAgentToolOfferHandler(layers []*lipgloss.Layer) (func(tea.MouseClickMsg), uint64) {
 	if !m.agentChatVisible() || m.pickerVisible() || m.whichKeyVisible() {
 		return nil, 0
 	}
-	var hits []*zoneInfo
+	type toolOfferHit struct {
+		zone   *zoneInfo
+		packet []byte
+	}
+	var hits []toolOfferHit
 	var stamp uint64
 	for id, zone := range m.zones.zones {
-		if strings.HasPrefix(id, zonePrefixAgentFolderRecovery) {
-			hits = append(hits, zone)
-			stamp ^= maphash.Comparable(agentFolderRecoveryHitSeed, *zone)
+		var packet []byte
+		switch {
+		case strings.HasPrefix(id, zonePrefixAgentFolderRecovery):
+			// Each wrapped label line has its own zone, all echoing the same offer.
+			_, identity, _ := strings.Cut(id[len(zonePrefixAgentFolderRecovery):], ":")
+			messageID, offer := agentToolOfferZoneTarget(identity)
+			packet = protocol.EncodeGUIAgentFolderRecovery(messageID, offer)
+		case strings.HasPrefix(id, zonePrefixAgentSourceLink):
+			messageID, offer := agentToolOfferZoneTarget(id[len(zonePrefixAgentSourceLink):])
+			packet = protocol.EncodeGUIAgentOpenTranscriptSource(messageID, offer)
+		case strings.HasPrefix(id, zonePrefixAgentRetainedOutput):
+			packet = agentRetainedOutputZonePacket(id)
+		}
+		if packet != nil {
+			hits = append(hits, toolOfferHit{zone, packet})
+			stamp ^= maphash.Comparable(agentToolOfferHitSeed, *zone)
 		}
 	}
 	if len(hits) == 0 {
@@ -123,13 +141,8 @@ func (m Model) presentedAgentFolderRecoveryHandler(layers []*lipgloss.Layer) (fu
 			}
 		}
 		for _, hit := range hits {
-			if hit.InBounds(click) {
-				// Each wrapped label line has its own zone; all echo the same offer.
-				_, identity, _ := strings.Cut(hit.id[len(zonePrefixAgentFolderRecovery):], ":")
-				messageID, offer := agentToolOfferZoneTarget(identity)
-				if packet := protocol.EncodeGUIAgentFolderRecovery(messageID, offer); packet != nil {
-					claim.claimed, claim.packet = true, packet
-				}
+			if hit.zone.InBounds(click) {
+				claim.claimed, claim.packet = true, hit.packet
 				return
 			}
 		}
@@ -162,10 +175,6 @@ func (m Model) agentDisplayedControlPacket(msg tea.MouseMsg) ([]byte, bool) {
 	for id, zone := range m.zones.zones {
 		if strings.HasPrefix(id, zonePrefixAgentApproval) && zone.InBounds(msg) {
 			packet := agentApprovalZonePacket(id)
-			return packet, packet != nil
-		}
-		if strings.HasPrefix(id, zonePrefixAgentRetainedOutput) && zone.InBounds(msg) {
-			packet := agentRetainedOutputZonePacket(id)
 			return packet, packet != nil
 		}
 		if strings.HasPrefix(id, zonePrefixAgentStartRemedy) && zone.InBounds(msg) {
