@@ -9,6 +9,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
   alias Minga.Protocol.Opcodes
   alias MingaAgent.Event.ToolStart
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaAgent.ToolApproval.{Preview, Public, Target}
   alias MingaEditor.Agent.ConversationWorkflow
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.UIState
@@ -50,6 +51,33 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
     assert content == source.content
     refute Drawers.showing?(drawers(state), :tasks)
     refute TasksDrawerWorkflow.focused?(state)
+  end
+
+  test "the only action for an oversized approval opens its actual conversation" do
+    path = String.duplicate("tool argument ", 7_000)
+
+    approval =
+      Public.new(
+        Target.new("session", "request", "call"),
+        "write_file",
+        %{"path" => path},
+        Preview.new(:target, path, [])
+      )
+
+    {state, id} = state_with_task([{:approval_pending, approval}])
+    [row] = TasksDrawerBuilder.row_ids(state.agent_connection.tasks)
+    selected = TasksDrawerWorkflow.select(state, row)
+
+    model =
+      TasksDrawerBuilder.build(selected.agent_connection.tasks, drawers(selected), 0, true, nil)
+
+    assert [%{id: ^row, actions: [{action, "Open conversation"}], approval_offer: 0}] = model.rows
+
+    opened = TasksDrawerWorkflow.click(selected, row, action)
+
+    assert Conversations.focused_id(opened) == id
+    assert Windows.find_conversation(opened.workspace.windows, id)
+    refute Drawers.showing?(drawers(opened), :tasks)
   end
 
   test "i inspects a task by opening its conversation" do
@@ -110,10 +138,10 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
     assert :binary.match(TasksDrawerEncoder.encode_command(model), <<size, row::binary>>) !=
              :nomatch
 
-    assert {:ok, {:tasks_drawer_action, ^row, "i"}} =
+    assert {:ok, {:tasks_drawer_action, {:click, ^row, "i"}, {0, false}}} =
              GUI.decode_gui_action(
                Opcodes.gui_action_tasks_drawer_action(),
-               <<size, row::binary, 1, "i">>
+               <<0, 0::64, size, row::binary, 1, "i">>
              )
 
     assert {pid, {"old-record", {"request", "checkpoint", ^call}}} =

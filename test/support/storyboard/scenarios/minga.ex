@@ -554,6 +554,38 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
           end)
         ]
       ),
+      Entry.built("minga.conversation.folder_recovery",
+        start: [
+          conversation: [
+            messages: [
+              {:user, "List the files here"},
+              {:tool_call,
+               MingaAgent.ToolCall.new("folder-blocked", "list_directory", %{"path" => "."})
+               |> MingaAgent.ToolCall.refuse_without_folder(
+                 "This conversation has no working folder."
+               )}
+            ]
+          ]
+        ],
+        reach: "SPC a v esc",
+        recognize: fn
+          %Model{focus: %{surface: :agent}, conversation: %{blocks: blocks}} ->
+            {:folder_recovery, "File listing stopped. This conversation has no working folder.",
+             "New conversation in folder…", "SPC a S f"} in blocks
+
+          %Model{} ->
+            false
+        end,
+        checks: [
+          Check.new("a collapsed tool lists the cause and next action together", fn model ->
+            assert {:folder_recovery,
+                    "File listing stopped. This conversation has no working folder.",
+                    "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
+
+            assert_mode(model, :normal)
+          end)
+        ]
+      ),
       Entry.built("minga.conversation",
         start: [conversation: conversation(:working, &review_edits/1)],
         reach: "SPC a v",
@@ -576,35 +608,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
             {"⌥↩", "queue"},
             {"esc", "normal"}
           ])
-      ),
-      Entry.built("minga.conversation.folder_recovery",
-        start: [
-          conversation: [
-            messages: [
-              {:user, "List the files here"},
-              {:tool_call,
-               MingaAgent.ToolCall.new("folder-blocked", "list_directory", %{"path" => "."})
-               |> MingaAgent.ToolCall.refuse_without_folder(
-                 "This conversation has no working folder."
-               )}
-            ]
-          ]
-        ],
-        reach: "SPC a v esc",
-        recognize: fn model ->
-          match?(%Model{conversation: %{blocks: blocks}} when is_list(blocks), model) and
-            {:folder_recovery, "File listing stopped. This conversation has no working folder.",
-             "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
-        end,
-        checks: [
-          Check.new("a collapsed tool lists the cause and next action together", fn model ->
-            assert {:folder_recovery,
-                    "File listing stopped. This conversation has no working folder.",
-                    "New conversation in folder…", "SPC a S f"} in model.conversation.blocks
-
-            assert_mode(model, :normal)
-          end)
-        ]
       ),
       Entry.built(
         "minga.queue",

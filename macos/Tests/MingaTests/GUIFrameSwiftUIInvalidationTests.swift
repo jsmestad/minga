@@ -904,7 +904,10 @@ struct GUIFrameSwiftUIInvalidationTests {
             ("StatusBarState", "Sources/Views/EditorChrome/StatusBarState.swift", [
                 "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in",
             ]),
-            ("TasksDrawerState", "Sources/Views/EditorChrome/TasksDrawerState.swift", []),
+            ("TasksDrawerState", "Sources/Views/EditorChrome/TasksDrawerState.swift", [
+                "@ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()",
+                "@ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()",
+            ]),
             ("FileTreeState", "Sources/Views/Sidebar/FileTreeState.swift", [
                 "@ObservationIgnored private let localPresentationStore: LocalPresentationStore",
             ]),
@@ -959,6 +962,8 @@ struct GUIFrameSwiftUIInvalidationTests {
             "@ObservationIgnored private weak var scrollingDocument: NSView?": "dependency",
             "@ObservationIgnored private var scrollingOfferID: UInt64?": "cache",
             "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "callback",
+            "@ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()": "dependency",
+            "@ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()": "dependency",
         ]
         let allowedIgnoredReasons: Set<String> = ["task", "callback", "clock", "cache", "decoder", "builder", "dependency"]
         #expect(Set(owners.flatMap(\.ignored)) == Set(ignoredReasons.keys))

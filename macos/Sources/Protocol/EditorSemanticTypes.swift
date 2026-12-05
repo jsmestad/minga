@@ -259,6 +259,7 @@ extension Wire {
 
         public let offerID: UInt64
         public let role: Role
+        public let boundKeys: Bool
         public let anchor: Anchor
         public let selectedID: UInt16
         public let title: String
@@ -266,9 +267,10 @@ extension Wire {
         public let lead: [Row]
         public let rows: [Row]
 
-        public init(offerID: UInt64, role: Role, anchorRow: UInt16, anchorColumn: UInt16, selectedID: UInt16, title: String, query: String, lead: [Row], rows: [Row]) {
+        public init(offerID: UInt64, role: Role, anchorRow: UInt16, anchorColumn: UInt16, selectedID: UInt16, title: String, query: String, lead: [Row], rows: [Row], boundKeys: Bool = false) {
             self.offerID = offerID
             self.role = role
+            self.boundKeys = boundKeys
             switch (anchorRow, anchorColumn) {
             case (0xFFFF, 0xFFFF): anchor = .centered
             case (0xFFFE, 0xFFFE): anchor = .caret
@@ -291,6 +293,10 @@ public extension Wire.FocusOwner {
     /// The shared menu uses the editor responder, not a native query field.
     static let actMenuSurface: UInt8 = 16
     var ownsActMenu: Bool { surface == Self.actMenuSurface }
+
+    /// Tasks keys use the editor responder and carry the displayed drawer offer.
+    static let tasksSurface: UInt8 = 14
+    var ownsTasksDrawer: Bool { surface == Self.tasksSurface && responderKind == .editorView }
 
     /// The Diagnostics drawer also routes its keys through the editor view.
     static let diagnosticsSurface: UInt8 = 17

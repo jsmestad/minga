@@ -181,8 +181,18 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       else: state
   end
 
-  defp dispatch_action(state, {:tasks_drawer_action, row_id, action}),
-    do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action)
+  defp dispatch_action(state, {:tasks_drawer_action, {:click, row_id, action}, offer}),
+    do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action, offer)
+
+  defp dispatch_action(state, {:tasks_drawer_action, {:key, codepoint, modifiers}, offer}) do
+    case MingaEditor.FocusOwner.derive(state) do
+      %{surface: :tasks} ->
+        MingaEditor.Input.Router.route_key(state, codepoint, modifiers, offer)
+
+      _other_owner ->
+        state
+    end
+  end
 
   defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
     do: DiagnosticsDrawerWorkflow.click(state, offer, action)
@@ -628,6 +638,15 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:act_menu_action, offer, action}),
     do: MingaEditor.Shell.Traditional.ActMenuWorkflow.click(state, offer, action)
+
+  defp dispatch_action(state, {:act_menu_action, offer, action, visible?}),
+    do: MingaEditor.Shell.Traditional.ActMenuWorkflow.click(state, offer, action, visible?)
+
+  defp dispatch_action(state, {:act_menu_key, offer, cp, mods, visible?}),
+    do: MingaEditor.Input.ActMenu.presented_key(state, offer, cp, mods, visible?)
+
+  defp dispatch_action(state, {:act_menu_filter_text, offer, text}),
+    do: MingaEditor.Input.ActMenu.presented_text(state, offer, text)
 
   defp dispatch_action(state, {:review_ribbon_act, window, revision, head, anchor}),
     do:

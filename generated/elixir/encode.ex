@@ -692,6 +692,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:age | path], byte_size(bin), 255); <<byte_size(bin)::8, bin::binary>> end).(Map.fetch!(model, :age)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:detail | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_line(value, command, [index | [:detail | path]]) end)] end).(Map.fetch!(model, :detail)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:actions | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:actions | path]]) end)] end).(Map.fetch!(model, :actions)),
+      (fn value -> validate_uint!(command, [:approval_offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :approval_offer)),
     ]
   end
 
@@ -1838,6 +1839,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:prompt | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :prompt)),
       (fn value -> validate_uint!(command, [:has_empty | path], value, 255); <<value::8>> end).(Map.fetch!(model, :has_empty)),
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
+      (fn value -> validate_uint!(command, [:key_offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :key_offer)),
     ]
   end
 
@@ -1950,6 +1952,7 @@ defmodule Minga.Protocol.Encode do
         [
           (fn value -> validate_uint!(command, [:offer_id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer_id)),
           (fn value -> validate_uint!(command, [:role | path], value, 255); <<value::8>> end).(Map.fetch!(model, :role)),
+          (fn value -> validate_uint!(command, [:bound_keys | path], value, 255); <<value::8>> end).(Map.fetch!(model, :bound_keys)),
           (fn value -> validate_uint!(command, [:anchor_row | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :anchor_row)),
           (fn value -> validate_uint!(command, [:anchor_column | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :anchor_column)),
           (fn value -> validate_uint!(command, [:selected | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :selected)),

@@ -31,3 +31,9 @@ require (
 	github.com/xo/terminfo v1.3.1 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
+
+// Capture terminal input against the view that was successfully written, including the start of bracketed paste.
+replace (
+	charm.land/bubbletea/v2 => github.com/getminga/bubbletea/v2 v2.0.0-20261205000815-b586d4eb96f9
+	github.com/charmbracelet/ultraviolet => github.com/getminga/ultraviolet v0.0.0-20261205000029-56bedd8a5edf
+)

@@ -11,7 +11,9 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   @type kind :: :tasks | :output | :diagnostics | :quickfix
 
   @typedoc "What the tasks drawer shows: its list, or one row's request diff or output."
-  @type view :: :list | {:diff, String.t()} | {:output, String.t()}
+  @type view :: :list | {:diff, String.t(), pos_integer()} | {:output, String.t()}
+
+  @type pending_stop :: {:stop, String.t(), {String.t(), String.t()}, pos_integer()}
 
   @type t :: %__MODULE__{
           stack: [kind()],
@@ -20,7 +22,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
           empty_selected: non_neg_integer(),
           view: view(),
           offset: non_neg_integer(),
-          pending: {:stop, String.t(), {String.t(), String.t()}} | nil,
+          pending: pending_stop() | nil,
           prefix: Minga.Keymap.Bindings.node_t() | nil,
           armed_at: integer() | nil
         }
@@ -125,8 +127,10 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   @spec confirm_stop(t(), {String.t(), {String.t(), String.t()}} | nil) :: t()
   def confirm_stop(%__MODULE__{} = drawers, nil), do: %{drawers | pending: nil}
 
-  def confirm_stop(%__MODULE__{} = drawers, {row_id, target}) when is_binary(row_id),
-    do: %{drawers | pending: {:stop, row_id, target}}
+  def confirm_stop(%__MODULE__{} = drawers, {row_id, target}) when is_binary(row_id) do
+    offer = System.unique_integer([:positive, :monotonic])
+    %{drawers | pending: {:stop, row_id, target, offer}}
+  end
 
   @doc """
   Ignores single-letter actions until `until_ms`, for a drawer that opened on its own (from a notification), so a letter typed elsewhere cannot answer an approval.

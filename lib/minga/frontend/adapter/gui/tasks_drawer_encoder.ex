@@ -63,7 +63,8 @@ defmodule Minga.Frontend.Adapter.GUI.TasksDrawerEncoder do
       view_offset: 0,
       prompt: "",
       has_empty: 0,
-      empty: empty(nil)
+      empty: empty(nil),
+      key_offer: 0
     }
   end
 
@@ -86,7 +87,8 @@ defmodule Minga.Frontend.Adapter.GUI.TasksDrawerEncoder do
       view_offset: model.view_offset,
       prompt: model.prompt,
       has_empty: if(model.empty, do: 1, else: 0),
-      empty: empty(model.empty)
+      empty: empty(model.empty),
+      key_offer: model.key_offer
     }
   end
 
@@ -115,7 +117,8 @@ defmodule Minga.Frontend.Adapter.GUI.TasksDrawerEncoder do
       words: row.words,
       age: row.age,
       detail: Enum.map(row.detail, &%{text: &1}),
-      actions: Enum.map(row.actions, &hint/1)
+      actions: Enum.map(row.actions, &hint/1),
+      approval_offer: row.approval_offer
     }
   end
 

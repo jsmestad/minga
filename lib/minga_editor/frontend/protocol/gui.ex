@@ -269,7 +269,10 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              MingaAgent.Session.queue_target()}
           | {:agent_open_question, pos_integer()}
           | {:agent_start_remedy, :retry | :set_up_provider}
-          | {:tasks_drawer_action, row_id :: String.t(), action :: String.t()}
+          | {:tasks_drawer_action,
+             {:click, row_id :: String.t(), action :: String.t()}
+             | {:key, codepoint :: non_neg_integer(), modifiers :: byte()},
+             {offer :: non_neg_integer(), target_visible? :: boolean()}}
           | {:diagnostics_drawer_action, pos_integer(),
              MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.action()}
           | {:quickfix_drawer_action, pos_integer(),
@@ -284,6 +287,9 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:subagent_peek_action, MingaEditor.Agent.SubagentPeekWorkflow.click(), pos_integer(),
              binary(), binary(), {non_neg_integer(), non_neg_integer()}}
           | {:act_menu_action, pos_integer(), non_neg_integer()}
+          | {:act_menu_action, pos_integer(), non_neg_integer(), boolean()}
+          | {:act_menu_key, pos_integer(), non_neg_integer(), non_neg_integer(), boolean()}
+          | {:act_menu_filter_text, pos_integer(), String.t()}
           | {:review_ribbon_act, pos_integer(), pos_integer(), Minga.Buffer.ReviewRibbon.head(),
              Minga.RenderModel.UI.ActMenu.anchor()}
           | {:act_menu_target,
@@ -291,7 +297,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
              | {:fold, pos_integer(), pos_integer(), non_neg_integer()}
              | {:file_tree, non_neg_integer(), String.t()}
              | {:approval, ApprovalTarget.t()}
-             | {:task, String.t()}}
+             | {:task, String.t(), non_neg_integer()}}
           | {:agent_tool_approval, ApprovalTarget.t(), MingaAgent.Session.approval_decision()}
           | {:execute_command, name :: String.t()}
           | {:git_stage_file, panel_id :: pos_integer(), path :: String.t(), section :: 0..3}
@@ -780,11 +786,18 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(
         @gui_action_tasks_drawer_action,
-        <<id_length::8, row_id::binary-size(id_length), action_length::8,
+        <<flags, offer::64, id_length::8, row_id::binary-size(id_length), action_length::8,
           action::binary-size(action_length)>>
       )
-      when action_length > 0,
-      do: {:ok, {:tasks_drawer_action, row_id, action}}
+      when flags in [0, 2] and action_length > 0,
+      do: {:ok, {:tasks_drawer_action, {:click, row_id, action}, {offer, flags == 2}}}
+
+  def decode_gui_action(
+        @gui_action_tasks_drawer_action,
+        <<flags, offer::64, codepoint::32, modifiers::8>>
+      )
+      when flags in [1, 3],
+      do: {:ok, {:tasks_drawer_action, {:key, codepoint, modifiers}, {offer, flags == 3}}}
 
   def decode_gui_action(@gui_action_diagnostics_drawer_action, <<offer::64, 0, 0::64>>)
       when offer > 0,
@@ -862,6 +875,22 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   def decode_gui_action(@gui_action_act_menu_action, <<offer::64, id::16>>) when offer > 0,
     do: {:ok, {:act_menu_action, offer, id}}
 
+  def decode_gui_action(@gui_action_act_menu_action, <<offer::64, id::16, visible>>)
+      when offer > 0 and visible in [0, 1],
+      do: {:ok, {:act_menu_action, offer, id, visible == 1}}
+
+  def decode_gui_action(@gui_action_act_menu_action, <<offer::64, cp::32, mods, visible>>)
+      when offer > 0 and cp <= 0x10FFFF and visible in [0, 1],
+      do: {:ok, {:act_menu_key, offer, cp, mods, visible == 1}}
+
+  def decode_gui_action(
+        @gui_action_act_menu_action,
+        <<offer::64, 0xFF, size::32, text::binary-size(size)>>
+      )
+      when offer > 0 and size > 0 do
+    if String.valid?(text), do: {:ok, {:act_menu_filter_text, offer, text}}, else: :error
+  end
+
   def decode_gui_action(
         @gui_action_review_ribbon_act,
         <<window::16, revision::64, kind, unit::64, row::32, column::32, y::16, x::16>>
@@ -894,9 +923,12 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       when session_length > 0 and request_length > 0 and call_length > 0,
       do: {:ok, {:act_menu_target, {:approval, ApprovalTarget.new(session, request, call)}}}
 
-  def decode_gui_action(@gui_action_act_menu_target, <<4, length::16, id::binary-size(length)>>)
+  def decode_gui_action(
+        @gui_action_act_menu_target,
+        <<4, length::16, id::binary-size(length), offer::64>>
+      )
       when length > 0,
-      do: {:ok, {:act_menu_target, {:task, id}}}
+      do: {:ok, {:act_menu_target, {:task, id, offer}}}
 
   def decode_gui_action(
         @gui_action_agent_read_retained_output,

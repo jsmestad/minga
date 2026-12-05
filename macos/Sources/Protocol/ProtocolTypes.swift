@@ -506,10 +506,13 @@ public enum Wire {
             public let age: String
             public let detail: [String]
             public let actions: [Hint]
+            /// Request identity shown by the row, or zero if it offers no approval.
+            public let approvalOffer: UInt64
 
             public init(
                 id: String, depth: UInt8, isLastChild: Bool, isSelected: Bool, state: SpineState?,
-                title: String, words: String, age: String, detail: [String], actions: [Hint]
+                title: String, words: String, age: String, detail: [String], actions: [Hint],
+                approvalOffer: UInt64 = 0
             ) {
                 self.id = id
                 self.depth = depth
@@ -521,6 +524,7 @@ public enum Wire {
                 self.age = age
                 self.detail = detail
                 self.actions = actions
+                self.approvalOffer = approvalOffer
             }
         }
 
@@ -542,12 +546,14 @@ public enum Wire {
         public let prompt: String
         /// The empty-state anatomy when the drawer has no tasks: what happened, why, and the next steps.
         public let empty: EmptyList?
+        /// The decision offer for a key while this drawer owns the keyboard.
+        public let keyOffer: UInt64
 
         public init(
             visible: Bool, focused: Bool, name: String, title: String, note: String,
             counts: [(state: SpineState, count: Int)], hints: [Hint], rows: [Row],
             view: View = .list, viewTitle: String = "", viewLines: [String] = [], viewOffset: Int = 0,
-            prompt: String = "", empty: EmptyList? = nil
+            prompt: String = "", empty: EmptyList? = nil, keyOffer: UInt64 = 0
         ) {
             self.visible = visible
             self.focused = focused
@@ -563,6 +569,7 @@ public enum Wire {
             self.viewOffset = viewOffset
             self.prompt = prompt
             self.empty = empty
+            self.keyOffer = keyOffer
         }
 
         public static let hidden = TasksDrawer(
@@ -574,6 +581,7 @@ public enum Wire {
                 && lhs.title == rhs.title && lhs.note == rhs.note && lhs.hints == rhs.hints && lhs.rows == rhs.rows
                 && lhs.view == rhs.view && lhs.viewTitle == rhs.viewTitle && lhs.viewLines == rhs.viewLines
                 && lhs.viewOffset == rhs.viewOffset && lhs.prompt == rhs.prompt && lhs.empty == rhs.empty
+                && lhs.keyOffer == rhs.keyOffer
                 && lhs.counts.map(\.state) == rhs.counts.map(\.state) && lhs.counts.map(\.count) == rhs.counts.map(\.count)
         }
     }

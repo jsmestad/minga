@@ -1298,16 +1298,22 @@ func DecodeTasksDrawerRow(data []byte, offset int, windowEnd int) (TasksDrawerRo
 		pos = nextPos
 		actions = append(actions, item)
 	}
+	if err := decodeRequireWindow(windowEnd, pos+8, "approval_offer"); err != nil {
+		return TasksDrawerRow{}, offset, err
+	}
+	approvalOffer := decodeU64(data, pos)
+	pos += 8
 	return TasksDrawerRow{
-		ID:      id,
-		Depth:   depth,
-		Flags:   flags,
-		State:   state,
-		Title:   title,
-		Words:   words,
-		Age:     age,
-		Detail:  detail,
-		Actions: actions,
+		ID:            id,
+		Depth:         depth,
+		Flags:         flags,
+		State:         state,
+		Title:         title,
+		Words:         words,
+		Age:           age,
+		Detail:        detail,
+		Actions:       actions,
+		ApprovalOffer: approvalOffer,
 	}, pos, nil
 }
 
@@ -3997,7 +4003,7 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	}
 	rowsCount := int(decodeU16(data, pos))
 	pos += 2
-	if rowsCount < 0 || rowsCount > (windowEnd-pos)/11 {
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/19 {
 		return GuiTasksDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
 	}
 	rows := make([]TasksDrawerRow, 0, rowsCount)
@@ -4053,6 +4059,11 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	if err != nil {
 		return GuiTasksDrawerFields{}, offset, err
 	}
+	if err := decodeRequireWindow(windowEnd, pos+8, "key_offer"); err != nil {
+		return GuiTasksDrawerFields{}, offset, err
+	}
+	keyOffer := decodeU64(data, pos)
+	pos += 8
 	return GuiTasksDrawerFields{
 		Visible:    visible,
 		Focused:    focused,
@@ -4069,6 +4080,7 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 		Prompt:     prompt,
 		HasEmpty:   hasEmpty,
 		Empty:      empty,
+		KeyOffer:   keyOffer,
 	}, pos, nil
 }
 
@@ -4520,6 +4532,7 @@ func DecodeGuiActMenuFields(data []byte, offset int, windowEnd int) (GuiActMenuF
 	pos++
 	var offerID uint64
 	var role uint8
+	var boundKeys uint8
 	var anchorRow uint16
 	var anchorColumn uint16
 	var selected uint16
@@ -4538,6 +4551,11 @@ func DecodeGuiActMenuFields(data []byte, offset int, windowEnd int) (GuiActMenuF
 			return GuiActMenuFields{}, offset, err
 		}
 		role = data[pos]
+		pos++
+		if err := decodeRequireWindow(windowEnd, pos+1, "bound_keys"); err != nil {
+			return GuiActMenuFields{}, offset, err
+		}
+		boundKeys = data[pos]
 		pos++
 		if err := decodeRequireWindow(windowEnd, pos+2, "anchor_row"); err != nil {
 			return GuiActMenuFields{}, offset, err
@@ -4595,6 +4613,7 @@ func DecodeGuiActMenuFields(data []byte, offset int, windowEnd int) (GuiActMenuF
 		Visible:      visible,
 		OfferID:      offerID,
 		Role:         role,
+		BoundKeys:    boundKeys,
 		AnchorRow:    anchorRow,
 		AnchorColumn: anchorColumn,
 		Selected:     selected,

@@ -500,12 +500,12 @@ Apply the update only to the matching activation generation. Resolve the selecte
 
 ### 0xB1 `gui_act_menu`
 
-Wire version 60. The BEAM commits one menu offer at a time. When it is visible, it owns keyboard events and pointer hit testing above its parent surface. Closing it restores the parent focus.
+The BEAM commits one menu offer at a time. When it is visible, it owns keyboard events and pointer hit testing above its parent surface. Closing it restores the parent focus. Wire version 80 adds `bound_keys` for menus that can answer a task's request.
 
 ```
 opcode(1) + payload_len(4) + visible(1)
 When visible == 1:
-  offer_id(8) + role(1) + anchor_row(2) + anchor_column(2) + selected(2)
+  offer_id(8) + role(1) + bound_keys(1) + anchor_row(2) + anchor_column(2) + selected(2)
   + title(string16) + query(string16) + lead_count(1) + lead_rows
   + row_count(2) + rows
 Per row:
@@ -514,6 +514,8 @@ Per row:
 ```
 
 `role` is 0 neutral, 1 Minga, or 2 failure. `selected` is zero when no row is selected. The anchor is a grid point from the click; `0xFFFE` in both fields follows the committed caret, and `0xFFFF` in both fields centers the menu. Row IDs belong to this offer only. On activation, return the offer ID and action ID exactly as displayed. The BEAM rejects an old offer or an action no longer in its filtered rows.
+
+When `bound_keys` is 1, key and pointer choices must name the displayed menu's offer. They mark `target_visible` only if the complete request title was displayed; the BEAM permits filtering and navigation but does not answer the request without that mark. Composed or pasted text names the originating offer and filters without choosing an action.
 
 ### 0xB2 `gui_file_location_action`
 
@@ -629,15 +631,16 @@ Focus surface 19 uses the editor responder. The terminal placement has surface I
 
 `*minga-tasks*` lists every task Minga is working on, so one place can show and answer all of them. The BEAM decides every word, the order (needs-you first), the selection, each row's actions and the drawer's views; frontends lay it out by the "Drawer" and "List row" anatomy in `docs/design/anatomy.md` and draw the state marks from the design tokens.
 
-The envelope is `opcode(1) + payload_length(4, big-endian) + payload`, with the fields generated from `docs/protocol_schema.toml`: `visible(1) + focused(1) + name(string8) + title(string16) + note(string16) + counts(u8 count of state(1) + count(2)) + hints(u8 count of key(string8) + label(string16)) + rows(u16 count of row) + view(1) + view_title(string16) + view_lines(u16 count of string16) + view_offset(2) + prompt(string16) + has_empty(u8) + empty(empty_list)`. A row is `id(string8) + depth(1) + flags(1) + state(1) + title(string16) + words(string16) + age(string8) + detail(u8 count of string16) + actions(u8 count of key(string8) + label(string16))`.
+The envelope is `opcode(1) + payload_length(4, big-endian) + payload`, with the fields generated from `docs/protocol_schema.toml`: `visible(1) + focused(1) + name(string8) + title(string16) + note(string16) + counts(u8 count of state(1) + count(2)) + hints(u8 count of key(string8) + label(string16)) + rows(u16 count of row) + view(1) + view_title(string16) + view_lines(u16 count of string16) + view_offset(2) + prompt(string16) + has_empty(u8) + empty(empty_list) + key_offer(u64)`. A row is `id(string8) + depth(1) + flags(1) + state(1) + title(string16) + words(string16) + age(string8) + detail(u8 count of string16) + actions(u8 count of key(string8) + label(string16)) + approval_offer(u64)`.
 
 - `state` is the design-token state wire byte (`docs/design_tokens.toml`, `[[states]].wire`); `0` is no state.
 - Row flags: bit 0 marks the last subagent of its task (draw `└─`), bit 1 the selected row.
 - `note` names a drawer this one hid ("Messages hidden · q returns"); `prompt` is a question the drawer is asking (a stop to confirm). Both are empty when there is none.
 - `view` is `0` for the list, `1` for the selected request's diff and `2` for a task's output; a diff or output shows `view_title` over `view_lines` from `view_offset`.
 - A hidden drawer sends `visible = 0` and empty fields.
+- `approval_offer` names the request shown by that row, not the row itself. `key_offer` names the request shown by the selection or open diff, or the separate Stop confirmation. Zero indicates no decision offer. A diff cannot show a replacement request.
 
-The terminal reserves the drawer's rows: the Go frontend draws it in the `tasks_drawer` surface placement, numeric ID 28, a real split above the timeline and footer. Native frontends draw it as a view beneath the editor, so the reported grid shrinks. Clicks send `tasks_drawer_action` with the row's identity.
+The terminal reserves the drawer's rows: the Go frontend draws it in the `tasks_drawer` surface placement, numeric ID 28, a real split above the timeline and footer. Native frontends draw it as a view beneath the editor, so the reported grid shrinks. The frontend sends the hit row and its displayed offer for a click, or the raw key and the committed key offer when `gui_focus_owner` assigns Tasks the keyboard (surface 14). The BEAM resolves the key binding and rejects missing or stale offers for decisions.
 
 ### 0xAE: gui_agent_queue
 
@@ -1392,16 +1395,16 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x6E | agent_composer_queue | `prompt_generation(8) + attachment_offer(8) + kind(1) + session_id(string16) + request_id(string16) + sequence(8)` | Queue the displayed draft for the exact active turn. Kind `0` steers; kind `1` queues a follow-up. Echo the committed prompt, attachment, and queue identities from the same frame. A stale action does not send, queue, or clear the draft. |
 | 0x6F | agent_start_remedy | `remedy(1)` | Run the remedy the displayed failed start offers: `1` retry, `2` set up provider. The BEAM runs it only while the active Agent tab still offers that remedy, so a click on a stale notice does nothing. |
 | 0x70 | picker_fit | generation(4) + rows(2) | Report how many result rows the frontend's picker list shows. `generation` is the picker's `activation_generation`; `rows` is positive. The BEAM moves a picker page (PageDown, PageUp) by `rows`. |
-| 0x71 | tasks_drawer_action | `row_id(string8) + action(string8)` | A click in the tasks drawer. `action` is `select` for the row itself, or the key its control shows (`y`, `a`, `t`, `n`, `=`, `r`, `o`, `i`, `x`, `↩`, `c`), or `q` with an empty row id for the drawer's close control, or `focus` with an empty row id for a click anywhere else in the drawer, which gives it the keyboard without moving the selection. The row id is the identity from `gui_tasks_drawer`, never a position, so the BEAM acts on the task the user saw. |
+| 0x71 | tasks_drawer_action | `flags(u8) + offer(u64) + payload` | Bit 0 clear: pointer `row_id(string8) + action(string8)`, with the row's `approval_offer`. `select` selects the row; `q` and `focus` use an empty row ID. Bit 0 set: key `codepoint(u32) + modifiers(u8)`, with `key_offer`. Bit 1 says the full request (or Stop prompt) was visible. The BEAM resolves keys. An exact offer permits revealing a request; decisions also require visibility. |
 | 0x72 | agent_notification_open | `identity(16)` | A click on a "needs you" notification. `identity` is the `agent_desktop_notification` (`0x61`) identity of the clicked alert. The BEAM opens the tasks drawer with the keyboard on that alert's task, selected by identity, and answers nothing: the row shows the task as it is now, and single-letter keys are ignored for 300 ms. An identity the BEAM no longer knows opens the drawer on the first task that needs you. |
 | 0x73 | which_key_press | `path(string16) + codepoint(4) + modifiers(1)` | Press a which-key row's key, as if typed. `path` is the open panel's path from `gui_which_key`; the BEAM presses the key only while that panel is still open, so a click on a stale panel does nothing. |
 | 0x74 | which_key_back | `path(string16)` | Go back up to a breadcrumb crumb's `path`. The BEAM goes up only while the open panel is below that path. |
 | 0x75 | agent_continue_turn | `session_id(string16) + request_id(string16)` | Continue the interrupted request shown by the stopped conversation. A stale action cannot continue a replacement turn. This action does not send or clear the draft or advance the queue. |
 | 0x76 | agent_queue_action | `action(u8) + workspace_id(u32) + record_id(string16) + row_id(u64) + row_revision(u64) + removed_id(u64) + removed_revision(u64)` | `0` select, `1` remove, `2` put back after, `3` put back before, `4` edit, `5` close, `6` return to the composer from empty. Send the displayed pending pair for select, remove, edit and both placement actions. Placement also names the displayed removed pair. Close and empty use no pairs. An absent pair is two zeroes. A stale conversation or row leaves the queue unchanged. |
 | 0x77 | subagent_peek_action | `kind(u8) + window_id(u16) + displayed(string16) + target(string16) + row(u32) + column(u32)` | `0` pointer Started and `7` keyboard Return: parent window and target token. Return opens the selection only while the parent transcript owns input. If the same conversation's composer took focus, Return goes to that composer with the attachment offer the frontend saw (`displayed`, decimal or empty). `1` sibling: child window, displayed token and target token. `2` Brief, `3` composer cursor, `4` send, `5` close and `6` inspect: child window and displayed token, no target token. Only `3` includes a nonzero cursor coordinate. `8` commits UTF-8 text from `target` to the exact focused composer: child window and displayed child token, or reserved window `65534` and the parent composer presentation in decimal. Stale windows or tokens cannot retarget an action. |
-| 0x78 | act_menu_action | `offer_id(u64) + action_id(u16)` | Activate the displayed row. `0` dismisses the exact offer, `0xFFFF` starts filtering without running any row. |
+| 0x78 | act_menu_action | Pointer: `offer_id(u64) + action_id(u16) [ + target_visible(u8) ]`; bound key: `offer_id(u64) + codepoint(u32) + modifiers(u8) + target_visible(u8)`; bound text: `offer_id(u64) + 0xFF(u8) + size(u32) + utf8` | A bound menu sends target visibility (0 or 1) for pointer and key choices. Pointer action `0` dismisses; `0xFFFF` opens the filter. Nonempty bound text filters that menu only. |
 | 0x79 | review_ribbon_act | `window(u16) + gutter_revision(u64) + kind(u8) + unit(u64) + source_line(u32) + byte_column(u32) + screen_row(u16) + screen_column(u16)` | Offer actions for the exact painted ribbon head (`kind`: 0 text, 1 deletion). A frontend uses the head it painted, including a sticky head. The BEAM validates the committed revision and exact review group. |
-| 0x7A | act_menu_target | `kind(u8) + target` | Open a menu for an exact chrome target. Picker (0): generation(u32) + activation ID(u32). Fold (1): window(u16) + generation(u64) + source line(u32). File tree (2): generation(u64) + item ID(string16). Approval (3): session, request, and tool-call IDs (each string16). Tasks row (4): row ID(string16). |
+| 0x7A | act_menu_target | `kind(u8) + target` | Open a menu for an exact chrome target. Picker (0): generation(u32) + activation ID(u32). Fold (1): window(u16) + generation(u64) + source line(u32). File tree (2): generation(u64) + item ID(string16). Approval (3): session, request, and tool-call IDs (each string16). Tasks row (4): row ID(string16) + displayed approval offer(u64). |
 | 0x34 | system_will_sleep | (empty) | System is about to sleep |
 | 0x35 | system_did_wake | (empty) | System woke and BEAM should refresh external state |
 | 0x36 | cmd_copy | (empty) | Execute mode-aware copy from the macOS menu |

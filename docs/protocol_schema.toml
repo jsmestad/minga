@@ -121,7 +121,8 @@ version = "2.0.0"
 # protocol_version 77 (#4739) carries the exact conversation's title in gui_agent_chat section 0x12.
 # protocol_version 78 (#4675) retires named workspaces: gui_workspaces (0x98), gui_status_bar section 0x0D and actions 0x1F–0x21.
 # protocol_version 79 (#4863) adds a tool transcript row with a folder recovery offer (message kind 0x0D), echoed by the agent_folder_recovery action (0x7F).
-protocol_version = 79
+# protocol_version 80 (#4819) binds Tasks drawer and Tasks Act menu keys to their displayed offer.
+protocol_version = 80
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1618,9 +1619,9 @@ value = 0x6F
 name = "picker_fit"
 value = 0x70
 
-# Payload: row_id(string8) + action(string8). A click on a tasks drawer row (`select`) or on one of its actions (the
-# action's key: `y`, `a`, `t`, `n`) or on the drawer's close control (`q`, empty row id). The row id is the row's
-# identity from gui_tasks_drawer, never a position, so a click acts on the task the user saw.
+# Payload: flags(u8) + offer(u64). Bit 0 selects keyboard (codepoint(u32) + modifiers(u8))
+# rather than pointer (row_id(string8) + action(string8)). Bit 1 reports that the whole request
+# or Stop prompt was visible. Exact offer permits disclosure; only visible targets can be answered.
 [[gui_actions]]
 name = "tasks_drawer_action"
 value = 0x71
@@ -1663,7 +1664,10 @@ value = 0x76
 name = "subagent_peek_action"
 value = 0x77
 
-# offer_id(u64) + action_id(u16). Action 0 dismisses this exact offer; 0xFFFF focuses its filter.
+# Pointer: offer(u64) + action_id(u16), then target_visible(u8: 0 or 1) for bound menus only.
+# Action 0 dismisses the offer; 0xFFFF focuses its filter.
+# Bound key: offer(u64) + codepoint(u32) + modifiers(u8) + target_visible(u8: 0 or 1).
+# Bound text: offer(u64) + 0xFF(u8) + length(u32) + nonempty UTF-8; filter only.
 [[gui_actions]]
 name = "act_menu_action"
 value = 0x78
@@ -1677,7 +1681,7 @@ value = 0x79
 # kind(u8) first: picker item 0 (generation:u32, activation_id:u32);
 # fold 1 (window:u16, generation:u64, source_line:u32); file tree 2 (generation:u64, item_id:string16).
 # Approval 3 carries session_id, request_id, tool_call_id (each string16), exactly like an approval answer without the decision byte.
-# Tasks row 4 carries the visible row id (string16); an approval decision later needs the exact request.
+# Tasks row 4 carries row_id(string16) and approval_offer(u64).
 [[gui_actions]]
 name = "act_menu_target"
 value = 0x7A
@@ -2384,6 +2388,7 @@ fields = [
   { name = "age", type = "string8" },
   { name = "detail", type = "counted_array", count_type = "u8", element = "tasks_drawer_line" },
   { name = "actions", type = "counted_array", count_type = "u8", element = "tasks_drawer_hint" },
+  { name = "approval_offer", type = "u64" },
 ]
 
 [[enums]]
@@ -3379,6 +3384,7 @@ fields = [
   { name = "prompt", type = "string16" },
   { name = "has_empty", type = "u8" },
   { name = "empty", type = "struct", element = "empty_list" },
+  { name = "key_offer", type = "u64" },
 ]
 
 # offer 0 is hidden. For a different offer or a keyframe, replace_rows is 1 and rows are complete. Other frames only update presentation metadata. Selected id 0 means no diagnostic row is selected; empty.title empty means no empty state. Severity is 1 error, 2 warning, 3 info, 4 hint.
@@ -3465,6 +3471,7 @@ fields = [{ name = "visible", type = "u8" }]
 conditional_tail = { guard = "visible == 1", fields = [
   { name = "offer_id", type = "u64" },
   { name = "role", type = "u8" },
+  { name = "bound_keys", type = "u8" },
   { name = "anchor_row", type = "u16" },
   { name = "anchor_column", type = "u16" },
   { name = "selected", type = "u16" },

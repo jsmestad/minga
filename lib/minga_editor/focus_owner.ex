@@ -120,6 +120,10 @@ defmodule MingaEditor.FocusOwner do
   defp hover_owner(_shell, state), do: surface_owner(state)
 
   # Focused list drawers run ahead of the active window's scope and yield the leader.
+  # Tasks retains the input origin during its leader chord. Its handler still
+  # yields those keys to the leader; they must never become untagged editor keys.
+  defp drawer_owner(_state, :tasks), do: {:editor_view, :tasks, 0}
+
   defp drawer_owner(%{workspace: %{editing: %{mode: :normal}}} = state, kind) do
     if Minga.Editing.in_leader?(state),
       do: {:editor_view, :editor, 0},

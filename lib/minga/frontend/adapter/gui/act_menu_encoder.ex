@@ -25,6 +25,7 @@ defmodule Minga.Frontend.Adapter.GUI.ActMenuEncoder do
         visible: 1,
         offer_id: menu.id,
         role: role(menu.role),
+        bound_keys: if(menu.bound_keys?, do: 1, else: 0),
         anchor_row: row,
         anchor_column: column,
         selected: menu.selected || 0,

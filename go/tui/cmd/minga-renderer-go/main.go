@@ -61,6 +61,7 @@ func run() error {
 		tea.WithInput(terminal.NewKeyInput(tty)),
 		tea.WithOutput(filter.TrackOutput(tty)),
 		tea.WithFilter(filter.Filter),
+		tea.WithPresentedInput(),
 	}
 	if profile, forced := model.ForcedColorProfile(colorprofile.Detect(tty, os.Environ())); forced {
 		options = append(options, tea.WithColorProfile(profile))

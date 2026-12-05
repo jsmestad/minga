@@ -141,6 +141,17 @@ defmodule Minga.Storyboard.RegistryTest do
     end
   end
 
+  @tag scenario: "minga.conversation.folder_recovery"
+  test "the focused queue takes precedence over the underlying folder recovery row" do
+    Explorer.with_session(
+      fn -> Registry.drive("minga.conversation.folder_recovery") end,
+      fn session ->
+        queue = session |> Session.press("SPC a q q") |> Session.model()
+        assert Registry.classify(queue) == "minga.queue.empty"
+      end
+    )
+  end
+
   describe "built scenarios" do
     for entry <- Registry.built() do
       @id entry.id

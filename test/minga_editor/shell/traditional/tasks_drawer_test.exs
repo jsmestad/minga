@@ -11,12 +11,22 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
   alias Minga.Test.Storyboard.Session, as: StoryboardSession
   alias Minga.Test.ScriptedProvider
   alias MingaAgent.{Event, Session, SessionManager, WorkingFolder}
+  alias MingaAgent.ToolApproval.{Preview, Public, Target}
   alias MingaEditor.Agent.{ConversationWorkflow, PromptBuffer, TaskReceipts, UIState}
   alias MingaEditor.Commands.AgentSession
   alias MingaEditor.State.Conversations
 
   defp drawer(ctx) do
     StoryboardSession.model(session(ctx)).ui.tasks_drawer
+  end
+
+  defp drawer_key(ctx, <<key::utf8>>, modifiers \\ 0) do
+    offer = drawer(ctx).key_offer
+    send_gui_action(ctx, {:tasks_drawer_action, {:key, key, modifiers}, {offer, offer != 0}})
+  end
+
+  defp drawer_click(ctx, row, action, offer \\ 0) do
+    send_gui_action(ctx, {:tasks_drawer_action, {:click, row, action}, {offer, offer != 0}})
   end
 
   defp titles(%TasksDrawer{rows: rows}), do: Enum.map(rows, & &1.title)
@@ -322,9 +332,9 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     assert selected_title(drawer(ctx)) == "Show the plan limit"
     send_keys_sync(ctx, "k")
     send_keys_sync(ctx, "x")
-    send_keys_sync(ctx, "y")
+    drawer_key(ctx, "y")
 
-    assert_receive {:fake_task_answered, ^asking, :approve}
+    assert_receive {:fake_task_answered, ^asking, _target, :approve}
     assert buffer_content(ctx) == "hello world"
     refute Enum.any?(drawer(ctx).rows, &(&1.state == :needs_you))
   end
@@ -333,20 +343,19 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     test "#{key} answers with #{decision}", %{ctx: ctx} do
       asking = FakeTaskSession.start(ctx.editor, "Add tests", :needs_you, observer: self())
       send_keys_sync(ctx, "<Space>aa")
-      send_keys_sync(ctx, unquote(key))
-      assert_receive {:fake_task_answered, ^asking, unquote(decision)}
+      drawer_key(ctx, unquote(key))
+      assert_receive {:fake_task_answered, ^asking, _target, unquote(decision)}
     end
   end
 
   test "an answer key held with Control or Alt answers nothing", %{ctx: ctx} do
     FakeTaskSession.start(ctx.editor, "Add tests", :needs_you, observer: self())
     send_keys_sync(ctx, "<Space>aa")
-    send_keys_sync(ctx, "<C-y>")
-    # Alt (0x04) held with n, as the frontends send it.
-    send(ctx.editor, {:minga_input, {:key_press, ?n, 0x04}})
+    drawer_key(ctx, "y", 0x02)
+    drawer_key(ctx, "n", 0x04)
     _ = drawer(ctx)
 
-    refute_received {:fake_task_answered, _pid, _decision}
+    refute_received {:fake_task_answered, _, _, _}
     assert TasksDrawer.selected(drawer(ctx)).state == :needs_you
   end
 
@@ -369,22 +378,57 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     send_keys_sync(ctx, "<Esc>")
 
     refute drawer(ctx).visible?
-    refute_received {:fake_task_answered, _pid, _decision}
+    refute_received {:fake_task_answered, _, _, _}
 
     send_keys_sync(ctx, "<Space>aa")
     assert TasksDrawer.selected(drawer(ctx)).state == :needs_you
   end
 
-  test "a click on a row's action answers that row's task, wherever the selection is", %{ctx: ctx} do
+  test "an identical collapsed row has no approval until its current request is revealed", %{
+    ctx: ctx
+  } do
     asking = FakeTaskSession.start(ctx.editor, "Add tests", :needs_you, observer: self())
     FakeTaskSession.start(ctx.editor, "Docs", :done)
     send_keys_sync(ctx, "<Space>aa")
+    offered = TasksDrawer.selected(drawer(ctx))
     send_keys_sync(ctx, "j")
 
-    row = Enum.find(drawer(ctx).rows, &(&1.state == :needs_you))
-    send_gui_action(ctx, {:tasks_drawer_action, row.id, "y"})
+    assert %{id: row, detail: [], actions: [], approval_offer: 0} =
+             collapsed =
+             Enum.find(drawer(ctx).rows, &(&1.id == offered.id))
 
-    assert_receive {:fake_task_answered, ^asking, :approve}
+    first = FakeTaskSession.approval(asking).target
+    second = Target.new(first.session_id, "request-2", first.tool_call_id)
+
+    approval =
+      Public.new(
+        second,
+        "write_file",
+        %{"path" => "replacement.txt"},
+        Preview.new(:diff, "Create replacement.txt +1", ["+ only the replacement"])
+      )
+
+    send(ctx.editor, {:agent_event, asking, {:approval_pending, approval}})
+
+    assert Enum.find(drawer(ctx).rows, &(&1.id == row)) == collapsed
+    drawer_click(ctx, row, "y", collapsed.approval_offer)
+    drawer_click(ctx, row, "y", offered.approval_offer)
+    refute_received {:fake_task_answered, _, _, _}
+
+    send_gui_action(ctx, {:act_menu_target, {:task, row, collapsed.approval_offer}})
+    assert StoryboardSession.model(session(ctx)).ui.act_menu == :hidden
+
+    assert %{id: ^row, detail: ["Create replacement.txt +1"], approval_offer: current} =
+             TasksDrawer.selected(drawer(ctx))
+
+    send_gui_action(ctx, {:act_menu_target, {:task, row, current}})
+
+    assert %Minga.RenderModel.UI.ActMenu{title: "Create replacement.txt +1"} =
+             StoryboardSession.model(session(ctx)).ui.act_menu
+
+    send_keys_sync(ctx, "<Esc>")
+    drawer_click(ctx, row, "y", current)
+    assert_receive {:fake_task_answered, ^asking, ^second, :approve}
   end
 
   for {keys, title} <- [{"<Space>bm", "Messages"}, {"<Space>bW", "Warnings"}] do
@@ -501,7 +545,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     task = FakeTaskSession.start(ctx.editor, "Review docs", :done)
     send_keys_sync(ctx, "<Space>aa")
     assert [%{id: row}] = drawer(ctx).rows
-    send_gui_action(ctx, {:tasks_drawer_action, row, "select"})
+    drawer_click(ctx, row, "select")
 
     :sys.replace_state(ctx.editor, &MingaEditor.State.forget_agent_task(&1, task))
     assert %TasksDrawer{visible?: true, rows: [], empty: %EmptyList{selected: 0}} = drawer(ctx)
@@ -526,7 +570,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     } do
       asking = FakeTaskSession.start(ctx.editor, "Add tests", :needs_you, observer: self())
       send_keys_sync(ctx, "<Space>aa")
-      send_keys_sync(ctx, "=")
+      drawer_key(ctx, "=")
 
       model = drawer(ctx)
       assert model.view == :diff
@@ -536,9 +580,9 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       send_keys_sync(ctx, "<Esc>")
       assert drawer(ctx).view == :list and drawer(ctx).visible?
 
-      send_keys_sync(ctx, "=")
-      send_keys_sync(ctx, "t")
-      assert_receive {:fake_task_answered, ^asking, :approve_turn}
+      drawer_key(ctx, "=")
+      drawer_key(ctx, "t")
+      assert_receive {:fake_task_answered, ^asking, _target, :approve_turn}
       assert drawer(ctx).view == :list
     end
 
@@ -567,12 +611,12 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       send_keys_sync(ctx, "x")
       assert drawer(ctx).prompt =~ "Stop “Plan limit”?"
 
-      send_keys_sync(ctx, "n")
+      drawer_key(ctx, "n")
       assert drawer(ctx).prompt == ""
       refute_received {:fake_task_stopped, _pid, _target}
 
       send_keys_sync(ctx, "x")
-      send_keys_sync(ctx, "y")
+      drawer_key(ctx, "y")
       assert_receive {:fake_task_stopped, ^working, {"fake", "request-1"}}
       assert TasksDrawer.selected(drawer(ctx)).state == :stopped
     end
@@ -627,12 +671,47 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
         &MingaEditor.Shell.Traditional.TasksDrawerWorkflow.open_on(&1, asking)
       )
 
-      send_keys_sync(ctx, "y")
-      refute_received {:fake_task_answered, _pid, _decision}
+      drawer_key(ctx, "y")
+      refute_received {:fake_task_answered, _, _, _}
     end
   end
 
   describe "acting on the task you saw" do
+    test "a clipped list can reveal the same request by key or pointer without deciding it", %{
+      ctx: ctx
+    } do
+      asking = FakeTaskSession.start(ctx.editor, "Add tests", :needs_you, observer: self())
+      send_keys_sync(ctx, "<Space>aa")
+      model = drawer(ctx)
+      row = TasksDrawer.selected(model).id
+      offer = model.key_offer
+
+      for action <- [{:key, ?y, 0}, {:click, row, "n"}] do
+        send_gui_action(ctx, {:tasks_drawer_action, action, {offer, false}})
+      end
+
+      refute_received {:fake_task_answered, _, _, _}
+      assert drawer(ctx).view == :list
+
+      for action <- [{:key, ?=, 0}, {:click, row, "="}] do
+        send_gui_action(ctx, {:tasks_drawer_action, action, {offer, false}})
+        assert %TasksDrawer{view: :diff, key_offer: ^offer, view_title: title} = drawer(ctx)
+        assert title =~ "usage_limit_test.exs"
+        send_keys_sync(ctx, "<Esc>")
+      end
+
+      send_gui_action(ctx, {:act_menu_target, {:task, row, offer}})
+
+      assert %Minga.RenderModel.UI.ActMenu{title: title, id: menu} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      assert title =~ "usage_limit_test.exs"
+      send_gui_action(ctx, {:act_menu_key, menu, ?=, 0, false})
+      assert %TasksDrawer{view: :diff, key_offer: ^offer} = drawer(ctx)
+      drawer_key(ctx, "y")
+      assert_receive {:fake_task_answered, ^asking, _target, :approve}
+    end
+
     test "a key on a selected row that went away answers nothing", %{ctx: ctx} do
       first = FakeTaskSession.start(ctx.editor, "First", :needs_you, observer: self())
       second = FakeTaskSession.start(ctx.editor, "Second", :needs_you, observer: self())
@@ -652,29 +731,29 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
          }}
       )
 
-      send_keys_sync(ctx, "y")
-      refute_received {:fake_task_answered, _pid, _decision}
+      send_gui_action(ctx, {:tasks_drawer_action, {:key, ?y, 0}, {gone.approval_offer, true}})
+      refute_received {:fake_task_answered, _, _, _}
     end
 
     test "a click on a row that went away does nothing", %{ctx: ctx} do
       FakeTaskSession.start(ctx.editor, "Asking", :needs_you, observer: self())
       send_keys_sync(ctx, "<Space>aa")
-      send_gui_action(ctx, {:tasks_drawer_action, "t999", "y"})
-      refute_received {:fake_task_answered, _pid, _decision}
+      drawer_click(ctx, "t999", "y", drawer(ctx).key_offer)
+      refute_received {:fake_task_answered, _, _, _}
     end
 
     test "a click on another row leaves a pending stop unanswered", %{ctx: ctx} do
       FakeTaskSession.start(ctx.editor, "Working", :working, observer: self())
       asking = FakeTaskSession.start(ctx.editor, "Asking", :needs_you, observer: self())
       send_keys_sync(ctx, "<Space>aa")
+      row = TasksDrawer.selected(drawer(ctx))
       send_keys_sync(ctx, "j")
       send_keys_sync(ctx, "x")
       assert drawer(ctx).prompt =~ "Stop “Working”?"
 
-      row = Enum.find(drawer(ctx).rows, &(&1.state == :needs_you))
-      send_gui_action(ctx, {:tasks_drawer_action, row.id, "y"})
+      drawer_click(ctx, row.id, "y", row.approval_offer)
 
-      assert_receive {:fake_task_answered, ^asking, :approve}
+      assert_receive {:fake_task_answered, ^asking, _target, :approve}
       refute_received {:fake_task_stopped, _pid, _target}
       assert drawer(ctx).prompt == ""
     end
@@ -684,8 +763,204 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       send_keys_sync(ctx, "<Space>aa")
       send_keys_sync(ctx, "x")
       send(ctx.editor, {:agent_event, working, {:stop_target_changed, {"fake", "request-2"}}})
-      send_keys_sync(ctx, "y")
+      drawer_key(ctx, "y")
       assert_receive {:fake_task_stopped, ^working, {"fake", "request-1"}}
+    end
+
+    test "tagged Tasks keys stay out of the source's pending operator and a new Act menu", %{
+      ctx: ctx
+    } do
+      FakeTaskSession.start(ctx.editor, "Answer in Tasks", :needs_you, observer: self())
+      send_keys_sync(ctx, "<Space>aa")
+      offer = drawer(ctx).key_offer
+
+      drawer_key(ctx, "g")
+      drawer_key(ctx, ".")
+
+      assert %Minga.RenderModel.UI.ActMenu{id: menu, query: ""} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      for stale <- [0, offer] do
+        send_gui_action(ctx, {:tasks_drawer_action, {:key, ?n, 0}, {stale, stale != 0}})
+      end
+
+      assert %Minga.RenderModel.UI.ActMenu{id: ^menu, query: ""} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      refute_received {:fake_task_answered, _, _, _}
+
+      send_gui_action(ctx, {:act_menu_key, menu, 27, 0, false})
+      send_keys_sync(ctx, "qd")
+
+      for stale <- [0, offer] do
+        send_gui_action(ctx, {:tasks_drawer_action, {:key, ?w, 0}, {stale, stale != 0}})
+      end
+
+      assert buffer_content(ctx) == "hello world"
+      send_keys_sync(ctx, "w")
+      refute buffer_content(ctx) == "hello world"
+    end
+
+    test "a tagged leader chord can close the drawer without reaching its approval keys", %{
+      ctx: ctx
+    } do
+      FakeTaskSession.start(ctx.editor, "Defer from Tasks", :needs_you, observer: self())
+      send_keys_sync(ctx, "<Space>aa")
+
+      for key <- [" ", "a", "a"], do: drawer_key(ctx, key)
+
+      refute drawer(ctx).visible?
+      refute_received {:fake_task_answered, _, _, _}
+      assert buffer_content(ctx) == "hello world"
+    end
+
+    for {key, decision} <- [{13, :approve}, {?n, :reject}] do
+      test "only the presented Tasks Act menu may choose via #{inspect(decision)}", %{ctx: ctx} do
+        asking =
+          FakeTaskSession.start(ctx.editor, "Answer in Tasks", :needs_you, observer: self())
+
+        send_keys_sync(ctx, "<Space>aa")
+        drawer_key(ctx, "g")
+        drawer_key(ctx, ".")
+
+        assert %Minga.RenderModel.UI.ActMenu{id: old} =
+                 StoryboardSession.model(session(ctx)).ui.act_menu
+
+        send_gui_action(ctx, {:act_menu_key, old, 27, 0, false})
+        first = FakeTaskSession.approval(asking).target
+        second = Target.new(first.session_id, "request-2", first.tool_call_id)
+
+        approval =
+          Public.new(
+            second,
+            "write_file",
+            %{"path" => "other.txt"},
+            Preview.new(:target, "other.txt", [])
+          )
+
+        send(ctx.editor, {:agent_event, asking, {:approval_pending, approval}})
+        drawer_key(ctx, "g")
+        drawer_key(ctx, ".")
+
+        assert %Minga.RenderModel.UI.ActMenu{id: current, bound_keys?: true, title: "other.txt"} =
+                 StoryboardSession.model(session(ctx)).ui.act_menu
+
+        assert current != old
+
+        send_keys_sync(ctx, "<CR>n")
+        send_gui_action(ctx, {:act_menu_key, old, unquote(key), 0, true})
+        send_gui_action(ctx, {:act_menu_action, old, 1, true})
+        send_gui_action(ctx, {:act_menu_filter_text, old, "y\u0301"})
+        send_gui_action(ctx, {:act_menu_key, current, unquote(key), 0, false})
+        send_gui_action(ctx, {:act_menu_action, current, 1, false})
+        send_gui_action(ctx, {:act_menu_action, current, 1})
+        send_gui_action(ctx, {:act_menu_key, current, 57_353, 0, false})
+        send_gui_action(ctx, {:act_menu_key, current, 57_352, 0, false})
+
+        assert %Minga.RenderModel.UI.ActMenu{id: ^current, selected: 1, query: ""} =
+                 StoryboardSession.model(session(ctx)).ui.act_menu
+
+        refute_received {:fake_task_answered, _, _, _}
+
+        if unquote(decision) == :reject do
+          send_gui_action(ctx, {:act_menu_action, current, 2, true})
+        else
+          send_gui_action(ctx, {:act_menu_key, current, unquote(key), 0, true})
+        end
+
+        assert_receive {:fake_task_answered, ^asking, ^second, unquote(decision)}, 500
+      end
+    end
+
+    test "bound Act menu text filters without interpreting approval shortcuts", %{ctx: ctx} do
+      FakeTaskSession.start(ctx.editor, "Answer in Tasks", :needs_you, observer: self())
+      send_keys_sync(ctx, "<Space>aa")
+      drawer_key(ctx, "g")
+      drawer_key(ctx, ".")
+
+      assert %Minga.RenderModel.UI.ActMenu{id: offer} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      text = "y\u0301"
+      send_gui_action(ctx, {:act_menu_filter_text, offer, text})
+
+      assert %Minga.RenderModel.UI.ActMenu{id: ^offer, query: ^text} =
+               StoryboardSession.model(session(ctx)).ui.act_menu
+
+      refute_received {:fake_task_answered, _, _, _}
+    end
+
+    for call_id <- ["call-1", "call-2"], surface <- [:list_key, :list_click, :diff_key] do
+      test "a delayed #{surface} cannot answer the next request on the same row (#{call_id})", %{
+        ctx: ctx
+      } do
+        assert_replaced_offer(ctx, unquote(surface), unquote(call_id))
+      end
+    end
+
+    defp assert_replaced_offer(ctx, surface, call_id) do
+      FakeTaskSession.start(ctx.editor, "A keeps working", :working, observer: self())
+
+      asking =
+        FakeTaskSession.start(ctx.editor, "B needs an answer", :needs_you, observer: self())
+
+      send_keys_sync(ctx, "w<Space>aa")
+      source = {active_window_id(ctx), buffer_cursor(ctx)}
+
+      assert %{id: row, detail: ["Create test/minga_agent/usage_limit_test.exs +86"]} =
+               TasksDrawer.selected(drawer(ctx))
+
+      if surface == :diff_key do
+        drawer_key(ctx, "=")
+        assert drawer(ctx).view == :diff
+      end
+
+      first_offer = drawer(ctx).key_offer
+      first = FakeTaskSession.approval(asking).target
+      second = Target.new(first.session_id, "request-2", call_id)
+
+      approval =
+        Public.new(
+          second,
+          "write_file",
+          %{"path" => "second.txt"},
+          Preview.new(:diff, "Create second.txt +1", ["+ only R2"])
+        )
+
+      delayed =
+        case surface do
+          :list_click -> {:click, row, "a"}
+          _key -> {:key, ?a, 0}
+        end
+
+      send(ctx.editor, {:agent_event, asking, {:approval_pending, approval}})
+      send_gui_action(ctx, {:tasks_drawer_action, delayed, {first_offer, true}})
+      send_gui_action(ctx, {:tasks_drawer_action, delayed, {0, false}})
+      send_keys_sync(ctx, "y")
+      drawer_click(ctx, row, "=", first_offer)
+      send_gui_action(ctx, {:act_menu_target, {:task, row, first_offer}})
+
+      refute match?(
+               %Minga.RenderModel.UI.ActMenu{},
+               StoryboardSession.model(session(ctx)).ui.act_menu
+             )
+
+      assert %TasksDrawer{view: :list, key_offer: second_offer} = model = drawer(ctx)
+      assert %{id: ^row, detail: ["Create second.txt +1"]} = TasksDrawer.selected(model)
+      assert [%{state: :needs_you}, %{title: "A keeps working", state: :working}] = model.rows
+      refute_received {:fake_task_answered, _, _, _}
+
+      if surface == :list_click do
+        drawer_click(ctx, row, "n", second_offer)
+      else
+        drawer_key(ctx, "n")
+      end
+
+      assert_receive {:fake_task_answered, ^asking, ^second, :reject}
+      refute_received {:fake_task_answered, _, _, _}
+      send_keys_sync(ctx, "q")
+      assert {active_window_id(ctx), buffer_cursor(ctx)} == source
+      assert buffer_content(ctx) == "hello world"
     end
   end
 
@@ -719,11 +994,11 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       model = drawer(ctx)
       assert model.visible? and model.focused?
       assert selected_title(model) == "First"
-      refute_received {:fake_task_answered, _pid, _decision}
+      refute_received {:fake_task_answered, _, _, _}
 
       # The drawer opened on its own, so a letter typed right after the click answers nothing.
-      send_keys_sync(ctx, "y")
-      refute_received {:fake_task_answered, _pid, _decision}
+      drawer_key(ctx, "y")
+      refute_received {:fake_task_answered, _, _, _}
     end
 
     test "an alert answered elsewhere lands on its task as it is now" do
@@ -744,7 +1019,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       assert model.visible?
       assert %{title: "Asking"} = selected = TasksDrawer.selected(model)
       refute selected.state == :needs_you
-      refute_received {:fake_task_answered, _pid, _decision}
+      refute_received {:fake_task_answered, _, _, _}
     end
 
     test "an alert Minga no longer knows opens the drawer on the first task that needs you" do
@@ -783,7 +1058,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       send_keys_sync(ctx, "i")
       assert editor_mode(ctx) == :insert
 
-      send_gui_action(ctx, {:tasks_drawer_action, row.id, "select"})
+      drawer_click(ctx, row.id, "select")
 
       assert editor_mode(ctx) == :normal
       assert drawer(ctx).focused?
@@ -803,7 +1078,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       send_keys_sync(ctx, "i")
       assert editor_mode(ctx) == :insert
 
-      send_gui_action(ctx, {:tasks_drawer_action, "", "focus"})
+      drawer_click(ctx, "", "focus")
 
       assert editor_mode(ctx) == :normal
       assert drawer(ctx).focused?
@@ -815,7 +1090,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
 
     test "a focus click with no drawer on screen does nothing", %{ctx: ctx} do
       send_keys_sync(ctx, "i")
-      send_gui_action(ctx, {:tasks_drawer_action, "", "focus"})
+      drawer_click(ctx, "", "focus")
       assert editor_mode(ctx) == :insert
       refute drawer(ctx).visible?
     end

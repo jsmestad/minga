@@ -2915,7 +2915,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             guard decodedEnd == end, fields.visible <= 1 else { throw ProtocolDecodeError.malformed }
             if fields.visible == 0 { return (.guiActMenu(nil), 5 + payloadLength) }
             guard let role = Wire.ActMenu.Role(rawValue: fields.role), fields.offerID != 0,
-                  fields.lead.count <= 2,
+                  fields.lead.count <= 2, fields.boundKeys <= 1,
                   (fields.anchorRow < UInt16.max - 1 && fields.anchorColumn < UInt16.max - 1) ||
                     fields.anchorRow == fields.anchorColumn else {
                 throw ProtocolDecodeError.malformed
@@ -2927,7 +2927,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             return (.guiActMenu(.init(
                 offerID: fields.offerID, role: role, anchorRow: fields.anchorRow, anchorColumn: fields.anchorColumn,
                 selectedID: fields.selected, title: fields.title, query: fields.query,
-                lead: fields.lead.map(row), rows: fields.rows.map(row)
+                lead: fields.lead.map(row), rows: fields.rows.map(row), boundKeys: fields.boundKeys != 0
             )), 5 + payloadLength)
         } catch is GeneratedProtocol.DecodeError {
             throw ProtocolDecodeError.malformed
@@ -3010,7 +3010,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                     id: row.id, depth: row.depth, isLastChild: row.flags & 0x01 != 0,
                     isSelected: row.flags & 0x02 != 0, state: SpineState(wire: row.state),
                     title: row.title, words: row.words, age: row.age,
-                    detail: row.detail.map(\.text), actions: row.actions.map(hint)
+                    detail: row.detail.map(\.text), actions: row.actions.map(hint),
+                    approvalOffer: row.approvalOffer
                 )
             },
             view: Wire.TasksDrawer.View(rawValue: fields.view) ?? .list,
@@ -3020,7 +3021,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 glyph: fields.empty.glyph, title: fields.empty.title, why: fields.empty.why,
                 selected: fields.empty.selected,
                 actions: fields.empty.actions.map { Wire.EmptyListAction(id: $0.id, key: $0.key, label: $0.label) }
-            )
+            ),
+            keyOffer: fields.keyOffer
         )
         return (.guiTasksDrawer(drawer), 5 + payloadLength)
 

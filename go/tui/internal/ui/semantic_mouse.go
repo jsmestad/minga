@@ -282,13 +282,7 @@ func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		return nil, true
 	}
 	if m.layout.drawer.Contains(mouse.X, mouse.Y) {
-		if !m.floatingOverlayContains(mouse.X, mouse.Y) {
-			if packet, ok := m.tasksDrawerMousePacket(msg); ok {
-				return packet, true
-			}
-		}
-		// Borders, counts and empty rows never fall through to text.
-		return nil, true
+		return nil, true // Only the published View can activate a Tasks control.
 	}
 	if m.queueViewport.box.Contains(mouse.X, mouse.Y) && !m.floatingOverlayContains(mouse.X, mouse.Y) {
 		return nil, true // The flushed View alone can activate queue targets.
@@ -582,6 +576,10 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	queue := m.presentedAgentQueueHandler(layers)
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
+	tasks, tasksStamp := m.presentedTasksHandler(layers)
+	if m.pickerVisible() || m.whichKeyVisible() {
+		tasks, tasksStamp = nil, 0
+	}
 	diagnostics, diagnosticsStamp := m.presentedDiagnosticsHandler(layers)
 	quickfix, quickfixStamp := m.presentedQuickfixHandler(layers)
 	if m.pickerVisible() || m.whichKeyVisible() {
@@ -590,7 +588,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -643,6 +641,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && quickfix != nil {
 				quickfix(click)
 			}
+			if !claim.claimed && tasks != nil {
+				tasks(click)
+			}
 			if !claim.claimed && output.layer != nil {
 				claim.output, claim.claimed = output.press(click, layers)
 			}
@@ -671,7 +672,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ output.stamp()
+	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ output.stamp()
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
@@ -728,6 +729,7 @@ type actMenuChromeHit struct {
 	kind     actMenuTargetKind
 	key      string // An approval zone identity or task row ID.
 	pickerID uint32
+	offer    uint64
 }
 
 var actMenuHitSeed = maphash.MakeSeed()
@@ -822,7 +824,7 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 					target, _ := agentApprovalZoneTarget(row.key)
 					return protocol.EncodeGUIActMenuAgentApprovalTarget(target), true
 				case actMenuTargetTask:
-					return protocol.EncodeGUIActMenuTasksTarget(row.key), true
+					return protocol.EncodeGUIActMenuTasksTarget(row.key, row.offer), true
 				}
 			}
 		}

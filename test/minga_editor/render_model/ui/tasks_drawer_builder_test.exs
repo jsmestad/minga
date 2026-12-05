@@ -62,9 +62,18 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
     [row_id] = TasksDrawerBuilder.row_ids(tasks)
 
     list = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true, nil)
-    assert [%{title: title, detail: [detail]}] = list.rows
+
+    assert [
+             %{
+               title: title,
+               detail: ["Open the task to inspect its request."],
+               actions: [{"↩", "Open conversation"}],
+               approval_offer: 0
+             }
+           ] =
+             list.rows
+
     assert String.length(title) == 400
-    assert String.length(detail) <= 400
     assert is_binary(TasksDrawerEncoder.encode_command(list))
 
     {:ok, entry} = Tasks.fetch(tasks, pid)
@@ -72,9 +81,57 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
     assert Enum.at(lines, 5_000) =~ "more lines"
     assert Enum.at(lines, 5_001) == nil
 
-    diff = TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:diff, row_id}), 1, true, nil)
-    assert diff.view_lines == lines
+    diff =
+      TasksDrawerBuilder.build(
+        tasks,
+        Drawers.show(drawers, {:diff, row_id, list.key_offer}),
+        1,
+        true,
+        nil
+      )
+
+    assert diff.view == :list
+    assert diff.key_offer == 0
     assert is_binary(TasksDrawerEncoder.encode_command(diff))
+  end
+
+  test "list and Diff retain the distinguishing suffix of a long, representable approval" do
+    pid = spawn(fn -> :ok end)
+    prefix = String.duplicate("common/", 80)
+    {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
+
+    for file <- ["api.txt", "web.txt"] do
+      path = prefix <> file
+
+      approval =
+        Public.new(
+          Target.new("session-1", file, "call-1"),
+          "write_file",
+          %{"path" => path},
+          Preview.new(:diff, path, ["+hello"])
+        )
+
+      tasks =
+        Tasks.new()
+        |> Tasks.follow(pid, 0, title: "Edit file")
+        |> Tasks.observe(pid, {:approval_pending, approval}, 1)
+
+      [row] = TasksDrawerBuilder.row_ids(tasks)
+      selected = Drawers.select(drawers, row)
+      list = TasksDrawerBuilder.build(tasks, selected, 1, true, nil)
+      assert [%{detail: [^path]}] = list.rows
+
+      diff =
+        TasksDrawerBuilder.build(
+          tasks,
+          Drawers.show(selected, {:diff, row, list.key_offer}),
+          1,
+          true,
+          nil
+        )
+
+      assert String.ends_with?(diff.view_title, path)
+    end
   end
 
   test "a task that waits for you to save a file needs you, says which file, and offers only Open and Stop" do

@@ -17,14 +17,16 @@ func tasksDrawerModel(t *testing.T, focused uint8) Model {
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiTasksDrawer: {TasksDrawer: generated.GuiTasksDrawerFields{
 			Visible: 1, Focused: focused, Name: "*minga-tasks*", Title: "Minga Tasks",
-			Counts: []generated.TasksDrawerCount{{State: 2, Count: 1}, {State: 1, Count: 2}},
-			Hints:  []generated.TasksDrawerHint{{Key: "j/k", Label: "move"}, {Key: "q", Label: "close"}},
+			KeyOffer: 51,
+			Counts:   []generated.TasksDrawerCount{{State: 2, Count: 1}, {State: 1, Count: 2}},
+			Hints:    []generated.TasksDrawerHint{{Key: "j/k", Label: "move"}, {Key: "q", Label: "close"}},
 			Rows: []generated.TasksDrawerRow{
 				{
 					ID: "t1", Flags: tasksDrawerRowFlagSelected, State: 2, Title: "Add tests for the classifier",
 					Words: "Needs you · wants to change a file", Age: "2m",
-					Detail:  []generated.TasksDrawerLine{{Text: "Create test/usage_limit_test.exs +86"}},
-					Actions: []generated.TasksDrawerHint{{Key: "y", Label: "Approve once"}, {Key: "n", Label: "Deny"}},
+					Detail:        []generated.TasksDrawerLine{{Text: "Create test/usage_limit_test.exs +86"}},
+					Actions:       []generated.TasksDrawerHint{{Key: "y", Label: "Approve once"}, {Key: "n", Label: "Deny"}},
+					ApprovalOffer: 51,
 				},
 				{ID: "t2", State: 1, Title: "Show the plan limit", Words: "Running edit_file", Age: "4m"},
 				{ID: "t2.s1", Depth: 1, Flags: tasksDrawerRowFlagLast, State: 1, Title: "Fact-check", Words: "Working", Age: "now"},
@@ -62,24 +64,255 @@ func TestTasksDrawerIsARealSplitWithItsHeaderRowsAndHints(t *testing.T) {
 	}
 }
 
-func TestTasksDrawerClicksNameTheRowTheyHit(t *testing.T) {
+func TestTasksDrawerClicksUseTheFlushedRowOffer(t *testing.T) {
 	model := tasksDrawerModel(t, 1)
-	approve := waitForZone(t, model, zoneIDTasksDrawerAction("t1", "y"))
-	if packet, ok := model.semanticMousePacket(clickAt(approve)); !ok || !bytes.Equal(packet, protocol.EncodeGUITasksDrawerAction("t1", "y")) {
-		t.Fatalf("an action click names its row and key, ok=%v packet=%v", ok, packet)
-	}
-	row := waitForZone(t, model, zoneIDTasksDrawerRow("t2.s1"))
-	if packet, ok := model.semanticMousePacket(clickAt(row)); !ok || !bytes.Equal(packet, protocol.EncodeGUITasksDrawerAction("t2.s1", "select")) {
-		t.Fatalf("a row click selects that row, ok=%v packet=%v", ok, packet)
-	}
-	closeZone := waitForZone(t, model, tasksDrawerCloseZone)
-	if packet, ok := model.semanticMousePacket(clickAt(closeZone)); !ok || !bytes.Equal(packet, protocol.EncodeGUITasksDrawerAction("", "q")) {
-		t.Fatalf("the close hint closes the drawer, ok=%v packet=%v", ok, packet)
-	}
+	shown := model.View()
+	approve := clickAt(waitForZone(t, model, zoneIDTasksDrawerAction("t1", "y")))
+	row := clickAt(waitForZone(t, model, zoneIDTasksDrawerRow("t2.s1")))
+	close := clickAt(waitForZone(t, model, tasksDrawerCloseZone))
 	drawer := model.layout.drawer
 	empty := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: drawer.X + 2, Y: drawer.Y + drawer.Height - 2})
-	if packet, ok := model.semanticMousePacket(empty); !ok || !bytes.Equal(packet, protocol.EncodeGUITasksDrawerAction("", "focus")) {
-		t.Fatalf("a click on the drawer's empty space gives it the keyboard, ok=%v packet=%v", ok, packet)
+
+	replaced := model.chrome[generated.OPGuiTasksDrawer]
+	replaced.TasksDrawer.Rows[0].ApprovalOffer = 52
+	replaced.TasksDrawer.KeyOffer = 52
+	model.chrome[generated.OPGuiTasksDrawer] = replaced
+	next := model.View()
+
+	for _, test := range []struct {
+		view  tea.View
+		click tea.MouseClickMsg
+		want  []byte
+	}{
+		{shown, approve, protocol.EncodeGUITasksDrawerAction("t1", "y", 51, true)},
+		{next, approve, protocol.EncodeGUITasksDrawerAction("t1", "y", 52, true)},
+		{shown, row, protocol.EncodeGUITasksDrawerAction("t2.s1", "select", 0, false)},
+		{shown, close, protocol.EncodeGUITasksDrawerAction("", "q", 0, false)},
+		{shown, empty, protocol.EncodeGUITasksDrawerAction("", "focus", 0, false)},
+	} {
+		test.view.OnMouse(test.click)
+		if got := model.presentedClick.take(); !got.claimed || !bytes.Equal(got.packet, test.want) {
+			t.Fatalf("published click at %v sent %x, want %x", test.click.Mouse(), got.packet, test.want)
+		}
+	}
+}
+
+func TestTasksDrawerKeyKeepsItsPaintedOfferAcrossNewCommits(t *testing.T) {
+	packets := make(chan []byte, 16)
+	model := tasksDrawerModel(t, 1)
+	model.out = packets
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 14}}
+	key := tea.KeyPressMsg(tea.Key{Code: 'n', Mod: tea.ModAlt})
+	model.View()
+	painted := model.tasksKeyboard.current
+	if model.View().InputBinding != painted.binding {
+		t.Fatal("unchanged paints did not retain the same key binding")
+	}
+	replaced := model.chrome[generated.OPGuiTasksDrawer]
+	replaced.TasksDrawer.KeyOffer = 52
+	model.chrome[generated.OPGuiTasksDrawer] = replaced
+	model.View()
+	fresh := model.tasksKeyboard.current
+	repeated := tea.KeyPressMsg(tea.Key{Code: 'n', Mod: tea.ModAlt, IsRepeat: true})
+	replaced.TasksDrawer.KeyOffer = 0
+	model.chrome[generated.OPGuiTasksDrawer] = replaced
+	model.View()
+	answerless := model.tasksKeyboard.current
+
+	for _, tt := range []struct {
+		key       tea.Msg
+		committed uint64
+		want      uint64
+	}{
+		{painted.capture(key), 52, 51},
+		{fresh.capture(key), 52, 52},
+		{fresh.capture(repeated), 52, 0},
+		{answerless.capture(key), 52, 0},
+	} {
+		replaced.TasksDrawer.KeyOffer = tt.committed
+		model.chrome[generated.OPGuiTasksDrawer] = replaced
+		result, _ := model.Update(tt.key)
+		model = result.(Model)
+		select {
+		case got := <-packets:
+			if want := protocol.EncodeGUITasksDrawerKey('n', protocol.ModAlt, tt.want, tt.want != 0); !bytes.Equal(got, want) {
+				t.Fatalf("captured key sent %x, want %x", got, want)
+			}
+		default:
+			t.Fatal("captured Tasks key lost its origin")
+		}
+	}
+
+	// A still-visible drawer does not capture keys while the source owns them.
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 0}}
+	if model.View().InputBinding != nil {
+		t.Fatal("a visible, unfocused drawer must not bind source keys")
+	}
+	model.Update(key)
+	select {
+	case got := <-packets:
+		if cp, mods, ok := protocol.KeyPressIdentity(got); !ok || cp != 'n' || mods != protocol.ModAlt {
+			t.Fatalf("source key was not preserved as editor input: %x", got)
+		}
+	default:
+		t.Fatal("source key was not sent")
+	}
+}
+
+func TestClippedTasksRequestCannotPublishApprovalAuthority(t *testing.T) {
+	model := tasksDrawerModel(t, 1)
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 14}}
+	visible := model.View()
+	if model.tasksKeyboard.current == nil || model.tasksKeyboard.current.offer != 51 {
+		t.Fatal("a fully shown approval did not carry its offer")
+	}
+	// Three rows fit the frame and selected row heading, not its target.
+	model.layout.drawer.Height = 3
+	clipped := model.View()
+	if !strings.Contains(clipped.Content, "Add tests for the classifier") || strings.Contains(clipped.Content, "usage_limit_test.exs") {
+		t.Fatalf("wanted a visible heading and clipped target:\n%s", ansi.Strip(clipped.Content))
+	}
+	if clipped.InputBinding == nil || clipped.InputBinding == visible.InputBinding ||
+		model.tasksKeyboard.current.offer != 51 || model.tasksKeyboard.current.targetVisible {
+		t.Fatal("a clipped request must retain its exact reveal offer without approval authority")
+	}
+	packets := make(chan []byte, 1)
+	model.out = packets
+	model.Update(model.tasksKeyboard.current.capture(tea.KeyPressMsg(tea.Key{Code: '=', Text: "="})))
+	select {
+	case got := <-packets:
+		if !bytes.Equal(got, protocol.EncodeGUITasksDrawerKey('=', 0, 51, false)) {
+			t.Fatalf("clipped reveal sent %x", got)
+		}
+	default:
+		t.Fatal("clipping swallowed the reveal key")
+	}
+	click := clickAt(waitForZone(t, model, zoneIDTasksDrawerRow("t1")))
+	click.Button = tea.MouseRight
+	clipped.OnMouse(click)
+	if got := model.presentedClick.take(); !bytes.Equal(got.packet, protocol.EncodeGUIActMenuTasksTarget("t1", 51)) {
+		t.Fatalf("clipped right-click lost the presented request offer: %x", got.packet)
+	}
+}
+
+func TestTasksApprovalLabelsDistinguishLongTargetsAt80By24(t *testing.T) {
+	packets := make(chan []byte, 1)
+	model := tasksDrawerModel(t, 1)
+	model.out = packets
+	model.width, model.layout.drawer.Width = 80, 80
+	drawer := model.chrome[generated.OPGuiTasksDrawer]
+	menu := generated.GuiActMenuFields{
+		Visible: 1, BoundKeys: 1, AnchorRow: actMenuCenter, AnchorColumn: actMenuCenter,
+		Lead: []generated.ActMenuRow{{ID: 1, Key: "y", Label: "Approve once"}},
+	}
+	prefix := "Edit apps/" + strings.Repeat("the-common-path/", 7)
+	key := tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"})
+	checkKey := func(want []byte) {
+		t.Helper()
+		model.Update(model.tasksKeyboard.current.capture(key))
+		select {
+		case got := <-packets:
+			if !bytes.Equal(got, want) {
+				t.Fatalf("painted key sent %x, want %x", got, want)
+			}
+		default:
+			t.Fatal("painted key was not sent")
+		}
+	}
+	for index, filename := range []string{"api.txt", "web.txt"} {
+		title := prefix + filename
+		offer := uint64(51 + index)
+		drawer.TasksDrawer.Rows[0].Detail[0].Text = title
+		drawer.TasksDrawer.Rows[0].ApprovalOffer = offer
+		drawer.TasksDrawer.KeyOffer = offer
+		drawer.TasksDrawer.View = tasksDrawerViewList
+		model.chrome[generated.OPGuiTasksDrawer] = drawer
+		delete(model.chrome, generated.OPGuiActMenu)
+		model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 14}}
+		shown := model.View()
+		if !strings.Contains(ansi.Strip(shown.Content), filename) {
+			t.Fatalf("selected request lost its filename in the 80×24 drawer:\n%s", ansi.Strip(shown.Content))
+		}
+		checkKey(protocol.EncodeGUITasksDrawerKey('y', 0, offer, true))
+		shown.OnMouse(clickAt(waitForZone(t, model, zoneIDTasksDrawerAction("t1", "y"))))
+		if got := model.presentedClick.take(); !bytes.Equal(got.packet, protocol.EncodeGUITasksDrawerAction("t1", "y", offer, true)) {
+			t.Fatalf("drawer click = %x for %s", got.packet, filename)
+		}
+
+		drawer.TasksDrawer.View, drawer.TasksDrawer.ViewTitle = tasksDrawerViewDiff, title
+		model.chrome[generated.OPGuiTasksDrawer] = drawer
+		if shown := model.View(); !strings.Contains(ansi.Strip(shown.Content), filename) {
+			t.Fatalf("Diff clipped the request filename on 80×24:\n%s", ansi.Strip(shown.Content))
+		}
+		checkKey(protocol.EncodeGUITasksDrawerKey('y', 0, offer, true))
+
+		menu.OfferID, menu.Title = uint64(61+index), title
+		model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{ActMenu: menu}
+		model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 16}}
+		menuView := model.View()
+		if !strings.Contains(ansi.Strip(menuView.Content), filename) {
+			t.Fatalf("Act menu clipped the request filename on 80×24:\n%s", ansi.Strip(menuView.Content))
+		}
+		checkKey(protocol.EncodeGUIActMenuKey(menu.OfferID, 'y', 0, true))
+		_, painted := model.floatingActMenu()
+		if len(painted.rows) != 1 {
+			t.Fatal("wrapped title displaced the decision button")
+		}
+		box := painted.rows[0].box
+		click := tea.MouseClickMsg(tea.Mouse{X: box.X, Y: box.Y, Button: tea.MouseLeft})
+		menuView.OnMouse(click)
+		if got := model.presentedClick.take(); !bytes.Equal(got.packet, protocol.EncodeGUIBoundActMenuAction(menu.OfferID, 1, true)) {
+			t.Fatalf("Act menu click = %x for %s", got.packet, filename)
+		}
+	}
+
+	// A label that cannot fit still emits menu-specific keys without decision authority.
+	menu.Title = strings.Repeat("too long to fit/", 160)
+	model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{ActMenu: menu}
+	clippedMenu := model.View()
+	checkKey(protocol.EncodeGUIActMenuKey(menu.OfferID, 'y', 0, false))
+	_, painted := model.floatingActMenu()
+	if len(painted.rows) != 1 {
+		t.Fatal("clipped menu request hid the existing pointer control")
+	}
+	box := painted.rows[0].box
+	clippedMenu.OnMouse(tea.MouseClickMsg(tea.Mouse{X: box.X, Y: box.Y, Button: tea.MouseLeft}))
+	if got := model.presentedClick.take(); !bytes.Equal(got.packet, protocol.EncodeGUIBoundActMenuAction(menu.OfferID, 1, false)) {
+		t.Fatalf("clipped menu pointer sent authority: %x", got.packet)
+	}
+}
+
+func TestTasksComposedTextFiltersOnlyTheCapturedActMenu(t *testing.T) {
+	packets := make(chan []byte, 4)
+	model := tasksDrawerModel(t, 1)
+	model.out = packets
+	const text = "y\u0301"
+	key := tea.KeyPressMsg(tea.Key{Code: 'y', Text: text})
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 14}}
+	model.View()
+	drawerKey := model.tasksKeyboard.current.capture(key)
+	model.Update(drawerKey)
+	if len(packets) != 0 {
+		t.Fatal("a composed key must not invoke the drawer's approval shortcut")
+	}
+
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 16}}
+	model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{ActMenu: generated.GuiActMenuFields{Visible: 1, OfferID: 61, BoundKeys: 1}}
+	model.View()
+	menu := model.tasksKeyboard.current
+	menuKey := menu.capture(key)
+	menuPaste := menu.capturePaste(tea.PasteMsg{Content: text})
+	model.chrome[generated.OPGuiActMenu] = protocol.ChromePayload{ActMenu: generated.GuiActMenuFields{Visible: 1, OfferID: 62, BoundKeys: 1}}
+	for _, input := range []tea.Msg{menuKey, menuPaste} {
+		model.Update(input)
+		select {
+		case got := <-packets:
+			if want := protocol.EncodeGUIActMenuFilterText(61, text); !bytes.Equal(got, want) {
+				t.Fatalf("composed text sent %x, want the original menu's entire text %x", got, want)
+			}
+		default:
+			t.Fatal("composed text was dropped instead of going to the menu filter")
+		}
 	}
 }
 
@@ -159,7 +392,7 @@ func TestEmptyTasksDrawerSaysWhatHappenedAndItsStepsRunTheirCommands(t *testing.
 		SurfaceID: surfaceIDTasksDrawer, Rect: generated.Rect{Row: 12, Col: 0, Width: 100, Height: 9}, Z: 175, HitKind: 8,
 	}}
 	model.layout = model.computeLayout()
-	_ = model.View()
+	shown := model.View()
 
 	text := ansi.Strip(strings.Join(model.renderTasksDrawer(model.chrome[generated.OPGuiTasksDrawer].TasksDrawer, 100, 9), "\n"))
 	for _, want := range []string{"No one's at the table yet.", "Give Minga a task.", "c", "New task", "SPC a S h", "Resume an earlier session"} {
@@ -169,8 +402,9 @@ func TestEmptyTasksDrawerSaysWhatHappenedAndItsStepsRunTheirCommands(t *testing.
 	}
 
 	step := waitForZone(t, model, zoneIDTasksDrawerEmptyAction(1))
-	if packet, ok := model.semanticMousePacket(clickAt(step)); !ok || !bytes.Equal(packet, protocol.EncodeGUIExecuteCommand("agent_session_history")) {
-		t.Fatalf("a next step runs its command, ok=%v packet=%v", ok, packet)
+	shown.OnMouse(clickAt(step))
+	if hit := model.presentedClick.take(); !hit.claimed || !bytes.Equal(hit.packet, protocol.EncodeGUIExecuteCommand("agent_session_history")) {
+		t.Fatalf("a next step runs its command, claimed=%v packet=%v", hit.claimed, hit.packet)
 	}
 }
 
@@ -229,8 +463,10 @@ func TestNarrowTasksDrawerViewHeadingKeepsItsTrailingInset(t *testing.T) {
 		ViewTitle: "Add tests for the usage-limit classifier · Create test/minga_agent/usage_limit_test.exs +86",
 		ViewLines: []generated.TasksDrawerLine{{Text: "+ defmodule ATest do"}},
 	}
-	heading := ansi.Strip(model.tasksDrawerViewLines(drawer, 60, 4)[0])
-	if ansi.StringWidth(heading) != 60 || !strings.HasSuffix(heading, "… ") {
-		t.Fatalf("a cut heading ends in an ellipsis one column before the edge: %q", heading)
+	lines := model.tasksDrawerViewLines(drawer, 60, 4)
+	heading, continuation := ansi.Strip(lines[0]), ansi.Strip(lines[1])
+	if ansi.StringWidth(heading) != 60 || !strings.HasSuffix(heading, " ") ||
+		!strings.Contains(continuation, "usage_limit_test.exs +86") {
+		t.Fatalf("wrapped target lost its trailing inset or filename: %q / %q", heading, continuation)
 	}
 }
