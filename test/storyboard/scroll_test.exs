@@ -11,6 +11,7 @@ defmodule Minga.Storyboard.ScrollTest do
 
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Session
+  alias MingaEditor.Frontend.Capabilities
 
   @moduletag :storyboard
 
@@ -31,6 +32,43 @@ defmodule Minga.Storyboard.ScrollTest do
   @start_top 264
   @rows 35
   @half_page div(@rows, 2)
+
+  describe "text width available to horizontal cursor motion" do
+    for {frontend, line_count, reserved} <- [
+          {:tui, 40, 1},
+          {:tui, 1, 0},
+          {:native_gui, 40, 0}
+        ] do
+      test "#{frontend} with #{line_count} lines reserves #{reserved} scrollbar cells" do
+        session =
+          Session.start(
+            rendering: :enabled,
+            file_name: "notes.txt",
+            content:
+              String.duplicate("x", 200) <> String.duplicate("\nshort", unquote(line_count) - 1),
+            cursor: {0, 0},
+            capabilities: %Capabilities{frontend_type: unquote(frontend), semantic_ui: true}
+          )
+          |> Session.open_file()
+          |> paste_prompt(":", "set nowrap")
+          |> Session.settle()
+
+        try do
+          session = Session.press(session, "$")
+          presented = Session.presented(session)
+
+          %{geometry: %{viewport: %{cols: pane_cols}}} =
+            Minga.Test.HeadlessPort.window(session.ctx.port, Session.window_id(session))
+
+          assert cursor(session) == {0, 199}
+          assert presented.text_cols == pane_cols - unquote(reserved)
+          assert presented.left == 200 - presented.text_cols
+        after
+          Session.stop(session)
+        end
+      end
+    end
+  end
 
   describe "bug 1: keys and the wheel reach the same viewport" do
     setup :open_file
