@@ -14,8 +14,8 @@ defmodule MingaEditor.Input.ClipboardPaste do
   alias MingaEditor.State
   alias MingaEditor.State.Interaction
 
-  @enforce_keys [:request, :timer, :target]
-  defstruct [:request, :timer, :target, events: :queue.new()]
+  @enforce_keys [:request, :timer, :target, :events]
+  defstruct [:request, :timer, :target, :events]
 
   @type t :: %__MODULE__{
           request: :gen_server.request_id(),
@@ -31,7 +31,7 @@ defmodule MingaEditor.Input.ClipboardPaste do
     target = target(state)
     request = Minga.Clipboard.request_read(state.interaction.clipboard_server)
     timer = Process.send_after(self(), {:clipboard_paste_timeout, request}, 6_000)
-    put(state, %__MODULE__{request: request, timer: timer, target: target})
+    put(state, %__MODULE__{request: request, timer: timer, target: target, events: :queue.new()})
   end
 
   @doc "Retains a later frontend event in arrival order."
