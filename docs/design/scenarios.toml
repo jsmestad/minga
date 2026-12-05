@@ -1581,7 +1581,7 @@ frontends = ["macos", "tui"]
 status = "designed"
 boards = { macos = "V41Talk.dc.html", tui = "V41TuiTalkOpen.dc.html" }
 exits = [
-  { key = "esc esc SPC a v", click = "close split", to = "edit.plain" },
+  { key = "esc esc", click = "close split", to = "edit.plain" },
 ]
 notes = "The collapsed row names the missing folder and offers New conversation in folder… without a warning banner. The keyboard path is SPC a S f in Normal mode."
 
