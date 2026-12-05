@@ -1107,7 +1107,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   end
 
   defp apply_semantic_target(state, %Target{}, :dismiss, :picker_dismissal),
-    do: PickerUI.close(state)
+    do: PickerUI.cancel(state)
 
   defp apply_semantic_target(state, %Target{}, :accept, {:prompt, generation, id}),
     do: MingaEditor.PromptUI.activate(state, generation, id)

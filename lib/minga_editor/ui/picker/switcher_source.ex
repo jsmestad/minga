@@ -277,10 +277,6 @@ defmodule MingaEditor.UI.Picker.SwitcherSource do
   def pin_path(%Item{}), do: nil
 
   @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state), do: Source.restore_or_keep(state)
-
-  @impl true
   @spec actions(Item.t()) :: [Source.action_entry()]
   def actions(%Item{id: {:buffer, _pid}}), do: [{"Open", :open}]
   def actions(%Item{id: {:next_step, _step}}), do: []

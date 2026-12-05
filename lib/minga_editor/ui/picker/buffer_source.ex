@@ -12,7 +12,6 @@ defmodule MingaEditor.UI.Picker.BufferSource do
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Empty
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
   alias MingaEditor.UI.Picker.SwitcherNextSteps
 
   alias Minga.Buffer
@@ -132,9 +131,6 @@ defmodule MingaEditor.UI.Picker.BufferSource do
       end
     end
   end
-
-  @impl true
-  def on_cancel(state), do: Source.restore_or_keep(state)
 
   @impl true
   @spec actions(Item.t()) :: [MingaEditor.UI.Picker.Source.action_entry()]

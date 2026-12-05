@@ -39,10 +39,6 @@ defmodule MingaEditor.UI.Picker.BufferAllSource do
   def on_select(item, state), do: BufferSource.on_select(item, state)
 
   @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state), do: BufferSource.on_cancel(state)
-
-  @impl true
   @spec actions(Item.t()) :: [MingaEditor.UI.Picker.Source.action_entry()]
   def actions(item), do: BufferSource.actions(item)
 

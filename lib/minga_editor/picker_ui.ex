@@ -36,7 +36,6 @@ defmodule MingaEditor.PickerUI do
   alias MingaEditor.State.Picker.Extension, as: ExtensionPicker
   alias MingaEditor.State.Picker.ActivationOffer
   alias MingaEditor.State.BufferLifecycle
-  alias MingaEditor.State.Buffers
   alias MingaEditor.UI.Picker
   alias MingaEditor.UI.Picker.BufferAllSource
   alias MingaEditor.UI.Picker.BufferSource
@@ -124,14 +123,12 @@ defmodule MingaEditor.PickerUI do
       {:ok, title, preview?, live_file_preview?} ->
         state = prepare_picker_open(state)
 
-        origin =
-          if live_file_preview? and is_integer(picker_restore_index(state)),
-            do: state.workspace.buffers.active
+        origin = if live_file_preview?, do: Source.capture_origin(state)
 
-        extension = ExtensionPicker.new(args, preview?, origin)
+        extension = ExtensionPicker.new(args, preview?)
         max_vis = max(state.frontend.terminal_viewport.rows - 3, 5)
         picker = Picker.new([], title: title, max_visible: max_vis, results: :all)
-        picker_state = PickerState.extension_loading(picker, source, owner, extension)
+        picker_state = PickerState.extension_loading(picker, source, owner, extension, origin)
         state = ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
 
         case state.shell_runtime.state.modal do
@@ -225,12 +222,11 @@ defmodule MingaEditor.PickerUI do
         picker,
         source_module,
         callback_source,
-        picker_restore_index(state),
+        Source.capture_origin(state),
         state.appearance.theme,
         context,
         layout
       )
-      |> PickerState.remember_origin_cursor(picker_restore_cursor(state))
 
     {picker_state, revision} =
       PickerState.begin_fetch(picker_state, fetch_identity(source_module, source_context))
@@ -451,13 +447,12 @@ defmodule MingaEditor.PickerUI do
         picker: picker,
         source: source_module,
         callback_source: callback_source,
-        restore: picker_restore_index(state),
+        restore: Source.capture_origin(state),
         restore_theme: state.appearance.theme,
         context: context,
         layout: layout
       }
       |> PickerState.begin_query_session()
-      |> PickerState.remember_origin_cursor(picker_restore_cursor(state))
       |> offer_fallback_when_empty()
 
     MingaEditor.Shell.Traditional.ModalWorkflow.open(
@@ -935,7 +930,7 @@ defmodule MingaEditor.PickerUI do
   @spec run_command(state(), PickerState.t(), picker_command() | atom()) ::
           state() | {state(), action()}
 
-  defp run_command(state, %PickerState{}, :picker_cancel), do: cancel_picker(state)
+  defp run_command(state, %PickerState{}, :picker_cancel), do: cancel(state)
 
   defp run_command(
          state,
@@ -1872,8 +1867,9 @@ defmodule MingaEditor.PickerUI do
 
   defp cancel_current_preview(state), do: state
 
-  @spec cancel_picker(state()) :: state()
-  defp cancel_picker(state) do
+  @doc "Cancels the open picker, restoring its origin rather than accepting a preview."
+  @spec cancel(state()) :: state()
+  def cancel(state) do
     case picker_state(state) do
       %PickerState{extension: %ExtensionPicker{}} ->
         close(state)
@@ -1882,7 +1878,7 @@ defmodule MingaEditor.PickerUI do
         return_to_parent(state)
 
       %PickerState{source: source, callback_source: owner} ->
-        close(Source.on_cancel(source, state, owner))
+        state |> restore_picker_origin() |> then(&Source.on_cancel(source, &1, owner)) |> close()
     end
   end
 
@@ -2140,26 +2136,6 @@ defmodule MingaEditor.PickerUI do
 
   # ── Private helpers ──────────────────────────────────────────────────────────
 
-  @spec picker_restore_index(state()) :: non_neg_integer() | nil
-  defp picker_restore_index(state) do
-    buffer = state.workspace.buffers.active
-    windows = state.workspace.windows
-
-    case Map.get(windows.map, windows.active) do
-      %{content: {:buffer, ^buffer}} when is_pid(buffer) -> state.workspace.buffers.active_index
-      _non_buffer_surface -> nil
-    end
-  end
-
-  # The origin cursor goes with the origin buffer: previews in the same buffer move it.
-  @spec picker_restore_cursor(state()) :: Minga.Buffer.position() | nil
-  defp picker_restore_cursor(state) do
-    case {picker_restore_index(state), state.workspace.buffers.active} do
-      {idx, buffer} when is_integer(idx) and is_pid(buffer) -> Minga.Buffer.cursor(buffer)
-      _no_origin -> nil
-    end
-  end
-
   # Restores the buffer that was active when the picker opened before promoting a preview.
   # Preview leaves the tab bar unchanged, so the outgoing tab must be snapshotted from
   # the original buffer, not the preview buffer currently shown in the window.
@@ -2175,30 +2151,25 @@ defmodule MingaEditor.PickerUI do
 
   defp restore_picker_origin(
          %{shell_runtime: %{state: %{modal: {:picker, %{picker_ui: picker_ui}}}}} = state
-       )
-       when is_integer(picker_ui.restore) do
-    Source.restore_origin(state, picker_ui.restore, picker_ui.restore_cursor)
+       ) do
+    Source.restore_origin(state, picker_ui.restore)
   end
 
   defp restore_picker_origin(state), do: state
 
   @spec restore_live_origin(state()) :: state()
   defp restore_live_origin(
-         %{shell_runtime: %{state: %{modal: {:picker, payload}}}, workspace: %{buffers: buffers}} =
-           state
-       ) do
-    case payload.picker_ui do
-      %PickerState{extension: %ExtensionPicker{live_origin: pid}}
-      when is_pid(pid) and pid != buffers.active ->
-        case Buffers.switch_to_pid(buffers, pid) do
-          ^buffers -> state
-          origin -> MingaEditor.BufferActivation.activate(state, origin, notify_shell?: false)
-        end
-
-      _picker ->
-        state
-    end
-  end
+         %{
+           shell_runtime: %{
+             state: %{
+               modal:
+                 {:picker,
+                  %{picker_ui: %PickerState{extension: %ExtensionPicker{}, restore: origin}}}
+             }
+           }
+         } = state
+       ),
+       do: Source.restore_origin(state, origin, notify_shell?: false)
 
   defp restore_live_origin(state), do: state
 
@@ -2298,7 +2269,8 @@ defmodule MingaEditor.PickerUI do
       %PickerState{
         source: ^source,
         callback_source: ^owner,
-        extension: %ExtensionPicker{preview: {:pending, ^revision, ^id}, live_origin: origin},
+        extension: %ExtensionPicker{preview: {:pending, ^revision, ^id}},
+        restore: origin,
         picker: picker
       } ->
         if Picker.selected_id(picker) == {:extension_item, id} do
@@ -2317,16 +2289,21 @@ defmodule MingaEditor.PickerUI do
 
   def apply_preview_result(_state, _source, _owner, _revision, _id, _result), do: :stale
 
-  @spec preview_file_live(state(), pid() | nil, PublicSource.preview_result()) :: state()
-  defp preview_file_live(state, origin, {:file, path, _lines}) when is_pid(origin) do
-    preview_state = %{
-      state
-      | buffer_lifecycle: BufferLifecycle.expect_buffer(state.buffer_lifecycle, :preview)
-    }
+  @spec preview_file_live(state(), PickerState.origin() | nil, PublicSource.preview_result()) ::
+          state()
+  defp preview_file_live(state, %{} = origin, {:file, path, _lines}) do
+    if Source.origin_focused?(state, origin) do
+      preview_state = %{
+        state
+        | buffer_lifecycle: BufferLifecycle.expect_buffer(state.buffer_lifecycle, :preview)
+      }
 
-    case BufferRegistry.open_or_activate_path(preview_state, path, existing_target: :buffer) do
-      {:ok, new_state, _pid, _status} -> new_state
-      {:error, _reason} -> restore_live_origin(state)
+      case BufferRegistry.open_or_activate_path(preview_state, path, existing_target: :buffer) do
+        {:ok, new_state, _pid, _status} -> new_state
+        {:error, _reason} -> restore_live_origin(state)
+      end
+    else
+      state
     end
   end
 

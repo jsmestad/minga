@@ -12,7 +12,6 @@ defmodule MingaEditor.UI.Picker.JumpListSource do
   alias MingaEditor.JumpList
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
 
   @impl true
   @spec title() :: String.t()
@@ -39,10 +38,6 @@ defmodule MingaEditor.UI.Picker.JumpListSource do
     do: Marks.jump_to_index(state, index)
 
   def on_select(_item, state), do: state
-
-  @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state), do: Source.restore_or_keep(state)
 
   @spec item(pid(), Buffer.position(), non_neg_integer(), non_neg_integer()) :: Item.t()
   defp item(buffer, {line, col}, index, walk_index) do

@@ -23,7 +23,6 @@ defmodule MingaEditor.UI.Picker.LocationSource do
   alias MingaEditor.LspLocationNavigation
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
-  alias MingaEditor.UI.Picker.Source
 
   @impl true
   @spec title() :: String.t()
@@ -55,12 +54,6 @@ defmodule MingaEditor.UI.Picker.LocationSource do
 
   def on_select(%Item{id: {path, line, col}}, state) do
     LspLocationNavigation.open(state, path, {line, col}, nil)
-  end
-
-  @impl true
-  @spec on_cancel(term()) :: term()
-  def on_cancel(state) do
-    Source.restore_or_keep(state)
   end
 
   # ── Private ────────────────────────────────────────────────────────────────

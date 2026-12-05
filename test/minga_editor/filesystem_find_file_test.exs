@@ -71,6 +71,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
   alias MingaEditor.UI.Picker.FindFileSession
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
+  alias MingaEditor.UI.Picker.Source
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
@@ -98,7 +99,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
     assert filesystem.source == DirectorySource
     assert filesystem.picker.query == outside <> "/"
     assert filesystem.context.query.resolution == {:browse, outside, ""}
-    assert filesystem.restore == 0
+    assert filesystem.restore == picker_state(state).restore
 
     restored = PickerUI.replace_query(switched, filesystem.query_generation, 2, "readme")
     {:picker, %{picker_ui: project_picker}} = restored.shell_runtime.state.modal
@@ -106,7 +107,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
     assert project_picker.source == FileSource
     assert project_picker.picker.query == "readme"
     assert project_picker.context.find_file_session == session
-    assert project_picker.restore == 0
+    assert project_picker.restore == picker_state(state).restore
   end
 
   test "filtering a loaded directory reuses its direct children and invalidates the old query", %{
@@ -2314,17 +2315,18 @@ defmodule MingaEditor.FilesystemFindFileTest do
   @spec project_picker_state(FindFileSession.t()) :: MingaEditor.State.t()
   defp project_picker_state(session) do
     picker = Picker.new([%Item{id: :project, label: "README.md"}], title: "Find file")
+    state = TestHelpers.base_state(content: "initial")
 
     picker_state =
       %PickerState{
         picker: picker,
         source: FileSource,
-        restore: 0,
+        restore: Source.capture_origin(state),
         context: FindFileSession.project_context(session)
       }
       |> PickerState.begin_query_session()
 
-    TestHelpers.base_state(content: "initial")
+    state
     |> ModalWorkflow.open({:picker, PickerPayload.new(picker_state)})
   end
 

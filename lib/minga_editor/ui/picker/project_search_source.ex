@@ -177,9 +177,6 @@ defmodule MingaEditor.UI.Picker.ProjectSearchSource do
 
   def on_select(_item, state), do: state
 
-  @impl true
-  def on_cancel(state), do: Source.restore_or_keep(state)
-
   @doc "Opens project search in the active, explicitly authorized directory workspace."
   @spec search(MingaEditor.State.t(), String.t()) :: MingaEditor.State.t()
   def search(state, query) when is_binary(query) do
