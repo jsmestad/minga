@@ -1668,6 +1668,83 @@ defmodule MingaEditor.FilesystemFindFileTest do
       assert Buffer.content(draft_b) == "Draft B"
     end
 
+    test "a painted B source link activates while an ordinary sibling owns the keyboard",
+         %{tmp_dir: dir} do
+      first_path = project_file!(dir, "first.txt", "first")
+      source_path = project_file!(dir, "source.txt", "source")
+      first = start_supervised!({BufferProcess, file_path: first_path}, id: :first)
+      source = start_supervised!({BufferProcess, file_path: source_path}, id: :source)
+      assert :ok = Buffer.insert_text(first, "unsaved ")
+      assert :ok = Buffer.move_to(source, {0, 3})
+      manual = dir |> project_home() |> manual_split(first, source)
+      {conversation, b, draft} = add_conversation(manual, "Draft B")
+      tool = source_call("request", source_path)
+      offered = install_source_projection(conversation, [{:tool_call, tool}])
+      editing = MingaEditor.WindowFocus.focus(offered, 1)
+      assert is_nil(Conversations.focused_id(editing))
+
+      {offer, "source.txt"} =
+        TranscriptSourceTarget.offer(TranscriptSourceTarget.scope(editing), 1, tool)
+
+      opened =
+        GuiActionHandler.dispatch(
+          editing,
+          {:agent_open_transcript_source, TranscriptSourceTarget.new(offer, 1)}
+        )
+
+      assert %Window{id: 2, content: {:buffer, ^source}} = active_window(opened)
+      assert Buffer.cursor(source) == {0, 3}
+      assert %Window{content: {:buffer, ^first}} = opened.workspace.windows.map[1]
+      assert Buffer.content(first) == "unsaved first"
+      assert File.read!(first_path) == "first"
+      assert opened |> keys(" av") |> Conversations.focused_id() == b
+      assert Buffer.content(draft) == "Draft B"
+    end
+
+    test "a missing launcher cannot redirect an unmounted verified source into a clean sibling",
+         %{tmp_dir: dir} do
+      launcher_path = project_file!(dir, "launcher.txt", "launcher")
+      sibling_path = project_file!(dir, "sibling.txt", "sibling")
+      target_path = project_file!(dir, "target.txt", "target")
+      launcher = start_supervised!({BufferProcess, file_path: launcher_path}, id: :launcher)
+      sibling = start_supervised!({BufferProcess, file_path: sibling_path}, id: :sibling)
+      manual = dir |> project_home() |> manual_split(launcher, sibling)
+      {conversation, b, _draft} = add_conversation(manual, "Draft B")
+      windows = conversation.workspace.windows
+      {:ok, remaining} = Windows.remove_window(windows, 1)
+      workspace = SessionState.set_windows(conversation.workspace, remaining)
+      state = %{conversation | workspace: workspace}
+
+      assert {:error, ^state, :source_pane_unavailable} =
+               BufferRegistry.open_verified_source(state, target_path, project_scope(), b)
+
+      assert %Window{content: {:buffer, ^sibling}} = state.workspace.windows.map[2]
+
+      assert {:ok, opened} =
+               BufferRegistry.open_verified_source(state, sibling_path, project_scope(), b)
+
+      assert %Window{id: 2, content: {:buffer, ^sibling}} = active_window(opened)
+    end
+
+    test "registering restored local history preserves the session's source project, not this project",
+         %{tmp_dir: dir} do
+      path = project_file!(dir, "source.txt", "source")
+      other = Path.join(dir, "other")
+      File.mkdir_p!(other)
+      link = Path.join(dir, "other-alias")
+      File.ln_s!(other, link)
+      {:ok, canonical_other} = Root.canonical_path(other)
+      home = project_home(dir)
+      {conversation, b, _draft} = add_conversation(home, "Draft B")
+      {:ok, existing} = Conversations.fetch(conversation, b)
+      restored = Conversation.in_project(existing, link)
+      state = ConversationRestore.register(conversation, {restored, {:local, "Restored"}})
+      state = install_source_projection(state, [{:tool_call, source_call("request", path)}])
+
+      assert {:ok, %Conversation{project_root: ^canonical_other}} = Conversations.fetch(state, b)
+      assert is_nil(TranscriptSourceTarget.scope(state))
+    end
+
     test "a mounted exact path wins over the dirty launching pane with the same basename",
          %{tmp_dir: dir} do
       api_path = project_file!(dir, "api/settings.txt", "API")

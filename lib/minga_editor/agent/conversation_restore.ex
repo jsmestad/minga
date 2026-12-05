@@ -253,7 +253,12 @@ defmodule MingaEditor.Agent.ConversationRestore do
          # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
          :ok <- Session.subscribe(session, context.subscriber, questions?: true) do
       # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
-      {:ok, {entry(id, session), {:local, Session.metadata(session).title}}}
+      root = Session.source_project_root(session)
+
+      # minga:allow-blocking — acquisition runs in the conversation or startup recovery effect worker
+      {:ok,
+       {Conversation.in_project(entry(id, session), root),
+        {:local, Session.metadata(session).title}}}
     end
   catch
     :exit, reason -> {:error, reason}
@@ -583,9 +588,13 @@ defmodule MingaEditor.Agent.ConversationRestore do
           state
       end
 
+    root = if is_nil(remote), do: entry.project_root, else: state.workspace.file_tree.project_root
+
     state
-    |> Conversations.open(Conversation.in_project(entry, state.workspace.file_tree.project_root))
+    |> Conversations.open(Conversation.in_project(entry, root))
     |> Conversations.update(id, fn current ->
+      current = if is_nil(remote), do: Conversation.in_project(current, root), else: current
+
       current
       |> Conversation.attach(session)
       |> update_applied_remote(remote)

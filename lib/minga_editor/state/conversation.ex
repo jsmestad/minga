@@ -1,6 +1,7 @@
 defmodule MingaEditor.State.Conversation do
   @moduledoc "Editor presentation and attachment for one SessionManager identity."
 
+  alias Minga.Project.Root
   alias MingaAgent.EventLog.EventRecord
   alias MingaAgent.WorkingFolder
   alias MingaEditor.Agent.UIState
@@ -34,7 +35,7 @@ defmodule MingaEditor.State.Conversation do
 
   @spec new(id(), UIState.t(), String.t() | nil) :: t()
   def new(id, %UIState{} = ui, project_root \\ nil) when is_binary(id),
-    do: %__MODULE__{id: id, ui: ui, project_root: project_root}
+    do: %__MODULE__{id: id, ui: ui, project_root: canonical_project_root(project_root)}
 
   @doc "Retains the folder selection for a local launch, including a retry."
   @spec pin_launch_folder(t(), WorkingFolder.launch_selection()) :: t()
@@ -42,7 +43,20 @@ defmodule MingaEditor.State.Conversation do
     do: %{conversation | launch_folder: selection}
 
   @spec in_project(t(), String.t() | nil) :: t()
-  def in_project(%__MODULE__{} = conversation, root), do: %{conversation | project_root: root}
+  def in_project(%__MODULE__{project_root: root} = conversation, root), do: conversation
+
+  def in_project(%__MODULE__{} = conversation, root),
+    do: %{conversation | project_root: canonical_project_root(root)}
+
+  @spec canonical_project_root(String.t() | nil) :: String.t() | nil
+  defp canonical_project_root(nil), do: nil
+
+  defp canonical_project_root(root) do
+    case Root.canonical_path(root) do
+      {:ok, canonical} -> canonical
+      {:error, _reason} -> root
+    end
+  end
 
   @spec attach(t(), pid()) :: t()
   def attach(%__MODULE__{} = conversation, session) when is_pid(session),

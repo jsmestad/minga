@@ -40,7 +40,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.WindowFocus
   alias Minga.Project.FileTree
   alias MingaEditor.WindowTree
-  alias MingaEditor.Agent.ConversationWorkflow
 
   @typedoc "Editor state (same as `MingaEditor.state()`)."
   @type state :: EditorState.t()
@@ -398,7 +397,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           source_placement()
         ) :: project_open_result()
   defp open_project_source(state, path, {root, activation}, origin, placement) do
-    with ^origin <- Conversations.focused_id(state),
+    with true <- source_origin?(state, origin, placement),
          {:ok, %Conversation{session: session}} when is_pid(session) <-
            Conversations.fetch(state, origin),
          :ok <- current_project(state, root, activation),
@@ -409,6 +408,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       _stale -> {:error, state, :conversation_unavailable}
     end
   end
+
+  @spec source_origin?(state(), Conversation.id(), source_placement()) :: boolean()
+  defp source_origin?(state, origin, :replace), do: Conversations.focused_id(state) == origin
+
+  defp source_origin?(state, origin, {:verified, origin}),
+    do: not is_nil(Windows.find_conversation(state.workspace.windows, origin))
 
   @doc "Opens a provenance source in the ordinary editor without replacing its conversation."
   @spec open_conversation_source(state(), String.t()) :: project_open_result()
@@ -859,10 +864,10 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   @spec source_launcher(Windows.t(), Conversation.id()) :: Window.t() | nil
   defp source_launcher(windows, origin) do
-    with {_id, %Window{launched_from: launched_from}} <-
+    with {_id, %Window{launched_from: id}} when is_integer(id) <-
            Windows.find_conversation(windows, origin),
-         id when is_integer(id) <- ConversationWorkflow.return_window(windows, launched_from),
-         {:ok, window} <- Windows.fetch(windows, id) do
+         {:ok, window} <- Windows.fetch(windows, id),
+         true <- Windows.ordinary?(window) do
       window
     else
       _unavailable -> nil

@@ -51,10 +51,8 @@ defmodule MingaEditor.Agent.TranscriptSourceTarget do
             project_root: root
           }}
          when is_binary(root) <- Conversations.fetch(state, id),
-         {project_root, activation} when is_binary(project_root) <-
-           Project.workspace_identity(state.interaction.project_server),
-         true <- same_project_root?(root, project_root) do
-      {{id, epoch, generation}, {project_root, activation}}
+         {^root, activation} <- Project.workspace_identity(state.interaction.project_server) do
+      {{id, epoch, generation}, {root, activation}}
     else
       _unavailable -> nil
     end
@@ -63,12 +61,6 @@ defmodule MingaEditor.Agent.TranscriptSourceTarget do
   end
 
   defp local_scope(_state, _target, _generation), do: nil
-
-  @spec same_project_root?(String.t(), String.t()) :: boolean()
-  defp same_project_root?(root, root), do: true
-
-  defp same_project_root?(conversation_root, project_root),
-    do: Root.canonical_path(conversation_root) == {:ok, project_root}
 
   @doc "Projects a filename and opaque offer from the admitted source receipt, not tool arguments or output."
   @spec offer(scope() | nil, pos_integer(), ToolCall.t()) :: link() | nil
@@ -97,9 +89,12 @@ defmodule MingaEditor.Agent.TranscriptSourceTarget do
   @doc "Resolves the unchanged visible occurrence. No frontend path or current tool-call-ID lookup can select a file."
   @spec resolve(State.t(), t()) ::
           {:ok, String.t(), project_scope(), Conversation.id()} | {:error, :stale_source}
-  def resolve(state, %__MODULE__{offer: offer, message_id: id}) do
-    with {:ok, conversation, %{target: %ConnectionTarget{} = target}} <-
-           ConnectionAction.origin(state),
+  def resolve(%State{workspace: %{agent_ui: ui, windows: windows}} = state, %__MODULE__{
+        offer: offer,
+        message_id: id
+      }) do
+    with %{target: %ConnectionTarget{session_id: conversation} = target} <- ui.connection,
+         {_window_id, _window} <- Windows.find_conversation(windows, conversation),
          {:ok, %{panel: %{transcript: projection}}} <- ConnectionAction.owner(state, target),
          {_, project} = scope <- local_scope(state, target, projection.generation),
          {^id, {:tool_call, %ToolCall{source: %{path: path}} = tool}} <-
