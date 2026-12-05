@@ -68,6 +68,29 @@ defmodule MingaEditor.Renderer.SearchHighlightTest do
     assert SearchHighlight.current_confirm_match(editor) == nil
   end
 
+  test "word search highlights complete matches and changing to a substring query repaints them" do
+    alias MingaEditor.RenderPipeline.WorkspaceIntent
+    alias MingaEditor.State.Search
+
+    lines = ["éclair xéclair éclair", "éclairx"]
+    search = Search.record(%Search{}, "éclair", :forward, cursor_word: true)
+    workspace = SessionState.set_search(%SessionState{}, search)
+    projection = Search.render_snapshot(search, nil, {0, 0})
+    state = %{workspace: WorkspaceIntent.from_workspace(workspace, projection)}
+
+    assert SearchHighlight.search_matches_for_lines(state, lines, 0) ==
+             [Match.new(0, 0, 7), Match.new(0, 17, 7)]
+
+    substring = Search.record(search, "éclair", :forward)
+    workspace = SessionState.set_search(workspace, substring)
+    next = %{workspace: WorkspaceIntent.from_workspace(workspace, projection)}
+
+    refute SearchHighlight.composition_key(state) == SearchHighlight.composition_key(next)
+
+    assert SearchHighlight.search_matches_for_lines(next, lines, 0) ==
+             [Match.new(0, 0, 7), Match.new(0, 9, 7), Match.new(0, 17, 7), Match.new(1, 0, 7)]
+  end
+
   defp background(decorations, line) do
     [highlight] = Decorations.highlights_for_line(decorations, line)
     highlight.style.bg

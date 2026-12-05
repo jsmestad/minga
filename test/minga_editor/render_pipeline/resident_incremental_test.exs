@@ -151,7 +151,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       end
 
     {scrolls, input} = scroll_input(input, layout)
-    {contents, _cursor, output} = Content.build_content(input, scrolls)
+    {contents, cursor, output} = Content.build_content(input, scrolls)
     renderer = BufferChanges.commit(renderer, output, intent)
     receipt = RenderReceipt.from_output(output, 0, 0, 0)
 
@@ -163,7 +163,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       )
 
     model = contents |> List.first() |> Map.fetch!(:models) |> List.first()
-    {model, %{editor: editor, renderer: renderer, output: output}}
+    {model, %{editor: editor, renderer: renderer, output: output, cursor: cursor}}
   end
 
   # Two seed frames: a full-document keyframe, then a no-change reuse frame, so
@@ -180,6 +180,96 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     state = gui_state(content: long_content(line_count), rows: 12, cols: 60, filetype: :text)
     BufferProcess.set_option(state.workspace.buffers.active, :wrap, false)
     state
+  end
+
+  test "an unwrapped resident caret follows the tab cells in its displayed source row" do
+    editor = gui_state(content: "\tX\nnext", rows: 12, cols: 40, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    _ = BufferProcess.set_option(buffer, :wrap, false)
+    _ = BufferProcess.set_option(buffer, :tab_width, 4)
+
+    _ =
+      BufferProcess.add_virtual_text(buffer, {0, 0},
+        segments: [{"note", Minga.Core.Face.new()}],
+        placement: :above
+      )
+
+    state = warm(editor)
+    {on_tab, state} = build_frame(Map.put(state, :keyframe?, true))
+    assert Enum.map(on_tab.rows, & &1.text) == ["note", "    X", "next"]
+    assert %{row: 1, col: 0} = on_tab.resident_semantics.cursor
+
+    :ok = BufferProcess.move_to(buffer, {0, 1})
+    {after_tab, _state} = build_frame(state)
+    assert %{row: 1, col: 4} = after_tab.resident_semantics.cursor
+  end
+
+  for {name, virtual_rows, scrollbar_width} <- [
+        {"without a scrollbar", 0, 0},
+        {"with virtual rows and a scrollbar", 8, 1}
+      ] do
+    test "cursor-only motion follows expanded tabs past the right edge and back #{name}" do
+      tabs = String.duplicate("\t", 12)
+
+      editor =
+        base_state(
+          content: tabs <> "X\n0123456789",
+          rows: 8,
+          cols: 26,
+          filetype: :text,
+          capabilities: %MingaEditor.Frontend.Capabilities{frontend_type: :tui, semantic_ui: true}
+        )
+
+      buffer = editor.workspace.buffers.active
+      _ = BufferProcess.set_option(buffer, :wrap, false)
+      _ = BufferProcess.set_option(buffer, :tab_width, 4)
+
+      for index <- 1..unquote(virtual_rows)//1 do
+        BufferProcess.add_virtual_text(buffer, {1, 0},
+          segments: [{"virtual row #{index}", Minga.Core.Face.new()}],
+          placement: :below
+        )
+      end
+
+      {_first, state} = build_frame(editor)
+      {initial, state} = build_frame(state)
+      initial_presentation = ScrollPresentation.from_window(initial)
+
+      adapter = AdapterCaches.record_window_rows(AdapterCaches.new(), initial)
+      state = put_in(state.renderer.caches.adapter_gui_caches, adapter)
+      state = Map.put(state, :base_frame_seq, 1)
+
+      :ok = BufferProcess.move_to(buffer, {0, byte_size(tabs)})
+      {right, state} = build_frame(state)
+      expected_left = 49 - right.geometry.viewport.cols + unquote(scrollbar_width)
+      assert %{row: 0, col: 48} = right.resident_semantics.cursor
+      assert right.geometry.viewport.left == expected_left
+      assert right.scroll_seq == initial.scroll_seq + 1
+      assert right.rows == []
+
+      {text_row, text_col, text_width, _height} = right.geometry.text_rect
+      rightmost_cell = text_col + text_width - unquote(scrollbar_width) - 1
+      assert %{row: ^text_row, col: ^rightmost_cell} = state.cursor
+
+      assert %{
+               anchor_left: ^expected_left,
+               horizontal_pan_limit: ^expected_left,
+               layout_generation: generation
+             } = ScrollPresentation.from_window(right)
+
+      assert generation == initial_presentation.layout_generation
+
+      :ok = BufferProcess.move_to(buffer, {0, 0})
+      {returned, state} = build_frame(state)
+      assert %{row: 0, col: 0} = returned.resident_semantics.cursor
+
+      assert %{anchor_left: 0, layout_generation: ^generation} =
+               ScrollPresentation.from_window(returned)
+
+      assert returned.scroll_seq == right.scroll_seq + 1
+      assert %{row: ^text_row, col: ^text_col} = state.cursor
+      assert returned.rows == []
+    end
   end
 
   test "an unchanged resident pane sends full rows when it is absent from a nonzero frontend base" do

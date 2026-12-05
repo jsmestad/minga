@@ -201,6 +201,22 @@ defmodule Minga.Editing.SearchTest do
       buf = Document.new("hello, world")
       assert nil == Search.word_at_cursor(buf, {0, 5})
     end
+
+    test "extracts complete Unicode grapheme runs from byte positions" do
+      buf = Document.new("éclair 猫犬 e\u0301clair a_９")
+
+      for {col, word} <- [
+            {0, "éclair"},
+            {2, "éclair"},
+            {8, "猫犬"},
+            {11, "猫犬"},
+            {15, "e\u0301clair"},
+            {18, "e\u0301clair"},
+            {24, "a_９"}
+          ] do
+        assert Search.word_at_cursor(buf, {0, col}) == word
+      end
+    end
   end
 
   test "word navigation uses byte columns and the requested direction" do
@@ -209,6 +225,54 @@ defmodule Minga.Editing.SearchTest do
     assert Search.find_word_next(content, {0, 4}, :forward) == {"cat", {0, 7}}
     assert Search.find_word_next(content, {0, 3}, :backward) == {"cat", {1, 0}}
     assert Search.find_word_next(content, {0, 2}, :forward) == nil
+  end
+
+  test "word navigation skips the word containing the cursor in either direction" do
+    content = "éclair xéclair éclairx éclair"
+    assert Search.find_word_next(content, {0, 2}, :forward) == {"éclair", {0, 26}}
+    assert Search.find_word_next(content, {0, 2}, :backward) == {"éclair", {0, 26}}
+    assert Search.find_word_next(content, {0, 28}, :backward) == {"éclair", {0, 0}}
+  end
+
+  test "word search treats raw invalid UTF-8 bytes as separators" do
+    content = "éclair" <> <<255>> <> "éclair"
+    assert Search.find_word_next(content, {0, 0}, :forward) == {"éclair", {0, 8}}
+    assert Search.find_word_next(content, {0, 8}, :backward) == {"éclair", {0, 0}}
+  end
+
+  property "cursor-word matches and navigation agree on complete Unicode word runs" do
+    check all(
+            word <- member_of(["cat", "éclair", "猫犬", "e\u0301clair", "a_９"]),
+            separators <- list_of(member_of([" ", ",", "-", "🙂"]), length: 4)
+          ) do
+      words = [word, "x" <> word, word <> "字", word, word]
+
+      {pieces, {_, cols}} =
+        Enum.zip(words, separators ++ [""])
+        |> Enum.map_reduce({0, []}, fn {run, separator}, {col, starts} ->
+          starts = if run == word, do: [col | starts], else: starts
+          piece = run <> separator
+          {piece, {col + byte_size(piece), starts}}
+        end)
+
+      line = Enum.join(pieces)
+      [first, second, third] = Enum.reverse(cols)
+      opts = [cursor_word: true]
+
+      assert Search.find_all_in_range([line], word, 0, opts) ==
+               for(col <- [first, second, third], do: Match.new(0, col, byte_size(word)))
+
+      for {col, next, prev} <- [
+            {first, second, third},
+            {second, third, first},
+            {third, first, second}
+          ] do
+        assert Search.find_word_next(line, {0, col}, :forward) == {word, {0, next}}
+        assert Search.find_word_next(line, {0, col}, :backward) == {word, {0, prev}}
+        assert Search.find_next(line, word, {0, col}, :forward, opts) == {0, next}
+        assert Search.find_next(line, word, {0, col}, :backward, opts) == {0, prev}
+      end
+    end
   end
 
   test "accepted substitutions resolve line numbers against the edited text" do

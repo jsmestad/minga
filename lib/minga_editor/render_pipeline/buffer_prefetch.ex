@@ -346,12 +346,12 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
             scroll.line_number_style
           )
 
-        # The wrapped builder settles authority after clamping against the
-        # resulting resident store, not the source slice used for prefetch.
+        # Resident windows settle authority after the final composed cursor
+        # and viewport are known.
         updated_window = Window.set_resident(updated_window, scroll.full_residence)
 
         updated_window =
-          if scroll.wrap_on and scroll.full_residence,
+          if scroll.full_residence,
             do: updated_window,
             else: Window.settle_scroll_seq(updated_window)
 
@@ -549,8 +549,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         %{
           scroll
           | window: Window.set_residence_armed(scroll.window, false),
-            viewport:
-              scroll_horizontal(viewport, scroll.cursor_line, 0, true, scroll.content_w, 0),
+            viewport: Viewport.put_left(viewport, 0),
             cursor_col: Unicode.display_col(text, scroll.cursor_byte_col),
             first_line: first,
             visible_line_map: page,
@@ -675,16 +674,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       |> folded_cursor_text(snapshot, window, shaped?(layout) and full_residence?, cursor_line)
       |> Unicode.display_col(cursor_byte_col)
 
-    # Horizontal scroll (disabled when wrapping).
-    # Use content_w (text area excluding gutter) as the effective width,
-    # so the cursor triggers scroll when it reaches the content edge,
-    # not the full viewport edge.
-    viewport =
-      if wrap_on or (is_active and follow_cursor) do
-        scroll_horizontal(viewport, cursor_line, cursor_col, wrap_on, content_w, scroll_margin)
-      else
-        viewport
-      end
+    {viewport, follow_resident_column?} =
+      horizontal_follow(scroll, viewport, cursor_col, follow_cursor, full_residence?)
 
     {lines, preview_matches} =
       preview_lines(state, is_active, snapshot.lines, snapshot.first_line)
@@ -702,6 +693,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         total_visual_rows: total_visual_rows,
         visible_row_start_index: visible_row_start_index,
         full_residence: full_residence?,
+        follow_resident_column?: follow_resident_column?,
         row_layout: layout
     }
     |> with_extra_sources(
@@ -710,6 +702,25 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     )
     |> with_fold_closers(visible_closing_lines(visible_line_map, line_count))
   end
+
+  @spec horizontal_follow(WindowScroll.t(), Viewport.t(), non_neg_integer(), boolean(), boolean()) ::
+          {Viewport.t(), boolean()}
+  defp horizontal_follow(%WindowScroll{wrap_on: true}, viewport, _col, _follow, _resident),
+    do: {Viewport.put_left(viewport, 0), false}
+
+  defp horizontal_follow(%WindowScroll{is_active: true}, viewport, _col, true, true),
+    do: {viewport, true}
+
+  defp horizontal_follow(
+         %WindowScroll{is_active: true, content_w: width},
+         viewport,
+         col,
+         true,
+         false
+       ),
+       do: {Viewport.follow_column(viewport, col, width), false}
+
+  defp horizontal_follow(_scroll, viewport, _col, _follow, _resident), do: {viewport, false}
 
   @spec direct_vertical_layout(
           WindowScroll.t(),
@@ -1715,42 +1726,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   @spec window_cursor(Window.t(), boolean()) :: {non_neg_integer(), non_neg_integer()}
   defp window_cursor(window, true), do: Buffer.cursor(buffer_pid(window))
   defp window_cursor(window, false), do: window.cursor
-
-  @spec scroll_horizontal(
-          Viewport.t(),
-          non_neg_integer(),
-          non_neg_integer(),
-          boolean(),
-          pos_integer(),
-          non_neg_integer()
-        ) :: Viewport.t()
-  defp scroll_horizontal(
-         vp,
-         _cursor_line,
-         _cursor_col,
-         true = _wrap_on,
-         _content_w,
-         _scroll_margin
-       ) do
-    # Wrapping: no horizontal scroll needed. Just reset left to 0.
-    # Vertical scroll is handled separately above (save/restore pattern).
-    %{vp | left: 0}
-  end
-
-  defp scroll_horizontal(vp, cursor_line, cursor_col, false = _wrap_on, content_w, scroll_margin) do
-    if cursor_col >= vp.left and cursor_col < vp.left + content_w do
-      vp
-    else
-      # Cursor fits within the first viewport-width of content; reset scroll rather than re-computing
-      if cursor_col < content_w do
-        %{vp | left: 0}
-      else
-        content_vp = %{vp | cols: content_w}
-        adjusted = Viewport.scroll_to_cursor(content_vp, {cursor_line, cursor_col}, scroll_margin)
-        %{vp | left: adjusted.left}
-      end
-    end
-  end
 
   @spec scroll_margin(pid()) :: non_neg_integer()
   defp scroll_margin(buf) do

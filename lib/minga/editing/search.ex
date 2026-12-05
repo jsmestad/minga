@@ -15,6 +15,7 @@ defmodule Minga.Editing.Search do
   """
 
   alias Minga.Buffer.Document
+  alias Minga.Editing.Motion.Helpers
   alias Minga.Editing.Search.Match
 
   @typedoc "A search match with line, byte column, and byte length."
@@ -30,11 +31,12 @@ defmodule Minga.Editing.Search do
   @type search_opts :: [
           case_sensitive: boolean(),
           whole_word: boolean(),
-          regex: boolean()
+          regex: boolean(),
+          cursor_word: boolean()
         ]
 
-  @typedoc "A compiled matcher: either a binary for `:binary.match` or a `Regex` for `Regex.run`."
-  @type matcher :: binary() | Regex.t()
+  @typedoc "A compiled literal, regex, or exact cursor-word matcher."
+  @type matcher :: binary() | Regex.t() | {:cursor_word, String.t()}
 
   # ── Matcher compilation ──────────────────────────────────────────────────
 
@@ -47,10 +49,15 @@ defmodule Minga.Editing.Search do
     case_sensitive = Keyword.get(opts, :case_sensitive, true)
     whole_word = Keyword.get(opts, :whole_word, false)
 
-    if case_sensitive and not whole_word and (not use_regex or literal_regex?(pattern)) do
-      pattern
-    else
-      compile_regex(pattern, use_regex, case_sensitive, whole_word)
+    cond do
+      Keyword.get(opts, :cursor_word, false) ->
+        {:cursor_word, pattern}
+
+      case_sensitive and not whole_word and (not use_regex or literal_regex?(pattern)) ->
+        pattern
+
+      true ->
+        compile_regex(pattern, use_regex, case_sensitive, whole_word)
     end
   end
 
@@ -96,6 +103,22 @@ defmodule Minga.Editing.Search do
     end
   end
 
+  defp match_in(haystack, {:cursor_word, word}), do: next_word_match(haystack, 0, word, 0)
+
+  @spec match_from(String.t(), matcher(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()} | nil
+  defp match_from(line, {:cursor_word, word}, col),
+    do: next_word_match(line, 0, word, col)
+
+  defp match_from(line, matcher, col) do
+    searchable = binary_part(line, col, byte_size(line) - col)
+
+    case match_in(searchable, matcher) do
+      {pos, len} -> {col + pos, len}
+      nil -> nil
+    end
+  end
+
   @spec matches_in(String.t(), matcher()) :: [{non_neg_integer(), non_neg_integer()}]
   defp matches_in(haystack, matcher) when is_binary(matcher) do
     :binary.matches(haystack, matcher)
@@ -104,6 +127,12 @@ defmodule Minga.Editing.Search do
   defp matches_in(haystack, %Regex{} = matcher) do
     Regex.scan(matcher, haystack, return: :index, capture: :first)
     |> Enum.map(fn [{pos, len}] -> {pos, len} end)
+  end
+
+  defp matches_in(haystack, {:cursor_word, word}) do
+    haystack
+    |> reduce_word_matches(0, word, [], fn col, len, acc -> [{col, len} | acc] end)
+    |> Enum.reverse()
   end
 
   # ── Find next match ──────────────────────────────────────────────────────
@@ -202,6 +231,9 @@ defmodule Minga.Editing.Search do
         when acc: var
   def reduce_line_matches(_line, "", acc, _fun), do: acc
 
+  def reduce_line_matches(line, {:cursor_word, word}, acc, fun),
+    do: reduce_word_matches(line, 0, word, acc, fun)
+
   def reduce_line_matches(line, matcher, acc, fun),
     do: reduce_line_matches(line, matcher, 0, acc, fun)
 
@@ -268,13 +300,20 @@ defmodule Minga.Editing.Search do
     end
   end
 
+  defp match_at_position(line_text, {:cursor_word, word}, col) do
+    case next_word_match(line_text, 0, word, col) do
+      {^col, len} -> {col, len}
+      _other -> nil
+    end
+  end
+
   # ── Word at cursor ──────────────────────────────────────────────────────
 
   @doc """
   Returns the word under the cursor in the gap buffer, or `nil` if the
   cursor is not on a word character.
 
-  A word character is alphanumeric or underscore (matching Vim's `\\<word\\>`).
+  Word characters follow Minga's Unicode word-motion grammar.
 
   ## Examples
 
@@ -287,29 +326,36 @@ defmodule Minga.Editing.Search do
       nil
   """
   @spec word_at_cursor(Document.t(), position()) :: String.t() | nil
-  def word_at_cursor(%Document{} = buf, {line, col}),
-    do: word_at_byte(Document.line_at(buf, line), col)
+  def word_at_cursor(%Document{} = buf, {line, col}) do
+    text = Document.line_at(buf, line)
+
+    case word_at_byte(text, col) do
+      {start, len} -> binary_part(text, start, len)
+      nil -> nil
+    end
+  end
 
   @doc "Finds the cursor word and its next position using one split of the buffer text."
   @spec find_word_next(String.t(), position(), direction()) ::
           {String.t(), position() | nil} | nil
-  def find_word_next(content, {line, col} = cursor, direction) do
+  def find_word_next(content, {line, col}, direction) do
     lines = :binary.split(content, "\n", [:global])
+    text = Enum.at(lines, line)
 
-    case word_at_byte(Enum.at(lines, line), col) do
-      nil -> nil
-      word -> {word, find_on_lines(lines, word, cursor, direction)}
+    case word_at_byte(text, col) do
+      nil ->
+        nil
+
+      {start, len} ->
+        word = binary_part(text, start, len)
+        {word, find_on_lines(lines, {:cursor_word, word}, {line, start}, direction)}
     end
   end
 
-  @spec word_at_byte(String.t() | nil, non_neg_integer()) :: String.t() | nil
-  defp word_at_byte(text, col) when col < byte_size(text) do
-    if word_char_at?(text, col) do
-      start_byte = find_word_start_byte(text, col)
-      end_byte = find_word_end_byte(text, col)
-      binary_part(text, start_byte, end_byte - start_byte + 1)
-    end
-  end
+  @spec word_at_byte(String.t() | nil, non_neg_integer()) ::
+          {non_neg_integer(), pos_integer()} | nil
+  defp word_at_byte(text, col) when col < byte_size(text),
+    do: word_containing(text, 0, col)
 
   defp word_at_byte(_text, _col), do: nil
 
@@ -585,10 +631,8 @@ defmodule Minga.Editing.Search do
   end
 
   defp search_forward([line_text | rest], matcher, line, col, stop_line) do
-    searchable = binary_part(line_text, col, byte_size(line_text) - col)
-
-    case match_in(searchable, matcher) do
-      {pos, _len} -> {line, col + pos}
+    case match_from(line_text, matcher, col) do
+      {pos, _len} -> {line, pos}
       nil -> search_forward(rest, matcher, line + 1, 0, stop_line)
     end
   end
@@ -598,7 +642,9 @@ defmodule Minga.Editing.Search do
     # A match on the cursor line needs no reversed lines.
     line_text = Enum.at(lines, cur_line)
 
-    case last_match_before(matches_in(line_text, matcher), cur_col - 1, nil) do
+    upper = if match?({:cursor_word, _}, matcher), do: cur_col, else: cur_col - 1
+
+    case last_match_before(matches_in(line_text, matcher), upper, nil) do
       nil ->
         search_backward(reverse_prefix(lines, cur_line, []), matcher, cur_line - 1) ||
           search_backward(Enum.reverse(lines), matcher, length(lines) - 1)
@@ -642,29 +688,85 @@ defmodule Minga.Editing.Search do
 
   # ── Private — word helpers ────────────────────────────────────────────────
 
-  @spec word_char_at?(String.t(), non_neg_integer()) :: boolean()
-  defp word_char_at?(text, byte_col) do
-    <<c>> = binary_part(text, byte_col, 1)
-    (c >= ?a and c <= ?z) or (c >= ?A and c <= ?Z) or (c >= ?0 and c <= ?9) or c == ?_
-  end
+  @spec word_containing(String.t(), non_neg_integer(), non_neg_integer()) ::
+          {non_neg_integer(), pos_integer()} | nil
+  defp word_containing(text, offset, col) do
+    case next_word(text, offset) do
+      {start, len, _word, _rest} when start <= col and col < start + len ->
+        {start, len}
 
-  @spec find_word_start_byte(String.t(), non_neg_integer()) :: non_neg_integer()
-  defp find_word_start_byte(_text, 0), do: 0
+      {start, len, _word, rest} when start < col ->
+        word_containing(rest, start + len, col)
 
-  defp find_word_start_byte(text, col) do
-    if word_char_at?(text, col - 1) do
-      find_word_start_byte(text, col - 1)
-    else
-      col
+      _other ->
+        nil
     end
   end
 
-  @spec find_word_end_byte(String.t(), non_neg_integer()) :: non_neg_integer()
-  defp find_word_end_byte(text, col) do
-    if col + 1 < byte_size(text) and word_char_at?(text, col + 1) do
-      find_word_end_byte(text, col + 1)
-    else
-      col
+  @spec next_word_match(String.t(), non_neg_integer(), String.t(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()} | nil
+  defp next_word_match(text, offset, word, lower) do
+    case next_word(text, offset) do
+      {start, len, ^word, _rest} when start >= lower -> {start, len}
+      {start, len, _word, rest} -> next_word_match(rest, start + len, word, lower)
+      nil -> nil
     end
   end
+
+  @spec reduce_word_matches(
+          String.t(),
+          non_neg_integer(),
+          String.t(),
+          acc,
+          (non_neg_integer(), non_neg_integer(), acc -> acc)
+        ) :: acc
+        when acc: var
+  defp reduce_word_matches(text, offset, word, acc, fun) do
+    case next_word(text, offset) do
+      {start, len, ^word, rest} ->
+        reduce_word_matches(rest, start + len, word, fun.(start, len, acc), fun)
+
+      {start, len, _word, rest} ->
+        reduce_word_matches(rest, start + len, word, acc, fun)
+
+      nil ->
+        acc
+    end
+  end
+
+  # Scan full graphemes, never a suffix that starts inside a UTF-8 character or word.
+  @spec next_word(String.t(), non_neg_integer()) ::
+          {non_neg_integer(), pos_integer(), String.t(), String.t()} | nil
+  defp next_word(text, offset) do
+    case String.next_grapheme(text) do
+      {grapheme, rest} ->
+        if word_grapheme?(grapheme) do
+          {len, rest} = word_end(rest, byte_size(grapheme))
+          {offset, len, binary_part(text, 0, len), rest}
+        else
+          next_word(rest, offset + byte_size(grapheme))
+        end
+
+      nil ->
+        nil
+    end
+  end
+
+  @spec word_end(String.t(), pos_integer()) :: {pos_integer(), String.t()}
+  defp word_end(text, len) do
+    case String.next_grapheme(text) do
+      {grapheme, rest} ->
+        if word_grapheme?(grapheme),
+          do: word_end(rest, len + byte_size(grapheme)),
+          else: {len, text}
+
+      nil ->
+        {len, text}
+    end
+  end
+
+  # String.next_grapheme/1 yields malformed UTF-8 as individual raw bytes.
+  @spec word_grapheme?(String.t()) :: boolean()
+  defp word_grapheme?(<<byte>>) when byte >= 128, do: false
+  defp word_grapheme?(grapheme), do: Helpers.word_char?(grapheme)
 end
