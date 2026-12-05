@@ -25,12 +25,16 @@ defmodule MingaEditor.Commands.Tasks do
     requires_buffer: false
   )
 
-  command(:task_review_keep, "Keep change", execute: &TaskReviewWorkflow.decide(&1, :keep))
-  command(:task_review_reject, "Reject change", execute: &TaskReviewWorkflow.decide(&1, :reject))
+  command(:task_review_keep, "Keep change", execute: &TaskReviewWorkflow.unwitnessed_decision/1)
+
+  command(:task_review_reject, "Reject change",
+    execute: &TaskReviewWorkflow.unwitnessed_decision/1
+  )
+
   command(:task_review_diff, "Toggle inline diff", execute: &TaskReviewWorkflow.toggle_diff/1)
 
   command(:task_review_keep_all, "Keep all changes",
-    execute: &TaskReviewWorkflow.confirm_keep_all/1
+    execute: &TaskReviewWorkflow.unwitnessed_decision/1
   )
 
   command(:task_review_next, "Next change", execute: &TaskReviewWorkflow.navigate(&1, :next))

@@ -118,11 +118,82 @@ struct TaskReviewPaneTests {
         #expect(state.presentedDecision(windowID: 7, intent: .keepAll, in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
     }
 
+    @Test("Review pointer commands require the painted selection or bulk control and retain their captured offer")
+    func pointerDraw() throws {
+        let state = TaskReviewPaneState()
+        var sent: [TaskReviewPaneView.Action] = []
+        func view(_ pane: TaskReviewPane) -> TaskReviewPaneView {
+            TaskReviewPaneView(pane: pane, state: state, focused: true, theme: ThemeColors()) { sent.append($0) }
+        }
+        let content = try windowContent(anchor: 0, resident: true)
+        let original = try #require(Wire.TaskReviewDocument(update: update(), previous: nil))
+        let first = TaskReviewPane(document: original, content: content)
+        state.publish([first])
+        let firstView = view(first)
+        let toolbar = try #require(original.nodes[0xFFFFFFF1])
+        let witness = try #require(state.presentation(for: 7))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let header = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 24))
+        let selected = NSView(frame: CGRect(x: 0, y: 30, width: 100, height: 24))
+        window.contentView?.addSubview(header)
+        window.contentView?.addSubview(selected)
+        witness.header.keyboardPresentationDidDraw(101, in: window, probe: header, epoch: witness.header.keyboardPresentationEpoch)
+        witness.selection.keyboardPresentationDidDraw(101, in: window, probe: selected, epoch: witness.selection.keyboardPresentationEpoch)
+
+        firstView.press(toolbar, index: 0)
+        #expect(sent == [.intent(windowID: 7, generation: 1, offer: 101, intent: .field(line: toolbar.line, index: 0))])
+        sent.removeAll()
+
+        // Wheel away without changing the selection or offer. Even a delayed
+        // activation of the old toolbar control must not decide the hidden row.
+        let scrolled = TaskReviewPane(document: original, content: try windowContent(anchor: 2, resident: true))
+        state.publish([scrolled])
+        selected.removeFromSuperview()
+        #expect(scrolled.bodyRows(capacity: 3).map(\.node.line) == [2])
+        view(scrolled).press(toolbar, index: 0)
+        firstView.press(toolbar, index: 1)
+        #expect(sent.isEmpty)
+        view(scrolled).press(toolbar, index: 2)
+        #expect(sent == [.intent(windowID: 7, generation: 1, offer: 101, intent: .field(line: toolbar.line, index: 2))])
+        sent.removeAll()
+        header.removeFromSuperview()
+        view(scrolled).press(toolbar, index: 2)
+        #expect(sent.isEmpty)
+
+        // A replacement in the same window and at the same logical row cannot
+        // acquire the old mouse-down. The new offer needs its own receipt.
+        let replacement = try #require(Wire.TaskReviewDocument(update: update(generation: 2, offer: 202), previous: original))
+        let next = TaskReviewPane(document: replacement, content: content)
+        state.publish([next])
+        let nextView = view(next)
+        let nextToolbar = try #require(replacement.nodes[toolbar.line])
+        nextView.press(nextToolbar, index: 0)
+        nextView.press(nextToolbar, index: 2)
+        #expect(sent.isEmpty)
+        window.contentView?.addSubview(header)
+        window.contentView?.addSubview(selected)
+        witness.header.keyboardPresentationDidDraw(202, in: window, probe: header, epoch: witness.header.keyboardPresentationEpoch)
+        witness.selection.keyboardPresentationDidDraw(202, in: window, probe: selected, epoch: witness.selection.keyboardPresentationEpoch)
+        firstView.press(toolbar, index: 0)
+        firstView.press(toolbar, index: 2)
+        #expect(sent.isEmpty)
+        nextView.press(nextToolbar, index: 1)
+        nextView.press(nextToolbar, index: 2)
+        #expect(sent == [
+            .intent(windowID: 7, generation: 2, offer: 202, intent: .field(line: toolbar.line, index: 1)),
+            .intent(windowID: 7, generation: 2, offer: 202, intent: .field(line: toolbar.line, index: 2))
+        ])
+    }
+
     private func update(generation: UInt64 = 1, offer: UInt64 = 101, selected: UInt32? = 1,
                         closed: Set<UInt32> = [], replace: Bool = true) -> Wire.TaskReview {
         let nodes = [
             Node(id: "header", parentID: "", kind: .header, line: 0xFFFFFFF0, flags: 0, fields: []),
-            Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: []),
+            Node(id: "actions", parentID: "", kind: .actions, line: 0xFFFFFFF1, flags: 0, fields: [
+                Field(role: .keepKey, state: 0, action: 4, firstByte: 0, lastByte: 1, text: "y"),
+                Field(role: .rejectKey, state: 0, action: 4, firstByte: 1, lastByte: 2, text: "n"),
+                Field(role: .key, state: 0, action: 3, firstByte: 2, lastByte: 3, text: "Y")
+            ]),
             Node(id: "file:a", parentID: "pending", kind: .file, line: 0, flags: 1, fields: [.init(role: .file, state: 0, action: 1, firstByte: 0, lastByte: 6, text: "aé中")]),
             Node(id: "change:a", parentID: "file:a", kind: .change, line: 1, flags: 0, fields: []),
             Node(id: "file:b", parentID: "pending", kind: .file, line: 2, flags: 1, fields: [])

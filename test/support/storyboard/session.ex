@@ -1875,6 +1875,23 @@ defmodule Minga.Test.Storyboard.Session do
               nil
           end
 
+        :editor when codepoint in [?y, ?n, ?Y] and mods in [0, 1] ->
+          case model(session).ui.task_review do
+            %{window_id: window, generation: generation, offer: offer}
+            when window == state.workspace.windows.active and offer > 0 ->
+              command =
+                case codepoint do
+                  ?y -> :task_review_keep
+                  ?n -> :task_review_reject
+                  ?Y -> :task_review_keep_all
+                end
+
+              {:task_review_action, window, generation, offer, {:decision, command}}
+
+            _ordinary ->
+              nil
+          end
+
         _other ->
           nil
       end

@@ -5,7 +5,7 @@ import SwiftUI
 /// Native Review panel. Its body is a projection of the committed window row store;
 /// no ScrollView, local selection, or locally toggled disclosure state.
 public struct TaskReviewPaneView: View {
-    public enum Action: Sendable {
+    public enum Action: Equatable, Sendable {
         case intent(windowID: UInt16, generation: UInt64, offer: UInt64, intent: Wire.TaskReviewIntent)
         case scroll(windowID: UInt16, rows: Int16)
     }
@@ -32,34 +32,30 @@ public struct TaskReviewPaneView: View {
             let titles = document.pinned.filter { $0.kind == .header }
             let actionRows = document.pinned.filter { $0.kind == .actions }
             let fit = TaskReviewFit(size: geo.size, headerRows: titles.count + (actionRows.isEmpty ? 0 : 1), columnWidth: columnWidth)
+            let rows = pane.bodyRows(capacity: Int(fit.rows))
+            let selectionVisible = rows.contains { $0.node.line == document.selectedLine }
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(titles) { node in row(node, bodyRow: nil) }
+                    ForEach(titles) { node in row(node, bodyRow: nil, selectionVisible: selectionVisible) }
                     if let primary = actionRows.first {
                         ViewThatFits(in: .horizontal) {
-                            headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: false)
+                            headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: false, selectionVisible: selectionVisible)
                                 .fixedSize(horizontal: true, vertical: false)
-                            headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: true)
+                            headerActions(primary, secondary: Array(actionRows.dropFirst()), compact: true, selectionVisible: selectionVisible)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .background {
-                    if focused, let presentation = state.presentation(for: pane.id) {
-                        ApprovalKeyboardDrawProbe(state: presentation.header, offer: document.offer)
-                            .allowsHitTesting(false)
                     }
                 }
                 .background(theme.roleColor(.surfaceRaised))
                 .overlay(alignment: .bottom) { Rectangle().fill(theme.roleColor(.border)).frame(height: Spacing.pixel) }
                 .anatomyPart("review.header")
 
-                ForEach(pane.bodyRows(capacity: Int(fit.rows))) { bodyRow in
-                    row(bodyRow.node, bodyRow: bodyRow)
+                ForEach(rows) { bodyRow in
+                    row(bodyRow.node, bodyRow: bodyRow, selectionVisible: selectionVisible)
                         .background {
-                            if focused, document.selectedLine == bodyRow.node.line,
+                            if document.selectedLine == bodyRow.node.line,
                                let presentation = state.presentation(for: pane.id) {
-                                ApprovalKeyboardDrawProbe(state: presentation.selection, offer: document.offer)
+                                ApprovalKeyboardDrawProbe(state: presentation.selection, offer: document.offer, ownsKeyboard: focused)
                                     .allowsHitTesting(false)
                             }
                         }
@@ -96,7 +92,7 @@ public struct TaskReviewPaneView: View {
     }
 
     /// One logical row; proportional chrome and mono paths occupy the same pitch.
-    private func row(_ node: Wire.TaskReview.Node, bodyRow: TaskReviewBodyRow?) -> some View {
+    private func row(_ node: Wire.TaskReview.Node, bodyRow: TaskReviewBodyRow?, selectionVisible: Bool) -> some View {
         let selectedFile = node.kind == .file && pane.selectedFileID == node.id
         let selectedChange = node.kind == .change && document.selectedLine == node.line
         let cursor = bodyRow.map { focused && pane.content.cursorVisible && Int(pane.content.cursorRow) == $0.viewportRow } ?? false
@@ -119,12 +115,12 @@ public struct TaskReviewPaneView: View {
                     .accessibilityHidden(true)
             }
             ForEach(fields[..<trailingStart], id: \.self) { index in
-                fieldView(node, index: index, bodyRow: bodyRow)
+                fieldView(node, index: index, bodyRow: bodyRow, selectionVisible: selectionVisible)
             }
             Spacer(minLength: Spacing.xs)
             HStack(spacing: Spacing.xs) {
                 ForEach(fields[trailingStart...], id: \.self) { index in
-                    fieldView(node, index: index, bodyRow: bodyRow)
+                    fieldView(node, index: index, bodyRow: bodyRow, selectionVisible: selectionVisible)
                 }
                 if selectedChange {
                     Text("current")
@@ -162,7 +158,7 @@ public struct TaskReviewPaneView: View {
         }
     }
 
-    @ViewBuilder private func fieldView(_ node: Wire.TaskReview.Node, index: Int, bodyRow: TaskReviewBodyRow?) -> some View {
+    @ViewBuilder private func fieldView(_ node: Wire.TaskReview.Node, index: Int, bodyRow: TaskReviewBodyRow?, selectionVisible: Bool) -> some View {
         let field = node.fields[index]
         let disclosure = node.kind == .file && field.role == .file ? node.fields.firstIndex { $0.action == 2 } : nil
         let actionIndex = field.action != 0 ? index : disclosure
@@ -178,17 +174,19 @@ public struct TaskReviewPaneView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!available(field))
+            .disabled(!available(node.fields[actionIndex], selectionVisible: selectionVisible))
             .accessibilityLabel(field.action == 2 ? "\(document.closedGroups.contains(node.line) ? "Expand" : "Collapse") \(node.fields.first { $0.role == .file }?.text ?? "")" :
                                 (node.kind == .emptyAction ? actionLabel(node, keyIndex: index)?.text.trimmingCharacters(in: .whitespaces) ?? field.text : field.text))
             .accessibilityIdentifier("review-field-\(node.id)-\(index)")
-            .id(ControlIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))
+            .id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))
         } else {
             fieldLabel(node, index: index, bodyRow: bodyRow)
         }
     }
 
-    private struct ControlIdentity: Hashable {
+    /// Scope tracking to the semantic action control, never to the Review pane.
+    /// A replacement offer or document must cancel an outstanding mouse-down.
+    private struct ReviewActionIdentity: Hashable {
         let generation: UInt64
         let offer: UInt64
         let node: String
@@ -230,7 +228,7 @@ public struct TaskReviewPaneView: View {
     }
 
     /// Keys and labels are adjacent semantic fields, not text parsed from a legend.
-    private func headerActions(_ node: Wire.TaskReview.Node, secondary: [Wire.TaskReview.Node], compact: Bool) -> some View {
+    private func headerActions(_ node: Wire.TaskReview.Node, secondary: [Wire.TaskReview.Node], compact: Bool, selectionVisible: Bool) -> some View {
         let keys = actionKeys(node)
         return HStack(spacing: compact ? Spacing.sm : Spacing.md) {
             ForEach(keys, id: \.self) { index in
@@ -253,10 +251,16 @@ public struct TaskReviewPaneView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!available(key))
+                .disabled(!available(key, selectionVisible: selectionVisible))
                 .accessibilityLabel(label?.text.trimmingCharacters(in: .whitespaces) ?? key.text)
                 .accessibilityHint(key.text)
-                .id(ControlIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))
+                .background {
+                    if key.isReviewBulkDecision, let presentation = state.presentation(for: pane.id) {
+                        ApprovalKeyboardDrawProbe(state: presentation.header, offer: document.offer, ownsKeyboard: focused)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))
             }
             if !secondary.isEmpty {
                 Menu {
@@ -266,8 +270,8 @@ public struct TaskReviewPaneView: View {
                             Button("\(actionLabel(group, keyIndex: index)?.text ?? key.text)  \(key.text)") {
                                 press(group, index: index)
                             }
-                            .id(ControlIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))
-                            .disabled(!available(key))
+                            .id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))
+                            .disabled(!available(key, selectionVisible: selectionVisible))
                         }
                     }
                 } label: {
@@ -300,12 +304,15 @@ public struct TaskReviewPaneView: View {
     private func actionLabel(_ node: Wire.TaskReview.Node, keyIndex: Int) -> Wire.TaskReview.Field? {
         actionLabelIndex(node, keyIndex: keyIndex).map { node.fields[$0] }
     }
-    private func available(_ field: Wire.TaskReview.Field) -> Bool {
-        field.action != 4 || document.selectedLine != nil
+    private func available(_ field: Wire.TaskReview.Field, selectionVisible: Bool) -> Bool {
+        if field.requiresReviewSelection { return document.offer != 0 && selectionVisible }
+        if field.isReviewBulkDecision { return document.offer != 0 }
+        return true
     }
 
 
-    private func press(_ node: Wire.TaskReview.Node, index: Int) {
+    func press(_ node: Wire.TaskReview.Node, index: Int) {
+        guard state.admitsPointer(document: document, field: node.fields[index]) else { return }
         sendAction?(.intent(windowID: pane.id, generation: document.generation, offer: document.offer,
                             intent: .field(line: node.line, index: UInt16(clamping: index))))
     }

@@ -30,6 +30,9 @@ defmodule MingaEditor.Shell.Traditional.Workflow do
     state
     |> project_agent_ui(agent_ui)
     |> MingaEditor.Agent.DraftWorkflow.bind()
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.connection_changed(
+      state.workspace.agent_ui.connection
+    )
   end
 
   @doc "Discards the Agent chord from the active presentation and its conversation."

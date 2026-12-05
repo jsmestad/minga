@@ -16,7 +16,7 @@ defmodule MingaEditor.UI.Prompt.KeepTaskReview do
 
   @impl true
   @spec on_submit(String.t(), State.t(), map() | nil) :: State.t()
-  def on_submit(_text, state, %{tab: _, review: _, pane: _} = context),
+  def on_submit(_text, state, %{tab: _, offer: _, pane: _} = context),
     do: TaskReviewWorkflow.keep_confirmed(state, context)
 
   def on_submit(text, state, _context), do: on_submit(text, state)

@@ -46,12 +46,19 @@ defmodule MingaEditor.Agent.TaskWorkflow do
     state
     |> EditorState.observe_agent_task_event(session, event, task_time(state, event))
     |> alert(before, session)
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.task_changed(before, session)
   end
 
   @doc "Follows a session the editor started or attached to, named by its goal when known."
   @spec follow(EditorState.t(), pid(), keyword()) :: EditorState.t()
-  def follow(%EditorState{} = state, session, opts \\ []) when is_pid(session),
-    do: EditorState.follow_agent_task(state, session, task_time(state), opts)
+  def follow(%EditorState{} = state, session, opts \\ []) when is_pid(session) do
+    state
+    |> EditorState.follow_agent_task(session, task_time(state), opts)
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.task_changed(
+      state.agent_connection.tasks,
+      session
+    )
+  end
 
   @doc "Follows a background subagent beneath the task that started it."
   @spec follow_subagent(EditorState.t(), Handle.t()) :: EditorState.t()
@@ -307,8 +314,14 @@ defmodule MingaEditor.Agent.TaskWorkflow do
 
   @doc "Turns a starting task into the task of the session that bound for it."
   @spec bound(EditorState.t(), reference(), pid()) :: EditorState.t()
-  def bound(%EditorState{} = state, id, session) when is_pid(session),
-    do: EditorState.bind_agent_task(state, id, session, task_time(state))
+  def bound(%EditorState{} = state, id, session) when is_pid(session) do
+    state
+    |> EditorState.bind_agent_task(id, session, task_time(state))
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.task_changed(
+      state.agent_connection.tasks,
+      session
+    )
+  end
 
   @doc "Shows that a drawer-started task could not start, for a start whose follow-up was that task's goal."
   @spec start_failed(EditorState.t(), term(), String.t()) :: EditorState.t()
@@ -390,6 +403,7 @@ defmodule MingaEditor.Agent.TaskWorkflow do
     |> EditorState.resolve_agent_task_approval(session, target)
     |> TraditionalWorkflow.resolve_agent_approval(target, session)
     |> alert(before, session)
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.task_changed(before, session)
   end
 
   @spec alert(EditorState.t(), Tasks.t(), pid()) :: EditorState.t()

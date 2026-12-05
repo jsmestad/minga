@@ -96,7 +96,7 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
           groups: %{group_id() => FoldRange.t()},
           changes: %{TaskReview.key() => non_neg_integer()},
           generation: pos_integer() | nil,
-          offer: pos_integer() | nil
+          offer: non_neg_integer() | nil
         }
 
   @spec build(TaskReview.t()) :: t()
@@ -171,8 +171,8 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
   @spec commit(t(), pos_integer(), pos_integer()) :: t()
   def commit(view, generation, offer), do: %{view | generation: generation, offer: offer}
 
-  @doc "Rotates consent on a cursor-only change, retaining the document generation."
-  @spec reoffer(t(), pos_integer()) :: t()
+  @doc "Changes consent without replacing the document; zero means no current decision authority."
+  @spec reoffer(t(), non_neg_integer()) :: t()
   def reoffer(view, offer), do: %{view | offer: offer}
 
   @doc "Returns the change owning a logical row, including the signed preview of that change."

@@ -100,9 +100,19 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/Sidebar/SidebarHostState.swift: @ObservationIgnored private var warnedUnknownKinds: Set<String> = []": "diagnostic de-duplication cache, not rendered state",
     ]
 
+    /// Review document generation identifies the field's semantic address, not a
+    /// render revision. Like approval-offer button identities, these three leaf
+    /// controls deliberately cancel press tracking on a replacement action.
+    /// No enclosing pane or generic generation-driven identity is exempt.
+    private static let reviewActionIdentities: [String: Int] = [
+        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))": 2,
+        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))": 1
+    ]
+
     @Test("production Swift stays free of synthetic invalidation")
     func productionSwiftRejectsSyntheticInvalidation() throws {
         var violations: [String] = []
+        var reviewActionIdentities: [String] = []
 
         for source in try productionSources() {
             let identifiers = Set(identifierTokens(in: source.sanitized))
@@ -113,9 +123,15 @@ struct GUIObservationGuardrailTests {
                 violations.append("\(source.path): invalidation-only discarded read `\(read)`")
             }
             for call in try revisionDrivenIdentityCalls(in: source.sanitized, original: source.contents) {
+                if source.path == "Sources/Views/EditorChrome/TaskReviewPaneView.swift",
+                   Self.reviewActionIdentities[call] != nil {
+                    reviewActionIdentities.append(call)
+                    continue
+                }
                 violations.append("\(source.path): revision/frame-token identity `\(call)`")
             }
         }
+        #expect(occurrenceCounts(reviewActionIdentities) == Self.reviewActionIdentities)
 
         record(violations)
     }

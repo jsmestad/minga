@@ -15,6 +15,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   alias MingaEditor.Agent.{EditTimeline, FileChange}
   alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.TaskReview
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.UIState
   alias MingaEditor.BufferDecorations
   alias MingaEditor.DisplayMap
@@ -39,6 +40,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.{BufferLifecycle, Conversation, Conversations, Windows}
+  alias MingaEditor.StatusBar.Data, as: StatusBarData
   alias MingaEditor.{Layout, Window, WindowFocus, WindowTree}
 
   @task "task-review-journey"
@@ -157,7 +159,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "/n<Esc>")
     assert {[_first, _last], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
 
-    send_keys_sync(ctx, "Y")
+    send_review_decision(ctx, "Y")
 
     wait_until_screen(ctx, fn ->
       screen_contains?(ctx, "Keep all 2 changes in 1 file?") and
@@ -168,7 +170,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(review) =~ "L3:1 replaced"
     refute Buffer.content(review) =~ "Passt."
 
-    send_keys_sync(ctx, "Y")
+    send_review_decision(ctx, "Y")
     answer_review_confirmation(ctx, "Yes")
     assert ^review = await_review(ctx, :decide)
     text = Buffer.content(review)
@@ -235,7 +237,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     assert BufferLifecycle.monitored?(editor_state(ctx).buffer_lifecycle, review)
 
-    send_keys_sync(ctx, "y")
+    send_review_decision(ctx, "y")
     assert ^review = await_review(ctx, :decide)
     assert Buffer.content(review) =~ "Nothing left to decide."
 
@@ -268,7 +270,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "]h")
 
     gap = pause_deferred_review(ctx)
-    send(ctx.editor, {:minga_input, {:key_press, ?y, 0}})
+    send(ctx.editor, {:minga_input, {:gui_action, review_decision_action(ctx, "y")}})
     assert_receive {^gap, {:ok, between}}, 2_000
     assert_receive {:review_before_refresh, ^gap, false}, 2_000
     assert TaskReviewWorkflow.pending?(between)
@@ -296,7 +298,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
       send_keys_sync(ctx, "]h")
 
       gap = pause_deferred_review(ctx, action)
-      send(ctx.editor, {:minga_input, {:key_press, ?y, 0}})
+      send(ctx.editor, {:minga_input, {:gui_action, review_decision_action(ctx, "y")}})
       assert_receive {^gap, {:ok, canceled}}, 2_000
       assert_receive {:review_before_refresh, ^gap, false}, 2_000
       refute TaskReviewWorkflow.pending?(canceled)
@@ -332,9 +334,39 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert Buffer.content(pane) =~ "- background"
     assert Buffer.content(pane) =~ "+ SECOND"
 
-    send_keys_sync(ctx, "n")
+    send_review_decision(ctx, "n")
     await_review(ctx, :decide)
     assert Buffer.content(second) == "background"
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+  end
+
+  test "unwitnessed raw decision keys cannot act before the first presented Review", %{
+    tmp_dir: dir
+  } do
+    # Input-only mode has mounted the pane but has not presented a frontend frame.
+    ctx = start_review_editor(dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+
+    for key <- ["y", "n", "Y"] do
+      send_keys_sync(ctx, key)
+      refute PromptUI.open?(editor_state(ctx))
+      refute EffectScheduler.active_activity?(editor_state(ctx).effect_scheduler, :task_review)
+      assert {[_first, _third], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
+    end
+
+    send(ctx.editor, {:minga_input, {:gui_action, {:execute_command, "task_review_reject"}}})
+    editor_state(ctx)
+    refute EffectScheduler.active_activity?(editor_state(ctx).effect_scheduler, :task_review)
+    assert {[_first, _third], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
+
+    # Navigation changes selection, but another unwitnessed key still cannot act.
+    send_keys_sync(ctx, "]hn")
+    assert {[_first, _third], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
+    send_review_decision(ctx, "n")
+    assert ^review = await_review(ctx, :decide)
     assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
   end
 
@@ -435,7 +467,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert folded.generation == view.generation
     assert FoldMap.fold_start?(folds, group.start_line)
     assert elem(Buffer.cursor(review), 0) == group.start_line
-    send_keys_sync(ctx, "y")
+    send_review_decision(ctx, "y")
     assert {[_], _, {0, 0, _}} = Buffer.task_review_entries(other, @task)
     assert {[_], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
 
@@ -536,7 +568,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     old_hit = semantic_review_target(ctx, :task_review_reject)
     old_text = Buffer.content(review)
 
-    send_keys_sync(ctx, "n")
+    send_review_decision(ctx, "n")
     assert ^review = await_review(ctx, :decide)
     assert ^review = await_review(ctx, :refresh)
     assert Buffer.content(ctx.buffer) == @original
@@ -597,7 +629,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
       send_keys_sync(ctx, "<SPC>ar")
       assert ^review = await_review(ctx, :open)
-      send_keys_sync(ctx, unquote(key))
+      send_review_decision(ctx, unquote(key))
       assert ^review = await_review(ctx, :decide)
       assert File.read!(path) == "alpha\nbeta\n#{unquote(expected)}; user\n"
       assert {[], nil, _} = Buffer.task_review_entries(ctx.buffer, @task)
@@ -613,17 +645,103 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "<SPC>ar")
     review = await_review(ctx, :open)
     reject = semantic_review_target(ctx, :task_review_reject)
-    close = semantic_review_target(ctx, :task_review_close)
+    {window, generation, _, _, _} = reject
+    {_, {^review, ^window, source}} = TaskReviewWorkflow.focused(editor_state(ctx))
+    await_source_projection(ctx)
+
+    assert %{^window => _, ^source => _} =
+             TaskReviewWorkflow.frame_labels(editor_state(ctx).workspace)
 
     connect_review(ctx)
+    disconnected = editor_state(ctx)
+    labels = TaskReviewWorkflow.frame_labels(disconnected.workspace)
+    assert %{^window => {"*minga-review*  Review", _, _}} = labels
+    refute Map.has_key?(labels, source)
+
+    assert {^window, ^review, _, %{generation: ^generation, offer: 0}, _, _} =
+             TaskReviewWorkflow.document(disconnected.workspace)
+
+    assert TaskReviewWorkflow.source_selection(disconnected.workspace) == nil
+    assert TaskReviewWorkflow.source_projection(disconnected.workspace) == nil
+
+    assert %{window_id: ^window, generation: ^generation, offer: 0} =
+             MingaEditor.RenderModel.UI.TaskReviewBuilder.build(disconnected.workspace)
+
+    models = review_models(disconnected)
+
+    assert %{review_frame: %{title: "*minga-review*  Review", focused: true}} =
+             Enum.find(models, &(&1.window_id == window))
+
+    assert %{review_frame: nil, review_source: nil} =
+             Enum.find(models, &(&1.window_id == source))
+
     click_semantic_review(ctx, reject)
     assert active_window_buffer(ctx) == review
     assert {[_first], _, {0, 0, _}} = Buffer.task_review_entries(ctx.buffer, @task)
 
     monitor = Process.monitor(review)
-    click_semantic_review(ctx, close)
+    click_semantic_review(ctx, semantic_review_target(ctx, :task_review_close))
     assert active_window_buffer(ctx) == ctx.buffer
     assert_receive {:DOWN, ^monitor, :process, ^review, :shutdown}
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+  end
+
+  test "task completion and rename refresh the mounted Review without a file edit", %{
+    tmp_dir: dir
+  } do
+    owner = self()
+
+    clock = fn
+      {:status_changed, :thinking} -> 1_000
+      {:status_changed, :idle} -> 61_000
+      {:title_changed, _} -> 61_000
+      _ -> 122_000
+    end
+
+    ctx = start_review_editor(dir, agent_task_clock: clock)
+
+    :sys.replace_state(ctx.editor, fn state ->
+      state
+      |> TaskWorkflow.follow(owner, session_id: @task, title: "First goal")
+      |> TaskWorkflow.observe(owner, {:status_changed, :thinking})
+    end)
+
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    send_keys_sync(ctx, "]h=")
+    assert ^review = await_review(ctx, :diff)
+
+    before = editor_state(ctx)
+    connection = before.workspace.agent_ui.connection.target
+    {initial, _} = TaskReviewWorkflow.focused(before)
+    {window, ^review, _, view, _, selected} = TaskReviewWorkflow.document(before.workspace)
+    assert initial.status == {:working, 121_000}
+    assert Buffer.content(review) =~ "Working"
+
+    send(ctx.editor, {:agent_event, owner, {:status_changed, :idle}})
+    send(ctx.editor, {:agent_event, owner, {:title_changed, "Renamed goal"}})
+
+    completed =
+      wait_until(ctx, fn _state -> Buffer.content(review) =~ "Renamed goal" end)
+
+    assert completed.workspace.agent_ui.connection.target == connection
+    assert {settled, _} = TaskReviewWorkflow.focused(completed)
+    assert settled.status == {:done, 61_000}
+    assert TaskReview.selected(settled) == TaskReview.selected(initial)
+    assert settled.inline_diff == initial.inline_diff
+
+    assert {^window, ^review, _, updated, _, ^selected} =
+             TaskReviewWorkflow.document(completed.workspace)
+
+    assert updated.offer == view.offer
+    assert Buffer.content(review) =~ "Done 1 min ago"
+    assert StatusBarData.from_state(completed).common.review == {:done, 2, :review}
+    refute EffectScheduler.active_activity?(completed.effect_scheduler, :task_review)
+
+    send_review_decision(ctx, "n")
+    assert ^review = await_review(ctx, :decide)
     assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
   end
 
@@ -1134,7 +1252,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
              review_headers(refreshed, [source])
 
     assert :ok = Buffer.save(buffer)
-    send_keys_sync(ctx, "n")
+    send_review_decision(ctx, "n")
     assert ^review = await_review(ctx, :decide)
     assert Buffer.content(review) =~ "1 file · +1 −1"
     assert File.read!(path) == "my line\nfirst\nsecond\nthird"
@@ -1711,6 +1829,22 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     {id, view.generation, node.line, field, view.offer}
   end
 
+  defp review_decision_action(ctx, key) do
+    command =
+      Map.fetch!(
+        %{"y" => :task_review_keep, "n" => :task_review_reject, "Y" => :task_review_keep_all},
+        key
+      )
+
+    {id, generation, _, _, offer} = semantic_review_target(ctx, command)
+    {:task_review_action, id, generation, offer, {:decision, command}}
+  end
+
+  defp send_review_decision(ctx, key) do
+    send(ctx.editor, {:minga_input, {:gui_action, review_decision_action(ctx, key)}})
+    editor_state(ctx)
+  end
+
   defp click_semantic_review(ctx, {id, generation, line, field, offer}) do
     :sys.replace_state(
       ctx.editor,
@@ -1771,7 +1905,11 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     source = %Minga.Events.BufferEvent{buffer: ctx.buffer, path: Buffer.file_path(ctx.buffer)}
 
     intercept = fn
-      :key, {:in, {:minga_input, {:key_press, ?y, 0}}}, _name ->
+      :key,
+      {:in,
+       {:minga_input,
+        {:gui_action, {:task_review_action, _, _, _, {:decision, :task_review_keep}}}}},
+      _name ->
         # Queue the history event before the decision worker can return.
         send(self(), {:minga_event, :buffer_review_changed, source})
         :decision

@@ -61,6 +61,14 @@ struct ReviewDrawWitness {
     }
 }
 
+extension Wire.TaskReview.Field {
+    /// The wire marks commands that require the selected change's presentation.
+    var requiresReviewSelection: Bool { action == 4 }
+
+    /// The bulk command has no selected row; its own toolbar control is the witness.
+    var isReviewBulkDecision: Bool { action == 3 && role == .key && text == "Y" }
+}
+
 /// Review is published only at the editor transaction boundary. No local list selection or folds.
 @Observable
 public final class TaskReviewPaneState {
@@ -73,7 +81,8 @@ public final class TaskReviewPaneState {
         for (id, presentation) in presentations {
             let old = self.panes.first { $0.id == id }
             let next = panes.first { $0.id == id }
-            if old?.document.generation != next?.document.generation || next == nil {
+            if old?.document.generation != next?.document.generation ||
+                old?.document.offer != next?.document.offer || next == nil {
                 presentation.reset()
             }
         }
@@ -85,6 +94,22 @@ public final class TaskReviewPaneState {
     }
 
     func presentation(for windowID: UInt16) -> ReviewDrawWitness? { presentations[windowID] }
+
+    /// Pointer closures carry the document from the control that received the press.
+    /// Revalidate that identity and the actual draw receipt, not a fresh selection.
+    func admitsPointer(document: Wire.TaskReviewDocument, field: Wire.TaskReview.Field) -> Bool {
+        guard let current = panes.first(where: { $0.id == document.windowID })?.document,
+              current.generation == document.generation, current.offer == document.offer else { return false }
+        if field.requiresReviewSelection {
+            return document.offer != 0 && document.selectedLine != nil &&
+                presentation(for: document.windowID)?.selection.visibleOffer == document.offer
+        }
+        if field.isReviewBulkDecision {
+            return document.offer != 0 &&
+                presentation(for: document.windowID)?.header.visibleOffer == document.offer
+        }
+        return true
+    }
 
     /// Consume a decision only under the committed editor focus owner with a matching draw witness.
     /// Nil means no authority; the caller must not fall back to a raw Review decision key.
