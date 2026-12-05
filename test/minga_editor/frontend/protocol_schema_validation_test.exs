@@ -434,6 +434,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       line_number_style: :hybrid,
       line_number_width: 4,
       sign_col_width: 2,
+      review_marks: %{1 => :added},
       entries: [%GutterEntry{buf_line: 1, display_type: :normal, sign_type: :none}]
     }
 

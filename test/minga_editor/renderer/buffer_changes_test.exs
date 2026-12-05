@@ -234,6 +234,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :mouse,
                :peek_transcript,
                :review_frames,
+               :review_projection,
                :review_source,
                :search,
                :subagent_peek,
