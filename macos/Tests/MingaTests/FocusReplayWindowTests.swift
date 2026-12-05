@@ -81,6 +81,114 @@ struct FocusReplayWindowTests {
         }
     }
 
+    @Test("A switcher commit mounts one query above the modeline and restores the covered drawer")
+    func switcherDrawerFocusAndPlacement() async throws {
+        let application = try await FocusTestApplicationScope("switcher_drawer")
+        defer { application.close() }
+        let recorder = AnatomyPartRecorder()
+        AnatomyPartRecorder.shared = recorder
+        defer { AnatomyPartRecorder.shared = nil }
+        let context = try FocusReplayWindowContext()
+        defer { context.close() }
+        try await context.waitUntilAttached()
+        let dispatcher = context.dispatcher
+        let editor = context.editor
+        let window = context.window
+        let host = context.host
+
+        // Start with the same real editor keyframe the shared focus corpus uses.
+        let steps = try ConformanceTranscriptTests.loadSteps("focus/picker_open_close.json")
+        let initial = try #require(steps.first?["payload_base64"] as? String)
+        dispatcher.dispatch(try decodeFrame(from: #require(Data(base64Encoded: initial))))
+        dispatcher.promoteVisibleEditorSnapshot(try #require(dispatcher.committedEditorSnapshot))
+        editor.focusPolicy.firstFrameDidRender()
+        _ = editor.focusPolicy.requestPresentationFocus()
+
+        let tasks = Wire.TasksDrawer(
+            visible: true, focused: false, name: "*minga-tasks*", title: "Minga Tasks", note: "",
+            counts: [(.working, 1), (.done, 1)], hints: [],
+            rows: [
+                .init(id: "working", depth: 0, isLastChild: false, isSelected: false, state: .working,
+                      title: "First task", words: "Working", age: "1m", detail: [], actions: []),
+                .init(id: "retained", depth: 0, isLastChild: false, isSelected: true, state: .done,
+                      title: "Retained task", words: "Done", age: "2m", detail: [], actions: [])
+            ]
+        )
+        let editorOwner = Wire.FocusOwner(responder: 0, surface: 0, windowID: 1, generation: 0)
+        let pickerOwner = Wire.FocusOwner(responder: 1, surface: 8, windowID: 1, generation: 3)
+        func commit(_ sequence: UInt32, _ commands: [RenderCommand]) throws {
+            dispatcher.dispatch(.beginFrame(frameSeq: sequence, baseFrameSeq: sequence - 1, generation: 1))
+            for command in commands { dispatcher.dispatch(command) }
+            dispatcher.dispatch(.commitFrame(frameSeq: sequence, seq: 0))
+            dispatcher.promoteVisibleEditorSnapshot(try #require(dispatcher.committedEditorSnapshot))
+        }
+        func settlePart(_ name: String, text: String? = nil) async throws -> AnatomyPartFrame {
+            for _ in 0..<100 {
+                if let part = recorder.frames.first(where: { $0.name == name && (text == nil || $0.text == text) }) {
+                    return part
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return try #require(recorder.frames.first { $0.name == name && (text == nil || $0.text == text) })
+        }
+        // A resize is a local presentation preference, not part of a BEAM drawer offer.
+        context.gui.tasksDrawerState.resizePresentation(to: 0.6)
+        try commit(2, [.guiTasksDrawer(tasks), .guiFocusOwner(editorOwner)])
+        _ = try await settlePart("drawer.title", text: "Minga Tasks")
+        let originalDrawer = try await settlePart("drawer")
+
+        let items: [Wire.PickerItem] = [
+            .init(iconColor: 0, flags: 0, label: "settings.txt", description: "apps/api/config", annotation: "unsaved",
+                  matchPositions: [], activationID: 17, group: "Changed"),
+            .init(iconColor: 0, flags: 0, label: "settings.txt", description: "apps/web/config", annotation: "2 min",
+                  matchPositions: [], activationID: 82, group: "Recent")
+        ]
+        func switcher(query: String, selected: UInt16) -> RenderCommand {
+            .guiPicker(visible: true, selectedIndex: selected, filteredCount: 2, totalCount: 2, title: "Find file",
+                       query: query, hasPreview: false, items: items, modePrefix: "", loadStatus: .ready,
+                       queryGeneration: 3, acknowledgedQueryEditSeq: 0, activationGeneration: 7,
+                       hints: [.init(keys: "⌃T", word: "pin")], presentation: .switcher)
+        }
+        try commit(3, [.guiTasksDrawer(.hidden), switcher(query: "", selected: 1), .guiFocusOwner(pickerOwner)])
+        let field = try await settle(kind: "picker_query", editor: editor, host: host, window: window,
+                                     application: application, observation: "switcher opened")
+        let title = try await settlePart("drawer.title", text: "Find file ›")
+        let drawer = try await settlePart("drawer")
+        let modeline = try await settlePart("modeline")
+        let web = try await settlePart("listRow.meta", text: "apps/web/config")
+        #expect(abs(drawer.frame.maxY - modeline.frame.minY) <= 2)
+        #expect(drawer.frame.contains(title.frame))
+        #expect(drawer.frame.contains(web.frame))
+        #expect(editor.convert(editor.bounds, to: nil).minY >= drawer.frame.height + modeline.frame.height - 2)
+        #expect(drawer.frame.height < originalDrawer.frame.height)
+        #expect(recorder.frames.filter { $0.name == "drawer.title" }.compactMap(\.text) == ["Find file ›"])
+        #expect(nativeFields(in: host).filter { $0.accessibilityIdentifier() == "minga.picker.query" }.count == 1)
+
+        // A new query commit changes rows in place, rather than remounting a second field or taking editor focus.
+        try commit(4, [switcher(query: "settings", selected: 1), .guiFocusOwner(pickerOwner)])
+        let updated = try await settle(kind: "picker_query", editor: editor, host: host, window: window,
+                                       application: application, observation: "switcher query changed")
+        #expect(updated === field)
+        #expect(context.gui.pickerState.items[1].activation.activationID == 82)
+
+        // Escape's committed response uncovers the identical Tasks model, selection and manually resized height.
+        try commit(5, [
+            .guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, title: "", query: "",
+                       hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
+                       queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0),
+            .guiTasksDrawer(tasks),
+            .guiFocusOwner(editorOwner)
+        ])
+        _ = try await settle(kind: "editor_view", editor: editor, host: host, window: window,
+                             application: application, observation: "switcher dismissed")
+        _ = try await settlePart("drawer.title", text: "Minga Tasks")
+        _ = try await settlePart("listRow.title", text: "Retained task")
+        let restoredDrawer = try await settlePart("drawer")
+        #expect(abs(restoredDrawer.frame.height - originalDrawer.frame.height) <= 2)
+        #expect(context.gui.tasksDrawerState.drawer == tasks)
+        #expect(nativeFields(in: host).allSatisfy { $0.accessibilityIdentifier() != "minga.picker.query" })
+    }
+
     private func settle(
         kind: String, editor: EditorNSView, host: NSView, window: NSWindow,
         application: FocusTestApplicationScope, observation: String

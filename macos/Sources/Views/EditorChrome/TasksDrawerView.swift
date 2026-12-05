@@ -28,8 +28,6 @@ public struct TasksDrawerView: View {
     public let availableHeight: CGFloat
 
     @Environment(\.themeColors) private var theme
-    /// The drawer's share of the column, a frontend-local presentation the user can drag; double-click resets it.
-    @State private var share: CGFloat = TasksDrawerMetrics.defaultShare
     @State private var dragStartShare: CGFloat?
 
     public var body: some View {
@@ -62,7 +60,7 @@ public struct TasksDrawerView: View {
                         .padding(.vertical, Spacing.sm)
                     }
                     // The selected row stays on screen, so a key never acts on a task you cannot see.
-                    .onChange(of: selectedID(drawer)) { _, id in
+                    .onChange(of: selectedID(drawer), initial: true) { _, id in
                         if let id { proxy.scrollTo(id) }
                     }
                 }
@@ -84,7 +82,7 @@ public struct TasksDrawerView: View {
                     }
             }
         }
-        .frame(height: max(availableHeight * share, TasksDrawerMetrics.minimumHeight))
+        .frame(height: max(availableHeight * state.heightShare, TasksDrawerMetrics.minimumHeight))
         .background(theme.popupBg)
         .background(alignment: .topLeading) {
             ApprovalKeyboardDrawProbe(state: state.keyboardPresentation, offer: drawer.focused ? drawer.keyOffer : nil)
@@ -160,15 +158,15 @@ public struct TasksDrawerView: View {
                     .onHover { hovering in
                         if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
                     }
-                    .onTapGesture(count: 2) { share = TasksDrawerMetrics.defaultShare }
+                    .onTapGesture(count: 2) { state.resizePresentation(to: TasksDrawerMetrics.defaultShare) }
                     .gesture(
                         DragGesture(minimumDistance: 1)
                             .onChanged { value in
-                                let start = dragStartShare ?? share
+                                let start = dragStartShare ?? state.heightShare
                                 dragStartShare = start
                                 guard availableHeight > 0 else { return }
                                 let next = start - value.translation.height / availableHeight
-                                share = min(max(next, TasksDrawerMetrics.minimumShare), TasksDrawerMetrics.maximumShare)
+                                state.resizePresentation(to: next)
                             }
                             .onEnded { _ in dragStartShare = nil }
                     )

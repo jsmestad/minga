@@ -2,7 +2,8 @@ import AppKit
 import MingaProtocol
 import Observation
 
-/// The tasks drawer's committed model. `CommandDispatcher` is the only writer; the view reads.
+/// The tasks drawer's stable state. Only CommandDispatcher writes its committed model;
+/// the drawer's own resize gesture controls its local presentation height.
 @Observable
 public final class TasksDrawerState {
     public init(drawer: Wire.TasksDrawer = .hidden) {
@@ -12,6 +13,13 @@ public final class TasksDrawerState {
     public private(set) var drawer: Wire.TasksDrawer
     @ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()
     @ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()
+    /// A presentation preference, retained while another drawer covers Tasks.
+    public private(set) var heightShare: CGFloat = TasksDrawerMetrics.defaultShare
+
+    /// Resize or reset the native drawer without changing its committed model.
+    public func resizePresentation(to share: CGFloat) {
+        heightShare = min(max(share, TasksDrawerMetrics.minimumShare), TasksDrawerMetrics.maximumShare)
+    }
 
     public var visible: Bool { drawer.visible }
 

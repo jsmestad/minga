@@ -2145,7 +2145,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _, _, _, let presentation) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2159,6 +2159,7 @@ struct GUIPickerDecoderTests {
         #expect(acknowledgedQueryEditSeq == 11)
         #expect(modePrefix == ">")
         #expect(hasPreview == true)
+        #expect(presentation == .popup)
         #expect(decodedItems.count == 2)
         #expect(decodedItems[0].label == "editor.ex")
         #expect(decodedItems[0].isActive == true)
@@ -2204,7 +2205,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, _, let hints) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, _, let hints, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2220,7 +2221,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == 2)
 
-        guard case .guiPicker(let visible, _, _, _, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == false)
@@ -2256,7 +2257,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, _, let keys, _, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, _, let keys, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == true)
@@ -2290,7 +2291,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, let revision, _, _, let decodedKeys, let enterSelects, _) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, let revision, _, _, let decodedKeys, let enterSelects, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(revision == 42)
@@ -2300,6 +2301,36 @@ struct GUIPickerDecoderTests {
             Wire.PickerKey(codepoint: 57_352, modifiers: 0, delta: -1),
             Wire.PickerKey(codepoint: 120, modifiers: 0)
         ])
+    }
+
+    @Test("Picker presentation is an optional tail, not a property of its title",
+          arguments: [nil, UInt8(0), UInt8(1), UInt8(255)])
+    func decodePresentation(_ raw: UInt8?) throws {
+        var header = Data([1])
+        appendU16(&header, 0); appendU16(&header, 2); appendU16(&header, 20)
+        header.append(0)
+        appendString16(&header, "Find file")
+        appendU32(&header, 7)
+        appendU32(&header, 42)
+        if let raw { header.append(raw) }
+
+        var hints = Data([2])
+        appendString16(&hints, "⌃T"); appendString16(&hints, "pin")
+        appendString16(&hints, "↩"); appendString16(&hints, "open")
+        var packet = Data([OP_GUI_PICKER, 2])
+        packet.append(pickerSection(0x01, header))
+        packet.append(pickerSection(0x0A, hints))
+
+        let (command, size) = try decodeCommand(data: packet, offset: 0)
+        #expect(size == packet.count)
+        guard case .guiPicker(_, _, _, _, let title, _, _, _, _, _, _, _, let generation, let revision, _, _, _, _, let decodedHints, let presentation) = command else {
+            Issue.record("Expected .guiPicker"); return
+        }
+        #expect(title == "Find file")
+        #expect(generation == 7)
+        #expect(revision == 42)
+        #expect(presentation == (raw == 1 ? .switcher : .popup))
+        #expect(decodedHints == [.init(keys: "⌃T", word: "pin"), .init(keys: "↩", word: "open")])
     }
 
     @Test("A wide picker key section retains the last binding and rejects count mismatches")
@@ -2316,7 +2347,7 @@ struct GUIPickerDecoderTests {
 
         let (command, size) = try decodeCommand(data: packet, offset: 0)
         #expect(size == packet.count)
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decoded, _, _) = command else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decoded, _, _, _) = command else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(decoded.count == Int(count))

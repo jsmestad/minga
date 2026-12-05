@@ -139,6 +139,8 @@ public final class PickerState {
     }
     @ObservationIgnored private let localPresentationStore: LocalPresentationStore
     public var visible: Bool = false
+    public private(set) var presentation: Wire.PickerPresentation = .popup
+    public var switcherVisible: Bool { visible && presentation == .switcher }
     public var selectedIndex: Int = 0
     public var previewSelectedIndex: Int?
 
@@ -173,10 +175,10 @@ public final class PickerState {
     private var pendingQueryEdit: UInt32?
     private var completionInput: UInt32?
     var awaitingQueryCompletion: Bool { completionInput != nil }
-    /// The footer's key hints of an empty picker, resolved by the BEAM from the live keymap.
+    /// The displayed key hints, resolved by the BEAM from the live keymap.
     public var hints: [Wire.KeyHint] = []
 
-    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = []) {
+    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = [], presentation: Wire.PickerPresentation = .popup) {
         if !visible {
             pendingNavigationInput = nil
             completionInput = nil
@@ -186,6 +188,7 @@ public final class PickerState {
             pendingQueryEdit = nil
         }
         self.visible = visible
+        self.presentation = presentation
         self.empty = empty
         self.listKeys = listKeys
         self.keys = keys
@@ -350,6 +353,7 @@ public final class PickerState {
     public func hide() {
         localPresentationStore.discard(.picker)
         visible = false
+        presentation = .popup
         items = []
         previewLines = []
         previewSelectedIndex = nil
