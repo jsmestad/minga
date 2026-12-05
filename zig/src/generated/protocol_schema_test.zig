@@ -225,6 +225,7 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x7E), opcodes.GUI_ACTION_HOVER_FOCUS);
     try std.testing.expectEqual(@as(u8, 0x7F), opcodes.GUI_ACTION_AGENT_FOLDER_RECOVERY);
     try std.testing.expectEqual(@as(u8, 0x80), opcodes.GUI_ACTION_TASK_REVIEW_ACTION);
+    try std.testing.expectEqual(@as(u8, 0x81), opcodes.GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE);
 }
 
 test "protocol re-exports generated opcode constants" {
@@ -446,6 +447,7 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.GUI_ACTION_HOVER_FOCUS, protocol.GUI_ACTION_HOVER_FOCUS);
     try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_FOLDER_RECOVERY, protocol.GUI_ACTION_AGENT_FOLDER_RECOVERY);
     try std.testing.expectEqual(opcodes.GUI_ACTION_TASK_REVIEW_ACTION, protocol.GUI_ACTION_TASK_REVIEW_ACTION);
+    try std.testing.expectEqual(opcodes.GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE, protocol.GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE);
 }
 
 test "protocol exposes generated opcode declarations" {
@@ -668,5 +670,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "GUI_ACTION_HOVER_FOCUS")) @compileError("missing GUI_ACTION_HOVER_FOCUS");
         if (!@hasDecl(protocol, "GUI_ACTION_AGENT_FOLDER_RECOVERY")) @compileError("missing GUI_ACTION_AGENT_FOLDER_RECOVERY");
         if (!@hasDecl(protocol, "GUI_ACTION_TASK_REVIEW_ACTION")) @compileError("missing GUI_ACTION_TASK_REVIEW_ACTION");
+        if (!@hasDecl(protocol, "GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE")) @compileError("missing GUI_ACTION_AGENT_OPEN_TRANSCRIPT_SOURCE");
     }
 }

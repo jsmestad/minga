@@ -558,6 +558,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
     recovery = MingaEditor.Agent.FolderRecovery.offer(scope, id, tc)
     preview = tc.preview || ToolApproval.build_transcript_preview(tc.name, tc.args)
     status = tool_call_status(tc)
+    source_link = TranscriptSourceTarget.offer(source_scope, id, tc)
 
     %ToolCallView{
       name: tc.name,
@@ -574,7 +575,7 @@ defmodule MingaEditor.RenderModel.UI.AgentChatBuilder do
       preview_lines: Map.get(preview, :lines, []),
       folder_recovery:
         if(recovery, do: {recovery, MingaEditor.Agent.FolderRecovery.label(), hint}),
-      source_link: TranscriptSourceTarget.offer(source_scope, id, tc),
+      source_link: source_link,
       retained_output_offer: RetainedOutputTarget.offer(scope, id, tc)
     }
   end

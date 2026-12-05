@@ -59,6 +59,13 @@ defmodule Minga.RenderModel.UI.AgentChat.ToolStep do
     phrase(status, gerund, past, infinitive, target)
   end
 
+  @doc "The completed action's words when its verified target is rendered as a separate link."
+  @spec completed_action(String.t()) :: String.t()
+  def completed_action(name) when is_binary(name) do
+    {_, past, _} = verbs(String.trim(name))
+    past
+  end
+
   @doc """
   The question an approval card asks, in the decision's own words: "Write notes.txt?", "Run `mix test`?".
 

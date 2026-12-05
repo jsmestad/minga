@@ -1355,6 +1355,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
                  {:styled_tool_call,
                   %{
                     source_link: {latest_offer, "settings.txt"},
+                    step: "Edited",
                     retained_output_offer: latest_output
                   }, _}},
                 {3, {:tool_call, %{source_link: nil}}},

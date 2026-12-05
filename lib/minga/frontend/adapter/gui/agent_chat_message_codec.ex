@@ -94,7 +94,7 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
 
   def encode_message_body({:styled_tool_call, %ToolCallView{} = tc, styled_lines}) do
     Writer.new(@command)
-    |> tool_message_header(0x08, 0x0C, tc.retained_output_offer)
+    |> styled_tool_header(tc)
     |> Writer.uint8(:status, tool_call_status_byte(tc.status))
     |> Writer.uint8(:is_error, bool_byte(tc.is_error))
     |> Writer.uint8(:collapsed, bool_byte(tc.collapsed))
@@ -149,6 +149,29 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
     |> Writer.append(offer)
   end
 
+  @spec source_tool_header(Writer.t(), byte(), ToolCallView.t()) :: Writer.t()
+  defp source_tool_header(
+         writer,
+         kind,
+         %ToolCallView{source_link: {<<_::128>> = offer, label}, retained_output_offer: retained}
+       )
+       when offer != <<0::128>> and is_binary(label) and byte_size(label) > 0 and
+              (is_nil(retained) or
+                 (is_binary(retained) and byte_size(retained) == 16 and retained != <<0::128>>)) do
+    writer
+    |> Writer.uint8(:message_kind, kind)
+    |> Writer.append(offer)
+    |> Writer.string16(:source_label, label)
+    |> Writer.uint8(:retained_output_present, bool_byte(not is_nil(retained)))
+    |> Writer.append(retained || <<>>)
+  end
+
+  @spec styled_tool_header(Writer.t(), ToolCallView.t()) :: Writer.t()
+  defp styled_tool_header(writer, %ToolCallView{source_link: nil, retained_output_offer: offer}),
+    do: tool_message_header(writer, 0x08, 0x0C, offer)
+
+  defp styled_tool_header(writer, %ToolCallView{} = tc), do: source_tool_header(writer, 0x0F, tc)
+
   @spec plain_tool_header(Writer.t(), ToolCallView.t()) :: Writer.t()
   defp plain_tool_header(writer, %ToolCallView{folder_recovery: {<<_::128>> = offer, label, hint}}) do
     writer
@@ -157,6 +180,9 @@ defmodule Minga.Frontend.Adapter.GUI.AgentChatMessageCodec do
     |> Writer.string16(:folder_recovery_label, label)
     |> Writer.string16(:folder_recovery_key_hint, hint)
   end
+
+  defp plain_tool_header(writer, %ToolCallView{source_link: {_, _}} = tc),
+    do: source_tool_header(writer, 0x0E, tc)
 
   defp plain_tool_header(writer, %ToolCallView{retained_output_offer: offer}),
     do: tool_message_header(writer, 0x04, 0x0B, offer)

@@ -123,6 +123,12 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(
          state,
+         {:agent_open_transcript_source, %MingaEditor.Agent.TranscriptSourceTarget{} = target}
+       ),
+       do: MingaEditor.Agent.TranscriptSourceTarget.open(state, target)
+
+  defp dispatch_action(
+         state,
          {:agent_folder_recovery, %MingaEditor.Agent.FolderRecovery{} = target}
        ),
        do: MingaEditor.Agent.FolderRecovery.open(state, target)

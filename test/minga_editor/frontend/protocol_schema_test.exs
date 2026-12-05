@@ -297,7 +297,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       quickfix_drawer_action: 0x7D,
       hover_focus: 0x7E,
       agent_folder_recovery: 0x7F,
-      task_review_action: 0x80
+      task_review_action: 0x80,
+      agent_open_transcript_source: 0x81
     )
   end
 
