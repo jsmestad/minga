@@ -43,15 +43,19 @@ defmodule MingaEditor.Input.CUA.Dispatch do
       Buffer.break_undo_coalescing(state.workspace.buffers.active)
     end
 
-    state =
-      Enum.reduce(commands, state, fn cmd, acc ->
-        case Commands.execute(acc, cmd) do
-          s2 when is_map(s2) -> s2
-          {s2, _action} -> s2
-        end
-      end)
+    {:handled, Enum.reduce(commands, state, &execute_command/2)}
+  end
 
-    {:handled, state}
+  @spec execute_command(Minga.Editing.Model.command(), EditorState.t()) :: EditorState.t()
+  defp execute_command(command, state) do
+    if MingaEditor.FocusOwner.admits_buffer_edit_command?(state, command) do
+      case Commands.execute(state, command) do
+        next when is_map(next) -> next
+        {next, _action} -> next
+      end
+    else
+      state
+    end
   end
 
   @impl true

@@ -12,6 +12,7 @@ defmodule MingaEditor.Input.Paste do
   alias Minga.Mode.SearchState
   alias Minga.Mode.VisualState
   alias MingaEditor.Editing
+  alias MingaEditor.FocusOwner
   alias MingaEditor.KeyDispatch
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
@@ -67,17 +68,24 @@ defmodule MingaEditor.Input.Paste do
     end)
   end
 
-  def handle(
-        %{
-          workspace: %{
-            keymap_scope: :editor,
-            buffers: %{active: buf},
-            editing: %{mode: :visual, mode_state: %VisualState{} = visual_state}
-          }
-        } = state,
-        text
-      )
-      when is_pid(buf) do
+  def handle(%{workspace: %{keymap_scope: :editor}} = state, text) do
+    if FocusOwner.buffer_edit_target(state) == :document,
+      do: paste_document(state, text),
+      else: state
+  end
+
+  def handle(state, _text), do: state
+
+  @spec paste_document(EditorState.t(), String.t()) :: EditorState.t()
+  defp paste_document(
+         %{
+           workspace: %{
+             buffers: %{active: buf},
+             editing: %{mode: :visual, mode_state: %VisualState{} = visual_state}
+           }
+         } = state,
+         text
+       ) do
     cursor = Buffer.cursor(buf)
 
     buf
@@ -85,14 +93,11 @@ defmodule MingaEditor.Input.Paste do
     |> finish_selection_paste(state)
   end
 
-  def handle(%{workspace: %{keymap_scope: :editor, buffers: %{active: buf}}} = state, text)
-      when is_pid(buf) do
+  defp paste_document(%{workspace: %{buffers: %{active: buf}}} = state, text) do
     buf
     |> isolate_undo(fn -> Buffer.insert_text(buf, text) end)
     |> finish_insertion_paste(state)
   end
-
-  def handle(state, _text), do: state
 
   @spec isolate_undo(pid(), (-> paste_result())) :: paste_result()
   defp isolate_undo(buf, edit) do

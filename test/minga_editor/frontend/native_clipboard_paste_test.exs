@@ -313,6 +313,30 @@ defmodule MingaEditor.Frontend.NativeClipboardPasteTest do
     refute Buffer.dirty?(ctx.buffer)
   end
 
+  for {keys, surface} <- [{" bm", :output}, {" cx", :diagnostics}] do
+    test "native Select All and paste under #{surface} leave the underlying file alone", %{
+      clipboard: clipboard
+    } do
+      stub(Minga.Clipboard.Mock, :read, fn -> "replacement" end)
+      ctx = start_editor("first\nsecond", clipboard_server: clipboard)
+      send_keys_sync(ctx, "l" <> unquote(keys))
+      assert MingaEditor.FocusOwner.derive(editor_state(ctx)).surface == unquote(surface)
+      cursor = buffer_cursor(ctx)
+
+      ref =
+        barrier(ctx, 217, fn ->
+          command(ctx, "select_all")
+          paste(ctx)
+        end)
+
+      assert {:ok, %{input_seq: 217}} = HeadlessPort.collect_frame(ref)
+      assert buffer_content(ctx) == "first\nsecond"
+      assert buffer_cursor(ctx) == cursor
+      assert editor_mode(ctx) == :normal
+      refute Buffer.dirty?(ctx.buffer)
+    end
+  end
+
   test "native Select All and paste in Tasks leave the underlying file alone", %{
     clipboard: clipboard
   } do

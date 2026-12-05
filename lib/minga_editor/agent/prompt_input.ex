@@ -191,13 +191,6 @@ defmodule MingaEditor.Agent.PromptInput do
   def follow_cursor(state),
     do: install_panel(state, Panel.follow_prompt_cursor(state.workspace.agent_ui.panel))
 
-  @doc "Routes a focused prompt command through the modal prompt buffer scope."
-  @spec command(state(), (state() -> state())) :: state()
-  def command(%{workspace: %{agent_ui: %{panel: %{input_focused: true}}}} = state, operation),
-    do: MingaEditor.Input.AgentPanel.with_prompt_buffer(state, operation)
-
-  def command(state, operation), do: operation.(state)
-
   @doc """
   Settles the editing mode after a plain click inside the composer.
 

@@ -243,9 +243,16 @@ defmodule MingaEditor.Input.Scoped do
     case Keymap.resolve_scoped_key(:editor, vim_state, key,
            keymap_server: state.interaction.keymap_server
          ) do
-      {:command, command} -> {:handled, Commands.execute(state, command)}
-      {:prefix, _node} -> {:handled, state}
-      :not_found -> {:passthrough, state}
+      {:command, command} ->
+        if MingaEditor.FocusOwner.admits_buffer_edit_command?(state, command),
+          do: {:handled, Commands.execute(state, command)},
+          else: {:handled, state}
+
+      {:prefix, _node} ->
+        {:handled, state}
+
+      :not_found ->
+        {:passthrough, state}
     end
   end
 

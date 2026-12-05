@@ -1,10 +1,13 @@
 defmodule MingaEditor.FocusOwner do
-  @moduledoc "Derives keyboard ownership once at the editor-to-frame boundary."
+  @moduledoc "Derives keyboard ownership for semantic presentation and input admission."
 
   alias Minga.RenderModel.UI.FocusOwner
+  alias MingaEditor.Extension.Sidebar
+  alias MingaEditor.Input.AgentHelp
   alias MingaEditor.Input.InlineAsk
   alias MingaEditor.Input.InlineEdit
   alias MingaEditor.Input.InlineOverlay
+  alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.ModalWorkflow
@@ -26,6 +29,75 @@ defmodule MingaEditor.FocusOwner do
       generation: generation
     }
   end
+
+  @doc "The buffer that a locally focused editing command may affect, if any."
+  @spec buffer_edit_target(EditorState.t()) :: :document | :composer | :none
+  def buffer_edit_target(%EditorState{} = state) do
+    # Help covers the keyboard without changing the underlying wire focus
+    # surface, just as a local minibuffer can retain the editor's responder.
+    if AgentHelp.active?(state) or Minga.Editing.minibuffer_mode?(state) or
+         Minga.Editing.in_leader?(state) or
+         state.workspace.editing.mode in [:substitute_confirm, :tool_confirm, :extension_confirm] do
+      :none
+    else
+      buffer_owner(derive(state).surface, state)
+    end
+  end
+
+  # Unclaimed native Edit menu actions and editing-model fallback chords must
+  # never turn a read-only chrome surface into an edit of its backing file.
+  @doc "Admits local buffer editing commands from the editing-model key fallback."
+  @spec admits_buffer_edit_command?(EditorState.t(), term()) :: boolean()
+  def admits_buffer_edit_command?(state, command)
+      when command in [
+             :undo,
+             :redo,
+             :select_all,
+             :paste_after,
+             :paste_before,
+             :cmd_cut,
+             :cmd_copy,
+             :delete_visual_selection,
+             :yank_visual_selection
+           ],
+      do: buffer_edit_target(state) != :none
+
+  def admits_buffer_edit_command?(state, {command, _count})
+      when command in [:paste_after, :paste_before],
+      do: buffer_edit_target(state) != :none
+
+  def admits_buffer_edit_command?(_state, _command), do: true
+
+  defp buffer_owner(:agent, %{workspace: %{keymap_scope: :agent, agent_ui: %{panel: panel}}})
+       when panel.input_focused,
+       do: :composer
+
+  # A side-panel composer may own text even in editor scope. A previously
+  # visited conversation's draft cannot own a separately focused file pane.
+  defp buffer_owner(:editor, %{
+         last_conversation: nil,
+         workspace: %{keymap_scope: :editor, agent_ui: %{panel: panel}}
+       })
+       when panel.visible and panel.input_focused,
+       do: :composer
+
+  # Insert completion is attached to the document, unlike command completion.
+  defp buffer_owner(surface, %{workspace: workspace} = state)
+       when surface in [:editor, :completion] and
+              workspace.keymap_scope in [:editor, :task_review, :result_list] do
+    case SessionState.active_window_struct(workspace) do
+      %{content: {:buffer, buffer}} when buffer == workspace.buffers.active ->
+        case Sidebar.active_left(state.extension_surfaces.sidebar_registry) do
+          %{focused?: true} -> :none
+          _ -> :document
+        end
+
+      _other ->
+        :none
+    end
+  end
+
+  defp buffer_owner(_surface, _state), do: :none
 
   defp modal(%ShellState{modal: modal}), do: modal
   defp modal(_shell_state), do: :none
