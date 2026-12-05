@@ -10,6 +10,7 @@ defmodule Minga.Buffer.State do
   alias Minga.Buffer.Document
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{Ledger, Observation}
+  alias Minga.Buffer.LocalMarks
   alias Minga.Buffer.SaveState
   alias Minga.Buffer.Syntax
   alias Minga.Buffer.State.Leases
@@ -67,6 +68,7 @@ defmodule Minga.Buffer.State do
             persistent: false,
             conflict_index: @default_conflict_index,
             change_log: @default_change_log,
+            local_marks: %{},
             render_revision: nil,
             syntax: %Syntax{},
             decorations: %Decorations{},
@@ -123,6 +125,7 @@ defmodule Minga.Buffer.State do
           persistent: boolean(),
           conflict_index: ConflictIndex.t(),
           change_log: ChangeLog.t(),
+          local_marks: LocalMarks.t(),
           render_revision: :ets.tid() | nil,
           syntax: Syntax.t(),
           decorations: Decorations.t(),

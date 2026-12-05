@@ -22,13 +22,19 @@ defmodule MingaEditor.Commands.MarksTest do
   end
 
   defp make_state(buffer, opts \\ []) do
-    marks = Keyword.get(opts, :marks, %{})
+    position = BufferProcess.cursor(buffer)
+
+    for {name, mark} <- opts |> Keyword.get(:marks, %{}) |> Map.get(buffer, %{}) do
+      BufferProcess.move_to(buffer, mark)
+      BufferProcess.set_local_mark(buffer, name)
+    end
+
+    BufferProcess.move_to(buffer, position)
     last_jump_pos = Keyword.get(opts, :last_jump_pos, nil)
 
     vim = %VimState{
       mode: :normal,
       mode_state: Minga.Mode.initial_state(),
-      marks: marks,
       last_jump_pos: last_jump_pos
     }
 
@@ -38,8 +44,9 @@ defmodule MingaEditor.Commands.MarksTest do
     }
   end
 
-  defp get_mark(state, buffer, char) do
-    get_in(state.workspace.editing.marks, [buffer, char])
+  defp get_mark(buffer, char) do
+    {:ok, _, target} = BufferProcess.jump_to_local_mark(buffer, char, :exact)
+    target
   end
 
   # ── set_mark ────────────────────────────────────────────────────────────
@@ -50,9 +57,9 @@ defmodule MingaEditor.Commands.MarksTest do
       BufferProcess.move_to(buf, {1, 3})
       state = make_state(buf)
 
-      new_state = Marks.execute(state, {:set_mark, "a"})
+      Marks.execute(state, {:set_mark, "a"})
 
-      assert get_mark(new_state, buf, "a") == {1, 3}
+      assert get_mark(buf, "a") == {1, 3}
     end
 
     test "overwrites existing mark for same char" do
@@ -61,9 +68,9 @@ defmodule MingaEditor.Commands.MarksTest do
       state = make_state(buf, marks: %{buf => %{"a" => {0, 0}}})
 
       BufferProcess.move_to(buf, {2, 1})
-      new_state = Marks.execute(state, {:set_mark, "a"})
+      Marks.execute(state, {:set_mark, "a"})
 
-      assert get_mark(new_state, buf, "a") == {2, 1}
+      assert get_mark(buf, "a") == {2, 1}
     end
 
     test "preserves other marks when setting a new one" do
@@ -72,10 +79,10 @@ defmodule MingaEditor.Commands.MarksTest do
       state = make_state(buf, marks: %{buf => %{"a" => {0, 1}}})
 
       BufferProcess.move_to(buf, {2, 0})
-      new_state = Marks.execute(state, {:set_mark, "b"})
+      Marks.execute(state, {:set_mark, "b"})
 
-      assert get_mark(new_state, buf, "a") == {0, 1}
-      assert get_mark(new_state, buf, "b") == {2, 0}
+      assert get_mark(buf, "a") == {0, 1}
+      assert get_mark(buf, "b") == {2, 0}
     end
 
     test "multiple different marks can coexist" do
@@ -85,10 +92,10 @@ defmodule MingaEditor.Commands.MarksTest do
       state = Marks.execute(make_state(buf), {:set_mark, "a"})
 
       BufferProcess.move_to(buf, {2, 0})
-      state = Marks.execute(state, {:set_mark, "b"})
+      Marks.execute(state, {:set_mark, "b"})
 
-      assert get_mark(state, buf, "a") == {0, 1}
-      assert get_mark(state, buf, "b") == {2, 0}
+      assert get_mark(buf, "a") == {0, 1}
+      assert get_mark(buf, "b") == {2, 0}
     end
   end
 

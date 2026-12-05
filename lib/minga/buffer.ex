@@ -476,6 +476,15 @@ defmodule Minga.Buffer do
   @spec cursor(t()) :: position()
   defdelegate cursor(server), to: BufferProcess
 
+  @doc "Sets a buffer-local named mark at the current cursor."
+  @spec set_local_mark(t(), String.t()) :: :ok
+  defdelegate set_local_mark(server, name), to: BufferProcess
+
+  @doc "Jumps to a local mark, returning the previous and actual cursor positions, or :unset."
+  @spec jump_to_local_mark(t(), String.t(), :line | :exact) ::
+          {:ok, position(), position()} | :unset
+  defdelegate jump_to_local_mark(server, name, kind), to: BufferProcess
+
   @doc "Returns the cursor together with its buffer change sequence."
   @spec cursor_checkpoint(t()) :: Cursor.checkpoint()
   defdelegate cursor_checkpoint(server), to: BufferProcess
@@ -549,6 +558,10 @@ defmodule Minga.Buffer do
   @doc "Inserts newline-terminated text as complete lines above the cursor, which lands on the first new line."
   @spec insert_lines_above(t(), String.t()) :: :ok | {:error, :read_only}
   defdelegate insert_lines_above(server, lines), to: BufferProcess
+
+  @doc "Inserts newline-prefixed text as complete lines below the cursor, which lands on the first new line."
+  @spec insert_lines_below(t(), String.t()) :: :ok | {:error, :read_only}
+  defdelegate insert_lines_below(server, lines), to: BufferProcess
 
   @doc """
   Replace a characterwise inclusive range with new text (the general-purpose edit operation).

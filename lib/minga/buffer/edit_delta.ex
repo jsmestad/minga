@@ -18,6 +18,7 @@ defmodule Minga.Buffer.EditDelta do
   - `new_end_position` — `{line, col}` at `new_end_byte`
   - `inserted_text` — the text that was inserted (empty for pure deletions)
   - `whole_line_splice?` — the affected text is known to be complete lines, even if the minimal byte range starts later
+  - `line_splice` — explicit line identity `{first_line, removed_count, inserted_count}` when an operation removes or inserts complete lines
   """
 
   @enforce_keys [
@@ -37,7 +38,8 @@ defmodule Minga.Buffer.EditDelta do
     :old_end_position,
     :new_end_position,
     :inserted_text,
-    whole_line_splice?: false
+    whole_line_splice?: false,
+    line_splice: nil
   ]
 
   @type line_range :: {non_neg_integer(), non_neg_integer()}
@@ -50,7 +52,8 @@ defmodule Minga.Buffer.EditDelta do
           old_end_position: {non_neg_integer(), non_neg_integer()},
           new_end_position: {non_neg_integer(), non_neg_integer()},
           inserted_text: String.t(),
-          whole_line_splice?: boolean()
+          whole_line_splice?: boolean(),
+          line_splice: {non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil
         }
 
   @typedoc "A run of bytes, `{first, stop}`: from `first` up to but not including `stop`."

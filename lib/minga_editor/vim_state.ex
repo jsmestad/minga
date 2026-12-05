@@ -2,7 +2,7 @@ defmodule MingaEditor.VimState do
   @moduledoc """
   Vim-specific editing model state.
 
-  Groups the modal FSM state, registers, marks, and recording state
+  Groups the modal FSM state, registers, jumps, and recording state
   that are specific to vim-style editing. This substruct on EditorState
   creates the swap boundary for alternative editing models (CUA, #306):
   replace `state.workspace.editing` with a different struct to change the editing model.
@@ -12,7 +12,6 @@ defmodule MingaEditor.VimState do
   * `mode` — current vim mode (:normal, :insert, :visual, etc.)
   * `mode_state` — mode-specific state (pending operator, search input, etc.)
   * `reg` — named registers and active register selection
-  * `marks` — buffer-local marks (outer key is buffer pid, inner is mark name)
   * `last_jump_pos` — cursor position before the last jump
   * `jump_list`: the places jumps started from, across buffers (`⌃O` / `⌃I`)
   * `last_find_char` — last f/F/t/T char for `;` and `,` repeat
@@ -31,16 +30,12 @@ defmodule MingaEditor.VimState do
   @typedoc "Stored last find-char motion for ; and , repeat."
   @type last_find_char :: {Minga.Mode.State.find_direction(), String.t()} | nil
 
-  @typedoc "Buffer-local marks: outer key is buffer pid, inner key is mark name."
-  @type marks :: %{pid() => %{String.t() => Buffer.position()}}
-
   @typep keep_state :: PendingKeep.t() | {:ready, pid(), :queue.queue(PendingKeep.input())}
 
   @type t :: %__MODULE__{
           mode: Mode.mode(),
           mode_state: Mode.state(),
           reg: Registers.t(),
-          marks: marks(),
           last_jump_pos: Buffer.position() | nil,
           jump_list: JumpList.t(),
           last_find_char: last_find_char(),
@@ -54,7 +49,6 @@ defmodule MingaEditor.VimState do
   defstruct mode: :normal,
             mode_state: nil,
             reg: %Registers{},
-            marks: %{},
             last_jump_pos: nil,
             jump_list: %JumpList{},
             last_find_char: nil,
@@ -159,18 +153,6 @@ defmodule MingaEditor.VimState do
   @spec set_mode_state(t(), Mode.state()) :: t()
   def set_mode_state(%__MODULE__{} = vim, mode_state) do
     %{vim | mode_state: mode_state}
-  end
-
-  @doc "Sets the marks map for a specific buffer."
-  @spec set_buffer_marks(t(), pid(), %{String.t() => Buffer.position()}) :: t()
-  def set_buffer_marks(%__MODULE__{marks: marks} = vim, buf_pid, buf_marks) do
-    %{vim | marks: Map.put(marks, buf_pid, buf_marks)}
-  end
-
-  @doc "Replaces the entire marks map."
-  @spec set_marks(t(), marks()) :: t()
-  def set_marks(%__MODULE__{} = vim, marks) do
-    %{vim | marks: marks}
   end
 
   @doc "Records the cursor position before a jump."

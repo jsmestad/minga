@@ -12,7 +12,16 @@ defmodule Minga.Buffer.UndoHistory.Entry do
   alias Minga.Buffer.Provenance
 
   @enforce_keys [:group, :source, :version, :cursor, :tick_from, :tick_to]
-  defstruct [:group, :source, :version, :cursor, :tick_from, :tick_to]
+  defstruct [
+    :group,
+    :source,
+    :version,
+    :cursor,
+    :tick_from,
+    :tick_to,
+    local_marks: %{},
+    mark_changes: []
+  ]
 
   @typedoc "A history tick: the identity of one change to the document."
   @type tick :: non_neg_integer()
@@ -28,6 +37,8 @@ defmodule Minga.Buffer.UndoHistory.Entry do
           version: non_neg_integer(),
           cursor: Document.position(),
           tick_from: tick(),
-          tick_to: tick()
+          tick_to: tick(),
+          local_marks: Minga.Buffer.LocalMarks.t(),
+          mark_changes: [Minga.Buffer.LocalMarks.change()]
         }
 end

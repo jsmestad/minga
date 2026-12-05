@@ -32,75 +32,19 @@ defmodule MingaEditor.Commands.Marks do
 
   @spec execute(state(), Mode.command()) :: state()
 
-  def execute(
-        %{workspace: %{buffers: %{active: buf}, editing: %{marks: marks}}} = state,
-        {:set_mark, char}
-      )
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:set_mark, char})
       when is_binary(char) and is_pid(buf) do
-    pos = Buffer.cursor(buf)
-    buf_marks = Map.get(marks, buf, %{})
-    new_marks = Map.put(marks, buf, Map.put(buf_marks, char, pos))
-
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.set_editing(
-            state.workspace,
-            MingaEditor.VimState.set_marks(state.workspace.editing, new_marks)
-          )
-    }
+    :ok = Buffer.set_local_mark(buf, char)
+    state
   end
 
-  def execute(
-        %{workspace: %{buffers: %{active: buf}, editing: %{marks: marks}}} = state,
-        {:jump_to_mark_line, char}
-      )
-      when is_binary(char) and is_pid(buf) do
-    buf_marks = Map.get(marks, buf, %{})
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:jump_to_mark_line, char})
+      when is_binary(char) and is_pid(buf),
+      do: jump_to_local_mark(state, buf, char, :line)
 
-    case Map.get(buf_marks, char) do
-      nil ->
-        state
-
-      {mark_line, _mark_col} ->
-        current_pos = Buffer.cursor(buf)
-        {content, _} = Buffer.content_and_cursor(buf)
-        tmp_buf = Document.new(content)
-        target = Minga.Editing.first_non_blank(tmp_buf, {mark_line, 0})
-        Buffer.move_to(buf, target)
-
-        state = %{
-          state
-          | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
-        }
-
-        Helpers.save_jump_pos(state, current_pos, target)
-    end
-  end
-
-  def execute(
-        %{workspace: %{buffers: %{active: buf}, editing: %{marks: marks}}} = state,
-        {:jump_to_mark_exact, char}
-      )
-      when is_binary(char) and is_pid(buf) do
-    buf_marks = Map.get(marks, buf, %{})
-
-    case Map.get(buf_marks, char) do
-      nil ->
-        state
-
-      mark_pos ->
-        current_pos = Buffer.cursor(buf)
-        Buffer.move_to(buf, mark_pos)
-
-        state = %{
-          state
-          | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
-        }
-
-        Helpers.save_jump_pos(state, current_pos, mark_pos)
-    end
-  end
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:jump_to_mark_exact, char})
+      when is_binary(char) and is_pid(buf),
+      do: jump_to_local_mark(state, buf, char, :exact)
 
   def execute(
         %{workspace: %{buffers: %{active: buf}, editing: %{last_jump_pos: last_pos}}} = state,
@@ -143,6 +87,22 @@ defmodule MingaEditor.Commands.Marks do
 
   def execute(state, :jump_forward),
     do: walk(state, JumpList.forward(state.workspace.editing.jump_list), :forward)
+
+  @spec jump_to_local_mark(state(), pid(), String.t(), :line | :exact) :: state()
+  defp jump_to_local_mark(state, buf, name, kind) do
+    case Buffer.jump_to_local_mark(buf, name, kind) do
+      :unset ->
+        state
+
+      {:ok, current_pos, target} ->
+        state = %{
+          state
+          | workspace: MingaEditor.Session.State.mark_authoritative_scroll(state.workspace)
+        }
+
+        Helpers.save_jump_pos(state, current_pos, target)
+    end
+  end
 
   commands(@command_specs)
 
