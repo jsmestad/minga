@@ -245,8 +245,45 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 			col = max(col, 0)
 		}
 	}
-	row, col = m.normalizePresentationMouse(max(row, 0), col)
+	row = max(row, 0)
+	if m.rawMouseDrag && (eventType == protocol.MouseDrag || eventType == protocol.MouseRelease) {
+		// A captured divider keeps screen-grid coordinates while crossing
+		// another pane's local presentation scroll.
+		return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1), true
+	}
+	row, col = m.normalizePresentationMouse(row, col)
 	return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1), true
+}
+
+func (m Model) splitSeparatorAt(screenX, screenY int) bool {
+	bodyX, bodyY := m.layout.body.Translate(screenX, screenY)
+	splits, ok := m.splitSeparators()
+	if !ok {
+		return false
+	}
+	for _, vertical := range splits.Verticals {
+		if bodyX == int(vertical.Col) && bodyY >= int(vertical.StartRow) && bodyY <= int(vertical.EndRow) {
+			return true
+		}
+	}
+	for _, horizontal := range splits.Horizontals {
+		if bodyY == int(horizontal.Row) &&
+			bodyX >= int(horizontal.Col) &&
+			bodyX < int(horizontal.Col)+int(horizontal.Width) {
+			return true
+		}
+	}
+	return false
+}
+func isRawDividerContinuation(msg tea.MouseMsg) bool {
+	switch event := msg.(type) {
+	case tea.MouseMotionMsg:
+		return event.Mouse().Button == tea.MouseLeft
+	case tea.MouseReleaseMsg:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
