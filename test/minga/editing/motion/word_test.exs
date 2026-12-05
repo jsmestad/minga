@@ -336,8 +336,38 @@ defmodule Minga.Editing.Motion.WordTest do
     end
 
     test "keeps partial previous-line backward ranges characterwise" do
-      assert Word.operator_range(buf("save one two three\nnext"), {1, 0}, :delete, :word_backward, 2) ==
+      assert Word.operator_range(
+               buf("save one two three\nnext"),
+               {1, 0},
+               :delete,
+               :word_backward,
+               2
+             ) ==
                {:charwise, {0, 9}, {0, 17}}
+    end
+
+    test "promotes deleted whole multiline ranges but not yanks" do
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :delete, :word_end, 2) ==
+               {:linewise, 0, 1}
+
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :delete, :word_forward, 2) ==
+               {:linewise, 0, 1}
+
+      assert Word.operator_range(buf("one\ntwo"), {0, 0}, :yank, :word_end, 2) ==
+               {:charwise, {0, 0}, {1, 2}}
+    end
+
+    test "does not promote a backward range from a nonzero origin column" do
+      assert Word.operator_range(buf("one two\nthree"), {1, 1}, :delete, :word_backward, 2) ==
+               {:charwise, {0, 4}, {1, 0}}
+    end
+
+    test "handles empty buffers and trailing empty lines without crashing" do
+      assert Word.operator_range(buf(""), {0, 0}, :change, :word_forward, 1) ==
+               {:charwise, {0, 0}, {0, 0}}
+
+      assert Word.operator_range(buf("one\n"), {1, 0}, :delete, :word_forward, 1) ==
+               {:charwise, {1, 0}, {1, 0}}
     end
   end
 end

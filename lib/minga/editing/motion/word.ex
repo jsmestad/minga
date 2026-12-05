@@ -366,8 +366,8 @@ defmodule Minga.Editing.Motion.Word do
       :word_forward_big -> forward_operator_range(buf, origin, action, :big_word, count)
       :word_backward -> backward_operator_range(buf, origin, :word, count)
       :word_backward_big -> backward_operator_range(buf, origin, :big_word, count)
-      :word_end -> ending_operator_range(buf, origin, :word, count)
-      :word_end_big -> ending_operator_range(buf, origin, :big_word, count)
+      :word_end -> ending_operator_range(buf, origin, action, :word, count)
+      :word_end_big -> ending_operator_range(buf, origin, action, :big_word, count)
     end
   end
 
@@ -381,8 +381,9 @@ defmodule Minga.Editing.Motion.Word do
     end
   end
 
-  defp forward_operator_range(buf, origin, _action, policy, count) do
+  defp forward_operator_range(buf, origin, action, policy, count) do
     repeated_forward(buf, origin, policy, count)
+    |> maybe_promote_delete_range(buf, action)
   end
 
   defp repeated_forward(buf, origin, policy, count) do
@@ -392,7 +393,34 @@ defmodule Minga.Editing.Motion.Word do
     charwise_range(origin, endpoint)
   end
 
-  defp repeat_forward(buf, cursor, policy, 1), do: move_forward_result(buf, cursor, policy)
+  defp maybe_promote_delete_range(
+         {:charwise, {first_line, 0}, {last_line, last_col}},
+         buf,
+         :delete
+       )
+       when first_line < last_line do
+    if last_col == line_last_col(buf, last_line) do
+      {:linewise, first_line, last_line}
+    else
+      {:charwise, {first_line, 0}, {last_line, last_col}}
+    end
+  end
+
+  defp maybe_promote_delete_range(range, _buf, _action), do: range
+
+  defp line_last_col(buf, line) do
+    text = Readable.line_at(buf, line) || ""
+    {gs, bos} = line_graphemes(text)
+    total = tuple_size(gs)
+    if total == 0, do: -1, else: elem(bos, total - 1)
+  end
+
+  defp repeat_forward(buf, cursor, policy, 1) do
+    case move_forward_result(buf, cursor, policy) do
+      nil -> {cursor, :line_end}
+      result -> result
+    end
+  end
 
   defp repeat_forward(buf, cursor, policy, count) do
     case move_forward_result(buf, cursor, policy) do
@@ -414,10 +442,12 @@ defmodule Minga.Editing.Motion.Word do
     end
   end
 
-  defp ending_operator_range(buf, origin, policy, count) do
+  defp ending_operator_range(buf, origin, action, policy, count) do
     target = if policy == :word, do: word_end(buf, origin), else: word_end_big(buf, origin)
     {_status, target} = repeated_ending(buf, target, policy, count - 1)
+
     charwise_range(origin, target)
+    |> maybe_promote_delete_range(buf, action)
   end
 
   defp backward_operator_range(buf, origin, policy, count) do
@@ -445,7 +475,7 @@ defmodule Minga.Editing.Motion.Word do
     last = previous_position(buf, origin)
     {first, endpoint} = sort_positions(target, last)
 
-    if elem(target, 0) < elem(origin, 0) and
+    if elem(origin, 1) == 0 and elem(target, 0) < elem(origin, 0) and
          elem(target, 1) <= first_nonblank_col(buf, elem(target, 0)) do
       {:linewise, elem(target, 0), elem(origin, 0) - 1}
     else
