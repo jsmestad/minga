@@ -257,6 +257,54 @@ defmodule Minga.Credo.ExplicitTargetCheckTest do
     end
   end
 
+  test "Review actions require the exact mounted document and intent shape" do
+    for {opcode, payload, triggers} <- [
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, offer::64, 0, line::32, field::16>>", []},
+          {:gui_action_task_review_action, "<<window::16, generation::64, offer::64, kind>>", []},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, 0::64, 4, columns::16, rows::16>>", []},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, 0::unsigned-size(64), 4, columns::16, rows::16>>", []},
+          {:gui_action_task_review_action, "<<window::16, offer::64, kind>>", ["window"]},
+          {:gui_action_task_review_action, "<<window::16, generation::64, kind>>", ["window"]},
+          {:gui_action_task_review_action, "<<window::16, generation::64, offer::32, kind>>",
+           ["window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, offer::64, kind, index::16>>", ["index", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::32, offer::64, 0, line::32, field::16>>",
+           ["field", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, offer::64, 0, line::32, index::16>>",
+           ["index", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, offer::64, 1, line::32, field::16>>",
+           ["field", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, offer::64, 4, columns::16, rows::16>>",
+           ["columns", "rows", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, 0::32, 4, columns::16, rows::16>>",
+           ["columns", "rows", "window"]},
+          {:gui_action_task_review_action,
+           "<<window::16, generation::64, 0::64, 4, columns::16, rows::16, index::16>>",
+           ["columns", "index", "rows", "window"]},
+          {:gui_action_other, "<<window::16, generation::64, 0::64, 4, columns::16, rows::16>>",
+           ["columns", "rows", "window"]}
+        ] do
+      issues =
+        """
+        defmodule MingaEditor.Frontend.Protocol.GUI do
+          def decode_gui_action(@#{opcode}, #{payload}), do: :ok
+        end
+        """
+        |> check()
+
+      assert Enum.sort(Enum.map(issues, & &1.trigger)) == triggers
+    end
+  end
+
   test "existing narrow identities need a reasoned capped exemption" do
     code = """
     defmodule MingaEditor.Frontend.Protocol.GUI do

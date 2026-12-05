@@ -51,16 +51,20 @@ defmodule Minga.Buffer.ReviewHunks do
       |> Enum.reduce([], &merge_window(&1, &2, document))
       |> Enum.reverse()
 
-    case Enum.reduce_while(windows, {0, []}, fn {first, _, _} = window, {delta, hunks} ->
-           {before, current, shared} = window_text(document, window, [])
-
-           case project_window(before, current, shared, first + delta, first, hunks) do
-             {:ok, delta, hunks} -> {:cont, {delta, hunks}}
-             :unavailable -> {:halt, :unavailable}
-           end
-         end) do
+    case Enum.reduce_while(windows, {0, []}, &project_change_window(document, &1, &2)) do
       {_, hunks} -> {:ok, Enum.reverse(hunks)}
       :unavailable -> :unavailable
+    end
+  end
+
+  @spec project_change_window(Document.t(), window(), {integer(), [Diff.hunk()]}) ::
+          {:cont, {integer(), [Diff.hunk()]}} | {:halt, :unavailable}
+  defp project_change_window(document, {first, _, _} = window, {delta, hunks}) do
+    {before, current, shared} = window_text(document, window, [])
+
+    case project_window(before, current, shared, first + delta, first, hunks) do
+      {:ok, delta, hunks} -> {:cont, {delta, hunks}}
+      :unavailable -> {:halt, :unavailable}
     end
   end
 
@@ -173,31 +177,23 @@ defmodule Minga.Buffer.ReviewHunks do
   @spec shared_anchor(binary(), binary(), shared_span()) :: [anchor()]
   defp shared_anchor(before, current, {old, live, bytes}) do
     text = binary_part(current, live, bytes)
-    newlines = :binary.matches(text, "\n")
+    {first_newline, last_newline, newline_count} = newline_bounds(text, bytes)
 
     first =
-      if line_boundary?(before, old) and line_boundary?(current, live) do
-        0
-      else
-        case newlines do
-          [{offset, 1} | _] -> offset + 1
-          [] -> bytes
-        end
-      end
+      if line_boundary?(before, old) and line_boundary?(current, live),
+        do: 0,
+        else: first_newline
 
     last =
-      if old + bytes == byte_size(before) and live + bytes == byte_size(current) do
-        bytes
-      else
-        case List.last(newlines) do
-          {offset, 1} -> offset + 1
-          nil -> 0
-        end
-      end
+      if old + bytes == byte_size(before) and live + bytes == byte_size(current),
+        do: bytes,
+        else: last_newline
 
     cond do
       first < last ->
-        lines = newline_terminated_line_count(binary_part(text, first, last - first))
+        lines =
+          newline_count - if(first > 0, do: 1, else: 0) + if(last > last_newline, do: 1, else: 0)
+
         [{old + first, live + first, last - first, lines}]
 
       first == last and line_boundary?(before, old + first) and
@@ -206,6 +202,23 @@ defmodule Minga.Buffer.ReviewHunks do
 
       true ->
         []
+    end
+  end
+
+  @spec newline_bounds(binary(), pos_integer()) ::
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()}
+  defp newline_bounds(text, bytes) do
+    case :binary.matches(text, "\n") do
+      [{offset, 1} | rest] ->
+        {last, count} =
+          Enum.reduce(rest, {offset + 1, 1}, fn {offset, 1}, {_last, count} ->
+            {offset + 1, count + 1}
+          end)
+
+        {offset + 1, last, count}
+
+      [] ->
+        {bytes, 0, 0}
     end
   end
 
@@ -284,16 +297,13 @@ defmodule Minga.Buffer.ReviewHunks do
   end
 
   defp project_chunk(before, current) do
-    before_lines = split_lines(before)
-    current_lines = split_lines(current)
-
     # A newline-only edit changes the final empty editor row, but a normal
     # line addition/deletion must not count a terminal split sentinel.
     {before_lines, current_lines} =
-      if before != current and before_lines == current_lines do
-        {include_final_row(before, before_lines), include_final_row(current, current_lines)}
+      if newline_only_change?(before, current) do
+        {:binary.split(before, "\n", [:global]), :binary.split(current, "\n", [:global])}
       else
-        {before_lines, current_lines}
+        {split_lines(before), split_lines(current)}
       end
 
     case bounded_diff(before_lines, current_lines) do
@@ -302,10 +312,14 @@ defmodule Minga.Buffer.ReviewHunks do
     end
   end
 
-  @spec include_final_row(nonempty_binary(), [binary()]) :: [binary()]
-  defp include_final_row(text, lines) do
-    if :binary.last(text) == ?\n, do: lines ++ [""], else: lines
-  end
+  @spec newline_only_change?(nonempty_binary(), nonempty_binary()) :: boolean()
+  defp newline_only_change?(before, current) when byte_size(before) == byte_size(current) + 1,
+    do: newline_only_change?(current, before)
+
+  defp newline_only_change?(before, current) when byte_size(current) == byte_size(before) + 1,
+    do: :binary.last(current) == ?\n and binary_part(current, 0, byte_size(before)) == before
+
+  defp newline_only_change?(_before, _current), do: false
 
   # An empty side contains no source lines; a trailing newline terminates the
   # preceding line rather than introducing an additional signed empty line.

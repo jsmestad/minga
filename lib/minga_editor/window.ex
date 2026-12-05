@@ -263,7 +263,11 @@ defmodule MingaEditor.Window do
 
   @doc "Fits content using the measured pane metrics when present, otherwise the allocated grid."
   @spec fit_content(
-          %{viewport: Viewport.t(), content_fit: {pos_integer(), pos_integer()} | nil},
+          %{
+            required(:viewport) => Viewport.t(),
+            required(:content_fit) => {pos_integer(), pos_integer()} | nil,
+            optional(atom()) => term()
+          },
           pos_integer(),
           pos_integer()
         ) :: Viewport.t()

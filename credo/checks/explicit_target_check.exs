@@ -11,6 +11,8 @@ defmodule Minga.Credo.ExplicitTargetCheck do
   An absolute visual scrollbar target carries a pane and its exact retained presentation. A rank without that presentation is not an identity.
 
   Act menu actions identify a committed offer and its local choice ID. Ribbon and fold openings identify the pane and its exact presentation plus a source position. Their 16-bit fields are not row indexes.
+
+  Task Review actions identify the mounted pane and exact document generation, with an offer for the displayed decision. Field presses name a field in that document; fit reports carry zero offer and measured columns and rows. Only those exact wire shapes are recognized.
   """
 
   use Credo.Check,
@@ -146,6 +148,19 @@ defmodule Minga.Credo.ExplicitTargetCheck do
     unsigned_integer_width(generation_type) == 32 and unsigned_integer_width(rows_type) == 16
   end
 
+  defp physical_capacity?(:gui_action_task_review_action, [
+         window,
+         generation,
+         {:"::", _, [0, offer_type]},
+         4,
+         columns,
+         rows
+       ]) do
+    unsigned_integer_width(offer_type) == 64 and
+      act_fields([window, generation, columns, rows]) ==
+        [window: 16, generation: 64, columns: 16, rows: 16]
+  end
+
   defp physical_capacity?(_opcode, _fields), do: false
 
   defp act_target?(:gui_action_act_menu_action, fields),
@@ -159,6 +174,13 @@ defmodule Minga.Credo.ExplicitTargetCheck do
 
   defp act_target?(:gui_action_act_menu_target, [1 | fields]),
     do: act_fields(fields) == [window: 16, generation: 64, line: 32]
+
+  defp act_target?(:gui_action_task_review_action, [window, generation, offer, 0, line, field]),
+    do: act_fields([window, generation, offer, line, field]) ==
+      [window: 16, generation: 64, offer: 64, line: 32, field: 16]
+
+  defp act_target?(:gui_action_task_review_action, fields),
+    do: act_fields(fields) == [window: 16, generation: 64, offer: 64, kind: 8]
 
   defp act_target?(_opcode, _fields), do: false
 

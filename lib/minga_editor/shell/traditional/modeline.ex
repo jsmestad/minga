@@ -580,7 +580,7 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   defp minga_segment(ctx) do
     state =
       case Map.get(ctx.data, :review) do
-        {state, _count, _focus} when not is_nil(state) -> state
+        {state, _count, _focus} when state != nil -> state
         _other -> Tokens.agent_status_state(Map.get(ctx.data, :agent_status))
       end
 

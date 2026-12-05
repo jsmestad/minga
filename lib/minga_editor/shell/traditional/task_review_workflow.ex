@@ -162,14 +162,19 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
          {:ok, entry} <- Tasks.fetch(state.agent_connection.tasks, session, review.task) do
       if Tasks.fetch(before, session, review.task) != {:ok, entry} and
            review_connection_current?(state, target) do
-        described = describe_entry(state, review, review.root, entry)
-        if described != review, do: display(state, pane, described, false), else: state
+        display_description(state, pane, review, entry)
       else
         state
       end
     else
       _ -> state
     end
+  end
+
+  @spec display_description(State.t(), pane(), TaskReview.t(), Entry.t()) :: State.t()
+  defp display_description(state, pane, review, entry) do
+    described = describe_entry(state, review, review.root, entry)
+    if described != review, do: display(state, pane, described, false), else: state
   end
 
   @spec review_connection_current?(State.t(), ConnectionTarget.t()) :: boolean()
@@ -443,10 +448,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   @spec source_selection(SessionState.t()) :: source_selection() | nil
   def source_selection(%SessionState{windows: windows} = workspace) do
     with {review, _pane, {id, buffer}} <- mounted_source(workspace),
-         true <- WindowTree.member?(windows.tree, id),
          {:ok, %Window{content: {:buffer, ^buffer}}} <- Windows.fetch(windows, id),
          {^buffer, path, offer, index, total} <- TaskReview.selected_position(review) do
-      {id, buffer, path, offer, index, total}
+      if WindowTree.member?(windows.tree, id), do: {id, buffer, path, offer, index, total}
     else
       _ -> nil
     end
@@ -619,15 +623,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         {:completed, {:source_projection, projection}} ->
           {_, _, previous} = current
 
-          projection =
-            case {previous, projection} do
-              {%TaskReview.SourceProjection{version: version},
-               %TaskReview.SourceProjection{version: version}} ->
-                previous
-
-              _ ->
-                projection
-            end
+          projection = retain_projection(previous, projection)
 
           {put_source_projection(state, selection, token, projection), outcome}
 
@@ -641,6 +637,19 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       {state, Outcome.stale(outcome, :review_source_changed)}
     end
   end
+
+  @spec retain_projection(
+          TaskReview.SourceProjection.t() | nil,
+          TaskReview.SourceProjection.t() | nil
+        ) ::
+          TaskReview.SourceProjection.t() | nil
+  defp retain_projection(
+         %TaskReview.SourceProjection{version: version} = previous,
+         %TaskReview.SourceProjection{version: version}
+       ),
+       do: previous
+
+  defp retain_projection(_previous, projection), do: projection
 
   @spec put_source_projection(
           State.t(),
@@ -721,7 +730,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
            mounted(state.workspace),
          {:ok, %Window{content: {:buffer, ^buffer}} = review_window} <-
            Windows.fetch(state.workspace.windows, window),
-         action when not is_nil(action) <- ReviewPresentation.field_action(view, line, field) do
+         action when action != nil <- ReviewPresentation.field_action(view, line, field) do
       if action_offered?(view, action, offer) and
            action_available?(review, view, review_window.fold_map, action) and
            not FoldMap.folded?(review_window.fold_map, line) do
@@ -823,25 +832,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         click_count
       ) do
     case mounted(state.workspace) do
-      {review, {^buffer, ^window, _, target, _} = pane, ^version, view, _} ->
-        case ReviewPresentation.action_at(view.targets, line, byte) do
-          nil ->
-            :passthrough
-
-          {:command, command}
-          when command in [:task_review_keep, :task_review_reject, :task_review_keep_all] ->
-            {:handled, state}
-
-          action ->
-            with {:ok, review_window} <- Windows.fetch(state.workspace.windows, window) do
-              if action_available?(review, view, review_window.fold_map, action) and
-                   not FoldMap.folded?(review_window.fold_map, line),
-                 do: {:handled, press_action(state, review, pane, target, action, click_count)},
-                 else: {:handled, state}
-            else
-              _ -> :passthrough
-            end
-        end
+      {review, {^buffer, ^window, _, _, _} = pane, ^version, view, _} ->
+        action = ReviewPresentation.action_at(view.targets, line, byte)
+        press_painted_action(state, review, pane, view, line, action, click_count)
 
       _ ->
         :passthrough
@@ -849,6 +842,43 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
   end
 
   def press(_state, %TextTarget{}, _click_count), do: :passthrough
+
+  @spec press_painted_action(
+          State.t(),
+          TaskReview.t(),
+          pane(),
+          ReviewPresentation.t(),
+          non_neg_integer(),
+          ReviewPresentation.action() | nil,
+          pos_integer()
+        ) :: {:handled, State.t()} | :passthrough
+  defp press_painted_action(_state, _review, _pane, _view, _line, nil, _count),
+    do: :passthrough
+
+  defp press_painted_action(state, _review, _pane, _view, _line, {:command, command}, _count)
+       when command in [:task_review_keep, :task_review_reject, :task_review_keep_all],
+       do: {:handled, state}
+
+  defp press_painted_action(
+         state,
+         review,
+         {_, window, _, target, _} = pane,
+         view,
+         line,
+         action,
+         count
+       ) do
+    case Windows.fetch(state.workspace.windows, window) do
+      {:ok, review_window} ->
+        if action_available?(review, view, review_window.fold_map, action) and
+             not FoldMap.folded?(review_window.fold_map, line),
+           do: {:handled, press_action(state, review, pane, target, action, count)},
+           else: {:handled, state}
+
+      _ ->
+        :passthrough
+    end
+  end
 
   @spec press_action(
           State.t(),
@@ -987,13 +1017,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
       if key == review.selected do
         state
       else
-        anchor =
-          case node do
-            %{id: id} -> {id, col}
-            _ -> nil
-          end
-
-        display(state, pane, TaskReview.select(review, key), false, anchor)
+        display(state, pane, TaskReview.select(review, key), false, node_anchor(node, col))
       end
     else
       _ -> state
@@ -1362,16 +1386,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     review = inventory(effect)
 
     review =
-      if effect.review.pending == [] do
-        case Enum.find(review.pending, fn {{buffer, _}, _, _, _, _} ->
-               buffer == effect.anchor_buffer
-             end) do
-          {key, _, _, _, _} -> TaskReview.select(review, key)
-          nil -> review
-        end
-      else
-        review
-      end
+      if effect.review.pending == [],
+        do: select_anchor_change(review, effect.anchor_buffer),
+        else: review
 
     {:ok, {:opened, review}}
   end
@@ -1412,6 +1429,14 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
           do: {buffer, refusal}
 
     {:ok, {:decided, inventory(effect), failures}}
+  end
+
+  @spec select_anchor_change(TaskReview.t(), Buffer.t()) :: TaskReview.t()
+  defp select_anchor_change(review, buffer) do
+    case Enum.find(review.pending, fn {{candidate, _}, _, _, _, _} -> candidate == buffer end) do
+      {key, _, _, _, _} -> TaskReview.select(review, key)
+      nil -> review
+    end
   end
 
   @spec preview_entry(TaskReview.entry()) :: {:ok, result()} | {:error, term()}
@@ -2015,75 +2040,15 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
         _ -> {nil, nil, nil, nil}
       end
 
-    rebuild? = is_nil(prior) or %{prior | selected: review.selected} != review
-
-    description_only? =
-      rebuild? and not is_nil(prior) and
-        TaskReview.describe(prior, review.title, review.root, review.status) == review
-
-    theme = state.appearance.theme
-
-    view =
-      cond do
-        rebuild? ->
-          ReviewPresentation.build(review)
-          |> ReviewPresentation.commit(
-            next_identity(),
-            if(description_only?, do: prior_view.offer, else: next_identity())
-          )
-
-        prior.selected != review.selected ->
-          prior_view
-          |> ReviewPresentation.select(review.selected)
-          |> ReviewPresentation.reoffer(next_identity())
-
-        true ->
-          prior_view
-      end
-
-    anchor =
-      if is_nil(anchor) and not is_nil(prior) and
-           (description_only? or (is_nil(review.selected) and prior.pending != [])) do
-        {line, col} = review_window.cursor
-
-        case ReviewPresentation.node_at(prior_view, line) do
-          %{id: id} -> {id, col}
-          _ -> nil
-        end
-      else
-        anchor
-      end
-
+    {view, revision} = update_review_view(prior, prior_view, review)
+    anchor = display_anchor(anchor, prior, prior_view, review, revision, review_window.cursor)
     position = review_position(view, anchor)
 
     version =
-      if rebuild? do
-        :ok =
-          Buffer.replace_content_with_decorations(
-            buffer,
-            view.text,
-            &Minga.Core.Decorations.batch(&1, fn decs ->
-              ReviewPresentation.decorate(decs, view, theme)
-            end),
-            cursor: position
-          )
-
-        Buffer.version(buffer)
-      else
-        if prior.selected != review.selected do
-          :ok =
-            Buffer.batch_decorations(
-              buffer,
-              &ReviewPresentation.decorate_backgrounds(&1, view, theme)
-            )
-        end
-
-        :ok = Buffer.move_to(buffer, position)
-        prior_version
-      end
+      display_document(buffer, view, position, state.appearance.theme, revision, prior_version)
 
     review_window =
-      if rebuild?,
+      if revision in [:rebuilt, :description],
         do: restore_disclosure(review_window, prior_view, view, review.selected),
         else: review_window
 
@@ -2096,7 +2061,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     prior_selected = if prior, do: TaskReview.selected(prior)
 
     source =
-      if description_only?,
+      if revision == :description,
         do: prior_source,
         else: resolve_source(state.workspace.windows, parent, prior_source, selected)
 
@@ -2120,6 +2085,97 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
     else
       refresh_projection(state)
     end
+  end
+
+  @typep view_revision :: :rebuilt | :description | :selection | :unchanged
+
+  @spec update_review_view(TaskReview.t() | nil, ReviewPresentation.t() | nil, TaskReview.t()) ::
+          {ReviewPresentation.t(), view_revision()}
+  defp update_review_view(nil, nil, review), do: rebuild_review_view(review, nil, :rebuilt)
+
+  defp update_review_view(prior, view, review) do
+    cond do
+      %{prior | selected: review.selected} != review ->
+        if TaskReview.describe(prior, review.title, review.root, review.status) == review,
+          do: rebuild_review_view(review, view.offer, :description),
+          else: rebuild_review_view(review, nil, :rebuilt)
+
+      prior.selected != review.selected ->
+        view =
+          view
+          |> ReviewPresentation.select(review.selected)
+          |> ReviewPresentation.reoffer(next_identity())
+
+        {view, :selection}
+
+      true ->
+        {view, :unchanged}
+    end
+  end
+
+  @spec rebuild_review_view(TaskReview.t(), pos_integer() | nil, view_revision()) ::
+          {ReviewPresentation.t(), view_revision()}
+  defp rebuild_review_view(review, offer, revision) do
+    view = ReviewPresentation.build(review)
+    view = ReviewPresentation.commit(view, next_identity(), offer || next_identity())
+    {view, revision}
+  end
+
+  @spec display_anchor(
+          {ReviewPresentation.node_id(), non_neg_integer()} | nil,
+          TaskReview.t() | nil,
+          ReviewPresentation.t() | nil,
+          TaskReview.t(),
+          view_revision(),
+          Buffer.Document.position()
+        ) :: {ReviewPresentation.node_id(), non_neg_integer()} | nil
+  defp display_anchor(nil, %TaskReview{} = prior, prior_view, review, revision, {line, col}) do
+    if revision == :description or (is_nil(review.selected) and prior.pending != []) do
+      node_anchor(ReviewPresentation.node_at(prior_view, line), col)
+    end
+  end
+
+  defp display_anchor(anchor, _prior, _prior_view, _review, _revision, _cursor), do: anchor
+
+  @spec node_anchor(ReviewPresentation.document_node() | nil, non_neg_integer()) ::
+          {ReviewPresentation.node_id(), non_neg_integer()} | nil
+  defp node_anchor(%{id: id}, col), do: {id, col}
+  defp node_anchor(nil, _col), do: nil
+
+  @spec display_document(
+          Buffer.t(),
+          ReviewPresentation.t(),
+          Buffer.Document.position(),
+          MingaEditor.UI.Theme.t(),
+          view_revision(),
+          non_neg_integer() | nil
+        ) :: non_neg_integer()
+  defp display_document(buffer, view, position, theme, revision, _prior_version)
+       when revision in [:rebuilt, :description] do
+    :ok =
+      Buffer.replace_content_with_decorations(
+        buffer,
+        view.text,
+        &Minga.Core.Decorations.batch(&1, fn decs ->
+          ReviewPresentation.decorate(decs, view, theme)
+        end),
+        cursor: position
+      )
+
+    Buffer.version(buffer)
+  end
+
+  defp display_document(buffer, view, position, theme, revision, prior_version) do
+    if revision == :selection do
+      :ok =
+        Buffer.batch_decorations(
+          buffer,
+          &ReviewPresentation.decorate_backgrounds(&1, view, theme)
+        )
+    end
+
+    :ok = Buffer.move_to(buffer, position)
+    prior_version
   end
 
   @spec next_identity() :: pos_integer()
@@ -2158,13 +2214,7 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
 
     folded =
       Enum.reduce(view.groups, window, fn {id, range}, acc ->
-        old_range = if prior_view, do: Map.get(prior_view.groups, id)
-
-        closed? =
-          case old_range do
-            nil -> true
-            old -> FoldMap.fold_start?(prior_fold_map, old.start_line)
-          end
+        closed? = previously_closed?(prior_view, id, prior_fold_map)
 
         selected_group? =
           is_integer(selected_line) and range.start_line <= selected_line and
@@ -2175,25 +2225,46 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewWorkflow do
           else: acc
       end)
 
-    case top_node do
-      %{id: id} ->
-        case Map.fetch(view.by_id, id) do
-          {:ok, line} ->
-            top = FoldMap.buffer_to_visible(folded.fold_map, line)
+    restore_review_top(folded, view, top_node)
+  end
 
-            viewport =
-              if FoldMap.folded?(folded.fold_map, line),
-                do: Viewport.put_top(folded.viewport, top),
-                else: Viewport.renumber_top(folded.viewport, top)
+  @spec previously_closed?(
+          ReviewPresentation.t() | nil,
+          ReviewPresentation.node_id(),
+          FoldMap.t()
+        ) ::
+          boolean()
+  defp previously_closed?(nil, _id, _fold_map), do: true
 
-            Window.set_viewport(folded, viewport)
+  defp previously_closed?(prior_view, id, fold_map) do
+    case Map.get(prior_view.groups, id) do
+      nil -> true
+      old -> FoldMap.fold_start?(fold_map, old.start_line)
+    end
+  end
 
-          :error ->
-            folded
-        end
+  @spec restore_review_top(
+          Window.t(),
+          ReviewPresentation.t(),
+          ReviewPresentation.document_node() | nil
+        ) ::
+          Window.t()
+  defp restore_review_top(window, _view, nil), do: window
 
-      nil ->
-        folded
+  defp restore_review_top(window, view, %{id: id}) do
+    case Map.fetch(view.by_id, id) do
+      {:ok, line} ->
+        top = FoldMap.buffer_to_visible(window.fold_map, line)
+
+        viewport =
+          if FoldMap.folded?(window.fold_map, line),
+            do: Viewport.put_top(window.viewport, top),
+            else: Viewport.renumber_top(window.viewport, top)
+
+        Window.set_viewport(window, viewport)
+
+      :error ->
+        window
     end
   end
 

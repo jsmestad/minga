@@ -27,19 +27,20 @@ defmodule MingaEditor.Agent.TaskReview.SourceProjection do
   def fetch({window, buffer, path, offer, _, _}) do
     with {:ok, version, hunks} <- Buffer.review_source_hunks(buffer, offer),
          %RenderSnapshot{version: ^version, file_path: ^path} = snapshot <-
-           Buffer.render_snapshot(buffer, 0, 0),
-         true <- BufferProcess.review_offer_observed?(offer, buffer, snapshot) do
-      {removed, added} = rows(hunks, snapshot.line_count)
+           Buffer.render_snapshot(buffer, 0, 0) do
+      if BufferProcess.review_offer_observed?(offer, buffer, snapshot) do
+        {removed, added} = rows(hunks, snapshot.line_count)
 
-      %__MODULE__{
-        window: window,
-        buffer: buffer,
-        path: path,
-        offer: offer,
-        version: version,
-        removed: removed,
-        added: added
-      }
+        %__MODULE__{
+          window: window,
+          buffer: buffer,
+          path: path,
+          offer: offer,
+          version: version,
+          removed: removed,
+          added: added
+        }
+      end
     else
       _ -> nil
     end

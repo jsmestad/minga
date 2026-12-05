@@ -509,7 +509,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     send_keys_sync(ctx, ":Minga review<CR>")
     assert ^review = await_review(ctx, :open_with_quickfix)
-    assert length(Quickfix.entries(editor_state(ctx).interaction.quickfix)) == 3
+    assert [_, _, _] = Quickfix.entries(editor_state(ctx).interaction.quickfix)
   end
 
   test "Review fit applies only to the measured pane and current document", %{tmp_dir: dir} do

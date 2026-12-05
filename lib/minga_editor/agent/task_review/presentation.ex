@@ -785,20 +785,18 @@ defmodule MingaEditor.Agent.TaskReview.Presentation do
   @spec tag_rows(node_id(), node_id() | nil, atom(), [row()]) :: [row()]
   defp tag_rows(id, parent, kind, rows) do
     Enum.with_index(rows, fn row, index ->
-      kind =
-        case row do
-          {parts, _, _} when kind == :outcome ->
-            if Enum.any?(parts, &match?({_, _, {:command, _}, _}, &1)),
-              do: :empty_action,
-              else: kind
-
-          _ ->
-            kind
-        end
-
-      tag(Tuple.insert_at(id, tuple_size(id), index), parent, kind, row)
+      tag(Tuple.insert_at(id, tuple_size(id), index), parent, row_kind(kind, row), row)
     end)
   end
+
+  @spec row_kind(atom(), row()) :: atom()
+  defp row_kind(:outcome, {parts, _, _}) do
+    if Enum.any?(parts, &match?({_, _, {:command, _}, _}, &1)),
+      do: :empty_action,
+      else: :outcome
+  end
+
+  defp row_kind(kind, _row), do: kind
 
   @spec count(non_neg_integer(), String.t()) :: String.t()
   defp count(1, noun), do: "1 #{noun}"

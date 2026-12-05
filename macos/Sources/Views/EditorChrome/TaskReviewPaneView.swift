@@ -217,7 +217,7 @@ public struct TaskReviewPaneView: View {
         } else if field.role == .done && node.kind == .task {
             StateMark(state: .done)
                 .frame(width: Spacing.lg, height: Spacing.lg)
-                .accessibilityLabel("Done")
+                .accessibilityLabel(SpineState.done.word)
                 .anatomyPart("review.taskMark")
         } else {
             let step = fontStep(field, node: node)
