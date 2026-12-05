@@ -318,6 +318,19 @@ type PaneFileIdentity struct {
 	Qualifier string
 }
 
+type PaneReviewSource struct {
+	Ordinal uint32
+	Total   uint32
+	Path    string
+}
+
+type PaneReviewFrame struct {
+	Flags  uint8
+	Title  string
+	Footer string
+	Keys   string
+}
+
 type HitRegion struct {
 	Kind uint8
 	Rect Rect
@@ -683,6 +696,14 @@ type GuiWindowContentFileIdentity struct {
 	Identity PaneFileIdentity
 }
 
+type GuiWindowContentReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowContentReviewFrame struct {
+	Frame PaneReviewFrame
+}
+
 type GuiStatusBarIdentity struct {
 	ContentKind uint8
 	Mode        uint8
@@ -827,6 +848,14 @@ type GuiWindowViewportDeltaFileIdentity struct {
 	Identity PaneFileIdentity
 }
 
+type GuiWindowViewportDeltaReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowViewportDeltaReviewFrame struct {
+	Frame PaneReviewFrame
+}
+
 type GuiWindowRowsDeltaHeader struct {
 	WindowID     uint16
 	ContentEpoch uint32
@@ -847,6 +876,14 @@ type GuiWindowRowsDeltaAccessibility struct {
 
 type GuiWindowRowsDeltaFileIdentity struct {
 	Identity PaneFileIdentity
+}
+
+type GuiWindowRowsDeltaReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowRowsDeltaReviewFrame struct {
+	Frame PaneReviewFrame
 }
 
 type GuiPickerHeader struct {

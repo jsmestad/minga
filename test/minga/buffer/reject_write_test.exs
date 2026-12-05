@@ -140,13 +140,32 @@ defmodule Minga.Buffer.RejectWriteTest do
       path = Path.join(ctx.dir, "new.txt")
       buffer = start_buffer(%{ctx | path: path}, allow_missing: true)
       assert {:ok, _receipt} = create(buffer, path, "made\n")
+
+      assert {[{_, _, _, {true, {1, 1, 0}, _}}], _, _} =
+               Buffer.task_review_entries(buffer, "task")
+
       assert File.read!(path) == "made\n"
       :ok = GenServer.stop(buffer)
 
       # The creation is in the record, so it still counts after the buffer reopens.
       reopened = start_buffer(%{ctx | path: path})
+
+      assert {[{_, _, _, {true, {1, 1, 0}, _}}], _, _} =
+               Buffer.task_review_entries(reopened, "task")
+
       assert {:ok, 1} = Buffer.undo_agent_session(reopened, @task)
       refute File.exists?(path)
+    end
+
+    test "writing an existing empty file is not a file creation, even after reopen", ctx do
+      File.write!(ctx.path, "")
+      buffer = start_buffer(ctx)
+      assert {:ok, _receipt} = mutate(buffer, ctx.path, {:replace, "made"})
+      assert :ok = GenServer.stop(buffer)
+      reopened = start_buffer(ctx)
+
+      assert {[{_, _, _, {false, {1, 1, 0}, _}}], _, _} =
+               Buffer.task_review_entries(reopened, "task")
     end
 
     test "a rejected creation keeps the file when your text is left in it", ctx do
@@ -175,7 +194,7 @@ defmodule Minga.Buffer.RejectWriteTest do
       assert Process.alive?(buffer)
 
       # Rejecting it writes the file back. With the deletion decided, the buffer closes when a lease ends.
-      assert [{_path, {:rejected, 1}}] = TaskReject.run(@task, [buffer], [])
+      assert [{_path, {:rejected, 1}}] = decide_task([buffer])
       assert File.read!(ctx.path) == "one\ntwo\nthree\n"
       monitor = Process.monitor(buffer)
       last = holder()
@@ -201,7 +220,7 @@ defmodule Minga.Buffer.RejectWriteTest do
         start_buffer(%{ctx | path: Path.join(ctx.dir, "untouched.txt")}, allow_missing: true)
 
       results =
-        TaskReject.run(@task, [untouched, other, open],
+        decide_task([untouched, other, open],
           last: open,
           events_registry: ctx.events,
           acquire_opts: [swap_dir: ctx.swap_dir]
@@ -216,7 +235,6 @@ defmodule Minga.Buffer.RejectWriteTest do
 
     test "a file that fails leaves the others rejected and keeps the file you pressed it in",
          ctx do
-      :ok = Events.subscribe(:log_message, ctx.events)
       open = start_buffer(ctx)
       assert {:ok, _receipt} = mutate(open, ctx.path, {:edit, [{"two", "TWO"}]})
 
@@ -232,7 +250,7 @@ defmodule Minga.Buffer.RejectWriteTest do
       done = start_buffer(%{ctx | path: done_path})
       assert {:ok, _receipt} = mutate(done, done_path, {:edit, [{"gamma", "GAMMA"}]})
 
-      results = TaskReject.run(@task, [held, done, open], last: open)
+      results = decide_task([held, done, open], last: open)
 
       assert [{^held_path, {:blocked, :you}}, {^done_path, {:rejected, 1}}, {path, :held}] =
                results
@@ -241,18 +259,37 @@ defmodule Minga.Buffer.RejectWriteTest do
       assert File.read!(done_path) == "gamma\n"
       assert File.read!(ctx.path) == "one\nTWO\nthree\n"
 
-      assert_received {:minga_event, :log_message,
-                       %{text: "Reverted 0 steps of Minga task task in" <> _}}
-
       # Once your edit is out of the way, running it again finishes the task.
       assert :ok = Buffer.undo(held)
       assert :ok = Buffer.save(held)
 
       assert [{^held_path, {:rejected, 1}}, {^path, {:rejected, 1}}] =
-               TaskReject.run(@task, [held, done, open], last: open)
+               decide_task([held, done, open], last: open)
 
       assert File.read!(held_path) == "alpha beta\n"
       assert File.read!(ctx.path) == "one\ntwo\nthree\n"
+    end
+
+    test "an indexed offer refuses a newer durable checkpoint after reopen", ctx do
+      original = start_buffer(ctx)
+      assert {:ok, _} = mutate(original, ctx.path, {:edit, [{"two", "TWO"}]})
+      :ok = GenServer.stop(original)
+      opts = [events_registry: ctx.events, acquire_opts: [swap_dir: ctx.swap_dir]]
+
+      observed =
+        Task.async(fn -> TaskReject.scope(@task, [ctx.path], opts) end)
+        |> Task.await()
+
+      assert observed.changes == 1
+      await_closed(ctx.path)
+      current = start_buffer(ctx)
+      assert {:ok, _} = mutate(current, ctx.path, {:edit, [{"three", "THREE"}]}, step("later"))
+      :ok = GenServer.stop(current)
+
+      path = ctx.path
+      assert [{^path, {:error, :stale_review}}] = TaskReject.decide(observed.entries, nil, opts)
+      assert File.read!(path) == "one\nTWO\nTHREE\n"
+      await_closed(path)
     end
 
     test "refuses a buffer with unsaved edits instead of leaving its file behind", ctx do
@@ -260,9 +297,29 @@ defmodule Minga.Buffer.RejectWriteTest do
       assert {:ok, _receipt} = mutate(buffer, ctx.path, {:edit, [{"two", "TWO"}]})
       user_edit(buffer, {0, 0}, 0, "> ")
 
-      assert [{_path, {:error, :unsaved_edits}}] = TaskReject.run(@task, [buffer])
+      assert [{_path, {:error, :unsaved_edits}}] = decide_task([buffer])
       assert Buffer.content(buffer) == "> one\nTWO\nthree\n"
     end
+  end
+
+  defp decide_task(buffers, opts \\ []) do
+    {origin, opts} = Keyword.pop(opts, :last)
+
+    offer =
+      if origin do
+        assert {:ok, offer, @task, _count} =
+                 BufferProcess.prepare_task_reject(origin, {:task, @task})
+
+        offer
+      end
+
+    scope =
+      Task.async(fn ->
+        TaskReject.scope(@task, buffers, Keyword.put(opts, :skip, List.wrap(origin)))
+      end)
+      |> Task.await()
+
+    TaskReject.decide(scope.entries, offer, opts)
   end
 
   defp step(id), do: EditSource.minga("task", id)

@@ -1923,17 +1923,23 @@ final class CoreTextMetalRenderer {
         do {
             let primary = themeColors?.roleColorRGB(.text) ?? candidateWindowRenderer.defaultFgRGB
             let secondary = themeColors?.roleColorRGB(.textMuted) ?? primary
+            let reviewInk = themeColors?.roleColorRGB(.minga) ?? primary
             for surface in surfaces {
                 guard let label = surface.fileLabel else { continue }
                 let rect = label.rect(cellWidth: CGFloat(cellW * scale), rowPitch: CGFloat(displayCellH * scale))
                     .intersection(CGRect(origin: .zero, size: sourceClipExtentPx))
                 guard !rect.isNull, !rect.isEmpty else { continue }
-                let leading = Float(surface.paneGeometry.textRect.col) * cellW * scale + gutterLeftMarginPx + gutterPaddingPx
+                let leading = if surface.content.reviewSource != nil {
+                    // The Review title belongs to the whole pane, rather than the code inset.
+                    Float(rect.minX) + 16 * scale
+                } else {
+                    Float(surface.paneGeometry.textRect.col) * cellW * scale + gutterLeftMarginPx + gutterPaddingPx
+                }
                 let x = ceil(min(max(Float(rect.minX), leading), Float(rect.minX + rect.width / 4)))
                 let availablePixels = Int(rect.maxX.rounded(.down)) - Int(x)
                 guard let entry = candidateWindowRenderer.renderFileLabel(
-                    label.identity, windowId: surface.windowId, maxPixelWidth: availablePixels,
-                    primary: primary, secondary: secondary, atlas: candidateAtlas, metrics: &frameMetrics
+                    label.identity, source: surface.content.reviewSource, windowId: surface.windowId, maxPixelWidth: availablePixels,
+                    primary: primary, secondary: secondary, reviewInk: reviewInk, atlas: candidateAtlas, metrics: &frameMetrics
                 ), let atlasTexture = candidateAtlas.texture else { continue }
 
                 let height = min(Float(rect.height), Float(entry.pixelHeight))

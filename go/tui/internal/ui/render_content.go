@@ -83,14 +83,16 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			continue
 		}
 		hasGeometry = true
-		if label := m.windowLabelRect(window); label.Width > 0 {
+		if frame, ok := m.reviewFrameRect(window); ok {
+			m.addReviewFrame(window, frame, add)
+		} else if label := m.windowLabelRect(window); label.Width > 0 {
 			// Align the ink to the committed text column. The whole reserved row
 			// (including this gutter-width inset) remains a focus target.
 			col := max(label.X, m.layout.grid.X+int(window.Geometry.TextRect.Col))
 			width := label.Width - (col - label.X)
 			if width > 0 {
 				row := label.Y - m.layout.body.Y
-				line := m.renderWindowLabel(window.FileIdentity, width)
+				line := m.paneLabel(window, width)
 				segmentsByRow[row] = append(segmentsByRow[row], semanticLineSegment{col: col - m.layout.body.X, text: line})
 				maxRow = max(maxRow, row+1)
 			}
@@ -1113,6 +1115,14 @@ func (m Model) withSplitSeparators(lines []string) []string {
 	if splits.Color != 0 {
 		style = style.Foreground(lipgloss.Color(fmt.Sprintf("#%06X", splits.Color)))
 	}
+	// Review and its mounted source are the only framed panes.
+	frameStorage := [2]uiRect{}
+	frames := frameStorage[:0]
+	for _, id := range m.windowOrder {
+		if box, ok := m.reviewFrameRect(m.windows[id]); ok {
+			frames = append(frames, box)
+		}
+	}
 	verticalCell, horizontalCell := style.Render("│"), style.Render("─")
 	for _, vertical := range splits.Verticals {
 		startRow, endRow := int(vertical.StartRow), int(vertical.EndRow)
@@ -1121,6 +1131,9 @@ func (m Model) withSplitSeparators(lines []string) []string {
 			continue
 		}
 		for row := max(startRow, 0); row <= endRow && row < len(out); row++ {
+			if framedReviewCell(frames, col-1, row) && framedReviewCell(frames, col+1, row) {
+				continue
+			}
 			out[row] = extendVisibleWidth(out[row], col+1)
 			out[row] = replaceVisibleCell(out[row], col, verticalCell)
 		}
@@ -1133,6 +1146,9 @@ func (m Model) withSplitSeparators(lines []string) []string {
 		end := min(col+int(horizontal.Width), m.layout.body.Width)
 		out[row] = extendVisibleWidth(out[row], end)
 		for cell := col; cell < end; cell++ {
+			if framedReviewCell(frames, cell, row+1) {
+				continue
+			}
 			out[row] = replaceVisibleCell(out[row], cell, horizontalCell)
 		}
 	}

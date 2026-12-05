@@ -2271,6 +2271,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var wcSawRows = false
         var wcHiddenRows: HiddenRowRanges?
         var wcFileIdentity: GUIFileIdentityUpdate?
+        var wcReviewSource: GUIReviewSourceUpdate?
 
         for _ in 0..<wcSectionCount {
             guard wcPayloadEnd >= wcPos + 5 else { throw ProtocolDecodeError.malformed }
@@ -2312,6 +2313,12 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 let (section, next) = try GeneratedProtocol.decodeGuiWindowContentFileIdentity(data, wcSStart, end)
                 wcFileIdentity = try decodeFileIdentity(section.identity, next: next, start: wcSStart, end: end)
 
+            case 0x0F:
+                guard wcReviewSource == nil else { throw ProtocolDecodeError.malformed }
+                let end = wcSStart + wcSLen
+                let (source, next) = try GeneratedProtocol.decodePaneReviewSource(data, wcSStart, end)
+                wcReviewSource = try decodeReviewSource(source, next: next, start: wcSStart, end: end)
+
             default: break
             }
 
@@ -2348,6 +2355,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             accessibilitySelectionRanges: wcOverlays.accessibilitySelectionRanges,
             hiddenRows: wcHiddenRows ?? .empty,
             fileIdentity: wcFileIdentity?.identity,
+            reviewSource: wcReviewSource?.source,
             residentLimit: FrameDecodeAccounting.residentLimit
         )
         return (.guiWindowContent(data: content), 1 + 4 + wcPayloadLen)
@@ -3999,6 +4007,7 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
     var sawRowSplices = false
     var hiddenRows: HiddenRowRanges?
     var fileIdentity: GUIFileIdentityUpdate?
+    var reviewSource: GUIReviewSourceUpdate?
 
     for _ in 0..<sectionCount {
         let section = try readSection32(data, at: pos, containingEnd: data.endIndex)
@@ -4053,6 +4062,11 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
                 fileIdentity = try decodeFileIdentity(section.identity, next: next, start: sectionStart, end: sectionEnd)
             }
 
+        case 0x0F:
+            guard reviewSource == nil else { throw ProtocolDecodeError.malformed }
+            let (source, next) = try GeneratedProtocol.decodePaneReviewSource(data, sectionStart, sectionEnd)
+            reviewSource = try decodeReviewSource(source, next: next, start: sectionStart, end: sectionEnd)
+
         default:
             break
         }
@@ -4080,7 +4094,7 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
             accessibilityCursor: overlays.accessibilityCursor,
             accessibilitySelectionRanges: overlays.accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
-            fileIdentityUpdate: fileIdentity
+            fileIdentityUpdate: fileIdentity, reviewSourceUpdate: reviewSource
         )
     } else {
         delta = GUIWindowRowsDelta(
@@ -4097,7 +4111,7 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
             accessibilityCursor: overlays.accessibilityCursor,
             accessibilitySelectionRanges: overlays.accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
-            fileIdentityUpdate: fileIdentity
+            fileIdentityUpdate: fileIdentity, reviewSourceUpdate: reviewSource
         )
     }
 
@@ -4119,6 +4133,17 @@ private func decodeFileIdentity(_ value: GeneratedProtocol.PaneFileIdentity, nex
         basename: value.basename, directory: value.directory, qualifier: value.qualifier,
         isFocused: value.flags & 1 != 0, isModified: value.flags & 2 != 0, showsLabel: value.flags & 4 != 0
     ))
+}
+
+private func decodeReviewSource(_ value: GeneratedProtocol.PaneReviewSource, next: Int, start: Int, end: Int) throws -> GUIReviewSourceUpdate {
+    guard next == end, end - start == 10 + value.path.utf8.count else {
+        throw ProtocolDecodeError.malformed
+    }
+    if value.ordinal == 0, value.total == 0, value.path.isEmpty { return .clear }
+    guard value.ordinal > 0, value.ordinal <= value.total, !value.path.isEmpty else {
+        throw ProtocolDecodeError.malformed
+    }
+    return .set(GUIReviewSource(ordinal: value.ordinal, total: value.total, path: value.path))
 }
 
 /// Checks a decoded section `0x0D`: the section must hold exactly its ranges, and the list must satisfy the rules `HiddenRowRanges` checks. The bounds that need the final store are checked by the frame transaction.

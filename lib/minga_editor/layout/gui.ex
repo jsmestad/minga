@@ -14,6 +14,7 @@ defmodule MingaEditor.Layout.GUI do
   alias MingaEditor.MinibufferData
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.State, as: ShellState
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Window
   alias MingaEditor.Window.Content
 
@@ -86,6 +87,21 @@ defmodule MingaEditor.Layout.GUI do
       end
 
     window_layouts = reserve_file_labels(window_layouts, windows.map)
+    frames = review_frames(state)
+
+    window_layouts =
+      Enum.reduce(frames, window_layouts, fn
+        {id, {title, _, _}}, layouts when title != "" and is_map_key(layouts, id) ->
+          Map.update!(layouts, id, &Map.put(&1, :review_text, true))
+
+        _source, layouts ->
+          layouts
+      end)
+
+    window_layouts =
+      if capabilities(state).frontend_type == :tui,
+        do: reserve_review_frames(window_layouts, frames),
+        else: window_layouts
 
     %Layout{
       terminal: terminal,
@@ -129,10 +145,38 @@ defmodule MingaEditor.Layout.GUI do
     end
   end
 
+  @spec review_frames(EditorState.t() | RenderInput.t()) ::
+          %{optional(Window.id()) => TaskReviewWorkflow.frame_labels()}
+  defp review_frames(%EditorState{workspace: workspace}),
+    do: TaskReviewWorkflow.frame_labels(workspace)
+
+  defp review_frames(%RenderInput{workspace: workspace}), do: workspace.review_frames
+
+  @spec reserve_review_frames(%{Window.id() => Layout.window_layout()}, map()) ::
+          %{Window.id() => Layout.window_layout()}
+  defp reserve_review_frames(layouts, frames) do
+    Enum.reduce(frames, layouts, fn {id, _}, acc ->
+      case acc do
+        %{^id => %{total: {row, col, width, height}} = pane} when width >= 4 and height >= 3 ->
+          framed =
+            Map.merge(pane, %{
+              review_frame: true,
+              content: {row + 1, col + 1, width - 2, height - 2},
+              file_label: {row, col + 1, width - 2, 1}
+            })
+
+          Map.put(acc, id, framed)
+
+        _unfitted ->
+          acc
+      end
+    end)
+  end
+
   @spec terminal_editor_height(EditorState.t() | RenderInput.t()) :: pos_integer()
   defp terminal_editor_height(state) do
-    footer_rows = if MinibufferData.visible?(state), do: 2, else: 1
-    max(terminal_viewport(state).rows - footer_rows, 1)
+    rows = terminal_viewport(state).rows
+    max(rows - MinibufferData.terminal_footer_rows(state, rows), 1)
   end
 
   @spec reserve_timeline(non_neg_integer(), pos_integer(), boolean(), map()) ::

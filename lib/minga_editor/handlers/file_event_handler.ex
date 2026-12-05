@@ -25,6 +25,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.BufferLifecycle
@@ -239,6 +240,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
 
     {state, window_anchors_moved?} = move_window_anchors(state, event)
     {state, fold_ranges_moved?} = move_line_highlights(state, event)
+    state = TaskReviewWorkflow.source_edited(state, event)
 
     if window_anchors_moved? or fold_ranges_moved? or redraw_shown_buffer?(state, event) or
          FileTreeFreshness.buffer_under_tree?(state, buffer) do

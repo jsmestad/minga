@@ -223,8 +223,8 @@ defmodule Minga.Buffer.RendererAPITest do
     edit.({0, 0}, 3, "ABC", source)
     edit.({2, 0}, 3, "END", source)
 
-    assert {[{unit, offered, [{{0, 0}, {0, 3}}, {{2, 0}, {2, 3}}], {:snippet, "ABC"}}], all,
-            {0, 0}} =
+    assert {[{unit, offered, [{{0, 0}, {0, 3}}, {{2, 0}, {2, 3}}], {false, {2, 2, 2}, _}}], all,
+            {0, 0, _}} =
              Buffer.task_review_entries(buffer, "task")
 
     assert {:ok, "abc\nmiddle\nend\n", "ABC\nmiddle\nEND\n"} =
@@ -232,17 +232,17 @@ defmodule Minga.Buffer.RendererAPITest do
 
     assert Buffer.content(buffer) == "ABC\nmiddle\nEND\n"
 
-    assert {[], nil, {0, 0}} = Buffer.task_review_entries(buffer, "different")
+    assert {[], nil, {0, 0, _}} = Buffer.task_review_entries(buffer, "different")
     edit.({1, 0}, 6, "MIDDLE", EditSource.minga("other", "one"))
     assert {:error, :stale_review} = Buffer.preview_review(buffer, offered)
     assert {:error, :stale_review} = Buffer.decide_review(buffer, offered, :keep)
 
     assert {:error, :stale_review} = Buffer.decide_review(buffer, all, :keep)
-    assert {[{^unit, fresh, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^unit, fresh, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, fresh, :keep)
-    assert {[], nil, {1, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {1, 0, {2, 2}}} = Buffer.task_review_entries(buffer, "task")
 
-    assert {[{_, _, [{{1, 0}, {1, 6}}], {:snippet, "MIDDLE"}}], _, {0, 0}} =
+    assert {[{_, _, [{{1, 0}, {1, 6}}], {false, {1, 1, 1}, _}}], _, {0, 0, _}} =
              Buffer.task_review_entries(buffer, "other")
 
     assert Buffer.content(buffer) == "ABC\nMIDDLE\nEND\n"
@@ -252,10 +252,29 @@ defmodule Minga.Buffer.RendererAPITest do
     buffer = start_supervised!({Buffer, content: "abc\nmiddle\nend"})
     assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 2, "ABC", EditSource.minga("task", "first"))
     assert :ok = Buffer.apply_edit(buffer, 2, 0, 2, 2, "END", EditSource.minga("task", "second"))
-    assert {[_, _], all, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[_, _], all, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, all, :keep)
-    assert {[], nil, {2, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {2, 0, {2, 2}}} = Buffer.task_review_entries(buffer, "task")
     assert Buffer.content(buffer) == "ABC\nmiddle\nEND"
+  end
+
+  test "a review unit counts one touched line even with two edits and unrelated human text" do
+    buffer = start_supervised!({Buffer, content: "first middle last"})
+    source = EditSource.minga("task", "both ends")
+    assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 4, "FIRST", source)
+    assert :ok = Buffer.apply_edit(buffer, 0, 13, 0, 16, "LAST", source)
+    assert :ok = Buffer.move_to(buffer, {0, 6})
+    assert :ok = Buffer.insert_text(buffer, "your ")
+
+    assert {[{_, target, _, {false, {1, 1, 1}, _}}], _, _} =
+             Buffer.task_review_entries(buffer, "task")
+
+    assert {:ok, "first your middle last", "FIRST your middle LAST"} =
+             Buffer.preview_review(buffer, target)
+
+    assert :ok = Buffer.decide_review(buffer, target, :keep)
+    assert {[], nil, {1, 0, {1, 1}}} = Buffer.task_review_entries(buffer, "task")
+    assert Buffer.content(buffer) == "FIRST your middle LAST"
   end
 
   @tag :tmp_dir
@@ -268,14 +287,14 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "one")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.move_to(buffer, {0, 0})
     assert :ok = Buffer.insert_text(buffer, "added\n")
     assert {:ok, {2, 0}} = Buffer.move_to_review_unit(buffer, location)
 
     assert :ok = Buffer.open(buffer, path)
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "NEW", source)
-    assert {[{fresh, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{fresh, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :unavailable = Buffer.move_to_review_unit(buffer, location)
     assert {:ok, {1, 0}} = Buffer.move_to_review_unit(buffer, fresh)
   end
@@ -292,7 +311,7 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "step")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, link)
 
     File.rm!(link)
@@ -303,7 +322,7 @@ defmodule Minga.Buffer.RendererAPITest do
              Buffer.move_to_local_review_unit(buffer, location, link)
 
     assert Buffer.cursor(buffer) == {0, 2}
-    assert {[{^location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
   end
 
   @tag :tmp_dir
@@ -314,7 +333,7 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "step")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.move_to(buffer, {0, 2})
 
     assert :ok =
@@ -334,7 +353,7 @@ defmodule Minga.Buffer.RendererAPITest do
 
     assert Buffer.cursor(buffer) == {0, 2}
     assert [_] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
-    assert {[{^location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, path)
     assert Buffer.cursor(buffer) == {1, 0}
     assert [] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()

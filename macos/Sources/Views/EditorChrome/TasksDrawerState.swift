@@ -39,12 +39,14 @@ public final class ApprovalKeyboardPresentation {
         let window: ObjectIdentifier
         let offer: UInt64?
         let ownsKeyboard: Bool
+        let firstDrawTime: TimeInterval
     }
 
     /// Optional because zero is still the origin of a key in an answerless drawer.
-    @MainActor public func paintedKeyOffer(in window: NSWindow?) -> UInt64? {
+    @MainActor public func paintedKeyOffer(in window: NSWindow?, receivedAt: TimeInterval? = nil) -> UInt64? {
         guard let window, let painted, painted.ownsKeyboard,
-              painted.window == ObjectIdentifier(window) else { return nil }
+              painted.window == ObjectIdentifier(window),
+              receivedAt.map({ $0 >= painted.firstDrawTime }) ?? true else { return nil }
         return visibleOffer
     }
 
@@ -59,8 +61,16 @@ public final class ApprovalKeyboardPresentation {
         _ offer: UInt64?, in window: NSWindow, probe: NSView, epoch: UInt64, ownsKeyboard: Bool = true
     ) {
         guard epoch == keyboardPresentationEpoch else { return }
-        painted = PaintedKeyboard(probe: probe, window: ObjectIdentifier(window),
-                                  offer: offer, ownsKeyboard: ownsKeyboard)
+        let windowID = ObjectIdentifier(window)
+        let firstDrawTime: TimeInterval
+        if let painted, painted.window == windowID, painted.probe === probe,
+           painted.offer == offer, painted.ownsKeyboard == ownsKeyboard {
+            firstDrawTime = painted.firstDrawTime
+        } else {
+            firstDrawTime = ProcessInfo.processInfo.systemUptime
+        }
+        painted = PaintedKeyboard(probe: probe, window: windowID, offer: offer,
+                                  ownsKeyboard: ownsKeyboard, firstDrawTime: firstDrawTime)
     }
 
     func keyboardPresentationDidDisappear(probe: NSView) {

@@ -36,7 +36,7 @@ public struct MinibufferView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // Candidate list (expands upward above the input bar)
-            if state.hasCandidates {
+            if state.hasCandidates && state.mode != .reviewConfirm {
                 candidateList
             }
 
@@ -60,7 +60,11 @@ public struct MinibufferView: View {
                 .frame(height: 1)
 
             // Input bar
-            inputBar
+            if state.mode == .reviewConfirm {
+                reviewConfirmation
+            } else {
+                inputBar
+            }
         }
         .background {
             theme.popupBg
@@ -83,6 +87,54 @@ public struct MinibufferView: View {
     }
 
     // MARK: - Input bar
+
+    private struct ReviewChoice: Identifiable {
+        struct ID: Hashable {
+            let generation: UInt32
+            let itemID: String
+        }
+
+        let id: ID
+        let candidate: MinibufferCandidate
+    }
+
+    private var reviewConfirmation: some View {
+        let offeredGeneration = state.generation
+        let choices = state.candidates.map {
+            ReviewChoice(id: .init(generation: offeredGeneration, itemID: $0.itemID), candidate: $0)
+        }
+        return VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text(state.prompt)
+                .font(Typography.font(.emphasis, weight: .semibold))
+                .foregroundStyle(theme.popupFg)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Spacing.md) {
+                Spacer(minLength: 0)
+                ForEach(choices) { choice in
+                    let candidate = choice.candidate
+                    Button {
+                        activate(candidate, offeredGeneration: choice.id.generation)
+                    } label: {
+                        HStack(spacing: Spacing.xs) {
+                            Text(candidate.label)
+                            Text(candidate.annotation)
+                                .font(Typography.font(.small, design: .monospaced))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .focusable(false)
+                    .accessibilityLabel(candidate.label)
+                    .accessibilityValue(candidate.annotation)
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.sm)
+        .background {
+            ApprovalKeyboardDrawProbe(state: state.confirmationPresentation, offer: UInt64(offeredGeneration))
+                .allowsHitTesting(false)
+        }
+    }
 
     @ViewBuilder
     private var inputBar: some View {
@@ -322,11 +374,13 @@ public struct MinibufferView: View {
         guard state.visible,
               state.generation == offeredGeneration,
               state.candidates.contains(where: { $0.itemID == offeredCandidate.itemID }) else { return }
+        if state.mode == .reviewConfirm,
+           state.confirmationPresentation.visibleOffer != UInt64(offeredGeneration) { return }
         sendAction?(.select(generation: offeredGeneration, itemID: offeredCandidate.itemID))
     }
 
     private func updateAccessibilityFocus() {
-        guard state.mode != .textPrompt else {
+        guard state.mode != .textPrompt, state.mode != .reviewConfirm else {
             accessibilityFocus = nil
             return
         }

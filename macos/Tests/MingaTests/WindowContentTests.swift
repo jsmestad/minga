@@ -36,6 +36,7 @@ struct WindowContentBuilder {
     var hiddenRowsPayload: Data?
     var hiddenRowsFirst = false
     var fileIdentityPayload: Data?
+    var reviewSourcePayload: Data?
 
     static func fileIdentityPayload(flags: UInt8, basename: String, directory: String, qualifier: String) -> Data {
         var data = Data([flags])
@@ -198,6 +199,9 @@ struct WindowContentBuilder {
         }
         if let fileIdentityPayload {
             sections.append(buildSection(0x0E, fileIdentityPayload))
+        }
+        if let reviewSourcePayload {
+            sections.append(buildSection(0x0F, reviewSourcePayload))
         }
 
         var data = Data()
@@ -1702,10 +1706,18 @@ extension WindowContentDecoderTests {
             flags: 7, basename: "config.ex", directory: "services/api/src", qualifier: "api/src"
         )
         builder.paneGeometryPayload = WindowContentBuilder.samplePaneGeometryPayload(includesFileLabel: true)
+        let path = "/project/services/api/src/config.ex"
+        var source = Data()
+        deltaAppendU32(&source, 1)
+        deltaAppendU32(&source, 2)
+        deltaAppendU16(&source, UInt16(path.utf8.count))
+        source.append(contentsOf: path.utf8)
+        builder.reviewSourcePayload = source
         let content = try decodedContent(builder)
         let identity = GUIFileIdentity(basename: "config.ex", directory: "services/api/src", qualifier: "api/src",
                                        isFocused: true, isModified: true, showsLabel: true)
         #expect(content.fileIdentity == identity)
+        #expect(content.reviewSource == GUIReviewSource(ordinal: 1, total: 2, path: path))
         #expect(content.paneGeometry?.hitRegions.last == GUIHitRegion(
             kind: .fileLabel, rect: GUICellRect(row: 1, col: 2, width: 40, height: 1), windowId: 7
         ))
@@ -1713,6 +1725,7 @@ extension WindowContentDecoderTests {
         let overlay = GUIWindowOverlayDelta(windowId: 7, contentEpoch: 42, cursorVisible: false,
                                             cursorRow: 0, cursorCol: 0, cursorShape: .block, cursorline: nil)
         #expect(content.applyingOverlayDelta(overlay)?.fileIdentity == identity)
+        #expect(content.applyingOverlayDelta(overlay)?.reviewSource == content.reviewSource)
         builder.fileIdentityPayload = nil
         #expect(try decodedContent(builder).fileIdentity == nil)
         builder.fileIdentityPayload = Data([0, 0, 1, 0xFF, 0, 0, 0, 0])
@@ -1725,6 +1738,13 @@ extension WindowContentDecoderTests {
         builder.fileIdentityPayload = WindowContentBuilder.fileIdentityPayload(
             flags: 5, basename: "config.ex", directory: "api", qualifier: "api"
         )
+        let path = "/project/Ω/config.ex"
+        var source = Data()
+        deltaAppendU32(&source, 2)
+        deltaAppendU32(&source, 3)
+        deltaAppendU16(&source, UInt16(path.utf8.count))
+        source.append(contentsOf: path.utf8)
+        builder.reviewSourcePayload = source
         let base = try decodedContent(builder)
         var header = Data()
         deltaAppendU16(&header, 7)
@@ -1736,9 +1756,10 @@ extension WindowContentDecoderTests {
         deltaAppendU16(&header, 0)
         let rows = Data(repeating: 0, count: splices ? 12 : 4)
 
-        func apply(_ payload: Data?, to content: GUIWindowContent) throws -> GUIWindowContent {
+        func apply(_ payload: Data?, review: Data? = nil, to content: GUIWindowContent) throws -> GUIWindowContent {
             var sections = [deltaSection(0x01, header), deltaSection(splices ? 0x0B : 0x02, rows)]
             if let payload { sections.append(deltaSection(0x0E, payload)) }
+            if let review { sections.append(deltaSection(0x0F, review)) }
             var packet = Data([splices ? OP_GUI_WINDOW_ROWS_DELTA : OP_GUI_WINDOW_VIEWPORT_DELTA, UInt8(sections.count)])
             for section in sections { packet.append(section) }
             let (command, bytes) = try decodeCommand(data: packet, offset: 0)
@@ -1752,6 +1773,10 @@ extension WindowContentDecoderTests {
         }
 
         #expect(try apply(nil, to: base).fileIdentity == base.fileIdentity)
+        #expect(try apply(nil, to: base).reviewSource == base.reviewSource)
+        let noSource = try apply(nil, review: Data(repeating: 0, count: 10), to: base)
+        #expect(noSource.reviewSource == nil)
+        #expect(noSource.fileIdentity == base.fileIdentity)
         let replacement = try apply(WindowContentBuilder.fileIdentityPayload(
             flags: 6, basename: "config.ex", directory: "web", qualifier: "web"
         ), to: base)
@@ -1759,7 +1784,11 @@ extension WindowContentDecoderTests {
                                                           qualifier: "web", isFocused: false, isModified: true, showsLabel: true))
         let cleared = try apply(Data(repeating: 0, count: 7), to: replacement)
         #expect(cleared.fileIdentity == nil)
-        #expect(cleared.exactResourceWeight().ownedUTF8Bytes == 0)
+        #expect(cleared.reviewSource == base.reviewSource)
+        #expect(cleared.exactResourceWeight().ownedUTF8Bytes == path.utf8.count)
+        let noLabels = try apply(nil, review: Data(repeating: 0, count: 10), to: cleared)
+        #expect(noLabels.reviewSource == nil)
+        #expect(noLabels.exactResourceWeight().ownedUTF8Bytes == 0)
     }
 
     @Test("0x80 section 0x0D sets the hidden rows of an unwrapped resident store, before or after the header", arguments: [false, true])

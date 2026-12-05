@@ -40,10 +40,15 @@
           "rows": 39
         },
         "task_review": {
+          "cols": 183,
           "rows": 45
         },
-        "minibuffer:2+task_review": {
-          "rows": 41
+        "review_confirm": {
+          "rows": 42
+        },
+        "review_confirm+task_review": {
+          "cols": 183,
+          "rows": 42
         },
         "tasks_drawer": {
           "rows": 32
@@ -71,7 +76,20 @@
       "width": 480,
       "height": 800,
       "cols": 58,
-      "rows": 40
+      "rows": 40,
+      "chrome_grid": {
+        "task_review": {
+          "cols": 61,
+          "rows": 40
+        },
+        "review_confirm": {
+          "rows": 37
+        },
+        "review_confirm+task_review": {
+          "cols": 61,
+          "rows": 37
+        }
+      }
     }
   ]
 }

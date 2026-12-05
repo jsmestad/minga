@@ -13,6 +13,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Buffer.Syntax
   alias Minga.Events.LogMessageEvent
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
+  alias MingaEditor.Shell.Traditional.RejectWorkflow
   alias Minga.Test.EditorCase
   alias Minga.Test.FakeTaskSession
   alias Minga.Test.Storyboard.Keys
@@ -114,6 +115,7 @@ defmodule Minga.Test.Storyboard.Session do
   `:save_review_edits?` saves those edits before input for scenarios that need the saved-file review path.
 
   `:review_neighbor` (`{relative_path, edits}`) tracks a second project file with its own attributed edits for a multi-file review journey.
+  `:review_created` (`{relative_path, text, edit_source}`) writes a newly created project file through conditional mutation.
 
   `:review_task` binds the fixture's task identity and title. Its `:open?` option opens the review with the real leader keys and waits for the generated buffer before another key acts on it.
 
@@ -227,6 +229,7 @@ defmodule Minga.Test.Storyboard.Session do
       seed_review(session, Keyword.get(opts, :review_edits, []), opts[:save_review_edits?])
 
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
+    session = seed_review_created(session, Keyword.get(opts, :review_created))
     session = %{session | home_window: home_window(ctx)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
     install_minga_status(ctx, file, Keyword.get(opts, :minga))
@@ -768,12 +771,36 @@ defmodule Minga.Test.Storyboard.Session do
 
     apply_review_edits(buffer, edits)
 
+    retain_review_fixture(ctx, buffer)
+
+    session
+  end
+
+  @spec seed_review_created(t(), nil | {Path.t(), String.t(), EditSource.t()}) :: t()
+  defp seed_review_created(session, nil), do: session
+
+  defp seed_review_created(%__MODULE__{ctx: ctx, root: root} = session, {relative, text, source}) do
+    path = Path.join(root, relative)
+
+    buffer =
+      ExUnit.Callbacks.start_supervised!(
+        {Buffer, file_path: path, allow_missing: true, events_registry: ctx.events_registry},
+        id: make_ref()
+      )
+
+    {:ok, _receipt} =
+      Buffer.conditional_mutate(buffer, :absent, {:create, text}, {:buffer, path}, source)
+
+    retain_review_fixture(ctx, buffer)
+    session
+  end
+
+  @spec retain_review_fixture(EditorCase.editor_ctx(), Buffer.t()) :: MingaEditor.State.t()
+  defp retain_review_fixture(ctx, buffer) do
     :sys.replace_state(ctx.editor, fn state ->
       buffers = MingaEditor.State.Buffers.add_background(state.workspace.buffers, buffer)
       %{state | workspace: MingaEditor.Session.State.set_buffers(state.workspace, buffers)}
     end)
-
-    session
   end
 
   @spec apply_review_edits(pid(), [review_edit()]) :: :ok
@@ -806,11 +833,20 @@ defmodule Minga.Test.Storyboard.Session do
     :sys.replace_state(ctx.editor, fn state ->
       ui = UIState.project_connection(state.workspace.agent_ui, connection)
 
-      state
-      |> Conversations.open(Conversation.new(task, ui) |> Conversation.attach(pid))
-      |> TaskWorkflow.follow(pid, session_id: task, title: title)
-      |> TaskWorkflow.observe(pid, {:connection_changed, connection})
-      |> Workflow.install_agent_ui(ui)
+      state =
+        state
+        |> Conversations.open(Conversation.new(task, ui) |> Conversation.attach(pid))
+        |> TaskWorkflow.follow(pid, session_id: task, title: title)
+        |> TaskWorkflow.observe(pid, {:connection_changed, connection})
+        |> Workflow.install_agent_ui(ui)
+
+      if options[:completed?] do
+        state
+        |> TaskWorkflow.observe(pid, {:status_changed, :thinking})
+        |> TaskWorkflow.observe(pid, {:status_changed, :idle})
+      else
+        state
+      end
     end)
 
     if Keyword.get(options, :open?, false) do
@@ -1254,6 +1290,7 @@ defmodule Minga.Test.Storyboard.Session do
       pending? =
         TaskReviewWorkflow.pending?(state) or
           EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
+          EffectScheduler.active?(scheduler, RejectWorkflow) or
           EffectScheduler.active?(scheduler, MatchEffect)
 
       send(owner, {ref, pending?})
@@ -1798,6 +1835,20 @@ defmodule Minga.Test.Storyboard.Session do
           case model(session).ui.act_menu do
             %{bound_keys?: true, id: offer} -> {:act_menu_key, offer, codepoint, mods, true}
             _ordinary -> nil
+          end
+
+        :prompt when codepoint in [?y, ?Y, ?n, ?N] and mods in [0, 1] ->
+          case model(session).ui.minibuffer do
+            %{mode: :review_confirm, generation: generation} ->
+              %MingaEditor.Target{
+                surface: :command_completion,
+                intent: :accept,
+                generation: generation,
+                item_id: if(codepoint in [?y, ?Y], do: "Yes", else: "No")
+              }
+
+            _ordinary ->
+              nil
           end
 
         _other ->

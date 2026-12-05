@@ -566,6 +566,30 @@ public enum GUIFileIdentityUpdate: Sendable, Equatable {
     }
 }
 
+/// The committed position of the selected Review change in this source file.
+public struct GUIReviewSource: Sendable, Equatable, Hashable {
+    public let ordinal: UInt32
+    public let total: UInt32
+    public let path: String
+
+    public init(ordinal: UInt32, total: UInt32, path: String) {
+        self.ordinal = ordinal
+        self.total = total
+        self.path = path
+    }
+}
+
+/// Omission retains the old value in a delta; an explicit clear removes it.
+public enum GUIReviewSourceUpdate: Sendable, Equatable {
+    case set(GUIReviewSource)
+    case clear
+
+    public var source: GUIReviewSource? {
+        if case .set(let source) = self { return source }
+        return nil
+    }
+}
+
 public struct GUIHitRegion: Sendable, Equatable {
     public enum Kind: UInt8, Sendable {
         case text = 1
@@ -680,6 +704,7 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
     /// Section `0x0D`: the hidden store-row ranges of the resulting unwrapped resident store, or nil when the frame omits the section, which means no hidden rows.
     public let hiddenRows: HiddenRowRanges?
     public let fileIdentityUpdate: GUIFileIdentityUpdate?
+    public let reviewSourceUpdate: GUIReviewSourceUpdate?
 
     public init(windowId: UInt16, contentEpoch: UInt32, cursorVisible: Bool, cursorRow: UInt16,
          cursorCol: UInt16, cursorShape: CursorShape, scrollLeft: UInt16,
@@ -693,9 +718,11 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
          hiddenRows: HiddenRowRanges? = nil,
-         fileIdentityUpdate: GUIFileIdentityUpdate? = nil) {
+         fileIdentityUpdate: GUIFileIdentityUpdate? = nil,
+         reviewSourceUpdate: GUIReviewSourceUpdate? = nil) {
         self.hiddenRows = hiddenRows
         self.fileIdentityUpdate = fileIdentityUpdate
+        self.reviewSourceUpdate = reviewSourceUpdate
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -735,9 +762,11 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
          hiddenRows: HiddenRowRanges? = nil,
-         fileIdentityUpdate: GUIFileIdentityUpdate? = nil) {
+         fileIdentityUpdate: GUIFileIdentityUpdate? = nil,
+         reviewSourceUpdate: GUIReviewSourceUpdate? = nil) {
         self.hiddenRows = hiddenRows
         self.fileIdentityUpdate = fileIdentityUpdate
+        self.reviewSourceUpdate = reviewSourceUpdate
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -1226,6 +1255,7 @@ public final class GUIWindowContent: Sendable {
 
     /// Pane-local identity captured with the window's rows and geometry.
     public let fileIdentity: GUIFileIdentity?
+    public let reviewSource: GUIReviewSource?
 
     /// User-facing buffer identity for the pane's accessibility text area.
     public let accessibilityLabel: String
@@ -1256,6 +1286,7 @@ public final class GUIWindowContent: Sendable {
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
          hiddenRows: HiddenRowRanges = .empty,
          fileIdentity: GUIFileIdentity? = nil,
+         reviewSource: GUIReviewSource? = nil,
          residentLimit: FrameResourceWeight = FrameResourcePolicy.default.resident.weightPerWindow) throws {
         let rowWeight = try ResidentRowStore.weight(of: rows)
         let completeWeight = try Self.resourceWeight(
@@ -1264,6 +1295,7 @@ public final class GUIWindowContent: Sendable {
             documentHighlights: documentHighlights, lineAnnotations: lineAnnotations,
             paneGeometry: paneGeometry, accessibilityLabel: accessibilityLabel,
             fileIdentity: fileIdentity,
+            reviewSource: reviewSource,
             accessibilitySelectionRanges: accessibilitySelectionRanges
         )
         try Self.validate(completeWeight, limit: residentLimit)
@@ -1294,6 +1326,7 @@ public final class GUIWindowContent: Sendable {
         self.rowsUpdate = .keyframe
         self.residentAnchorRank = Self.residentAnchor(in: store, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.fileIdentity = fileIdentity
+        self.reviewSource = reviewSource
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
@@ -1314,6 +1347,7 @@ public final class GUIWindowContent: Sendable {
          accessibilitySelectionRanges: [GUIAccessibilityRange],
          hiddenRows: HiddenRowRanges,
          fileIdentity: GUIFileIdentity?,
+         reviewSource: GUIReviewSource?,
          rowsUpdate: RowsUpdate,
          resourceWeight: FrameResourceWeight) {
         self.renderIdentity = renderIdentity
@@ -1340,6 +1374,7 @@ public final class GUIWindowContent: Sendable {
         self.residentAnchorRank = Self.residentAnchor(in: rowStore, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.fileIdentity = fileIdentity
+        self.reviewSource = reviewSource
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
         self.accessibilitySelectionRanges = accessibilitySelectionRanges
@@ -1364,6 +1399,7 @@ public final class GUIWindowContent: Sendable {
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
             fileIdentity: fileIdentity,
+            reviewSource: reviewSource,
             rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
@@ -1385,6 +1421,7 @@ public final class GUIWindowContent: Sendable {
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: presentedRows,
             fileIdentity: fileIdentity,
+            reviewSource: reviewSource,
             rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
@@ -1436,6 +1473,7 @@ public final class GUIWindowContent: Sendable {
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
             fileIdentity: fileIdentity,
+            reviewSource: reviewSource,
             rowsUpdate: rowsUpdate,
             resourceWeight: nextWeight
         )
@@ -1655,6 +1693,7 @@ public final class GUIWindowContent: Sendable {
     ) throws -> GUIWindowContent {
         let nextPaneGeometry = delta.paneGeometry ?? paneGeometry
         let nextFileIdentity = if let update = delta.fileIdentityUpdate { update.identity } else { fileIdentity }
+        let nextReviewSource = if let update = delta.reviewSourceUpdate { update.source } else { reviewSource }
         let resultingWeight = try Self.resourceWeight(
             rowWeight: store.resourceWeight, selection: delta.selection,
             searchMatches: delta.searchMatches,
@@ -1663,6 +1702,7 @@ public final class GUIWindowContent: Sendable {
             lineAnnotations: delta.lineAnnotations, paneGeometry: nextPaneGeometry,
             accessibilityLabel: delta.accessibilityLabel,
             fileIdentity: nextFileIdentity,
+            reviewSource: nextReviewSource,
             accessibilitySelectionRanges: delta.accessibilitySelectionRanges
         )
         try Self.validate(resultingWeight, limit: residentLimit)
@@ -1692,6 +1732,7 @@ public final class GUIWindowContent: Sendable {
             // An A1 or A2 frame names the complete list; an absent section means no hidden rows.
             hiddenRows: delta.hiddenRows ?? .empty,
             fileIdentity: nextFileIdentity,
+            reviewSource: nextReviewSource,
             rowsUpdate: delta.rowSplices == nil ? .snapshot : .splices,
             resourceWeight: resultingWeight
         )
@@ -1705,6 +1746,7 @@ public final class GUIWindowContent: Sendable {
         lineAnnotations: [GUILineAnnotation], paneGeometry: GUIPaneGeometry?,
         accessibilityLabel: String,
         fileIdentity: GUIFileIdentity?,
+        reviewSource: GUIReviewSource?,
         accessibilitySelectionRanges: [GUIAccessibilityRange]
     ) throws -> FrameResourceWeight {
         let overlayCount = try [
@@ -1721,7 +1763,9 @@ public final class GUIWindowContent: Sendable {
         guard !arrayOverflow else { throw FrameResourceError.arithmeticOverflow }
         let (labelBytes, labelOverflow) = accessibilityLabel.utf8.count.addingReportingOverflow(fileIdentity?.utf8ByteCount ?? 0)
         guard !labelOverflow else { throw FrameResourceError.arithmeticOverflow }
-        let annotationBytes = try lineAnnotations.reduce(into: labelBytes) { total, annotation in
+        let (paneLabelBytes, sourceOverflow) = labelBytes.addingReportingOverflow(reviewSource?.path.utf8.count ?? 0)
+        guard !sourceOverflow else { throw FrameResourceError.arithmeticOverflow }
+        let annotationBytes = try lineAnnotations.reduce(into: paneLabelBytes) { total, annotation in
             let (next, overflow) = total.addingReportingOverflow(annotation.text.utf8.count)
             guard !overflow else { throw FrameResourceError.arithmeticOverflow }
             total = next

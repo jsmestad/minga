@@ -119,6 +119,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_wc_accessibility 0x0C
   @section_wc_hidden_rows 0x0D
   @section_wc_file_identity 0x0E
+  @section_wc_review_source 0x0F
+  @section_wc_review_frame 0x10
 
   @section_gutter_window 0x01
   @section_gutter_config 0x02
@@ -561,7 +563,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
     accessibility = accessibility_sections(sw, command)
     hidden_rows = hidden_rows_sections(sw, command)
-    file_identity = file_identity_sections(sw, :if_present, command)
+    pane_labels = pane_label_sections(sw, :if_present, command)
 
     sections =
       [header_section, rows_section | overlay.sections] ++
@@ -570,7 +572,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         overlay.scroll_presentation ++
         accessibility ++
         hidden_rows ++
-        file_identity
+        pane_labels
 
     sections_payload =
       command
@@ -597,7 +599,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         6 + byte_size(header_section) + IO.iodata_length(overlay.geometry) +
           IO.iodata_length(overlay.cursorline) + IO.iodata_length(overlay.scroll_presentation) +
           IO.iodata_length(accessibility) + IO.iodata_length(hidden_rows) +
-          IO.iodata_length(file_identity)
+          IO.iodata_length(pane_labels)
     }
 
     {binary, metrics}
@@ -736,7 +738,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       overlay.scroll_presentation ++
       accessibility ++
       hidden_rows_sections(sw, command) ++
-      file_identity_sections(sw, identity, command)
+      pane_label_sections(sw, identity, command)
   end
 
   # Section 0x0D: the store rows closed folds hide, only for an unwrapped resident store (header flag 0x04).
@@ -764,7 +766,6 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   defp hidden_rows_sections(%RenderWindow{}, _command), do: []
 
   @spec file_identity_sections(RenderWindow.t(), file_identity_update(), atom()) :: [binary()]
-  defp file_identity_sections(_window, :retain, _command), do: []
   defp file_identity_sections(%RenderWindow{file_identity: nil}, :if_present, _command), do: []
 
   # An omitted section retains identity in a delta, so clearing a previous identity is explicit.
@@ -788,6 +789,58 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       |> Writer.finish()
 
     [encode_section(command, @section_wc_file_identity, payload)]
+  end
+
+  @spec pane_label_sections(RenderWindow.t(), file_identity_update(), atom()) :: [binary()]
+  defp pane_label_sections(_window, :retain, _command), do: []
+
+  defp pane_label_sections(window, update, command) do
+    file_identity_sections(window, update, command) ++
+      review_source_sections(window.review_source, update, command) ++
+      review_frame_sections(window.review_frame, update, command)
+  end
+
+  @spec review_source_sections(RenderWindow.review_source() | nil, file_identity_update(), atom()) ::
+          [binary()]
+  defp review_source_sections(nil, :if_present, _command), do: []
+
+  defp review_source_sections(nil, :replace, command),
+    do: [encode_section(command, @section_wc_review_source, <<0::32, 0::32, 0::16>>)]
+
+  defp review_source_sections(%{ordinal: ordinal, total: total, path: path}, _update, command) do
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint32(:review_source_ordinal, ordinal)
+      |> Writer.uint32(:review_source_total, total)
+      |> Writer.string16(:review_source_path, path)
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_review_source, payload)]
+  end
+
+  @spec review_frame_sections(RenderWindow.review_frame() | nil, file_identity_update(), atom()) ::
+          [binary()]
+  defp review_frame_sections(nil, :if_present, _command), do: []
+
+  defp review_frame_sections(nil, :replace, command),
+    do: [encode_section(command, @section_wc_review_frame, <<0, 0::16, 0::16, 0::16>>)]
+
+  defp review_frame_sections(
+         %{title: title, footer: footer, keys: keys, focused: focused},
+         _,
+         command
+       ) do
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint8(:review_frame_flags, if(focused, do: 0x03, else: 0x01))
+      |> Writer.string16(:review_frame_title, title)
+      |> Writer.string16(:review_frame_footer, footer)
+      |> Writer.string16(:review_frame_keys, keys)
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_review_frame, payload)]
   end
 
   @spec encode_hidden_range(RenderWindow.hidden_range(), atom()) :: binary()

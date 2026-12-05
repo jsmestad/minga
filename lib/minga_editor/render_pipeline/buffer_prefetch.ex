@@ -475,7 +475,9 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     line_number_style = Buffer.get_option(buffer_pid(window), :line_numbers)
 
     {has_sign_column, gutter_w} =
-      gutter_dimensions(state, buffer_pid(window), line_number_style, line_count)
+      if Map.get(win_layout, :review_text),
+        do: {false, 0},
+        else: gutter_dimensions(state, buffer_pid(window), line_number_style, line_count)
 
     content_w = max(viewport.cols - gutter_w, 1)
 

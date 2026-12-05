@@ -153,6 +153,29 @@ struct KeyboardInputTests {
         #expect(spy.pasteCalls.isEmpty)
     }
 
+    @Test("counted confirmation refuses a key that predates the exact draw")
+    @MainActor func reviewConfirmationRejectsUnpaintedKeys() {
+        let state = MinibufferState(visible: true, mode: .reviewConfirm, generation: 71)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let probe = NSView(frame: NSRect(x: 5, y: 5, width: 200, height: 50))
+        window.contentView?.addSubview(probe)
+        let receipt = state.confirmationPresentation
+        let oldInput = ProcessInfo.processInfo.systemUptime - 1
+        receipt.keyboardPresentationDidDraw(71, in: window, probe: probe, epoch: receipt.keyboardPresentationEpoch)
+        #expect(state.presentedConfirmation(in: window, receivedAt: oldInput) == nil)
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == 71)
+
+        state.generation = 72
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+        receipt.keyboardPresentationDidDraw(72, in: window, probe: probe, epoch: receipt.keyboardPresentationEpoch)
+        #expect(state.presentedConfirmation(in: window, receivedAt: oldInput) == nil)
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == 72)
+
+        probe.removeFromSuperview()
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+    }
+
     @Test("Tasks keys require the painted offer and never renew it on repeat")
     @MainActor func tasksKeysCarryPresentedOffer() throws {
         let spy = SpyEncoder()

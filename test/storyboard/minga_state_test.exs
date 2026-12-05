@@ -55,7 +55,9 @@ defmodule Minga.Storyboard.MingaStateTest do
     Session.stop(keyboard)
 
     click = Enum.reduce(entry.click_reach, Session.start(entry.start), &Session.click(&2, &1))
+    EditorCase.wait_until(click.ctx, &(Registry.classify(Session.model(click, &1)) == entry.id))
     assert Registry.classify(Session.model(click)) == entry.id
+    Session.stop(click)
   end
 
   test "the blocked tool shortcut selects a step and Escape closes the folder question" do
@@ -104,7 +106,8 @@ defmodule Minga.Storyboard.MingaStateTest do
         assert Registry.classify(model) == id
 
         for check <- entry.checks do
-          assert Check.run(check, model) == :ok, check.name
+          result = Check.run(check, model)
+          assert result == :ok, "#{id}: #{check.name}: #{inspect(result)}\n#{model.review_text}"
         end
       after
         Session.stop(session)

@@ -155,6 +155,10 @@ type WindowContent struct {
 	AccessibilitySet        bool
 	FileIdentity            generated.PaneFileIdentity
 	FileIdentitySet         bool
+	ReviewSource            generated.PaneReviewSource
+	ReviewSourceSet         bool
+	ReviewFrame             generated.PaneReviewFrame
+	ReviewFrameSet          bool
 	Cursorline              Cursorline
 	Selection               Selection
 	SearchMatches           []SearchMatch
@@ -432,6 +436,24 @@ func decodeWindowContent(payload []byte) (Command, error) {
 			}
 			window.FileIdentity = identity
 			window.FileIdentitySet = true
+		case 0x0F:
+			source, used, err := generated.DecodePaneReviewSource(section, 0, len(section))
+			clear := source == (generated.PaneReviewSource{})
+			if window.ReviewSourceSet || err != nil || used != len(section) ||
+				(!clear && (source.Ordinal == 0 || source.Ordinal > source.Total || source.Path == "")) {
+				return Command{}, fmt.Errorf("malformed semantic window review source")
+			}
+			window.ReviewSource = source
+			window.ReviewSourceSet = true
+		case 0x10:
+			frame, used, err := generated.DecodePaneReviewFrame(section, 0, len(section))
+			clear := frame == (generated.PaneReviewFrame{})
+			if window.ReviewFrameSet || err != nil || used != len(section) ||
+				(!clear && frame.Flags != 1 && frame.Flags != 3) {
+				return Command{}, fmt.Errorf("malformed semantic window review frame")
+			}
+			window.ReviewFrame = frame
+			window.ReviewFrameSet = true
 		}
 	}
 

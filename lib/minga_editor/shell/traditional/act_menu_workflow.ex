@@ -143,7 +143,12 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
         } = state
       ) do
     {role, lead, rows} = prompt_choices(prompt.kind)
-    source = {:prompt, prompt.generation}
+
+    source =
+      if prompt.kind == :review_confirm,
+        do: {:review_confirmation, prompt.generation},
+        else: {:prompt, prompt.generation}
+
     {:handled, replace(state, ActMenu.new(prompt.label, role, nil, source, lead, rows))}
   end
 
@@ -228,7 +233,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   end
 
   @spec prompt_choices(Prompt.kind()) :: {Model.role(), [ActMenu.choice()], [ActMenu.choice()]}
-  defp prompt_choices(:confirm) do
+  defp prompt_choices(kind) when kind in [:confirm, :review_confirm] do
     {:neutral,
      [
        {"This prompt", "n", "No", "n / esc", "Leaves things unchanged", false, {:prompt, "No"}},
@@ -477,6 +482,14 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   @doc "Chooses a presented menu action only if the request it would answer was visible."
   @spec choose_presented(State.t(), ActMenu.t(), ActMenu.action() | nil, boolean()) :: State.t()
   def choose_presented(state, _menu, {:task_approval, _}, false), do: state
+
+  def choose_presented(state, menu, {:prompt, "Yes"} = action, visible?) do
+    case ActMenu.source(menu) do
+      {:review_confirmation, _generation} when not visible? -> state
+      _source -> choose(state, menu, action)
+    end
+  end
+
   def choose_presented(state, menu, action, _visible?), do: choose(state, menu, action)
 
   @spec choose(State.t(), ActMenu.t(), ActMenu.action() | nil) :: State.t()
@@ -522,6 +535,9 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
 
   @spec choose_source(State.t(), ActMenu.source(), ActMenu.action()) :: State.t()
   defp choose_source(state, {:prompt, generation}, {:prompt, action}),
+    do: PromptUI.activate(state, generation, action)
+
+  defp choose_source(state, {:review_confirmation, generation}, {:prompt, action}),
     do: PromptUI.activate(state, generation, action)
 
   defp choose_source(state, {:approval, target}, {:approval, action}),

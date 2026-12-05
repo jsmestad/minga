@@ -18,6 +18,21 @@ defmodule MingaEditor.Input.ActMenuTest do
   alias MingaEditor.Viewport
   alias MingaEditor.Window
 
+  test "a counted confirmation in the Act menu cannot accept an unbound or clipped Yes" do
+    state =
+      TestHelpers.base_state(content: "before")
+      |> MingaEditor.PromptUI.open(MingaEditor.UI.Prompt.RejectTask,
+        kind: :review_confirm,
+        label: "Reject exactly one observed change?"
+      )
+
+    assert {:handled, open} = ActMenuWorkflow.open_for_typing(state)
+    menu = ActMenuWorkflow.current(open)
+    assert %Minga.RenderModel.UI.ActMenu{id: offer, bound_keys?: true} = ActMenu.model(menu)
+    assert {:handled, ^open} = ActMenuInput.handle_key(open, ?y, 0)
+    assert ActMenuInput.presented_key(open, offer, ?y, 0, false) == open
+  end
+
   test "one contiguous twist names all 48 authored lines, not its two internal units" do
     content = String.duplicate("before\n", 52)
     state = TestHelpers.base_state(content: content)

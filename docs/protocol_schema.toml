@@ -122,7 +122,8 @@ version = "2.0.0"
 # protocol_version 78 (#4675) retires named workspaces: gui_workspaces (0x98), gui_status_bar section 0x0D and actions 0x1F–0x21.
 # protocol_version 79 (#4863) adds a tool transcript row with a folder recovery offer (message kind 0x0D), echoed by the agent_folder_recovery action (0x7F).
 # protocol_version 80 (#4819) binds Tasks drawer and Tasks Act menu keys to their displayed offer.
-protocol_version = 80
+# protocol_version 81 (#4688) adds the source Review position and terminal Review frame to full and incremental window content.
+protocol_version = 81
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -2126,6 +2127,23 @@ fields = [
 ]
 
 [[structures]]
+name = "pane_review_source"
+fields = [
+  { name = "ordinal", type = "u32" },
+  { name = "total", type = "u32" },
+  { name = "path", type = "string16" },
+]
+
+[[structures]]
+name = "pane_review_frame"
+fields = [
+  { name = "flags", type = "u8" },
+  { name = "title", type = "string16" },
+  { name = "footer", type = "string16" },
+  { name = "keys", type = "string16" },
+]
+
+[[structures]]
 name = "hit_region"
 fields = [
   { name = "kind", type = "u8" },
@@ -2677,6 +2695,20 @@ id = 0x0E
 name = "file_identity"
 fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
 
+# All-zero ordinal, total and path explicitly clear the source Review position.
+[[sections]]
+opcode = "gui_window_content"
+id = 0x0F
+name = "review_source"
+fields = [{ name = "source", type = "struct", element = "pane_review_source" }]
+
+# Flags: 0x01 frame present, 0x02 editor focus. Zero flags and empty labels clear it.
+[[sections]]
+opcode = "gui_window_content"
+id = 0x10
+name = "review_frame"
+fields = [{ name = "frame", type = "struct", element = "pane_review_frame" }]
+
 # gui_status_bar (0x76) sections
 
 [[sections]]
@@ -2993,6 +3025,18 @@ id = 0x0E
 name = "file_identity"
 fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
 
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x0F
+name = "review_source"
+fields = [{ name = "source", type = "struct", element = "pane_review_source" }]
+
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x10
+name = "review_frame"
+fields = [{ name = "frame", type = "struct", element = "pane_review_frame" }]
+
 # gui_window_rows_delta (0xA2) sections
 
 [[sections]]
@@ -3057,6 +3101,18 @@ opcode = "gui_window_rows_delta"
 id = 0x0E
 name = "file_identity"
 fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
+
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x0F
+name = "review_source"
+fields = [{ name = "source", type = "struct", element = "pane_review_source" }]
+
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x10
+name = "review_frame"
+fields = [{ name = "frame", type = "struct", element = "pane_review_frame" }]
 
 # gui_surface_layout (0xA4) sections
 

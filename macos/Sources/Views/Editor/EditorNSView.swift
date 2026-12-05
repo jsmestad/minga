@@ -1928,6 +1928,19 @@ final class EditorNSView: MTKView {
             return
         }
 
+        let minibuffer = dispatcher.guiState.minibufferState
+        if focusOwner?.ownsPrompt == true, minibuffer.visible, minibuffer.mode == .reviewConfirm,
+           !imeComposition.hasMarkedText, mods & ~0x01 == 0,
+           let answer = event.characters?.lowercased(), answer == "y" || answer == "n" {
+            if !event.isARepeat, let generation = minibuffer.presentedConfirmation(in: window, receivedAt: event.timestamp) {
+                encoder.send(.semanticItemActivate(
+                    surface: .commandCompletion, intent: 1, generation: generation,
+                    itemID: Data((answer == "y" ? "Yes" : "No").utf8)
+                ))
+            }
+            return
+        }
+
         if !imeComposition.hasMarkedText, mods == 0, (event.keyCode == 36 || event.keyCode == 76),
            let generation = dispatcher.guiState.minibufferState.presentedReview {
             if !event.isARepeat {

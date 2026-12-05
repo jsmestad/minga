@@ -434,6 +434,56 @@ func DecodePaneFileIdentity(data []byte, offset int, windowEnd int) (PaneFileIde
 	}, pos, nil
 }
 
+func DecodePaneReviewSource(data []byte, offset int, windowEnd int) (PaneReviewSource, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "ordinal"); err != nil {
+		return PaneReviewSource{}, offset, err
+	}
+	ordinal := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "total"); err != nil {
+		return PaneReviewSource{}, offset, err
+	}
+	total := decodeU32(data, pos)
+	pos += 4
+	path, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneReviewSource{}, offset, err
+	}
+	return PaneReviewSource{
+		Ordinal: ordinal,
+		Total:   total,
+		Path:    path,
+	}, pos, nil
+}
+
+func DecodePaneReviewFrame(data []byte, offset int, windowEnd int) (PaneReviewFrame, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
+		return PaneReviewFrame{}, offset, err
+	}
+	flags := data[pos]
+	pos++
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneReviewFrame{}, offset, err
+	}
+	footer, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneReviewFrame{}, offset, err
+	}
+	keys, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneReviewFrame{}, offset, err
+	}
+	return PaneReviewFrame{
+		Flags:  flags,
+		Title:  title,
+		Footer: footer,
+		Keys:   keys,
+	}, pos, nil
+}
+
 func DecodeHitRegion(data []byte, offset int, windowEnd int) (HitRegion, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "kind"); err != nil {
@@ -3210,6 +3260,28 @@ func DecodeGuiWindowContentFileIdentity(data []byte, offset int, windowEnd int) 
 	}, pos, nil
 }
 
+func DecodeGuiWindowContentReviewSource(data []byte, offset int, windowEnd int) (GuiWindowContentReviewSource, int, error) {
+	pos := offset
+	source, pos, err := DecodePaneReviewSource(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowContentReviewSource{}, offset, err
+	}
+	return GuiWindowContentReviewSource{
+		Source: source,
+	}, pos, nil
+}
+
+func DecodeGuiWindowContentReviewFrame(data []byte, offset int, windowEnd int) (GuiWindowContentReviewFrame, int, error) {
+	pos := offset
+	frame, pos, err := DecodePaneReviewFrame(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowContentReviewFrame{}, offset, err
+	}
+	return GuiWindowContentReviewFrame{
+		Frame: frame,
+	}, pos, nil
+}
+
 // Section decoders for gui_window_rows_delta
 
 func DecodeGuiWindowRowsDeltaHeader(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaHeader, int, error) {
@@ -3359,6 +3431,28 @@ func DecodeGuiWindowRowsDeltaFileIdentity(data []byte, offset int, windowEnd int
 	}, pos, nil
 }
 
+func DecodeGuiWindowRowsDeltaReviewSource(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaReviewSource, int, error) {
+	pos := offset
+	source, pos, err := DecodePaneReviewSource(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowRowsDeltaReviewSource{}, offset, err
+	}
+	return GuiWindowRowsDeltaReviewSource{
+		Source: source,
+	}, pos, nil
+}
+
+func DecodeGuiWindowRowsDeltaReviewFrame(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaReviewFrame, int, error) {
+	pos := offset
+	frame, pos, err := DecodePaneReviewFrame(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowRowsDeltaReviewFrame{}, offset, err
+	}
+	return GuiWindowRowsDeltaReviewFrame{
+		Frame: frame,
+	}, pos, nil
+}
+
 // Section decoders for gui_window_viewport_delta
 
 func DecodeGuiWindowViewportDeltaHeader(data []byte, offset int, windowEnd int) (GuiWindowViewportDeltaHeader, int, error) {
@@ -3505,6 +3599,28 @@ func DecodeGuiWindowViewportDeltaFileIdentity(data []byte, offset int, windowEnd
 	}
 	return GuiWindowViewportDeltaFileIdentity{
 		Identity: identity,
+	}, pos, nil
+}
+
+func DecodeGuiWindowViewportDeltaReviewSource(data []byte, offset int, windowEnd int) (GuiWindowViewportDeltaReviewSource, int, error) {
+	pos := offset
+	source, pos, err := DecodePaneReviewSource(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowViewportDeltaReviewSource{}, offset, err
+	}
+	return GuiWindowViewportDeltaReviewSource{
+		Source: source,
+	}, pos, nil
+}
+
+func DecodeGuiWindowViewportDeltaReviewFrame(data []byte, offset int, windowEnd int) (GuiWindowViewportDeltaReviewFrame, int, error) {
+	pos := offset
+	frame, pos, err := DecodePaneReviewFrame(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowViewportDeltaReviewFrame{}, offset, err
+	}
+	return GuiWindowViewportDeltaReviewFrame{
+		Frame: frame,
 	}, pos, nil
 }
 

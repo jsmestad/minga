@@ -24,6 +24,9 @@ func pluralCount[N int | uint8 | uint16 | uint32](count N, label string) string 
 
 func (m Model) footerRows() int {
 	if mini, ok := m.minibuffer(); ok && mini.Visible {
+		if m.framedReviewConfirmation(mini) {
+			return 4
+		}
 		return 2
 	}
 	return 1
@@ -71,6 +74,9 @@ func (m Model) footerLines() []string {
 	// The committed minibuffer visibility authors the second footer row. Popup
 	// visibility must not independently change the body's available allocation.
 	if mini, ok := m.minibuffer(); ok && mini.Visible {
+		if m.framedReviewConfirmation(mini) {
+			return append(m.renderReviewConfirmation(mini), lines...)
+		}
 		lines = append(lines, m.renderMinibuffer(mini))
 	}
 	return lines
@@ -579,7 +585,7 @@ func (m Model) renderGitStatusPanel(git protocol.GitStatus, style, selected lipg
 }
 
 func (m Model) renderMinibuffer(mini protocol.Minibuffer) string {
-	if mini.Mode == 10 && len(mini.Items) > 0 {
+	if (mini.Mode == 10 || mini.Mode == reviewConfirmationMode) && len(mini.Items) > 0 {
 		return m.renderPromptChoices(mini)
 	}
 	prompt := mini.Prompt

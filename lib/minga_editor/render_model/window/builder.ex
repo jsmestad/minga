@@ -53,6 +53,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias MingaEditor.Renderer.WrapLayout
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.RenderModel.Window.WindowDiagnostics
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias Minga.RenderModel.Window.Annotation
   alias Minga.RenderModel.Window.Cursorline
   alias Minga.RenderModel.Window.DiagnosticRange
@@ -453,6 +454,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       content_kind: content_kind,
       accessibility_label: accessibility_label(snapshot),
       file_identity: file_identity(state, buffer, scroll),
+      review_source:
+        TaskReviewWorkflow.source_header(state.workspace.review_source, win_id, buffer, snapshot),
+      review_frame:
+        review_frame(win_layout, Map.get(state.workspace.review_frames, win_id), is_active),
       accessibility_generation: window.accessibility_generation,
       accessibility_cursor: accessibility_cursor,
       accessibility_selection_ranges: accessibility_selection_ranges,
@@ -629,6 +634,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          _include_forward?
        ),
        do: result.payloads
+
+  @spec review_frame(map(), TaskReviewWorkflow.frame_labels() | nil, boolean()) ::
+          RenderWindow.review_frame() | nil
+  defp review_frame(%{review_frame: true}, {title, footer, keys}, focused),
+    do: %{title: title, footer: footer, keys: keys, focused: focused}
+
+  defp review_frame(_layout, _labels, _focused), do: nil
 
   @spec authorship_presentation_entries(
           boolean(),
@@ -4010,6 +4022,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp horizontal_aperture(_scroll, _resident, _content_kind, _capabilities), do: nil
 
   @spec gutter_metrics(WindowScroll.t(), RenderWindow.content_kind()) :: GutterMetrics.t()
+  defp gutter_metrics(%WindowScroll{win_layout: %{review_text: true}}, _content_kind),
+    do: %GutterMetrics{line_number_width: 0, sign_col_width: 0}
+
   defp gutter_metrics(%WindowScroll{} = scroll, content_kind)
        when content_kind in [:buffer, :agent_chat] do
     line_count = max(scroll.snapshot.line_count, 0)

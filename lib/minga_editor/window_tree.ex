@@ -24,13 +24,13 @@ defmodule MingaEditor.WindowTree do
   @typedoc "A screen rectangle: {row, col, width, height}."
   @type rect :: {non_neg_integer(), non_neg_integer(), pos_integer(), pos_integer()}
 
-  @type size :: non_neg_integer() | {:capped_half, pos_integer()}
+  @type size :: non_neg_integer() | {:capped_half | :trailing_capped_half, pos_integer()}
 
   @typedoc """
   The tree structure.
 
   Split nodes carry a `size` for the first child: a fixed number of cells, `0` for an even
-  split, or `{:capped_half, cells}` for an even split that stops growing at a given width.
+  split, or a capped half on the first (`:capped_half`) or second (`:trailing_capped_half`) child.
   """
   @type t :: {:leaf, Window.id()} | {:split, direction(), t(), t(), size()}
 
@@ -50,9 +50,15 @@ defmodule MingaEditor.WindowTree do
     {:leaf, id}
   end
 
+  @doc "Appends a full-width bottom split, capped without taking more than half on a short viewport."
+  @spec bottom(t(), Window.id(), pos_integer()) :: t()
+  def bottom(tree, id, rows),
+    do: {:split, :horizontal, tree, new(id), {:trailing_capped_half, rows}}
+
   defguardp valid_split_size(size)
             when (is_integer(size) and size >= 0) or
-                   (is_tuple(size) and tuple_size(size) == 2 and elem(size, 0) == :capped_half and
+                   (is_tuple(size) and tuple_size(size) == 2 and
+                      elem(size, 0) in [:capped_half, :trailing_capped_half] and
                       is_integer(elem(size, 1)) and elem(size, 1) > 0)
 
   @doc """
@@ -224,6 +230,8 @@ defmodule MingaEditor.WindowTree do
   @spec clamp_size(size(), pos_integer()) :: non_neg_integer()
   def clamp_size(0, total), do: div(total, 2)
   def clamp_size({:capped_half, cap}, total), do: min(cap, div(total, 2))
+  def clamp_size({:trailing_capped_half, _cap}, 1), do: 0
+  def clamp_size({:trailing_capped_half, cap}, total), do: total - min(cap, div(total, 2))
   def clamp_size(size, total), do: max(min(size, total - 1), 1)
 
   # ── Navigation ────────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
           | {:file_tree, MingaEditor.Target.t()}
           | {:fold, Window.id(), pos_integer(), non_neg_integer(), pid(), non_neg_integer()}
           | {:prompt, pos_integer()}
+          | {:review_confirmation, pos_integer()}
           | {:input, atom(), term(), Window.id()}
           | {:composer, file_source(), MingaEditor.Agent.PromptInput.submission_owner() | nil,
              pos_integer() | nil}
@@ -100,6 +101,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
 
   @spec bound_keys?(t()) :: boolean()
   def bound_keys?(%__MODULE__{source: {:task, _row, {_pid, _target, _offer}}}), do: true
+  def bound_keys?(%__MODULE__{source: {:review_confirmation, _generation}}), do: true
   def bound_keys?(%__MODULE__{}), do: false
 
   @spec owns_bound_key?(t(), pos_integer()) :: boolean()

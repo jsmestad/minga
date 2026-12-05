@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -63,6 +64,51 @@ func TestDecodePaneFileIdentity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDecodePaneReviewSource(t *testing.T) {
+	want := generated.PaneReviewSource{Ordinal: 2, Total: 3, Path: "/project/Ω/a.ex"}
+	source := binary.BigEndian.AppendUint32(nil, want.Ordinal)
+	source = appendString16(binary.BigEndian.AppendUint32(source, want.Total), want.Path)
+	clear := make([]byte, 10)
+	header := section32(1, make([]byte, 14))
+	rows := section32(2, make([]byte, 4))
+	packet := func(op byte, values ...[]byte) []byte {
+		sections := [][]byte{header, rows}
+		for _, value := range values {
+			sections = append(sections, section32(0x0F, value))
+		}
+		if op == generated.OPGuiWindowContent {
+			return windowContentPacket(sections...)
+		}
+		out := []byte{op, byte(len(sections))}
+		for _, section := range sections {
+			out = append(out, section...)
+		}
+		return out
+	}
+	for _, op := range []byte{generated.OPGuiWindowContent, generated.OPGuiWindowViewportDelta, generated.OPGuiWindowRowsDelta} {
+		initial, err := DecodeCommand(packet(op, source))
+		if err != nil || !initial.Window.ReviewSourceSet || initial.Window.ReviewSource != want {
+			t.Fatalf("opcode %x losing offered source: %+v (%v)", op, initial.Window.ReviewSource, err)
+		}
+		absent, err := DecodeCommand(packet(op))
+		if err != nil || absent.Window.ReviewSourceSet {
+			t.Fatalf("opcode %x treats omission as an update: %v", op, err)
+		}
+		cleared, err := DecodeCommand(packet(op, clear))
+		if err != nil || !cleared.Window.ReviewSourceSet || cleared.Window.ReviewSource.Ordinal != 0 {
+			t.Fatalf("opcode %x missing explicit clear: %+v (%v)", op, cleared.Window.ReviewSource, err)
+		}
+		if _, err := DecodeCommand(packet(op, clear, source)); err == nil {
+			t.Fatalf("opcode %x accepted duplicate review source", op)
+		}
+		invalid := bytes.Clone(source)
+		binary.BigEndian.PutUint32(invalid, want.Total+1)
+		if _, err := DecodeCommand(packet(op, invalid)); err == nil {
+			t.Fatalf("opcode %x accepted ordinal outside the file's changes", op)
+		}
 	}
 }
 

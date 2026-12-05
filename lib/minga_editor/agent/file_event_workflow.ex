@@ -16,6 +16,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
   alias MingaEditor.Agent.FileChange
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
@@ -33,6 +34,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
     state
     |> record_file_activity(path)
     |> record_edit(change)
+    |> TaskReviewWorkflow.timeline_edited()
     |> track_active_shell_agent_file(path)
     |> add_file_changed_message(change)
     |> MingaEditor.schedule_render(16)

@@ -67,6 +67,7 @@ defmodule MingaEditor.PromptUI do
   - `:context` — arbitrary map passed through to the handler (default: `nil`)
   - `:label` — prompt label override (default: `handler_module.label()`)
   - `:kind` — `:text` (default), `:confirm` for a yes/no prompt, or `:review_value` to show a navigable value and require activation of its exact presented Confirm action
+  - `:review_confirm` requires a Yes or No activation carrying the displayed question's generation; Escape still cancels
   - `:sensitive` — mask presentation and exclude input from key history (default: `false`)
   """
   @spec open(state(), module(), keyword()) :: state()
@@ -169,6 +170,17 @@ defmodule MingaEditor.PromptUI do
 
   @spec handle_prompt_key(state(), PromptPayload.t(), non_neg_integer(), non_neg_integer()) ::
           state()
+  defp handle_prompt_key(
+         state,
+         %PromptPayload{prompt_ui: %{kind: :review_confirm}} = payload,
+         @escape,
+         _mods
+       ),
+       do: do_cancel(state, payload)
+
+  defp handle_prompt_key(state, %PromptPayload{prompt_ui: %{kind: :review_confirm}}, _key, _mods),
+    do: state
+
   defp handle_prompt_key(
          state,
          %PromptPayload{prompt_ui: %{kind: :confirm}} = payload,

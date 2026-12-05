@@ -19,6 +19,7 @@ defmodule Minga.RenderModel.UI.Minibuffer do
           | :describe_key
           | :delete_confirm
           | :text_prompt
+          | :review_confirm
           | :unknown
 
   @type t :: %__MODULE__{

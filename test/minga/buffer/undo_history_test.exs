@@ -401,7 +401,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert step(world, :undo) == {:blocked, {:overlaps, @other_task}}
 
       assert {:ok, target} = UndoHistory.prepare_review(world.history, {:step, @other_task})
-      assert {:ok, kept} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, kept} = UndoHistory.keep_review(world.history, target, world.doc)
       assert UndoHistory.undo_count(kept) == 0
 
       bytes = text(world)
@@ -1448,7 +1448,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert Document.content(restored.document) == text(world)
       assert [_, _] = UndoHistory.review_units(recovered, task)
       assert {:ok, target} = UndoHistory.prepare_review(recovered, {:step, @step_one})
-      assert {:ok, kept} = UndoHistory.keep_review(recovered, target)
+      assert {:ok, kept} = UndoHistory.keep_review(recovered, target, restored.document)
       assert :empty = UndoHistory.prepare_review(kept, {:step, @step_two})
       assert {:ok, _} = UndoHistory.prepare_review(kept, {:step, deletion})
       assert {:ok, _} = UndoHistory.prepare_review(kept, {:step, @other_task})
@@ -1561,7 +1561,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert text(world) == "|"
       assert text(undo!(world)) == "yR|"
       assert {:ok, target} = UndoHistory.prepare_review(world.history, {:step, @other_task})
-      assert {:ok, kept} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, kept} = UndoHistory.keep_review(world.history, target, world.doc)
       assert {:ok, undone, _restore} = step(%{world | history: kept}, :undo)
       assert text(undone) == "yR|"
     end
@@ -1582,7 +1582,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert UndoHistory.review_summary(target) == {task, 1}
 
       before = UndoHistory.provenance(world.history)
-      assert {:ok, kept} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, kept} = UndoHistory.keep_review(world.history, target, world.doc)
       after_keep = UndoHistory.provenance(kept)
       assert Provenance.run_count(after_keep) < Provenance.run_count(before)
 
@@ -1591,7 +1591,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
 
       assert Provenance.author_at(after_keep, 0) == task
       assert :empty = UndoHistory.prepare_review(kept, {:step, @step_one})
-      assert {:error, :stale_review} = UndoHistory.keep_review(kept, task_target)
+      assert {:error, :stale_review} = UndoHistory.keep_review(kept, task_target, world.doc)
 
       world = redo!(%{world | history: kept, shadow: nil})
       assert text(world) == "ABC DEF!\n"
@@ -1606,12 +1606,31 @@ defmodule Minga.Buffer.UndoHistoryTest do
         |> edit(:user, 5, 0, "!")
 
       assert {:ok, target} = UndoHistory.prepare_review(world.history, {:step, @step_one})
-      assert {:ok, kept} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, kept} = UndoHistory.keep_review(world.history, target, world.doc)
       bytes = text(world)
       snapshot = UndoHistory.snapshot(kept, bytes)
 
       assert {:ok, recovered} =
                UndoHistory.restore_snapshot(UndoHistory.new(world.doc), snapshot, bytes)
+
+      assert {1, 0, {1, 1}} = UndoHistory.task_review_decisions(recovered, "task-1")
+
+      {:review_history_v1, digest, size, saved} = :erlang.binary_to_term(snapshot, [:safe])
+      [id] = Map.keys(saved.kept_receipts["task-1"])
+
+      for {receipt, totals} <- [{true, nil}, {{0, 0}, {0, 0}}] do
+        receipts = %{"task-1" => %{id => receipt}}
+
+        encoded =
+          :erlang.term_to_binary(
+            {:review_history_v1, digest, size, %{saved | kept_receipts: receipts}}
+          )
+
+        assert {:ok, counted} =
+                 UndoHistory.restore_snapshot(UndoHistory.new(world.doc), encoded, bytes)
+
+        assert {1, 0, ^totals} = UndoHistory.task_review_decisions(counted, "task-1")
+      end
 
       assert :empty = UndoHistory.undo(recovered, world.version, world.doc)
       assert :empty = UndoHistory.prepare_review(recovered, {:step, @step_one})
@@ -1650,7 +1669,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
       assert {:ok, target} =
                UndoHistory.prepare_review(dirty.history, {:task, {:minga, "task-1"}})
 
-      assert {:ok, live} = UndoHistory.keep_review(dirty.history, target, text(dirty), baseline)
+      assert {:ok, live} = UndoHistory.keep_review(dirty.history, target, dirty.doc, baseline)
 
       assert {:ok, {_digest, on_disk}, evidence} =
                UndoHistory.keep_in_checkpoint(dirty.history, target, checkpoint, observation)
@@ -1665,6 +1684,9 @@ defmodule Minga.Buffer.UndoHistoryTest do
 
       assert {:ok, reopened} =
                UndoHistory.restore_snapshot(UndoHistory.new(saved.doc), on_disk, text(saved))
+
+      assert {2, 0, {2, 2}} = UndoHistory.task_review_decisions(live, "task-1")
+      assert {1, 0, {1, 1}} = UndoHistory.task_review_decisions(reopened, "task-1")
 
       assert [{"A-b", [{^baseline, ^sources}]}] =
                Ledger.jobs(UndoHistory.kept_review(reopened), baseline)
@@ -1737,7 +1759,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
 
       assert [_] = UndoHistory.review_units(history, task)
       assert {:ok, target} = UndoHistory.prepare_review(history, {:step, @step_one})
-      assert {:ok, kept} = UndoHistory.keep_review(history, target)
+      assert {:ok, kept} = UndoHistory.keep_review(history, target, dirty.doc)
       assert :empty = UndoHistory.prepare_review(kept, {:task, task})
 
       assert {:ok, {_digest, kept_on_disk}, nil} =
@@ -1893,7 +1915,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
         |> edit(@step_one, 0, 1, "z")
 
       assert {:ok, target} = UndoHistory.prepare_review(world.history, :latest)
-      assert {:ok, history} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, history} = UndoHistory.keep_review(world.history, target, world.doc)
       undone = undo!(%{world | history: history})
       assert text(undone) == "z\n"
       assert :empty = UndoHistory.undo(undone.history, undone.version, undone.doc)
@@ -1906,7 +1928,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
         |> edit(:user, 1, 0, "!")
 
       assert {:ok, target} = UndoHistory.prepare_review(world.history, :latest)
-      assert {:ok, history} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, history} = UndoHistory.keep_review(world.history, target, world.doc)
       assert {:ok, restore, _history} = UndoHistory.undo(history, world.version, world.doc)
       assert restore.version == :advance
       assert Document.content(restore.document) == "y\n"
@@ -1944,9 +1966,9 @@ defmodule Minga.Buffer.UndoHistoryTest do
 
       world = edit(world, @step_one, 3, 0, "!")
       assert [^previous_unit] = UndoHistory.review_units(world.history, {:minga, "task-1"})
-      assert {:error, :stale_review} = UndoHistory.keep_review(world.history, target)
+      assert {:error, :stale_review} = UndoHistory.keep_review(world.history, target, world.doc)
       assert {:ok, target} = UndoHistory.prepare_review(world.history, {:step, @step_one})
-      assert {:ok, _} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, _} = UndoHistory.keep_review(world.history, target, world.doc)
     end
 
     test "Reject preserves in-change typing and user redo; only review restore reapplies it" do
@@ -2001,7 +2023,7 @@ defmodule Minga.Buffer.UndoHistoryTest do
                UndoHistory.restore_review(world.history, receipt, world.doc)
 
       assert {:ok, target} = UndoHistory.prepare_review(world.history, {:step, @step_one})
-      assert {:ok, finalized} = UndoHistory.keep_review(world.history, target)
+      assert {:ok, finalized} = UndoHistory.keep_review(world.history, target, world.doc)
       assert {:error, :stale_review} = UndoHistory.restore_review(finalized, receipt, world.doc)
     end
 

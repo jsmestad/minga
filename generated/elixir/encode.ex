@@ -335,6 +335,31 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_pane_review_source(map()) :: iodata()
+  def encode_pane_review_source(model), do: encode_pane_review_source(model, :pane_review_source, [])
+
+  @spec encode_pane_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_pane_review_source(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:ordinal | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :ordinal)),
+      (fn value -> validate_uint!(command, [:total | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :total)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:path | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :path)),
+    ]
+  end
+
+  @spec encode_pane_review_frame(map()) :: iodata()
+  def encode_pane_review_frame(model), do: encode_pane_review_frame(model, :pane_review_frame, [])
+
+  @spec encode_pane_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_pane_review_frame(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:footer | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :footer)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:keys | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :keys)),
+    ]
+  end
+
   @spec encode_hit_region(map()) :: iodata()
   def encode_hit_region(model), do: encode_hit_region(model, :hit_region, [])
 
@@ -1012,6 +1037,26 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_content_review_source(map()) :: iodata()
+  def encode_gui_window_content_review_source(model), do: encode_gui_window_content_review_source(model, :gui_window_content, [:review_source])
+
+  @spec encode_gui_window_content_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_content_review_frame(map()) :: iodata()
+  def encode_gui_window_content_review_frame(model), do: encode_gui_window_content_review_frame(model, :gui_window_content, [:review_frame])
+
+  @spec encode_gui_window_content_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
+    ]
+  end
+
   @spec encode_gui_status_bar_identity(map()) :: iodata()
   def encode_gui_status_bar_identity(model), do: encode_gui_status_bar_identity(model, :gui_status_bar, [:identity])
 
@@ -1374,6 +1419,26 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_viewport_delta_review_source(map()) :: iodata()
+  def encode_gui_window_viewport_delta_review_source(model), do: encode_gui_window_viewport_delta_review_source(model, :gui_window_viewport_delta, [:review_source])
+
+  @spec encode_gui_window_viewport_delta_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_viewport_delta_review_frame(map()) :: iodata()
+  def encode_gui_window_viewport_delta_review_frame(model), do: encode_gui_window_viewport_delta_review_frame(model, :gui_window_viewport_delta, [:review_frame])
+
+  @spec encode_gui_window_viewport_delta_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
+    ]
+  end
+
   @spec encode_gui_window_rows_delta_header(map()) :: iodata()
   def encode_gui_window_rows_delta_header(model), do: encode_gui_window_rows_delta_header(model, :gui_window_rows_delta, [:header])
 
@@ -1431,6 +1496,26 @@ defmodule Minga.Protocol.Encode do
   defp encode_gui_window_rows_delta_file_identity(model, command, path) do
     [
       encode_pane_file_identity(Map.fetch!(model, :identity), command, [:identity | path]),
+    ]
+  end
+
+  @spec encode_gui_window_rows_delta_review_source(map()) :: iodata()
+  def encode_gui_window_rows_delta_review_source(model), do: encode_gui_window_rows_delta_review_source(model, :gui_window_rows_delta, [:review_source])
+
+  @spec encode_gui_window_rows_delta_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_rows_delta_review_frame(map()) :: iodata()
+  def encode_gui_window_rows_delta_review_frame(model), do: encode_gui_window_rows_delta_review_frame(model, :gui_window_rows_delta, [:review_frame])
+
+  @spec encode_gui_window_rows_delta_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
     ]
   end
 

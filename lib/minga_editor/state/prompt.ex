@@ -5,7 +5,7 @@ defmodule MingaEditor.State.Prompt do
   `MingaEditor.PromptUI` handles the modal lifecycle and invokes callbacks.
   """
 
-  @type kind :: :text | :confirm | :review_value
+  @type kind :: :text | :confirm | :review_value | :review_confirm
 
   @type t :: %__MODULE__{
           handler: module() | nil,
@@ -57,7 +57,7 @@ defmodule MingaEditor.State.Prompt do
   @doc "Inserts text at the cursor, advancing it by the inserted text's own grapheme count."
   @spec insert_text(t(), String.t()) :: t()
   def insert_text(%__MODULE__{kind: kind} = prompt, _inserted)
-      when kind in [:confirm, :review_value],
+      when kind in [:confirm, :review_value, :review_confirm],
       do: prompt
 
   def insert_text(%__MODULE__{} = prompt, ""), do: prompt
@@ -177,7 +177,13 @@ defmodule MingaEditor.State.Prompt do
   def resolve_activation(%__MODULE__{kind: :review_value}, _generation, "Cancel"),
     do: {:ok, :cancel}
 
-  def resolve_activation(%__MODULE__{kind: :confirm}, _generation, "Yes"), do: {:ok, :submit}
-  def resolve_activation(%__MODULE__{kind: :confirm}, _generation, "No"), do: {:ok, :cancel}
+  def resolve_activation(%__MODULE__{kind: kind}, _generation, "Yes")
+      when kind in [:confirm, :review_confirm],
+      do: {:ok, :submit}
+
+  def resolve_activation(%__MODULE__{kind: kind}, _generation, "No")
+      when kind in [:confirm, :review_confirm],
+      do: {:ok, :cancel}
+
   def resolve_activation(%__MODULE__{}, _generation, _item_id), do: {:error, :not_found}
 end
