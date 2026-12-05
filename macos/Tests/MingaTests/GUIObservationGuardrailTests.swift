@@ -100,13 +100,14 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/Sidebar/SidebarHostState.swift: @ObservationIgnored private var warnedUnknownKinds: Set<String> = []": "diagnostic de-duplication cache, not rendered state",
     ]
 
-    /// Review document generation identifies the field's semantic address, not a
-    /// render revision. Like approval-offer button identities, these three leaf
-    /// controls deliberately cancel press tracking on a replacement action.
+    /// Review field identities cancel native press tracking on a replacement
+    /// action. The selected-row draw probe also belongs to an exact offered
+    /// document: replacing it retires the old witness and requires a new draw.
     /// No enclosing pane or generic generation-driven identity is exempt.
     private static let reviewActionIdentities: [String: Int] = [
         ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))": 2,
-        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))": 1
+        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))": 1,
+        ".id(ReviewDrawIdentity(generation: document.generation, offer: document.offer))": 1
     ]
 
     @Test("production Swift stays free of synthetic invalidation")

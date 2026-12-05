@@ -51,6 +51,7 @@ public enum Typography {
         case toolbar = 15
         case heading = 16
         case illustration = 20
+        case completion = 22
         case action = 24
     }
 

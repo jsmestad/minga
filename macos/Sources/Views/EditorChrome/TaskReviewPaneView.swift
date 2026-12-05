@@ -223,7 +223,7 @@ public struct TaskReviewPaneView: View {
             let step = fontStep(field, node: node)
             Text(attributed(field, bodyRow: bodyRow))
                 .font(node.kind == .outcome && field.role == .done
-                      ? (WordmarkFont.isAvailable ? .custom(WordmarkFont.postScriptName, fixedSize: 22) : .system(size: 22, design: .serif).italic())
+                      ? (WordmarkFont.isAvailable ? .custom(WordmarkFont.postScriptName, fixedSize: step.rawValue) : Typography.font(step, design: .serif).italic())
                       : Typography.font(step, weight: weight(field, node: node), design: mono(field, node: node) ? .monospaced : .default))
                 .foregroundStyle(node.kind == .file && !node.expandable && field.role == .file
                                  ? theme.roleColor(.textMuted) : ink(field))
@@ -343,6 +343,7 @@ public struct TaskReviewPaneView: View {
     }
 
     private func fontStep(_ field: Wire.TaskReview.Field, node: Wire.TaskReview.Node) -> Typography.Step {
+        if node.kind == .outcome && field.role == .done { return .completion }
         if (node.kind == .task || node.kind == .outcome) && field.role == .title { return .title }
         if [.meta, .action].contains(field.role) || node.kind == .summary { return .small }
         return .body
