@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -52,6 +53,24 @@ def nested_repository(path):
     return False
 
 
+def remove_cache_directory(path):
+    def onerror(_function, _name, error):
+        # Another cleanup or a compiler may already have removed this entry.
+        if not isinstance(error[1], FileNotFoundError):
+            raise error[1]
+
+    try:
+        shutil.rmtree(path, onerror=onerror)
+    except PermissionError:
+        # Go module caches deliberately contain read-only directories. Change
+        # permissions only on directories owned by this user inside the cache.
+        for root, _, _ in os.walk(path, followlinks=False):
+            info = os.lstat(root)
+            if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & stat.S_IWUSR:
+                os.chmod(root, info.st_mode | stat.S_IWUSR)
+        shutil.rmtree(path, onerror=onerror)
+
+
 class Sweep:
     def __init__(self, args):
         self.args = args
@@ -79,7 +98,7 @@ class Sweep:
             self.say(f"remove cache {path} (dry run)")
         else:
             try:
-                shutil.rmtree(path)
+                remove_cache_directory(path)
             except OSError as error:
                 self.failures += 1
                 print(f"failed cache {path}: {error}", file=sys.stderr)
@@ -142,13 +161,13 @@ class Sweep:
         derived = Path.home() / "Library/Developer/Xcode/DerivedData"
         if not derived.is_dir() or derived.is_symlink():
             return
-        if active := self.names & XCODE_PROCESSES:
-            self.say(f"keep Xcode caches: active {', '.join(sorted(active))}")
-            return
+        # Missing workspaces are orphaned even while a different Xcode project
+        # builds. Eviction of caches belonging to live workspaces needs idle tools.
+        include_live = self.args.shared and not self.names & (XCODE_PROCESSES | EXPERT_PROCESSES)
         for path in sorted(derived.glob("Minga-*")):
             if not re.fullmatch(r"Minga-[a-z]{28}", path.name) or path.is_symlink() or not path.is_dir():
                 continue
-            if not self.args.shared or self.names & EXPERT_PROCESSES:
+            if not include_live:
                 if timestamp(path) > self.cutoff:
                     continue
                 try:

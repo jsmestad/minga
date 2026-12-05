@@ -217,6 +217,7 @@ fi
         shared = create(self.home / ".cache/minga/zig-local/o/hash")
         live_expert = create(self.repo / ".expert/indexes/data")
         live_app = create(self.repo / "macos/DerivedData/Build/Minga.app/Contents/data")
+        self.env["PRUNE_TEST_PROCESSES"] = "xcodebuild"
 
         self.assertIn("remove cache", self.prune("--stale-days", "0"))
         self.assertTrue(old_app.exists())
@@ -240,6 +241,7 @@ fi
 
         # Older recoveries can still contain generated caches.
         old_cache = create(recovery / "_build/old")
+        old_cache.parent.chmod(0o555)
         self.env["PRUNE_TEST_PROCESSES"] = "beam.smp"
         self.prune("--shared-caches", "--yes")
         self.assertFalse(old_cache.exists())
