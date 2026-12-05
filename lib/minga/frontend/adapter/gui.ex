@@ -17,6 +17,7 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.EditTimelineEncoder
   alias Minga.Frontend.Adapter.GUI.DiagnosticsDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.QuickfixDrawerEncoder
+  alias Minga.Frontend.Adapter.GUI.TaskReviewEncoder
   alias Minga.Frontend.Adapter.GUI.TasksDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.EmptyStateEncoder
   alias Minga.Frontend.Adapter.GUI.EncodedFrame
@@ -76,6 +77,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:tasks_drawer, TasksDrawerEncoder},
     {:diagnostics_drawer, DiagnosticsDrawerEncoder},
     {:quickfix_drawer, QuickfixDrawerEncoder},
+    {:task_review, TaskReviewEncoder},
     {:extension_overlay, ExtensionOverlayEncoder},
     {:extension_panel, ExtensionPanelEncoder},
     {:hover_popup, HoverPopupEncoder},
@@ -177,8 +179,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     content_fp = window_content_fingerprint(window)
     overlay_fp = window_overlay_fingerprint(window)
 
-    {file_identity_update, caches} =
-      Caches.prepare_file_identity(caches, window.window_id, window.file_identity)
+    {pane_label_update, caches} = Caches.prepare_pane_labels(caches, window)
 
     {overview, caches} =
       Caches.prepare_diagnostic_overview(
@@ -219,7 +220,7 @@ defmodule Minga.Frontend.Adapter.GUI do
       previous_content_epoch: previous_content_epoch,
       previous_row_keys: previous_row_keys,
       previous_rows: previous_rows,
-      file_identity_update: file_identity_update,
+      pane_label_update: pane_label_update,
       delta_pending?: MapSet.member?(caches.pending_window_delta_ids, window.window_id)
     }
 
@@ -269,11 +270,11 @@ defmodule Minga.Frontend.Adapter.GUI do
            content_fp: content_fp,
            previous_content_fp: previous_content_fp,
            previous_content_epoch: previous_content_epoch,
-           file_identity_update: identity
+           pane_label_update: labels
          } = change
        )
        when previous_content_epoch == window.content_epoch and not window.full_refresh and
-              (previous_content_fp != content_fp or identity == :replace) do
+              (previous_content_fp != content_fp or labels == :replace) do
     encode_delta_window_change(window, cmds, caches, change)
   end
 
@@ -284,10 +285,10 @@ defmodule Minga.Frontend.Adapter.GUI do
          %{
            content_fp: content_fp,
            previous_content_fp: previous_content_fp,
-           file_identity_update: identity
+           pane_label_update: labels
          } = change
        )
-       when previous_content_fp != content_fp or identity == :replace do
+       when previous_content_fp != content_fp or labels == :replace do
     encode_full_window_change(window, cmds, caches, change)
   end
 
@@ -358,22 +359,22 @@ defmodule Minga.Frontend.Adapter.GUI do
            overlay_fp: overlay_fp,
            previous_row_keys: previous_row_keys,
            previous_rows: previous_rows,
-           file_identity_update: identity
+           pane_label_update: labels
          }
        ) do
     {delta, caches} =
-      case identity_only_row_delta(window, identity, previous_rows) do
+      case identity_only_row_delta(window, labels, previous_rows) do
         %RowDelta{} = row_delta ->
           # This A2 replaces pane metadata but leaves the base store intact. Do not
           # replace the row reference cache or schedule a row snapshot for it.
-          {delta, _has_refs?} = WindowEncoder.encode_rows_delta(window, row_delta, %{}, identity)
+          {delta, _has_refs?} = WindowEncoder.encode_rows_delta(window, row_delta, %{}, labels)
           {delta, put_window_fingerprints(caches, window.window_id, content_fp, overlay_fp, nil)}
 
         nil ->
           previous_hashes = Map.new(previous_row_keys)
 
           {delta, _has_refs?} =
-            encode_row_change(window, previous_rows, previous_hashes, identity)
+            encode_row_change(window, previous_rows, previous_hashes, labels)
 
           caches =
             put_window_delta_pending(caches, window.window_id, content_fp, overlay_fp, window)

@@ -156,6 +156,36 @@ defmodule Minga.Frontend.Adapter.GUITest do
       end
     end
 
+    test "a Review-only change is a row-free delta and its clear is explicit until acknowledged" do
+      window = %{window([row(0, "same file", 1)]) | file_identity: split_identity()}
+      first = GUI.encode(render_model(window), Caches.new())
+      caches = Caches.acknowledge_pending_window_deltas(first.caches)
+      path = "/project/lib/Ω.ex"
+      source = %{path: path, ordinal: 2, total: 3}
+      frame = %{title: "Review", footer: "y Keep  n Reject", keys: "y n", focused: true}
+      shown = %{window | review_source: source, review_frame: frame}
+
+      assert %{metal_commands: [<<0xA2, _, payload::binary>>], caches: caches} =
+               GUI.encode(render_model(shown), caches)
+
+      assert <<1::32, 1::32, 0::32>> = section_payload(payload, 0x0B)
+      assert <<2::32, 3::32, size::16, ^path::binary>> = section_payload(payload, 0x0F)
+      assert size == byte_size(path)
+      assert <<3, 6::16, "Review", _::binary>> = section_payload(payload, 0x10)
+
+      assert %{metal_commands: [<<0xA2, _, cleared::binary>>], caches: pending} =
+               GUI.encode(render_model(window), caches)
+
+      assert <<0::80>> = section_payload(cleared, 0x0F)
+      assert <<0::56>> = section_payload(cleared, 0x10)
+
+      assert %{metal_commands: [<<0xA2, _, ^cleared::binary>>]} =
+               GUI.encode(render_model(window), pending)
+
+      assert %{metal_commands: [<<0xA0, _::binary>>]} =
+               GUI.encode(render_model(window), Caches.acknowledge_pending_window_deltas(pending))
+    end
+
     test "A1 updates a changed identity and omits it once acknowledged" do
       row0 = row(0, "zero", 1)
       row1 = row(1, "one", 2)

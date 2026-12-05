@@ -47,12 +47,25 @@ defmodule Minga.RenderModel.Window do
           label_visible: boolean()
         }
 
+  @typedoc "The exact selected Review change in this source file."
+  @type review_source :: %{path: Path.t(), ordinal: pos_integer(), total: pos_integer()}
+
+  @typedoc "Terminal Review chrome, placed outside the editor's text rectangle."
+  @type review_frame :: %{
+          title: String.t(),
+          footer: String.t(),
+          keys: String.t(),
+          focused: boolean()
+        }
+
   @enforce_keys [:window_id, :content_kind, :rect, :rows, :cursor_row, :cursor_col, :cursor_shape]
   defstruct window_id: 0,
             text_presentation_id: 0,
             content_kind: :buffer,
             accessibility_label: "",
             file_identity: nil,
+            review_source: nil,
+            review_frame: nil,
             accessibility_generation: 0,
             accessibility_cursor: nil,
             accessibility_selection_ranges: [],
@@ -91,6 +104,8 @@ defmodule Minga.RenderModel.Window do
           content_kind: content_kind(),
           accessibility_label: String.t(),
           file_identity: file_identity() | nil,
+          review_source: review_source() | nil,
+          review_frame: review_frame() | nil,
           accessibility_generation: non_neg_integer(),
           accessibility_cursor: {non_neg_integer(), non_neg_integer()} | nil,
           accessibility_selection_ranges: [

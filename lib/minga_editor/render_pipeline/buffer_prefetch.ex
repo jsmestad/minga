@@ -180,6 +180,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         scroll.snapshot
       )
 
+    ensure_review_observation!(state, scroll.window, scroll.snapshot, snapshot)
+
     {lines, preview_matches} =
       if scroll.is_active,
         do: SearchHighlight.maybe_substitute_preview(state, snapshot.lines, first, snapshot),
@@ -409,7 +411,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
     # Qualify viewport resolution before reading the live cursor or refetching
     # lines by content version (which can return to the same value after undo).
-    {expected_version, changed_snapshot, base_snapshot} = render_observation!(window)
+    {expected_version, changed_snapshot, base_snapshot} = render_observation!(state, window)
     window = Window.sync_line_identity(window, base_snapshot)
 
     # Cursor: active window reads live from buffer; inactive uses stored
@@ -423,8 +425,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     width_oracle = Capabilities.width_oracle(state.intent.frame.capabilities)
     scroll_margin = scroll_margin(buffer_pid(window))
     fold_map = window.fold_map
-    %Viewport{} = win_vp = window.viewport
-    fitted_viewport = Viewport.fit_content(win_vp, content_width, content_height)
+    fitted_viewport = MingaEditor.Window.fit_content(window, content_width, content_height)
     viewport = fitted_viewport
 
     # When folds are active, scroll in visible-line coordinates.
@@ -475,12 +476,14 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     line_number_style = Buffer.get_option(buffer_pid(window), :line_numbers)
 
     {has_sign_column, gutter_w} =
-      gutter_dimensions(state, buffer_pid(window), line_number_style, line_count)
+      if Map.get(win_layout, :review_text),
+        do: {false, 0},
+        else: gutter_dimensions(state, buffer_pid(window), line_number_style, line_count)
 
     content_w = max(viewport.cols - gutter_w, 1)
 
     buffer = buffer_pid(window)
-    decorations = fetch_decorations(state, buffer)
+    decorations = fetch_decorations(state, window, base_snapshot)
 
     scroll = %WindowScroll{
       window: window,
@@ -493,6 +496,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       first_line: first_line,
       lines: [],
       snapshot: base_snapshot,
+      decorations: decorations,
       gutter_w: gutter_w,
       content_w: content_w,
       has_sign_column: has_sign_column,
@@ -508,6 +512,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         if changed_snapshot,
           do: fetch_at_version!(buffer, expected_version, 0, 0),
           else: base_snapshot
+
+      ensure_review_observation!(state, window, base_snapshot, layout_snapshot)
 
       mixed_source(
         state,
@@ -668,6 +674,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         {viewport, snapshot}
       end
 
+    ensure_review_observation!(state, window, base_snapshot, snapshot)
+
     cursor_col =
       snapshot
       |> cursor_source_text(cursor_line, wrap_on)
@@ -817,18 +825,52 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   defp preview_lines(_state, false, snapshot), do: {snapshot.lines, []}
 
-  @spec render_observation!(Window.t()) ::
+  @spec render_observation!(state(), Window.t()) ::
           {non_neg_integer(), RenderSnapshot.t() | nil, RenderSnapshot.t()}
-  defp render_observation!(window) do
+  defp render_observation!(state, window) do
     expected_version =
       Window.expected_buffer_version(window) || Buffer.version(buffer_pid(window))
 
     changed_snapshot = Window.changed_snapshot(window)
 
-    base_snapshot =
-      changed_snapshot || fetch_at_version!(buffer_pid(window), expected_version, 0, 0)
+    # A history-only change can invalidate a review offer without a document
+    # version change. Do not reuse an earlier change-consume snapshot for
+    # this pane until its review revision is freshly observed.
+    if changed_snapshot && review_projection_window?(state, window) do
+      observed = fetch_at_version!(buffer_pid(window), expected_version, 0, 0)
 
-    {expected_version, changed_snapshot, base_snapshot}
+      changed_snapshot =
+        if changed_snapshot.review_revision == observed.review_revision and
+             changed_snapshot.file_path == observed.file_path,
+           do: changed_snapshot
+
+      {expected_version, changed_snapshot, observed}
+    else
+      base_snapshot =
+        changed_snapshot || fetch_at_version!(buffer_pid(window), expected_version, 0, 0)
+
+      {expected_version, changed_snapshot, base_snapshot}
+    end
+  end
+
+  @spec review_projection_window?(state(), Window.t()) :: boolean()
+  defp review_projection_window?(state, window),
+    do: match?(%{window: id} when id == window.id, state.workspace.review_projection)
+
+  # Layout and row composition consume the same qualification. Refusing a
+  # mixed observation avoids publishing ghosts with a newer history snapshot.
+  @spec ensure_review_observation!(state(), Window.t(), RenderSnapshot.t(), RenderSnapshot.t()) ::
+          :ok
+  defp ensure_review_observation!(state, window, before, after_snapshot) do
+    if review_projection_window?(state, window) and
+         (before.review_revision != after_snapshot.review_revision or
+            before.file_path != after_snapshot.file_path) do
+      raise MingaEditor.Renderer.StaleBufferError,
+        buffer: buffer_pid(window),
+        expected_version: before.version
+    end
+
+    :ok
   end
 
   @spec fetch_snapshot!(
@@ -1684,9 +1726,10 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     |> Map.put(:left, saved_left)
   end
 
-  @spec fetch_decorations(state(), pid()) :: Decorations.t()
-  defp fetch_decorations(state, buf) do
-    decorations = BufferDecorations.compose(state, buf)
+  @spec fetch_decorations(state(), Window.t(), RenderSnapshot.t()) :: Decorations.t()
+  defp fetch_decorations(state, window, snapshot) do
+    buf = buffer_pid(window)
+    decorations = BufferDecorations.compose_window(state, window, snapshot)
 
     Minga.Telemetry.execute(
       [:minga, :render, :decorations],
@@ -1695,15 +1738,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     )
 
     decorations
-  catch
-    :exit, _ ->
-      Minga.Telemetry.execute(
-        [:minga, :render, :decorations],
-        %{decorations_visited: 0},
-        %{buffer: buf}
-      )
-
-      Decorations.new()
   end
 
   @spec decoration_count(Decorations.t()) :: non_neg_integer()

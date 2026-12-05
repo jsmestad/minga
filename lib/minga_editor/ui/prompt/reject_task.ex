@@ -9,6 +9,7 @@ defmodule MingaEditor.UI.Prompt.RejectTask do
 
   alias Minga.Buffer.UndoHistory
   alias Minga.Core.Plural
+  alias Minga.Core.Unicode
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.RejectWorkflow
   alias MingaEditor.State, as: EditorState
@@ -17,14 +18,35 @@ defmodule MingaEditor.UI.Prompt.RejectTask do
   @spec label() :: String.t()
   def label, do: "Reject all changes? Your edits stay."
 
-  @doc "The prompt for `task`, with `count` changes in this buffer and `unsaved` files to save first."
-  @spec label(UndoHistory.review_scope(), pos_integer(), non_neg_integer()) :: String.t()
-  def label(task, count, 0),
-    do:
-      "Reject #{Plural.count(count, "change", "changes")} from #{task_name(task)}? Your edits stay."
+  @doc "Describes the observed task scope without promising that every file can be written."
+  @spec label(
+          UndoHistory.review_scope(),
+          String.t() | nil,
+          Minga.Buffer.TaskReject.scope(),
+          non_neg_integer()
+        ) ::
+          String.t()
+  def label(task, title, %{complete?: false}, 0),
+    do: "Reject all from #{task_name(task, title)}? Scope incomplete. Your edits stay."
 
-  def label(_task, _count, unsaved),
-    do: "Save #{Plural.count(unsaved, "file", "files")} and reject the task? (y/n)"
+  def label(_task, _title, %{complete?: false}, unsaved),
+    do: "Save #{file_count(unsaved)} and reject all? Scope incomplete."
+
+  def label(task, title, scope, 0),
+    do: "Reject all #{scope_words(scope)} from #{task_name(task, title)}? Your edits stay."
+
+  def label(_task, _title, scope, unsaved),
+    do: "Save #{file_count(unsaved)}, then reject #{scope_words(scope)}?"
+
+  @spec scope_words(Minga.Buffer.TaskReject.scope()) :: String.t()
+  defp scope_words(%{changes: changes, files: 0}),
+    do: Plural.count(changes, "change", "changes")
+
+  defp scope_words(%{changes: changes, files: files}),
+    do: "#{Plural.count(changes, "change", "changes")} in #{file_count(files)}"
+
+  @spec file_count(non_neg_integer()) :: String.t()
+  defp file_count(count), do: Plural.count(count, "file", "files")
 
   @doc "How *Messages* and notices name `task`."
   @spec task_label(UndoHistory.review_scope()) :: String.t()
@@ -38,14 +60,19 @@ defmodule MingaEditor.UI.Prompt.RejectTask do
 
   @impl true
   @spec on_submit(String.t(), EditorState.t(), map() | nil) :: EditorState.t()
-  def on_submit(_text, state, %{task: _task, buffer: _buffer} = context),
+  def on_submit(_text, state, %{task: _task, offer: _offer} = context),
     do: RejectWorkflow.confirm_task(state, context)
 
   def on_submit(text, state, _context), do: on_submit(text, state)
 
-  @spec task_name(UndoHistory.review_scope()) :: String.t()
-  defp task_name({:minga, :untasked}), do: "Minga (no task)"
-  defp task_name(task), do: task_label(task)
+  @spec task_name(UndoHistory.review_scope(), String.t() | nil) :: String.t()
+  defp task_name({:minga, :untasked}, _title), do: "Minga (no task)"
+  defp task_name(task, nil), do: task_label(task)
+
+  defp task_name(_task, title) do
+    clipped = Unicode.truncate_display_width(title, 15)
+    "“#{clipped}#{if clipped != title, do: "…", else: ""}”"
+  end
 
   @spec unavailable(EditorState.t()) :: EditorState.t()
   defp unavailable(state),

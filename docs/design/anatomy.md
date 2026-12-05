@@ -45,6 +45,7 @@ A terminal cell is about 8 pt wide and 18 pt tall at Minga's default font. The T
 | `small`, `body` | 11 and 12 pt | normal |
 | `emphasis`, `title`, `toolbar`, `heading` | 13 to 16 pt | bold |
 | `illustration`, `action` | 20 and 24 pt | one-cell glyph |
+| `completion` | 22 pt | bold completion word (`Batch1_minga_review_all_decided`) |
 
 **Row pitch.** On macOS every clickable row is 24 pt from the top of one row to the top of the next, which keeps every hit target at least 24 pt tall. Rows are frame metrics owned by their view, not spacing steps. In the TUI every single-line row is one row.
 

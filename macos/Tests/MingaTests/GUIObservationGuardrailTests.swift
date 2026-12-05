@@ -39,6 +39,7 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/EditorChrome/SearchState.swift#SearchState": "protocol presentation owner",
         "Sources/Views/EditorChrome/StatusBarState.swift#StatusBarState": "protocol presentation owner",
         "Sources/Views/EditorChrome/TasksDrawerState.swift#TasksDrawerState": "protocol presentation owner",
+        "Sources/Views/EditorChrome/TaskReviewPaneState.swift#TaskReviewPaneState": "protocol presentation owner",
         "Sources/Views/Extensions/ExtensionOverlayState.swift#ExtensionOverlayState": "protocol presentation owner",
         "Sources/Views/Extensions/ExtensionPanelState.swift#ExtensionPanelState": "protocol presentation owner",
         "Sources/Views/Overlays/ActMenuState.swift#ActMenuState": "protocol presentation owner",
@@ -81,6 +82,7 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/EditorChrome/StatusBarState.swift: @ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "VoiceOver announcement callback that tests replace, not rendered state",
         "Sources/Views/EditorChrome/TasksDrawerState.swift: @ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()": "native keyboard draw receipt, not rendered state",
         "Sources/Views/EditorChrome/TasksDrawerState.swift: @ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()": "native request draw receipt, not rendered state",
+        "Sources/Views/EditorChrome/TaskReviewPaneState.swift: @ObservationIgnored private var presentations: [UInt16: ReviewDrawWitness] = [:]": "native draw receipts, not rendered state",
         "Sources/Views/Overlays/ActMenuState.swift: @ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()": "native keyboard draw receipt, not rendered state",
         "Sources/Views/Overlays/ActMenuState.swift: @ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()": "native request draw receipt, not rendered state",
         "Sources/Views/Overlays/CompletionState.swift: @ObservationIgnored private let localPresentationStore: LocalPresentationStore": "stable local presentation dependency; owned preview fields remain observed",
@@ -98,9 +100,20 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/Sidebar/SidebarHostState.swift: @ObservationIgnored private var warnedUnknownKinds: Set<String> = []": "diagnostic de-duplication cache, not rendered state",
     ]
 
+    /// Review field identities cancel native press tracking on a replacement
+    /// action. The selected-row draw probe also belongs to an exact offered
+    /// document: replacing it retires the old witness and requires a new draw.
+    /// No enclosing pane or generic generation-driven identity is exempt.
+    private static let reviewActionIdentities: [String: Int] = [
+        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: node.id, index: index))": 2,
+        ".id(ReviewActionIdentity(generation: document.generation, offer: document.offer, node: group.id, index: index))": 1,
+        ".id(ReviewDrawIdentity(generation: document.generation, offer: document.offer))": 1
+    ]
+
     @Test("production Swift stays free of synthetic invalidation")
     func productionSwiftRejectsSyntheticInvalidation() throws {
         var violations: [String] = []
+        var reviewActionIdentities: [String] = []
 
         for source in try productionSources() {
             let identifiers = Set(identifierTokens(in: source.sanitized))
@@ -111,9 +124,15 @@ struct GUIObservationGuardrailTests {
                 violations.append("\(source.path): invalidation-only discarded read `\(read)`")
             }
             for call in try revisionDrivenIdentityCalls(in: source.sanitized, original: source.contents) {
+                if source.path == "Sources/Views/EditorChrome/TaskReviewPaneView.swift",
+                   Self.reviewActionIdentities[call] != nil {
+                    reviewActionIdentities.append(call)
+                    continue
+                }
                 violations.append("\(source.path): revision/frame-token identity `\(call)`")
             }
         }
+        #expect(occurrenceCounts(reviewActionIdentities) == Self.reviewActionIdentities)
 
         record(violations)
     }

@@ -100,6 +100,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiGutterResidentOverrides":
 		v, n, err := DecodeGuiGutterResidentOverrides(payload, 0, len(payload))
 		return v, n, err
+	case "GuiGutterReviewMarks":
+		v, n, err := DecodeGuiGutterReviewMarks(payload, 0, len(payload))
+		return v, n, err
 	case "GuiGutterSepFields":
 		v, n, err := DecodeGuiGutterSepFields(payload, 0, len(payload))
 		return v, n, err
@@ -211,6 +214,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiSurfaceLayoutPlacements":
 		v, n, err := DecodeGuiSurfaceLayoutPlacements(payload, 0, len(payload))
 		return v, n, err
+	case "GuiTaskReviewFields":
+		v, n, err := DecodeGuiTaskReviewFields(payload, 0, len(payload))
+		return v, n, err
 	case "GuiTasksDrawerFields":
 		v, n, err := DecodeGuiTasksDrawerFields(payload, 0, len(payload))
 		return v, n, err
@@ -247,6 +253,12 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowContentHiddenRows":
 		v, n, err := DecodeGuiWindowContentHiddenRows(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowContentReviewFrame":
+		v, n, err := DecodeGuiWindowContentReviewFrame(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowContentReviewSource":
+		v, n, err := DecodeGuiWindowContentReviewSource(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowContentRows":
 		v, n, err := DecodeGuiWindowContentRows(payload, 0, len(payload))
 		return v, n, err
@@ -271,6 +283,12 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowRowsDeltaHiddenRows":
 		v, n, err := DecodeGuiWindowRowsDeltaHiddenRows(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowRowsDeltaReviewFrame":
+		v, n, err := DecodeGuiWindowRowsDeltaReviewFrame(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowRowsDeltaReviewSource":
+		v, n, err := DecodeGuiWindowRowsDeltaReviewSource(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowRowsDeltaRows":
 		v, n, err := DecodeGuiWindowRowsDeltaRows(payload, 0, len(payload))
 		return v, n, err
@@ -285,6 +303,12 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiWindowViewportDeltaHiddenRows":
 		v, n, err := DecodeGuiWindowViewportDeltaHiddenRows(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowViewportDeltaReviewFrame":
+		v, n, err := DecodeGuiWindowViewportDeltaReviewFrame(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowViewportDeltaReviewSource":
+		v, n, err := DecodeGuiWindowViewportDeltaReviewSource(payload, 0, len(payload))
 		return v, n, err
 	case "GuiWindowViewportDeltaRows":
 		v, n, err := DecodeGuiWindowViewportDeltaRows(payload, 0, len(payload))

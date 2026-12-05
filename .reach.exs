@@ -28,6 +28,7 @@ pure_prefixes = [
   "Minga.Buffer.RendererConsume",
   "Minga.Buffer.RenderSnapshot",
   "Minga.Buffer.ReviewDamage",
+  "Minga.Buffer.ReviewHunks",
   "Minga.Buffer.ReviewPosition",
   "Minga.Buffer.ReviewRibbon",
   "Minga.Buffer.SaveState",

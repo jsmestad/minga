@@ -69,6 +69,7 @@ defmodule MingaEditor.MinibufferData do
   @mode_describe_key 7
   @mode_delete_confirm 8
   @mode_text_prompt 10
+  @mode_review_confirm 11
 
   # Maximum candidates to send (keep the list manageable)
   @max_candidates 15
@@ -129,6 +130,31 @@ defmodule MingaEditor.MinibufferData do
       do: true
 
   def visible?(_state), do: false
+
+  @doc "The terminal reserves a 3-row Review question above its modeline, except on a very short grid."
+  @spec terminal_footer_rows(EditorState.t() | Input.t(), pos_integer()) :: pos_integer()
+  def terminal_footer_rows(state, rows) do
+    cond do
+      rows >= 5 and review_confirmation?(state) -> 4
+      visible?(state) -> 2
+      true -> 1
+    end
+  end
+
+  @spec review_confirmation?(EditorState.t() | Input.t() | PromptState.t()) :: boolean()
+  defp review_confirmation?(%EditorState{
+         shell_runtime: %{state: %{modal: {:prompt, %{prompt_ui: prompt}}}}
+       }),
+       do: review_confirmation?(prompt)
+
+  defp review_confirmation?(%Input{
+         intent: %{frame: %{shell_state: %{modal: {:prompt, %{prompt_ui: prompt}}}}}
+       }),
+       do: review_confirmation?(prompt)
+
+  defp review_confirmation?(%PromptState{kind: :review_confirm}), do: true
+
+  defp review_confirmation?(_state), do: false
 
   @doc """
   Extracts structured minibuffer data from the current editor state.
@@ -356,7 +382,7 @@ defmodule MingaEditor.MinibufferData do
              choice("Cancel", "Cancel confirmation", "Escape")
            ]}
 
-        :confirm ->
+        kind when kind in [:confirm, :review_confirm] ->
           {0xFFFF,
            [
              choice("Yes", "Accept confirmation", "y"),
@@ -367,7 +393,8 @@ defmodule MingaEditor.MinibufferData do
     %__MODULE__{
       visible: true,
       generation: prompt_state.generation,
-      mode: @mode_text_prompt,
+      mode:
+        if(review_confirmation?(prompt_state), do: @mode_review_confirm, else: @mode_text_prompt),
       cursor_pos: cursor,
       prompt: label,
       input: input,

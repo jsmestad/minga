@@ -4,6 +4,7 @@ defmodule Minga.RenderModel.Window.Gutter do
   """
 
   alias Minga.RenderModel.Window.GutterEntry
+  alias Minga.RenderModel.Window.Row
 
   @type line_number_style :: :hybrid | :absolute | :relative | :none
 
@@ -39,7 +40,8 @@ defmodule Minga.RenderModel.Window.Gutter do
             line_number_width: 0,
             sign_col_width: 0,
             entries: [],
-            authorship: nil
+            authorship: nil,
+            review_marks: %{}
 
   @type t :: %__MODULE__{
           window_id: non_neg_integer(),
@@ -55,7 +57,8 @@ defmodule Minga.RenderModel.Window.Gutter do
           line_number_width: non_neg_integer(),
           sign_col_width: non_neg_integer(),
           entries: [GutterEntry.t()] | __MODULE__.ResidentRows.t(),
-          authorship: __MODULE__.Authorship.t() | nil
+          authorship: __MODULE__.Authorship.t() | nil,
+          review_marks: %{optional(Row.row_id()) => :removed | :added}
         }
   @doc "Retires keyboard ownership while preserving the committed gutter geometry."
   @spec deactivate(t()) :: t()

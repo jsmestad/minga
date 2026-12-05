@@ -119,6 +119,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_wc_accessibility 0x0C
   @section_wc_hidden_rows 0x0D
   @section_wc_file_identity 0x0E
+  @section_wc_review_source 0x0F
+  @section_wc_review_frame 0x10
 
   @section_gutter_window 0x01
   @section_gutter_config 0x02
@@ -131,6 +133,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_gutter_cursor_diagnostic 0x09
   @section_gutter_diagnostic_overview 0x0A
   @section_gutter_diagnostic_overview_marks 0x0B
+  @section_gutter_review_marks 0x0C
   # A mark is line(4) + severity(1); a chunk holds as many as fit after its u16 count.
   @overview_marks_per_chunk div(65_535 - 2, 5)
   @authored_regions_per_section div(65_535 - 2, 21)
@@ -561,7 +564,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
     accessibility = accessibility_sections(sw, command)
     hidden_rows = hidden_rows_sections(sw, command)
-    file_identity = file_identity_sections(sw, :if_present, command)
+    pane_labels = pane_label_sections(sw, :if_present, command)
 
     sections =
       [header_section, rows_section | overlay.sections] ++
@@ -570,7 +573,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         overlay.scroll_presentation ++
         accessibility ++
         hidden_rows ++
-        file_identity
+        pane_labels
 
     sections_payload =
       command
@@ -597,7 +600,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         6 + byte_size(header_section) + IO.iodata_length(overlay.geometry) +
           IO.iodata_length(overlay.cursorline) + IO.iodata_length(overlay.scroll_presentation) +
           IO.iodata_length(accessibility) + IO.iodata_length(hidden_rows) +
-          IO.iodata_length(file_identity)
+          IO.iodata_length(pane_labels)
     }
 
     {binary, metrics}
@@ -736,7 +739,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       overlay.scroll_presentation ++
       accessibility ++
       hidden_rows_sections(sw, command) ++
-      file_identity_sections(sw, identity, command)
+      pane_label_sections(sw, identity, command)
   end
 
   # Section 0x0D: the store rows closed folds hide, only for an unwrapped resident store (header flag 0x04).
@@ -764,7 +767,6 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   defp hidden_rows_sections(%RenderWindow{}, _command), do: []
 
   @spec file_identity_sections(RenderWindow.t(), file_identity_update(), atom()) :: [binary()]
-  defp file_identity_sections(_window, :retain, _command), do: []
   defp file_identity_sections(%RenderWindow{file_identity: nil}, :if_present, _command), do: []
 
   # An omitted section retains identity in a delta, so clearing a previous identity is explicit.
@@ -788,6 +790,58 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       |> Writer.finish()
 
     [encode_section(command, @section_wc_file_identity, payload)]
+  end
+
+  @spec pane_label_sections(RenderWindow.t(), file_identity_update(), atom()) :: [binary()]
+  defp pane_label_sections(_window, :retain, _command), do: []
+
+  defp pane_label_sections(window, update, command) do
+    file_identity_sections(window, update, command) ++
+      review_source_sections(window.review_source, update, command) ++
+      review_frame_sections(window.review_frame, update, command)
+  end
+
+  @spec review_source_sections(RenderWindow.review_source() | nil, file_identity_update(), atom()) ::
+          [binary()]
+  defp review_source_sections(nil, :if_present, _command), do: []
+
+  defp review_source_sections(nil, :replace, command),
+    do: [encode_section(command, @section_wc_review_source, <<0::32, 0::32, 0::16>>)]
+
+  defp review_source_sections(%{ordinal: ordinal, total: total, path: path}, _update, command) do
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint32(:review_source_ordinal, ordinal)
+      |> Writer.uint32(:review_source_total, total)
+      |> Writer.string16(:review_source_path, path)
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_review_source, payload)]
+  end
+
+  @spec review_frame_sections(RenderWindow.review_frame() | nil, file_identity_update(), atom()) ::
+          [binary()]
+  defp review_frame_sections(nil, :if_present, _command), do: []
+
+  defp review_frame_sections(nil, :replace, command),
+    do: [encode_section(command, @section_wc_review_frame, <<0, 0::16, 0::16, 0::16>>)]
+
+  defp review_frame_sections(
+         %{title: title, footer: footer, keys: keys, focused: focused},
+         _,
+         command
+       ) do
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint8(:review_frame_flags, if(focused, do: 0x03, else: 0x01))
+      |> Writer.string16(:review_frame_title, title)
+      |> Writer.string16(:review_frame_footer, footer)
+      |> Writer.string16(:review_frame_keys, keys)
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_review_frame, payload)]
   end
 
   @spec encode_hidden_range(RenderWindow.hidden_range(), atom()) :: binary()
@@ -1332,13 +1386,40 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
         gutter_entry_sections(gutter.entries, retain?) ++
         authorship_sections(authorship) ++
         gutter_cursor_diagnostic(gutter.cursor_diagnostic) ++
-        diagnostic_overview_sections(overview)
+        diagnostic_overview_sections(overview) ++
+        review_mark_sections(gutter.review_marks)
 
     command
     |> Writer.new()
     |> Writer.append(<<@op_gui_gutter>>)
     |> Writer.uint8(:section_count, Enum.count(sections))
     |> Writer.append(sections)
+    |> Writer.finish()
+  end
+
+  @spec review_mark_sections(map()) :: [binary()]
+  defp review_mark_sections(marks) do
+    marks
+    |> Enum.sort()
+    |> Enum.chunk_every(div(65_535 - 2, 9))
+    |> Enum.map(fn chunk ->
+      payload =
+        :gui_gutter
+        |> Writer.new()
+        |> Writer.uint16(:review_mark_count, length(chunk))
+        |> Writer.append(Enum.map(chunk, &encode_review_mark/1))
+        |> Writer.finish()
+
+      encode_gutter_section(@section_gutter_review_marks, payload)
+    end)
+  end
+
+  @spec encode_review_mark({Row.row_id(), :removed | :added}) :: binary()
+  defp encode_review_mark({id, kind}) do
+    :gui_gutter
+    |> Writer.new()
+    |> Writer.uint64(:review_row_id, id)
+    |> Writer.uint8(:review_mark_kind, if(kind == :removed, do: 1, else: 2))
     |> Writer.finish()
   end
 

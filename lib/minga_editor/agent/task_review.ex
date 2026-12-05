@@ -4,6 +4,7 @@ defmodule MingaEditor.Agent.TaskReview do
   alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.UndoHistory
+  alias Minga.Design.Tokens
 
   @type key :: {pid(), UndoHistory.review_location()}
   @type entry ::
@@ -13,16 +14,21 @@ defmodule MingaEditor.Agent.TaskReview do
   @type location :: MingaEditor.Quickfix.entry()
   @type file_offer :: {pid(), String.t(), BufferProcess.task_review_offer()}
   @type diff_line :: {:added | :removed | :hunk | :note, String.t()}
+  @type status :: {Tokens.state_id() | nil, non_neg_integer()} | nil
+  @type file_decision ::
+          {Path.t(), non_neg_integer(), non_neg_integer(), UndoHistory.review_decision_lines()}
   @type t :: %__MODULE__{
           task: String.t(),
           title: String.t(),
           root: Path.t() | nil,
+          status: status(),
           pending: [entry()],
-          decisions: [{Path.t(), non_neg_integer(), non_neg_integer()}],
+          decisions: [file_decision()],
           unavailable: [String.t()],
           all: [{pid(), BufferProcess.review_target()}],
           selected: key() | nil,
-          inline_diff: {key(), [diff_line()]} | nil
+          inline_diff: {key(), [diff_line()]} | nil,
+          celebrate?: boolean()
         }
 
   @enforce_keys [:task, :title]
@@ -30,20 +36,22 @@ defmodule MingaEditor.Agent.TaskReview do
     :task,
     :title,
     :root,
+    :status,
     :selected,
     :inline_diff,
     pending: [],
     decisions: [],
     unavailable: [],
-    all: []
+    all: [],
+    celebrate?: false
   ]
 
   @spec new(String.t(), String.t()) :: t()
   def new(task, title), do: %__MODULE__{task: task, title: title}
 
-  @spec describe(t(), String.t(), Path.t() | nil) :: t()
-  def describe(%__MODULE__{} = review, title, root),
-    do: %{review | title: title, root: root}
+  @spec describe(t(), String.t(), Path.t() | nil, status()) :: t()
+  def describe(%__MODULE__{} = review, title, root, status),
+    do: %{review | title: title, root: root, status: status}
 
   @doc "Updates from one set of file observations. A missing history blocks completion, even when there are no offers."
   @spec refresh(t(), [file_offer()], [String.t()]) :: t()
@@ -59,9 +67,13 @@ defmodule MingaEditor.Agent.TaskReview do
     all = for {buffer, _, {_, target, _}} <- files, target != nil, do: {buffer, target}
 
     decisions =
-      for {_, path, {_, _, {kept, rejected}}} <- files,
+      for {_, path, {_, _, {kept, rejected, lines}}} <- files,
           kept + rejected > 0,
-          do: {path, kept, rejected}
+          do: {path, kept, rejected, lines}
+
+    celebrate? =
+      pending == [] and unavailable == [] and decisions != [] and
+        (review.celebrate? or review.pending != [])
 
     %{
       review
@@ -70,9 +82,22 @@ defmodule MingaEditor.Agent.TaskReview do
         all: all,
         unavailable: Enum.sort(unavailable),
         selected: retained_selection(review.selected, pending),
-        inline_diff: nil
+        inline_diff: nil,
+        celebrate?: celebrate?
     }
   end
+
+  @doc "Preserves a preview through refresh only while its displayed offer is unchanged."
+  @spec retain_preview(t(), t()) :: t()
+  def retain_preview(review, %__MODULE__{inline_diff: {key, _} = diff} = prior) do
+    {^key, _, _, offer, _} = selected(prior)
+
+    if match?({^key, _, _, ^offer, _}, selected(review)),
+      do: %{review | inline_diff: diff},
+      else: review
+  end
+
+  def retain_preview(review, %__MODULE__{}), do: review
 
   @spec first_position([{Document.position(), Document.position()}]) :: Document.position() | nil
   defp first_position([{position, _} | _]), do: position
@@ -88,9 +113,31 @@ defmodule MingaEditor.Agent.TaskReview do
   @spec selected(t()) :: entry() | nil
   def selected(%__MODULE__{pending: pending, selected: key}), do: List.keyfind(pending, key, 0)
 
+  @doc "Returns the selected offer's one-based position in the task's pending review order."
+  @spec selected_position(t()) ::
+          {pid(), Path.t(), BufferProcess.review_target(), pos_integer(), pos_integer()} | nil
+  def selected_position(%__MODULE__{pending: pending, selected: key}) do
+    {position, total} =
+      Enum.reduce(pending, {nil, 0}, fn
+        {{buffer, _} = selected, path, _, target, _}, {_, count} when selected == key ->
+          {{buffer, path, target, count + 1}, count + 1}
+
+        _entry, {position, count} ->
+          {position, count + 1}
+      end)
+
+    case position do
+      {buffer, path, target, ordinal} -> {buffer, path, target, ordinal, total}
+      nil -> nil
+    end
+  end
+
   @doc "Selects an exact offered change, leaving an already-selected preview open."
   @spec select(t(), key() | nil) :: t()
   def select(%__MODULE__{selected: key} = review, key), do: review
+
+  def select(%__MODULE__{} = review, nil),
+    do: %{review | selected: nil, inline_diff: nil}
 
   def select(%__MODULE__{} = review, key) do
     if List.keymember?(review.pending, key, 0),

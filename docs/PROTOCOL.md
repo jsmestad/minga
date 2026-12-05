@@ -79,6 +79,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0xB2` | gui_file_location_action | variable | Run a validated Finder or Terminal action on macOS; see [GUI protocol](GUI_PROTOCOL.md#0xb2-gui_file_location_action) |
 | `0xB3` | gui_diagnostics_drawer | variable | Commit a Diagnostics drawer offer and its resident rows; see [GUI protocol](GUI_PROTOCOL.md#0xb3-gui_diagnostics_drawer) |
 | `0xB5` | gui_quickfix_drawer | variable | Commit the shared quickfix list shown in the `*quickfix*` drawer; see [GUI protocol](GUI_PROTOCOL.md#0xb5-gui_quickfix_drawer) |
+| `0xB6` | gui_task_review | variable | Commit a mounted Review pane's semantic document and exact decision offer; see [GUI protocol](GUI_PROTOCOL.md#0xb6-gui_task_review) |
 
 ### BEAM → Frontend (Config Commands)
 

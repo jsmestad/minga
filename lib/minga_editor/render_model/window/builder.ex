@@ -29,6 +29,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.Core.WrapMap
   alias Minga.Diagnostics.Diagnostic
   alias Minga.Editing
+  alias MingaEditor.Agent.TaskReview.SourceProjection
   alias MingaEditor.DisplayMap
   alias MingaEditor.FoldMap
   alias MingaEditor.HoverPopup
@@ -53,6 +54,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias MingaEditor.Renderer.WrapLayout
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.RenderModel.Window.WindowDiagnostics
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias Minga.RenderModel.Window.Annotation
   alias Minga.RenderModel.Window.Cursorline
   alias Minga.RenderModel.Window.DiagnosticRange
@@ -452,7 +454,11 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       text_presentation_id: text_presentation.presentation_id,
       content_kind: content_kind,
       accessibility_label: accessibility_label(snapshot),
-      file_identity: file_identity(state, buffer, scroll),
+      file_identity: file_identity(state, buffer, scroll, win_id),
+      review_source:
+        TaskReviewWorkflow.source_header(state.workspace.review_source, win_id, buffer, snapshot),
+      review_frame:
+        review_frame(win_layout, Map.get(state.workspace.review_frames, win_id), is_active),
       accessibility_generation: window.accessibility_generation,
       accessibility_cursor: accessibility_cursor,
       accessibility_selection_ranges: accessibility_selection_ranges,
@@ -476,7 +482,14 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           resident_entries,
           row_store_mode,
           state.frame_seq,
-          authorship_entries
+          authorship_entries,
+          review_marks(
+            state.workspace.review_projection,
+            scroll,
+            ctx,
+            row_store_mode,
+            {resident_entries, retain_ctx}
+          )
         ),
       cursorline:
         build_cursorline(content_row, display_cursor_row, is_active, cursor_on_screen?, ctx),
@@ -630,6 +643,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        ),
        do: result.payloads
 
+  @spec review_frame(map(), TaskReviewWorkflow.frame_labels() | nil, boolean()) ::
+          RenderWindow.review_frame() | nil
+  defp review_frame(%{review_frame: true}, {title, footer, keys}, focused),
+    do: %{title: title, footer: footer, keys: keys, focused: focused}
+
+  defp review_frame(_layout, _labels, _focused), do: nil
+
   @spec authorship_presentation_entries(
           boolean(),
           map() | nil,
@@ -691,8 +711,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     )
   end
 
-  @spec file_identity(state(), pid(), WindowScroll.t()) :: RenderWindow.file_identity() | nil
-  defp file_identity(state, buffer, scroll) do
+  @spec file_identity(state(), pid(), WindowScroll.t(), non_neg_integer()) ::
+          RenderWindow.file_identity() | nil
+  # Review has its own semantic heading, not a focused file identity.
+  defp file_identity(%{workspace: %{task_review: %{window_id: id}}}, _buffer, _scroll, id),
+    do: nil
+
+  defp file_identity(state, buffer, scroll, _id) do
     case state.workspace.file_identities[buffer] do
       %{basename: basename, directory: directory, qualifier: qualifier} ->
         %{
@@ -1532,6 +1557,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       |> Enum.map_reduce(registry, fn {virtual_text, ordinal}, registry ->
         text = virtual_text_to_string(virtual_text)
         {spans, registry} = virtual_text_spans(virtual_text, registry)
+        spans = paint_virtual_row(spans, virtual_text, ctx.content_w)
 
         row = %Row{
           row_id:
@@ -1777,7 +1803,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       end
 
     band_width =
-      if Decorations.generated_row_backgrounds?(ctx.decorations), do: ctx.content_w
+      if Decorations.generated_row_backgrounds?(ctx.decorations) or
+           Enum.any?(ctx.decorations.virtual_texts, &(&1.group == :task_review_source)),
+         do: ctx.content_w
 
     :erlang.phash2({
       decoration_composition_key(ctx, resident?),
@@ -3286,7 +3314,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp build_visual_row_entry(
          buf_line,
          {:virtual_line, vt},
-         _ctx,
+         ctx,
          _row_source,
          visual_identity_index,
          retain_ctx,
@@ -3295,6 +3323,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     text = virtual_text_to_string(vt)
 
     {spans, font_registry} = virtual_text_spans(vt, font_registry)
+    spans = paint_virtual_row(spans, vt, ctx.content_w)
 
     {%Row{
        row_id:
@@ -3722,7 +3751,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           [visual_row_entry()],
           :windowed | {:resident, non_neg_integer()},
           non_neg_integer() | nil,
-          [visual_row_entry()]
+          [visual_row_entry()],
+          %{optional(Row.row_id()) => :added | :removed}
         ) :: Gutter.t() | nil
   defp build_gutter(
          %WindowScroll{} = scroll,
@@ -3731,7 +3761,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          visual_entries,
          row_store_mode,
          frame_seq,
-         authorship_entries
+         authorship_entries,
+         review_marks
        )
        when content_kind in [:buffer, :agent_chat] do
     %WindowScroll{
@@ -3768,6 +3799,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       line_number_width: line_number_width,
       sign_col_width: sign_col_width,
       entries: build_gutter_entries(scroll, ctx, line_count, visual_entries, row_store_mode),
+      review_marks: review_marks,
       authorship:
         gutter_authorship(scroll, content_kind, authorship_entries, row_store_mode, frame_seq)
     }
@@ -3780,9 +3812,93 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          _visual_entries,
          _mode,
          _frame_seq,
-         _authorship_entries
+         _authorship_entries,
+         _review_marks
        ),
        do: nil
+
+  # Selected marks are sparse. Derive the retained resident IDs from the very
+  # same line identity and placement slots as compose_virtual_rows/5, not from
+  # visible-line ranks or a second slot allocator. Windowed marks use the
+  # exact allocated slots and row payload of this frame.
+  @spec review_marks(
+          SourceProjection.t() | nil,
+          WindowScroll.t(),
+          Context.t(),
+          :windowed | {:resident, non_neg_integer()},
+          {[visual_row_entry()], retain_ctx()}
+        ) :: %{optional(Row.row_id()) => :added | :removed}
+  defp review_marks(projection, scroll, ctx, mode, {entries, retain_ctx}) do
+    if SourceProjection.observed?(projection, scroll.window, scroll.snapshot) do
+      case mode do
+        {:resident, _} ->
+          resident_review_marks(projection, frame_layout(scroll), retain_ctx)
+
+        :windowed ->
+          windowed_review_marks(projection, ctx.decorations, entries, retain_ctx)
+      end
+    else
+      %{}
+    end
+  end
+
+  @spec resident_review_marks(SourceProjection.t(), RowLayout.t(), retain_ctx()) :: map()
+  defp resident_review_marks(projection, layout, retain_ctx) do
+    marks =
+      Map.new(projection.added, fn line ->
+        {_, head, _, _} = RowLayout.store_wire_group(layout, line)
+        kind = if head == :line, do: :normal, else: :fold_start
+        {Row.stable_id(kind, durable_source_id(retain_ctx, line)), :added}
+      end)
+
+    anchors = MapSet.new(projection.removed, fn %{anchor: {line, _}} -> line end)
+
+    Enum.reduce(anchors, marks, fn line, marks ->
+      {above, below} = RowLayout.virtual_lines(layout, line)
+      source_id = durable_source_id(retain_ctx, line)
+
+      for {placement, rows} <- [above: above, below: below],
+          {%{group: :task_review_source}, ordinal} <- Enum.with_index(rows),
+          reduce: marks do
+        marks ->
+          row_id =
+            Row.stable_decoration_id(:virtual_line, source_id, virtual_slot(placement, ordinal))
+
+          Map.put(marks, row_id, :removed)
+      end
+    end)
+  end
+
+  @spec windowed_review_marks(
+          SourceProjection.t(),
+          Decorations.t(),
+          [visual_row_entry()],
+          retain_ctx()
+        ) ::
+          map()
+  defp windowed_review_marks(projection, decorations, entries, retain_ctx) do
+    added = MapSet.new(projection.added)
+
+    removed =
+      for %{group: :task_review_source, anchor: {line, _}, id: id} <- decorations.virtual_texts,
+          {:ok, slot} <- [Map.fetch(retain_ctx.decoration_slots, {line, :virtual_line, id})],
+          into: MapSet.new() do
+        Row.stable_decoration_id(:virtual_line, durable_source_id(retain_ctx, line), slot)
+      end
+
+    Enum.reduce(entries, %{}, fn %{row: row}, marks ->
+      cond do
+        MapSet.member?(removed, row.row_id) ->
+          Map.put(marks, row.row_id, :removed)
+
+        row.row_type in [:normal, :fold_start] and MapSet.member?(added, row.buf_line) ->
+          Map.put(marks, row.row_id, :added)
+
+        true ->
+          marks
+      end
+    end)
+  end
 
   # Diagnostics stay out of the gutter's columns (docs/design/marks.md); the gutter
   # carries the whole document's marks only for the frontend's scrollbar overview.
@@ -4010,6 +4126,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp horizontal_aperture(_scroll, _resident, _content_kind, _capabilities), do: nil
 
   @spec gutter_metrics(WindowScroll.t(), RenderWindow.content_kind()) :: GutterMetrics.t()
+  defp gutter_metrics(%WindowScroll{win_layout: %{review_text: true}}, _content_kind),
+    do: %GutterMetrics{line_number_width: 0, sign_col_width: 0}
+
   defp gutter_metrics(%WindowScroll{} = scroll, content_kind)
        when content_kind in [:buffer, :agent_chat] do
     line_count = max(scroll.snapshot.line_count, 0)
@@ -5397,6 +5516,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp virtual_text_spans(%{segments: segments}, %FontRegistry{} = font_registry) do
     segments_to_spans(segments, font_registry)
   end
+
+  @spec paint_virtual_row([Span.t()], Decorations.VirtualText.t(), pos_integer()) :: [Span.t()]
+  defp paint_virtual_row(spans, %{group: :task_review_source, segments: [{_, face}]}, aperture),
+    do: paint_row_background(spans, face.bg, aperture)
+
+  defp paint_virtual_row(spans, _virtual_text, _aperture), do: spans
 
   @spec segments_to_spans([{String.t(), Minga.Core.Face.t()}], FontRegistry.t()) ::
           {[Span.t()], FontRegistry.t()}

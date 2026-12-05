@@ -90,6 +90,7 @@ func TestChromeTokenScaleConvertsEachTypographyStep(t *testing.T) {
 		{"toolbar", textToolbar, treatmentBold},
 		{"heading", textHeading, treatmentBold},
 		{"illustration", textIllustration, treatmentGlyph},
+		{"completion", textCompletion, treatmentBold},
 		{"action", textAction, treatmentGlyph},
 	}
 	p := bootstrapPalette()

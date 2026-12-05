@@ -908,6 +908,9 @@ struct GUIFrameSwiftUIInvalidationTests {
                 "@ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()",
                 "@ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()",
             ]),
+            ("TaskReviewPaneState", "Sources/Views/EditorChrome/TaskReviewPaneState.swift", [
+                "@ObservationIgnored private var presentations: [UInt16: ReviewDrawWitness] = [:]",
+            ]),
             ("FileTreeState", "Sources/Views/Sidebar/FileTreeState.swift", [
                 "@ObservationIgnored private let localPresentationStore: LocalPresentationStore",
             ]),
@@ -964,6 +967,7 @@ struct GUIFrameSwiftUIInvalidationTests {
             "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "callback",
             "@ObservationIgnored public let keyboardPresentation = ApprovalKeyboardPresentation()": "dependency",
             "@ObservationIgnored public let requestPresentation = ApprovalKeyboardPresentation()": "dependency",
+            "@ObservationIgnored private var presentations: [UInt16: ReviewDrawWitness] = [:]": "dependency",
         ]
         let allowedIgnoredReasons: Set<String> = ["task", "callback", "clock", "cache", "decoder", "builder", "dependency"]
         #expect(Set(owners.flatMap(\.ignored)) == Set(ignoredReasons.keys))

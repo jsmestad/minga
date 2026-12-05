@@ -232,7 +232,7 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 					plain := protocol.GutterEntry{BufferLine: 8}
 					folded := protocol.GutterEntry{BufferLine: 8, DisplayType: fold.display}
 					paint := func(entry protocol.GutterEntry) *lipgloss.Canvas {
-						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, current, 0x223344)))
+						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, 0, current, 0x223344)))
 					}
 					want, got := paint(plain), paint(folded)
 					sign := got.CellAt(foldCol, 0)
@@ -272,7 +272,7 @@ func TestGitGutterSignsSitBetweenTheNumberAndTheFoldMark(t *testing.T) {
 		color string
 	}{{1, "#30A040"}, {2, "#E0B040"}} {
 		entry := protocol.GutterEntry{BufferLine: 1, DisplayType: 1, SignType: tc.sign}
-		line := model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, false, 0)
+		line := model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, 0, false, 0)
 		canvas := lipgloss.NewCanvas(gutterRenderWidth(gutter), 1).Compose(lipgloss.NewLayer(line))
 		// The sign follows the number, with a blank cell between them, and the fold mark follows the sign.
 		if blank := canvas.CellAt(gutterNumberCells(gutter), 0); blank == nil || blank.Content != " " {

@@ -905,6 +905,28 @@ public struct ContentView<EditorSurface: View>: View {
                         }
                     }
 
+                ForEach(input.taskReviewPaneState.panes) { pane in
+                    if let rect = pane.content.paneGeometry?.totalRect {
+                        let owner = gui.focusOwnerState.decodedOwner
+                        TaskReviewPaneView(
+                            pane: pane, state: input.taskReviewPaneState,
+                            focused: owner?.surface == 0 && owner?.windowID == UInt32(pane.id),
+                            theme: input.currentTheme,
+                            sendAction: translatedAction { (action: TaskReviewPaneView.Action) in
+                                switch action {
+                                case .intent(let windowID, let generation, let offer, let intent):
+                                    .taskReviewAction(windowID: windowID, generation: generation, offer: offer, intent: intent)
+                                case .scroll(let windowID, let rows):
+                                    .scrollBatch(windowID: windowID, deltaLines: rows, direction: rows > 0 ? 0 : 1)
+                                }
+                            }
+                        )
+                        .frame(width: CGFloat(rect.width) * geo.cellWidth, height: CGFloat(rect.height) * geo.cellHeight)
+                        .clipped()
+                        .offset(x: CGFloat(rect.col) * geo.cellWidth, y: CGFloat(rect.row) * geo.cellHeight)
+                    }
+                }
+
                 if input.agentChatState.visible, let rect = input.agentChatState.conversationRect {
                     agentConversationSurface(input, rect: rect, geometry: geo)
                 }

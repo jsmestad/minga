@@ -55,7 +55,29 @@ defmodule Minga.Storyboard.MingaStateTest do
     Session.stop(keyboard)
 
     click = Enum.reduce(entry.click_reach, Session.start(entry.start), &Session.click(&2, &1))
+    EditorCase.wait_until(click.ctx, &(Registry.classify(Session.model(click, &1)) == entry.id))
     assert Registry.classify(Session.model(click)) == entry.id
+    Session.stop(click)
+  end
+
+  test "counted Keep all and Save then reject reach their distinct confirmation scenarios" do
+    for {from, key, expected, prompt} <- [
+          {"minga.review.buffer", "Y", "minga.review.keep_all.confirm",
+           "Keep all 2 changes in 2 files? Kept changes stay marked until your next commit."},
+          {"minga.whichkey", "u", "minga.reject_all.confirm",
+           "Save 1 file, then reject 3 changes in 2 files?"}
+        ] do
+      session = Registry.drive(from)
+
+      try do
+        model = session |> Session.press(key) |> Session.model()
+        assert model.minibuffer_prompt == prompt
+        assert model.ui.minibuffer.mode == :review_confirm
+        assert Registry.classify(model) == expected
+      after
+        Session.stop(session)
+      end
+    end
   end
 
   test "the blocked tool shortcut selects a step and Escape closes the folder question" do
@@ -104,11 +126,35 @@ defmodule Minga.Storyboard.MingaStateTest do
         assert Registry.classify(model) == id
 
         for check <- entry.checks do
-          assert Check.run(check, model) == :ok, check.name
+          result = Check.run(check, model)
+          assert result == :ok, "#{id}: #{check.name}: #{inspect(result)}\n#{model.review_text}"
         end
       after
         Session.stop(session)
       end
+    end
+  end
+
+  test "Review modeline names the focused review and then its actual source file" do
+    session = Registry.drive("minga.review.buffer")
+
+    try do
+      review = Session.model(session)
+      segments = Model.modeline_segments(review)
+      assert %{text: "*minga-review*"} = Enum.find(segments, &(&1.id == :filename))
+      assert %{text: "Minga done 2 to review"} = Enum.find(segments, &(&1.id == :minga))
+      refute Enum.any?(segments, &(&1.id in [:filetype, :needs_you]))
+
+      source = session |> Session.press("↩") |> Session.model()
+      segments = Model.modeline_segments(source)
+      assert %{text: name} = Enum.find(segments, &(&1.id == :filename))
+      assert name =~ Path.basename(Session.default_file())
+      assert %{text: "Elixir"} = Enum.find(segments, &(&1.id == :filetype))
+      assert %{text: "Minga done 2 to review"} = Enum.find(segments, &(&1.id == :minga))
+      assert Enum.any?(segments, &(&1.id == :change))
+      refute Enum.any?(segments, &(&1.id == :needs_you))
+    after
+      Session.stop(session)
     end
   end
 

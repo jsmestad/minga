@@ -900,6 +900,26 @@ defmodule Minga.Buffer.Provenance do
         |> traced_flip(ids, false)
         |> without_receipt()
 
+  @doc "Reads the inverse byte splices for exactly these applied groups, without building a reverted document."
+  @spec review_reversal(t(), nonempty_list(group_id())) :: [change()]
+  def review_reversal(%__MODULE__{} = prov, ids) do
+    [first | rest] = Enum.map(ids, &Map.fetch!(prov.groups, &1).runs)
+    touched = Enum.reduce(rest, first, &:gb_sets.union/2)
+
+    groups =
+      Enum.reduce(
+        ids,
+        prov.groups,
+        &Map.update!(&2, &1, fn group -> %{group | applied: false} end)
+      )
+
+    for id <- :gb_sets.to_list(touched),
+        {:ok, run, offset} = RunTree.fetch(prov.tree, id),
+        run.live != live?(run, groups) do
+      if run.live, do: {offset, run.bytes, ""}, else: {offset, 0, run.text}
+    end
+  end
+
   @doc """
   Takes out, as an untracked change, the whitespace that a newer `layout` group wrote inside the text of the `targets` groups.
 

@@ -12,6 +12,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias Minga.Buffer
+  alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Project.FileRef, as: ProjectFileRef
   alias Minga.Config
 
@@ -53,7 +54,7 @@ defmodule MingaEditor.Commands.BufferManagement do
           | {:save_quit, save_quit_origin()}
           | {:save_as, Buffer.save_intent()}
           | {:quit_save, QuitPrompt.origin(), [{pid(), String.t()}], String.t()}
-          | {:then, {save_then(), [String.t()]}}
+          | {:then, {save_then(), [String.t()], BufferProcess.task_reject_offer() | nil}}
   @typedoc """
   What runs after `save_then/3` saves a buffer, or fails to: `apply(module, function, [state, outcome | args])`, where `outcome` is `:saved` or `{:not_saved, reason}`.
   """
@@ -2495,15 +2496,35 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec save_then(state(), pid(), save_then(), [String.t()]) :: state()
   def save_then(state, buffer, {module, function, args} = then, drop_tasks \\ [])
       when is_pid(buffer) and is_atom(module) and is_atom(function) and is_list(args) do
-    continuation =
-      {:save_after_format, buffer, Buffer.version(buffer), {:then, {then, drop_tasks}}}
+    save_then_version(state, buffer, Buffer.version(buffer), {then, drop_tasks, nil})
+  catch
+    :exit, _reason -> run_save_then(state, then, {:not_saved, :buffer_closed})
+  end
+
+  @doc "Saves only the offered file version, carrying the exact Reject units through formatting."
+  @spec save_then_reject(state(), BufferProcess.task_reject_offer(), save_then(), [String.t()]) ::
+          state()
+  def save_then_reject(state, %{buffer: buffer, version: version} = offer, then, drop_tasks) do
+    if BufferProcess.task_reject_current?(buffer, offer),
+      do: save_then_version(state, buffer, version, {then, drop_tasks, offer}),
+      else: run_save_then(state, then, {:not_saved, :stale_review})
+  catch
+    :exit, _reason -> run_save_then(state, then, {:not_saved, :buffer_closed})
+  end
+
+  @spec save_then_version(
+          state(),
+          pid(),
+          non_neg_integer(),
+          {save_then(), [String.t()], BufferProcess.task_reject_offer() | nil}
+        ) :: state()
+  defp save_then_version(state, buffer, version, then) do
+    continuation = {:save_after_format, buffer, version, {:then, then}}
 
     case maybe_format_on_save(state, buffer, continuation) do
       {:pending, state} -> state
       {:ready, state} -> elem(finish_save_continuation(state, continuation, :unchanged), 1)
     end
-  catch
-    :exit, _reason -> run_save_then(state, then, {:not_saved, :buffer_closed})
   end
 
   @spec saved_version(format_terminal(), non_neg_integer()) ::
@@ -2519,14 +2540,26 @@ defmodule MingaEditor.Commands.BufferManagement do
   defp saved_version({:failed, _reason}, requested), do: {:ok, requested}
   defp saved_version(_stale_or_canceled, _requested), do: {:not_saved, :changed_during_format}
 
-  @spec save_then_now(state(), pid(), non_neg_integer(), {save_then(), [String.t()]}) ::
-          save_result()
-  defp save_then_now(state, buffer, version, {then, drop_tasks}) do
+  @spec save_then_now(
+          state(),
+          pid(),
+          non_neg_integer(),
+          {save_then(), [String.t()], BufferProcess.task_reject_offer() | nil}
+        ) :: save_result()
+  defp save_then_now(state, buffer, version, {then, drop_tasks, offer}) do
     opts = [drop_minga_waits: drop_tasks] ++ save_transform_opts(buffer)
 
-    case Buffer.save_if_version(buffer, version, opts) do
+    saved =
+      if offer,
+        do: BufferProcess.save_task_reject(buffer, version, offer, opts),
+        else: Buffer.save_if_version(buffer, version, opts)
+
+    case saved do
       :ok ->
         {:ok, run_save_then(state, then, :saved)}
+
+      {:ok, exact} ->
+        {:ok, run_save_then(state, then, {:saved, exact})}
 
       {:error, :file_changed} ->
         state = handle_file_changed_on_save(state, buffer)
@@ -2539,7 +2572,11 @@ defmodule MingaEditor.Commands.BufferManagement do
     :exit, _reason -> {:error, run_save_then(state, then, {:not_saved, :buffer_closed})}
   end
 
-  @spec run_save_then(state(), save_then(), :saved | {:not_saved, term()}) :: state()
+  @spec run_save_then(
+          state(),
+          save_then(),
+          :saved | {:saved, BufferProcess.task_reject_offer()} | {:not_saved, term()}
+        ) :: state()
   defp run_save_then(state, {module, function, args}, outcome),
     do: apply(module, function, [state, outcome | args])
 
@@ -2563,12 +2600,12 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec finish_save_continuation(state(), save_continuation(), format_terminal()) :: save_result()
   defp finish_save_continuation(
          state,
-         {:save_after_format, buf, requested_version, {:then, {then, drop_tasks}}},
+         {:save_after_format, buf, requested_version, {:then, then}},
          terminal
        ) do
     case saved_version(terminal, requested_version) do
-      {:ok, version} -> save_then_now(state, buf, version, {then, drop_tasks})
-      {:not_saved, reason} -> {:error, run_save_then(state, then, {:not_saved, reason})}
+      {:ok, version} -> save_then_now(state, buf, version, then)
+      {:not_saved, reason} -> {:error, run_save_then(state, elem(then, 0), {:not_saved, reason})}
     end
   end
 

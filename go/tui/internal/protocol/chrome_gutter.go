@@ -94,6 +94,10 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 			if !overview.marks(section) {
 				gutter.DecodeError = "malformed diagnostic overview marks"
 			}
+		case 0x0C:
+			if !decodeGutterReviewMarks(section, &gutter) {
+				gutter.DecodeError = "malformed gutter review marks"
+			}
 		}
 	}
 	if overview.sawHeader && !overview.retain && !overview.sawMarks {
@@ -115,8 +119,38 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 		(gutter.Resident != nil && gutter.CursorLine >= gutter.Resident.LineCount)) {
 		gutter.DecodeError = "cursor diagnostic without a valid active gutter position"
 	}
+	if len(gutter.ReviewMarks) != 0 && (!sawWindow || !sawConfig) {
+		gutter.DecodeError = "gutter review marks missing window or config"
+	}
 
 	return gutter, gutterSummary(gutter), offset
+}
+
+// Each chunk contributes to the same complete snapshot; no chunks clears it.
+func decodeGutterReviewMarks(section []byte, gutter *Gutter) bool {
+	const entrySize = 9 // row ID (u64) + mark kind (u8)
+	if len(section) < 2 {
+		return false
+	}
+	count := int(u16(section, 0))
+	if len(section) != 2+count*entrySize {
+		return false
+	}
+	if count > 0 && gutter.ReviewMarks == nil {
+		gutter.ReviewMarks = make(map[uint64]GutterReviewMarkKind, count)
+	}
+	for offset := 2; offset < len(section); offset += entrySize {
+		id := binary.BigEndian.Uint64(section[offset:])
+		kind := GutterReviewMarkKind(section[offset+8])
+		if id == 0 || (kind != GutterReviewRemoved && kind != GutterReviewAdded) {
+			return false
+		}
+		if _, exists := gutter.ReviewMarks[id]; exists {
+			return false
+		}
+		gutter.ReviewMarks[id] = kind
+	}
+	return true
 }
 
 // gutterOverviewCheck validates the gutter's diagnostic overview (sections 0x0A and 0x0B). The overview marks the

@@ -62,6 +62,15 @@ public final class MinibufferState {
     /// changed length (e.g., delete one char then type one char).
     public var inputVersion: Int = 0
 
+    let confirmationPresentation = ApprovalKeyboardPresentation()
+
+    /// Keyboard answers are acquired only after the exact question drew in the editor window.
+    public func presentedConfirmation(in window: NSWindow?, receivedAt: TimeInterval) -> UInt32? {
+        guard visible, mode == .reviewConfirm, generation != 0,
+              confirmationPresentation.paintedKeyOffer(in: window, receivedAt: receivedAt) == UInt64(generation) else { return nil }
+        return generation
+    }
+
     private var presentedReviewGeneration: UInt32 = 0
 
     /// Marks the exact Confirm control after it enters the SwiftUI view tree.
@@ -102,6 +111,12 @@ public final class MinibufferState {
                 input: String, context: String, selectedIndex: UInt16,
                 totalCandidates: UInt16 = 0, generation: UInt32,
                 rawCandidates: [Wire.MinibufferCandidate]) {
+        if self.mode == .reviewConfirm || mode == .reviewConfirm {
+            if self.visible != visible || self.mode != mode || self.generation != generation ||
+                self.prompt != prompt || !self.candidates.map(\.itemID).elementsEqual(rawCandidates.lazy.map(\.id)) {
+                confirmationPresentation.reset()
+            }
+        }
         self.visible = visible
         self.generation = generation
         self.mode = mode
@@ -123,6 +138,7 @@ public final class MinibufferState {
     }
 
     public func hide() {
+        if mode == .reviewConfirm { confirmationPresentation.reset() }
         visible = false
         candidates = []
     }

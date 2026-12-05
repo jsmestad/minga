@@ -31,6 +31,36 @@ private func captureFrame(_ action: (ProtocolEncoder) -> Void) -> Data {
     return raw.subdata(in: 4..<(4 + len))
 }
 
+@Suite("Encoder Binary: Review")
+struct EncoderTaskReviewTests {
+    @Test("Field presses preserve reserved logical lines and the displayed offer")
+    func fieldPress() {
+        let payload = captureFrame {
+            #expect($0.send(.taskReviewAction(windowID: 0x1234, generation: 1, offer: 2,
+                                             intent: .field(line: 0xFFFFFFF1, index: 256))).wasAccepted)
+        }
+        #expect(payload == Data([0x07, 0x80, 0x12, 0x34,
+                                 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2,
+                                 0, 0xFF, 0xFF, 0xFF, 0xF1, 1, 0]))
+    }
+
+    @Test("Fit has no consent and decision keys have no target substitution fields")
+    func fitAndKeep() {
+        let fit = captureFrame {
+            #expect($0.send(.taskReviewAction(windowID: 7, generation: 1, offer: 0,
+                                             intent: .fit(columns: 31, rows: 12))).wasAccepted)
+        }
+        #expect(fit == Data([0x07, 0x80, 0, 7,
+                             0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                             4, 0, 31, 0, 12]))
+        let keep = captureFrame {
+            #expect($0.send(.taskReviewAction(windowID: 7, generation: 1, offer: 17, intent: .keep)).wasAccepted)
+        }
+        #expect(keep == Data([0x07, 0x80, 0, 7,
+                              0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 17, 1]))
+    }
+}
+
 @Suite("Encoder Binary: Scroll Batch")
 struct EncoderScrollBatchTests {
     @Test("vertical scroll batches still use the six-byte input layout", arguments: [Int16(257), -257])

@@ -270,9 +270,17 @@ defmodule Minga.Storyboard.FlowInvariantsTest do
     end)
   end
 
-  defp review_offers_action?(%Model{review_text: text, focus: %{surface: :editor}})
+  defp review_offers_action?(%Model{
+         review_text: text,
+         focus: %{surface: :editor},
+         ui: %{task_review: %{nodes: nodes}}
+       })
        when is_binary(text) do
-    String.contains?(text, ["y Keep", "q Close"])
+    Enum.any?(nodes, fn node ->
+      Enum.any?(node.fields, fn field ->
+        field.action in [{:command, :task_review_keep}, {:command, :task_review_close}]
+      end)
+    end)
   end
 
   defp review_offers_action?(%Model{}), do: false

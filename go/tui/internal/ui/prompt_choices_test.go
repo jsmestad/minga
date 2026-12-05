@@ -75,6 +75,76 @@ func TestPromptChoicesUseAuthoredMinibufferRowAtNarrowWidths(t *testing.T) {
 	}
 }
 
+func TestReviewPromptFrameFitsTheScopeAndExactChoices(t *testing.T) {
+	model := New(80, 24, nil)
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 7}}
+	mini := protocol.Minibuffer{Visible: true, Mode: reviewConfirmationMode, Generation: 71, CursorPos: 0xFFFF,
+		Prompt: "Reject all 3 changes in 2 files from “Update project…”? Your edits stay.",
+		Items: []protocol.MinibufferCandidate{
+			{ID: "Yes", Label: "Yes", Annotation: "y"},
+			{ID: "No", Label: "No", Annotation: "n / Esc"},
+		},
+	}
+	shown := renderPromptChoiceFixture(&model, mini)
+	if model.layout.footer.Height != 4 || !strings.Contains(shown, mini.Prompt) ||
+		!strings.Contains(shown, "╭") || !strings.Contains(shown, "y Yes n / Esc No") {
+		t.Fatalf("framed Review prompt lost the question or its keys: %q", shown)
+	}
+	for _, item := range mini.Items {
+		zone := waitForZone(t, model, zoneIDPromptChoice(mini.Generation, item.ID))
+		if zone.StartY != model.layout.footer.Y+2 || zone.EndY != zone.StartY {
+			t.Fatalf("Review choice escaped the bottom border: %+v", zone)
+		}
+		click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: zone.StartX, Y: zone.StartY})
+		presented, _ := model.presentedPromptReviewHandler()
+		packet, ok := presented(click)
+		want := protocol.EncodeGUISemanticItemActivate(4, 1, mini.Generation, []byte(item.ID))
+		if !ok || !bytes.Equal(packet, want) {
+			t.Fatalf("Review choice sent %x, want %x", packet, want)
+		}
+	}
+}
+
+func TestReviewConfirmationCarriesOnlyTheQuestionAcquiredBeforeInput(t *testing.T) {
+	model := New(80, 24, nil)
+	model.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 7}}
+	mini := protocol.Minibuffer{Visible: true, Mode: reviewConfirmationMode, Generation: 71, CursorPos: 0xFFFF,
+		Prompt: "Reject 3 changes from one task?",
+		Items:  []protocol.MinibufferCandidate{{ID: "Yes", Label: "Yes", Annotation: "y"}, {ID: "No", Label: "No", Annotation: "n"}},
+	}
+	renderPromptChoiceFixture(&model, mini)
+	zone := waitForZone(t, model, zoneIDPromptChoice(71, "Yes"))
+	oldMouse, _ := model.presentedPromptReviewHandler()
+	click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: zone.StartX, Y: zone.StartY})
+	if model.reviewConfirmationInput() == nil {
+		t.Fatal("the fully displayed question has no input binding")
+	}
+	oldKeys := model.reviewConfirm.keys
+	yes := tea.KeyPressMsg{Code: 'y', Text: "y"}
+	repeat := yes
+	repeat.IsRepeat = true
+
+	mini.Generation++
+	mini.Prompt = strings.Repeat("Unseen", 40)
+	if shown := renderPromptChoiceFixture(&model, mini); strings.Contains(shown, "y Yes") {
+		t.Fatalf("clipped question still shows Yes: %q", shown)
+	}
+	model.reviewConfirmationInput()
+	if got := model.reviewConfirm.keys.capture(yes); got != nil {
+		t.Fatalf("clipped question authorized a write: %#v", got)
+	}
+	if got := oldKeys.capture(yes); got != (presentedReviewChoice{71, "Yes"}) {
+		t.Fatalf("previously acquired key was rebound: %#v", got)
+	}
+	if got := oldKeys.capture(repeat); got != nil {
+		t.Fatalf("held key became an answer: %#v", got)
+	}
+	want := protocol.EncodeGUISemanticItemActivate(4, 1, 71, []byte("Yes"))
+	if got, ok := oldMouse(click); !ok || !bytes.Equal(got, want) {
+		t.Fatalf("previously acquired pointer action was rebound: %x", got)
+	}
+}
+
 func TestPromptChoicesFitUnequalLabels(t *testing.T) {
 	for _, width := range []int{10, 80} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

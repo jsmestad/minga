@@ -10,6 +10,47 @@ defmodule Minga.Protocol.Encode do
 
   alias Minga.Protocol.EncodingError
 
+  @spec encode_task_review_node_kind(atom()) :: non_neg_integer()
+  def encode_task_review_node_kind(:header), do: 0
+  def encode_task_review_node_kind(:actions), do: 1
+  def encode_task_review_node_kind(:task), do: 2
+  def encode_task_review_node_kind(:summary), do: 3
+  def encode_task_review_node_kind(:section), do: 4
+  def encode_task_review_node_kind(:file), do: 5
+  def encode_task_review_node_kind(:change), do: 6
+  def encode_task_review_node_kind(:diff), do: 7
+  def encode_task_review_node_kind(:outcome), do: 8
+  def encode_task_review_node_kind(:empty_action), do: 9
+  def encode_task_review_node_kind(:hint), do: 10
+  def encode_task_review_node_kind(:space), do: 11
+  def encode_task_review_node_kind(_), do: 0
+
+  @spec encode_task_review_field_role(atom()) :: non_neg_integer()
+  def encode_task_review_field_role(:plain), do: 0
+  def encode_task_review_field_role(:title), do: 1
+  def encode_task_review_field_role(:meta), do: 2
+  def encode_task_review_field_role(:section), do: 3
+  def encode_task_review_field_role(:file), do: 4
+  def encode_task_review_field_role(:done), do: 5
+  def encode_task_review_field_role(:blocked), do: 6
+  def encode_task_review_field_role(:key), do: 7
+  def encode_task_review_field_role(:primary_key), do: 8
+  def encode_task_review_field_role(:keep_key), do: 9
+  def encode_task_review_field_role(:reject_key), do: 10
+  def encode_task_review_field_role(:action), do: 11
+  def encode_task_review_field_role(:primary_action), do: 12
+  def encode_task_review_field_role(:position), do: 13
+  def encode_task_review_field_role(:current), do: 14
+  def encode_task_review_field_role(:hunk), do: 15
+  def encode_task_review_field_role(:added), do: 16
+  def encode_task_review_field_role(:removed), do: 17
+  def encode_task_review_field_role(:diff_code), do: 18
+  def encode_task_review_field_role(:addition), do: 19
+  def encode_task_review_field_role(:removal), do: 20
+  def encode_task_review_field_role(:state), do: 21
+  def encode_task_review_field_role(:connector), do: 22
+  def encode_task_review_field_role(_), do: 0
+
   @spec encode_terminal_feature(atom()) :: non_neg_integer()
   def encode_terminal_feature(:unknown), do: 0
   def encode_terminal_feature(:true_color), do: 1
@@ -335,6 +376,31 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_pane_review_source(map()) :: iodata()
+  def encode_pane_review_source(model), do: encode_pane_review_source(model, :pane_review_source, [])
+
+  @spec encode_pane_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_pane_review_source(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:ordinal | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :ordinal)),
+      (fn value -> validate_uint!(command, [:total | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :total)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:path | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :path)),
+    ]
+  end
+
+  @spec encode_pane_review_frame(map()) :: iodata()
+  def encode_pane_review_frame(model), do: encode_pane_review_frame(model, :pane_review_frame, [])
+
+  @spec encode_pane_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_pane_review_frame(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:footer | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :footer)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:keys | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :keys)),
+    ]
+  end
+
   @spec encode_hit_region(map()) :: iodata()
   def encode_hit_region(model), do: encode_hit_region(model, :hit_region, [])
 
@@ -389,6 +455,17 @@ defmodule Minga.Protocol.Encode do
     [
       (fn value -> validate_uint!(command, [:line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :line)),
       (fn value -> validate_uint!(command, [:severity | path], value, 255); <<value::8>> end).(Map.fetch!(model, :severity)),
+    ]
+  end
+
+  @spec encode_gutter_review_mark(map()) :: iodata()
+  def encode_gutter_review_mark(model), do: encode_gutter_review_mark(model, :gutter_review_mark, [])
+
+  @spec encode_gutter_review_mark(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gutter_review_mark(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:row_id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :row_id)),
+      (fn value -> validate_uint!(command, [:kind | path], value, 255); <<value::8>> end).(Map.fetch!(model, :kind)),
     ]
   end
 
@@ -649,6 +726,46 @@ defmodule Minga.Protocol.Encode do
     [
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:location | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :location)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
+    ]
+  end
+
+  @spec encode_task_review_field(map()) :: iodata()
+  def encode_task_review_field(model), do: encode_task_review_field(model, :task_review_field, [])
+
+  @spec encode_task_review_field(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_task_review_field(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:role | path], value, 255); <<value::8>> end).(encode_task_review_field_role(Map.fetch!(model, :role))),
+      (fn value -> validate_uint!(command, [:state | path], value, 255); <<value::8>> end).(Map.fetch!(model, :state)),
+      (fn value -> validate_uint!(command, [:action | path], value, 255); <<value::8>> end).(Map.fetch!(model, :action)),
+      (fn value -> validate_uint!(command, [:first_byte | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :first_byte)),
+      (fn value -> validate_uint!(command, [:last_byte | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :last_byte)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
+    ]
+  end
+
+  @spec encode_task_review_node(map()) :: iodata()
+  def encode_task_review_node(model), do: encode_task_review_node(model, :task_review_node, [])
+
+  @spec encode_task_review_node(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_task_review_node(model, command, path) do
+    [
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:id | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :id)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:parent_id | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :parent_id)),
+      (fn value -> validate_uint!(command, [:kind | path], value, 255); <<value::8>> end).(encode_task_review_node_kind(Map.fetch!(model, :kind))),
+      (fn value -> validate_uint!(command, [:line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :line)),
+      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:fields | path], count, 65535); [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_task_review_field(value, command, [index | [:fields | path]]) end)] end).(Map.fetch!(model, :fields)),
+    ]
+  end
+
+  @spec encode_task_review_fold(map()) :: iodata()
+  def encode_task_review_fold(model), do: encode_task_review_fold(model, :task_review_fold, [])
+
+  @spec encode_task_review_fold(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_task_review_fold(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :line)),
     ]
   end
 
@@ -1012,6 +1129,26 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_content_review_source(map()) :: iodata()
+  def encode_gui_window_content_review_source(model), do: encode_gui_window_content_review_source(model, :gui_window_content, [:review_source])
+
+  @spec encode_gui_window_content_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_content_review_frame(map()) :: iodata()
+  def encode_gui_window_content_review_frame(model), do: encode_gui_window_content_review_frame(model, :gui_window_content, [:review_frame])
+
+  @spec encode_gui_window_content_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
+    ]
+  end
+
   @spec encode_gui_status_bar_identity(map()) :: iodata()
   def encode_gui_status_bar_identity(model), do: encode_gui_status_bar_identity(model, :gui_status_bar, [:identity])
 
@@ -1314,6 +1451,16 @@ defmodule Minga.Protocol.Encode do
     [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_gutter_diagnostic_mark(value, command, [index | path]) end)]
   end
 
+  @spec encode_gui_gutter_review_marks([term()]) :: iodata()
+  def encode_gui_gutter_review_marks(items) when is_list(items), do: encode_gui_gutter_review_marks(items, :gui_gutter, [:review_marks])
+
+  @spec encode_gui_gutter_review_marks([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_gutter_review_marks(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 65535)
+    [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_gutter_review_mark(value, command, [index | path]) end)]
+  end
+
   @spec encode_gui_window_viewport_delta_header(map()) :: iodata()
   def encode_gui_window_viewport_delta_header(model), do: encode_gui_window_viewport_delta_header(model, :gui_window_viewport_delta, [:header])
 
@@ -1374,6 +1521,26 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_viewport_delta_review_source(map()) :: iodata()
+  def encode_gui_window_viewport_delta_review_source(model), do: encode_gui_window_viewport_delta_review_source(model, :gui_window_viewport_delta, [:review_source])
+
+  @spec encode_gui_window_viewport_delta_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_viewport_delta_review_frame(map()) :: iodata()
+  def encode_gui_window_viewport_delta_review_frame(model), do: encode_gui_window_viewport_delta_review_frame(model, :gui_window_viewport_delta, [:review_frame])
+
+  @spec encode_gui_window_viewport_delta_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
+    ]
+  end
+
   @spec encode_gui_window_rows_delta_header(map()) :: iodata()
   def encode_gui_window_rows_delta_header(model), do: encode_gui_window_rows_delta_header(model, :gui_window_rows_delta, [:header])
 
@@ -1431,6 +1598,26 @@ defmodule Minga.Protocol.Encode do
   defp encode_gui_window_rows_delta_file_identity(model, command, path) do
     [
       encode_pane_file_identity(Map.fetch!(model, :identity), command, [:identity | path]),
+    ]
+  end
+
+  @spec encode_gui_window_rows_delta_review_source(map()) :: iodata()
+  def encode_gui_window_rows_delta_review_source(model), do: encode_gui_window_rows_delta_review_source(model, :gui_window_rows_delta, [:review_source])
+
+  @spec encode_gui_window_rows_delta_review_source(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_review_source(model, command, path) do
+    [
+      encode_pane_review_source(Map.fetch!(model, :source), command, [:source | path]),
+    ]
+  end
+
+  @spec encode_gui_window_rows_delta_review_frame(map()) :: iodata()
+  def encode_gui_window_rows_delta_review_frame(model), do: encode_gui_window_rows_delta_review_frame(model, :gui_window_rows_delta, [:review_frame])
+
+  @spec encode_gui_window_rows_delta_review_frame(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_review_frame(model, command, path) do
+    [
+      encode_pane_review_frame(Map.fetch!(model, :frame), command, [:frame | path]),
     ]
   end
 
@@ -1874,6 +2061,22 @@ defmodule Minga.Protocol.Encode do
       (fn items -> count = Enum.count(items); validate_uint!(command, [:hints | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:hints | path]]) end)] end).(Map.fetch!(model, :hints)),
       (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_quickfix_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
+    ]
+  end
+
+  @spec encode_gui_task_review(map()) :: iodata()
+  def encode_gui_task_review(model), do: encode_gui_task_review(model, :gui_task_review, [])
+
+  @spec encode_gui_task_review(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_task_review(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:window_id | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :window_id)),
+      (fn value -> validate_uint!(command, [:generation | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :generation)),
+      (fn value -> validate_uint!(command, [:offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer)),
+      (fn value -> validate_uint!(command, [:selected_line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :selected_line)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:closed_groups | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_task_review_fold(value, command, [index | [:closed_groups | path]]) end)] end).(Map.fetch!(model, :closed_groups)),
+      (fn value -> validate_uint!(command, [:replace_nodes | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_nodes)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:nodes | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_task_review_node(value, command, [index | [:nodes | path]]) end)] end).(Map.fetch!(model, :nodes)),
     ]
   end
 

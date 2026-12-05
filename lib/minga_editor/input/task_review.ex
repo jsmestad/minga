@@ -60,6 +60,11 @@ defmodule MingaEditor.Input.TaskReview do
 
           {:handled, %{state | workspace: workspace}}
 
+        {:command, command}
+        when command in [:task_review_keep, :task_review_reject, :task_review_keep_all] ->
+          # A raw key may have been queued before this Review or selection was shown.
+          {:handled, state}
+
         {:command, command} ->
           {:handled, MingaEditor.Commands.execute(state, command)}
 

@@ -96,13 +96,14 @@ struct KeyboardInputTests {
         charactersIgnoringModifiers: String = "",
         isRepeat: Bool = false,
         windowNumber: Int = 0,
-        location: NSPoint = .zero
+        location: NSPoint = .zero,
+        timestamp: TimeInterval = 0
     ) -> NSEvent? {
         NSEvent.keyEvent(
             with: type,
             location: location,
             modifierFlags: modifiers,
-            timestamp: 0,
+            timestamp: timestamp,
             windowNumber: windowNumber,
             context: nil,
             characters: characters,
@@ -151,6 +152,142 @@ struct KeyboardInputTests {
         view.keyDown(with: paste)
         #expect(Array(spy.actions.dropFirst(before.count)) == [.executeCommand(name: "paste_system_clipboard")])
         #expect(spy.pasteCalls.isEmpty)
+    }
+
+    @Test("counted confirmation refuses a key that predates the exact draw")
+    @MainActor func reviewConfirmationRejectsUnpaintedKeys() {
+        let state = MinibufferState(visible: true, mode: .reviewConfirm, generation: 71)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let probe = NSView(frame: NSRect(x: 5, y: 5, width: 200, height: 50))
+        window.contentView?.addSubview(probe)
+        let receipt = state.confirmationPresentation
+        let oldInput = ProcessInfo.processInfo.systemUptime - 1
+        receipt.keyboardPresentationDidDraw(71, in: window, probe: probe, epoch: receipt.keyboardPresentationEpoch)
+        #expect(state.presentedConfirmation(in: window, receivedAt: oldInput) == nil)
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == 71)
+
+        state.generation = 72
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+        receipt.keyboardPresentationDidDraw(72, in: window, probe: probe, epoch: receipt.keyboardPresentationEpoch)
+        #expect(state.presentedConfirmation(in: window, receivedAt: oldInput) == nil)
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == 72)
+
+        probe.removeFromSuperview()
+        #expect(state.presentedConfirmation(in: window, receivedAt: ProcessInfo.processInfo.systemUptime) == nil)
+    }
+
+    @Test("queued Act-menu keys cannot acquire a replacement menu or its newly drawn question")
+    @MainActor func actMenuKeysRespectBothDrawTimestamps() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        let menuProbe = NSView(frame: NSRect(x: 8, y: 8, width: 12, height: 12))
+        let questionProbe = NSView(frame: NSRect(x: 8, y: 24, width: 120, height: 24))
+        view.addSubview(menuProbe)
+        view.addSubview(questionProbe)
+        let menu = gui.actMenuState
+
+        func present(_ offer: UInt64) {
+            menu.update(.init(offerID: offer, role: .minga, anchorRow: .max, anchorColumn: .max,
+                              selectedID: 0, title: "Reject all?", query: "", lead: [], rows: [], boundKeys: true))
+            let root = menu.keyboardPresentation
+            root.keyboardPresentationDidDraw(offer, in: window, probe: menuProbe, epoch: root.keyboardPresentationEpoch)
+        }
+
+        func drawQuestion(_ offer: UInt64) {
+            let request = menu.requestPresentation
+            request.keyboardPresentationDidDraw(offer, in: window, probe: questionProbe, epoch: request.keyboardPresentationEpoch)
+        }
+
+        func receiveY() throws -> NSEvent {
+            try #require(keyEvent(keyCode: 16, characters: "y", charactersIgnoringModifiers: "y",
+                                  timestamp: ProcessInfo.processInfo.systemUptime))
+        }
+
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: Wire.FocusOwner.actMenuSurface, windowID: 1, generation: 1))
+        view.inputMethodEventHandlerForTesting = { [weak view] event in
+            view?.insertText(event.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        present(81)
+        drawQuestion(81)
+        let queuedOnOldMenu = try receiveY()
+        present(82)
+        let queuedBeforeQuestion = try receiveY()
+        drawQuestion(82)
+        let start = spy.actions.count
+
+        view.keyDown(with: queuedOnOldMenu)
+        #expect(spy.actions.count == start)
+        view.keyDown(with: queuedBeforeQuestion)
+        view.keyDown(with: try receiveY())
+        #expect(Array(spy.actions.dropFirst(start)) == [
+            .actMenuKey(offerID: 82, codepoint: 121, modifiers: 0, targetVisible: false),
+            .actMenuKey(offerID: 82, codepoint: 121, modifiers: 0, targetVisible: true)
+        ])
+    }
+
+    @Test("Review decision keys never fall through to a replacement offer; ordinary source keys still do")
+    @MainActor func reviewDecisionKeysRequireExactPresentedOffer() throws {
+        let spy = SpyEncoder()
+        let gui = GUIState()
+        let view = try #require(makeRequiredView(spy: spy, guiState: gui))
+        view.statusBarState = gui.statusBarState
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        let probe = NSView(frame: NSRect(x: 8, y: 8, width: 120, height: 24))
+        view.addSubview(probe)
+        let content = try GUIWindowContent(windowId: 7, fullRefresh: true, cursorRow: 0, cursorCol: 0,
+            cursorShape: .block, rows: [], selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [])
+        let node = Wire.TaskReview.Node(id: "selected", parentID: "file", kind: .change, line: 0, flags: 0, fields: [])
+        let state = gui.taskReviewPaneState
+        func present(_ offer: UInt64) throws {
+            let update = Wire.TaskReview(windowID: 7, generation: 11, offer: offer, selectedLine: 0,
+                                         closedGroups: [], replaceNodes: true, nodes: [node])
+            let document = try #require(Wire.TaskReviewDocument(update: update, previous: nil))
+            state.publish([TaskReviewPane(document: document, content: content)])
+        }
+        func paint(_ offer: UInt64) throws {
+            let witness = try #require(state.presentation(for: 7)?.selection)
+            witness.keyboardPresentationDidDraw(offer, in: window, probe: probe, epoch: witness.keyboardPresentationEpoch)
+        }
+        func receiveY(repeating: Bool = false) throws -> NSEvent {
+            try #require(keyEvent(keyCode: 16, characters: "y", charactersIgnoringModifiers: "y",
+                                  isRepeat: repeating, timestamp: ProcessInfo.processInfo.systemUptime))
+        }
+
+        view.inputMethodEventHandlerForTesting = { [weak view] event in
+            view?.insertText(event.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: 0, windowID: 7, generation: 1))
+        try present(101)
+        try paint(101)
+        let queued = try receiveY()
+        try present(202)
+        let beforeDraw = try receiveY()
+        try paint(202)
+        let start = spy.actions.count
+        view.keyDown(with: queued)
+        view.keyDown(with: beforeDraw)
+        #expect(spy.actions.count == start)
+        view.keyDown(with: try receiveY())
+        #expect(Array(spy.actions.dropFirst(start)) == [.taskReviewAction(windowID: 7, generation: 11, offer: 202, intent: .keep)])
+        view.insertText("y", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(spy.actions.count == start + 1)
+        view.focusPolicy.focusOwnerDidChange(.init(responder: 0, surface: 0, windowID: 8, generation: 2))
+        view.keyDown(with: try receiveY(repeating: true))
+        #expect(spy.actions.count == start + 1)
+        view.keyDown(with: try receiveY())
+        guard case .keyPress(121, 0, _, 0)? = spy.actions.last else {
+            Issue.record("A fresh source key must remain ordinary editor input")
+            return
+        }
     }
 
     @Test("Tasks keys require the painted offer and never renew it on repeat")

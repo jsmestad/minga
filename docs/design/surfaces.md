@@ -10,6 +10,8 @@ The title names the focused window, which is what macOS shows in the Window menu
 
 When the conversation has focus and no file of its own, leave the title bar's centre and the modeline's file slot empty. The wordmark, mode and task status stay.
 
+When the Review pane has focus on macOS, the title and modeline describe the selected source change instead of repeating the Review buffer name. The TUI still names the focused Review buffer in its modeline, as shown on the terminal review board.
+
 ## Modeline
 
 The modeline is the spine. It is the one place state is always visible.
@@ -148,6 +150,7 @@ Two ways to review, for two situations.
 - "Unreviewed" and "Kept" sections as a tree of files and changes, each change described in words ("@@ 231 replaced 1 line with 3").
 - Keys in the header: `y` keep, `n` reject, `=` diff, `Y` keep all, `]h` next, `↩` go to, `q` close.
 - `:Minga review` also fills the quickfix list with unreviewed changes, so `]q` and `:cdo` work.
+- On macOS, the pane header names `*minga-review*`, the title says `chrome_state.ex review · lib/minga_editor/session`, and the modeline names the selected source file and change position. The source facts disappear when no change is selected.
 
 ## Conversation and composer
 

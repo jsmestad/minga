@@ -223,26 +223,37 @@ defmodule Minga.Buffer.RendererAPITest do
     edit.({0, 0}, 3, "ABC", source)
     edit.({2, 0}, 3, "END", source)
 
-    assert {[{unit, offered, [{{0, 0}, {0, 3}}, {{2, 0}, {2, 3}}], {:snippet, "ABC"}}], all,
-            {0, 0}} =
+    assert {[{unit, offered, [{{0, 0}, {0, 3}}, {{2, 0}, {2, 3}}], {false, {2, 2, 2}, _}}], all,
+            {0, 0, _}} =
              Buffer.task_review_entries(buffer, "task")
 
     assert {:ok, "abc\nmiddle\nend\n", "ABC\nmiddle\nEND\n"} =
              Buffer.preview_review(buffer, offered)
 
+    version = Buffer.version(buffer)
+
+    assert {:ok, ^version,
+            [
+              %{type: :modified, start_line: 0, count: 1, old_start: 0, old_lines: ["abc"]},
+              %{type: :modified, start_line: 2, count: 1, old_start: 2, old_lines: ["end"]}
+            ]} = Buffer.review_source_hunks(buffer, offered)
+
+    assert :ok = Buffer.review_offer_current(buffer, version, offered)
+
     assert Buffer.content(buffer) == "ABC\nmiddle\nEND\n"
 
-    assert {[], nil, {0, 0}} = Buffer.task_review_entries(buffer, "different")
+    assert {[], nil, {0, 0, _}} = Buffer.task_review_entries(buffer, "different")
     edit.({1, 0}, 6, "MIDDLE", EditSource.minga("other", "one"))
     assert {:error, :stale_review} = Buffer.preview_review(buffer, offered)
+    assert {:error, :stale_review} = Buffer.review_source_hunks(buffer, offered)
     assert {:error, :stale_review} = Buffer.decide_review(buffer, offered, :keep)
 
     assert {:error, :stale_review} = Buffer.decide_review(buffer, all, :keep)
-    assert {[{^unit, fresh, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^unit, fresh, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, fresh, :keep)
-    assert {[], nil, {1, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {1, 0, {{2, 2}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
 
-    assert {[{_, _, [{{1, 0}, {1, 6}}], {:snippet, "MIDDLE"}}], _, {0, 0}} =
+    assert {[{_, _, [{{1, 0}, {1, 6}}], {false, {1, 1, 1}, _}}], _, {0, 0, _}} =
              Buffer.task_review_entries(buffer, "other")
 
     assert Buffer.content(buffer) == "ABC\nMIDDLE\nEND\n"
@@ -252,10 +263,175 @@ defmodule Minga.Buffer.RendererAPITest do
     buffer = start_supervised!({Buffer, content: "abc\nmiddle\nend"})
     assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 2, "ABC", EditSource.minga("task", "first"))
     assert :ok = Buffer.apply_edit(buffer, 2, 0, 2, 2, "END", EditSource.minga("task", "second"))
-    assert {[_, _], all, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[_, _], all, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.decide_review(buffer, all, :keep)
-    assert {[], nil, {2, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[], nil, {2, 0, {{2, 2}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
     assert Buffer.content(buffer) == "ABC\nmiddle\nEND"
+  end
+
+  test "a review unit counts one touched line even with two edits and unrelated human text" do
+    buffer = start_supervised!({Buffer, content: "first middle last"})
+    source = EditSource.minga("task", "both ends")
+    assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 4, "FIRST", source)
+    assert :ok = Buffer.apply_edit(buffer, 0, 13, 0, 16, "LAST", source)
+    assert :ok = Buffer.move_to(buffer, {0, 6})
+    assert :ok = Buffer.insert_text(buffer, "your ")
+
+    assert {[{_, target, _, {false, {1, 1, 1}, _}}], _, _} =
+             Buffer.task_review_entries(buffer, "task")
+
+    assert {:ok, "first your middle last", "FIRST your middle LAST"} =
+             Buffer.preview_review(buffer, target)
+
+    version = Buffer.version(buffer)
+
+    assert {:ok, ^version,
+            [%{type: :modified, start_line: 0, count: 1, old_lines: ["first your middle last"]}]} =
+             Buffer.review_source_hunks(buffer, target)
+
+    assert :ok = Buffer.decide_review(buffer, target, :keep)
+    assert {[], nil, {1, 0, {{1, 1}, {0, 0, 0}}}} = Buffer.task_review_entries(buffer, "task")
+    assert Buffer.content(buffer) == "FIRST your middle LAST"
+  end
+
+  test "an identical inserted line stays anchored to its actual source and relocates with a fresh offer" do
+    buffer = start_supervised!({Buffer, content: "same\nsame\nsame\n"})
+    source = EditSource.minga("task", "insert duplicate")
+
+    assert {:ok, _} =
+             Minga.Buffer.Process.replace_byte_range_if_version(
+               buffer,
+               Buffer.version(buffer),
+               {1, 0},
+               0,
+               "same\n",
+               source
+             )
+
+    assert {[{location, target, _, _}], _, _} = Buffer.task_review_entries(buffer, "task")
+    version = Buffer.version(buffer)
+    before = Buffer.render_snapshot(buffer, 0, 0)
+    cursor = Buffer.cursor(buffer)
+
+    assert {:ok, ^version,
+            [%{type: :added, start_line: 1, count: 1, old_start: 1, old_count: 0, old_lines: []}]} =
+             Buffer.review_source_hunks(buffer, target)
+
+    assert Minga.Buffer.Process.review_offer_observed?(target, buffer, before)
+    assert Buffer.version(buffer) == version
+    assert Buffer.cursor(buffer) == cursor
+    assert Buffer.content(buffer) == "same\nsame\nsame\nsame\n"
+
+    assert :ok = Buffer.move_to(buffer, {0, 0})
+    assert :ok = Buffer.insert_text(buffer, "human\n")
+    assert {:error, :stale_review} = Buffer.review_source_hunks(buffer, target)
+
+    assert {[{^location, fresh, _, _}], _, _} = Buffer.task_review_entries(buffer, "task")
+    version = Buffer.version(buffer)
+    snapshot = Buffer.render_snapshot(buffer, 0, 0)
+    refute Minga.Buffer.Process.review_offer_observed?(target, buffer, snapshot)
+    assert Minga.Buffer.Process.review_offer_observed?(fresh, buffer, snapshot)
+
+    assert {:ok, ^version, [%{type: :added, start_line: 2, count: 1, old_lines: []}]} =
+             Buffer.review_source_hunks(buffer, fresh)
+
+    other = start_supervised!({Buffer, content: "human\nsame\nsame\nsame\nsame\n"}, id: :other)
+    assert {:error, :stale_review} = Buffer.review_source_hunks(other, fresh)
+    assert :ok = Buffer.decide_review(buffer, fresh, :keep)
+    assert {:error, :stale_review} = Buffer.review_source_hunks(buffer, fresh)
+  end
+
+  test "deleted identical lines stay anchored at BOF and past EOF" do
+    source = EditSource.minga("task", "remove duplicate")
+
+    for {position, start_line} <- [{{0, 0}, 0}, {{0, 4}, 1}] do
+      buffer = start_supervised!({Buffer, content: "same\nsame"}, id: start_line)
+
+      assert {:ok, _} =
+               Minga.Buffer.Process.replace_byte_range_if_version(
+                 buffer,
+                 Buffer.version(buffer),
+                 position,
+                 5,
+                 "",
+                 source
+               )
+
+      assert {[{_, target, _, _}], _, _} = Buffer.task_review_entries(buffer, "task")
+      version = Buffer.version(buffer)
+
+      assert {:ok, ^version,
+              [
+                %{
+                  type: :deleted,
+                  start_line: ^start_line,
+                  count: 0,
+                  old_start: ^start_line,
+                  old_count: 1,
+                  old_lines: ["same"]
+                }
+              ]} = Buffer.review_source_hunks(buffer, target)
+
+      assert Buffer.content(buffer) == "same"
+    end
+  end
+
+  test "source hunks retain separate anchors and cumulative old offsets across disjoint edits" do
+    buffer = start_supervised!({Buffer, content: "same\nmiddle\nend; original"})
+    source = EditSource.minga("task", "two sites")
+
+    for {position, count, text} <- [{{0, 0}, 0, "same\n"}, {{3, 0}, 3, "END"}] do
+      assert {:ok, _} =
+               Minga.Buffer.Process.replace_byte_range_if_version(
+                 buffer,
+                 Buffer.version(buffer),
+                 position,
+                 count,
+                 text,
+                 source
+               )
+    end
+
+    assert {:ok, _} =
+             Minga.Buffer.Process.replace_byte_range_if_version(
+               buffer,
+               Buffer.version(buffer),
+               {3, 5},
+               8,
+               "human",
+               EditSource.user()
+             )
+
+    assert {[{_, target, _, _}], _, _} = Buffer.task_review_entries(buffer, "task")
+    version = Buffer.version(buffer)
+
+    assert {:ok, ^version,
+            [
+              %{type: :added, start_line: 0, count: 1, old_start: 0, old_lines: []},
+              %{
+                type: :modified,
+                start_line: 3,
+                count: 1,
+                old_start: 2,
+                old_count: 1,
+                old_lines: ["end; human"]
+              }
+            ]} = Buffer.review_source_hunks(buffer, target)
+
+    assert Buffer.content(buffer) == "same\nsame\nmiddle\nEND; human"
+  end
+
+  test "source hunks refuse to project an offer blocked by a later task" do
+    buffer = start_supervised!({Buffer, content: "one"})
+    assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 2, "ONE", EditSource.minga("task", "step"))
+    assert :ok = Buffer.apply_edit(buffer, 0, 0, 0, 2, "1", EditSource.minga("later", "step"))
+
+    assert {:ok, target, {:minga, "task"}, 1} =
+             Buffer.prepare_review(buffer, {:task, {:minga, "task"}})
+
+    assert {:blocked, {:overlaps, blocker}} = Buffer.preview_review(buffer, target)
+    assert {:blocked, {:overlaps, ^blocker}} = Buffer.review_source_hunks(buffer, target)
+    assert Buffer.content(buffer) == "1"
   end
 
   @tag :tmp_dir
@@ -268,14 +444,14 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "one")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.move_to(buffer, {0, 0})
     assert :ok = Buffer.insert_text(buffer, "added\n")
     assert {:ok, {2, 0}} = Buffer.move_to_review_unit(buffer, location)
 
     assert :ok = Buffer.open(buffer, path)
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "NEW", source)
-    assert {[{fresh, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{fresh, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :unavailable = Buffer.move_to_review_unit(buffer, location)
     assert {:ok, {1, 0}} = Buffer.move_to_review_unit(buffer, fresh)
   end
@@ -292,7 +468,7 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "step")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, link)
 
     File.rm!(link)
@@ -303,7 +479,7 @@ defmodule Minga.Buffer.RendererAPITest do
              Buffer.move_to_local_review_unit(buffer, location, link)
 
     assert Buffer.cursor(buffer) == {0, 2}
-    assert {[{^location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
   end
 
   @tag :tmp_dir
@@ -314,7 +490,7 @@ defmodule Minga.Buffer.RendererAPITest do
     source = EditSource.minga("task", "step")
 
     assert :ok = Buffer.apply_edit(buffer, 1, 0, 1, 5, "SECOND", source)
-    assert {[{location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert :ok = Buffer.move_to(buffer, {0, 2})
 
     assert :ok =
@@ -334,7 +510,7 @@ defmodule Minga.Buffer.RendererAPITest do
 
     assert Buffer.cursor(buffer) == {0, 2}
     assert [_] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
-    assert {[{^location, _, _, _}], _, {0, 0}} = Buffer.task_review_entries(buffer, "task")
+    assert {[{^location, _, _, _}], _, {0, 0, _}} = Buffer.task_review_entries(buffer, "task")
     assert {:ok, {1, 0}} = Buffer.move_to_local_review_unit(buffer, location, path)
     assert Buffer.cursor(buffer) == {1, 0}
     assert [] = buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()

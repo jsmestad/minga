@@ -19,6 +19,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Shell.Traditional.Observatory, as: ObservatoryState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Traditional.SignatureHelpWorkflow
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias Minga.FileWatcher
   alias Minga.Git
   alias Minga.LSP.Supervisor, as: LspSupervisor
@@ -199,6 +200,24 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:quickfix_drawer_action, offer, action}),
     do: MingaEditor.Shell.Traditional.QuickfixDrawerWorkflow.click(state, offer, action)
+
+  defp dispatch_action(
+         state,
+         {:task_review_action, window, generation, offer, {:press, line, field}}
+       ),
+       do: TaskReviewWorkflow.press(state, window, generation, line, field, offer)
+
+  defp dispatch_action(
+         state,
+         {:task_review_action, window, generation, offer, {:decision, command}}
+       ),
+       do: TaskReviewWorkflow.decide_presented(state, window, generation, offer, command)
+
+  defp dispatch_action(
+         state,
+         {:task_review_action, window, generation, 0, {:fit, columns, rows}}
+       ),
+       do: TaskReviewWorkflow.fit(state, window, generation, columns, rows)
 
   defp dispatch_action(state, {:output_drawer_action, offer, stream, action}),
     do: OutputDrawerWorkflow.click(state, offer, stream, action)

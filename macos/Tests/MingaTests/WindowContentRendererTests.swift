@@ -495,6 +495,24 @@ struct WindowContentFrameMetricsTests {
             left, width: 1_000, nameFont: font, directoryFont: font, primary: .white, secondary: .gray
         )
         #expect(glyphs(full) == glyphs(wide))
+
+        let source = GUIReviewSource(ordinal: 1, total: 2, path: "/work/services/platform/api/src/config.ex")
+        let wanted = reference("● config.ex  change 1 of 2")
+        let review = WindowContentRenderer.fileLabelLine(
+            left, width: ceil(CTLineGetTypographicBounds(wanted, nil, nil, nil)),
+            nameFont: font, directoryFont: font, primary: .white, secondary: .gray, source: source
+        )
+        #expect(glyphs(review) == glyphs(wanted))
+
+        let named = GUIFileIdentity(basename: "project_search.ex", directory: "lib/ledger/search",
+                                    isFocused: false, isModified: true, showsLabel: true)
+        let exact = GUIReviewSource(ordinal: 1, total: 2, path: "/work/lib/ledger/search/project_search.ex")
+        let shortest = reference("● project_search.ex  1/2")
+        let compact = WindowContentRenderer.fileLabelLine(
+            named, width: ceil(CTLineGetTypographicBounds(shortest, nil, nil, nil)),
+            nameFont: font, directoryFont: font, primary: .white, secondary: .gray, source: exact
+        )
+        #expect(glyphs(compact) == glyphs(shortest))
     }
 
     @Test("Atlas slot demand ignores retained rows outside the visible pane")

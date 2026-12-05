@@ -229,6 +229,57 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
       assert minga.label == "Minga is working, step 2 of 3"
     end
 
+    test "a completed task shows project files still awaiting review alongside another task's needs-you" do
+      data =
+        Map.merge(@base_data, %{agent_status: :done, unreviewed_count: 2, needs_you_count: 1})
+
+      assert segment(data, :minga).text == "Minga done 2 to review"
+      assert segment(data, :minga).label =~ "2 files to review"
+      assert segment(data, :needs_you).text == "Needs you"
+      assert segment(%{data | unreviewed_count: 0}, :minga).text == "Minga done"
+    end
+
+    test "the focused Review names the special pane and its selected task even when the agent is idle" do
+      data =
+        Map.merge(@base_data, %{
+          file_name: "*minga-review*",
+          filetype: :text,
+          agent_status: :idle,
+          review: {:done, 2, :review},
+          unreviewed_count: 5,
+          git_branch: "main",
+          needs_you_count: 1
+        })
+
+      assert ids(data) == [:mode, :needs_you, :filename, :git, :minga, :position]
+      assert segment(data, :minga).text == "Minga done 2 to review"
+      assert segment(data, :minga).label =~ "2 changes to review"
+      assert segment(%{data | review: {:done, 0, :review}}, :minga).text == "Minga done"
+      assert :filetype in ids(%{data | review: {:done, 2, :source}, filetype: :elixir})
+
+      native =
+        Map.merge(data, %{
+          file_name: "chrome_state.ex",
+          filetype: :elixir,
+          change_position: {1, 2}
+        })
+
+      assert ids(native) == [
+               :mode,
+               :needs_you,
+               :filename,
+               :change,
+               :git,
+               :minga,
+               :filetype,
+               :position
+             ]
+
+      assert segment(native, :filename).text == "chrome_state.ex"
+      assert segment(native, :change).text == "change 1/2"
+      assert segment(native, :change).target == nil
+    end
+
     test "the user's status command text follows the state, or stands alone without one" do
       data = Map.merge(@base_data, %{agent_status: :thinking, agent_status_command: " 42 tok "})
       assert segment(data, :minga).text == "Minga working 42 tok"
@@ -266,10 +317,10 @@ defmodule MingaEditor.Shell.Traditional.ModelineTest do
       assert segment(@base_data, :filename).text == "test.ex"
     end
 
-    test "change position reads change n/m in the modeline's text colour" do
+    test "change position reads change n/m in the Minga role colour" do
       change = segment(@full_data, :change)
       assert change.text == "change 1/2"
-      assert change.fg == @theme.modeline.bar_fg
+      assert change.fg == Theme.role_color(@theme, :minga)
       refute :change in ids(@base_data)
     end
 

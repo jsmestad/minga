@@ -310,6 +310,7 @@ defmodule MingaEditor.Input.Router do
   def post_action_housekeeping(state, snapshot) do
     state
     |> InFileReview.resume_ready()
+    |> MingaEditor.Shell.Traditional.TaskReviewWorkflow.sync_cursor()
     |> CodeHoverWorkflow.reconcile_source()
     |> HoverPopupWorkflow.clear_finished_act_prefix()
     |> maybe_clear_selection_ranges(snapshot.old_mode)

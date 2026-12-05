@@ -13,7 +13,6 @@ defmodule MingaEditor.Mouse.HitTest do
   alias MingaEditor.Mouse.Target.Buffer, as: BufferTarget
   alias MingaEditor.RenderModel.Window.Builder, as: WindowModelBuilder
   alias MingaEditor.RenderModel.Window.RowLayout
-  alias MingaEditor.RenderPipeline.ContentHelpers
   alias MingaEditor.Renderer.Context
   alias MingaEditor.Renderer.Gutter
   alias MingaEditor.Renderer.MixedLayout
@@ -160,7 +159,7 @@ defmodule MingaEditor.Mouse.HitTest do
          {win_h, content_w, total_lines},
          fold_gutter?
        ) do
-    decs = decorations_for_position(state, buf)
+    decs = decorations_for_position(state, buf, window)
     fold_map = if window, do: window.fold_map, else: FoldMap.new()
     display_col = visible_col + viewport_left(window)
 
@@ -323,9 +322,12 @@ defmodule MingaEditor.Mouse.HitTest do
   defp viewport_left(%Window{viewport: viewport}), do: viewport.left
   defp viewport_left(nil), do: 0
 
-  @spec decorations_for_position(state() | nil, pid()) :: Decorations.t()
-  defp decorations_for_position(nil, buf), do: Buffer.decorations(buf)
-  defp decorations_for_position(state, buf), do: BufferDecorations.compose(state, buf)
+  @spec decorations_for_position(state() | nil, pid(), Window.t() | nil) :: Decorations.t()
+  defp decorations_for_position(nil, buf, _window), do: Buffer.decorations(buf)
+  defp decorations_for_position(state, buf, nil), do: BufferDecorations.compose(state, buf)
+
+  defp decorations_for_position(state, buf, window),
+    do: BufferDecorations.compose_window(state, window, Buffer.render_snapshot(buf, 0, 0))
 
   @spec scroll_top(Window.t() | nil, pos_integer(), pos_integer(), non_neg_integer(), pid()) ::
           non_neg_integer()
@@ -474,7 +476,7 @@ defmodule MingaEditor.Mouse.HitTest do
     {decorations, cursor, preview} = mixed_source(state, buffer, window, snapshot)
     width = params.text_width
     oracle = width_oracle(state)
-    viewport = Viewport.fit_content(window.viewport, width, params.win_h)
+    viewport = Window.fit_content(window, width, params.win_h)
 
     case MixedLayout.page(
            buffer,
@@ -517,8 +519,8 @@ defmodule MingaEditor.Mouse.HitTest do
   defp mixed_source(nil, _buffer, _window, snapshot),
     do: {snapshot.decorations, snapshot.cursor, nil}
 
-  defp mixed_source(state, buffer, window, snapshot) do
-    decorations = BufferDecorations.compose(state, buffer, snapshot.decorations)
+  defp mixed_source(state, _buffer, window, snapshot) do
+    decorations = BufferDecorations.compose_window(state, window, snapshot)
 
     if window.id == state.workspace.windows.active,
       do: {decorations, snapshot.cursor, state},
@@ -660,7 +662,7 @@ defmodule MingaEditor.Mouse.HitTest do
           pos_integer()
         ) :: Context.t()
   defp wrapped_position_context(state, buf, window, snapshot, text_width) do
-    decorations = ContentHelpers.window_decorations(state, window, snapshot.decorations)
+    decorations = BufferDecorations.compose_window(state, window, snapshot)
     options = snapshot.options
 
     %Context{

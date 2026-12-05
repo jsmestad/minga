@@ -9,6 +9,8 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
   alias MingaEditor.Agent.UIState.TranscriptProjection
   alias MingaEditor.RenderModel.UI.AgentChatResident
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.RenderModel.UI.TaskReviewBuilder
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.Windows
   alias MingaEditor.WindowTree
@@ -31,7 +33,16 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
   ]
 
   @enforce_keys @fields
-  defstruct @fields ++ [subagent_peek: nil, peek_transcript: nil, file_identities: %{}]
+  defstruct @fields ++
+              [
+                subagent_peek: nil,
+                peek_transcript: nil,
+                file_identities: %{},
+                review_source: nil,
+                review_projection: nil,
+                review_frames: %{},
+                task_review: nil
+              ]
 
   @type t :: %__MODULE__{
           buffers: term(),
@@ -50,7 +61,11 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
           agent_transcript_lines: non_neg_integer(),
           subagent_peek: Minga.RenderModel.UI.SubagentPeek.t() | nil,
           peek_transcript: agent_transcript(),
-          file_identities: file_identities()
+          file_identities: file_identities(),
+          review_source: TaskReviewWorkflow.source_selection() | nil,
+          review_projection: MingaEditor.Agent.TaskReview.SourceProjection.t() | nil,
+          review_frames: %{optional(MingaEditor.Window.id()) => TaskReviewWorkflow.frame_labels()},
+          task_review: Minga.RenderModel.UI.TaskReview.t() | nil
         }
 
   @type agent_transcript ::
@@ -85,7 +100,11 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
       agent_transcript: {:source, workspace.agent_ui.panel.transcript},
       agent_transcript_lines:
         TranscriptProjection.line_count(workspace.agent_ui.panel.transcript),
-      file_identities: displayed_file_identities(workspace, identities)
+      file_identities: displayed_file_identities(workspace, identities),
+      review_source: TaskReviewWorkflow.source_selection(workspace),
+      review_projection: TaskReviewWorkflow.source_projection(workspace),
+      review_frames: TaskReviewWorkflow.frame_labels(workspace),
+      task_review: TaskReviewBuilder.build(workspace)
     }
   end
 

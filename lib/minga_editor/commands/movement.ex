@@ -650,10 +650,10 @@ defmodule MingaEditor.Commands.Movement do
   @spec mixed_layout_required?(state(), pid()) :: boolean()
   defp mixed_layout_required?(state, buf) do
     case MingaEditor.Session.State.active_window_struct(state.workspace) do
-      %Window{fold_map: fold_map} ->
+      %Window{fold_map: fold_map} = window ->
         try do
           snapshot = Buffer.render_snapshot(buf, 0, 0)
-          decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+          decorations = BufferDecorations.compose_window(state, window, snapshot)
 
           DisplayMap.required?(fold_map, decorations) or
             Enum.any?(decorations.virtual_texts, &(&1.placement == :inline)) or
@@ -685,7 +685,7 @@ defmodule MingaEditor.Commands.Movement do
     case MingaEditor.Session.State.active_window_struct(state.workspace) do
       %Window{fold_map: fold_map} = window ->
         snapshot = Buffer.render_snapshot(buf, 0, 0)
-        decorations = BufferDecorations.compose(state, buf, snapshot.decorations)
+        decorations = BufferDecorations.compose_window(state, window, snapshot)
         cursor = Buffer.cursor(buf)
         active? = window.id == state.workspace.windows.active
         preview = if active? and SearchHighlight.substitute_preview?(state), do: state

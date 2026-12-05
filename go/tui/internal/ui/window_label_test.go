@@ -117,6 +117,78 @@ func TestOutsideProjectWindowLabelUsesQualifierWithoutDirectory(t *testing.T) {
 	}
 }
 
+func TestReviewSourceLabelKeepsPositionAndLinksTheExactDirectory(t *testing.T) {
+	model := New(80, 24, nil)
+	identity := generated.PaneFileIdentity{Basename: "chrome_state.ex", Directory: "lib/minga_editor/session", Qualifier: "not the folder"}
+	source := generated.PaneReviewSource{Ordinal: 1, Total: 2, Path: "/project/Ω  work/lib/minga_editor/session/chrome_state.ex"}
+	full := model.renderReviewWindowLabel(identity, source, 80)
+	if !strings.Contains(full, "file:///project/%CE%A9%20%20work/lib/minga_editor/session") ||
+		ansi.Strip(full) != "chrome_state.ex  lib/minga_editor/session  change 1 of 2" {
+		t.Fatalf("full label loses the exact linked directory or position: %q", full)
+	}
+	narrow := model.renderReviewWindowLabel(identity, source, 32)
+	if strings.Contains(narrow, "file:") || ansi.Strip(narrow) != "chrome_state.ex  change 1 of 2" {
+		t.Fatalf("compact label did not keep basename and position: %q", narrow)
+	}
+}
+
+func TestReviewSourceClearsOnlyAtCommittedDelta(t *testing.T) {
+	model := verticalFileLabels(t, nil)
+	source := generated.PaneReviewSource{Ordinal: 2, Total: 7, Path: "/project/web/config/config.exs"}
+	delta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{ID: 2, ContentEpoch: 1}}
+	delta.Window.ReviewSourceSet, delta.Window.ReviewSource = true, source
+	model = applyTo(t, model, beginFrame(2, 1), delta, commitFrame(2))
+	assertPosition := func(want bool) {
+		t.Helper()
+		if got := strings.Contains(renderedBody(model), "change 2 of 7"); got != want {
+			t.Fatalf("source label visibility = %v, want %v", got, want)
+		}
+	}
+	assertPosition(true)
+	delta.Window.ReviewSourceSet = false
+	model = applyTo(t, model, beginFrame(3, 2), delta, commitFrame(3))
+	assertPosition(true)
+	delta.Window.ReviewSourceSet = true
+	delta.Window.ReviewSource = generated.PaneReviewSource{}
+	model = applyTo(t, model, beginFrame(4, 3), delta)
+	assertPosition(true)
+	model = applyTo(t, model, commitFrame(4))
+	assertPosition(false)
+	if !strings.Contains(renderedBody(model), "config.exs  web/config") {
+		t.Fatal("clearing a review removed the pane's normal file identity")
+	}
+}
+
+func TestReviewFramesPinFooterWithoutCoveringSourceRows(t *testing.T) {
+	review := splitLabelWindow(1, 0, 39, 0, "", "Unreviewed changes", 1001, 10, 0)
+	source := splitLabelWindow(2, 40, 40, 0, "web/config", "first editable row", 1002, 11, 0)
+	review.Window.ReviewFrame = generated.PaneReviewFrame{Flags: 3}
+	source.Window.ReviewFrame = generated.PaneReviewFrame{Flags: 1}
+	source.Window.ReviewSource = generated.PaneReviewSource{Path: "/prj/web/config/config.exs", Ordinal: 1, Total: 2}
+	for _, window := range []*protocol.WindowContent{&review.Window, &source.Window} {
+		rect := &window.Geometry.ContentRect
+		rect.Col++
+		rect.Width -= 2
+		rect.Height--
+		window.Geometry.TextRect = *rect
+		window.Geometry.ViewportRows, window.Geometry.ViewportCols = rect.Height, rect.Width
+	}
+	nodes := append(reviewTestToolbar(), reviewNode("pending", "", 0, generated.TaskReviewNodeKindSection, 0, reviewField(generated.TaskReviewFieldRoleSection, "Unreviewed changes", 0)))
+	model := applyTo(t, New(80, 24, nil), beginFrame(1, 0), testThemeCommand(), review, source, reviewTestChrome(1, 0, protocol.TaskReviewNoSelection, true, nodes...), commitFrame(1))
+	lines := strings.Split(ansi.Strip(renderedBody(model)), "\n")
+	if !strings.Contains(lines[0], "╭") || !strings.Contains(lines[0], "Review") ||
+		!strings.Contains(lines[0], "config.exs  change 1 of 2") {
+		t.Fatalf("top borders lost their committed labels: %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "first editable row") || !strings.HasPrefix(lines[1], "│") ||
+		!strings.Contains(lines[21], "y Keep q Close") || strings.Contains(lines[21], "first editable row") {
+		t.Fatalf("review chrome covered source or lost the pinned footer:\n%s\n%s", lines[1], lines[21])
+	}
+	if strings.Contains(lines[21], "change 1 of 2") {
+		t.Fatalf("source ordinal leaked into the footer: %q", lines[21])
+	}
+}
+
 func TestWindowFileLabelClickUsesDisplayedGenerationAndLeavesTextRow(t *testing.T) {
 	out := make(chan []byte, 64)
 	model := verticalFileLabels(t, out)

@@ -29,6 +29,7 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
           last_tasks_drawer_fp: integer() | nil,
           last_diagnostics_drawer: term(),
           last_quickfix_drawer: term(),
+          last_task_review: term(),
           last_empty_state_fp: integer() | nil,
           last_agent_transcript: AgentTranscriptSentState.t(),
           last_subagent_peek: Minga.RenderModel.UI.SubagentPeek.t() | nil,
@@ -47,10 +48,13 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
           last_menu_bar_fp: integer() | nil,
           last_window_content_fps: %{non_neg_integer() => integer()},
           last_window_overlay_fps: %{non_neg_integer() => integer()},
-          last_window_file_identities: %{
-            non_neg_integer() => Minga.RenderModel.Window.file_identity()
+          last_window_pane_labels: %{
+            non_neg_integer() =>
+              {Minga.RenderModel.Window.file_identity() | nil,
+               Minga.RenderModel.Window.review_source() | nil,
+               Minga.RenderModel.Window.review_frame() | nil}
           },
-          pending_file_identity_ids: MapSet.t(non_neg_integer()),
+          pending_pane_label_ids: MapSet.t(non_neg_integer()),
           last_window_gutter_fps: %{non_neg_integer() => term()},
           last_window_gutters: %{non_neg_integer() => Minga.RenderModel.Window.Gutter.t()},
           pending_gutter_ids: MapSet.t(non_neg_integer()),
@@ -82,6 +86,7 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
             last_tasks_drawer_fp: nil,
             last_diagnostics_drawer: nil,
             last_quickfix_drawer: nil,
+            last_task_review: nil,
             last_empty_state_fp: nil,
             last_agent_transcript: %AgentTranscriptSentState{},
             last_subagent_peek: nil,
@@ -100,8 +105,8 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
             last_menu_bar_fp: nil,
             last_window_content_fps: %{},
             last_window_overlay_fps: %{},
-            last_window_file_identities: %{},
-            pending_file_identity_ids: MapSet.new(),
+            last_window_pane_labels: %{},
+            pending_pane_label_ids: MapSet.new(),
             last_window_content_epochs: %{},
             last_window_gutter_fps: %{},
             last_window_gutters: %{},
@@ -159,28 +164,27 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
     }
   end
 
-  @doc "Prepares an identity replacement until the frame carrying it is acknowledged."
-  @spec prepare_file_identity(
-          t(),
-          non_neg_integer(),
-          Minga.RenderModel.Window.file_identity() | nil
-        ) :: {:retain | :replace, t()}
-  def prepare_file_identity(%__MODULE__{} = caches, id, identity) do
-    previous = Map.get(caches.last_window_file_identities, id)
+  @doc "Prepares pane label replacements until the frame carrying them is acknowledged."
+  @spec prepare_pane_labels(t(), Minga.RenderModel.Window.t()) :: {:retain | :replace, t()}
+  def prepare_pane_labels(%__MODULE__{} = caches, window) do
+    id = window.window_id
+    labels = {window.file_identity, window.review_source, window.review_frame}
+    absent = {nil, nil, nil}
+    previous = Map.get(caches.last_window_pane_labels, id, absent)
 
-    if identity == previous and not MapSet.member?(caches.pending_file_identity_ids, id) do
+    if labels == previous and not MapSet.member?(caches.pending_pane_label_ids, id) do
       {:retain, caches}
     else
-      identities =
-        if identity == nil,
-          do: Map.delete(caches.last_window_file_identities, id),
-          else: Map.put(caches.last_window_file_identities, id, identity)
+      tracked =
+        if labels == absent,
+          do: Map.delete(caches.last_window_pane_labels, id),
+          else: Map.put(caches.last_window_pane_labels, id, labels)
 
       {:replace,
        %{
          caches
-         | last_window_file_identities: identities,
-           pending_file_identity_ids: MapSet.put(caches.pending_file_identity_ids, id)
+         | last_window_pane_labels: tracked,
+           pending_pane_label_ids: MapSet.put(caches.pending_pane_label_ids, id)
        }}
     end
   end
@@ -305,7 +309,7 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
     %{
       caches
       | pending_window_delta_ids: MapSet.new(),
-        pending_file_identity_ids: MapSet.new(),
+        pending_pane_label_ids: MapSet.new(),
         pending_gutter_ids: MapSet.new(),
         pending_overview_ids: MapSet.new()
     }

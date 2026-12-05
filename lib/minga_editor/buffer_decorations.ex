@@ -6,10 +6,14 @@ defmodule MingaEditor.BufferDecorations do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.RenderSnapshot
   alias Minga.Core.Decorations
+  alias MingaEditor.Agent.TaskReview.SourceProjection
   alias MingaEditor.InlineAsk.Render, as: InlineAskRender
   alias MingaEditor.InlineEdit.Render, as: InlineEditRender
   alias MingaEditor.MergeConflict.Render, as: MergeConflictRender
+  alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
 
   @type state :: MingaEditor.State.t() | map()
 
@@ -32,6 +36,31 @@ defmodule MingaEditor.BufferDecorations do
   end
 
   def compose(_state, _buf, %Decorations{} = decorations), do: decorations
+
+  @doc "Composes the same window-qualified decorations for layout, painting and input geometry."
+  @spec compose_window(state() | nil, map() | nil, RenderSnapshot.t()) :: Decorations.t()
+  def compose_window(state, %{content: {:buffer, buffer}} = window, %RenderSnapshot{} = snapshot) do
+    decorations = compose(state, buffer, snapshot.decorations)
+
+    case state do
+      %{workspace: %SessionState{} = workspace, appearance: %{theme: theme}} ->
+        SourceProjection.compose(
+          TaskReviewWorkflow.source_projection(workspace),
+          window,
+          snapshot,
+          theme,
+          decorations
+        )
+
+      %{workspace: %{review_projection: projection}, intent: %{frame: %{theme: theme}}} ->
+        SourceProjection.compose(projection, window, snapshot, theme, decorations)
+
+      _ ->
+        decorations
+    end
+  end
+
+  def compose_window(_state, _window, %RenderSnapshot{decorations: decorations}), do: decorations
 
   @spec buffer_decorations(pid()) :: {:ok, Decorations.t()} | :dead_buffer
   defp buffer_decorations(buf) do

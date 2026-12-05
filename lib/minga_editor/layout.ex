@@ -48,6 +48,8 @@ defmodule MingaEditor.Layout do
   """
   @type window_layout :: %{
           optional(:file_label) => rect(),
+          optional(:review_frame) => true,
+          optional(:review_text) => true,
           total: rect(),
           content: rect(),
           sidebar: rect() | nil

@@ -96,6 +96,7 @@ public enum MinibufferMode: Equatable, Sendable {
     case deleteConfirm
     case branchDeleteConfirm
     case textPrompt
+    case reviewConfirm
     case unknown(rawValue: UInt8)
 
     private static let knownValues: [MinibufferMode] = [
@@ -109,7 +110,8 @@ public enum MinibufferMode: Equatable, Sendable {
         .describeKey,
         .deleteConfirm,
         .branchDeleteConfirm,
-        .textPrompt
+        .textPrompt,
+        .reviewConfirm
     ]
 
     /// Decodes a minibuffer mode byte without discarding future values.
@@ -136,6 +138,7 @@ public enum MinibufferMode: Equatable, Sendable {
         case .deleteConfirm: 8
         case .branchDeleteConfirm: 9
         case .textPrompt: 10
+        case .reviewConfirm: 11
         case .unknown(let rawValue): rawValue
         }
     }
@@ -144,14 +147,14 @@ public enum MinibufferMode: Equatable, Sendable {
     public var acceptsTextInput: Bool {
         switch self {
         case .command, .searchForward, .searchBackward, .searchPrompt, .eval, .textPrompt: true
-        case .substituteConfirm, .extensionConfirm, .describeKey, .deleteConfirm, .branchDeleteConfirm, .unknown: false
+        case .substituteConfirm, .extensionConfirm, .describeKey, .deleteConfirm, .branchDeleteConfirm, .reviewConfirm, .unknown: false
         }
     }
 
     /// Whether the mode presents action keys instead of editable input.
     public var presentsActionKeys: Bool {
         switch self {
-        case .substituteConfirm, .extensionConfirm, .describeKey, .deleteConfirm, .branchDeleteConfirm, .unknown: true
+        case .substituteConfirm, .extensionConfirm, .describeKey, .deleteConfirm, .branchDeleteConfirm, .reviewConfirm, .unknown: true
         case .command, .searchForward, .searchBackward, .searchPrompt, .eval, .textPrompt: false
         }
     }
@@ -286,6 +289,10 @@ extension Wire {
 }
 
 public extension Wire.FocusOwner {
+    /// A modal prompt takes keys on the editor responder.
+    static let promptSurface: UInt8 = 7
+    var ownsPrompt: Bool { surface == Self.promptSurface && responderKind == .editorView }
+
     /// A picker can use the editor responder for a list or a native query field.
     static let pickerSurface: UInt8 = 8
     var ownsPicker: Bool { surface == Self.pickerSurface }

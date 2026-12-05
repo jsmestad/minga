@@ -111,12 +111,29 @@ defmodule Minga.Buffer.Process do
   @typedoc "Why an undo, redo or `SPC a u` changed nothing: a patch failed, or the history reset after an internal error."
   @type history_error :: UndoPatch.apply_error() | :history_reset
   @opaque review_target :: {pid(), UndoHistory.review_target()}
-  @type task_review_detail :: {:snippet, String.t()} | :deletion | :unlocated
+  @type task_reject_offer :: %{
+          buffer: pid(),
+          path: String.t() | nil,
+          version: non_neg_integer(),
+          epoch: pos_integer(),
+          target: UndoHistory.review_target(),
+          checkpoint: binary() | nil,
+          unsaved?: boolean()
+        }
+  @type task_review_detail ::
+          {created? :: boolean(), Minga.Buffer.ReviewHunks.summary() | nil,
+           review_excerpt() | nil}
+  @typep review_excerpt :: {:snippet, String.t()} | :deletion | :unlocated
   @type task_review_entry ::
           {UndoHistory.review_location(), review_target(),
            [{Document.position(), Document.position()}], task_review_detail()}
   @type task_review_offer ::
-          {[task_review_entry()], review_target() | nil, {non_neg_integer(), non_neg_integer()}}
+          {[task_review_entry()], review_target() | nil, UndoHistory.review_decisions()}
+  @type review_source_result ::
+          {:ok, non_neg_integer(), [Minga.Core.Diff.hunk()]}
+          | UndoHistory.blocked()
+          | {:error, :stale_review}
+          | :unavailable
   @type review_object_action :: :select | :range | :yank | :delete | :change
   @type review_object_kind :: :charwise | :linewise
   @type review_object_result ::
@@ -1698,6 +1715,31 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:prepare_review, selection, :target_only})
   end
 
+  @doc "Captures pending task units, identity and dirty state in one Buffer observation."
+  @spec prepare_task_reject(GenServer.server(), :latest | {:task, UndoHistory.task()}, boolean()) ::
+          {:ok, task_reject_offer(), UndoHistory.task(), pos_integer()} | :empty
+  def prepare_task_reject(server, selection, durable? \\ false),
+    do: GenServer.call(server, {:prepare_task_reject, selection, durable?})
+
+  @doc "Checks a live Reject offer without reselecting or changing the buffer."
+  @spec task_reject_current?(GenServer.server(), task_reject_offer()) :: boolean()
+  def task_reject_current?(server, offer),
+    do: GenServer.call(server, {:task_reject_current?, offer})
+
+  @doc "Saves the checked version and returns an offer for only the original units."
+  @spec save_task_reject(GenServer.server(), non_neg_integer(), task_reject_offer(), keyword()) ::
+          {:ok, task_reject_offer()} | {:error, term()}
+  def save_task_reject(server, version, offer, opts),
+    do: GenServer.call(server, {:save_task_reject, version, offer, opts}, @file_io_call_timeout)
+
+  @doc "Rejects the offered units without authorizing edits after observation."
+  @spec reject_task_offer(GenServer.server(), task_reject_offer()) ::
+          {:ok, nonempty_list(UndoHistory.rejected_unit())}
+          | UndoHistory.blocked()
+          | {:error, term()}
+  def reject_task_offer(server, offer),
+    do: GenServer.call(server, {:reject_task_offer, offer}, @file_io_call_timeout)
+
   @doc "Prepares a decision with its source extent and the visible ribbon count for a visual selection."
   @spec prepare_review_with_extent(GenServer.server(), review_selection()) ::
           {:ok, review_target(), UndoHistory.review_scope(), pos_integer(), ReviewRibbon.extent()}
@@ -1727,11 +1769,25 @@ defmodule Minga.Buffer.Process do
           {:ok, String.t(), String.t()} | UndoHistory.blocked() | {:error, review_error()}
   def preview_review(server, target), do: GenServer.call(server, {:preview_review, target})
 
+  @doc "Returns source-anchored hunks and their captured document version for an exact offer."
+  @spec review_source_hunks(GenServer.server(), review_target()) :: review_source_result()
+  def review_source_hunks(server, target),
+    do: GenServer.call(server, {:review_source_hunks, target})
+
   @doc "Checks that a preview's exact history and document version are still current."
   @spec review_offer_current(GenServer.server(), non_neg_integer(), review_target()) ::
           :ok | :stale
   def review_offer_current(server, version, target),
     do: GenServer.call(server, {:review_offer_current, version, target})
+
+  @doc "Matches a buffer-owned review offer to the history observed in a render snapshot."
+  @spec review_offer_observed?(review_target(), pid(), RenderSnapshot.t()) :: boolean()
+  def review_offer_observed?({buffer, {revision, _}}, buffer, %RenderSnapshot{
+        review_revision: revision
+      }),
+      do: true
+
+  def review_offer_observed?(_target, _buffer, %RenderSnapshot{}), do: false
 
   @doc "Moves to the current position of the same pending task unit, not its old coordinates."
   @spec move_to_review_unit(GenServer.server(), UndoHistory.review_location()) ::
@@ -2607,6 +2663,15 @@ defmodule Minga.Buffer.Process do
       end
     else
       {:reply, {:error, :stale}, state}
+    end
+  end
+
+  def handle_call({:save_task_reject, version, offer, opts}, _from, state) do
+    with :ok <- check_reject_save_version(state, version, offer),
+         {:ok, _target} <- reissue_task_reject(state, offer) do
+      save_task_reject_reply(state, offer, opts)
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
 
@@ -3522,6 +3587,19 @@ defmodule Minga.Buffer.Process do
   def handle_call({:preview_review, _target}, _from, state),
     do: {:reply, {:error, :stale_review}, state}
 
+  def handle_call({:review_source_hunks, {owner, target}}, _from, state) when owner == self() do
+    result =
+      case UndoHistory.review_source_hunks(state.undo_history, target, state.document) do
+        {:ok, hunks} -> {:ok, BufState.version(state), hunks}
+        refusal -> refusal
+      end
+
+    {:reply, result, state}
+  end
+
+  def handle_call({:review_source_hunks, _target}, _from, state),
+    do: {:reply, {:error, :stale_review}, state}
+
   def handle_call({:review_offer_current, version, {owner, target}}, _from, state)
       when owner == self() do
     current? =
@@ -3533,6 +3611,34 @@ defmodule Minga.Buffer.Process do
 
   def handle_call({:review_offer_current, _version, _target}, _from, state),
     do: {:reply, :stale, state}
+
+  def handle_call({:prepare_task_reject, selection, durable?}, _from, state) do
+    reply =
+      with {:ok, target} <- UndoHistory.prepare_review(state.undo_history, selection) do
+        {task, count} = UndoHistory.review_summary(target)
+        {:ok, task_reject_offer(state, target, durable?), task, count}
+      end
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:task_reject_current?, offer}, _from, state),
+    do: {:reply, live_task_reject?(state, offer), state}
+
+  def handle_call({:reject_task_offer, offer}, _from, state) do
+    case authorize_task_reject(state, offer) do
+      :ok ->
+        reject_to_disk(
+          state,
+          &reject_offered_task(&1, offer.target),
+          &install_review_reject/4,
+          before_commit: fn -> check_reject_disk(state) end
+        )
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
+    end
+  end
 
   def handle_call({:decide_review, {owner, target}, :keep}, from, state) when owner == self(),
     do: admit_keep(state, target, from)
@@ -3595,17 +3701,18 @@ defmodule Minga.Buffer.Process do
 
   def handle_call({:task_review_entries, task_id}, _from, state) do
     decisions = UndoHistory.task_review_decisions(state.undo_history, task_id)
-    {entries, all} = UndoHistory.task_review_entries(state.undo_history, task_id)
+    {entries, all} = UndoHistory.task_review_entries(state.undo_history, task_id, state.document)
 
     entries =
-      for {unit, target, ranges} <- entries do
+      for {unit, target, ranges, {created?, hunks}} <- entries do
         positions =
           for {first, last} <- ranges do
             {Position.from_point(state.document, first),
              Position.from_point(state.document, last)}
           end
 
-        {unit, {self(), target}, positions, task_review_detail(state.document, ranges)}
+        excerpt = if hunks == nil, do: review_excerpt(state.document, ranges), else: nil
+        {unit, {self(), target}, positions, {created?, hunks, excerpt}}
       end
 
     {:reply, {entries, if(all, do: {self(), all}), decisions}, state}
@@ -4065,6 +4172,50 @@ defmodule Minga.Buffer.Process do
       {:ok, state}
     end
   end
+
+  @spec check_reject_save_version(state(), non_neg_integer(), task_reject_offer()) ::
+          :ok | {:error, :stale_review}
+  defp check_reject_save_version(state, version, offer) do
+    if BufState.version(state) == version and
+         (version != offer.version or live_task_reject?(state, offer)),
+       do: :ok,
+       else: {:error, :stale_review}
+  end
+
+  @spec save_task_reject_reply(state(), task_reject_offer(), keyword()) :: tuple()
+  defp save_task_reject_reply(state, offer, opts) do
+    case apply_save_transforms(state, opts) do
+      {:ok, transformed} ->
+        save_transformed_task_reject(transformed, offer, Keyword.get(opts, :drop_minga_waits, []))
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+    end
+  end
+
+  @spec save_transformed_task_reject(state(), task_reject_offer(), [Author.id()]) :: tuple()
+  defp save_transformed_task_reject(state, offer, drop_tasks) do
+    case reissue_task_reject(state, offer) do
+      {:ok, _exact} ->
+        state = Enum.reduce(drop_tasks, state, &drop_task_waits/2)
+
+        state |> save_current_reply() |> reissue_saved_task_reject(offer)
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  @spec reissue_saved_task_reject(tuple(), task_reject_offer()) :: tuple()
+  defp reissue_saved_task_reject({:reply, :ok, saved, continuation}, offer) do
+    reply =
+      with {:ok, target} <- reissue_task_reject(saved, offer),
+           do: {:ok, task_reject_offer(saved, target, false)}
+
+    {:reply, reply, saved, continuation}
+  end
+
+  defp reissue_saved_task_reject(error, _offer), do: error
 
   defp save_current_reply(%{buffer_type: bt} = state) when bt in [:nofile, :nowrite] do
     {:reply, {:error, :buffer_not_saveable}, state}
@@ -4715,13 +4866,13 @@ defmodule Minga.Buffer.Process do
   # reloading as a history edit when the file changed outside Minga, then the whole next state, the pending
   # checkpoint, the atomic write and its promotion. A buffer with unsaved edits of yours only changes its text, as
   # before, so a reject never writes your unsaved text: the editor saves first.
-  @spec reject_to_disk(state(), (state() -> reject_outcome()), reject_install()) ::
+  @spec reject_to_disk(state(), (state() -> reject_outcome()), reject_install(), keyword()) ::
           {:reply, term(), state()}
-  defp reject_to_disk(state, compute, install) do
+  defp reject_to_disk(state, compute, install, opts \\ []) do
     if writes_rejects?(state) do
       with {:ok, ready} <- disk_ready(state),
            {:ok, restore, history, reply, done} <- compute.(ready) do
-        write_reject(ready, {restore, history}, reply, done)
+        write_reject(ready, {restore, history}, reply, done, opts)
       else
         {:refused, reply, refused} -> {:reply, reply, refused}
       end
@@ -4758,15 +4909,21 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec write_reject(state(), {Restore.t(), UndoHistory.t()}, term(), (state() -> :ok)) ::
+  @spec write_reject(state(), {Restore.t(), UndoHistory.t()}, term(), (state() -> :ok), keyword()) ::
           {:reply, term(), state()}
-  defp write_reject(state, {restore, history}, reply, done) do
+  defp write_reject(state, {restore, history}, reply, done, opts) do
     base = revoke_swap_writes(state)
     staged = restore_candidate(base, restore, history)
     content = Document.content(staged.document)
     operation = reject_disk_operation(base, staged, content)
 
-    case write_minga_file(staged, base, {base.file_path, content, operation}, restore.source, []) do
+    case write_minga_file(
+           staged,
+           base,
+           {base.file_path, content, operation},
+           restore.source,
+           opts
+         ) do
       {:ok, next} ->
         broadcast_buffer_saved(next, next.file_path)
         publish_review_changed(next)
@@ -4790,6 +4947,88 @@ defmodule Minga.Buffer.Process do
 
       true ->
         :replace
+    end
+  end
+
+  @spec task_reject_offer(state(), UndoHistory.review_target(), boolean()) :: task_reject_offer()
+  defp task_reject_offer(state, target, durable?) do
+    unsaved? = is_binary(state.file_path) and BufState.dirty?(state)
+
+    %{
+      buffer: self(),
+      path: state.file_path,
+      version: BufState.version(state),
+      epoch: UndoHistory.review_epoch(state.undo_history),
+      target: target,
+      checkpoint: if(durable? and not unsaved?, do: review_checkpoint_fingerprint(state)),
+      unsaved?: unsaved?
+    }
+  end
+
+  @spec live_task_reject?(state(), task_reject_offer()) :: boolean()
+  defp live_task_reject?(state, offer) do
+    offer.buffer == self() and offer.path == state.file_path and
+      offer.epoch == UndoHistory.review_epoch(state.undo_history) and
+      offer.version == BufState.version(state) and
+      UndoHistory.current_review_offer?(state.undo_history, offer.target)
+  end
+
+  @spec review_checkpoint_fingerprint(state()) :: binary() | nil
+  defp review_checkpoint_fingerprint(%{swap: %{saved: {_, snapshot}}}),
+    do: :crypto.hash(:sha256, snapshot)
+
+  defp review_checkpoint_fingerprint(_state), do: nil
+
+  @spec reissue_task_reject(state(), task_reject_offer()) ::
+          {:ok, UndoHistory.review_target()} | {:error, :stale_review}
+  defp reissue_task_reject(%{file_path: path} = state, %{buffer: owner, path: path} = offer)
+       when owner == self(),
+       do: UndoHistory.reissue_review(state.undo_history, offer.epoch, offer.target)
+
+  defp reissue_task_reject(_state, _offer), do: {:error, :stale_review}
+
+  @spec authorize_task_reject(state(), task_reject_offer()) ::
+          :ok | {:error, :unsaved_edits | :stale_review}
+  defp authorize_task_reject(state, offer) do
+    cond do
+      is_binary(state.file_path) and BufState.dirty?(state) ->
+        {:error, :unsaved_edits}
+
+      is_binary(state.file_path) and not writes_rejects?(state) ->
+        {:error, :stale_review}
+
+      live_task_reject?(state, offer) or reopened_task_reject?(state, offer) ->
+        :ok
+
+      true ->
+        {:error, :stale_review}
+    end
+  end
+
+  @spec reopened_task_reject?(state(), task_reject_offer()) :: boolean()
+  defp reopened_task_reject?(%{file_path: path} = state, %{buffer: owner, path: path} = offer)
+       when owner != self() and is_binary(path) and is_binary(offer.checkpoint) do
+    review_checkpoint_fingerprint(state) == offer.checkpoint and
+      UndoHistory.unchanged_review_offer?(state.undo_history, offer.target)
+  end
+
+  defp reopened_task_reject?(_state, _offer), do: false
+
+  @spec reject_offered_task(state(), UndoHistory.review_target()) :: reject_outcome()
+  defp reject_offered_task(state, target) do
+    # The owner/path and any durable witness were already checked in this server turn.
+    # If disk_ready reloaded the file, refuse rather than reissuing the offer.
+    if UndoHistory.current_review_offer?(state.undo_history, target),
+      do: reject_review(state, :reject, target),
+      else: {:refused, {:error, :stale_review}, state}
+  end
+
+  @spec check_reject_disk(state()) :: :ok | {:error, term()}
+  defp check_reject_disk(state) do
+    case disk_state(state) do
+      :same -> :ok
+      {:changed, _} -> {:error, :stale_review}
+      {:error, _reason} = error -> error
     end
   end
 
@@ -7229,11 +7468,11 @@ defmodule Minga.Buffer.Process do
           Document.t(),
           Observation.capture()
         ) :: {:ok, UndoHistory.t()} | {:error, :stale_review}
-  defp keep_with_observation(history, target, _document, :unproven),
-    do: UndoHistory.keep_review(history, target)
+  defp keep_with_observation(history, target, document, :unproven),
+    do: UndoHistory.keep_review(history, target, document)
 
   defp keep_with_observation(history, target, document, {baseline, _bytes}),
-    do: UndoHistory.keep_review(history, target, Document.content(document), baseline)
+    do: UndoHistory.keep_review(history, target, document, baseline)
 
   # Starts the history again for `document`, logs why, and tells the user in *Messages*.
   @spec lost_history(state(), Document.t(), String.t()) :: UndoHistory.t()
@@ -8776,6 +9015,7 @@ defmodule Minga.Buffer.Process do
       read_only: state.read_only,
       first_line_byte_offset: Position.point_for(document, {first_line, 0}),
       version: BufState.version(state),
+      review_revision: UndoHistory.review_revision(state.undo_history),
       options: resolved_buffer_local_options(state),
       decorations: state.decorations,
       change_sequence: ChangeLog.sequence(state.change_log),
@@ -9010,12 +9250,11 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec task_review_detail(Document.t(), [{non_neg_integer(), non_neg_integer()}]) ::
-          task_review_detail()
-  defp task_review_detail(_document, []), do: :unlocated
-  defp task_review_detail(_document, [{point, point} | _]), do: :deletion
+  @spec review_excerpt(Document.t(), [{non_neg_integer(), non_neg_integer()}]) :: review_excerpt()
+  defp review_excerpt(_document, []), do: :unlocated
+  defp review_excerpt(_document, [{point, point} | _]), do: :deletion
 
-  defp task_review_detail(document, [{first, last} | _]) do
+  defp review_excerpt(document, [{first, last} | _]) do
     # A small slice of the offered bytes, not of the surrounding line or a
     # reconstructed file. The pane chooses a single visible excerpt from it.
     sample = Document.slice_byte_range(document, first, min(last - first, 128))

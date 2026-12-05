@@ -77,7 +77,16 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       change_sequence: change_sequence
     } = params
 
-    decorations = window_decorations(state, window, Map.get(params, :decorations))
+    decorations =
+      case Map.get(params, :composed_decorations) do
+        %Decorations{} = decorations ->
+          decorations
+          |> maybe_build_vt_line_cache()
+          |> maybe_build_ann_line_cache()
+
+        nil ->
+          window_decorations(state, window, Map.get(params, :decorations))
+      end
 
     visual_selection =
       if is_active do

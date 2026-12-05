@@ -263,8 +263,8 @@ final class WindowContentRenderer {
     }
 
     /// Caches a pane's stationary label independently of document rows and local scrolling.
-    func renderFileLabel(_ identity: GUIFileIdentity, windowId: UInt16, maxPixelWidth: Int,
-                         primary: UInt32, secondary: UInt32, atlas: LineTextureAtlas,
+    func renderFileLabel(_ identity: GUIFileIdentity, source: GUIReviewSource?, windowId: UInt16, maxPixelWidth: Int,
+                         primary: UInt32, secondary: UInt32, reviewInk: UInt32, atlas: LineTextureAtlas,
                          metrics: inout FrameMetrics) -> AtlasEntry? {
         let width = min(maxPixelWidth, maxLinePixelWidth)
         guard width > 0 else { return nil }
@@ -273,6 +273,8 @@ final class WindowContentRenderer {
         hash.combine(width)
         hash.combine(primary)
         hash.combine(secondary)
+        hash.combine(source)
+        hash.combine(reviewInk)
         let key = AtlasKey.fileLabel(windowId: windowId)
         guard let lookup = atlas.lookupOrReserve(key: key, contentHash: hash.finalize()) else { return nil }
         switch lookup {
@@ -284,7 +286,8 @@ final class WindowContentRenderer {
             let nameFont = identity.isFocused ? face.ctFontBold ?? face.ctFont : face.ctFont
             let line = Self.fileLabelLine(
                 identity, width: CGFloat(width) / scale, nameFont: nameFont, directoryFont: face.ctFont,
-                primary: nsColor(from: identity.isFocused ? primary : secondary), secondary: nsColor(from: secondary)
+                primary: nsColor(from: identity.isFocused ? primary : secondary), secondary: nsColor(from: secondary),
+                source: source, reviewInk: nsColor(from: reviewInk)
             )
             return rasterizeSimpleLineToAtlas(line, maxPixelWidth: width, reservation: reservation, atlas: atlas, metrics: &metrics)
         }
@@ -292,11 +295,40 @@ final class WindowContentRenderer {
 
     /// The shortest distinguishing directory takes precedence over general path at compact widths.
     static func fileLabelLine(_ identity: GUIFileIdentity, width: CGFloat, nameFont: CTFont, directoryFont: CTFont,
-                              primary: NSColor, secondary: NSColor) -> CTLine {
+                              primary: NSColor, secondary: NSColor,
+                              source: GUIReviewSource? = nil, reviewInk: NSColor? = nil) -> CTLine {
         let nameStyle: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: primary]
         let directoryStyle: [NSAttributedString.Key: Any] = [.font: directoryFont, .foregroundColor: secondary]
         let mark = identity.isModified ? "● " : ""
         let name = NSAttributedString(string: mark + identity.basename, attributes: nameStyle)
+        if let source {
+            let positionStyle: [NSAttributedString.Key: Any] = [
+                .font: directoryFont, .foregroundColor: reviewInk ?? secondary
+            ]
+            func sourceLine(directory: String, position: String) -> CTLine {
+                let text = NSMutableAttributedString(attributedString: name)
+                if !directory.isEmpty {
+                    text.append(NSAttributedString(string: "  " + directory, attributes: directoryStyle))
+                }
+                text.append(NSAttributedString(string: "  " + position, attributes: positionStyle))
+                return CTLineCreateWithAttributedString(text)
+            }
+            let position = "change \(source.ordinal) of \(source.total)"
+            let full = sourceLine(directory: identity.directory, position: position)
+            if CTLineGetTypographicBounds(full, nil, nil, nil) <= width { return full }
+            let noDirectory = sourceLine(directory: "", position: position)
+            if CTLineGetTypographicBounds(noDirectory, nil, nil, nil) <= width { return noDirectory }
+
+            let compact = "\(source.ordinal)/\(source.total)"
+            let short = sourceLine(directory: "", position: compact)
+            if CTLineGetTypographicBounds(short, nil, nil, nil) <= width { return short }
+
+            let token = NSMutableAttributedString(string: "…", attributes: nameStyle)
+            token.append(NSAttributedString(string: "  " + compact, attributes: positionStyle))
+            let truncation = CTLineCreateWithAttributedString(token)
+            return CTLineCreateTruncatedLine(short, width, .end, truncation)
+                ?? CTLineCreateWithAttributedString(NSAttributedString(string: compact, attributes: positionStyle))
+        }
         func line(_ directory: String) -> CTLine {
             guard !directory.isEmpty else { return CTLineCreateWithAttributedString(name) }
             let text = NSMutableAttributedString(attributedString: name)

@@ -10,8 +10,11 @@ defmodule MingaEditor.Commands.EditingRejectTest do
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
   alias MingaEditor.Commands.Editing
+  alias MingaEditor.Effect.Outcome
+  alias MingaEditor.EffectScheduler
   alias MingaEditor.PromptUI
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.RejectWorkflow
 
   test "Cancel changes nothing and confirmation rejects only the named task" do
     buffer = start_buffer("a\nb\nc\n")
@@ -21,10 +24,10 @@ defmodule MingaEditor.Commands.EditingRejectTest do
     replace(buffer, {2, 5}, 0, "!", EditSource.user())
 
     prompt = open_confirmation(command_state(buffer))
-    assert label(prompt) =~ "Reject 2 changes from task current?"
+    assert label(prompt) =~ "Reject all 2 changes from task current?"
     assert label(prompt) =~ "Your edits stay."
 
-    {state, nil} = PromptUI.handle_key(prompt, ?n, 0)
+    state = PromptUI.activate(prompt, generation(prompt), "No")
     refute PromptUI.open?(state)
     assert BufferProcess.content(buffer) == "first\nsecond\nthird!\n"
 
@@ -41,6 +44,10 @@ defmodule MingaEditor.Commands.EditingRejectTest do
     old_generation = generation(first)
     {state, nil} = PromptUI.handle_key(first, 27, 0)
     second = open_confirmation(state)
+    {second, nil} = PromptUI.handle_key(second, ?y, 0)
+    assert PromptUI.open?(second)
+    assert BufferProcess.content(buffer) == "after\n"
+
     state = PromptUI.activate(second, old_generation, "Yes")
 
     assert PromptUI.open?(state)
@@ -59,7 +66,9 @@ defmodule MingaEditor.Commands.EditingRejectTest do
 
     state = confirm(prompt)
     assert BufferProcess.content(buffer) == "different\n"
-    assert NoticeWorkflow.message(state) =~ "Open Reject all again"
+
+    assert NoticeWorkflow.message(state) ==
+             "Nothing rejected: the changes moved; run SPC a u again."
   end
 
   test "a task your visible edit holds is refused without changing the buffer" do
@@ -115,7 +124,26 @@ defmodule MingaEditor.Commands.EditingRejectTest do
     buffer
   end
 
-  defp open_confirmation(state), do: Editing.execute(state, :undo_agent_session)
+  defp open_confirmation(%{effect_scheduler: nil} = state) do
+    tasks = start_supervised!({Task.Supervisor, []})
+    scheduler = start_supervised!({EffectScheduler, task_supervisor: tasks})
+    :ok = EffectScheduler.attach(scheduler, self())
+    open_confirmation(%{state | effect_scheduler: scheduler})
+  end
+
+  defp open_confirmation(%{effect_scheduler: scheduler} = state) do
+    state = Editing.execute(state, :undo_agent_session)
+
+    assert_receive {:effect_result, ^scheduler,
+                    %Outcome{request: %{handler: RejectWorkflow}, value: {:completed, _}} =
+                      outcome},
+                   2_000
+
+    assert :ok = EffectScheduler.claim(scheduler, outcome)
+    {state, applied} = RejectWorkflow.apply(state, outcome)
+    :ok = EffectScheduler.finalize(scheduler, applied)
+    state
+  end
 
   defp label(%{shell_runtime: %{state: %{modal: {:prompt, %{prompt_ui: %{label: label}}}}}}),
     do: label
@@ -125,10 +153,7 @@ defmodule MingaEditor.Commands.EditingRejectTest do
        }),
        do: generation
 
-  defp confirm(state) do
-    {state, nil} = PromptUI.handle_key(state, ?y, 0)
-    state
-  end
+  defp confirm(state), do: PromptUI.activate(state, generation(state), "Yes")
 
   defp replace(buffer, position, length, text, source) do
     {:ok, _version} =

@@ -7,22 +7,47 @@ defmodule MingaEditor.Shell.Traditional.RejectWorkflow do
   `SPC a u` rejects file by file through `Minga.Buffer.TaskReject`: the buffers you have open and the files of the project's review index. The file you pressed it in goes last, deciding exactly the changes the prompt named, and only when every other file succeeded, so pressing `SPC a u` there again finishes the task. *Messages* names each file that was not rejected and why.
   """
 
+  @behaviour MingaEditor.Effect
+
   alias Minga.Buffer
+  alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.TaskReject
   alias Minga.Core.Plural
   alias Minga.Session.ReviewIndex
   alias MingaAgent.Session, as: AgentSession
   alias MingaEditor.Agent.Tasks
   alias MingaEditor.Commands.BufferManagement
+  alias MingaEditor.Effect.{Outcome, Policy, Request}
+  alias MingaEditor.EffectScheduler
+  alias MingaEditor.FocusOwner
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.MessageLog
   alias MingaEditor.PromptUI
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.InFileReview
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Windows
   alias MingaEditor.UI.Prompt.RejectTask
   alias MingaEditor.UI.Prompt.SaveAndRejectChange
+  alias MingaEditor.Window
+
+  @typep origin ::
+           {MingaEditor.State.Tab.id() | nil, Minga.RenderModel.UI.FocusOwner.t(), pid() | nil,
+            Path.t() | nil, Minga.Buffer.Document.position() | nil}
+  @enforce_keys [:offer, :task, :count, :buffers, :origin, :generation, :options]
+  defstruct @enforce_keys
+
+  @type t :: %__MODULE__{
+          offer: TaskReject.offer(),
+          task: Minga.Buffer.UndoHistory.task(),
+          count: pos_integer(),
+          buffers: [pid()],
+          origin: origin(),
+          generation: non_neg_integer(),
+          options: [TaskReject.option()]
+        }
 
   @typedoc "The `SPC a d` decision to run once the buffer is saved: its selection and how Vim state settles after it."
   @type change_request ::
@@ -38,13 +63,14 @@ defmodule MingaEditor.Shell.Traditional.RejectWorkflow do
   @typedoc "A confirmed `SPC a u`: the task, the buffer it was pressed in with the exact target the prompt named, and the files to save first."
   @type task_context :: %{
           task: Minga.Buffer.UndoHistory.task(),
-          buffer: pid(),
-          target: Buffer.Process.review_target(),
+          origin: origin(),
+          offer: TaskReject.offer(),
+          entries: [TaskReject.entry()],
+          options: [TaskReject.option()],
           count: pos_integer(),
-          edited: [pid()],
-          unsaved: [pid()],
-          not_saved: [{pid(), term()}],
-          saved_here?: boolean()
+          unsaved: [TaskReject.offer()],
+          saved: %{optional(pid()) => TaskReject.offer()},
+          not_saved: [{pid(), term()}]
         }
 
   # ── SPC a d ─────────────────────────────────────────────────────────────
@@ -90,107 +116,216 @@ defmodule MingaEditor.Shell.Traditional.RejectWorkflow do
 
   @doc "Offers to reject the task that edited `buffer` most recently, in every file it edited."
   @spec reject_task(EditorState.t(), pid()) :: EditorState.t()
+  def reject_task(%EditorState{effect_scheduler: nil} = state, _buffer), do: unavailable(state)
+
   def reject_task(state, buffer) do
-    case Buffer.prepare_review(buffer, :latest) do
-      :empty ->
-        NoticeWorkflow.publish(state, "No Minga changes to reject in this buffer")
-
-      {:ok, target, task, count} ->
-        edited = edited_buffers(state, buffer, task)
-
-        context = %{
-          task: task,
-          buffer: buffer,
-          target: target,
-          count: count,
-          edited: edited,
-          unsaved: Enum.filter(edited, &unsaved_file?/1),
-          not_saved: []
-        }
-
-        context = Map.put(context, :saved_here?, buffer in context.unsaved)
-
-        PromptUI.open(state, RejectTask,
-          kind: :confirm,
-          label: RejectTask.label(task, count, length(context.unsaved)),
-          context: context
-        )
+    case BufferProcess.prepare_task_reject(buffer, :latest) do
+      {:ok, offer, task, count} -> observe(state, offer, task, count)
+      :empty -> NoticeWorkflow.publish(state, "No Minga changes to reject in this buffer")
     end
   catch
     :exit, _reason -> unavailable(state)
+  end
+
+  @spec observe(
+          EditorState.t(),
+          TaskReject.offer(),
+          Minga.Buffer.UndoHistory.task(),
+          pos_integer()
+        ) ::
+          EditorState.t()
+  defp observe(state, offer, task, count) do
+    effect = %__MODULE__{
+      offer: offer,
+      task: task,
+      count: count,
+      buffers: BufferRegistry.buffer_inventory(state),
+      origin: origin(state),
+      generation: state.interaction.generation,
+      options: [
+        skip: [offer.buffer],
+        events_registry: state.extension_surfaces.events_registry,
+        acquire_opts: MingaEditor.State.Session.swap_opts(state.session)
+      ]
+    }
+
+    request = Request.new(effect, :reject_task_scope, Policy.latest_wins(), timeout_ms: 30_000)
+
+    case EffectScheduler.schedule(state.effect_scheduler, request) do
+      {:ok, _, _} -> state
+      {:error, _reason} -> NoticeWorkflow.publish(state, "Could not inspect the task's changes.")
+    end
+  end
+
+  @impl true
+  @spec run(t()) :: {:ok, {task_context(), TaskReject.scope()}}
+  def run(%__MODULE__{} = effect) do
+    scope = scope(effect)
+    unsaved = for %{unsaved?: true} = offer <- [effect.offer | scope.entries], do: offer
+
+    context = %{
+      origin: effect.origin,
+      task: effect.task,
+      offer: effect.offer,
+      count: scope.changes,
+      entries: scope.entries,
+      options: effect.options,
+      unsaved: unsaved,
+      saved: %{},
+      not_saved: []
+    }
+
+    {:ok, {context, scope}}
+  end
+
+  @spec scope(t()) :: TaskReject.scope()
+  defp scope(%__MODULE__{task: {:minga, :untasked}, offer: offer, count: count}),
+    do: %{changes: count, files: file_count(offer), complete?: true, entries: []}
+
+  defp scope(%__MODULE__{origin: {_, _, _, root, _cursor}} = effect) do
+    scope = TaskReject.scope(effect.task, effect.buffers ++ index_files(root), effect.options)
+
+    %{
+      scope
+      | changes: scope.changes + effect.count,
+        files: scope.files + file_count(effect.offer)
+    }
+  end
+
+  @spec file_count(TaskReject.offer()) :: 0 | 1
+  defp file_count(offer), do: if(is_binary(offer.path), do: 1, else: 0)
+
+  @impl true
+  @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
+  def apply(state, %Outcome{request: %{effect: effect}} = outcome) do
+    if Outcome.terminal?(outcome) and not current_observation?(state, effect) do
+      {state, Outcome.stale(outcome, :reject_origin_changed)}
+    else
+      {install_offer(state, outcome.value), outcome}
+    end
+  end
+
+  @spec current_observation?(EditorState.t(), t()) :: boolean()
+  defp current_observation?(state, effect) do
+    state.interaction.generation == effect.generation and
+      not PromptUI.open?(state) and origin(state) == effect.origin and
+      current_offer?(effect.offer)
+  end
+
+  @spec current_offer?(TaskReject.offer()) :: boolean()
+  defp current_offer?(offer) do
+    BufferProcess.task_reject_current?(offer.buffer, offer)
+  catch
+    :exit, _reason -> false
+  end
+
+  @impl true
+  @spec render?(Outcome.t()) :: boolean()
+  def render?(%Outcome{value: {status, _}}) when status in [:completed, :failed], do: true
+  def render?(%Outcome{}), do: false
+
+  @spec install_offer(EditorState.t(), Outcome.value()) :: EditorState.t()
+  defp install_offer(state, {:completed, {context, scope}}) do
+    title =
+      case task_id(context.task) do
+        nil -> nil
+        id -> Tasks.title_for(state.agent_connection.tasks, id)
+      end
+
+    PromptUI.open(state, RejectTask,
+      kind: :review_confirm,
+      label: RejectTask.label(context.task, title, scope, length(context.unsaved)),
+      context: context
+    )
+  end
+
+  defp install_offer(state, {:failed, _reason}),
+    do: NoticeWorkflow.publish(state, "Could not inspect the task's changes.")
+
+  defp install_offer(state, _value), do: state
+
+  @spec origin(EditorState.t()) :: origin()
+  defp origin(state) do
+    tab =
+      case Runtime.traditional_tab_bar(state.shell_runtime) do
+        %{active_id: active_id} -> active_id
+        _ -> nil
+      end
+
+    cursor =
+      case Windows.active_struct(state.workspace.windows) do
+        %Window{cursor: position} -> position
+        _ -> nil
+      end
+
+    {tab, FocusOwner.derive(state), state.workspace.buffers.active,
+     SessionState.project_root(state.workspace), cursor}
   end
 
   @doc """
   `y` on the `SPC a u` prompt. With unsaved files, it stops the task if it is still running, drops its parked edits, and saves the files one by one before it rejects.
   """
   @spec confirm_task(EditorState.t(), task_context()) :: EditorState.t()
-  def confirm_task(state, %{unsaved: []} = context), do: reject_everywhere(state, context)
-
-  def confirm_task(state, %{task: task} = context) do
-    stop_running(state, task)
-    save_next(state, context)
+  def confirm_task(state, context) do
+    if origin(state) == context.origin and current_offer?(context.offer) do
+      if context.unsaved != [], do: stop_running(state, context.task)
+      save_next(state, context)
+    else
+      NoticeWorkflow.publish(state, "Nothing rejected: the changes moved; run SPC a u again.")
+    end
   end
 
   @doc "Runs after each of `SPC a u`'s saves: saves the next unsaved file, then rejects the task in every file."
-  @spec task_saved(EditorState.t(), :saved | {:not_saved, term()}, task_context()) ::
-          EditorState.t()
-  def task_saved(state, :saved, %{unsaved: [_saved | rest]} = context),
-    do: save_next(state, %{context | unsaved: rest})
+  @spec task_saved(
+          EditorState.t(),
+          {:saved, TaskReject.offer()} | {:not_saved, term()},
+          task_context()
+        ) :: EditorState.t()
+  def task_saved(state, {:saved, offer}, %{unsaved: [_saved | rest]} = context) do
+    save_next(state, %{
+      context
+      | unsaved: rest,
+        saved: Map.put(context.saved, offer.buffer, offer)
+    })
+  end
 
-  def task_saved(state, {:not_saved, reason}, %{unsaved: [buffer | rest]} = context),
+  def task_saved(state, {:not_saved, reason}, %{unsaved: [offer | rest]} = context),
     do:
       save_next(state, %{
         context
         | unsaved: rest,
-          not_saved: [{buffer, reason} | context.not_saved]
+          not_saved: [{offer.buffer, reason} | context.not_saved]
       })
 
   @spec save_next(EditorState.t(), task_context()) :: EditorState.t()
   defp save_next(state, %{unsaved: []} = context), do: reject_everywhere(state, context)
 
-  defp save_next(state, %{unsaved: [buffer | _rest], task: task} = context) do
+  defp save_next(state, %{unsaved: [offer | _rest], task: task} = context) do
     then = {__MODULE__, :task_saved, [context]}
-    BufferManagement.save_then(state, buffer, then, List.wrap(task_id(task)))
+    BufferManagement.save_then_reject(state, offer, then, List.wrap(task_id(task)))
   end
 
   @spec reject_everywhere(EditorState.t(), task_context()) :: EditorState.t()
-  defp reject_everywhere(state, %{task: task, buffer: buffer, not_saved: not_saved} = context) do
-    skipped = MapSet.new(not_saved, &elem(&1, 0))
+  defp reject_everywhere(state, %{offer: origin, not_saved: not_saved} = context) do
+    skipped = Enum.map(not_saved, &elem(&1, 0))
+    options = Keyword.put(context.options, :skip, skipped)
 
-    # The buffer you pressed it in is decided last, through `:last`, or held: never as one of the other files.
-    others = Enum.reject(context.edited, &(&1 == buffer or MapSet.member?(skipped, &1)))
-    targets = others ++ index_files(state)
+    entries =
+      Enum.map(context.entries, fn
+        {:unavailable, _} = result -> result
+        offer -> Map.get(context.saved, offer.buffer, offer)
+      end)
 
     {last, held} =
       cond do
-        MapSet.member?(skipped, buffer) -> {nil, []}
-        # Another file was not saved, so the task is not done: keep it here, where SPC a u finds it again.
-        not_saved != [] -> {nil, [{Buffer.file_path(buffer), :held}]}
-        true -> {{buffer, exact_target(context)}, []}
+        origin.buffer in skipped -> {nil, []}
+        not_saved != [] -> {nil, [{origin.path, :held}]}
+        true -> {Map.get(context.saved, origin.buffer, origin), []}
       end
 
-    results =
-      TaskReject.run(task, targets,
-        last: last,
-        skip: [buffer | MapSet.to_list(skipped)],
-        events_registry: state.extension_surfaces.events_registry,
-        acquire_opts: MingaEditor.State.Session.swap_opts(state.session)
-      )
-
+    results = TaskReject.decide(entries, last, options)
     report(state, context, results ++ held, not_saved)
   end
-
-  # A save may have formatted the buffer, which moves the changes the prompt counted, so after saving it the reject
-  # takes the task's changes where they are now.
-  @spec exact_target(task_context()) :: Buffer.Process.review_target()
-  defp exact_target(%{buffer: buffer, target: target, task: task, saved_here?: true}) do
-    case Buffer.prepare_review(buffer, {:task, task}) do
-      {:ok, target, _scope, _count} -> target
-      _empty_or_error -> target
-    end
-  end
-
-  defp exact_target(%{target: target}), do: target
 
   @spec report(EditorState.t(), task_context(), [TaskReject.result()], [{pid(), term()}]) ::
           EditorState.t()
@@ -264,34 +399,9 @@ defmodule MingaEditor.Shell.Traditional.RejectWorkflow do
   defp not_saved_reason(:buffer_closed), do: "was not saved: the buffer closed"
   defp not_saved_reason(reason), do: "was not saved: #{inspect(reason)}"
 
-  # The buffers you have open that hold the task's changes, the one you pressed it in first.
-  @spec edited_buffers(EditorState.t(), pid(), Minga.Buffer.UndoHistory.task()) :: [pid()]
-  defp edited_buffers(_state, buffer, {:minga, :untasked}), do: [buffer]
-
-  defp edited_buffers(state, buffer, {:minga, id}) do
-    others =
-      state
-      |> BufferRegistry.buffer_inventory()
-      |> Enum.reject(&(&1 == buffer))
-      |> Enum.filter(&edited_by?(&1, id))
-
-    [buffer | others]
-  end
-
-  @spec edited_by?(pid(), String.t()) :: boolean()
-  defp edited_by?(buffer, id) do
-    Buffer.minga_changes(buffer, id) != []
-  catch
-    :exit, _reason -> false
-  end
-
-  @spec index_files(EditorState.t()) :: [String.t()]
-  defp index_files(state) do
-    case SessionState.project_root(state.workspace) do
-      root when is_binary(root) -> ReviewIndex.files(root)
-      nil -> []
-    end
-  end
+  @spec index_files(Path.t() | nil) :: [String.t()]
+  defp index_files(root) when is_binary(root), do: ReviewIndex.files(root)
+  defp index_files(nil), do: []
 
   # The task stops before anything is saved or rejected, so it cannot write a file the reject has already passed.
   # The stop returns once the turn's tool workers are gone and its parked edits dropped, which is the halt the reject

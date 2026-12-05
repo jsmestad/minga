@@ -434,6 +434,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       line_number_style: :hybrid,
       line_number_width: 4,
       sign_col_width: 2,
+      review_marks: %{1 => :added},
       entries: [%GutterEntry{buf_line: 1, display_type: :normal, sign_type: :none}]
     }
 
@@ -830,6 +831,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         modified: false,
         label_visible: true
       },
+      review_source: %{path: "/project/lib/test.ex", ordinal: 2, total: 3},
+      review_frame: %{title: "Review", footer: "y Keep", keys: "y", focused: true},
       accessibility_label: "test.ex [RO]",
       accessibility_generation: 73,
       accessibility_cursor: {2, 5},

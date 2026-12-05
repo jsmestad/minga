@@ -1,7 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"hash/maphash"
+	"net/url"
+	"path"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -76,6 +80,104 @@ func (m Model) renderWindowLabel(identity generated.PaneFileIdentity, width int)
 	return fitStyled(nameStyle.Render(name)+path+nameStyle.Render(marker), width)
 }
 
+// Review keeps the basename and position legible before spending cells on a directory.
+func (m Model) renderReviewWindowLabel(identity generated.PaneFileIdentity, source generated.PaneReviewSource, width int) string {
+	palette := m.palette()
+	base := lipgloss.NewStyle().Background(m.editorBackground())
+	nameStyle := base.Bold(true).Foreground(palette.slotOr(byte(generated.ColorRoleText), themeEditorFG))
+	directoryStyle := base.Foreground(palette.slotOr(byte(generated.ColorRoleTextMuted), themeTabInactiveFG))
+	positionStyle := base.Foreground(palette.slotOr(byte(generated.ColorRoleMinga), themeEditorFG))
+	separation := gap(spaceXL)
+	name := sanitizeTerminalText(identity.Basename)
+	if identity.Flags&protocol.FileIdentityModified != 0 {
+		name = "●" + gap(spaceSM) + name
+	}
+	directory := sanitizeTerminalText(identity.Directory)
+	position := fmt.Sprintf("change %d of %d", source.Ordinal, source.Total)
+	nameWidth, positionWidth := displayWidth(name), displayWidth(position)
+	labelWidth := nameWidth + len(separation) + positionWidth
+	if directory != "" && labelWidth+len(separation)+displayWidth(directory) <= width {
+		folder := url.URL{Scheme: "file", Path: path.Dir(source.Path)}
+		return nameStyle.Render(name) + base.Render(separation) +
+			directoryStyle.Hyperlink(folder.String()).Render(directory) +
+			base.Render(separation) + positionStyle.Render(position)
+	}
+	if labelWidth > width {
+		position = fmt.Sprintf("%d/%d", source.Ordinal, source.Total)
+		positionWidth = displayWidth(position)
+	}
+	nameRoom := width - positionWidth - len(separation)
+	if nameRoom <= 0 {
+		return positionStyle.Render(ansi.TruncateWc(position, width, "…"))
+	}
+	return nameStyle.Render(ansi.TruncateWc(name, nameRoom, "…")) +
+		base.Render(separation) + positionStyle.Render(position)
+}
+
+func (m Model) paneLabel(window protocol.WindowContent, width int) string {
+	if window.ReviewSource.Ordinal != 0 {
+		return fitStyled(m.renderReviewWindowLabel(window.FileIdentity, window.ReviewSource, width), width)
+	}
+	return m.renderWindowLabel(window.FileIdentity, width)
+}
+
+func (m Model) reviewFrameRect(window protocol.WindowContent) (uiRect, bool) {
+	if !window.GeometrySet || window.ReviewFrame.Flags&1 == 0 {
+		return uiRect{}, false
+	}
+	box := m.layout.body.screenRect(window.Geometry.TotalRect)
+	// The BEAM reserves the border separately from the editable rectangle.
+	box.X -= m.layout.body.X
+	box.Y -= m.layout.body.Y
+	return box, box.Width >= 4 && box.Height >= 3
+}
+
+func framedReviewCell(frames []uiRect, col, row int) bool {
+	for _, box := range frames {
+		if box.Contains(col, row) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Model) addReviewFrame(window protocol.WindowContent, box uiRect, add func(uiRect, []string)) {
+	palette := m.palette()
+	border := palette.PopupBorder()
+	if window.ReviewFrame.Flags&2 != 0 {
+		border = palette.slotOr(byte(generated.ColorRoleFocus), themePopupBorder)
+	}
+	base := lipgloss.NewStyle().Background(m.editorBackground())
+	edge := base.Foreground(border)
+	shape := lipgloss.RoundedBorder()
+	inner := box.Width - 2
+	inset := gap(spaceSM)
+	room := max(0, inner-2*len(inset))
+	rule := func(left, fill, right, label string) string {
+		if label == "" {
+			return edge.Render(left + strings.Repeat(fill, inner) + right)
+		}
+		used := displayWidth(ansi.Strip(label)) + 2*len(inset)
+		return edge.Render(left+strings.Repeat(fill, len(inset))) + label +
+			edge.Render(strings.Repeat(fill, max(0, inner-used)+len(inset))+right)
+	}
+
+	var title, footer string
+	if review, ok := m.taskReviews[window.ID]; ok {
+		title, footer = m.taskReviewBorderLabels(review, box, room, len(inset)+1)
+	} else if room > 0 && window.FileIdentity.Basename != "" {
+		title = strings.TrimRight(m.paneLabel(window, room), " ")
+	}
+	add(uiRect{X: box.X, Y: box.Y}, []string{rule(shape.TopLeft, shape.Top, shape.TopRight, title)})
+	add(uiRect{X: box.X, Y: box.Y + box.Height - 1}, []string{rule(shape.BottomLeft, shape.Bottom, shape.BottomRight, footer)})
+
+	left, right := edge.Render(shape.Left), edge.Render(shape.Right)
+	for row := box.Y + 1; row < box.Y+box.Height-1; row++ {
+		add(uiRect{X: box.X, Y: row}, []string{left})
+		add(uiRect{X: box.X + box.Width - 1, Y: row}, []string{right})
+	}
+}
+
 func (m Model) windowLabelCanvasVisible() bool {
 	home, _ := m.emptyState()
 	return !home.Visible
@@ -109,6 +211,9 @@ func (m Model) presentedWindowLabelHandler(layers []*lipgloss.Layer) (func(tea.M
 	var stamp uint64
 	for _, id := range m.windowOrder {
 		window := m.windows[id]
+		if _, review := m.taskReviews[id]; review {
+			continue // The semantic Review painter owns its entire frame.
+		}
 		if box := m.windowLabelRect(window); box.Width > 0 && box.Height > 0 {
 			hit := windowLabelHit{box: box, id: id, generation: window.AccessibilityGeneration}
 			hits = append(hits, hit)

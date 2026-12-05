@@ -13,11 +13,13 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Buffer.Syntax
   alias Minga.Events.LogMessageEvent
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
+  alias MingaEditor.Shell.Traditional.RejectWorkflow
   alias Minga.Test.EditorCase
   alias Minga.Test.FakeTaskSession
   alias Minga.Test.Storyboard.Keys
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.StubServer
+  alias Minga.Test.TempDir
   alias MingaEditor.Agent.{Activity, UIState}
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.Tasks
@@ -114,6 +116,8 @@ defmodule Minga.Test.Storyboard.Session do
   `:save_review_edits?` saves those edits before input for scenarios that need the saved-file review path.
 
   `:review_neighbor` (`{relative_path, edits}`) tracks a second project file with its own attributed edits for a multi-file review journey.
+  `:review_created` (`{relative_path, text, edit_source}`) writes a newly created project file through conditional mutation.
+  `:review_keep` (`[{relative_path, task_id, source_line}]`) keeps already-attributed exact Review offers before opening the pane.
 
   `:review_task` binds the fixture's task identity and title. Its `:open?` option opens the review with the real leader keys and waits for the generated buffer before another key acts on it.
 
@@ -131,6 +135,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
 
+  A session that creates a reviewed file always gets a private project, even when the renderer supplies a fixed root.
+
   `:paste_draft?` is for text-grid checks only: paste the fixture composer's draft instead of sending one key per character.
   """
   @spec start(keyword()) :: t()
@@ -138,7 +144,7 @@ defmodule Minga.Test.Storyboard.Session do
     content = Keyword.get(opts, :content)
     file_name = Keyword.get(opts, :file_name, @default_file)
     cursor = Keyword.get_lazy(opts, :cursor, fn -> start_cursor(opts) end)
-    root = make_project(Keyword.get(opts, :root), file_name, content)
+    root = make_project(opts[:root], file_name, content, opts[:review_created] != nil)
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
     inventory = Keyword.get(opts, :file_picker_inventory)
@@ -227,6 +233,8 @@ defmodule Minga.Test.Storyboard.Session do
       seed_review(session, Keyword.get(opts, :review_edits, []), opts[:save_review_edits?])
 
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
+    session = seed_review_created(session, Keyword.get(opts, :review_created))
+    session = seed_review_keep(session, Keyword.get(opts, :review_keep, []))
     session = %{session | home_window: home_window(ctx)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
     install_minga_status(ctx, file, Keyword.get(opts, :minga))
@@ -768,12 +776,55 @@ defmodule Minga.Test.Storyboard.Session do
 
     apply_review_edits(buffer, edits)
 
+    retain_review_fixture(ctx, buffer)
+
+    session
+  end
+
+  @spec seed_review_created(t(), nil | {Path.t(), String.t(), EditSource.t()}) :: t()
+  defp seed_review_created(session, nil), do: session
+
+  defp seed_review_created(%__MODULE__{ctx: ctx, root: root} = session, {relative, text, source}) do
+    path = Path.join(root, relative)
+
+    buffer =
+      ExUnit.Callbacks.start_supervised!(
+        {Buffer, file_path: path, allow_missing: true, events_registry: ctx.events_registry},
+        id: make_ref()
+      )
+
+    {:ok, _receipt} =
+      Buffer.conditional_mutate(buffer, :absent, {:create, text}, {:buffer, path}, source)
+
+    retain_review_fixture(ctx, buffer)
+    session
+  end
+
+  @spec seed_review_keep(t(), [{Path.t(), String.t(), non_neg_integer()}]) :: t()
+  defp seed_review_keep(%__MODULE__{ctx: ctx, root: root} = session, keeps) do
+    for {relative, task, line} <- keeps do
+      path = Path.join(root, relative)
+      state = EditorCase.editor_state(ctx)
+      buffer = Enum.find(state.workspace.buffers.list, &(Buffer.file_path(&1) == path))
+      {entries, _, _} = Buffer.task_review_entries(buffer, task)
+
+      {_, offer, _, _} =
+        Enum.find(entries, fn {_, _, ranges, _} ->
+          Enum.any?(ranges, fn {{first, _}, _} -> first == line end)
+        end)
+
+      :ok = Buffer.decide_review(buffer, offer, :keep)
+    end
+
+    session
+  end
+
+  @spec retain_review_fixture(EditorCase.editor_ctx(), Buffer.t()) :: MingaEditor.State.t()
+  defp retain_review_fixture(ctx, buffer) do
     :sys.replace_state(ctx.editor, fn state ->
       buffers = MingaEditor.State.Buffers.add_background(state.workspace.buffers, buffer)
       %{state | workspace: MingaEditor.Session.State.set_buffers(state.workspace, buffers)}
     end)
-
-    session
   end
 
   @spec apply_review_edits(pid(), [review_edit()]) :: :ok
@@ -806,11 +857,20 @@ defmodule Minga.Test.Storyboard.Session do
     :sys.replace_state(ctx.editor, fn state ->
       ui = UIState.project_connection(state.workspace.agent_ui, connection)
 
-      state
-      |> Conversations.open(Conversation.new(task, ui) |> Conversation.attach(pid))
-      |> TaskWorkflow.follow(pid, session_id: task, title: title)
-      |> TaskWorkflow.observe(pid, {:connection_changed, connection})
-      |> Workflow.install_agent_ui(ui)
+      state =
+        state
+        |> Conversations.open(Conversation.new(task, ui) |> Conversation.attach(pid))
+        |> TaskWorkflow.follow(pid, session_id: task, title: title)
+        |> TaskWorkflow.observe(pid, {:connection_changed, connection})
+        |> Workflow.install_agent_ui(ui)
+
+      if options[:completed?] do
+        state
+        |> TaskWorkflow.observe(pid, {:status_changed, :thinking})
+        |> TaskWorkflow.observe(pid, {:status_changed, :idle})
+      else
+        state
+      end
     end)
 
     if Keyword.get(options, :open?, false) do
@@ -1254,6 +1314,7 @@ defmodule Minga.Test.Storyboard.Session do
       pending? =
         TaskReviewWorkflow.pending?(state) or
           EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
+          EffectScheduler.active?(scheduler, RejectWorkflow) or
           EffectScheduler.active?(scheduler, MatchEffect)
 
       send(owner, {ref, pending?})
@@ -1800,6 +1861,37 @@ defmodule Minga.Test.Storyboard.Session do
             _ordinary -> nil
           end
 
+        :prompt when codepoint in [?y, ?Y, ?n, ?N] and mods in [0, 1] ->
+          case model(session).ui.minibuffer do
+            %{mode: :review_confirm, generation: generation} ->
+              %MingaEditor.Target{
+                surface: :command_completion,
+                intent: :accept,
+                generation: generation,
+                item_id: if(codepoint in [?y, ?Y], do: "Yes", else: "No")
+              }
+
+            _ordinary ->
+              nil
+          end
+
+        :editor when codepoint in [?y, ?n, ?Y] and mods in [0, 1] ->
+          case model(session).ui.task_review do
+            %{window_id: window, generation: generation, offer: offer}
+            when window == state.workspace.windows.active and offer > 0 ->
+              command =
+                case codepoint do
+                  ?y -> :task_review_keep
+                  ?n -> :task_review_reject
+                  ?Y -> :task_review_keep_all
+                end
+
+              {:task_review_action, window, generation, offer, {:decision, command}}
+
+            _ordinary ->
+              nil
+          end
+
         _other ->
           nil
       end
@@ -2096,26 +2188,18 @@ defmodule Minga.Test.Storyboard.Session do
     {[events_registry: events, options_server: options], [options_id, events]}
   end
 
-  # Without a root, every session gets a fresh private project. A fixed root (the renderer's) is shared by every run
-  # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
-  # atomically with the same content every time, and a run never removes a project another run is using.
-  @spec make_project(Path.t() | nil, Path.t(), String.t() | nil) :: Path.t()
+  # A review creation writes a new file to disk, so it must not use the fixed render root a later theme or another
+  # capture will open.
+  @spec make_project(Path.t() | nil, Path.t(), String.t() | nil, boolean()) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
-  defp make_project(nil, file_name, content) do
-    root =
-      Path.join([
-        System.tmp_dir!(),
-        "tmp",
-        "MingaEditor.Storyboard",
-        "project-#{System.unique_integer([:positive])}"
-      ])
-
-    ExUnit.Callbacks.on_exit(fn -> File.rm_rf(root) end)
-    write_project(root, file_name, content, :private)
+  defp make_project(root, file_name, content, private?) when is_nil(root) or private? do
+    name = if root, do: Path.basename(root), else: "project"
+    private_root = Path.join([TempDir.create!(), "tmp", "MingaEditor.Storyboard", name])
+    write_project(private_root, file_name, content, :private)
   end
 
-  defp make_project(root, file_name, content) do
+  defp make_project(root, file_name, content, false) do
     write_project(root, file_name, content, :shared)
   end
 

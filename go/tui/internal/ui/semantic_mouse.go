@@ -588,8 +588,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	}
 	hover, hoverStamp := m.presentedHoverHandler()
 	popupWheel, wheelSurface := m.presentedPopupWheel(layers)
+	taskReview, taskReviewStamp := m.presentedTaskReviewHandler(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && popupWheel == nil && windowLabel == nil && output.layer == nil {
+	if sidebar == nil && git == nil && agent == nil && recovery == nil && promptReview == nil && queue == nil && peek == nil && review == nil && tasks == nil && diagnostics == nil && quickfix == nil && actTarget == nil && hover == nil && popupWheel == nil && windowLabel == nil && taskReview == nil && output.layer == nil {
 		return nil, 0
 	}
 	sidebarBox := m.layout.leftPane
@@ -626,6 +627,13 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 		}
 		if ok && click.Button == tea.MouseLeft && hover != nil {
 			hover(click)
+		}
+		if ok && taskReview != nil {
+			if packet, hit := taskReview(click); hit {
+				claim.claimed = true
+				claim.packet = packet
+				return nil
+			}
 		}
 		// An uncovered label owns this press ahead of Diagnostics' outside
 		// dismissal. The exact focus action blurs the drawer without closing it.
@@ -674,7 +682,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ output.stamp()
+	}, targetStamp ^ hoverStamp ^ tasksStamp ^ diagnosticsStamp ^ quickfixStamp ^ sidebarStamp ^ labelStamp ^ recoveryStamp ^ promptReviewStamp ^ taskReviewStamp ^ output.stamp()
 }
 
 func (m Model) presentedPopupWheel(layers []*lipgloss.Layer) (func(tea.MouseMsg) []byte, uint16) {

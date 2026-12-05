@@ -377,6 +377,9 @@ defmodule Minga.Test.Storyboard.Render do
   end
 
   @spec macos_chrome_key(atom(), Model.t()) :: String.t()
+  defp macos_chrome_key(:minibuffer, %Model{ui: %{minibuffer: %{mode: :review_confirm}}}),
+    do: "review_confirm"
+
   defp macos_chrome_key(:minibuffer, %Model{ui: %{minibuffer: minibuffer}}) do
     count = length(minibuffer.candidates)
     overflow = if minibuffer.total_candidates > count, do: ":overflow", else: ""
@@ -510,6 +513,17 @@ defmodule Minga.Test.Storyboard.Render do
 
   @spec extra_targets(String.t()) :: [target()]
   defp extra_targets(@compact_macos_scenario), do: [macos_target(@compact_macos_size)]
+
+  defp extra_targets(id)
+       when id in [
+              "minga.review.buffer",
+              "minga.review.diff_inline",
+              "minga.review.keep_all.confirm",
+              "minga.review.all_decided",
+              "minga.review.empty",
+              "minga.reject_all.confirm"
+            ],
+       do: [macos_target(@compact_macos_size)]
 
   defp extra_targets(_id), do: []
 

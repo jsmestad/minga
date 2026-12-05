@@ -7,11 +7,116 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 func zoneIDPromptChoice(generation uint32, itemID string) string {
 	return fmt.Sprintf("minibuffer:choice:%d:%s", generation, url.QueryEscape(itemID))
+}
+
+const reviewConfirmationMode = 11
+
+type presentedReviewChoice struct {
+	generation uint32
+	choice     string
+}
+
+type reviewConfirmationKeys struct {
+	generation uint32
+	question   string
+	yes, no    bool
+}
+
+func (keys reviewConfirmationKeys) capture(key tea.KeyPressMsg) tea.Msg {
+	cp, mods, ordinary := keyIdentity(key.Key())
+	if !ordinary || mods & ^protocol.ModShift != 0 {
+		return key
+	}
+	switch cp {
+	case 'y', 'Y':
+		if keys.yes && !key.Key().IsRepeat {
+			return presentedReviewChoice{keys.generation, "Yes"}
+		}
+		return nil
+	case 'n', 'N':
+		if keys.no && !key.Key().IsRepeat {
+			return presentedReviewChoice{keys.generation, "No"}
+		}
+		return nil
+	default:
+		return key
+	}
+}
+
+type reviewConfirmationPresentation struct {
+	keys    reviewConfirmationKeys
+	binding *tea.InputBinding
+}
+
+func (m Model) reviewConfirmationInput() *tea.InputBinding {
+	mini, _ := m.minibuffer()
+	component, _ := m.focusedComponent()
+	if m.protocolError != "" || component != "prompt" || !mini.Visible || mini.Mode != reviewConfirmationMode || mini.Generation == 0 {
+		m.reviewConfirm.binding = nil
+		return nil
+	}
+	yes, no := m.reviewConfirmationChoices(mini)
+	keys := reviewConfirmationKeys{mini.Generation, mini.Prompt, yes != nil, no != nil}
+	cache := m.reviewConfirm
+	if cache.binding == nil || cache.keys != keys {
+		cache.keys = keys
+		cache.binding = tea.NewInputBinding(keys.capture, nil)
+	}
+	return cache.binding
+}
+
+func (m Model) reviewConfirmationChoices(mini protocol.Minibuffer) (yes, no *zoneInfo) {
+	if m.framedReviewConfirmation(mini) && m.completeReviewQuestion(mini) {
+		yes = m.zones.Get(zoneIDPromptChoice(mini.Generation, "Yes"))
+	}
+	return yes, m.zones.Get(zoneIDPromptChoice(mini.Generation, "No"))
+}
+
+func (m Model) completeReviewQuestion(mini protocol.Minibuffer) bool {
+	return displayWidth(gap(spaceSM)+sanitizeTerminalText(mini.Prompt)) <= max(0, m.width-2)
+}
+
+// On very short grids keep the single-row confirmation rather than hiding the editor.
+func (m Model) framedReviewConfirmation(mini protocol.Minibuffer) bool {
+	return mini.Mode == reviewConfirmationMode && m.height >= 5
+}
+
+func (m Model) renderReviewConfirmation(mini protocol.Minibuffer) []string {
+	border := lipgloss.RoundedBorder()
+	palette := m.palette()
+	surface := lipgloss.NewStyle().Background(palette.PopupSurface())
+	edge := surface.Foreground(palette.Accent())
+	text := surface.Foreground(palette.PopupText())
+	room := max(0, m.width-2)
+	inset := gap(spaceSM)
+	question := ansi.TruncateWc(inset+sanitizeTerminalText(mini.Prompt), room, "…")
+	lines := []string{
+		edge.Render(border.TopLeft + strings.Repeat(border.Top, room) + border.TopRight),
+		edge.Render(border.Left) + text.Render(fitStyled(question, room)) + edge.Render(border.Right),
+	}
+	choices := make([]string, 0, len(mini.Items))
+	used := 0
+	for _, item := range mini.Items {
+		if item.ID == "Yes" && !m.completeReviewQuestion(mini) {
+			continue
+		}
+		label := sanitizeTerminalText(item.Annotation + " " + item.Label)
+		if used+displayWidth(label)+len(inset) > room {
+			break
+		}
+		used += displayWidth(label) + len(inset)
+		choices = append(choices, m.zones.Mark(zoneIDPromptChoice(mini.Generation, item.ID), text.Bold(true).Render(label)))
+	}
+	fill := strings.Repeat(border.Bottom, room-used)
+	lines = append(lines, edge.Render(border.BottomLeft+fill)+
+		strings.Join(choices, edge.Render(inset))+edge.Render(strings.Repeat(border.Bottom, min(len(inset), used))+border.BottomRight))
+	return lines
 }
 
 // The narrowest confirmable review reserves eight cells for the value.
@@ -34,6 +139,9 @@ func isPromptReviewReturn(msg tea.MouseMsg) bool {
 // sharing the available cells between choices. Input comes from the committed minibuffer.
 func (m Model) renderPromptChoices(mini protocol.Minibuffer) string {
 	width := max(m.width, 1)
+	if mini.Mode == reviewConfirmationMode && len(mini.Items) > 0 && mini.Items[0].ID == "Yes" {
+		mini.Items = mini.Items[1:] // The compressed row retains cancellation, not affirmative consent.
+	}
 	isReview := promptReviewGeneration(mini) != 0
 	if isReview && width < len("[Confirm] [Cancel]")+1+minPromptReviewValueWidth {
 		mini.Items = mini.Items[1:] // Keep Cancel; the value cannot yet be reviewed.
@@ -111,6 +219,31 @@ func promptReviewGeneration(mini protocol.Minibuffer) uint32 {
 
 func (m Model) presentedPromptReviewHandler() (func(tea.MouseMsg) ([]byte, bool), uint64) {
 	mini, _ := m.minibuffer()
+	if mini.Visible && mini.Mode == reviewConfirmationMode && mini.Generation != 0 {
+		component, _ := m.focusedComponent()
+		if component != "prompt" {
+			return nil, 0
+		}
+		yes, no := m.reviewConfirmationChoices(mini)
+		if yes == nil && no == nil {
+			return nil, 0
+		}
+		generation := mini.Generation
+		return func(msg tea.MouseMsg) ([]byte, bool) {
+			click, ok := msg.(tea.MouseClickMsg)
+			if !ok || click.Button != tea.MouseLeft {
+				return nil, false
+			}
+			switch {
+			case yes != nil && yes.InBounds(click):
+				return protocol.EncodeGUISemanticItemActivate(4, 1, generation, []byte("Yes")), true
+			case no != nil && no.InBounds(click):
+				return protocol.EncodeGUISemanticItemActivate(4, 1, generation, []byte("No")), true
+			default:
+				return nil, false
+			}
+		}, uint64(generation)
+	}
 	generation := promptReviewGeneration(mini)
 	if generation == 0 {
 		return nil, 0

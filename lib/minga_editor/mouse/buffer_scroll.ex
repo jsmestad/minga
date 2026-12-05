@@ -40,7 +40,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
       when is_pid(buffer) and not is_nil(reader) do
     snapshot = Buffer.render_snapshot(buffer, 0, 0)
     active? = window.id == state.workspace.windows.active
-    decorations = BufferDecorations.compose(state, buffer, snapshot.decorations)
+    decorations = BufferDecorations.compose_window(state, window, snapshot)
 
     if Map.get(snapshot.options, :wrap) and not DisplayMap.required?(window.fold_map, decorations) and
          not (active? and SearchHighlight.substitute_preview?(state)) do
@@ -102,7 +102,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
 
   defp advance_unwrapped(state, window, buffer, delta) do
     source = Buffer.render_snapshot(buffer, 0, 0)
-    decorations = BufferDecorations.compose(state, buffer, source.decorations)
+    decorations = BufferDecorations.compose_window(state, window, source)
 
     case resident_layout(window, buffer, decorations, source) do
       %RowLayout{} = layout ->
@@ -140,7 +140,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
       nil
     else
       source = Buffer.render_snapshot(buffer, 0, 0)
-      decorations = BufferDecorations.compose(state, buffer, source.decorations)
+      decorations = BufferDecorations.compose_window(state, window, source)
       resident_layout(window, buffer, decorations, source)
     end
   end
@@ -196,7 +196,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
   end
 
   defp advance_wrapped(state, window, buffer, delta, source, retry?) do
-    decorations = BufferDecorations.compose(state, buffer, source.decorations)
+    decorations = BufferDecorations.compose_window(state, window, source)
     viewport = pane_viewport(Layout.get(state), window)
     oracle = Capabilities.width_oracle(state.frontend.capabilities)
     width = text_width(viewport, source)
@@ -267,7 +267,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
   defp pane_viewport(layout, window) do
     case Map.get(layout.window_layouts, window.id) do
       %{content: {_row, _col, width, height}} ->
-        Viewport.fit_content(window.viewport, width, height)
+        Window.fit_content(window, width, height)
 
       nil ->
         window.viewport

@@ -2,6 +2,53 @@
 
 package generated
 
+// TaskReviewNodeKind is a generated enum (repr u8).
+type TaskReviewNodeKind uint8
+
+const (
+	TaskReviewNodeKindHeader      TaskReviewNodeKind = 0
+	TaskReviewNodeKindActions     TaskReviewNodeKind = 1
+	TaskReviewNodeKindTask        TaskReviewNodeKind = 2
+	TaskReviewNodeKindSummary     TaskReviewNodeKind = 3
+	TaskReviewNodeKindSection     TaskReviewNodeKind = 4
+	TaskReviewNodeKindFile        TaskReviewNodeKind = 5
+	TaskReviewNodeKindChange      TaskReviewNodeKind = 6
+	TaskReviewNodeKindDiff        TaskReviewNodeKind = 7
+	TaskReviewNodeKindOutcome     TaskReviewNodeKind = 8
+	TaskReviewNodeKindEmptyAction TaskReviewNodeKind = 9
+	TaskReviewNodeKindHint        TaskReviewNodeKind = 10
+	TaskReviewNodeKindSpace       TaskReviewNodeKind = 11
+)
+
+// TaskReviewFieldRole is a generated enum (repr u8).
+type TaskReviewFieldRole uint8
+
+const (
+	TaskReviewFieldRolePlain         TaskReviewFieldRole = 0
+	TaskReviewFieldRoleTitle         TaskReviewFieldRole = 1
+	TaskReviewFieldRoleMeta          TaskReviewFieldRole = 2
+	TaskReviewFieldRoleSection       TaskReviewFieldRole = 3
+	TaskReviewFieldRoleFile          TaskReviewFieldRole = 4
+	TaskReviewFieldRoleDone          TaskReviewFieldRole = 5
+	TaskReviewFieldRoleBlocked       TaskReviewFieldRole = 6
+	TaskReviewFieldRoleKey           TaskReviewFieldRole = 7
+	TaskReviewFieldRolePrimaryKey    TaskReviewFieldRole = 8
+	TaskReviewFieldRoleKeepKey       TaskReviewFieldRole = 9
+	TaskReviewFieldRoleRejectKey     TaskReviewFieldRole = 10
+	TaskReviewFieldRoleAction        TaskReviewFieldRole = 11
+	TaskReviewFieldRolePrimaryAction TaskReviewFieldRole = 12
+	TaskReviewFieldRolePosition      TaskReviewFieldRole = 13
+	TaskReviewFieldRoleCurrent       TaskReviewFieldRole = 14
+	TaskReviewFieldRoleHunk          TaskReviewFieldRole = 15
+	TaskReviewFieldRoleAdded         TaskReviewFieldRole = 16
+	TaskReviewFieldRoleRemoved       TaskReviewFieldRole = 17
+	TaskReviewFieldRoleDiffCode      TaskReviewFieldRole = 18
+	TaskReviewFieldRoleAddition      TaskReviewFieldRole = 19
+	TaskReviewFieldRoleRemoval       TaskReviewFieldRole = 20
+	TaskReviewFieldRoleState         TaskReviewFieldRole = 21
+	TaskReviewFieldRoleConnector     TaskReviewFieldRole = 22
+)
+
 // TerminalFeature is a generated enum (repr u8).
 type TerminalFeature uint8
 
@@ -318,6 +365,19 @@ type PaneFileIdentity struct {
 	Qualifier string
 }
 
+type PaneReviewSource struct {
+	Ordinal uint32
+	Total   uint32
+	Path    string
+}
+
+type PaneReviewFrame struct {
+	Flags  uint8
+	Title  string
+	Footer string
+	Keys   string
+}
+
 type HitRegion struct {
 	Kind uint8
 	Rect Rect
@@ -343,6 +403,11 @@ type GutterEntry struct {
 type GutterDiagnosticMark struct {
 	Line     uint32
 	Severity uint8
+}
+
+type GutterReviewMark struct {
+	RowID uint64
+	Kind  uint8
 }
 
 type GutterAuthoredRegion struct {
@@ -491,6 +556,28 @@ type QuickfixDrawerRow struct {
 	Text     string
 }
 
+type TaskReviewField struct {
+	Role      TaskReviewFieldRole
+	State     uint8
+	Action    uint8
+	FirstByte uint32
+	LastByte  uint32
+	Text      string
+}
+
+type TaskReviewNode struct {
+	ID       string
+	ParentID string
+	Kind     TaskReviewNodeKind
+	Line     uint32
+	Flags    uint8
+	Fields   []TaskReviewField
+}
+
+type TaskReviewFold struct {
+	Line uint32
+}
+
 type OutputDrawerRow struct {
 	ID        uint32
 	Level     uint8
@@ -605,11 +692,13 @@ const (
 	HitRegionSize            = 11
 	SurfacePlacementSize     = 13
 	GutterDiagnosticMarkSize = 5
+	GutterReviewMarkSize     = 9
 	GutterAuthoredRegionSize = 21
 	ThemeColorSize           = 4
 	CompletionMatchRangeSize = 4
 	PickerKeySize            = 6
 	TasksDrawerCountSize     = 3
+	TaskReviewFoldSize       = 4
 )
 
 type GuiWindowContentHeader struct {
@@ -681,6 +770,14 @@ type GuiWindowContentAccessibility struct {
 
 type GuiWindowContentFileIdentity struct {
 	Identity PaneFileIdentity
+}
+
+type GuiWindowContentReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowContentReviewFrame struct {
+	Frame PaneReviewFrame
 }
 
 type GuiStatusBarIdentity struct {
@@ -827,6 +924,14 @@ type GuiWindowViewportDeltaFileIdentity struct {
 	Identity PaneFileIdentity
 }
 
+type GuiWindowViewportDeltaReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowViewportDeltaReviewFrame struct {
+	Frame PaneReviewFrame
+}
+
 type GuiWindowRowsDeltaHeader struct {
 	WindowID     uint16
 	ContentEpoch uint32
@@ -847,6 +952,14 @@ type GuiWindowRowsDeltaAccessibility struct {
 
 type GuiWindowRowsDeltaFileIdentity struct {
 	Identity PaneFileIdentity
+}
+
+type GuiWindowRowsDeltaReviewSource struct {
+	Source PaneReviewSource
+}
+
+type GuiWindowRowsDeltaReviewFrame struct {
+	Frame PaneReviewFrame
 }
 
 type GuiPickerHeader struct {
@@ -1062,6 +1175,16 @@ type GuiQuickfixDrawerFields struct {
 	Hints       []TasksDrawerHint
 	ReplaceRows uint8
 	Rows        []QuickfixDrawerRow
+}
+
+type GuiTaskReviewFields struct {
+	WindowID     uint16
+	Generation   uint64
+	Offer        uint64
+	SelectedLine uint32
+	ClosedGroups []TaskReviewFold
+	ReplaceNodes uint8
+	Nodes        []TaskReviewNode
 }
 
 type GuiOutputDrawerFields struct {
