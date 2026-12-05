@@ -20,14 +20,12 @@ defmodule MingaEditor.State.LSP do
   @type server_instance :: {atom(), String.t() | nil}
   @type server_status ::
           :starting | :initializing | :ready | {:crashed, term(), reference() | nil}
+  @type navigation_kind :: :definition | :peek_definition | :type_definition | :implementation
   @type current_origin_response_kind ::
-          :definition
-          | :peek_definition
+          {navigation_kind(), Minga.LSP.PositionEncoding.encoding()}
           | :document_highlight
           | :code_action
           | :prepare_rename
-          | :type_definition
-          | :implementation
           | :document_symbol
           | :workspace_symbol
           | :selection_range
