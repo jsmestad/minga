@@ -96,6 +96,28 @@ defmodule Minga.Editing.TextObjectTest do
       b = buf("hi   there")
       assert {{0, 0}, {0, 4}} = TextObject.a_word(b, {0, 1})
     end
+
+    test "selects the entire blank run and the following word but not its trailing blanks" do
+      b = buf("éclair\t  déjà vu")
+
+      for col <- 7..9 do
+        assert {{0, 7}, {0, 14}} = TextObject.a_word(b, {0, col})
+      end
+    end
+
+    test "preserves leading indentation when beginning on the first word" do
+      assert {{0, 2}, {0, 5}} = TextObject.a_word(buf("  word"), {0, 3})
+    end
+
+    test "selects through the next word or empty row across separators" do
+      assert {{0, 3}, {1, 4}} = TextObject.a_word(buf("one  \n  two next"), {0, 4})
+      assert {{0, 3}, {0, 5}} = TextObject.a_word(buf("one  \n\nnext"), {0, 4})
+    end
+
+    test "finds no selection when there is no next word after blanks" do
+      assert nil == TextObject.a_word(buf("one  "), {0, 3})
+      assert nil == TextObject.a_word(buf(""), {0, 0})
+    end
   end
 
   # ── inner_quotes/3 ────────────────────────────────────────────────────────────

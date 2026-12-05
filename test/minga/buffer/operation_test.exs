@@ -387,6 +387,24 @@ defmodule Minga.Buffer.OperationTest do
     end
   end
 
+  test "around-word whole-row deletion removes the addressed final empty row and preceding separator" do
+    doc = Document.new("one\r\n\r\n")
+    assert {:edited, changed, delta} = Operation.delete_around_word_rows(doc, 1, 2, [])
+    assert Document.content(changed) == "one"
+    assert delta.line_splice == {1, 2, 0}
+    assert_deletion("one\r\n\r\n", changed, delta, {3, 7}, {{0, 3}, {2, 0}})
+  end
+
+  test "around-word whole-row deletion preserves the cursor's display column across tabs" do
+    doc = Document.new_at("\tone\ntwo\nabcdefghijkl", {0, 2})
+
+    assert {:edited, changed, _delta} =
+             Operation.delete_around_word_rows(doc, 0, 1, tab_width: 8)
+
+    assert Document.content(changed) == "abcdefghijkl"
+    assert Document.cursor(changed) == {0, 9}
+  end
+
   describe "clear_line/2" do
     test "returns yanked text and a deletion delta for a non-empty line" do
       doc = Document.new("one\ntwø\nthree")

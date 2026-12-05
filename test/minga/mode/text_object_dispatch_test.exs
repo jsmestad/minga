@@ -35,13 +35,16 @@ defmodule Minga.Mode.TextObjectDispatchTest do
 
       for {operator, command, next_mode} <- [
             {:delete, :delete_text_object, :normal},
-            {:change, :change_text_object, :insert}
+            {:change, :change_text_object, :insert},
+            {:yank, :yank_text_object, :normal}
           ] do
         pending = %OperatorPendingState{operator: operator, op_count: 3}
         assert {:continue, selecting} = OperatorPending.handle_key({prefix, 0}, pending)
 
-        assert {:execute_then_transition, [{^command, ^modifier, ^object}], ^next_mode, _state} =
-                 OperatorPending.handle_key({key, 0}, selecting)
+        operator_object = if {modifier, object} == {:around, :word}, do: {:word, 3}, else: object
+
+        assert {:execute_then_transition, [{^command, ^modifier, ^operator_object}], ^next_mode,
+                _state} = OperatorPending.handle_key({key, 0}, selecting)
       end
     end
   end

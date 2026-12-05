@@ -626,7 +626,7 @@ defmodule MingaEditor.Commands.Helpers do
   @spec apply_committed_operator(
           pid(),
           state(),
-          char_search() | file_jump() | Line.origin_motion(),
+          char_search() | file_jump() | Line.origin_motion() | {:around_word, pos_integer()},
           operator_action()
         ) ::
           {:ok, state()} | {:error, state()}
@@ -639,6 +639,18 @@ defmodule MingaEditor.Commands.Helpers do
       when motion in [:line_start, :first_non_blank] do
     result = Buffer.apply_line_origin_operator(buf, motion, action)
     publish_operator_result(buf, state, result, action, :charwise)
+  end
+
+  def apply_committed_operator(buf, state, {:around_word, count}, action) do
+    oracle = Capabilities.width_oracle(state.frontend.capabilities)
+
+    case Buffer.apply_around_word_operator(buf, count, action, oracle) do
+      {:ok, type, text, first, last} ->
+        publish_operator_result(buf, state, {:ok, text, first, last}, action, type)
+
+      failure ->
+        publish_operator_result(buf, state, failure, action, :charwise)
+    end
   end
 
   def apply_committed_operator(buf, state, motion, action) do
@@ -681,7 +693,7 @@ defmodule MingaEditor.Commands.Helpers do
   @spec committed_operator_state(
           pid(),
           state(),
-          char_search() | file_jump() | Line.origin_motion(),
+          char_search() | file_jump() | Line.origin_motion() | {:around_word, pos_integer()},
           operator_action()
         ) ::
           state()
@@ -827,6 +839,19 @@ defmodule MingaEditor.Commands.Helpers do
       :empty ->
         state
     end
+  end
+
+  def apply_text_object(%{workspace: %{buffers: %{active: buf}}} = state, :around, :word, action) do
+    committed_operator_state(buf, state, {:around_word, 1}, action)
+  end
+
+  def apply_text_object(
+        %{workspace: %{buffers: %{active: buf}}} = state,
+        :around,
+        {:word, count},
+        action
+      ) do
+    committed_operator_state(buf, state, {:around_word, count}, action)
   end
 
   def apply_text_object(%{workspace: %{buffers: %{active: buf}}} = state, modifier, spec, action) do

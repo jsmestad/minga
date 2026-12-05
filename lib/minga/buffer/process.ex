@@ -192,6 +192,11 @@ defmodule Minga.Buffer.Process do
   @type file_jump_operator_result ::
           {:ok, String.t(), Document.position(), Document.position()} | {:error, :read_only}
 
+  @type around_word_operator_result ::
+          {:ok, :charwise | :linewise, String.t(), Document.position(), Document.position()}
+          | :no_motion
+          | {:error, :read_only}
+
   @typedoc "Identity of the document and caret at a successful character-search line target."
   @type char_line_target :: {pid(), String.t() | nil, overwrite_marker()}
 
@@ -1677,6 +1682,18 @@ defmodule Minga.Buffer.Process do
           char_operator_result()
   def apply_line_origin_operator(server, motion, action) do
     GenServer.call(server, {:apply_line_origin_operator, motion, action})
+  end
+
+  @doc "Resolves and applies an around-word operator against the current document."
+  @spec apply_around_word_operator(
+          GenServer.server(),
+          pos_integer(),
+          :delete | :change | :yank,
+          Minga.Core.WidthOracle.t()
+        ) ::
+          around_word_operator_result()
+  def apply_around_word_operator(server, count, action, oracle) do
+    GenServer.call(server, {:apply_around_word_operator, count, action, oracle})
   end
 
   @doc "Resolves and operates on the addressed file lines using the buffer's current document."
@@ -3749,6 +3766,24 @@ defmodule Minga.Buffer.Process do
   def handle_call({:apply_line_origin_operator, motion, action}, _from, state) do
     range = Line.origin_operator_range(state.document, Document.cursor(state.document), motion)
     commit_char_operator_range(state, range, action)
+  end
+
+  def handle_call(
+        {:apply_around_word_operator, _count, action, _oracle},
+        _from,
+        %{read_only: true} = state
+      )
+      when action != :yank,
+      do: {:reply, {:error, :read_only}, state}
+
+  def handle_call({:apply_around_word_operator, count, action, oracle}, _from, state) do
+    case TextObject.around_word_target(state.document, Document.cursor(state.document), count) do
+      {:miss, position} ->
+        {:reply, :no_motion, %{state | document: Cursor.place(state.document, position)}}
+
+      {:found, first, last} ->
+        commit_around_word(state, action, first, last, oracle)
+    end
   end
 
   def handle_call({:apply_file_jump_operator, _, action, _}, _from, %{read_only: true} = state)
@@ -7415,6 +7450,61 @@ defmodule Minga.Buffer.Process do
     text = Document.content_between_inclusive(state.document, first, last)
     state = apply_char_operator_range(break_operator_coalescing(state), action, first, last)
     {:reply, {:ok, text, first, last}, state}
+  end
+
+  @spec commit_around_word(
+          state(),
+          :delete | :change | :yank,
+          Document.position(),
+          Document.position(),
+          Minga.Core.WidthOracle.t()
+        ) ::
+          {:reply, around_word_operator_result(), state()}
+  defp commit_around_word(state, :delete, first, last, oracle) do
+    case TextObject.around_word_delete_range(state.document, first, last) do
+      {:charwise, first, last} ->
+        commit_around_word_chars(state, :delete, first, last)
+
+      {:linewise, first_line, last_line} ->
+        commit_around_word_rows(state, first_line, last_line, oracle)
+    end
+  end
+
+  defp commit_around_word(state, action, first, last, _oracle),
+    do: commit_around_word_chars(state, action, first, last)
+
+  @spec commit_around_word_chars(
+          state(),
+          :delete | :change | :yank,
+          Document.position(),
+          Document.position()
+        ) ::
+          {:reply, around_word_operator_result(), state()}
+  defp commit_around_word_chars(state, action, first, last) do
+    {:reply, {:ok, text, first, last}, state} =
+      commit_char_operator_range(state, {:charwise, first, last}, action)
+
+    {:reply, {:ok, :charwise, text, first, last}, state}
+  end
+
+  @spec commit_around_word_rows(
+          state(),
+          non_neg_integer(),
+          non_neg_integer(),
+          Minga.Core.WidthOracle.t()
+        ) ::
+          {:reply, around_word_operator_result(), state()}
+  defp commit_around_word_rows(state, first, last, oracle) do
+    text = Selection.linewise_register_text(state.document, first, last)
+    opts = [oracle: oracle, tab_width: resolve_option(state, :tab_width)]
+    result = Operation.delete_around_word_rows(state.document, first, last, opts)
+
+    state =
+      state
+      |> break_operator_coalescing()
+      |> record_operation(result, EditSource.user())
+
+    {:reply, {:ok, :linewise, text, {first, 0}, {last, 0}}, state}
   end
 
   @spec apply_char_operator_range(

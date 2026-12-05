@@ -722,6 +722,16 @@ defmodule Minga.Buffer do
           BufferProcess.char_operator_result()
   defdelegate apply_line_origin_operator(server, motion, action), to: BufferProcess
 
+  @doc "Resolves and applies an around-word operator atomically."
+  @spec apply_around_word_operator(
+          t(),
+          pos_integer(),
+          :delete | :change | :yank,
+          Minga.Core.WidthOracle.t()
+        ) ::
+          BufferProcess.around_word_operator_result()
+  defdelegate apply_around_word_operator(server, count, action, oracle), to: BufferProcess
+
   @doc "Resolves and applies a linewise file-jump operator atomically."
   @spec apply_file_jump_operator(
           t(),

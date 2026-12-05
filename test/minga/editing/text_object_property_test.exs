@@ -2,7 +2,7 @@ defmodule Minga.Editing.TextObjectPropertyTest do
   @moduledoc """
   Property-based tests for text objects.
 
-  Verifies that text object ranges are always within buffer bounds,
+  Verifies that successful text object ranges are within buffer bounds,
   start <= end, and inner ranges are subsets of around ranges.
   """
 
@@ -65,21 +65,61 @@ defmodule Minga.Editing.TextObjectPropertyTest do
     end
   end
 
-  property "a_word range is within buffer bounds and start <= end" do
-    check all({content, pos} <- content_and_position(), max_runs: 200) do
+  property "a_word resolves valid ranges containing inner_word exactly when a target exists" do
+    check all({content, pos} <- content_and_position(), max_runs: 400) do
       doc = Document.new(content)
-      range = TextObject.a_word(doc, pos)
-      assert_range_in_bounds(range, content)
-      assert_start_before_end(range)
+      around = TextObject.a_word(doc, pos)
+
+      if around_word_available?(content, pos) do
+        assert_range_in_bounds(around, content)
+        assert_start_before_end(around)
+        assert_inner_within_around(TextObject.inner_word(doc, pos), around)
+      else
+        assert around == nil
+      end
     end
   end
 
-  property "inner_word range is within a_word range" do
-    check all({content, pos} <- content_and_position(), max_runs: 200) do
-      doc = Document.new(content)
-      inner = TextObject.inner_word(doc, pos)
-      around = TextObject.a_word(doc, pos)
-      assert_inner_within_around(inner, around)
+  # This generator supplies printable ASCII rows and includes the EOL caret
+  # position. The caret on a nonempty row denotes its final character for aw.
+  defp around_word_available?(content, {line, col}) do
+    [row | later] = content |> String.split("\n") |> Enum.drop(line)
+    first = min(col, max(byte_size(row) - 1, 0))
+    remaining = binary_part(row, first, byte_size(row) - first)
+
+    String.trim(remaining, " ") != "" or
+      Enum.any?(later, fn text -> text == "" or String.trim(text, " ") != "" end)
+  end
+
+  property "blank-origin aw refuses exactly until a following word or empty row becomes available" do
+    check all(
+            prefix <- member_of(["", "word"]),
+            blanks <- string([?\s, ?\t], min_length: 1, max_length: 10),
+            later <- list_of(string([?\s, ?\t], min_length: 1, max_length: 10), max_length: 5),
+            col <- integer(0..byte_size(blanks)),
+            separator <- member_of(["\n", "\r\n"])
+          ) do
+      for {row, start, cursor} <- [
+            {"", 0, 0},
+            {prefix <> blanks, byte_size(prefix), byte_size(prefix) + col}
+          ] do
+        content = Enum.join([row | later], separator)
+
+        {last, last_size} =
+          Enum.reduce(later, {0, byte_size(row)}, fn text, {index, _size} ->
+            {index + 1, byte_size(text)}
+          end)
+
+        pos = {0, cursor}
+
+        assert TextObject.a_word(Document.new(content), pos) == nil
+
+        assert TextObject.a_word(Document.new(content <> separator), pos) ==
+                 {{0, start}, {last, last_size}}
+
+        assert TextObject.a_word(Document.new(content <> separator <> "word"), pos) ==
+                 {{0, start}, {last + 1, 3}}
+      end
     end
   end
 
