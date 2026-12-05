@@ -182,6 +182,56 @@ func TestWindowFileLabelClickUsesDisplayedGenerationAndLeavesTextRow(t *testing.
 	}
 }
 
+func TestDividerDragKeepsScreenCoordinatesAfterHorizontalWheelPan(t *testing.T) {
+	out := make(chan []byte, 16)
+	model := verticalFileLabels(t, out)
+	right := model.windows[2]
+	right.ScrollSet = true
+	right.Scroll = protocol.ScrollPresentation{
+		WindowID: 2, ContentEpoch: 1, LayoutGeneration: 1,
+		CanPanHorizontally: true, HorizontalPanLimit: 8,
+	}
+	model.windows[2] = right
+	shown := model.View()
+	drainOutboundPackets(out)
+
+	wheel := tea.MouseWheelMsg(tea.Mouse{
+		Button: tea.MouseWheelDown, Mod: tea.ModShift,
+		X: 50, Y: model.layout.body.Y + 1,
+	})
+	updated, _ := model.Update(wheel)
+	model = updated.(Model)
+	if packets := drainOutboundPackets(out); len(packets) != 1 ||
+		!bytes.Equal(packets[0], protocol.EncodeHorizontalPan(2, 1, 1)) {
+		t.Fatalf("horizontal wheel did not pan the displayed right pane: %x", packets)
+	}
+	if scroll := model.localPresentation.scrolls[2]; scroll.colOffset != 1 {
+		t.Fatalf("horizontal wheel offset = %d, want 1", scroll.colOffset)
+	}
+
+	shown = model.View()
+	_, row := model.layout.grid.Translate(39, model.layout.body.Y+1)
+	divider := tea.Mouse{Button: tea.MouseLeft, X: 39, Y: model.layout.body.Y + 1}
+	updated, _ = updateFromPublishedView(model, shown, tea.MouseClickMsg(divider))
+	model = updated.(Model)
+	updated, _ = updateFromPublishedView(model, shown, tea.MouseMotionMsg(tea.Mouse{
+		Button: tea.MouseLeft, X: 50, Y: model.layout.body.Y + 1,
+	}))
+	model = updated.(Model)
+	updated, _ = updateFromPublishedView(model, shown, tea.MouseReleaseMsg(tea.Mouse{
+		Button: tea.MouseLeft, X: 50, Y: model.layout.body.Y + 1,
+	}))
+	model = updated.(Model)
+	wantPress := protocol.EncodeMouseEvent(int16(row), 39, 0, 0, protocol.MousePress, 1)
+	wantDrag := protocol.EncodeMouseEvent(int16(row), 50, 0, 0, protocol.MouseDrag, 1)
+	wantRelease := protocol.EncodeMouseEvent(int16(row), 50, 0, 0, protocol.MouseRelease, 1)
+	if packets := drainOutboundPackets(out); len(packets) != 3 ||
+		!bytes.Equal(packets[0], wantPress) || !bytes.Equal(packets[1], wantDrag) ||
+		!bytes.Equal(packets[2], wantRelease) {
+		t.Fatalf("divider drag crossed a horizontally panned pane with translated coordinates: %x, want %x", packets, [][]byte{wantPress, wantDrag, wantRelease})
+	}
+}
+
 func TestWindowFileIdentityRetainsOnDeltaOmissionAndClearsOnReplacement(t *testing.T) {
 	model := verticalFileLabels(t, nil)
 	initial := model.windows[2].FileIdentity

@@ -124,6 +124,9 @@ type Model struct {
 	// a tab_reorder or file_tree_drop gui_action (ticket #2229, AC3). It is nil
 	// when no draggable press is active.
 	mouseDrag *chromeDrag
+	// rawMouseDrag keeps a divider's BEAM-owned capture ahead of semantic text
+	// hit testing after the pointer crosses into another pane.
+	rawMouseDrag bool
 	// textDrag preserves the pane that owned a body-text press. Drag and release
 	// stay attached to that pane even when the pointer crosses another split.
 	textDrag *editorTextDrag
@@ -690,6 +693,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.send(packet)
 					}
 				} else if packet, ok := m.mousePacket(msg); ok {
+					if click, press := msg.(tea.MouseClickMsg); press && click.Button == tea.MouseLeft {
+						m.rawMouseDrag = m.splitSeparatorAt(click.X, click.Y)
+					}
+					if _, release := msg.(tea.MouseReleaseMsg); release {
+						m.rawMouseDrag = false
+					}
 					m.send(packet)
 				}
 			}
