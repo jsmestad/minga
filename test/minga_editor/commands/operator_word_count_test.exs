@@ -28,6 +28,50 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     assert buffer_content(ctx) == "X three"
     assert unnamed_register(ctx) == {"one two", :charwise}
   end
+  test "counted forward word operators exclude the next word start" do
+    ctx = start_editor("one two.three   final")
+    send_keys_sync(ctx, "d2w")
+
+    assert buffer_content(ctx) == ".three   final"
+    assert unnamed_register(ctx) == {"one two", :charwise}
+  end
+
+  test "counted backward word operators exclude the starting cursor character" do
+    for {keys, content, register} <- [
+          {"3wd2b", "one three   final", "two."},
+          {"3wd2B", "three   final", "one two."}
+        ] do
+      ctx = start_editor("one two.three   final")
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == content
+      assert unnamed_register(ctx) == {register, :charwise}
+    end
+  end
+
+  test "counted changes handle whitespace and one-character words" do
+    for {keys, content, register} <- [
+          {"c2wX<Esc>", "X c", "a b"},
+          {"lc2wX<Esc>", "a X", "b c"},
+          {"cwX<Esc>", "X b c", "a"}
+        ] do
+      ctx = start_editor("a b c")
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == content
+      assert unnamed_register(ctx) == {register, :charwise}
+    end
+  end
+
+  test "large counted word motions stop at a saturated document boundary" do
+    for keys <- ["100dw", "100dW", "100de", "100dE"] do
+      ctx = start_editor("one two.three   final")
+      send_keys_sync(ctx, keys)
+
+      assert buffer_content(ctx) == ""
+      assert unnamed_register(ctx) == {"one two.three   final", :charwise}
+    end
+  end
 
   test "change-word counts use Vim end semantics for w, W, and E" do
     for {keys, expected_content, expected_register} <- [
@@ -73,4 +117,5 @@ defmodule MingaEditor.Commands.OperatorWordCountTest do
     |> MingaEditor.Editing.registers()
     |> Registers.get("")
   end
+
 end

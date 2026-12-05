@@ -40,13 +40,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two three",
       cursor: %{line: 0, col: 0},
       keys: "2dw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes one trailing character too many for repeated word deletes.",
-        failures: [:content, :register],
-        actual: %{content: "hree", register: "wo t"}
-      }
+      compare: @compare
     },
     %{
       name: "dd deletes current line",
@@ -204,13 +198,7 @@ defmodule Minga.Conformance.OperatorsTest do
       content: "one two",
       cursor: %{line: 0, col: 0},
       keys: "cw",
-      compare: @compare,
-      tags: [:known_divergence],
-      known_divergence: %{
-        reason: "Minga still deletes and records the wrong span for `cw`.",
-        failures: [:content, :register],
-        actual: %{content: "wo", register: "one t"}
-      }
+      compare: @compare
     },
     %{
       name: "c2$ changes through the next line end",

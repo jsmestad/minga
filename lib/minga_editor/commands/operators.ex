@@ -42,7 +42,7 @@ defmodule MingaEditor.Commands.Operators do
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:change_motion, motion}) do
     if read_only?(buf),
       do: read_only_msg(state),
-      else: Helpers.apply_operator_motion(buf, state, change_motion(motion), :delete)
+      else: Helpers.apply_operator_motion(buf, state, motion, :change)
   end
 
   def execute(
@@ -52,14 +52,7 @@ defmodule MingaEditor.Commands.Operators do
       when is_integer(count) and count >= 2 do
     if read_only?(buf),
       do: read_only_msg(state),
-      else:
-        Helpers.apply_operator_motion_counted(
-          buf,
-          state,
-          change_motion(motion),
-          count,
-          :change
-        )
+      else: Helpers.apply_operator_motion_counted(buf, state, motion, count, :change)
   end
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:yank_motion, motion}) do
@@ -177,10 +170,6 @@ defmodule MingaEditor.Commands.Operators do
   @spec read_only_msg(state()) :: state()
   defp read_only_msg(state),
     do: MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Buffer is read-only")
-  @spec change_motion(atom()) :: atom()
-  defp change_motion(:word_forward), do: :word_end
-  defp change_motion(:word_forward_big), do: :word_end_big
-  defp change_motion(motion), do: motion
 
   commands(@command_specs)
 end

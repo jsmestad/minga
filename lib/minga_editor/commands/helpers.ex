@@ -14,6 +14,7 @@ defmodule MingaEditor.Commands.Helpers do
   alias Minga.Core.Unicode
   alias Minga.Editing, as: CoreEditing
   alias Minga.Editing.Motion.Line
+  alias Minga.Editing.Motion.Helpers, as: MotionHelpers
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Registers
@@ -26,6 +27,8 @@ defmodule MingaEditor.Commands.Helpers do
 
   @typedoc "Operator kind for register and range operations."
   @type operator_action :: :change | :delete | :yank
+  @typep repeated_motion_result ::
+           {CoreEditing.Motion.position(), :landed | :saturated}
 
   @typedoc "Text object action kind."
   @type text_object_action :: :delete | :yank | :change
@@ -445,17 +448,25 @@ defmodule MingaEditor.Commands.Helpers do
   def apply_operator_motion(buf, state, motion, action) do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
+    effective_motion = operator_motion(action, motion)
+    start_pos = change_start_position(gb, cursor, action, effective_motion, buf, state)
 
-    case resolve_motion_target(gb, cursor, motion, buf, state.parser.parser_manager) do
+    case resolve_operator_motion_target(
+           gb,
+           start_pos,
+           effective_motion,
+           buf,
+           state.parser.parser_manager
+         ) do
       nil ->
         state
 
       target ->
-        if target == cursor and motion in [:word_backward, :word_backward_big] do
+        if target == start_pos and effective_motion in [:word_backward, :word_backward_big] do
           state
         else
-          {start_pos, end_pos} = sort_positions(cursor, target)
-          end_pos = operator_target(gb, motion, end_pos)
+          {start_pos, end_pos} = sort_positions(start_pos, target)
+          end_pos = operator_target(gb, effective_motion, end_pos)
           apply_operator_range(buf, gb, state, start_pos, end_pos, action, false)
         end
     end
@@ -493,11 +504,13 @@ defmodule MingaEditor.Commands.Helpers do
   def apply_operator_motion_counted(buf, state, motion, count, action) when count > 1 do
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
+    effective_motion = operator_motion(action, motion)
+    start_pos = change_start_position(gb, cursor, action, effective_motion, buf, state)
 
     case repeated_motion_target(
            gb,
-           cursor,
-           motion,
+           start_pos,
+           effective_motion,
            buf,
            state.parser.parser_manager,
            count
@@ -505,13 +518,29 @@ defmodule MingaEditor.Commands.Helpers do
       nil ->
         state
 
-      target ->
-        if target == cursor and motion in [:word_backward, :word_backward_big] do
+      {target, status} ->
+        if target == start_pos and effective_motion in [:word_backward, :word_backward_big] do
           state
         else
-          {start_pos, end_pos} = sort_positions(cursor, target)
-          end_pos = operator_target(gb, motion, end_pos)
-          apply_operator_range(buf, gb, state, start_pos, end_pos, action, action == :delete)
+          {range_start, _range_end} = sort_positions(start_pos, target)
+          end_pos =
+            counted_operator_target(
+              gb,
+              effective_motion,
+              start_pos,
+              target,
+              status
+            )
+
+          apply_operator_range(
+            buf,
+            gb,
+            state,
+            range_start,
+            end_pos,
+            action,
+            action == :delete
+          )
         end
     end
   end
@@ -522,12 +551,39 @@ defmodule MingaEditor.Commands.Helpers do
           atom(),
           pid(),
           GenServer.server(),
-          non_neg_integer()
-        ) :: CoreEditing.Motion.position() | nil
+          pos_integer()
+        ) :: repeated_motion_result() | nil
   defp repeated_motion_target(gb, cursor, motion, buf, parser_manager, count) do
-    case resolve_motion_target(gb, cursor, motion, buf, parser_manager) do
-      nil -> nil
-      target -> repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
+    case resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
+      nil ->
+        nil
+
+      ^cursor when motion in [:change_word_end, :change_word_end_big] ->
+        next_motion = if motion == :change_word_end, do: :word_end, else: :word_end_big
+
+        case resolve_motion_target(gb, cursor, next_motion, buf, parser_manager) do
+          nil ->
+            nil
+
+          ^cursor ->
+            {cursor, :saturated}
+
+          target ->
+            repeat_motion_target(
+              gb,
+              target,
+              motion,
+              buf,
+              parser_manager,
+              max(count - 2, 0)
+            )
+        end
+
+      ^cursor ->
+        {cursor, :saturated}
+
+      target ->
+        repeat_motion_target(gb, target, motion, buf, parser_manager, count - 1)
     end
   end
 
@@ -538,8 +594,9 @@ defmodule MingaEditor.Commands.Helpers do
           pid(),
           GenServer.server(),
           non_neg_integer()
-        ) :: CoreEditing.Motion.position() | nil
-  defp repeat_motion_target(_gb, target, _motion, _buf, _parser_manager, 0), do: target
+        ) :: repeated_motion_result()
+  defp repeat_motion_target(_gb, target, _motion, _buf, _parser_manager, 0),
+    do: {target, :landed}
 
   defp repeat_motion_target(gb, cursor, motion, buf, parser_manager, count) do
     repeated_motion_target(gb, cursor, motion, buf, parser_manager, count)
@@ -617,6 +674,133 @@ defmodule MingaEditor.Commands.Helpers do
     {_, first_non_blank_col} = CoreEditing.first_non_blank(gb, {line, 0})
 
     col <= first_non_blank_col or Enum.all?(String.to_charlist(prefix), &(&1 in [?\s, ?\t]))
+  end
+
+  @spec operator_motion(operator_action(), atom()) :: atom()
+  defp operator_motion(:change, :word_forward), do: :change_word_end
+  defp operator_motion(:change, :word_forward_big), do: :change_word_end_big
+  defp operator_motion(_action, motion), do: motion
+
+  @spec resolve_operator_motion_target(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          atom(),
+          pid(),
+          GenServer.server()
+        ) :: CoreEditing.Motion.position() | nil
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end, buf, parser_manager) do
+    change_word_end_target(gb, cursor, :word_end, buf, parser_manager)
+  end
+
+  defp resolve_operator_motion_target(gb, cursor, :change_word_end_big, buf, parser_manager) do
+    change_word_end_target(gb, cursor, :word_end_big, buf, parser_manager)
+  end
+
+  defp resolve_operator_motion_target(gb, cursor, motion, buf, parser_manager) do
+    resolve_motion_target(gb, cursor, motion, buf, parser_manager)
+  end
+
+  @spec change_word_end_target(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          :word_end | :word_end_big,
+          pid(),
+          GenServer.server()
+        ) :: CoreEditing.Motion.position() | nil
+  defp change_word_end_target(gb, cursor, motion, buf, parser_manager) do
+    line_text = Document.line_at(gb, elem(cursor, 0)) || ""
+    col = elem(cursor, 1)
+
+    if current_word_is_single_grapheme?(line_text, col) do
+      cursor
+    else
+      resolve_motion_target(gb, cursor, motion, buf, parser_manager)
+    end
+  end
+
+  @spec current_word_is_single_grapheme?(String.t(), non_neg_integer()) :: boolean()
+  defp current_word_is_single_grapheme?(text, col) when col < byte_size(text) do
+    {grapheme, rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+
+    not MotionHelpers.whitespace?(grapheme) and
+      (rest == "" or MotionHelpers.whitespace?(elem(String.next_grapheme(rest), 0)))
+  end
+
+  defp current_word_is_single_grapheme?(_text, _col), do: false
+
+  @spec change_start_position(
+          Buffer.document(),
+          CoreEditing.Motion.position(),
+          operator_action(),
+          atom(),
+          pid(),
+          state()
+        ) :: CoreEditing.Motion.position()
+  defp change_start_position(gb, cursor, :change, motion, buf, state)
+       when motion in [:change_word_end, :change_word_end_big] do
+    if whitespace_at?(gb, cursor) do
+      start_motion =
+        if motion == :change_word_end, do: :word_forward, else: :word_forward_big
+
+      resolve_motion_target(gb, cursor, start_motion, buf, state.parser.parser_manager) || cursor
+    else
+      cursor
+    end
+  end
+
+  defp change_start_position(_gb, cursor, _action, _motion, _buf, _state), do: cursor
+
+  @spec whitespace_at?(Buffer.document(), CoreEditing.Motion.position()) :: boolean()
+  defp whitespace_at?(gb, {line, col}) do
+    case Document.line_at(gb, line) do
+      nil ->
+        false
+
+      text when col < byte_size(text) ->
+        {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+        MotionHelpers.whitespace?(grapheme)
+
+      _ ->
+        false
+    end
+  end
+
+  @spec counted_operator_target(
+          Buffer.document(),
+          atom(),
+          CoreEditing.Motion.position(),
+          CoreEditing.Motion.position(),
+          :landed | :saturated
+        ) :: CoreEditing.Motion.position()
+  defp counted_operator_target(gb, motion, cursor, target, status) do
+    cond do
+      motion in [:word_forward, :word_forward_big] and status == :saturated ->
+        target
+
+      motion in [:word_forward, :word_forward_big] ->
+        previous_position(gb, target)
+
+      motion in [:word_backward, :word_backward_big] and cursor > target ->
+        previous_position(gb, cursor)
+
+      true ->
+        target
+    end
+  end
+
+  @spec previous_position(Buffer.document(), CoreEditing.Motion.position()) ::
+          CoreEditing.Motion.position()
+  defp previous_position(_gb, {0, 0}), do: {0, 0}
+
+  defp previous_position(gb, {line, col}) when col > 0 do
+    text = Document.line_at(gb, line) || ""
+    {line, Unicode.prev_grapheme_byte_offset(text, col)}
+  end
+
+  defp previous_position(gb, {line, 0}) do
+    previous_line = max(line - 1, 0)
+    text = Document.line_at(gb, previous_line) || ""
+    {previous_line, Unicode.last_grapheme_byte_offset(text)}
   end
 
   @spec operator_target(Buffer.document(), atom(), CoreEditing.Motion.position()) ::
