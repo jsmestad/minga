@@ -114,6 +114,7 @@ const (
 	textToolbar      textStep = 15
 	textHeading      textStep = 16
 	textIllustration textStep = 20
+	textCompletion   textStep = 22
 	textAction       textStep = 24
 )
 
@@ -140,7 +141,7 @@ func (t textStep) treatment() textTreatment {
 		return treatmentFaint
 	case t <= textBody:
 		return treatmentNormal
-	case t <= textHeading:
+	case t <= textHeading || t == textCompletion:
 		return treatmentBold
 	default:
 		return treatmentGlyph

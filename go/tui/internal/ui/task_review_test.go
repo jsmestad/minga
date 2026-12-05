@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
@@ -337,6 +338,13 @@ func TestTaskReviewEmptyAndCompletedDrawersStayBesideSource(t *testing.T) {
 			body := strings.Join(lines[15:21], "\n")
 			if strings.Count(body, test.message) != 1 || strings.Contains(body, "~") || strings.Contains(body, test.label) {
 				t.Fatalf("drawer repeated the raw buffer or its action legend:\n%s", body)
+			}
+			if test.kind == generated.TaskReviewNodeKindOutcome {
+				canvas := lipgloss.NewCanvas(80, 24).Compose(lipgloss.NewLayer(model.View().Content))
+				cell := canvas.CellAt(1, model.layout.body.Y+15)
+				if cell == nil || cell.Content != "P" || cell.Style.Attrs&uv.AttrBold == 0 {
+					t.Fatalf("completion word is not drawn bold: %+v", cell)
+				}
 			}
 		})
 	}

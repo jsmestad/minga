@@ -209,6 +209,9 @@ func (m Model) renderTaskReviewNode(window protocol.WindowContent, review taskRe
 		}
 		fieldStart := col
 		style := m.reviewFieldStyle(base, field, selected)
+		if node.Kind == generated.TaskReviewNodeKindOutcome && field.Role == generated.TaskReviewFieldRoleDone {
+			style = style.Bold(textCompletion.treatment() == treatmentBold)
+		}
 		text := sanitizeTerminalText(field.Text)
 		clipped := reviewFieldClip(text, max(limit-col-displayWidth(lead), 0), field.Role == generated.TaskReviewFieldRoleFile)
 		if clipped.before != "" {
