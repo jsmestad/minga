@@ -3,6 +3,7 @@ defmodule Minga.Editing.Motion.WordTest do
 
   alias Minga.Buffer.Document
   alias Minga.Editing.Motion
+  alias Minga.Editing.Motion.Word
 
   defp buf(text), do: Document.new(text)
 
@@ -305,6 +306,38 @@ defmodule Minga.Editing.Motion.WordTest do
     test "single character" do
       b = buf("x")
       assert Motion.word_end_big(b, {0, 0}) == {0, 0}
+    end
+  end
+
+  describe "operator_range/5" do
+    test "distinguishes EOF exhaustion from a forward landing" do
+      assert Word.operator_range(buf("one two"), {0, 0}, :delete, :word_forward, 2) ==
+               {:charwise, {0, 0}, {0, 6}}
+
+      assert Word.operator_range(buf("a b c"), {0, 0}, :delete, :word_forward, 2) ==
+               {:charwise, {0, 0}, {0, 3}}
+    end
+
+    test "uses current end then e for nonblank change-word counts" do
+      assert Word.operator_range(buf("one two three four"), {0, 0}, :change, :word_forward, 3) ==
+               {:charwise, {0, 0}, {0, 12}}
+    end
+
+    test "uses exclusive w transitions from whitespace for changes" do
+      assert Word.operator_range(buf(" one two three"), {0, 0}, :change, :word_forward, 3) ==
+               {:charwise, {0, 0}, {0, 8}}
+    end
+
+    test "rejects backward motion at BOF and promotes full lines at BOL" do
+      assert Word.operator_range(buf("one two"), {0, 0}, :change, :word_backward, 2) == :no_motion
+
+      assert Word.operator_range(buf("one two\nthree"), {1, 0}, :delete, :word_backward, 2) ==
+               {:linewise, 0, 0}
+    end
+
+    test "keeps partial previous-line backward ranges characterwise" do
+      assert Word.operator_range(buf("save one two three\nnext"), {1, 0}, :delete, :word_backward, 2) ==
+               {:charwise, {0, 9}, {0, 17}}
     end
   end
 end

@@ -11,6 +11,7 @@ defmodule Minga.Editing.Motion.Word do
   """
 
   alias Minga.Editing.Motion.Helpers
+  alias Minga.Core.Unicode
   alias Minga.Editing.Text.Readable
 
   @typedoc "A zero-indexed {line, byte_col} cursor position."
@@ -19,6 +20,21 @@ defmodule Minga.Editing.Motion.Word do
   @typep forward_policy :: :word | :big_word
   @typep forward_class :: :word | :punctuation | :whitespace
   @typep forward_scan :: {:found, non_neg_integer()} | {:line_end, non_neg_integer()}
+
+  @type operator_range ::
+          :no_motion
+          | {:charwise, position(), position()}
+          | {:linewise, non_neg_integer(), non_neg_integer()}
+
+  defguard is_word_motion(motion)
+           when motion in [
+                  :word_forward,
+                  :word_forward_big,
+                  :word_backward,
+                  :word_backward_big,
+                  :word_end,
+                  :word_end_big
+                ]
 
   # ── Line-level grapheme helpers ──────────────────────────────────────────
 
@@ -328,6 +344,152 @@ defmodule Minga.Editing.Motion.Word do
     end
   end
 
+  @type operator_action :: :change | :delete | :yank
+  @type operator_motion ::
+          :word_forward
+          | :word_forward_big
+          | :word_backward
+          | :word_backward_big
+          | :word_end
+          | :word_end_big
+
+  @spec operator_range(
+          Readable.t(),
+          position(),
+          operator_action(),
+          operator_motion(),
+          pos_integer()
+        ) :: operator_range()
+  def operator_range(buf, origin, action, motion, count) do
+    case motion do
+      :word_forward -> forward_operator_range(buf, origin, action, :word, count)
+      :word_forward_big -> forward_operator_range(buf, origin, action, :big_word, count)
+      :word_backward -> backward_operator_range(buf, origin, :word, count)
+      :word_backward_big -> backward_operator_range(buf, origin, :big_word, count)
+      :word_end -> ending_operator_range(buf, origin, :word, count)
+      :word_end_big -> ending_operator_range(buf, origin, :big_word, count)
+    end
+  end
+
+  defp forward_operator_range(buf, origin, :change, policy, count) do
+    if whitespace_at?(buf, origin) do
+      repeated_forward(buf, origin, policy, count)
+    else
+      first = operator_word_end(buf, origin, policy)
+      {_status, target} = repeated_ending(buf, first, policy, count - 1)
+      charwise_range(origin, target)
+    end
+  end
+
+  defp forward_operator_range(buf, origin, _action, policy, count) do
+    repeated_forward(buf, origin, policy, count)
+  end
+
+  defp repeated_forward(buf, origin, policy, count) do
+    {target, status} = repeat_forward(buf, origin, policy, count)
+
+    endpoint = if status == :found, do: previous_position(buf, target), else: target
+    charwise_range(origin, endpoint)
+  end
+
+  defp repeat_forward(buf, cursor, policy, 1), do: move_forward_result(buf, cursor, policy)
+
+  defp repeat_forward(buf, cursor, policy, count) do
+    case move_forward_result(buf, cursor, policy) do
+      {target, :line_end} -> {target, :line_end}
+      {target, :found} -> repeat_forward(buf, target, policy, count - 1)
+      nil -> {cursor, :line_end}
+    end
+  end
+
+  defp repeated_ending(_buf, target, _policy, 0), do: {:landed, target}
+
+  defp repeated_ending(buf, target, policy, count) do
+    next = if policy == :word, do: word_end(buf, target), else: word_end_big(buf, target)
+
+    if next == target do
+      {:saturated, target}
+    else
+      repeated_ending(buf, next, policy, count - 1)
+    end
+  end
+
+  defp ending_operator_range(buf, origin, policy, count) do
+    target = if policy == :word, do: word_end(buf, origin), else: word_end_big(buf, origin)
+    {_status, target} = repeated_ending(buf, target, policy, count - 1)
+    charwise_range(origin, target)
+  end
+
+  defp backward_operator_range(buf, origin, policy, count) do
+    first =
+      if policy == :word, do: word_backward(buf, origin), else: word_backward_big(buf, origin)
+
+    if first == origin do
+      :no_motion
+    else
+      target = repeat_backward(buf, first, policy, count - 1)
+      backward_range(buf, origin, target)
+    end
+  end
+
+  defp repeat_backward(_buf, target, _policy, 0), do: target
+
+  defp repeat_backward(buf, target, policy, count) do
+    next =
+      if policy == :word, do: word_backward(buf, target), else: word_backward_big(buf, target)
+
+    if next == target, do: target, else: repeat_backward(buf, next, policy, count - 1)
+  end
+
+  defp backward_range(buf, origin, target) do
+    last = previous_position(buf, origin)
+    {first, endpoint} = sort_positions(target, last)
+
+    if elem(target, 0) < elem(origin, 0) and
+         elem(target, 1) <= first_nonblank_col(buf, elem(target, 0)) do
+      {:linewise, elem(target, 0), elem(origin, 0) - 1}
+    else
+      charwise_range(first, endpoint)
+    end
+  end
+
+  defp charwise_range(first, last), do: {:charwise, first, last}
+
+  defp sort_positions(first, second) do
+    if first <= second, do: {first, second}, else: {second, first}
+  end
+
+  defp previous_position(_buf, {0, 0}), do: {0, 0}
+
+  defp previous_position(buf, {line, col}) when col > 0 do
+    text = Readable.line_at(buf, line) || ""
+    {line, Unicode.prev_grapheme_byte_offset(text, col)}
+  end
+
+  defp previous_position(buf, {line, 0}) do
+    previous_line = max(line - 1, 0)
+    text = Readable.line_at(buf, previous_line) || ""
+    {previous_line, Unicode.last_grapheme_byte_offset(text)}
+  end
+
+  defp whitespace_at?(buf, {line, col}) do
+    case Readable.line_at(buf, line) do
+      text when is_binary(text) and col < byte_size(text) ->
+        {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
+        Helpers.whitespace?(grapheme)
+
+      _ ->
+        false
+    end
+  end
+
+  defp first_nonblank_col(buf, line) do
+    text = Readable.line_at(buf, line) || ""
+    {gs, bos} = line_graphemes(text)
+    idx = skip_ws(gs, 0, tuple_size(gs))
+    if idx < tuple_size(gs), do: elem(bos, idx), else: 0
+  end
+
   # ── Public API ───────────────────────────────────────────────────────────
 
   # ── word_forward (w) ──────────────────────────────────────────────────────
@@ -343,10 +505,6 @@ defmodule Minga.Editing.Motion.Word do
   """
   @spec word_forward(Readable.t(), position()) :: position()
   def word_forward(buf, pos), do: move_forward(buf, pos, :word)
-
-  @spec word_forward_result(Readable.t(), position()) ::
-          {position(), :found | :line_end} | nil
-  def word_forward_result(buf, pos), do: move_forward_result(buf, pos, :word)
 
   # ── word_backward (b) ─────────────────────────────────────────────────────
 
@@ -462,41 +620,6 @@ defmodule Minga.Editing.Motion.Word do
     end
   end
 
-  @spec operator_word_end(Readable.t(), position()) :: position()
-  def operator_word_end(buf, pos), do: operator_word_end(buf, pos, :word)
-
-  @spec operator_word_end_big(Readable.t(), position()) :: position()
-  def operator_word_end_big(buf, pos), do: operator_word_end(buf, pos, :big_word)
-
-  @spec operator_word_end_result(Readable.t(), position()) ::
-          {position(), :operator_word | :operator_whitespace}
-  def operator_word_end_result(buf, pos), do: operator_word_end_result(buf, pos, :word)
-
-  @spec operator_word_end_big_result(Readable.t(), position()) ::
-          {position(), :operator_word | :operator_whitespace}
-  def operator_word_end_big_result(buf, pos),
-    do: operator_word_end_result(buf, pos, :big_word)
-
-  @spec operator_word_end_result(Readable.t(), position(), forward_policy()) ::
-          {position(), :operator_word | :operator_whitespace}
-  defp operator_word_end_result(buf, {line, col} = pos, policy) do
-    kind = operator_word_kind(buf, line, col)
-    {operator_word_end(buf, pos, policy), kind}
-  end
-
-  @spec operator_word_kind(Readable.t(), non_neg_integer(), non_neg_integer()) ::
-          :operator_word | :operator_whitespace
-  defp operator_word_kind(buf, line, col) do
-    case Readable.line_at(buf, line) do
-      text when is_binary(text) and col < byte_size(text) ->
-        {grapheme, _rest} = String.next_grapheme(binary_part(text, col, byte_size(text) - col))
-        if Helpers.whitespace?(grapheme), do: :operator_whitespace, else: :operator_word
-
-      _ ->
-        :operator_word
-    end
-  end
-
   @spec operator_word_end(Readable.t(), position(), forward_policy()) :: position()
   defp operator_word_end(buf, {line, col} = pos, policy) do
     case Readable.line_at(buf, line) do
@@ -553,10 +676,6 @@ defmodule Minga.Editing.Motion.Word do
   """
   @spec word_forward_big(Readable.t(), position()) :: position()
   def word_forward_big(buf, pos), do: move_forward(buf, pos, :big_word)
-
-  @spec word_forward_big_result(Readable.t(), position()) ::
-          {position(), :found | :line_end} | nil
-  def word_forward_big_result(buf, pos), do: move_forward_result(buf, pos, :big_word)
 
   # ── word_backward_big (B) ─────────────────────────────────────────────────
 
