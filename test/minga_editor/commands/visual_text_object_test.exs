@@ -31,6 +31,40 @@ defmodule MingaEditor.Commands.VisualTextObjectTest do
     end)
   end
 
+  describe "visual around-word text object" do
+    for {label, content, cursor, remaining, deleted} <- [
+          {"within a row", "one   two three", {0, 4}, "one three", "   two"},
+          {"across rows", "one  \n  two three", {0, 4}, "one three", "  \n  two"},
+          {"from an empty row", "one\n\ntwo three", {1, 0}, "one\n three", "\ntwo"}
+        ] do
+      test "vaw on blanks #{label} selects the following word" do
+        buf = start_buffer(unquote(content))
+        BufferProcess.move_to(buf, unquote(cursor))
+        state = build_state(buf, unquote(cursor))
+
+        selected = Visual.execute(state, {:visual_text_object, :around, :word})
+        result = Visual.execute(selected, :delete_visual_selection)
+
+        assert BufferProcess.content(buf) == unquote(remaining)
+
+        assert MingaEditor.State.Registers.get(result.workspace.editing.reg, "") ==
+                 {unquote(deleted), :charwise}
+      end
+    end
+
+    test "vaw with no following object leaves the existing visual selection intact" do
+      buf = start_buffer("one   ")
+      BufferProcess.move_to(buf, {0, 4})
+      state = build_state(buf, {0, 3})
+
+      result = Visual.execute(state, {:visual_text_object, :around, :word})
+
+      assert result.workspace.editing.mode_state.visual_anchor == {0, 3}
+      assert result.workspace.editing.mode_state.visual_type == :char
+      assert BufferProcess.cursor(buf) == {0, 4}
+    end
+  end
+
   describe "visual paragraph and sentence text objects" do
     test "vip selects the current paragraph range as linewise" do
       buf = start_buffer("one\ntwo\n\nthree")
