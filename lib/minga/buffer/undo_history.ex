@@ -39,6 +39,7 @@ defmodule Minga.Buffer.UndoHistory do
   alias Minga.Buffer.Document
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{Ledger, Source}
+  alias Minga.Buffer.LocalMarks
   alias Minga.Buffer.Position
   alias Minga.Buffer.Provenance
   alias Minga.Buffer.UndoHistory.Entry
@@ -815,7 +816,7 @@ defmodule Minga.Buffer.UndoHistory do
   defp same_newest_user_group?(_before, _after_edit), do: false
 
   @doc "Remembers marks at the start of a new user undo group, not on each coalesced edit."
-  @spec checkpoint_local_marks(t(), t(), Minga.Buffer.LocalMarks.t()) :: t()
+  @spec checkpoint_local_marks(t(), t(), LocalMarks.t()) :: t()
   def checkpoint_local_marks(history, _previous, marks) when map_size(marks) == 0, do: history
 
   def checkpoint_local_marks(
@@ -832,7 +833,7 @@ defmodule Minga.Buffer.UndoHistory do
   def checkpoint_local_marks(history, _previous, _marks), do: history
 
   @doc "Records inverse structural mark edits on the current user group, in replay order."
-  @spec record_local_mark_changes(t(), [Minga.Buffer.LocalMarks.change()]) :: t()
+  @spec record_local_mark_changes(t(), [LocalMarks.change()]) :: t()
   def record_local_mark_changes(history, []), do: history
 
   def record_local_mark_changes(
@@ -840,7 +841,7 @@ defmodule Minga.Buffer.UndoHistory do
         changes
       )
       when history.last_recorded_at != 0 do
-    inverse = Minga.Buffer.LocalMarks.history_inverse(changes)
+    inverse = LocalMarks.history_inverse(changes)
     %{history | undo_entries: [%{entry | mark_changes: inverse ++ entry.mark_changes} | rest]}
   end
 
@@ -1268,7 +1269,7 @@ defmodule Minga.Buffer.UndoHistory do
 
   Returns `:empty` when you have nothing to undo, and `{:blocked, {:overlaps, minga_group}}` when a later Minga step rewrote text the group wrote or removed; then nothing changes. Returns `{:error, reason}` and leaves the history unchanged when the group's text does not fit `current_document`.
   """
-  @spec undo(t(), version(), Document.t(), Minga.Buffer.LocalMarks.t()) ::
+  @spec undo(t(), version(), Document.t(), LocalMarks.t()) ::
           {:ok, Restore.t(), t()} | :empty | blocked() | {:error, UndoPatch.apply_error()}
   def undo(history, current_version, document, marks \\ %{})
 
@@ -1289,7 +1290,7 @@ defmodule Minga.Buffer.UndoHistory do
   end
 
   @doc "Redoes your newest undone group. Returns the same outcomes as `undo/3`."
-  @spec redo(t(), version(), Document.t(), Minga.Buffer.LocalMarks.t()) ::
+  @spec redo(t(), version(), Document.t(), LocalMarks.t()) ::
           {:ok, Restore.t(), t()} | :empty | blocked() | {:error, UndoPatch.apply_error()}
   def redo(history, current_version, document, marks \\ %{})
 
@@ -3494,7 +3495,7 @@ defmodule Minga.Buffer.UndoHistory do
   # ── Undo and redo ───────────────────────────────────────────────────
 
   # Flips the entry's group and returns the restore and the entry for the opposite stack.
-  @spec flip(t(), Entry.t(), version(), Document.t(), Minga.Buffer.LocalMarks.t(), boolean()) ::
+  @spec flip(t(), Entry.t(), version(), Document.t(), LocalMarks.t(), boolean()) ::
           {:ok, Restore.t(), Entry.t(), t()} | blocked() | {:error, UndoPatch.apply_error()}
   defp flip(history, %Entry{} = entry, current_version, document, marks, applied) do
     with :ok <- unblocked(history.provenance, entry.group),
@@ -3504,10 +3505,10 @@ defmodule Minga.Buffer.UndoHistory do
 
       changes =
         if version == :advance,
-          do: Minga.Buffer.LocalMarks.replay_geometry(document, receipt),
+          do: LocalMarks.replay_geometry(document, receipt),
           else: entry.mark_changes
 
-      moved = Minga.Buffer.LocalMarks.apply_changes(marks, changes)
+      moved = LocalMarks.apply_changes(marks, changes)
 
       restored_marks =
         if version == :advance, do: moved, else: Map.merge(moved, entry.local_marks)
@@ -3519,7 +3520,7 @@ defmodule Minga.Buffer.UndoHistory do
           tick_from: tick,
           tick_to: history.tick,
           local_marks: marks,
-          mark_changes: Minga.Buffer.LocalMarks.inverse(changes)
+          mark_changes: LocalMarks.inverse(changes)
       }
 
       history = %{history | provenance: provenance, tick: tick, last_recorded_at: 0}
