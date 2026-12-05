@@ -7,6 +7,10 @@ defmodule MingaEditor.Handlers.ToolHandler do
   Installer supervision remains with the tool service; this workflow only presents its ordered events. Unknown/stale events are ignored, and install failures are logged and rendered.
   """
 
+  alias Minga.Tool.Recipe
+  alias Minga.Tool.Recipe.Registry, as: RecipeRegistry
+  alias MingaEditor.RenderModel.UI.EmptyStateBuilder
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.ToolPrompts
   alias MingaEditor.Shell.Traditional.ToolPromptWorkflow
   alias MingaEditor.State, as: EditorState
@@ -17,6 +21,7 @@ defmodule MingaEditor.Handlers.ToolHandler do
           | {:log_message, String.t()}
           | {:log, :editor, :debug, String.t()}
           | {:refresh_tool_picker}
+          | {:report_missing_tool, String.t()}
 
   @doc "Applies one tool event and its focused actions."
   @spec dispatch(EditorState.t(), term()) :: EditorState.t()
@@ -90,7 +95,7 @@ defmodule MingaEditor.Handlers.ToolHandler do
      ]}
   end
 
-  # ── Tool missing prompt ──────────────────────────────────────────────────
+  # Missing language servers report a notice, not a keyboard mode.
 
   def handle(
         state,
@@ -132,50 +137,30 @@ defmodule MingaEditor.Handlers.ToolHandler do
   defp apply_effect(state, {:refresh_tool_picker}),
     do: MingaEditor.maybe_refresh_tool_picker(state)
 
+  defp apply_effect(state, {:report_missing_tool, command}) do
+    case RecipeRegistry.for_command(command) do
+      %Recipe{name: name, label: label} ->
+        if ToolPromptWorkflow.skip?(state, name) do
+          state
+        else
+          actions = EmptyStateBuilder.next_steps([{:tool_manage, "manage tools"}])
+
+          state
+          |> NoticeWorkflow.publish("Language server not found: #{label}", actions)
+          |> MingaEditor.schedule_render(16)
+        end
+
+      nil ->
+        state
+    end
+  end
+
   @spec handle_tool_missing(EditorState.t(), String.t(), boolean()) ::
           {EditorState.t(), [tool_effect()]}
   defp handle_tool_missing(state, command, true) do
     {state, [{:log, :editor, :debug, "[Editor] tool_missing suppressed for #{command}"}]}
   end
 
-  defp handle_tool_missing(state, command, false) do
-    recipe = Minga.Tool.Recipe.Registry.for_command(command)
-
-    new_state =
-      if recipe && not ToolPromptWorkflow.skip?(state, recipe.name) do
-        state
-        |> ToolPromptWorkflow.enqueue(recipe.name)
-        |> maybe_show_tool_prompt()
-      else
-        state
-      end
-
-    {new_state, [:render]}
-  end
-
-  # Transitions to :tool_confirm mode if in normal mode and there are
-  # pending tool prompts. Otherwise the prompt waits until the user
-  # returns to normal mode.
-  @spec maybe_show_tool_prompt(EditorState.t()) :: EditorState.t()
-  defp maybe_show_tool_prompt(%{workspace: %{editing: %{mode: :normal}}} = state) do
-    prompts = ToolPromptWorkflow.prompts(state)
-    show_tool_prompt(state, ToolPrompts.queue(prompts), ToolPrompts.declined(prompts))
-  end
-
-  defp maybe_show_tool_prompt(state), do: state
-
-  @spec show_tool_prompt(EditorState.t(), [atom()], MapSet.t(atom())) :: EditorState.t()
-  defp show_tool_prompt(state, [], _declined), do: state
-
-  defp show_tool_prompt(state, pending, declined) do
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.transition_mode(
-            state.workspace,
-            :tool_confirm,
-            ToolPromptWorkflow.confirm_state(pending, declined)
-          )
-    }
-  end
+  defp handle_tool_missing(state, command, false),
+    do: {state, [{:report_missing_tool, command}]}
 end
