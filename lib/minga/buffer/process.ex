@@ -2627,10 +2627,7 @@ defmodule Minga.Buffer.Process do
 
   # Reverting to the file drops your unsaved edits, so Minga's waiting edits can run.
   def handle_call(:reload, _from, state) do
-    case Persistence.read_content(state, state.file_path) do
-      {:ok, text} -> {:reply, :ok, reload_text(state, text), {:continue, :retry_minga_waits}}
-      {:error, reason} -> {:reply, {:error, reason}, state}
-    end
+    reload_disk_reply(state, Persistence.read_content(state, state.file_path), nil, :ok)
   end
 
   def handle_call({:external_change, path, source}, _from, state) do
@@ -4134,9 +4131,18 @@ defmodule Minga.Buffer.Process do
             {:reply, :conflict, state}
 
           true ->
-            {:reply, :reloaded, reload_text(state, content, disk_metadata),
-             {:continue, :retry_minga_waits}}
+            reload_disk_reply(state, {:ok, content}, disk_metadata, :reloaded)
         end
+    end
+  end
+
+  defp reload_disk_reply(state, disk, metadata, success) do
+    case reloadable(disk) do
+      {:ok, text} ->
+        {:reply, success, reload_text(state, text, metadata), {:continue, :retry_minga_waits}}
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
     end
   end
 

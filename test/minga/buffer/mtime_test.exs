@@ -68,6 +68,45 @@ defmodule Minga.Buffer.MtimeTest do
   end
 
   @tag :tmp_dir
+  test "a watcher cannot install non-UTF-8 bytes as the saved text", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "notes.txt")
+    File.write!(path, "café")
+    buf = start_buffer(file_path: path)
+    version = BufferProcess.version(buf)
+    File.write!(path, <<"caf", 0xE9>>)
+
+    assert {:error, :binary_file} = BufferProcess.reconcile_disk_change(buf, path, :native)
+    assert BufferProcess.content(buf) == "café"
+    assert BufferProcess.version(buf) == version
+    refute BufferProcess.dirty?(buf)
+    assert {:error, :file_changed} = BufferProcess.save(buf)
+
+    File.write!(path, "valid UTF-8 again")
+    assert :reloaded = BufferProcess.reconcile_disk_change(buf, path, :native)
+    assert BufferProcess.content(buf) == "valid UTF-8 again"
+  end
+
+  @tag :tmp_dir
+  test "reloading a file that changed encoding keeps unsaved text and undo history", %{
+    tmp_dir: tmp_dir
+  } do
+    path = Path.join(tmp_dir, "edits.txt")
+    File.write!(path, "café")
+    buf = start_buffer(file_path: path)
+    BufferProcess.insert_text(buf, "local ")
+    version = BufferProcess.version(buf)
+    File.write!(path, <<"caf", 0xE9>>)
+
+    assert :conflict = BufferProcess.reconcile_disk_change(buf, path, :native)
+    assert {:error, :binary_file} = BufferProcess.reload(buf)
+    assert BufferProcess.content(buf) == "local café"
+    assert BufferProcess.version(buf) == version
+    assert BufferProcess.dirty?(buf)
+    BufferProcess.undo(buf)
+    assert BufferProcess.content(buf) == "café"
+  end
+
+  @tag :tmp_dir
   test ":e! clears undo and redo history", %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "undo.txt")
     File.write!(path, "original")
