@@ -54,6 +54,14 @@ defmodule Minga.Conformance.SearchTest do
       keys: "/foo<CR>N",
       compare: :cursor
     },
+    %{
+      name: "N returns to the adjacent previous hit before editing",
+      type: :search,
+      content: "xx end x",
+      cursor: %{line: 0, col: 0},
+      keys: "/x<CR>Nx",
+      compare: :both
+    },
 
     # ── n after ? ─────────────────────────────────────────────────────────────
 

@@ -73,12 +73,12 @@ defmodule Minga.Editing.SearchTest do
     end
 
     test "applies an exclusive byte cutoff to backward match starts, not their ends" do
-      assert {0, 0} = Search.find_next("x x x", "x", {0, 3}, :backward)
+      assert {0, 2} = Search.find_next("x x x", "x", {0, 3}, :backward)
       assert {0, 0} = Search.find_next("foo\nfoo", "^foo$", {0, 2}, :backward, regex: true)
     end
 
     test "wraps back to the cursor line with the full-line cutoff" do
-      assert {0, 4} = Search.find_next("foo foo\nbar", "foo", {0, 1}, :backward)
+      assert {0, 4} = Search.find_next("foo foo\nbar", "foo", {0, 0}, :backward)
     end
 
     test "uses the cursor cutoff on the first line and excludes end-of-line matches elsewhere" do
