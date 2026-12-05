@@ -1,0 +1,11 @@
+# A missing language server must not steal the keys after 2 restores the second recent project.
+# Seed the private profile and restrict executable lookup to system paths so Pyright is missing even on a developer machine that has installed it.
+{"action":"launch","files":{"README.txt":"another project\n","second/pyproject.toml":"[project]\nname = \"test-project\"\nversion = \"0.0.1\"\n","second/main.py":"print('restored file')\n"},"config":["{:ok, base} = Minga.Project.Root.canonical_path(System.fetch_env!(\"MINGA_DRIVER_PROJECT_DIRECTORY\"))","root = Path.join(base, \"second\")","history = Application.get_env(:minga, :known_projects_filename, \"known-projects\")","File.write!(Path.join(Minga.UserPaths.config_dir!(), history), Enum.join([base, root], \"\\n\"))","file = Path.join(root, \"main.py\")",":ok = Minga.Session.save(%Minga.Session.Snapshot{version: 3, project_root: root, active_file: file, clean_shutdown: true, buffers: [%Minga.Session.BufferEntry{file: file, cursor_line: 0, cursor_col: 0}]}, project_root: root)","Application.put_env(:minga, :infer_startup_project_root, false)","System.put_env(\"PATH\", \"/usr/bin:/bin\")"],"width":1100,"height":760}
+{"action":"key","keys":"2"}
+{"action":"waitFrame","quietMs":350}
+{"action":"capture","name":"restored"}
+{"action":"assert","capture":"restored","that":"buffer","value":"main.py","message":"2 restores the second recent project"}
+{"action":"key","keys":"<Space>op"}
+{"action":"waitFrame","quietMs":350}
+{"action":"capture","name":"tree"}
+{"action":"assert","capture":"tree","that":"viewport.cols","op":"<","value":"$restored.viewport.cols","message":"SPC o p opens File Tree without a click"}

@@ -90,6 +90,47 @@ defmodule MingaEditor.ProjectSessionTest do
            ] = notice_actions(editor)
   end
 
+  for {before_notice, after_notice} <- [{"", "<SPC>op"}, {"<SPC>", "op"}, {"<SPC>o", "p"}] do
+    test "a missing language server does not interrupt File Tree after #{inspect(before_notice)}",
+         ctx do
+      save_split_session(ctx)
+
+      project =
+        start_supervised!(
+          {Minga.Project,
+           name: nil,
+           subscribe: false,
+           command_frecency: %{},
+           file_find_module: Minga.Project.SlowFileFind}
+        )
+
+      editor =
+        start_editor("",
+          empty: true,
+          home: [place: :outside, projects: [Path.dirname(ctx.root), ctx.root]],
+          project_server: project,
+          session_dir: ctx.sessions,
+          suppress_tool_prompts: false,
+          rendering: :disabled
+        )
+
+      send_keys_sync(editor, "2")
+      assert Minga.Project.root(project) == ctx.root
+      assert Minga.Buffer.file_path(active_window_buffer(editor)) == ctx.lib_b
+      refute file_tree_open?(editor)
+      send_keys_sync(editor, unquote(before_notice))
+
+      event = %Minga.Events.ToolMissingEvent{command: "pyright-langserver"}
+      send(editor.editor, {:minga_event, :tool_missing, event})
+
+      assert notice_message(editor) == "Language server not found: Pyright"
+      assert [%{id: "tool_manage", label: "manage tools"}] = notice_actions(editor)
+
+      send_keys_sync(editor, unquote(after_notice))
+      assert file_tree_open?(editor)
+    end
+  end
+
   test "focus returns to the window that had it, even when it shows an earlier file", ctx do
     save_split_session(ctx, 0)
     editor = open_project(ctx)
