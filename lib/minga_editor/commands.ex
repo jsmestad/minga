@@ -354,6 +354,10 @@ defmodule MingaEditor.Commands do
   end
 
   # ── Parameterized editing ─────────────────────────────────────────────────
+  def execute(state, {:join_lines, count} = cmd) when is_integer(count) and count > 0 do
+    guard_buffer(state, fn -> EditingCommands.execute(state, cmd) end)
+  end
+
   def execute(state, {:paste_before, count} = cmd) when is_integer(count) and count > 0 do
     guard_buffer(state, fn -> EditingCommands.execute(state, cmd) end)
   end

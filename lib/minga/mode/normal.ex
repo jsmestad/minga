@@ -707,9 +707,9 @@ defmodule Minga.Mode.Normal do
     {:execute, {:delete_chars_before, count || 1}, %{state | count: nil}}
   end
 
-  # J — join current line with next
-  def handle_key({?J, 0}, state) do
-    {:execute, :join_lines, state}
+  # J's count names the total number of lines, not the number of joins.
+  def handle_key({?J, 0}, %{count: count} = state) do
+    {:execute, {:join_lines, count || 2}, %{state | count: nil}}
   end
 
   # K — hover documentation

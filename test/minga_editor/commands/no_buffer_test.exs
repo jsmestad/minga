@@ -39,6 +39,7 @@ defmodule MingaEditor.Commands.NoBufferTest do
       for cmd <- [
             {:insert_char, "x"},
             {:delete_chars_at, 1},
+            {:join_lines, 3},
             {:delete_motion, :line_end},
             {:set_mark, "a"}
           ] do
