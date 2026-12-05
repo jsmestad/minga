@@ -48,7 +48,8 @@ defmodule MingaEditor.HoverPopup do
   @typedoc "Action available from a focused hover popup."
   @type open_action ::
           atom()
-          | {:goto_location, String.t(), non_neg_integer(), non_neg_integer()}
+          | {:goto_location, String.t(), non_neg_integer(), non_neg_integer(),
+             Minga.LSP.PositionEncoding.encoding()}
           | {:open_session, String.t(), String.t() | nil}
 
   @typedoc "A hover popup lifecycle value."
@@ -238,8 +239,9 @@ defmodule MingaEditor.HoverPopup do
     %{popup | open_action: action}
   end
 
-  def with_open_action(%__MODULE__{} = popup, {:goto_location, uri, line, col} = action)
-      when is_binary(uri) and is_integer(line) and line >= 0 and is_integer(col) and col >= 0 do
+  def with_open_action(%__MODULE__{} = popup, {:goto_location, uri, line, col, encoding} = action)
+      when is_binary(uri) and is_integer(line) and line >= 0 and is_integer(col) and col >= 0 and
+             encoding in [:utf8, :utf16, :utf32] do
     %{popup | open_action: action}
   end
 
@@ -257,7 +259,7 @@ defmodule MingaEditor.HoverPopup do
   @spec open_action_label(open_action() | nil) :: String.t() | nil
   def open_action_label(nil), do: nil
   def open_action_label({:open_session, _session_id, _tool_call_id}), do: "Open conversation"
-  def open_action_label({:goto_location, _uri, _line, _col}), do: "Open location"
+  def open_action_label({:goto_location, _uri, _line, _col, _encoding}), do: "Open location"
   def open_action_label(action) when is_atom(action), do: "Open"
 
   @doc """

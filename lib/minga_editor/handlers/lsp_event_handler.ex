@@ -349,11 +349,11 @@ defmodule MingaEditor.Handlers.LspEventHandler do
   defp apply_signature_help_response(state, _result), do: state
 
   @spec dispatch_lsp_response(term(), EditorState.t(), term()) :: EditorState.t()
-  defp dispatch_lsp_response(:definition, state, result),
-    do: LspActions.handle_definition_response(state, result)
+  defp dispatch_lsp_response({:definition, encoding}, state, result),
+    do: LspActions.handle_definition_response(state, result, encoding)
 
-  defp dispatch_lsp_response(:peek_definition, state, result),
-    do: LspActions.handle_peek_definition_response(state, result)
+  defp dispatch_lsp_response({:peek_definition, encoding}, state, result),
+    do: LspActions.handle_peek_definition_response(state, result, encoding)
 
   defp dispatch_lsp_response({:references, operation_id, encoding}, state, result),
     do: LspActions.handle_references_response(state, result, operation_id, encoding)
@@ -412,11 +412,11 @@ defmodule MingaEditor.Handlers.LspEventHandler do
   defp dispatch_lsp_response(:prepare_rename, state, result),
     do: LspActions.handle_prepare_rename_response(state, result)
 
-  defp dispatch_lsp_response(:type_definition, state, result),
-    do: LspActions.handle_type_definition_response(state, result)
+  defp dispatch_lsp_response({:type_definition, encoding}, state, result),
+    do: LspActions.handle_type_definition_response(state, result, encoding)
 
-  defp dispatch_lsp_response(:implementation, state, result),
-    do: LspActions.handle_implementation_response(state, result)
+  defp dispatch_lsp_response({:implementation, encoding}, state, result),
+    do: LspActions.handle_implementation_response(state, result, encoding)
 
   defp dispatch_lsp_response(:document_symbol, state, result),
     do: LspActions.handle_document_symbol_response(state, result)
@@ -438,9 +438,6 @@ defmodule MingaEditor.Handlers.LspEventHandler do
 
   defp dispatch_lsp_response(:prepare_outgoing_hierarchy, state, result),
     do: LspActions.handle_prepare_outgoing_hierarchy_response(state, result)
-
-  defp dispatch_lsp_response(:code_lens, state, result),
-    do: LspActions.handle_code_lens_response(state, result)
 
   defp dispatch_lsp_response(:code_lens_resolve, state, result),
     do: LspActions.handle_code_lens_resolve_response(state, result)
